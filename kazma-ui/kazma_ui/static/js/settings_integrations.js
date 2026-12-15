@@ -1430,6 +1430,28 @@
 
         // ── X auto-reply ─────────────────────────────────────────────
 
+        xReadEditorial(register, preserve) {
+            const notes = (register?.notes || []).map(({id,kind,title,text,day,through}) =>
+                ({id,kind,title,text,day,through}));
+            if (!preserve) {
+                this.xEditorialAccount = register?.account || '';
+                this.xEditorial = notes;
+            }
+            this.xEditorialBaseline = JSON.stringify(notes);
+        },
+
+        xEditorialReady() {
+            return !!this.xEditorialAccount && this.xEditorialAccount === this.xStatus?.verified_account_id &&
+                Number.isSafeInteger(this.xReply.settings_revision);
+        },
+
+        xAddEditorial() {
+            if (!this.xEditorialReady() || this.xEditorial.length >= 20 || this.xReplySaving) return;
+            const day = new Date().toISOString().slice(0, 10);
+            const through = new Date(Date.now() + 29 * 86400000).toISOString().slice(0, 10);
+            this.xEditorial.push({id:root.kazmaRandomId(),kind:'fact',title:'',text:'',day,through});
+        },
+
         async loadXReply() {
             this.xReplyLoading = true;
             try {
@@ -1442,6 +1464,7 @@
                     });
                     this.xReplySummonersText = (data.summoners || []).join(', ');
                     this.xReplyReferencesText = (data.drafting_references || []).join('\n');
+                    this.xReadEditorial(data.editorial);
                     this.xReplyProblems = [];
                     this.xReplyPolicyBaseline = JSON.parse(JSON.stringify(data.subjects || []));
                     this.xReplyPolicyStaged = false;
@@ -1560,6 +1583,7 @@
                 'post_length'];
             return JSON.stringify({ values: Object.fromEntries(keys.map(key => [key, this.xReply[key]])),
                 summoners: this.xReplySummonersText, references: this.xReplyReferencesText,
+                editorial: this.xEditorial || [],
                 subjects: this.xReplySubjectPayload(), ai: this.xReplyAIConfigPayload() });
         },
 
@@ -1763,11 +1787,26 @@
             this.xReplySaving = true;
             this.xReplyProblems = [];
             try {
+                const before = this.xReplySettingsSnapshot();
+                const version = this.xReply.settings_revision;
+                let review;
+                if (JSON.stringify(this.xEditorial || []) !== (this.xEditorialBaseline || '[]')) {
+                    if (!this.xEditorialReady()) throw Error(root.t('x_studio.editorial_reload'));
+                    review = {account:this.xEditorialAccount,approved:true,notes:JSON.parse(JSON.stringify(this.xEditorial))};
+                    const message = [root.t('x_studio.editorial_confirm') + ' ' + review.account,
+                        ...review.notes.map(n => [root.t('x_studio.note_' + n.kind),n.title,n.day,n.through,n.text].join(' · ')),
+                        root.t('x_studio.editorial_withdraw')].join('\n\n');
+                    if (!await root.kazmaConfirm({title:root.t('x_studio.editorial'), message, danger:true})) return;
+                }
                 const subjects = JSON.parse(JSON.stringify(this.xReplySubjectPayload()));
                 if (this.xReplyPolicyStaged && !await window.kazmaConfirm({
                     title: _k('settings.xt.policy_apply', 'Save reviewed policy in draft mode'),
                     message: this.xReplyPolicyChanges().map(change => change.id + ': ' + change.fields + '\n' + change.after).join('\n\n'),
                 })) return;
+                if (before !== this.xReplySettingsSnapshot() || version !== this.xReply.settings_revision ||
+                    (review && (!this.xEditorialReady() || review.account !== this.xEditorialAccount))) {
+                    throw Error(root.t('x_studio.review_changed'));
+                }
                 if (this.xReplyPolicyStaged) this.xReply.mode = 'draft';
                 const requested = this.xReplySettingsSnapshot();
                 const resp = await fetch('/api/x/reply', {
@@ -1796,17 +1835,19 @@
                         open_thread_marker: this.xReply.open_thread_marker || '',
                         close_thread_marker: this.xReply.close_thread_marker || '',
                         drafting_references: this._xSplit(this.xReplyReferencesText, true),
+                        editorial_review: review,
                         post_length: this.xReply.post_length || 'full',
                         subjects: subjects,
                     }),
                 });
                 const data = await resp.json().catch(function () { return {}; });
-                if (!resp.ok || data.ok === false) {
+                if (!resp.ok || data.ok !== true) {
                     this.xReplyProblems = data.problems || [data.error || data.detail || _k('settings.int.save_failed_2', 'Save failed')];
                     showToast(data.error || data.detail || _k('settings.int.save_failed_2', 'Save failed'), 'error');
                     return;
                 }
                 const editedDuringSave = requested !== this.xReplySettingsSnapshot();
+                this.xReadEditorial(data.editorial, editedDuringSave);
                 if (editedDuringSave) {
                     this.xReply.settings_revision = data.settings_revision;
                 } else {

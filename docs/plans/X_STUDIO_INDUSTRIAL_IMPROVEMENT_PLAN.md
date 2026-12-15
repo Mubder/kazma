@@ -57,8 +57,9 @@ An unchecked item here needs implementation or verification.
 - [x] Check library evidence on replies and the ordered workspace reference
   list on linked proposals. Hold affected bookings when source versions,
   access, subject policy or freshness no longer match.
-- [ ] Add direct document, website, fact and release selection, plus editable
-  evidence corrections and editorial preferences for explicit human adoption.
+- [x] Select passages from indexed documents and saved websites. Review,
+  correct and withdraw dated facts, releases and writing preferences for a
+  verified account. Keep preferences out of verification evidence.
 
 ### 4. Publishing
 

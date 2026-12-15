@@ -360,6 +360,102 @@ def test_passage_selection_honors_features_tenant_and_live_source_changes(librar
         read_passages(cfg, "", [choice])
 
 
+def _note(name="fact", **changes):
+    from datetime import datetime, timedelta, timezone
+
+    today = datetime.now(timezone.utc).date()
+    return {"id": name, "title": name, "kind": name, "day": today.isoformat(),
+            "through": (today + timedelta(days=5)).isoformat(), "text": "Approved " + name, **changes}
+
+
+def test_only_reviewed_current_account_sources_can_be_saved_or_reused(monkeypatch):
+    from dataclasses import replace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from kazma_core.safety.protected_config import is_protected_config_key
+    from kazma_core.settings_restore import RUNTIME, classify
+    from kazma_core.settings_scope import SPACE, _scope_of_key
+    from kazma_core.tenant_context import tenant_scope
+    from kazma_core.x_api import config, editorial
+    from kazma_ui.x_reply_api import protected_router, router
+
+    async def no_loop():
+        pass
+
+    monkeypatch.setattr("kazma_core.x_api.mentions_fire.ensure_mentions_loop", no_loop)
+    account = replace(config.get_x_config(), account_id="123")
+    monkeypatch.setattr(config, "get_x_config", lambda: account)
+    app = FastAPI()
+    app.include_router(router)
+    app.include_router(protected_router)
+    assert is_protected_config_key(editorial.EDITORIAL_KEY)
+    assert classify(editorial.EDITORIAL_KEY) == RUNTIME
+    assert _scope_of_key(editorial.EDITORIAL_KEY) == SPACE
+    headers = {"X-Requested-With": "XMLHttpRequest"}
+    review = {"account": "123", "approved": True, "notes": [_note(), _note("release")]}
+    with TestClient(app) as client:
+        def save(revision, change):
+            return client.put("/api/x/reply", headers=headers,
+                              json={"expected_revision": revision, "editorial_review": change})
+
+        assert save(0, {**review, "approved": False}).status_code == 422
+        assert save(0, {**review, "account": "999"}).status_code == 409
+        assert save(None, review).status_code == 409
+        assert save(0, {**review, "notes": [_note(), _note()]}).status_code == 422
+        assert save(0, {**review, "notes": [_note(through="2000-01-01")]}).status_code == 422
+        assert save(0, {**review, "notes": [_note(text="kazma_" + "a" * 32)]}).status_code == 422
+        first = save(0, review)
+        assert first.status_code == 200, first.text
+        original = first.json()["editorial"]["notes"]
+        assert save(0, {**review, "notes": []}).status_code == 409
+        assert client.put("/api/x/reply", headers=headers, json={}).json()["editorial"]["notes"] == original
+        changed = save(2, {**review, "notes": [_note(), _note("release", text="Reviewed change")]})
+        updated = changed.json()["editorial"]["notes"]
+        assert original[0] == updated[0] and original[1]["digest"] != updated[1]["digest"]
+        with tenant_scope("second"):
+            assert not editorial.presentation("123")["notes"]
+        assert not editorial.presentation("999")["notes"]
+        assert not save(3, {**review, "notes": []}).json()["editorial"]["notes"]
+
+
+async def test_a_style_example_is_never_factual_evidence_and_a_withdrawal_holds_a_booking(drafting, monkeypatch, tmp_path):
+    from dataclasses import replace
+
+    from kazma_core.agent.artifacts import ArtifactStore
+    from kazma_core.config_store import get_config_store
+    from kazma_core.x_api import config, editorial
+    from kazma_core.x_api.post_drafting import draft_posts
+    from kazma_core.x_api.references import ReferenceUnreadable, proposal_sources, source_review_hold
+
+    drafting["configure"]()
+    cfg = replace(config.get_x_config(), account_id="123")
+    monkeypatch.setattr(config, "get_x_config", lambda: cfg)
+    artifacts = ArtifactStore(tmp_path / "artifacts.db")
+    monkeypatch.setattr("kazma_core.agent.artifacts.get_artifact_store", lambda: artifacts)
+    change = editorial.Approval.model_validate({"account": "123", "approved": True,
+        "notes": [_note("preference", text="جملة قصيرة"), _note("correction", text="Opens at 9")]})
+    get_config_store().set(editorial.EDITORIAL_KEY, editorial.approve(change, 0), category="connectors")
+    choices = tuple(editorial.NoteChoice(id=n["id"], digest=n["digest"])
+                    for n in editorial.presentation("123")["notes"])
+    result = await draft_posts("Hours", editorial=choices)
+    assert "جملة قصيرة" in drafting["messages"][1]["content"]
+    assert "جملة قصيرة" not in drafting["messages"][0]["content"]
+    assert [s["kind"] for s in drafting["sources"][0]] == ["correction"]
+    draft = artifacts.save_proposal("default", "", "x_posts", list(result.drafts), reviews=list(result.reviews))
+    item = draft["items"][0]
+    basis = proposal_sources(item["id"], item["text"])
+    assert not source_review_hold(basis)
+    assert source_review_hold(basis, due_at=time.time() + 7 * 86400)
+    assert "Opens at 9" not in str(basis)
+    get_config_store().set(editorial.EDITORIAL_KEY, editorial.approve(change.model_copy(update={"notes": []}), 1),
+                           category="connectors")
+    assert source_review_hold(basis)
+    with pytest.raises(ReferenceUnreadable):
+        await draft_posts("Hours", editorial=choices)
+    assert drafting["calls"] == 1
+
+
 def _checked(evidence: str):
     from kazma_core.x_api.verification import parse_checks
 

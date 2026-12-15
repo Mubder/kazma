@@ -68,6 +68,7 @@ __all__ = ["PROTECTED_CONFIG_PATTERNS", "PROTECTED_CONFIG_PREFIXES", "is_protect
 PROTECTED_CONFIG_PREFIXES: tuple[str, ...] = (
     "safety.",
     "connectors.x.governance",
+    "connectors.x.drafting.editorial",
     "agent.commitment.",
     "agent.hooks.",
     "mcp.",

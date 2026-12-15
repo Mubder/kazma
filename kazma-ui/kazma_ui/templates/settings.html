@@ -5190,6 +5190,40 @@
                     <p style="font-size:0.78rem;color:var(--text-tertiary);margin:4px 0 0;">
                         {{ t('settings.xt.references_hint') }}
                     </p>
+                    <details id="xr-notes" class="card-nested" style="padding:12px;margin-top:12px;">
+                        <summary>{{ t('x_studio.editorial') }} · <span x-text="xEditorial.length"></span>/20</summary>
+                        <p x-show="!xEditorialReady()">{{ t('x_studio.editorial_reload') }}</p>
+                        <fieldset x-show="xEditorialReady()" :disabled="!xEditorialReady()" style="border:0;padding:0;min-width:0;">
+                            <p>{{ t('x_studio.editorial_help') }}</p>
+                            <template x-for="(note,i) in xEditorial" :key="note.id">
+                                <div class="form-group">
+                                    <label>{{ t('x_studio.note_kind') }}
+                                        <select class="form-input" x-model="note.kind">
+                                            {% for kind in ['fact','release','correction','preference'] %}
+                                            <option value="{{ kind }}">{{ t('x_studio.note_' ~ kind) }}</option>
+                                            {% endfor %}
+                                        </select>
+                                    </label>
+                                    <label>{{ t('x_studio.note_title') }}
+                                        <input class="form-input" dir="auto" maxlength="100" x-model="note.title">
+                                    </label>
+                                    <label>{{ t('x_studio.note_text') }}
+                                        <textarea class="form-input" dir="auto" rows="3" maxlength="1200" x-model="note.text"></textarea>
+                                    </label>
+                                    <label>{{ t('x_studio.note_start') }}
+                                        <input class="form-input" type="date" x-model="note.day">
+                                    </label>
+                                    <label>{{ t('x_studio.note_end') }}
+                                        <input class="form-input" type="date" x-model="note.through">
+                                    </label>
+                                    <button type="button" class="btn btn-secondary btn-sm" @click="xEditorial.splice(i,1)">{{ t('x_studio.subjects_remove') }}</button>
+                                </div>
+                            </template>
+                            <button type="button" class="btn btn-secondary btn-sm" :disabled="xEditorial.length >= 20"
+                                    @click="xAddEditorial()">{{ t('x_studio.note_add') }}</button>
+                            <p>{{ t('x_studio.editorial_withdraw') }}</p>
+                        </fieldset>
+                    </details>
                 </div>
 
                 <div class="form-group" x-show="!xSetupStep || xSetupStep === 'voice'">

@@ -163,11 +163,13 @@ def proposal_sources(ref: str, text: str) -> dict[str, Any] | None:
     review = item.get("review") or {}
     refs = review.get("references") or []
     passages = review.get("passages") or []
-    if not refs and not passages:
+    editorial = review.get("editorial") or []
+    if not refs and not passages and not editorial:
         return None
     try:
         return {"manifest": _manifest(refs), "subject": review.get("subject_id", ""),
                 **({"passages": passages} if passages else {}),
+                **({"editorial": editorial} if editorial else {}),
                 "revision": review.get("subject_revision", 0)}
     except (KeyError, TypeError) as exc:
         raise ReferenceUnreadable("The draft lacks a source version. Generate a fresh draft.") from exc
@@ -185,8 +187,13 @@ def source_review_hold(basis: dict[str, Any] | None, *, due_at: float = 0) -> st
     subject = cfg.subject_by_id(basis["subject"]) if basis["subject"] else None
     if basis["subject"] and (not subject or not subject.allow_draft or subject.revision != basis["revision"]):
         return REASONS["source_policy"]
+    age = subject.evidence_max_age_days if subject else 30
     try:
         docs = load_references(cfg.drafting_references)
+        if basis.get("editorial"):
+            from kazma_core.x_api.editorial import NoteChoice, resolve
+
+            resolve(tuple(NoteChoice.model_validate(item) for item in basis["editorial"]), age, due_at=due_at)
         if basis.get("passages"):
             from kazma_core.x_api.passages import PassageChoice, read_passages
 
@@ -194,10 +201,9 @@ def source_review_hold(basis: dict[str, Any] | None, *, due_at: float = 0) -> st
             read_passages(cfg, basis["subject"], choices, due_at=due_at)
     except (OSError, ValueError, PermissionError):
         return REASONS["source_access"]
-    if ((not docs and not basis.get("passages"))
+    if ((not docs and not basis.get("passages") and not basis.get("editorial"))
             or _manifest([doc.summary() for doc in docs]) != basis["manifest"]):
         return REASONS["source_changed"]
-    age = subject.evidence_max_age_days if subject else 30
     now = time.time()
     for doc in docs:
         evidence = doc.evidence()

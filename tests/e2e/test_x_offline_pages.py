@@ -91,6 +91,52 @@ def _open(browser, language, width, settings, errors):
     return page
 
 
+def test_notes_require_an_unchanged_review_before_save():
+    with sync_playwright() as playwright, playwright.chromium.launch(
+        headless=True, args=["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]
+    ) as browser:
+        for language, width in (("en", 1280), ("ar", 375)):
+            errors = []
+            page = _open(browser, language, width, True, errors)
+            page.evaluate("""async () => {
+                const original = window.fetch;
+                window.vm = Alpine.$data(document.querySelector('#settings-root'));
+                window.review = [];
+                window.kazmaConfirm = async opts => {
+                    review.push(opts.message);
+                    if (review.length === 2) vm.xEditorial[0].text = 'Correction 2';
+                    return review.length > 1;
+                };
+                window.fetch = async (url, opts) => {
+                    if (url !== '/api/x/reply') return original(url,opts);
+                    const notes = opts?.body ? JSON.parse(opts.body).editorial_review.notes : [];
+                    if (opts?.body) writes.push(JSON.parse(opts.body));
+                    return {ok:true,json:async () => ({ok:true,subjects:[],settings_revision:3+writes.length,
+                        editorial:{account:'123',notes}})};
+                };
+                vm.xSetupStep = '';
+                await vm.loadXReply();
+            }""")
+            page.locator("#xr-notes summary").click()
+            page.locator("#xr-notes button").last.click()
+            page.locator("#xr-notes select").select_option("correction")
+            page.locator("#xr-notes input:not([type=date])").fill("تعديل")
+            page.locator("#xr-notes textarea").fill("Correction 1")
+            save = page.locator('button[\\@click="saveXReply()"]')
+            for count in range(1, 4):
+                save.click()
+                page.wait_for_function(f"review.length === {count} && !vm.xReplySaving")
+                assert page.evaluate("writes.length") == int(count == 3)
+            assert page.evaluate("review[2].includes('Correction 2') && review[2].includes('123')")
+            review = page.evaluate("writes[0].editorial_review")
+            assert review["approved"] and review["account"] == "123"
+            assert review["notes"][0]["kind"] == "correction"
+            assert review["notes"][0]["text"] == "Correction 2"
+            assert not page.evaluate("vm.xReplyHasChanges()")
+            assert not errors
+            page.context.close()
+
+
 def test_source_picker_reviews_the_exact_order_and_sends_only_identifiers():
     with sync_playwright() as playwright, playwright.chromium.launch(
         headless=True, args=["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]
@@ -105,7 +151,9 @@ def test_source_picker_reviews_the_exact_order_and_sends_only_identifiers():
                 window.kazmaConfirm = async options => { review.push(options.message); return review.length > 1; };
                 window.fetch = async (url, opts) => {
                     const answer = data => ({ok:true,json:async () => ({ok:true,...data})});
-                    if (url === '/api/x/reply') return answer({subjects:[
+                    if (url === '/api/x/reply') return answer({editorial:{account:'123',notes:[
+                        {id:'news',digest:'a'.repeat(64),kind:'release',title:'Release',text:'Approved news',
+                            day:'2026-11-01',through:'2026-12-31'}]},subjects:[
                         {id:'opening',target:'Harbor الميناء',allow_draft:true,libraries:['hours']}]});
                     if (url.startsWith('/api/x/source-passages?library=hours')) return answer({
                         offset:0,more:false,passages:['website','document'].map((kind, i) => ({
@@ -122,6 +170,7 @@ def test_source_picker_reviews_the_exact_order_and_sends_only_identifiers():
             }""")
             page.locator("#xs-brief").fill("Hours ساعات العمل")
             page.locator("#xs-sources > summary").click()
+            page.locator("#xs-notes input").check()
             page.locator("#xs-draft-subject").select_option("opening")
             page.locator("#xs-library").select_option("hours")
             for index in range(2):
@@ -140,6 +189,8 @@ def test_source_picker_reviews_the_exact_order_and_sends_only_identifiers():
             page.wait_for_function("!!window.generated")
             payload = page.evaluate("generated")
             assert payload["subject_id"] == "opening"
+            assert payload["editorial"] == [{"id": "news", "digest": "a" * 64}]
+            assert "Approved news" in page.evaluate("review[1]") and "Approved news" not in str(payload)
             assert [p["chunk"] for p in payload["passages"]] == ["1", "0"]
             assert payload["passages"][1]["publication_date"] == "2030-01-01"
             assert "Local text" not in str(payload)

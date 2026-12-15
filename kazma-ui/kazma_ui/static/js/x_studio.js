@@ -51,6 +51,8 @@ function xStudioPage() {
     sourceError: '',
     sourceSequence: 0,
     selectedPassages: [],
+    editorialNotes: [],
+    chosenNotes: [],
     qualification: null,
     qualificationBusy: false,
     qualificationError: '',
@@ -378,9 +380,11 @@ function xStudioPage() {
           throw new Error(data.error || this.t('common.request_failed'));
         }
         this.subjectCards = data.subjects;
+        this.editorialNotes = data.editorial?.notes || [];
         this.defaultLibrary = data.use_knowledge ? data.knowledge_library || '' : '';
         this.subjectsError = '';
       } catch (error) {
+        this.editorialNotes = [];
         this.subjectsError = String(error.message || error);
       }
     },
@@ -773,6 +777,10 @@ function xStudioPage() {
         ({library, chunk, digest, publication_date: publication_date || ''}));
     },
 
+    selectedNotes() {
+      return this.chosenNotes.map(digest => this.editorialNotes.find(n => n.digest === digest)).filter(Boolean);
+    },
+
     async generateDrafts() {
       const brief = (this.draftBrief || '').trim();
       if (!brief || this.generateBusy) return;
@@ -780,14 +788,21 @@ function xStudioPage() {
       this.generateError = '';
       try {
         const request = {brief, count:Number(this.draftCount) || 1, subject_id:this.draftSubject, passages:this.passagePayload()};
-        if (request.passages.length) {
+        if (request.passages.length || this.chosenNotes.length) {
+          const notes = this.selectedNotes();
+          if (notes.length !== this.chosenNotes.length) throw new Error(this.t('x_studio.editorial_changed'));
+          const chosen = JSON.stringify(this.chosenNotes);
+          if (notes.length) request.editorial = notes.map(({id,digest}) => ({id,digest}));
           if (this.selectedPassages.some(p => !this.draftLibraries.includes(p.library) || (!p.published_at && !p.publication_date))) {
             throw new Error(this.t('x_studio.source_error'));
           }
           const message = [this.t('x_studio.share_passages'), ...this.selectedPassages.map(p =>
-            [p.title, p.library, p.publication_date || this.fmtWhen(p.published_at * 1000)].join(' · '))].join('\n');
+            [p.title, p.library, p.publication_date || this.fmtWhen(p.published_at * 1000)].join(' · ')),
+            ...(notes.length ? [this.t('x_studio.note_review'), ...notes.map(n =>
+              [this.t('x_studio.note_' + n.kind),n.title,n.day,n.through,n.text].join(' · '))] : [])].join('\n');
           if (!await window.kazmaConfirm({title:this.t('x_studio.generate'), message, confirmText:this.t('x_studio.generate')})) return;
           if (this._destroyed || brief !== this.draftBrief.trim() || this.draftSubject !== request.subject_id ||
+              chosen !== JSON.stringify(this.chosenNotes) || notes.length !== this.selectedNotes().length ||
               Number(this.draftCount) !== request.count || JSON.stringify(request.passages) !== JSON.stringify(this.passagePayload())) {
             throw new Error(this.t('x_studio.review_changed'));
           }

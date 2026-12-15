@@ -304,7 +304,23 @@
       <textarea id="xs-brief" class="form-input" x-model="draftBrief" maxlength="4000" :dir="textDir(draftBrief)"
                 placeholder="{{ t('x_studio.brief_placeholder') }}"></textarea>
       <details id="xs-sources" class="card-nested xs-sources" @toggle="if ($event.target.open) loadSubjects()">
-        <summary>{{ t('x_studio.choose_passages') }} · <span x-text="selectedPassages.length"></span>/6</summary>
+        <summary>{{ t('x_studio.choose_passages') }} · <span x-text="selectedPassages.length"></span>/6 · {{ t('x_studio.editorial') }} · <span x-text="chosenNotes.length"></span>/6</summary>
+        <div id="xs-notes" x-show="editorialNotes.length || chosenNotes.length">
+          <p>{{ t('x_studio.editorial_choose') }}</p>
+          <p role="alert" x-show="chosenNotes.length !== selectedNotes().length">{{ t('x_studio.editorial_changed') }}</p>
+          <template x-for="n in editorialNotes" :key="n.digest">
+            <label class="xs-source" style="display:block;">
+              <input type="checkbox" :value="n.digest" x-model="chosenNotes"
+                     :disabled="generateBusy || (chosenNotes.length >= 6 && !chosenNotes.includes(n.digest))">
+              <span x-text="t('x_studio.note_' + n.kind)"></span>
+              <bdi translate="no" x-text="n.title"></bdi>
+              <bdi dir="ltr" x-text="n.day + ' – ' + n.through"></bdi>
+              <span style="display:block;white-space:pre-wrap" dir="auto" translate="no" x-text="n.text"></span>
+            </label>
+          </template>
+          <button type="button" class="btn btn-secondary btn-sm" x-show="chosenNotes.length" :disabled="generateBusy"
+                  @click="chosenNotes = []">{{ t('x_studio.clear_notes') }}</button>
+        </div>
         <p class="xs-meta">{{ t('x_studio.passages_hint') }}</p>
         <label for="xs-draft-subject">{{ t('x_studio.draft_subject') }}</label>
         <select id="xs-draft-subject" class="form-select" x-model="draftSubject" @change="readSourcePage('')"

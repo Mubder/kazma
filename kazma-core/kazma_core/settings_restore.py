@@ -230,6 +230,7 @@ KEY_RULES: tuple[KeyRule, ...] = (
     KeyRule("connectors.x.oauth2.expires_at", CREDENTIAL, "when the Sign in with X token runs out"),
     KeyRule("connectors.x.oauth2.account", CREDENTIAL, "who signed in with X and what they granted"),
     KeyRule("connectors.x.governance", RUNTIME, "a restore must never lift a newer X pause or release held work"),
+    KeyRule("connectors.x.drafting.editorial", RUNTIME, "restoring settings cannot reapprove withdrawn X sources"),
     KeyRule("connectors.x.entitlements", RUNTIME, "the last X entitlement probe: allowed, 403 or 429 "
             "for mentions, recent search and stream rules; a restore must not overwrite a newer probe"),
     KeyRule("connectors.x.capabilities", RUNTIME, "the last media and note-write check; a restore "

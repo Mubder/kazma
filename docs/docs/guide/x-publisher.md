@@ -177,7 +177,21 @@ passage out. Review the list before sending it to the configured models.
 مسجّلًا. استبعد النص إذا تعذّر التحقق من تاريخه. راجع القائمة قبل إرسالها
 للنماذج المضبوطة.
 
-For a generated post with selected passages or reference files, booking binds the
+In **Settings → X → Approved notes**, enter a public fact, release note,
+correction or writing preference. Give the original date and last valid day
+in UTC. Review the entire list for the verified account when saving.
+Omitting an entry withdraws it. Studio lets you select up to six approved
+notes alongside the passages and files within the same character budget.
+Preferences guide drafting only. The verifier receives the factual sources.
+Declining a draft never creates an approved note.
+
+في **الإعدادات ← إكس ← ملاحظات معتمدة** أضف حقيقة عامة أو ملاحظة إصدار
+أو تصحيحًا أو تفضيلًا أسلوبيًا. حدّد التاريخ الأصلي وآخر يوم للصلاحية
+بالتوقيت العالمي. راجع القائمة بالكامل للحساب الموثّق عند الحفظ. الحذف
+يسحب الاعتماد. اختر حتى ست ملاحظات مع النصوص والملفات ضمن الحد المشترك.
+التفضيلات للصياغة فقط ولا تصل إلى المدقّق كدليل. رفض مسودة لا يعتمد أي ملاحظة.
+
+For a generated post with selected passages, notes or reference files, booking binds the
 ordered sources and their versions. If a source changes, loses permission
 or ages out before publication, Kazma holds the post. Check the references
 and generate a new draft. The first version of a draft without file hashes

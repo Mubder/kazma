@@ -28,6 +28,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from kazma_core.errors import validation_error
+from kazma_core.x_api import editorial
 from kazma_core.x_api.ownership import x_config_key, x_tenant_id
 from kazma_core.x_api.reply_store import ReviewIssue
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
@@ -99,6 +100,7 @@ class _XAISelectionBody(BaseModel):
 
 
 class ReplyConfigBody(BaseModel):
+    editorial_review: editorial.Approval | None = None
     expected_revision: int | None = Field(default=None, ge=0, strict=True)
     enabled: bool = Field(default=False)
     mode: str = Field(default="off")
@@ -263,6 +265,7 @@ def _payload() -> dict[str, Any]:
         "open_thread_marker": cfg.open_thread_marker,
         "close_thread_marker": cfg.close_thread_marker,
         "drafting_references": list(cfg.drafting_references),
+        "editorial": editorial.presentation(xcfg.account_id),
         "post_length": cfg.post_length,
         "subjects": [asdict(subject) for subject in cfg.subjects],
         "reply_style": cfg.reply_style,
@@ -683,6 +686,14 @@ async def x_reply_save(body: ReplyConfigBody) -> JSONResponse:
             items.append(("connectors.x.ai", ai, _CATEGORY))
         if references is not None:
             items.append(("connectors.x.drafting.reference_files", references, _CATEGORY))
+        if body.editorial_review is not None:
+            if body.expected_revision is None:
+                return JSONResponse({"ok": False, "error": "Refresh before approving public sources."}, status_code=409)
+            try:
+                approved = await asyncio.to_thread(editorial.approve, body.editorial_review, revision)
+            except ValueError:
+                return JSONResponse({"ok": False, "error": "Check the verified account and sources."}, status_code=409)
+            items.append(("connectors.x.drafting.editorial", approved, _CATEGORY))
         if body.post_length is not None:
             items.append(("connectors.x.drafting.post_length", body.post_length, _CATEGORY))
         if style is not None:
