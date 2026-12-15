@@ -1133,13 +1133,13 @@
             const preset = this.xJobDefaults(job);
             if (!preset) return;
             const before = this.xReplySettingsSnapshot();
-            const message = [this.t('settings.xt.preset_effect'), this.t('settings.xt.style_source'),
-                this.t('settings.xt.style_' + preset.length), this.t('settings.xt.style_' + preset.slang)];
-            if (preset.needsLibrary) message.push(this.t('settings.xt.preset_sources'));
-            if (!await root.kazmaConfirm({ title: this.t('settings.xt.job_' + job),
-                message: message.join('\n'), confirmText: this.t('settings.xt.apply_form') })) return;
+            const message = [root.t('settings.xt.preset_effect'), root.t('settings.xt.style_source'),
+                root.t('settings.xt.style_' + preset.length), root.t('settings.xt.style_' + preset.slang)];
+            if (preset.needsLibrary) message.push(root.t('settings.xt.preset_sources'));
+            if (!await root.kazmaConfirm({ title: root.t('settings.xt.job_' + job),
+                message: message.join('\n'), confirmText: root.t('settings.xt.apply_form') })) return;
             if (this.xReplySaving || this.xReplyLoading || this.xReplySettingsSnapshot() !== before) {
-                showToast(this.t('settings.xt.preview_changed'), 'warning');
+                showToast(root.t('settings.xt.preview_changed'), 'warning');
                 return;
             }
             this.xSetupJob = job;
@@ -1185,16 +1185,16 @@
         async xVoiceReview(voice) {
             const request = this.xVoiceRequest;
             const changes = this.xVoiceProposal(voice, request);
-            if (!changes) { showToast(this.t('settings.xt.voice_unknown'), 'warning'); return; }
+            if (!changes) { showToast(root.t('settings.xt.voice_unknown'), 'warning'); return; }
             const before = this.xReplySettingsSnapshot();
-            const label = (field, value) => field === 'dialect' ? value || '—' : this.t('settings.xt.style_' + value);
-            const diff = Object.entries(changes).map(([field, value]) => this.t('settings.xt.style_' + field)
+            const label = (field, value) => field === 'dialect' ? value || '—' : root.t('settings.xt.style_' + value);
+            const diff = Object.entries(changes).map(([field, value]) => root.t('settings.xt.style_' + field)
                 + ' · ' + label(field, this.xReply.reply_style[field]) + ' → ' + label(field, value));
-            if (!await root.kazmaConfirm({ title: this.t('settings.xt.voice_review'),
-                message: [this.t('settings.xt.voice_review_hint'), ...diff].join('\n'),
-                confirmText: this.t('settings.xt.apply_form') })) return;
+            if (!await root.kazmaConfirm({ title: root.t('settings.xt.voice_review'),
+                message: [root.t('settings.xt.voice_review_hint'), ...diff].join('\n'),
+                confirmText: root.t('settings.xt.apply_form') })) return;
             if (before !== this.xReplySettingsSnapshot() || request !== this.xVoiceRequest || this.xReplySaving || this.xReplyLoading) {
-                showToast(this.t('settings.xt.preview_changed'), 'warning');
+                showToast(root.t('settings.xt.preview_changed'), 'warning');
                 return;
             }
             Object.assign(this.xReply.reply_style, changes);

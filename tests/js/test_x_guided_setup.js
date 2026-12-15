@@ -2,6 +2,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 global.window = globalThis;
+global.t = key => key;
 global.showToast = () => {};
 global.fetch = () => { throw Error('Unexpected request'); };
 global.location = new URL('https://example.invalid/settings?tab=x&setup=job');
@@ -10,7 +11,7 @@ require('../../kazma-ui/kazma_ui/static/js/settings_integrations.js');
 require('../../kazma-ui/kazma_ui/static/js/settings_core.js');
 function setup() {
     const page = Object.assign(KazmaSettingsMixins.core(), KazmaSettingsMixins.integrations(), {
-        t: k => k, $nextTick() {}, xReplyLoaded: true
+        $nextTick() {}, xReplyLoaded: true
     });
     Object.assign(page.xReply, { mode: 'auto', enabled: true, stance_check: false });
     page.xSetupStart('job');
