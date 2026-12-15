@@ -42,11 +42,7 @@
 <!-- Metrics auto-verified from METRICS.md -->
 | Codebase | Test suite | History | Talk to it from |
 |---|---|---|---|
-<<<<<<< HEAD
-| **~1345K LOC** (1061K Python code + 61K JS) | **42,165 tests** (2,465 test files) | **7,353+ commits** across 6 packages | Web · TUI · CLI · WhatsApp · Telegram · Discord · Slack |
-=======
-| **~1345K LOC** (1061K Python code + 61K JS) | **42,165 tests** (2,462 test files) | **7,351+ commits** across 6 packages | Web · TUI · CLI · WhatsApp · Telegram · Discord · Slack |
->>>>>>> parent of 07059770b (chore: the live check's changelog entries folded in, metrics refreshed)
+| **~1345K LOC** (1061K Python code + 61K JS) | **42,165 tests** (2,465 test files) | **7,355+ commits** across 6 packages | Web · TUI · CLI · WhatsApp · Telegram · Discord · Slack |
 
 ---
 
