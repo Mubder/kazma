@@ -781,6 +781,9 @@ async def test_restart_parks_a_sending_tool_and_reattaches_research(tmp_path, mo
             done.set()
         return True, "continued"
 
+    # The saved Telegram destination is eligible only once its adapter has
+    # registered. The separate offline-adapter case exercises deferral.
+    monkeypatch.setattr(tr, "_continuer", _fake_continue)
     monkeypatch.setattr(tr, "continue_turn", _fake_continue)
     tr._left.clear()
     snap = _FakeSnap(values={"messages": [], "task_status": "in_progress"})

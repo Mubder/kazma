@@ -1,5 +1,5 @@
-## Retry unavailable checkpoints independently (2026-12-15)
+## Retry unavailable checkpoints independently (2026-12-16)
 
-**Tasks** · Startup continues other tasks when one checkpoint cannot be read.
+**Chat** · Startup continues other tasks when one checkpoint cannot be read.
 
-Recovery waits for the graph and saver to become available, then revisits only deferred chats and checks their permissions again.
+Recovery checks deferred chats again every 30 seconds. After 60 attempts it logs a warning and leaves the checkpoints intact.

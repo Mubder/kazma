@@ -1,5 +1,5 @@
-## Keep detached replies in their own turn (2026-12-15)
+## Keep the answer with its approval (2026-12-16)
 
-**Chat** · A late save now checks the identity of the checkpoint before writing a reply.
+**Chat** · An answer after approval or timeout closes the original reply in chat history.
 
-When the next prompt has already taken over, its answer cannot replace the previous reply.
+A web turn interrupted before its first reply can also recover its answer. A late save cannot copy the next question’s answer into the previous reply.

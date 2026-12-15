@@ -1,5 +1,5 @@
-## Plan steps check their evidence (2026-12-15)
+## Check what each tool accomplished (2026-12-16)
 
-**Tasks** · A read cannot close a write or send step.
+**Chat** · A plan can recognize completed documents, calendar changes and other actions from the tools that performed them.
 
-Declared tools and destinations are checked against completed calls. Repeated filler no longer completes a summary.
+An explicit destination still has to match. A filename in a step title can match a file in a subfolder, and a read alone cannot prove a write.

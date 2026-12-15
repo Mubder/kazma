@@ -1398,9 +1398,9 @@ async def tool_worker_node(
                 duration_ms = (time.monotonic() - start) * 1000
                 uncertain_effect = isinstance(exc, EffectUncertain)
                 if not uncertain_effect and state.get("created_at") and state.get("thread_id"):
-                    from kazma_core.safety.side_effects import is_read_only
+                    from kazma_core.safety.side_effects import requires_receipt
 
-                    uncertain_effect = not is_read_only(tc["name"])
+                    uncertain_effect = requires_receipt(tc["name"])
                 if uncertain_effect:
                     # The record keeps the note (it says the call must not be
                     # repeated); the person is told plainly, in their own
@@ -1952,12 +1952,11 @@ async def tool_worker_node(
         # next step's fetches are judged by it (safety.outside_text_fetch). A
         # call that fetched an address read outside text whatever it returned.
         _args_by_call = {str(tc.get("id") or ""): tc.get("arguments") or {} for tc in pending}
-        from kazma_core.agent.task_check import call_target
+        from kazma_core.agent.task_check import call_targets
 
         for _tr in results:
-            digest = call_target(_args_by_call.get(str(_tr.get("tool_call_id") or "")))
-            if digest:
-                _tr["target_digest"] = digest
+            _tr.update(call_targets(_args_by_call.get(str(_tr.get("tool_call_id") or "")),
+                                    str(_tr.get("name") or ""), _tr.get("content", "")))
             _seen.record(str(_tr.get("name") or ""), _tr.get("content"),
                          is_error=bool(_tr.get("is_error")),
                          args=_args_by_call.get(str(_tr.get("tool_call_id") or "")))
@@ -2173,7 +2172,7 @@ async def tool_worker_node(
                 proofs.pop(cid, None)
                 if isinstance(old, dict) and _is_successful_tool_result(old) and old.get("iteration") is not None:
                     proofs[cid] = {k: old[k] for k in (
-                        "name", "iteration", "completed_at", "target_digest", "effect_id"
+                        "name", "iteration", "completed_at", "target_digest", "leaf_digest", "effect_id"
                     ) if k in old}
 
         def _is_task_plan_claim(tr_obj: Any) -> bool:

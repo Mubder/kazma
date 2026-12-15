@@ -434,7 +434,27 @@ def _thread_has_live_gate(thread_id: str) -> bool:
         return False
 
 
-def resolve_reply_turn(thread_id: str, session_id: str = "") -> str:
+def open_reply_matches_question(thread_id: str, session_id: str, reply_id: str, uid: str) -> bool:
+    """An older gateway pause can have a separate reply ID. Require the
+    trailing open row and the stored identity of its own question."""
+    if not session_id or current_reply_turn(thread_id) not in ("", reply_id):
+        return False
+    session = _store().get(session_id)
+    if getattr(session, "thread_id", "") != thread_id:
+        return False
+    rows = getattr(session, "messages", None) or []
+    if not rows or not isinstance(rows[-1], dict):
+        return False
+    last = rows[-1]
+    if last.get("role") != "assistant" or last.get("turn_id") != reply_id or not last.get(_OPEN):
+        return False
+    for row in reversed(rows):
+        if isinstance(row, dict) and row.get("role") == "user":
+            return row.get("turn_uid") == uid
+    return False
+
+
+def resolve_reply_turn(thread_id: str, session_id: str = "", checkpoint_uid: str = "") -> str:
     """Turn id to write under on a RESUME request (approve / steer).
 
     A resume is a separate HTTP request from the prompt that started the
@@ -445,7 +465,7 @@ def resolve_reply_turn(thread_id: str, session_id: str = "") -> str:
     1. the in-memory open id for this thread (normal case);
     2. the ``turn_id`` of a trailing assistant row still marked ``open``
        (survives a process restart during a HITL pause);
-    3. a fresh id (nothing to join — genuinely a new reply).
+    3. the checkpoint or trailing question’s turn id before a first reply, else a fresh id.
     """
     tid = current_reply_turn(thread_id)
     if tid:
@@ -457,6 +477,8 @@ def resolve_reply_turn(thread_id: str, session_id: str = "") -> str:
                 if not isinstance(m, dict):
                     continue
                 if (m.get("role") or "") != "assistant":
+                    if m.get("role") == "user" and m.get("turn_uid"):
+                        return open_reply_turn(thread_id, checkpoint_uid or str(m["turn_uid"]))
                     # Only a TRAILING assistant row can belong to an
                     # in-flight turn; a user row below it means the open
                     # marker is stale.
@@ -492,7 +514,7 @@ def resolve_reply_turn(thread_id: str, session_id: str = "") -> str:
                 break
         except Exception:
             logger.debug("[reply_sink] open-row adoption failed", exc_info=True)
-    return open_reply_turn(thread_id)
+    return open_reply_turn(thread_id, checkpoint_uid)
 
 
 def reset_reply_turns() -> None:

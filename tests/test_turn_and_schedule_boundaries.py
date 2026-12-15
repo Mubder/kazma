@@ -95,3 +95,35 @@ async def test_job_must_still_be_due_after_queue(tmp_path, shift):
         assert not sched.active_fire_count()
     finally:
         await store.close()
+
+
+@pytest.mark.parametrize("kind", ["task", "reminder"])
+async def test_due_job_waiting_for_a_slot_keeps_its_window(tmp_path, kind):
+    import asyncio
+    from datetime import UTC, datetime
+
+    from kazma_core.cron.scheduler import CronScheduler
+    from kazma_core.cron.store import FireResult, SQLiteCronStore
+    from tests.test_cron_clock import _FakeClock
+    from tests.test_cron_fire_record import _insert
+
+    clock = _FakeClock(datetime(2027, 1, 1, tzinfo=UTC))
+    store = SQLiteCronStore(db_path=str(tmp_path / "cron.db"), clock=clock)
+    await store.init()
+    sched = CronScheduler(store=store)
+    sched._running = True
+    sched._sem = asyncio.Semaphore(0)
+    sched._produce = AsyncMock(return_value=FireResult(success=True, outcome="delivering", body="ready"))
+    sched._drain_deliveries = AsyncMock()
+    sched._drain_alerts = AsyncMock()
+    try:
+        await _insert(store, job_id="queued", timing="daily at 9am", next_run=clock.now().isoformat(),
+                      kind=kind, catchup_seconds=60)
+        await sched._poll_once()
+        clock.advance(300)
+        sched._sem.release()
+        await asyncio.gather(*sched._exec_tasks)
+        sched._produce.assert_awaited_once()
+        assert await store.lateness(since=0) == [300.0]
+    finally:
+        await store.close()

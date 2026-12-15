@@ -1063,6 +1063,7 @@ class CronScheduler:
             # the rest for later passes: 50 reminders due at once took 13
             # passes -- six minutes at the default interval (SCH-E14).
             self._in_flight.add(job.job_id)
+            job.queued_at = now
             exec_task = asyncio.create_task(self._execute_bounded(job, sem), name=f"cron-exec-{job.job_id}")
             self._exec_tasks.add(exec_task)
             exec_task.add_done_callback(self._exec_done(job.job_id))
@@ -1113,6 +1114,8 @@ class CronScheduler:
         from kazma_core.spaces.scope import space_of_record
         from kazma_core.spaces.space_limits import SpaceOverLimit
 
+        if job.queued_at is None:
+            job.queued_at = self._clock.now()
         if not self._takes_a_slot(job):
             async with sem:
                 await self._execute(job)
@@ -1196,7 +1199,7 @@ class CronScheduler:
         lease = max(_FIRE_LEASE_MIN_S, float(settings.task_budget_seconds) + _FIRE_LEASE_MARGIN_S)
         claimed = await self._store.claim_job(job.job_id, owner=self._owner, lease_seconds=lease,
                                               expected_version=job.version,
-                                              default_catchup_s=settings.catchup_seconds)
+                                              default_catchup_s=settings.catchup_seconds, queued_at=job.queued_at)
         if not claimed:
             self._in_flight.discard(job.job_id)
             logger.debug("[CronScheduler] %s claimed by another instance or changed — skipping", job.job_id)

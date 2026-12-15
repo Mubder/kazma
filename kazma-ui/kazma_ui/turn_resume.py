@@ -54,6 +54,7 @@ __all__ = ["continue_turn", "cut_turns", "forget_cut_turn", "register_chat_app_c
 RESUME_WINDOW_S = 30 * 60.0
 #: Wait this long after start before continuing: the chat apps connect first.
 START_DELAY_S = 30.0
+_MAX_START_PASSES = int(RESUME_WINDOW_S / START_DELAY_S)
 _CHAT_APPS = frozenset(PLATFORMS)
 
 #: thread_id -> the cut turn left to the owner (the runs adapter lists them).
@@ -70,6 +71,7 @@ class CutTurn:
     target: str = ""
     user_text: str = ""
     unknown: list[str] = field(default_factory=list)   # tools whose effect is unknown
+    turn_uid: str = ""
 
     @property
     def safe(self) -> bool:
@@ -219,6 +221,7 @@ async def _find_cut_turns(checkpointer: Any, graph: Any, now: float | None = Non
         platform = str(routing.get("platform") or "web").lower()
         unknown = await asyncio.to_thread(_open_effects, thread_id, _created_epoch(values.get("created_at")))
         turn = CutTurn(thread_id=thread_id, at=at, next=tuple(snapshot.next), platform=platform,
+                       turn_uid=str(values.get("turn_uid") or ""),
                        target=str(routing.get("delivery_target") or ""),
                        user_text=_last_user_text(values.get("messages") or []), unknown=unknown)
         if archived_chat:
@@ -385,8 +388,8 @@ async def continue_turn(graph: Any, turn: CutTurn, *, drive: Any = None) -> tupl
         # pass binds nothing, and the chat store is each space's.
         with as_the_asker(whose):
             session = await asyncio.to_thread(lambda: get_session_manager().get_by_thread_id(turn.thread_id))
-            session_id = getattr(session, "id", "") or ""
-            reply_turn = await asyncio.to_thread(resolve_reply_turn, turn.thread_id, session_id)
+            session_id = getattr(session, "session_id", "") or ""
+            reply_turn = await asyncio.to_thread(resolve_reply_turn, turn.thread_id, session_id, turn.turn_uid)
             task = asyncio.create_task(drive(graph, None, config, thread_id=turn.thread_id,
                                              session_id=session_id, reply_turn_id=reply_turn))
     register_turn(turn.thread_id, task)
@@ -525,6 +528,7 @@ async def _continue_running_task(
         target=target,
         user_text=_last_user_text(values.get("messages") or []) or (led.goal or "")[:200],
         unknown=unknown,
+        turn_uid=str(values.get("turn_uid") or ""),
     )
     if unknown:
         parked, question = None, ""
@@ -662,7 +666,9 @@ async def resume_cut_turns(graph_getter: Any, checkpointer_getter: Any, *, delay
 
     total = 0
     only: set[str] | None = None
-    while not await sleep_or_shutdown(delay_s):
+    for _ in range(_MAX_START_PASSES):
+        if await sleep_or_shutdown(delay_s):
+            break
         delay_s = START_DELAY_S
         try:
             graph, checkpointer = graph_getter(), checkpointer_getter()
@@ -676,6 +682,10 @@ async def resume_cut_turns(graph_getter: Any, checkpointer_getter: Any, *, delay
         if not deferred:
             break
         only = deferred
+    else:
+        logger.warning("[turn_resume] startup retry limit reached after %d passes (%s). "
+                       "Automatic recovery has ended. Checkpoints remain available.",
+                       _MAX_START_PASSES, f"{len(only)} deferred chats" if only else "service unavailable")
     return total
 
 

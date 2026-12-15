@@ -66,6 +66,19 @@ def _format_progress_note(led: Any) -> str:
     return " · ".join(parts) if parts else str(led.task_state or "running")
 
 
+def _child_progress(child: dict[str, Any], since: dict[str, float], created: float | None) -> float:
+    """Use the same stage/count changes and worker events as the child's own run."""
+    from kazma_core.runs import progress
+
+    key = child.get("id")
+    changed = float(child.get("progress_at") or created or 0)
+    if child.get("kind") == "swarm":
+        stamp = progress.last(f"swarm_task:{key}")
+        return max(changed, stamp[0]) if stamp else changed
+    prefix = "session" if child.get("kind") == "research" else "job"
+    return max(changed, since.get(f"{prefix}:{key}", 0))
+
+
 class _ChatTaskAdapter:
     STATE_MAP: dict[str, str] = {
         "running": RunState.RUNNING,
@@ -114,14 +127,22 @@ class _ChatTaskAdapter:
                     for led in [*active, *kept_done]]
 
         ledgers = await asyncio.to_thread(_load)
-        return [self._to_run(led, owner_alive=driven) for led, driven in ledgers]
+        since = {}
+        if any(child.get("kind") in ("research", "crawl") for led, driven in ledgers
+               if driven is not None for child in led.child_runs or []):
+            from kazma_core.runs.adapters.research import _monitor_since
 
-    def _to_run(self, led: Any, *, owner_alive: bool | None = None) -> Run:
+            since = await asyncio.to_thread(_monitor_since)
+        return [self._to_run(led, owner_alive=driven, since=since) for led, driven in ledgers]
+
+    def _to_run(self, led: Any, *, owner_alive: bool | None = None,
+                since: dict[str, float] | None = None) -> Run:
         native = str(led.task_state or "running").lower()
         state = RunState(self.STATE_MAP.get(native, RunState.UNKNOWN))
         created = float(led.task_created_at or 0.0) or float(led.updated_at or 0.0) or None
         updated = float(led.updated_at or 0.0) or None
         progress = updated
+        bounded = False
         if native == "running":
             from kazma_core.agent.task_ledger import live_child_runs
 
@@ -130,7 +151,11 @@ class _ChatTaskAdapter:
             if children and not active:
                 state = RunState.WAITING_HUMAN
             if active:
-                progress = min(float(child.get("progress_at") or updated or 0) for child in active)
+                progress = min(_child_progress(child, since or {}, created) for child in active)
+            elif not children:
+                from kazma_core.agent.supervisor_watchdog import bounded_call_active
+
+                bounded = bounded_call_active(led.thread_id)
         ended = updated if native in _TERMINAL_STATES else None
         done_cnt = sum(1 for s in (led.steps or []) if getattr(s, "status", "") == "done")
         return Run(
@@ -144,6 +169,7 @@ class _ChatTaskAdapter:
             progress_at=progress,
             progress_note=_format_progress_note(led),
             owner_alive=owner_alive,
+            bounded_call=bounded,
             ended_at=ended,
             version=f"{done_cnt}/{len(led.steps or [])}:g{int(led.stop_gen or 0)}",
             link="/",

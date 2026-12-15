@@ -1,5 +1,5 @@
-## Blocked plans stay unfinished (2026-12-15)
+## Finish a plan after a step is skipped (2026-12-16)
 
-**Tasks** · A plan with blocked steps no longer reports success.
+**Chat** · Keeping a plan read-only or skipping an uncertain action leaves that step out of future continuations.
 
-The first blocked step remains available and responses preserve approval refusals.
+When the remaining work is complete, the plan ends. A step still waiting on missing information stays unfinished.

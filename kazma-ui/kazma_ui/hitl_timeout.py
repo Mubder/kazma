@@ -492,9 +492,9 @@ async def _close_departed_card(graph: Any, config: dict[str, Any], thread_id: st
     session_id = await asyncio.to_thread(resolve_session_id, thread_id)
     if not session_id:
         session_id = await asyncio.to_thread(ensure_session_for_thread, thread_id)
-    turn_id = await asyncio.to_thread(resolve_reply_turn, thread_id, session_id)
     snapshot = await graph.aget_state(config)
     values = dict(getattr(snapshot, "values", None) or {})
+    turn_id = await asyncio.to_thread(resolve_reply_turn, thread_id, session_id, str(values.get("turn_uid") or ""))
     text = await asyncio.to_thread(_departed_text, str(getattr(whose, "asker", "") or ""), values)
     await close_chat_card(thread_id, gate_id=interrupt_id, payload=dict(payload or {}),
                           session_id=session_id, turn_id=turn_id)
@@ -532,9 +532,9 @@ async def _close_the_turn(graph: Any, config: dict[str, Any], thread_id: str, wh
     session_id = await asyncio.to_thread(resolve_session_id, thread_id)
     if not session_id:
         session_id = await asyncio.to_thread(ensure_session_for_thread, thread_id)
-    turn_id = await asyncio.to_thread(resolve_reply_turn, thread_id, session_id)
     snapshot = await graph.aget_state(config)
     values = dict(getattr(snapshot, "values", None) or {})
+    turn_id = await asyncio.to_thread(resolve_reply_turn, thread_id, session_id, str(values.get("turn_uid") or ""))
     text = (await asyncio.to_thread(_departed_text, str(getattr(whose, "asker", "") or ""), values)
             if whose is not None else _unread_text(values))
     await record_gate_decision(

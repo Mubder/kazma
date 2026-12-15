@@ -135,3 +135,63 @@ async def test_whatsapp_waits_for_late_chat_adapter(monkeypatch, origin):
     assert graph.aget_state.await_count == 2
     resume.continue_turn.assert_awaited_once()
     assert resume.continue_turn.await_args.args[1].target == "whatsapp:42"
+
+
+@pytest.mark.parametrize("cause", ["unreadable", "offline"])
+async def test_restart_retries_end_with_a_warning(monkeypatch, caplog, cause):
+    from kazma_core import shutdown
+
+    runtime(monkeypatch, cause)
+    graph = SimpleNamespace(aget_state=AsyncMock(side_effect=OSError("busy")))
+    if cause == "offline":
+        from kazma_core.agent import effect_journal
+
+        monkeypatch.setattr(effect_journal, "pending_receipts", lambda led, since: [])
+        monkeypatch.setattr(resume, "_continuer", None)
+        graph.aget_state = AsyncMock(return_value=snapshot(
+            _gateway={"platform": "whatsapp", "delivery_target": "whatsapp:42"}))
+    monkeypatch.setattr(resume, "_find_cut_turns", AsyncMock(return_value=[]))
+
+    async def shutdown_after_many_passes(delay):
+        return graph.aget_state.await_count >= 100
+
+    monkeypatch.setattr(shutdown, "sleep_or_shutdown", shutdown_after_many_passes)
+    assert await resume.resume_cut_turns(lambda: graph, lambda: object()) == 0
+    assert 1 < graph.aget_state.await_count < 100
+    assert "retry limit" in caplog.text
+
+
+@pytest.mark.parametrize("kind", ["crawl", "research", "swarm"])
+async def test_child_progress_during_one_running_state(monkeypatch, kind):
+    from kazma_core.runs import progress
+    from kazma_core.runs.adapters import chat_task, research
+
+    led, = runtime(monkeypatch, "parent")
+    led.upsert_child_run(kind, "child", "running")
+    led.child_runs[0]["progress_at"] = 100
+    monkeypatch.setattr("kazma_core.agent.task_liveness.task_is_driven", lambda tid: True)
+    monkeypatch.setattr(research, "_monitor_since", lambda: {"session:child": 750, "job:child": 750})
+    monkeypatch.setattr(progress, "last", lambda key: (750, "working") if key == "swarm_task:child" else None)
+    runs = await chat_task.ADAPTER.list_runs(800, window_s=0)
+    assert runs[0].progress_at == 750
+
+
+@pytest.mark.parametrize("phase", ["model", "tool:shell_exec"])
+async def test_bounded_call_is_not_a_stalled_plan(phase):
+    from kazma_core.agent import supervisor_watchdog as watchdog
+    from kazma_core.runs.adapters.chat_task import ADAPTER
+    from kazma_core.runs.contract import Verdict, judge
+    from kazma_core.runs.kinds import KINDS
+
+    led = TaskLedger(thread_id="bounded", task_id="plan", task_state="running", updated_at=100)
+
+    def verdict():
+        return judge(ADAPTER._to_run(led, owner_alive=True), KINDS["chat_task"], 800)
+
+    try:
+        async with watchdog.heartbeat_ticker("bounded", phase, deadline_s=1200):
+            assert verdict() == Verdict.OK
+        watchdog.record_heartbeat("bounded", phase)
+        assert verdict() == Verdict.STALLED
+    finally:
+        watchdog.reset_heartbeat("bounded")

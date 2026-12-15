@@ -108,11 +108,18 @@ _TOOL_DEFS: list[dict[str, Any]] = [
 ]
 
 
+_SUMMARY = {
+    "en": "The report compares project licenses, approval requirements and how each system keeps user data separate.",
+    "ar": "يقارن التقرير بين تراخيص المشاريع ومتطلبات الموافقة وكيفية فصل بيانات كل مستخدم عن الآخرين.",
+}
+
+
 class _SevenStepScriptedLLM:
     """Scripted model: creates 7-step plan, stops early after step 2 and step 5,
     and finishes 7/7 only if TASK_CHECK nudges it back."""
 
-    def __init__(self) -> None:
+    def __init__(self, lang: str = "en") -> None:
+        self.lang = lang
         self.phase = 0
         self.step_cursor = 1
         self.early_stops = 0
@@ -155,7 +162,7 @@ class _SevenStepScriptedLLM:
                         _TC(
                             id=self._next_id(),
                             name="task_plan",
-                            arguments={"action": "done", "step_id": sid, "output": "S" * 240},
+                            arguments={"action": "done", "step_id": sid, "output": _SUMMARY[self.lang]},
                         )
                     ],
                 )
@@ -240,7 +247,7 @@ async def test_stage2_acceptance_7_of_7_across_real_mouths_en_and_ar(tmp_path, m
     from kazma_core.agent.turn import run_agent_turn
 
     cs_mod, tl = _setup_env(tmp_path, monkeypatch, enabled=True)
-    llm = _SevenStepScriptedLLM()
+    llm = _SevenStepScriptedLLM(lang)
     tid = f"t-m13-{mouth}-{lang}"
 
     try:
@@ -417,7 +424,7 @@ async def test_stage2_no_plan_bounce_then_records_plan_en_and_ar(tmp_path, monke
                         _TC(
                             id="c_done",
                             name="task_plan",
-                            arguments={"action": "done", "step_id": "s1", "output": "D" * 240},
+                            arguments={"action": "done", "step_id": "s1", "output": _SUMMARY[lang]},
                         )
                     ],
                 )

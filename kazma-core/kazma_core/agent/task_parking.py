@@ -445,6 +445,8 @@ def _apply_effect_uncertain_answer(ledger: TaskLedger, user_text: str, *,
                     break
         elif decision == "skip":
             target_step.status = "blocked"
+            target_step.settled_by_user = True
+            target_step.pending_claim = {}
             target_step.blocked_reason = "Skipped by user after uncertain effect."
             for nxt in ledger.steps:
                 if nxt.status == "pending":

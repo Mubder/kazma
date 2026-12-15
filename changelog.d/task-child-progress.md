@@ -1,5 +1,5 @@
-## Report stalled dependencies (2026-12-15)
+## Track progress while a task waits (2026-12-16)
 
-**Tasks** · A waiting task can now show as stalled even when its turn is still alive.
+**Chat** · New crawl results, research stages and swarm activity count toward a waiting task’s progress.
 
-Polling the same child state leaves the progress clock unchanged. A swarm paused for approval remains a human wait.
+A tool or model call within its own time limit can finish without a stall alert. Polling unchanged work still leaves the progress clock alone.

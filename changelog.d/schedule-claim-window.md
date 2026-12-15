@@ -1,5 +1,5 @@
-## Check the schedule again when work starts (2026-12-15)
+## Keep reminders queued on time (2026-12-16)
 
-**Scheduling** · A queued job must still be due and within its catch-up window when the scheduler claims it.
+**Chat apps** · A job queued within its catch-up window still runs if it has to wait for a free slot.
 
-An early occurrence remains pending and an expired one follows the usual missed-job process on the next poll.
+The scheduler checks the stored occurrence again before it starts. Jobs already late beyond the window when first seen are still recorded as missed.

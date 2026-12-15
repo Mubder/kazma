@@ -14,6 +14,7 @@ import json
 import logging
 import sqlite3
 import time
+import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import closing
 from contextvars import ContextVar
@@ -28,6 +29,7 @@ logger = logging.getLogger(__name__)
 #: ``sqlite3.connect``'s wait for the write lock. A follow still inside its
 #: request is younger than the pinned-request timeout plus this.
 _CONNECT_TIMEOUT_S = 5
+_PROCESS = uuid.uuid4().hex
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS tool_effects (
@@ -190,10 +192,13 @@ class _EffectJournal:
                 ("turn_id", "TEXT NOT NULL DEFAULT ''"),
                 ("space", "TEXT NOT NULL DEFAULT ''"),
                 ("operation", "TEXT NOT NULL DEFAULT ''"),
+                ("attempt", "TEXT NOT NULL DEFAULT ''"),
+                ("replay_id", "TEXT NOT NULL DEFAULT ''"),
                 ("task_id", "TEXT NOT NULL DEFAULT ''"),
                 ("step_id", "TEXT NOT NULL DEFAULT ''"),
             ))
             conn.execute("CREATE INDEX IF NOT EXISTS effect_operation ON tool_effects(operation)")
+            conn.execute("CREATE INDEX IF NOT EXISTS effect_replay ON tool_effects(replay_id) WHERE replay_id != ''")
             ready = True
             return conn
         finally:
@@ -226,29 +231,22 @@ class _EffectJournal:
         self, effect_id: str, request_hash: str, thread_id: str, tool: str,
         *, turn_id: str = "", space: str = "", operation: str = "",
         proof: dict[str, str] | None = None, task_id: str = "", step_id: str = "",
-        retries: frozenset[str] = frozenset(),
+        retries: frozenset[str] = frozenset(), attempt: str = "", recover: bool = False,
     ) -> dict[str, Any] | None:
         with closing(self._connect()) as conn:
             with conn:
                 conn.execute("BEGIN IMMEDIATE")
                 if operation:
-                    previous = conn.execute(
-                        "SELECT effect_id FROM tool_effects WHERE effect_id = ? OR operation = ? "
-                        "ORDER BY (effect_id = ?) DESC LIMIT 1", (effect_id, operation, effect_id),
-                    ).fetchone()
-                    if previous and previous[0] != effect_id and previous[0] in retries:
-                        # The plan's owner approved one fresh attempt. Keep the old
-                        # receipt intact, transferring only the logical reservation.
-                        conn.execute("UPDATE tool_effects SET operation = '' WHERE effect_id = ?", (previous[0],))
-                    elif previous:
-                        effect_id = previous[0]
+                    effect_id = self._reserve_operation(
+                        conn, effect_id, operation, step_id, retries, attempt, recover,
+                    )
                 if proof is not None:
                     proof["effect_id"] = effect_id
                 cur = conn.execute(
                     "INSERT OR IGNORE INTO tool_effects "
-                    "(effect_id, request_hash, thread_id, tool, state, started_at, turn_id, space, operation, task_id, step_id) "
-                    "VALUES (?, ?, ?, ?, 'started', ?, ?, ?, ?, ?, ?)",
-                    (effect_id, request_hash, thread_id, tool, time.time(), turn_id or "", space or "", operation, task_id, step_id),
+                    "(effect_id, request_hash, thread_id, tool, state, started_at, turn_id, space, operation, task_id, step_id, attempt) "
+                    "VALUES (?, ?, ?, ?, 'started', ?, ?, ?, ?, ?, ?, ?)",
+                    (effect_id, request_hash, thread_id, tool, time.time(), turn_id or "", space or "", operation, task_id, step_id, attempt),
                 )
                 if cur.rowcount == 1:
                     return None
@@ -268,15 +266,62 @@ class _EffectJournal:
                     raise EffectUncertain("The saved effect result is invalid; dispatch was withheld.", kind="recorded")
                 return result
 
+    @staticmethod
+    def _reserve_operation(
+        conn: sqlite3.Connection, effect_id: str, operation: str, step_id: str,
+        retries: frozenset[str], attempt: str, recover: bool,
+    ) -> str:
+        """Under the admission lock, replay each prior write once per recovery.
+
+        Uncertainty fences the whole request even if its step is ambiguous.
+        Success belongs to a step (or a scheduled occurrence). A new call in
+        the same attempt is deliberate. Remember a recovery call's own ID
+        too, in case its checkpoint is replayed before the next call.
+        """
+        exact = conn.execute(
+            "SELECT effect_id FROM tool_effects WHERE effect_id = ? OR (replay_id != '' AND replay_id = ?)",
+            (effect_id, effect_id),
+        ).fetchone()
+        if exact:
+            # An exact replay also consumes this receipt for the new
+            # attempt. Don't give it to a later deliberate call again.
+            if recover:
+                conn.execute("UPDATE tool_effects SET attempt = ? WHERE effect_id = ?", (attempt, exact[0]))
+            return exact[0]
+        previous = conn.execute(
+            "SELECT effect_id FROM tool_effects WHERE operation = ? AND "
+            "(state = 'started' OR json_extract(result_json, '$.effect_uncertain')) LIMIT 1",
+            (operation,),
+        ).fetchone()
+        if previous:
+            if previous[0] not in retries:
+                return previous[0]
+            # A human approved a new attempt. Keep the original receipt.
+            conn.execute("UPDATE tool_effects SET operation = '' WHERE effect_id = ?", (previous[0],))
+            return effect_id
+        if recover:
+            prior = conn.execute(
+                "SELECT effect_id FROM tool_effects WHERE operation = ? AND step_id = ? AND attempt != ? "
+                "AND state = 'completed' AND NOT coalesce(json_extract(result_json, '$.is_error'), 0) "
+                "AND NOT coalesce(json_extract(result_json, '$.refused'), 0) "
+                "ORDER BY rowid LIMIT 1", (operation, step_id, attempt),
+            ).fetchone()
+            if prior:
+                conn.execute("UPDATE tool_effects SET attempt = ?, replay_id = ? WHERE effect_id = ?",
+                             (attempt, effect_id, prior[0]))
+                return prior[0]
+        return effect_id
+
     def finish(self, effect_id: str, result: dict[str, Any]) -> None:
         encoded = json.dumps(result, ensure_ascii=False, allow_nan=False)
+        release = bool(result.get("refused") or result.get("is_error")) and not result.get("effect_uncertain")
         with closing(self._connect()) as conn:
             with conn:
                 cur = conn.execute(
                     "UPDATE tool_effects SET state = 'completed', result_json = ?, completed_at = ?, "
                     "operation = CASE WHEN ? THEN '' ELSE operation END "
                     "WHERE effect_id = ? AND state = 'started'",
-                    (encoded, time.time(), bool(result.get("refused") and not result.get("effect_uncertain")), effect_id),
+                    (encoded, time.time(), release, effect_id),
                 )
                 if cur.rowcount != 1:
                     raise EffectUncertain(
@@ -452,7 +497,7 @@ def _binding(state: dict[str, Any], name: str, arguments: dict[str, Any]) -> tup
 
 
 def _operation(state: dict[str, Any], tool: str, request_hash: str, task_id: str) -> str:
-    """Collapse reissued writes within one plan or, without a plan, one turn."""
+    """Group identical requests for uncertainty checks across call IDs."""
     if state.get("_explicit_operation"):
         return ""  # execute_operation has its own deliberate operation id
     scope = ["plan", task_id] if task_id else ["turn", str(state["created_at"])]
@@ -467,11 +512,10 @@ async def execute_effect(
     *, proof: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Dispatch reads normally; fence checkpoint replays of mutating tools."""
-    from kazma_core.safety.side_effects import is_read_only
+    from kazma_core.safety.side_effects import requires_receipt
 
     name = str(call.get("name") or "")
-    read_only = is_read_only(name)
-    if read_only:
+    if not requires_receipt(name):
         return await executor.execute(name, arguments)
     try:
         identity = _effect_identity(state, call)
@@ -496,12 +540,16 @@ async def execute_effect(
         # The turn id is a ContextVar: read it here, not in the worker thread.
         turn_id = current_turn_id()
         task_id, step_id, retries = await asyncio.to_thread(_binding, state, name, arguments)
+        attempt = hashlib.sha256(json.dumps(
+            [_PROCESS, state["created_at"], state.get("turn_uid")], default=str,
+        ).encode()).hexdigest()
         cached = await asyncio.to_thread(
             journal.begin, identity, request_hash,
             str(state.get("thread_id") or ""), name,
             turn_id=turn_id, space=space_of_state(state),
             operation=_operation(state, name, request_hash, task_id), proof=proof,
-            task_id=task_id, step_id=step_id, retries=retries,
+            task_id=task_id, step_id=step_id, retries=retries, attempt=attempt,
+            recover=bool(step_id or state.get("scheduled_occurrence")),
         )
     except EffectUncertain as exc:
         raise exc.for_call(name, arguments)

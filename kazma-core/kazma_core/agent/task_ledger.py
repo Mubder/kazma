@@ -165,6 +165,7 @@ class LedgerStep:
     pending_claim: dict[str, Any] = field(default_factory=dict)
     expected_tool: str = ""
     target_digest: str = ""
+    settled_by_user: bool = False
 
     @property
     def title(self) -> str:
@@ -182,6 +183,8 @@ class LedgerStep:
             "blocked_reason": str(self.blocked_reason or ""),
             "result": self.result,
         }
+        if self.settled_by_user:
+            out["settled_by_user"] = True
         if self.expected_tool:
             out["expected_tool"] = self.expected_tool
         if self.target_digest:
@@ -208,6 +211,7 @@ class LedgerStep:
             kind=kind,
             opened_at_iter=int(raw.get("opened_at_iter") or 0),
             evidence=dict(ev) if isinstance(ev, dict) else {},
+            settled_by_user=raw.get("settled_by_user") is True,
             blocked_reason=str(raw.get("blocked_reason") or ""),
             expected_tool=str(raw.get("expected_tool") or ""),
             target_digest=str(raw.get("target_digest") or ""),

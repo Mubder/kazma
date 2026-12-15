@@ -328,3 +328,96 @@ def test_an_aborted_partial_answer_is_kept(store: _Store, monkeypatch: pytest.Mo
 def test_negative_control_without_the_close_the_turn_stays_open(store: _Store, monkeypatch: pytest.MonkeyPatch) -> None:
     _aborted_row(store, monkeypatch, close=False)
     assert "thread-1" in reply_sink.open_turns_snapshot(), "the watchdog's stuck-open report"
+
+
+@pytest.mark.parametrize("mode", ["approval", "timeout"])
+async def test_gateway_pause_and_answer_share_one_row(store, mode):
+    class GatewayGraph(_Graph):
+        async def aget_state(self, config):
+            self.snap.values["turn_uid"] = "graph-turn"
+            return self.snap
+
+    graph = GatewayGraph()
+    config = {"configurable": {"thread_id": "thread-1", "checkpoint_ns": ""}}
+    assert await close_turn(graph, config, session_id="sess-1", interrupted=True, streamed_text=STUB)
+    reply_sink.reset_reply_turns()
+    if mode == "approval":
+        await invoke_turn(graph, object(), config, session_id="sess-1")
+    else:
+        turn = reply_sink.resolve_reply_turn("thread-1", "sess-1")
+        graph.snap = _Snap(FINAL, paused=False)
+        assert await close_turn(graph, config, session_id="sess-1", turn_id=turn)
+    rows = _assistant_rows(store)
+    assert len(rows) == 1 and FINAL in rows[0]["content"] and not rows[0].get("open")
+    assert rows[0]["turn_id"] == "graph-turn"
+
+
+async def test_restart_before_first_reply_row_saves_answer(store, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from kazma_core import checkpoint_retention
+    from kazma_ui import active_turns, session_manager, turn_resume
+
+    async def listing(config, *, limit):
+        yield SimpleNamespace(config={"configurable": {"thread_id": "thread-1", "checkpoint_id": "cut"}})
+
+    graph = _Graph()
+    graph.snap = _Snap("", paused=False)
+    graph.snap.next = ("respond",)
+    graph.snap.values["turn_uid"] = "cut-turn"
+    monkeypatch.setattr(checkpoint_retention, "checkpoint_time", lambda key: 100)
+    monkeypatch.setattr(turn_resume, "_chat_archived", lambda tid: False)
+    monkeypatch.setattr(turn_resume, "_open_effects", lambda *args: [])
+    monkeypatch.setattr(turn_resume, "_whose_turn_goes_on", AsyncMock(return_value=(None, "")))
+    monkeypatch.setattr(session_manager, "get_session_manager", lambda: SimpleNamespace(
+        get_by_thread_id=lambda tid: store.session))
+    turn, = await turn_resume._find_cut_turns(SimpleNamespace(alist=listing), graph, now=101)
+
+    async def drive(g, inp, config, **kw):
+        assert kw["session_id"] == store.session.session_id
+        g.snap = _Snap(FINAL, paused=False)
+        g.snap.values["turn_uid"] = "cut-turn"
+        return await close_turn(g, config, session_id=kw["session_id"], turn_id=kw["reply_turn_id"])
+
+    assert (await turn_resume.continue_turn(graph, turn, drive=drive))[0]
+    assert await active_turns.get_active_turn("thread-1")
+    row, = _assistant_rows(store)
+    assert row["turn_id"] == "cut-turn" and FINAL in row["content"] and not row.get("open")
+
+
+@pytest.mark.parametrize("uid", ["graph-turn", "later-turn"])
+async def test_legacy_pause_is_linked_only_by_its_own_question(store, uid):
+    store.session.messages[0]["turn_uid"] = "graph-turn"
+    turn = reply_sink.open_reply_turn("thread-1", "old-reply")
+    assert persist_reply("sess-1", turn, STUB, interrupted=True, thread_id="thread-1")
+    graph = _Graph()
+    graph.snap = _Snap(FINAL, paused=False)
+    graph.snap.values["turn_uid"] = uid
+    saved = await close_turn(graph, {}, thread_id="thread-1", session_id="sess-1", turn_id=turn)
+    assert saved == (uid == "graph-turn")
+    row, = _assistant_rows(store)
+    assert (FINAL in row["content"]) == saved
+    assert bool(row.get("open")) != saved
+
+
+async def test_timeout_without_an_open_row_uses_the_checkpoint_id(store, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from kazma_core.agent import turn_budget
+    from kazma_ui import delivery, hitl_decision, hitl_gate_bridge, hitl_timeout, turn_runtime
+
+    graph = _Graph()
+    graph.snap.values["turn_uid"] = "expired"
+
+    async def end(g, config, thread_id, text):
+        g.snap = _Snap(text, paused=False)
+        g.snap.values["turn_uid"] = "expired"
+
+    monkeypatch.setattr(turn_runtime, "resolve_session_id", lambda tid: "sess-1")
+    monkeypatch.setattr(hitl_decision, "record_gate_decision", AsyncMock())
+    monkeypatch.setattr(hitl_gate_bridge, "settle_thread_gates", AsyncMock())
+    monkeypatch.setattr(delivery, "get_turn_broker", lambda: SimpleNamespace(emit=AsyncMock()))
+    monkeypatch.setattr(turn_budget, "write_turn_end", end)
+    await hitl_timeout._close_the_turn(graph, {}, "thread-1", None, {"tool": "file_write"}, "gate")
+    row, = _assistant_rows(store)
+    assert row["turn_id"] == "expired" and row["content"] and not row.get("open")

@@ -105,3 +105,102 @@ def test_resume_cannot_overwrite_another_resume_or_user_stop(tmp_path):
     stale = store.active_for("test")
     assert task_check.resume_stopped_plan(store, led, "continue")
     assert not task_check.resume_stopped_plan(store, stale, "continue")
+
+
+@pytest.mark.parametrize(("name", "kind"), [
+    ("generate_pptx", "write"), ("generate_markdown_doc", "write"), ("pdf_merge", "write"),
+    ("convert_document", "write"), ("vault_store", "write"), ("create_event", "external"),
+    ("github_create_issue", "external"), ("git_push", "external"),
+    ("browser_navigate", "read"), ("shell_exec", "read"),
+])
+def test_tool_can_prove_its_work(name, kind):
+    assert claim(plan(kind, "step"), {"name": name})
+
+
+@pytest.mark.parametrize(("title", "tool", "args"), [
+    ("Save the summary to summary.md", "file_write", {"path": "reports/summary.md"}),
+    ("احفظ الملخص في ملخص.md", "file_write", {"path": "reports/ملخص.md"}),
+    ("Read https://example.com", "read_url", {"url": "https://example.com/"}),
+    ("Convert to final.pdf", "convert_document", {"file_path": "source.docx", "output_name": "final.pdf"}),
+])
+def test_inferred_destination(title, tool, args):
+    assert claim(plan("read" if tool == "read_url" else "write", title), {"name": tool, "arguments": args})
+
+
+@pytest.mark.parametrize("decision", ["skip", "read_only"])
+async def test_user_settled_steps_do_not_stop_finished_plan(monkeypatch, decision):
+    from unittest.mock import AsyncMock
+
+    from kazma_core.agent.task_parking import _apply_effect_uncertain_answer
+
+    monkeypatch.setattr(task_check, "_steers_that_came", AsyncMock(return_value=[]))
+    monkeypatch.setattr(task_check, "_save_ledger", AsyncMock(return_value=True))
+    led = plan("external", "Send the invoice")
+    led.steps.append(LedgerStep("Summarise", status="done", id="s2", kind="synthesis"))
+    led.task_state = "waiting"
+    if decision == "skip":
+        led.waiting_on = {"kind": "effect_uncertain", "step_id": "s1", "ref": "r"}
+        assert _apply_effect_uncertain_answer(led, "skip") == "skip"
+    else:
+        assert task_check.apply_read_only_answer(led, "yes") == "keep_read_only"
+    led.steps[0] = LedgerStep.from_dict(led.steps[0].to_dict())
+    led.steps[0].blocked_reason = "Translated display text"
+    await task_check._settle_plan(led, {"tool_results": {}}, [], "")
+    assert led.task_state == "done" and not led.stop_reason and not led.next_action
+    assert not task_check._resumable(led)
+    assert led.steps[0].status != "done"
+
+
+def test_registered_destinations_require_matching_proof_and_receipts():
+    from kazma_core.safety.side_effects import requires_receipt
+    from kazma_core.store_registry import TOOL_WRITES
+
+    for name, write in TOOL_WRITES.items():
+        targets = {t for group in write.groups() for t in group.targets}
+        kinds = task_check._proof_kinds(name)
+        if "workspace" in targets:
+            assert "write" in kinds, name
+            assert requires_receipt(name), name
+        if any(t.startswith("external:") and t != "external:web" for t in targets):
+            assert "external" in kinds, name
+            assert requires_receipt(name), name
+        if targets == {"none"}:
+            assert not kinds.intersection(("write", "external")), name
+
+    for name in ("file_read", "web_search", "browser_navigate"):
+        assert task_check._proof_kinds(name) == {"read"}
+    assert not task_check._proof_kinds("task_plan")
+
+
+def test_qualified_path_and_explicit_destinations_are_strict():
+    for title, explicit in (("Save reports/a.md", ""), ("Save", "a.md")):
+        ledger = plan(title=title)
+        ledger.steps[0].target_digest = task_check.target_digest(explicit)
+        assert not claim(ledger, {"name": "file_write", "arguments": {"path": "other/a.md"}})
+    assert not claim(plan("read", "Read https://example.org/path?q=a"),
+                     {"name": "read_url", "arguments": {"url": "https://example.org/path/?q=b"}})
+    assert not claim(plan("external", "Send to one@example.org"),
+                     {"name": "email_send", "arguments": {"to": "two@example.org"}})
+
+
+def test_only_unsettled_work_can_reopen(monkeypatch):
+    from unittest.mock import Mock
+
+    from kazma_core.agent import effect_journal
+
+    led = plan()
+    led.steps.append(LedgerStep("Ask for missing details", id="s2", status="blocked", kind="read",
+                                 blocked_reason="Skipped by user after uncertain effect."))
+    assert task_check.apply_read_only_answer(led, "نعم") == "keep_read_only"
+    led.task_state, led.stop_reason = "stopped", "blocked"
+    monkeypatch.setattr(effect_journal, "pending_receipts", lambda *args: [])
+    assert task_check.resume_stopped_plan(Mock(save=Mock(return_value=True)), led, "كمل")
+    assert [s.status for s in led.steps] == ["blocked", "running"]
+
+
+def test_compact_evidence_preserves_the_destination_without_the_path():
+    proof = task_check.call_targets({"title": "Slides"}, "generate_pptx", "Saved to: reports/summary.pptx")
+    assert "reports" not in str(proof)
+    result = {"name": "generate_pptx", **proof}
+    assert claim(plan(title="Save summary.pptx"), result)
+    assert not claim(plan(title="Save other.pptx"), result)

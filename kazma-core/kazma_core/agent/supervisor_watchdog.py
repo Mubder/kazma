@@ -69,6 +69,17 @@ HEARTBEAT_GRACE_S = 30.0
 _heartbeats: dict[str, float] = {}
 _heartbeat_phases: dict[str, str] = {}
 _hb_lock = threading.Lock()
+# One turn can have several simultaneous bounded calls. Their lifetimes,
+# unlike periodic heartbeats, tell us when a ledger update isn't expected.
+_in_flight: dict[str, dict[object, float]] = {}
+
+
+def bounded_call_active(thread_id: str) -> bool:
+    now = _now()
+    with _hb_lock:
+        return any(now < end for end in _in_flight.get(thread_id, {}).values())
+
+
 # Bounded: heartbeats older than this are swept on write (dead threads).
 _HB_TTL_SECONDS = 3600.0
 
@@ -130,6 +141,7 @@ def reset_heartbeat(thread_id: str) -> None:
     with _hb_lock:
         _heartbeats.pop(thread_id, None)
         _heartbeat_phases.pop(thread_id, None)
+        _in_flight.pop(thread_id, None)
 
 
 @asynccontextmanager
@@ -179,9 +191,18 @@ async def heartbeat_ticker(
             record_heartbeat(tid, phase=phase)
 
     task = asyncio.create_task(_tick(), name=f"hb-ticker-{tid[:8]}")
+    token = object()
+    with _hb_lock:
+        _in_flight.setdefault(tid, {})[token] = started + max_elapsed if max_elapsed else float("inf")
     try:
         yield
     finally:
+        with _hb_lock:
+            calls = _in_flight.get(tid)
+            if calls is not None:
+                calls.pop(token, None)
+                if not calls:
+                    del _in_flight[tid]
         from kazma_core.bounded_cancel import cancel_and_wait
 
         await cancel_and_wait(task, what=f"heartbeat ticker of {tid[:12]}")

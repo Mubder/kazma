@@ -253,43 +253,113 @@ def target_digest(value: Any) -> str:
     import hashlib
 
     target = str(value or "").strip()
+    if target.lower().startswith(("http://", "https://")):
+        from urllib.parse import urlsplit
+
+        try:
+            parts = urlsplit(target)
+            target = parts._replace(path=parts.path.removesuffix("/")).geturl()
+        except ValueError:
+            return hashlib.sha256(target.encode()).hexdigest()  # Compare malformed destinations literally.
     return hashlib.sha256(target.encode()).hexdigest() if target else ""
 
 
-def call_target(arguments: Any) -> str:
-    from kazma_core.agent.unknown_outcome import _TARGET_FIELDS
+def _proof_kinds(name: str) -> set[str]:
+    """Approval risk and what a successful call proves are different questions."""
+    from kazma_core.safety.side_effects import EffectKind, get_effect_profile, is_read_only, write_targets
 
-    if isinstance(arguments, dict):
-        for key in _TARGET_FIELDS:
-            if arguments.get(key):
-                return target_digest(arguments[key])
-    return ""
+    if not name or name == "task_plan":
+        return set()
+    targets = write_targets(name)
+    if targets == {"none"} or name in ("browser_navigate", "wait_for_child_run"):
+        return {"read"}
+    effect = get_effect_profile(name).effect
+    kinds = set()
+    if ((not targets and is_read_only(name)) or effect in (EffectKind.READ, EffectKind.EXEC)
+            or "external:web" in targets):
+        kinds.add("read")
+    if effect == EffectKind.OUTBOUND or any(t.startswith("external:") for t in targets):
+        kinds.add("external")
+    mutates = bool(targets) or effect not in (EffectKind.NONE, EffectKind.READ)
+    if "workspace" in targets or (mutates and "external" not in kinds):
+        kinds.add("write")
+    return kinds
+
+
+def call_targets(arguments: Any, name: str, content: str = "") -> dict[str, str]:
+    """Keep a full digest and, for inferred file names only, a leaf digest."""
+    from kazma_core.agent.unknown_outcome import _TARGET_FIELDS
+    from kazma_core.safety.side_effects import write_targets
+
+    args = arguments if isinstance(arguments, dict) else {}
+    fields = ("to", "recipient", "recipient_id", "target_id", "output_path", "output_name",
+              "destination", "target_path", "path", "remote", *_TARGET_FIELDS)
+    key = next((k for k in fields if args.get(k)), "")
+    value = args.get(key)
+    if isinstance(value, list) and len(value) == 1:
+        value = value[0]
+    if "workspace" in write_targets(name) and key not in ("path", "target_path", "output_path", "remote"):
+        # Generators report the actual exported file, which can differ
+        # from the source file, title or suggested output name.
+        saved = next((line.strip().removeprefix("Saved to: ") for line in str(content).splitlines()
+                      if line.strip().startswith("Saved to: ")), "")
+        if saved:
+            value, key = saved, "output_path"
+        elif name == "convert_document" and key == "file_path":
+            return {}
+    if not value:
+        return {}
+    proof = {"target_digest": target_digest(value)}
+    if key in ("path", "target_path", "file_path", "output_path", "output_name", "destination"):
+        proof["leaf_digest"] = target_digest(str(value).replace("\\", "/").rsplit("/", 1)[-1])
+    return proof
 
 
 def _matches_step(step: LedgerStep, result: dict[str, Any]) -> bool:
-    from kazma_core.safety.side_effects import EffectKind, get_effect_profile, is_read_only
-
     name = str(result.get("name") or "")
     if not name or name == "task_plan" or (step.expected_tool and name != step.expected_tool):
         return False
-    effect = get_effect_profile(name).effect
-    if step.kind == "read":
-        if not is_read_only(name):
-            return False
-    elif step.kind in ("write", "external"):
-        if effect in (EffectKind.NONE, EffectKind.READ):
-            return False
-        if (step.kind == "external") != (effect == EffectKind.OUTBOUND):
-            return False
-    expected = step.target_digest
-    if not expected:
-        # Old plans can still name an unambiguous file or address in the title.
-        targets = [w.strip(".,،:;()[]<>\"'\u0060") for w in step.title.split()]
-        named = [w for w in targets if "@" in w or w.startswith(("https://", "http://"))
-                 or w.lower().endswith((".md", ".txt", ".pdf", ".docx", ".xlsx", ".json", ".csv", ".py"))]
-        if len(named) == 1:
-            expected = target_digest(named[0])
-    return not expected or expected == (result.get("target_digest") or call_target(result.get("arguments")))
+    if step.kind != "legacy" and step.kind not in _proof_kinds(name):
+        return False
+    proof = result if result.get("target_digest") else call_targets(
+        result.get("arguments"), name, result.get("content", ""))
+    if step.target_digest:
+        return step.target_digest == proof.get("target_digest")
+    # Titles can identify a bare filename, but a directory or address
+    # supplied by the planner must still match in full.
+    targets = [w.strip(".,،:;()[]<>\"'`") for w in step.title.split()]
+    named = [w for w in targets if "@" in w or w.startswith(("https://", "http://"))
+             or w.lower().endswith((".md", ".txt", ".pdf", ".docx", ".xlsx", ".pptx", ".json", ".csv", ".py"))]
+    if len(named) != 1:
+        return True
+    return target_digest(named[0]) in (proof.get("target_digest"), proof.get("leaf_digest"))
+
+
+def _names_created_artifact(ledger: TaskLedger, tool_results: dict[str, dict[str, Any]], out_text: str) -> bool:
+    from kazma_core.safety.side_effects import EffectKind, get_effect_profile, write_targets
+
+    # Spec 4.3: an artifact reference only counts when a write/external
+    # tool call from THIS task actually created/wrote that artifact.
+    created_artifacts: set[str] = set()
+    for _tr in tool_results.values():
+        if not isinstance(_tr, dict) or not _is_successful_tool_result(_tr):
+            continue
+        if ledger.task_created_at > 0:
+            _ts = _tr.get("completed_at")
+            if _ts is None or float(_ts) < float(ledger.task_created_at):
+                continue
+        _tname = str(_tr.get("name") or "").lower()
+
+        if "workspace" in write_targets(_tname) or get_effect_profile(_tname).effect == EffectKind.WRITE_FS:
+            _blob = str(_tr.get("content") or "")
+            for _m in re.findall(r"\b[\w\-/\\]+\.(?:md|txt|pdf|docx|xlsx|pptx|json|csv|py)\b", _blob):
+                created_artifacts.add(_m.lower())
+                created_artifacts.add(_m.rsplit("/", 1)[-1].rsplit("\\", 1)[-1].lower())
+    mentioned = re.findall(r"\b[\w\-/\\]+\.(?:md|txt|pdf|docx|xlsx|pptx|json|csv|py)\b", out_text)
+    return any(
+        m.lower() in created_artifacts or m.rsplit("/", 1)[-1].rsplit("\\", 1)[-1].lower() in created_artifacts
+        for m in mentioned
+    )
 
 
 def _verify_pending_claims(
@@ -330,29 +400,7 @@ def _verify_pending_claims(
                     f"Step {step.id} refused: at most {_MAX_SYNTHESIS_STEPS} synthesis steps allowed per plan."
                 )
                 continue
-            # Spec 4.3: an artifact reference only counts when a write/external
-            # tool call from THIS task actually created/wrote that artifact.
-            created_artifacts: set[str] = set()
-            for _tr in tool_results.values():
-                if not isinstance(_tr, dict) or not _is_successful_tool_result(_tr):
-                    continue
-                if ledger.task_created_at > 0:
-                    _ts = _tr.get("completed_at")
-                    if _ts is None or float(_ts) < float(ledger.task_created_at):
-                        continue
-                _tname = str(_tr.get("name") or "").lower()
-                from kazma_core.safety.side_effects import EffectKind, get_effect_profile
-
-                if get_effect_profile(_tname).effect == EffectKind.WRITE_FS:
-                    _blob = str(_tr.get("content") or "")
-                    for _m in re.findall(r"\b[\w\-/\\]+\.(?:md|txt|pdf|docx|xlsx|pptx|json|csv|py)\b", _blob):
-                        created_artifacts.add(_m.lower())
-                        created_artifacts.add(_m.rsplit("/", 1)[-1].rsplit("\\", 1)[-1].lower())
-            mentioned = re.findall(r"\b[\w\-/\\]+\.(?:md|txt|pdf|docx|xlsx|pptx|json|csv|py)\b", out_text)
-            has_created_artifact = any(
-                m.lower() in created_artifacts or m.rsplit("/", 1)[-1].rsplit("\\", 1)[-1].lower() in created_artifacts
-                for m in mentioned
-            )
+            has_created_artifact = _names_created_artifact(ledger, tool_results, out_text)
             tokens = re.findall(r"\w+", out_text.casefold())
             if not has_created_artifact and (len(out_text) < _MIN_SYNTHESIS_CHARS or len(set(tokens)) < 4):
                 refusals.append(
@@ -467,6 +515,7 @@ def _block_declined_steps(ledger: TaskLedger, state: dict[str, Any]) -> bool:
         if step is None or step.kind == "synthesis" or int(step.opened_at_iter or 0) > iteration:
             continue
         step.status = "blocked"
+        step.settled_by_user = True
         step.blocked_reason = f"the person declined {tool}"
         step.evidence = {"declined_call": cid, "tool": tool}
         step.pending_claim = {}
@@ -597,6 +646,8 @@ def apply_read_only_answer(ledger: TaskLedger, user_text: str, *, caller: str | 
         for step in ledger.steps:
             if step.kind in ("write", "external") and step.status in ("pending", "running"):
                 step.status = "blocked"
+                step.settled_by_user = True
+                step.pending_claim = {}
                 step.blocked_reason = "read-only lock kept by user"
         ledger.waiting_on = {}
         ledger.task_state = "running"
@@ -626,11 +677,16 @@ def format_unpriced_calls_note(ledger: TaskLedger, *, user_text: str = "") -> st
     return _said(user_text or ledger.goal, lambda lang: _unpriced_line(lang, unpriced))
 
 
+def _unfinished_step(ledger: TaskLedger) -> LedgerStep | None:
+    return next((s for status in ("running", "pending", "blocked") for s in ledger.steps
+                 if s.status == status and not s.settled_by_user), None)
+
+
 def _resumable(ledger: TaskLedger) -> bool:
     reason = ledger.stop_reason.partition(":")[0]
     return bool(ledger.task_id and ledger.task_state == "stopped"
                 and reason in ("budget", "no_progress", "max_iter", "blocked")
-                and not ledger.waiting_on)
+                and not ledger.waiting_on and _unfinished_step(ledger) is not None)
 
 
 def resume_stopped_plan(store: Any, ledger: TaskLedger, text: str) -> bool:
@@ -648,8 +704,7 @@ def resume_stopped_plan(store: Any, ledger: TaskLedger, text: str) -> bool:
         "continue", "resume", "proceed", "كمل", "كمّل", "تابع", "استمر", "أكمل",
     ):
         return False
-    step = next((s for status in ("running", "pending", "blocked") for s in ledger.steps
-                 if s.status == status and not s.blocked_reason.startswith("Skipped by user")), None)
+    step = _unfinished_step(ledger)
     if step is None:
         return False
     receipts = pending_receipts(ledger, ledger.task_created_at)
@@ -691,7 +746,7 @@ def _stopped_summary_in(lang: str, ledger: TaskLedger) -> str:
         )
 
     done_steps = [s for s in ledger.steps if s.status == "done"]
-    open_steps = [s for s in ledger.steps if s.status != "done"]
+    open_steps = [s for s in ledger.steps if s.status != "done" and not s.settled_by_user]
     tools = declined_tools(ledger)
     if tools:
         head = _word(lang, "task.stopped.declined", count=len(tools), tools=sep.join(tools))
@@ -836,7 +891,7 @@ async def _settle_plan(ledger: TaskLedger, state: SupervisorState, messages: lis
         notes = [{"role": "user", "content": soft_steer_note(text)} for text in came]
         return _back_to_supervisor([*messages, *notes], task_check_nudge=False, exit_cause="")
     ledger.spend["running_since"] = 0.0
-    blocked = next((s for s in ledger.steps if s.status == "blocked"), None)
+    blocked = next((s for s in ledger.steps if s.status == "blocked" and not s.settled_by_user), None)
     if blocked:
         tools = list(dict.fromkeys(tool for _i, _c, tool in _declined_calls(state)))
         ledger.task_state = "stopped"
