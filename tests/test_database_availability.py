@@ -536,6 +536,8 @@ DECLARED = {
     "kazma-core/kazma_core/telemetry.py::HardwareMonitor.stream": _ONE_REQUEST,
     "kazma-core/kazma_core/tools/web_research.py::crawl_site": _ONE_REQUEST,
     "kazma-core/kazma_core/web_acquire/origins.py::_OriginScheduler.request": _ONE_REQUEST,
+    # One sign-in's turn for a password check, five seconds at most.
+    "kazma-ui/kazma_ui/routes_direct/auth.py::register_auth_routes._checked": _ONE_REQUEST,
     "kazma-core/kazma_core/web_acquire/process_worker.py::ProcessOwner.finish": _ONE_REQUEST,
     "kazma-gateway/kazma_gateway/agent_handler/commands.py::_try_research_command": _ONE_REQUEST,
     "kazma-gateway/kazma_gateway/agent_handler/graph.py::create_graph_handler._handler_body": _ONE_REQUEST,
