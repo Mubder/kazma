@@ -23,6 +23,26 @@ from draft to auto.
 
 المهمة اليومية التي تنشر أو تعيد النشر وقت تشغيلها تُرفض حين لا أحد يوافق على البطاقة. احجز المنشورات وإعادات النشر مسبقًا في مجدول استوديو إكس (أو بـ `x_schedule_post` و`x_schedule_repost`). كل حجز يُوافق عليه مرة. الصور تُرفع عند الحجز مع نص بديل، لا وقت النشر. النشر نفسه لا يطلب موافقة ثانية. هذا لا يحوّل ردود الإشارات من المسودة إلى التلقائي.
 
+## Guided setup
+
+In X Agent, choose **Guided setup**. Select a job, review the proposed
+defaults, then connect and test your account. Choose a model, add a subject,
+choose a voice and set limits. Support, research and official jobs start new
+subjects in informative mode. Select at least one approved library for each.
+Existing subjects keep their own rules. Custom keeps the current form values.
+
+Try a sample before saving. A preview can use the configured model and its
+budget. It cannot post. The timer measures this page from verified identity
+to the first successful preview. It resets on reload or account change.
+The job is a starting point for the form. Saving persists the individual
+settings. Only **All settings** offers automatic mode.
+
+من وكيل إكس اختر **الإعداد خطوة بخطوة**. راجع اقتراحات المهمة ثم اربط الحساب
+واختبر الاتصال. اختر النموذج والمواضيع والمكتبات والأسلوب والحدود. جرّب مسودة
+قبل الحفظ. قد تستهلك المعاينة من ميزانية النموذج ولا تنشر شيئًا على إكس.
+يبدأ قياس الوقت بعد التحقق من الحساب وينتهي عند أول معاينة ناجحة في الصفحة.
+الرد التلقائي متاح من **كل الإعدادات** فقط.
+
 ## Publishing controls
 
 Open **Publishing controls** in X Studio as an administrator. **Pause all X writes**

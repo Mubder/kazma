@@ -1,0 +1,37 @@
+<section class="xr-guide" aria-labelledby="xr-setup-heading">
+  <div class="xr-guide-row">
+    <h3 tabindex="-1" id="xr-setup-heading" x-text="xSetupStep ? t('settings.xt.setup_' + xSetupStep) : t('settings.xt.control_title')"></h3>
+    <button type="button" class="btn btn-secondary btn-sm" @click="xSetupVisit(xSetupStep ? '' : 'job')"
+            x-text="xSetupStep ? t('settings.xt.advanced_form') : t('settings.xt.guided')"></button>
+  </div>
+  <div x-show="xSetupStep" x-cloak>
+    <nav class="xr-guide-row" aria-label="{{ t('settings.xt.setup_sections') }}">
+      {% for step in ['job', 'connection', 'model', 'sources', 'voice', 'limits', 'preview'] %}
+      <button type="button" id="xr-step-{{ step }}" class="btn btn-sm" @click="xSetupVisit('{{ step }}')"
+              :class="xSetupStep === '{{ step }}' ? 'btn-primary' : 'btn-secondary'"
+              :aria-current="xSetupStep === '{{ step }}' ? 'step' : null">{{ loop.index }} · {{ t('settings.xt.setup_' + step) }}</button>
+      {% endfor %}
+    </nav>
+    <div x-show="xSetupStep === 'job'" x-cloak>
+      <p>{{ t('settings.xt.setup_intro') }}</p>
+      <div class="xr-job-grid">
+        {% for job in ['personal', 'brand', 'support', 'community', 'research', 'official', 'custom'] %}
+        <button type="button" class="xr-job" id="xr-job-{{ job }}" @click="xSetupUseJob('{{ job }}')"
+                :disabled="!xReplyLoaded || xReplyLoading || xReplySaving">
+          <strong>{{ t('settings.xt.job_' + job) }}</strong>
+          <span>{{ t('settings.xt.job_' + job + '_hint') }}</span>
+        </button>
+        {% endfor %}
+      </div>
+      <button class="btn btn-secondary" x-show="!xReplyLoaded && !xReplyLoading" x-cloak @click="loadXReply()">{{ t('common.retry') }}</button>
+    </div>
+    <p x-show="xSetupStep !== 'job'" x-cloak>
+      <strong x-text="t('settings.xt.job_' + xSetupJob)"></strong> ·
+      <span x-show="!xStatus.verified_account_id">{{ t('settings.xt.setup_verify') }}</span>
+      <span x-show="xStatus.verified_account_id">{{ t('settings.xt.setup_verified') }}
+        <bdi translate="no" x-text="xStatus.handle"></bdi> <bdi translate="no" x-text="xStatus.verified_account_id"></bdi>
+      </span>
+    </p>
+    <p class="notice tone-warning" x-show="xSetupStep === 'preview' || xSetupStep === 'limits'" x-cloak>{{ t('settings.xt.setup_review') }}</p>
+  </div>
+</section>

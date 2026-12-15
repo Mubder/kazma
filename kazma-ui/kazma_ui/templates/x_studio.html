@@ -94,6 +94,7 @@
       </div>
     </div>
     <div class="page-banner-actions">
+      <a class="btn btn-primary btn-sm" href="/settings?tab=x&amp;setup=job">{{ t('settings.xt.guided') }}</a>
       {% if (install_settings_here is not defined or install_settings_here()) %}
       <button type="button" class="btn btn-danger btn-sm" x-show="status.governance && !status.governance.pause_all" x-cloak
               :disabled="controlsBusy" @click="saveControls(true)">{{ t('x_studio.pause_all') }}</button>

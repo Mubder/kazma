@@ -1,0 +1,62 @@
+/* Job defaults require an explicit review. No X or model calls in setup. */
+'use strict';
+const assert = require('node:assert/strict');
+global.window = globalThis;
+global.showToast = () => {};
+global.fetch = () => { throw Error('Unexpected request'); };
+global.location = new URL('https://example.invalid/settings?tab=x&setup=job');
+global.history = { replaceState(_state, _unused, url) { global.location = url; } };
+require('../../kazma-ui/kazma_ui/static/js/settings_integrations.js');
+require('../../kazma-ui/kazma_ui/static/js/settings_core.js');
+function setup() {
+    const page = Object.assign(KazmaSettingsMixins.core(), KazmaSettingsMixins.integrations(), {
+        t: k => k, $nextTick() {}, xReplyLoaded: true
+    });
+    Object.assign(page.xReply, { mode: 'auto', enabled: true, stance_check: false });
+    page.xSetupStart('job');
+    return page;
+}
+(async () => {
+    const page = setup();
+    assert.equal(page.xSetupStep, 'job');
+    global.kazmaConfirm = async () => false;
+    await page.xSetupUseJob('personal');
+    assert.equal(page.xReply.mode, 'auto');
+    global.kazmaConfirm = async () => { page.xReply.trigger = 'edited'; return true; };
+    await page.xSetupUseJob('personal');
+    assert.equal(page.xReply.mode, 'auto');
+    assert.equal(page.xReply.trigger, 'edited');
+    await page.xSetupUseJob('custom');
+    assert.equal(page.xReply.mode, 'auto');
+    let calls = 0;
+    global.fetch = async () => { ++calls; throw Error('Unexpected request'); };
+    await page.saveXReply();
+    assert.equal(calls, 0);
+    global.kazmaConfirm = async () => true;
+    for (const job of ['personal', 'brand', 'support', 'community', 'research', 'official']) {
+        const current = setup();
+        current.xReply.subjects.push({ id: 'saved', allow_auto: false, libraries: ['saved-library'] });
+        await current.xSetupUseJob(job);
+        assert.equal(current.xReply.mode, 'draft');
+        assert.equal(current.xReply.enabled, false);
+        assert.equal(current.xReply.stance_check, true);
+        assert.equal(current.xSetupStep, 'connection');
+        current.xSetupMove(1);
+        assert.equal(current.xSetupStep, 'model');
+        current.xReplyAddSubject();
+        assert.equal(current.xReply.subjects[1].allow_auto, false);
+        assert.equal(current.xReply.subjects[1].side === 'informative', ['research','official','support'].includes(job));
+        assert.deepEqual(current.xReplySubjectPayload()[0].libraries, ['saved-library']);
+        current.xSetupVisit('invalid');
+        assert.equal(current.xSetupStep, 'model');
+    }
+    assert.equal(calls, 0);
+    page.xStatus.verified_account_id = '42';
+    page.xSetupIdentity('42');
+    page.xReplyPreview.text = 'مرحبا';
+    global.fetch = async () => ({ ok: true, json: async () => ({ ok: true, draft: 'أهلاً' }) });
+    await page.runXReplyPreview();
+    assert.ok(Number.isFinite(page.xSetupSeconds));
+    page.xSetupIdentity('43');
+    assert.equal(page.xSetupSeconds, null);
+})().catch(error => { console.error(error); process.exitCode = 1; });

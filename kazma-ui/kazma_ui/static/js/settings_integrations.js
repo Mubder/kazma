@@ -1091,12 +1091,82 @@
             }
         },
 
+        xSetupStart(requested) {
+            if (this.xSetupSteps.includes(requested)) this.xSetupStep = requested;
+        },
+
+        xSetupVisit(step) {
+            if (step && !this.xSetupSteps.includes(step)) return;
+            this.xSetupStep = step;
+            const url = new URL(root.location.href);
+            url.searchParams.set('tab', 'x');
+            if (step) url.searchParams.set('setup', step);
+            else url.searchParams.delete('setup');
+            url.hash = '';
+            root.history.replaceState(root.history.state, '', url);
+            this.$nextTick(() => document.getElementById('xr-setup-heading')?.focus());
+        },
+
+        xSetupMove(delta) {
+            const next = this.xSetupSteps[this.xSetupSteps.indexOf(this.xSetupStep) + delta];
+            if (next) this.xSetupVisit(next);
+        },
+
+        xJobDefaults(job) {
+            const jobs = {
+                personal: ['short', 'natural', false], brand: ['standard', 'none', false],
+                support: ['short', 'none', true], community: ['standard', 'natural', false],
+                research: ['full', 'none', true], official: ['standard', 'none', true]
+            };
+            if (!Object.hasOwn(jobs, job)) return null;
+            const [length, slang, needsLibrary] = jobs[job];
+            return { length, slang, needsLibrary };
+        },
+
+        async xSetupUseJob(job) {
+            if (!this.xReplyLoaded || this.xReplySaving || this.xReplyLoading) return;
+            if (job === 'custom') {
+                this.xSetupJob = job;
+                this.xSetupVisit('connection');
+                return;
+            }
+            const preset = this.xJobDefaults(job);
+            if (!preset) return;
+            const before = this.xReplySettingsSnapshot();
+            const message = [this.t('settings.xt.preset_effect'), this.t('settings.xt.style_source'),
+                this.t('settings.xt.style_' + preset.length), this.t('settings.xt.style_' + preset.slang)];
+            if (preset.needsLibrary) message.push(this.t('settings.xt.preset_sources'));
+            if (!await root.kazmaConfirm({ title: this.t('settings.xt.job_' + job),
+                message: message.join('\n'), confirmText: this.t('settings.xt.apply_form') })) return;
+            if (this.xReplySaving || this.xReplyLoading || this.xReplySettingsSnapshot() !== before) {
+                showToast(this.t('settings.xt.preview_changed'), 'warning');
+                return;
+            }
+            this.xSetupJob = job;
+            Object.assign(this.xReply, { enabled: false, mode: 'draft', stance_check: true,
+                reply_style: { language: 'source', dialect: '', length: preset.length, slang: preset.slang,
+                    allow_uncensored_language: false, profanity: 'none' } });
+            this.xReplyPreview.result = null;
+            this.xReplyModelResult = null;
+            this.xSetupVisit('connection');
+        },
+
+        xSetupIdentity(account) {
+            if (!account) {
+                this.xSetupClock = this.xSetupSeconds = null;
+            } else if (this.xSetupClock?.account !== account) {
+                this.xSetupClock = { account, started: performance.now() };
+                this.xSetupSeconds = null;
+            }
+        },
+
         async loadXStatus() {
             this.xLoading = true;
             try {
                 const data = await this._fetch('/api/x/status');
                 if (data && !data.error) {
                     Object.assign(this.xStatus, data);
+                    this.xSetupIdentity(data.verified_account_id);
                     if (data.handle) this.xForm.handle = data.handle;
                     if (data.caps) {
                         if (data.caps.max_posts_per_day) this.xForm.max_posts_per_day = data.caps.max_posts_per_day;
@@ -1244,6 +1314,7 @@
                 this.xForm.access_token = '';
                 this.xForm.access_token_secret = '';
                 Object.assign(this.xStatus, data);
+                this.xSetupIdentity(data.verified_account_id);
                 showToast(_k('settings.int.x_credentials_saved_vaulted_test', 'X credentials saved (vaulted). Test the connection next.'), 'success');
             } catch (e) {
                 showToast(_k('settings.int.save_failed', 'Save failed: ') + e.message, 'error');
@@ -1266,6 +1337,7 @@
                     return;
                 }
                 Object.assign(this.xStatus, data);
+                this.xSetupIdentity(data.verified_account_id);
                 var who = data.verified_username ? (' @' + data.verified_username) : '';
                 showToast(_k('settings.int.x_api_ok', 'X account verified{who}. Confirm Write permission in the X developer console.', { who: who }), 'success');
             } catch (e) {
@@ -1295,6 +1367,7 @@
                     return;
                 }
                 Object.assign(this.xStatus, data);
+                this.xSetupIdentity(null);
                 this.xForm.enabled = false;
                 showToast(_k('settings.int.x_connector_disconnected', 'X connector disconnected.'), 'success');
             } catch (e) {
@@ -1413,15 +1486,18 @@
         },
 
         xReplyAddSubject() {
+            const needsLibrary = this.xJobDefaults(this.xSetupJob)?.needsLibrary;
             this.xReply.subjects.push({
                 schema_version: 2, revision: 1, target: '', aliases: [], exclusions: [], scope: '',
                 exceptions: [], allowed_moods: [], allow_draft: true, allow_auto: false,
                 evidence_policy: '', evidence_max_age_days: 30, required_checks: ['context', 'target', 'stance', 'evidence', 'safety'],
                 id: 'subject_' + crypto.randomUUID().replace(/-/g, '').slice(0, 20), match: [], view: '', mood: 'professional', side: 'support', register: '',
-                reply_style: {}, _advanced: false, _newCard: true,
+                reply_style: {}, libraries: [], _advanced: false, _newCard: true,
                 hard_lines: [], examples: [], _matchText: '', _hardText: '', _exText: '',
             });
             this.xReplyOpen = this.xReply.subjects.length - 1;
+            if (needsLibrary) Object.assign(this.xReply.subjects[this.xReplyOpen],
+                { side: 'informative', evidence_policy: 'required', mood: this.xSetupJob === 'support' ? 'supportive' : 'professional' });
         },
 
         xReplySettingsSnapshot() {
@@ -1591,7 +1667,8 @@
         },
 
         async saveXReply() {
-            if (this.xReplySaving || this.xReplyLoading) return;
+            if (this.xReplySaving || this.xReplyLoading || this.xReplyLoaded === false) return;
+            if (this.xSetupStep && this.xReply.mode === 'auto') return;
             this.xReplySaving = true;
             this.xReplyProblems = [];
             try {
@@ -1727,6 +1804,7 @@
             this.xReplyPreview.busy = true;
             this.xReplyPreview.result = null;
             const requested = JSON.stringify(this.xReplyPreviewPayload(compareSaved));
+            const identity = this.xSetupClock;
             try {
                 const resp = await fetch('/api/x/reply/preview', {
                     method: 'POST',
@@ -1743,6 +1821,10 @@
                     return;
                 }
                 this.xReplyPreview.result = data;
+                if (resp.ok && data.ok && data.draft && identity && identity === this.xSetupClock &&
+                    identity.account === this.xStatus.verified_account_id && this.xSetupSeconds === null) {
+                    this.xSetupSeconds = Math.ceil((performance.now() - identity.started) / 1000);
+                }
                 if (!resp.ok && !data.reason) {
                     showToast(data.error || _k('settings.int.preview_failed', 'Preview failed'), 'error');
                 }
