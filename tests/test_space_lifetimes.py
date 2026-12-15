@@ -63,6 +63,33 @@ def test_photo_decode_bounds():
     assert upload.dependencies
 
 
+async def test_ending_one_session_wakes_streams():
+    import asyncio
+
+    from kazma_core.security import web_sessions as sessions
+    from kazma_ui import live_connections as live
+
+    queue = asyncio.Queue()
+    wake = object()
+    with sessions.session_lifetime("lost"), live.stream_watched("person", "space", queue, wake):
+        sessions._cache_evict(sessions.SESSION_KEY_PREFIX + sessions._hash("lost"), revoked=True)
+        live._on_signed_out("person", kept=True)
+        signal = asyncio.get_running_loop().create_future()
+        asyncio.get_running_loop().call_soon(signal.set_result, True)
+        await signal
+        assert queue.get_nowait() is wake
+
+
+def test_session_end_only_marks_its_own_stream():
+    from kazma_core.security import web_sessions as sessions
+
+    with sessions.session_lifetime("one"), sessions.watch_session() as first:
+        with sessions.session_lifetime("two"), sessions.watch_session() as second:
+            sessions._cache_evict(sessions.SESSION_KEY_PREFIX + sessions._hash("one"), revoked=True)
+            assert first.is_set()
+            assert not second.is_set()
+
+
 async def test_departure_only_stops_the_members_own_crawls(monkeypatch):
     from kazma_core.spaces import departure_ends
     from kazma_core.web_acquire import crawl_jobs
@@ -80,3 +107,19 @@ async def test_departure_only_stops_the_members_own_crawls(monkeypatch):
     monkeypatch.setattr(crawl_jobs, "stop", stop)
     assert await departure_ends._crawls("a", "team") == 1
     assert stopped == ["mine"]
+
+
+async def test_revoked_stream_cannot_replay_the_next_frame(monkeypatch):
+    from kazma_core.security import web_sessions as sessions
+    from kazma_ui.delivery import TurnBroker
+    from kazma_ui.sse_chat import _streaming as streaming
+
+    broker = TurnBroker()
+    monkeypatch.setattr(streaming, "get_turn_broker", lambda: broker)
+    monkeypatch.setattr(streaming, "is_turn_running", lambda thread_id: False)
+    monkeypatch.setattr(broker, "resume", lambda *args: ([{"type": "turn_complete", "seq": 1}], False, 1))
+    with sessions.session_lifetime("revoked-device"):
+        stream = streaming._sse_attach_stream("chat", "window", 0, replay_is_history=True)
+        assert "resumed" in await anext(stream)
+        sessions._cache_evict(sessions.SESSION_KEY_PREFIX + sessions._hash("revoked-device"), revoked=True)
+        assert await anext(stream, None) is None

@@ -6,6 +6,8 @@ Server stores SHA-256(session_id) → expiry in ConfigStore.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import hashlib
 import logging
 import os
@@ -13,6 +15,7 @@ import secrets
 import sqlite3
 import threading
 import time
+from collections.abc import Callable
 from typing import Any
 
 __all__ = [
@@ -91,7 +94,43 @@ def _cache_put(key: str, payload: dict[str, Any] | None) -> None:
         _cache[key] = (time.monotonic() + _CACHE_TTL_S, payload)
 
 
+_SESSION_KEY: contextvars.ContextVar[str] = contextvars.ContextVar("session_record", default="")
+_WATCHING: dict[str, dict[threading.Event, Callable[[], None] | None]] = {}
+
+
+@contextlib.contextmanager
+def session_lifetime(cookie: str | None):
+    """Streaming responses inherit only the hashed record key."""
+    token = _SESSION_KEY.set(SESSION_KEY_PREFIX + _hash(cookie.strip()) if cookie else "")
+    try:
+        yield
+    finally:
+        _SESSION_KEY.reset(token)
+
+
+@contextlib.contextmanager
+def watch_session(wake: Callable[[], None] | None = None):
+    """Hold a registration only while this stream has a subscriber."""
+    key = _SESSION_KEY.get()
+    if not key:
+        yield None
+        return
+    ended = threading.Event()
+    with _cache_lock:
+        if _revoked.get(key, 0) > time.monotonic():
+            ended.set()
+        _WATCHING.setdefault(key, {})[ended] = wake
+    try:
+        yield ended
+    finally:
+        with _cache_lock:
+            del _WATCHING[key][ended]
+            if not _WATCHING[key]:
+                del _WATCHING[key]
+
+
 def _cache_evict(key: str, *, revoked: bool = False) -> None:
+    wakes = []
     with _cache_lock:
         _cache.pop(key, None)
         if revoked:
@@ -99,6 +138,12 @@ def _cache_evict(key: str, *, revoked: bool = False) -> None:
             for k in [k for k, until in _revoked.items() if until < now]:
                 del _revoked[k]
             _revoked[key] = now + _CACHE_TTL_S
+            for ended, wake in _WATCHING.get(key, {}).items():
+                ended.set()
+                if wake is not None:
+                    wakes.append(wake)
+    for wake in wakes:
+        wake()
 
 
 def use_opaque_sessions() -> bool:

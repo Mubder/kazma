@@ -2452,7 +2452,9 @@ def create_tenant_middleware() -> Callable[[Request, Callable[[Request], Awaitab
                         return _tool_off_response(request, switched_off)
                     allowance_token = remember_allowance(allowance)
                     grants_token = remember_page_grants(grants)
-            with _connecting_here(request):
+            from kazma_core.security.web_sessions import session_lifetime
+
+            with _connecting_here(request), session_lifetime(request.cookies.get(SESSION_COOKIE)):
                 response = await call_next(request)
             _keep_chosen_tenant(request, response, tenant_id, explicit=explicit_tenant, lab=allow_spoof)
             return response
