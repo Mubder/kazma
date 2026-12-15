@@ -126,6 +126,60 @@ async def test_every_http_write_is_refused_while_paused_but_reads_still_work(mon
     assert requests == ["GET", "POST"]
 
 
+@pytest.mark.parametrize("committed", [False, True])
+def test_failed_audit_commit_keeps_exactly_one_scoped_receipt_after_restart(tmp_path, monkeypatch, committed):
+    from kazma_core.tenant_context import tenant_scope
+    from kazma_core.x_api import audit, publication_store
+
+    path = tmp_path / "audit.db"
+    primary = audit.XAuditLog(path)
+    secondary = tmp_path / "publication.db"
+    monkeypatch.setattr(audit, "_audit", primary)
+    ledger = publication_store._PublicationStore(secondary)
+    monkeypatch.setattr(publication_store, "get_publication_store", lambda: ledger)
+    real = primary.log
+
+    def ambiguous(**kwargs):
+        if committed:
+            real(**kwargs)
+        raise OSError("lost response")
+
+    monkeypatch.setattr(primary, "log", ambiguous)
+    with tenant_scope("east"):
+        assert gov.record_hold("private reason", "private stage", "private operation") == "private reason"
+        gov.record_hold(gov.REASONS["quiet_hours"], "claim", "a" * 32)
+        assert len(ledger.hold_receipts(tenant_id="east", operation_id=None, limit=10)) == 2
+    ledger = publication_store._PublicationStore(secondary)
+    monkeypatch.setattr(audit, "_audit", audit.XAuditLog(path))
+    with tenant_scope("west"):
+        assert not audit.query_x_audit()
+        assert not audit.purge_x_audit(older_than_days=-1)
+    with tenant_scope("east"):
+        rows = audit.query_x_audit(action="policy_hold", status="held")
+        assert len(rows) == 2 and "private" not in str(rows)
+        assert {row["policy_code"] for row in rows} == {"quiet_hours", "other"}
+        assert len(audit.query_x_audit(limit=1)) == 1
+        assert len(audit.query_x_audit(operation_id="a" * 32)) == 1
+        assert not audit.query_x_audit(tweet_id="123")
+        assert not audit.query_x_audit(action="post")
+        assert not audit.query_x_audit(status="success")
+        assert audit.purge_x_audit(older_than_days=-1) >= 2
+        assert not audit.query_x_audit()
+
+
+def test_unavailable_hold_stores_never_release_a_write(monkeypatch, caplog):
+    from kazma_core.x_api import audit, publication_store
+
+    def unavailable():
+        raise OSError("unavailable")
+
+    monkeypatch.setattr(gov, "load_policy", lambda: gov.Policy(pause_all=True))
+    monkeypatch.setattr(audit, "get_x_audit", unavailable)
+    monkeypatch.setattr(publication_store, "get_publication_store", unavailable)
+    assert gov.hold_reason(gov.Action(), stage="reserve") == gov.REASONS["pause_all"]
+    assert "neither store" in caplog.text
+
+
 def test_hold_audit_is_space_bound_and_keeps_free_text_out(tmp_path, monkeypatch):
     from kazma_core.tenant_context import tenant_scope
     from kazma_core.x_api import audit

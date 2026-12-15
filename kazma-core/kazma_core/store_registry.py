@@ -194,7 +194,7 @@ STORES: dict[str, Store] = {
     "x_replies.db": Store("the X auto-reply queue", "bundle"),
     "x_datasets.db": Store("X human annotation collections, recorded outcomes and split provenance", "bundle"),
     "x_audit.db": Store("the X API audit log", "bundle"),
-    "x_publications.db": Store("X publication operations, quota reservations, decisions and projection repairs", "bundle"),
+    "x_publications.db": Store("X publication operations, quota reservations, decisions, hold receipts and projection repairs", "bundle"),
     # ── control plane: decisions, secrets, permissions, evidence ───────
     "hitl_gates.db": Store(
         "approval decisions (the gate registry)", "bundle"),
@@ -359,7 +359,7 @@ RETENTION: dict[str, str] = {
     "x_replies.db": "kept: one row per mention and account-bound suppression keys to honor opt-outs",
     "x_datasets.db": "kept: the operator's annotation collections",
     "x_audit.db": "kept: the X API audit log (purge_x_audit removes by age on request)",
-    "x_publications.db": "ended operations after 90 days, media receipts at expiry (at most one day), by the hourly publication cycle",
+    "x_publications.db": "ended operations after 90 days, media receipts at expiry (at most one day), hold receipts by purge_x_audit",
     "hitl_gates.db": "the gate retention sweep: decided gates after 90 days; a live one is kept",
     "run_incidents.db": "the run incident retention sweep",
     "thread_scopes.db": "kept while its chat is: one small row of ids per chat thread (no title, "
@@ -816,6 +816,7 @@ SPACE_RULES: dict[str, SpaceRule] = {
         content={
             "x_operations": ("text", "reason", "metadata"),
             "x_operation_events": ("detail",),
+            "x_hold_receipts": ("operation_id", "policy_code", "stage"),
             "x_media_receipts": ("digest", "alt_digest", "media_id"),
             "x_decisions": ("record",),
             "x_composers": ("content",),

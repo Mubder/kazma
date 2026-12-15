@@ -245,14 +245,13 @@ def record_hold(reason: str, stage: str, operation_id: str = "") -> str:
     """Only catalogued text reaches the shared audit. No draft, handle, target or URL."""
     if not reason:
         return ""
-    from kazma_core.x_api.audit import log_x_event
+    from kazma_core.x_api.audit import log_policy_hold
     from kazma_core.x_api.operation_context import current_operation_id
     from kazma_core.x_api.shadow import shadow_transport_blocked
 
     if not shadow_transport_blocked():
         code = next((key for key, message in REASONS.items() if reason == message), "other")
-        log_x_event(action="policy_hold", status="held", operation_id=operation_id or current_operation_id(),
-                    response_body={"error": REASONS[code], "policy_code": code, "stage": stage})
+        log_policy_hold(code, stage, operation_id or current_operation_id())
     return reason
 
 

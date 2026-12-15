@@ -305,6 +305,7 @@ MOVE_RULES: dict[tuple[str, str], MoveRule] = {
     ("x_replies.db", "x_notification_outbox"): _out("the old install's outbox of X notices"),
     ("x_publications.db", "x_operations"): _stopped(work="metadata:$.booker"),
     ("x_publications.db", "x_operation_events"): _out(_LEDGER),
+    ("x_publications.db", "x_hold_receipts"): _out(_LEDGER),
     ("x_publications.db", "x_media_receipts"): _out(_LEDGER),
     ("x_publications.db", "x_projection_outbox"): _out("the old install's outbox of X projections"),
     ("x_publications.db", "x_decisions"): _out("the old install's pending decisions"),

@@ -379,12 +379,17 @@ In **Activity**, a publishing control can record a hold before there is
 an operation ID. Look for a bilingual reason such as `[x.pause_schedule]`
 or `[x.source_changed]`. The hold audit records the decision stage, a fixed
 reason and the operation ID when available. It excludes draft text, request
-bodies, addresses and recipient details. These records use the existing
-best-effort audit. A missing entry never proves that X received a request.
+bodies, addresses and recipient details. If the audit database cannot
+confirm a hold, the publication database keeps a separate receipt. After
+recovery Activity combines the two by receipt ID. The manual audit purge
+includes these receipts. If neither store can write, the action stays
+blocked and Kazma logs an error. A missing entry never proves that X received a request.
 
 في **النشاط** قد ترى سبب التعليق قبل إنشاء معرّف للعملية. يحتفظ سجل التعليق
 بمرحلة القرار وسبب ثابت باللغتين ومعرّف العملية إن وُجد، دون المسودة أو بيانات
-المستلم. غياب السجل لا يثبت وصول الطلب إلى إكس.
+المستلم. إذا تعذّر تأكيد الحفظ، يُحفظ إيصال مستقل في قاعدة النشر. بعد
+التعافي يجمع النشاط السجلّين دون تكرار الإيصال. يشمل الحذف اليدوي الإيصالات.
+إذا فشل الحفظ في القاعدتين يبقى الإجراء معلّقًا ويُسجّل خطأ. غياب السجل لا يثبت وصول الطلب إلى إكس.
 
 **Operations health** reports process loop heartbeats, last successful cycles,
 tenant operation/reply states, model usage, repair lag and undelivered notices.

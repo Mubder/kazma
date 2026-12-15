@@ -40,6 +40,11 @@ CREATE TABLE IF NOT EXISTS x_operations (
 );
 CREATE INDEX IF NOT EXISTS idx_x_ops_due ON x_operations(state, due_at);
 CREATE INDEX IF NOT EXISTS idx_x_ops_quota ON x_operations(tenant_id, account_id, due_at);
+CREATE TABLE IF NOT EXISTS x_hold_receipts (
+ id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, ts TEXT NOT NULL, operation_id TEXT NOT NULL,
+ policy_code TEXT NOT NULL, stage TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_x_receipts ON x_hold_receipts(tenant_id, ts);
 CREATE TABLE IF NOT EXISTS x_operation_events (
  id INTEGER PRIMARY KEY AUTOINCREMENT, operation_id TEXT NOT NULL,
  tenant_id TEXT NOT NULL, state TEXT NOT NULL, version INTEGER NOT NULL,
@@ -136,6 +141,23 @@ class _PublicationStore:
                 body += f"\nhttps://x.com/i/web/status/{row['tweet_id']}"
             message = format_operator_card("X", severity, f"X schedule: {outcome}", body)
             enqueue(conn, tenant=row["tenant_id"], key=f"operation:{row['id']}:{row['version']}", message=message)
+
+    def save_hold(self, *, tenant_id: str, ident: str, ts: str, operation_id: str, code: str, stage: str) -> None:
+        """An independent receipt when the audit store cannot confirm an append."""
+        with self._connection(transaction=True) as conn:
+            conn.execute("INSERT INTO x_hold_receipts(id, tenant_id, ts, operation_id, policy_code, stage) "
+                         "VALUES (?,?,?,?,?,?)", (ident, tenant_id, ts, operation_id, code, stage))
+
+    def hold_receipts(self, *, tenant_id: str, operation_id: str | None, limit: int) -> list[dict[str, Any]]:
+        with self._connection() as conn:
+            return [dict(row) for row in conn.execute(
+                "SELECT * FROM x_hold_receipts WHERE tenant_id=? AND (?='' OR operation_id=?) "
+                "ORDER BY ts DESC, rowid DESC LIMIT ?", (tenant_id, operation_id or "", operation_id or "", limit))]
+
+    def purge_holds(self, *, tenant_id: str, cutoff: str) -> int:
+        with self._connection(transaction=True) as conn:
+            return conn.execute("DELETE FROM x_hold_receipts WHERE tenant_id=? AND ts < ?",
+                                (tenant_id, cutoff)).rowcount
 
     def notification_current(self, notice: dict[str, Any]) -> bool:
         parts = notice["event_key"].split(":")
