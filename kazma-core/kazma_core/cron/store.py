@@ -168,6 +168,21 @@ class ScheduledJob:
     #: Spaces is enforced the job fires as this account, in its space.
     #: ``created_by`` stays the actor's label for the trail.
     creator: str = ""
+    # Only on the scheduler's in-memory copy. Never persist queue admission
+    # across a restart or carry it into the next poll.
+    queued_at: datetime | None = field(default=None, compare=False, repr=False)
+
+    def fire_window(self, now: datetime, default_catchup_s: int) -> str:
+        """One eligibility rule for polling and claiming the stored occurrence."""
+        try:
+            due = datetime.fromisoformat(str(self.next_run))
+        except (TypeError, ValueError):
+            return "invalid"
+        if due.tzinfo is None:
+            due = due.replace(tzinfo=UTC)
+        if now < due:
+            return "early"
+        return "missed" if (now - due).total_seconds() > (self.catchup_seconds or default_catchup_s) else "due"
 
     def to_dict(self) -> dict[str, Any]:
         """The job for a list, a tool result or the page.
@@ -786,7 +801,8 @@ class SQLiteCronStore:
     # ── the fire record ──────────────────────────────────────────────────
 
     async def claim_job(self, job_id: str, *, owner: str = "", lease_seconds: float = 300.0,
-                        expected_version: int | None = None) -> bool:
+                        expected_version: int | None = None, default_catchup_s: int | None = None,
+                        queued_at: datetime | None = None) -> bool:
         """Claim a due job's fire: ``pending`` -> ``running``, leased to *owner*.
 
         One compare-and-swap (audit M-P5: two schedulers on one cron.db both
@@ -794,6 +810,14 @@ class SQLiteCronStore:
         (``fire_due``) and counts attempts at that occurrence.
         """
         async with self._tx() as db:
+            if default_catchup_s is not None:
+                row = await self._row(db, job_id, None)
+                # Waiting for capacity consumes no catch-up time. A clock
+                # rollback can still put the occurrence back in the future.
+                now = self.clock.now()
+                eligible_at = min(now, queued_at) if queued_at else now
+                if row is None or self._row_to_job(row).fire_window(eligible_at, default_catchup_s) != "due":
+                    return False
             args: list[Any] = [owner, self.clock.time() + max(1.0, lease_seconds), job_id]
             version_clause = ""
             if expected_version is not None:

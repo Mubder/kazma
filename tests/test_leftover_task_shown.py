@@ -286,7 +286,7 @@ async def test_control_the_old_owner_reads_running_for_a_task_nothing_drives(tmp
     cs_mod, store = _world(tmp_path, monkeypatch)
     real = chat_task._ChatTaskAdapter._to_run
     monkeypatch.setattr(chat_task._ChatTaskAdapter, "_to_run",
-                        lambda self, led, owner_alive=None: real(self, led, owner_alive=None))
+                        lambda self, led, owner_alive=None, **kw: real(self, led, owner_alive=None, **kw))
     try:
         _running_task(store, "t-old")
         run = await _listed("t-old")

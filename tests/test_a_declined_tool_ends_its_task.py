@@ -276,7 +276,7 @@ def test_the_stopped_summary_is_the_catalogs_in_the_persons_language(lang, user_
     still = t("task.stopped.step", lang, id="s2", title="Step s2", status=t("chat.plan_unfinished", lang))
     assert lines[2] == t("task.stopped.open", lang, n=1, steps=still)
     assert lines[3] == "- " + t_plural("task.unpriced_calls", 2, lang)
-    assert lines[4] == t("task.stopped.continue", lang)
+    assert lines[4] == t("task.stopped.extend", lang)
     assert format_unpriced_calls_note(led, user_text=user_text) == t_plural("task.unpriced_calls", 2, lang)
 
 

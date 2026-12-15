@@ -585,6 +585,7 @@ class RestorePlan:
     object through :meth:`summary` -- never a value."""
 
     meta: dict[str, Any] = field(default_factory=dict)
+    reviewed: dict[str, Any] = field(default_factory=dict, repr=False)
     writes: list[tuple[str, Any, str]] = field(default_factory=list)
     changed: list[str] = field(default_factory=list)
     lists: dict[str, dict[str, list[str]]] = field(default_factory=dict)
@@ -605,7 +606,7 @@ class RestorePlan:
         """Names exactly what :func:`_apply_restore` would write: the page
         sends it back, and a plan that changed since the preview is refused."""
         payload = json.dumps(
-            sorted([key, _decode(value)[0], cat] for key, value, cat in self.writes),
+            [self.reviewed, sorted([key, _decode(value)[0], cat] for key, value, cat in self.writes)],
             sort_keys=True, default=str, ensure_ascii=False,
         )
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
@@ -866,6 +867,8 @@ def _plan_restore(
         if isinstance(value, dict) and not value:
             continue
         planner.decide(key, value)
+    keys = {key for key, _, _ in planner.plan.writes} | {UNDO_KEY}
+    planner.plan.reviewed = {key: (rows[key], categories[key]) for key in keys if key in rows}
     return planner.plan
 
 
@@ -947,9 +950,15 @@ def restore(
             plan = _plan_restore(text, store, sections=sections, vault_has=vault_has)
         return {"dry_run": True, "plan": plan.summary(), "restored": 0}
     plan = _plan_restore(text, store, sections=sections, vault_has=vault_has)
-    if expect and expect != plan.digest:
+    if expect is not None and expect != plan.digest:
         raise PlanChanged(plan.summary())
-    written = _apply_restore(plan, store)
+    from kazma_core.config_store import ConfigRevisionConflict
+
+    try:
+        written = _apply_restore(plan, store)
+    except ConfigRevisionConflict:
+        current = _plan_restore(text, store, sections=sections, vault_has=vault_has)
+        raise PlanChanged(current.summary()) from None
     return {"dry_run": False, "plan": plan.summary(), "restored": written}
 
 
@@ -967,10 +976,23 @@ def undo(store: Any, *, dry_run: bool = False, expect: str | None = None) -> dic
     plan = _plan_undo(store)
     if plan is None:
         return {"dry_run": False, "available": False, "reverted": 0}
-    if expect and expect != plan.digest:
+    if expect is not None and expect != plan.digest:
         raise PlanChanged(plan.summary())
-    done = _apply_undo(plan, store)
+    from kazma_core.config_store import ConfigRevisionConflict
+
+    try:
+        done = _apply_undo(plan, store)
+    except ConfigRevisionConflict:
+        current = _plan_undo(store)
+        raise PlanChanged(current.summary() if current else {}) from None
     return {"dry_run": False, "available": True, "plan": plan.summary(), "reverted": done}
+
+
+def _write_reviewed(store: Any, items: list[tuple[str, Any, str]], record: dict[str, Any],
+                    reviewed: dict[str, Any], remove: tuple[str, ...] = ()) -> int:
+    """The undo record travels with the changes. It is never in the reported count."""
+    entry = (UNDO_KEY, json.dumps(record, ensure_ascii=False, default=str), "internal")
+    return store.batch_set([*items, entry], reviewed=reviewed, remove=remove) - 1
 
 
 def _apply_restore(plan: RestorePlan, store: Any) -> int:
@@ -980,20 +1002,16 @@ def _apply_restore(plan: RestorePlan, store: Any) -> int:
         return 0
     from kazma_core.config_store import carrying_stored_pointers
 
-    before, _ = _stored_rows(store)
     record = {
         "at": _now(),
         "backup": dict(plan.meta),
         "keys": {
-            key: {"existed": key in before, "before": before.get(key), "after": value}
+            key: {"existed": key in plan.reviewed, "before": plan.reviewed.get(key, (None,))[0], "after": value}
             for key, value, _category in plan.writes
         },
     }
-    # The plan carries stored pointers. Keep its undo record as JSON text
-    # in the same transaction, without counting it as a restored setting.
-    undo_row = (UNDO_KEY, json.dumps(record, ensure_ascii=False, default=str), "internal")
     with carrying_stored_pointers():
-        written = store.batch_set([*plan.writes, undo_row]) - 1
+        written = _write_reviewed(store, plan.writes, record, plan.reviewed)
     logger.info(
         "[restore] %d setting(s) restored from a backup; kept as they are: %d runtime, "
         "%d credential(s), %d key(s); %d key(s) brought back from the vault, %d to enter again, "
@@ -1013,6 +1031,7 @@ class UndoPlan:
     :meth:`summary`."""
 
     at: str
+    reviewed: dict[str, Any] = field(default_factory=dict, repr=False)
     reverts: list[tuple[str, Any, str]] = field(default_factory=list)
     deletes: list[str] = field(default_factory=list)
     kept_keys: list[str] = field(default_factory=list)
@@ -1023,7 +1042,7 @@ class UndoPlan:
     @property
     def digest(self) -> str:
         payload = json.dumps(
-            [sorted([k, v, c] for k, v, c in self.reverts), sorted(self.deletes)],
+            [self.reviewed, sorted([k, v, c] for k, v, c in self.reverts), sorted(self.deletes)],
             sort_keys=True, default=str, ensure_ascii=False,
         )
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
@@ -1045,8 +1064,7 @@ def _holds_secret(key: str, value: Any) -> bool:
     return "vault://" in json.dumps(value, default=str)
 
 
-def _undo_record(store: Any) -> dict[str, Any] | None:
-    raw = _stored_rows(store)[0].get(UNDO_KEY)
+def _undo_record(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, str):
         return None
     try:
@@ -1062,10 +1080,10 @@ def _plan_undo(store: Any) -> UndoPlan | None:
     """What undoing the last restore would write; None when there is nothing
     to undo. A setting changed again since the restore is left as it is now;
     a key the restore brought back stays."""
-    record = _undo_record(store)
+    rows, categories = _stored_rows(store)
+    record = _undo_record(rows.get(UNDO_KEY))
     if record is None or record.get("undone_at"):
         return None
-    rows, categories = _stored_rows(store)
     plan = UndoPlan(at=str(record.get("at") or ""), record=record)
     for key, entry in sorted(record["keys"].items()):
         if not isinstance(entry, dict):
@@ -1085,6 +1103,8 @@ def _plan_undo(store: Any) -> UndoPlan | None:
             plan.kept_keys.append(key)
         else:
             plan.deletes.append(key)
+    keys = {key for key, _, _ in plan.reverts} | set(plan.deletes) | {UNDO_KEY}
+    plan.reviewed = {key: (rows[key], categories[key]) for key in keys if key in rows}
     return plan
 
 
@@ -1092,14 +1112,10 @@ def _apply_undo(plan: UndoPlan, store: Any) -> int:
     """Put back what the last restore changed; the record is then spent."""
     from kazma_core.config_store import carrying_stored_pointers
 
-    with carrying_stored_pointers():  # what the keys held, as stored
-        done = store.batch_set(plan.reverts) if plan.reverts else 0
-    for key in plan.deletes:
-        if store.delete(key):
-            done += 1
     record = dict(plan.record)
     record["undone_at"] = _now()
-    store.set(UNDO_KEY, json.dumps(record, ensure_ascii=False, default=str), category="internal")
+    with carrying_stored_pointers():
+        done = _write_reviewed(store, plan.reverts, record, plan.reviewed, tuple(plan.deletes))
     logger.info(
         "[restore] the last restore was undone: %d setting(s) put back; %d changed since, left as they are",
         done, len(plan.changed_since),

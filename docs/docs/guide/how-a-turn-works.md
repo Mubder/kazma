@@ -159,6 +159,11 @@ unfinished receipt. It would not send a second email: the turn stops and says
 the outcome is unknown. Text that comes back from outside (a web page, an
 email you received, a document) is fenced as data before the model reads it.
 
+When you ask for the same command again after an edit, you get a fresh
+result. Two plan steps can also repeat a write. A continuation can reuse
+the completed write for the same step. If you skip an uncertain step or
+keep the task read-only, the plan can finish without that step.
+
 **Where:** `kazma_core/agent/effect_journal.py`,
 `kazma_core/agent/tool_registry.py`, `kazma_core/safety/prompt_fence.py`.
 
@@ -209,3 +214,5 @@ step. **Stop** keeps the plan but prevents automatic continuation at startup.
 When non-stop recovery is enabled, Kazma resumes from the saved checkpoint.
 If it cannot read the checkpoint after a tool call, it asks you to check the
 outcome before proceeding. Check the destination before requesting a retry.
+If the checkpoint or chat app is unavailable at startup, recovery tries
+up to 60 times at 30-second intervals and logs a warning at the limit.

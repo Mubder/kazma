@@ -35,7 +35,7 @@ __all__ = [
     "CARDED_EFFECTS", "EffectKind", "OUTBOUND_TARGET_FIELDS", "READ_ONLY_ARGUMENTS", "SecurityTier",
     "SemanticTier", "UNCARDED_EFFECTS",
     "ToolEffectProfile", "get_effect_profile", "classify_mcp_tool_effect",
-    "is_read_only", "read_only_arguments", "requires_semantic_check", "requires_security_approval",
+    "is_read_only", "read_only_arguments", "requires_receipt", "write_targets", "requires_semantic_check", "requires_security_approval",
 ]
 
 
@@ -458,11 +458,26 @@ def get_effect_profile(tool_name: str) -> ToolEffectProfile:
     return _infer_unknown(name)
 
 
+def write_targets(tool_name: str) -> set[str]:
+    """Declared destinations, including secondary outputs like research reports."""
+    from kazma_core.store_registry import TOOL_WRITES
+
+    write = TOOL_WRITES.get(tool_name)
+    return {t for group in write.groups() for t in group.targets} if write else set()
+
+
 def is_read_only(tool_name: str) -> bool:
     """True if the tool has no durable side effect (read / none)."""
     p = get_effect_profile(tool_name)
     return p.effect in (EffectKind.READ, EffectKind.NONE) and p.security_tier in (
         SecurityTier.SAFE, SecurityTier.WRITE)
+
+
+def requires_receipt(tool_name: str) -> bool:
+    """Journal declared exports and remote actions even without a semantic effect profile."""
+    return not is_read_only(tool_name) or any(
+        t == "workspace" or t.startswith("external:") for t in write_targets(tool_name)
+    )
 
 
 def requires_semantic_check(tool_name: str, *, enabled: bool = True) -> bool:

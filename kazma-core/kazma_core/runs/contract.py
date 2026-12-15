@@ -140,6 +140,8 @@ class Run:
     #: The owner already decided about this run as it is now (an incident
     #: about it was acted on, dismissed or closed): it no longer needs them.
     handled: bool = False
+    # The owner is inside a separately bounded call. No step update is due yet.
+    bounded_call: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -208,7 +210,7 @@ def judge(run: Run, spec: KindSpec, now: float) -> Verdict:
         if last is None or now - last >= spec.dead_after_s:
             return Verdict.DEAD
         return Verdict.OK
-    if run.state == RunState.QUEUED:
+    if run.state == RunState.QUEUED or run.bounded_call:
         return Verdict.OK
     if spec.stall_after_s is not None and last is not None and now - last >= spec.stall_after_s:
         return Verdict.STALLED

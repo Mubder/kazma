@@ -391,12 +391,23 @@ async def close_turn(
         if graph is not None and config is not None:
             try:
                 snap = await graph.aget_state(config)
-                if snap and getattr(snap, "values", None):
-                    from kazma_ui.sse_chat._helpers import _this_turn_assistant_text
-
-                    asst = _this_turn_assistant_text(snap.values.get("messages") or [])
             except Exception:
                 logger.debug("[turn] close_turn aget_state failed", exc_info=True)
+        if snap and getattr(snap, "values", None):
+            from kazma_ui.reply_sink import current_reply_turn, open_reply_matches_question, open_reply_turn
+            from kazma_ui.sse_chat._helpers import _this_turn_assistant_text
+
+            # The detached saver may read after the next prompt. A legacy
+            # pause with a different reply id must prove its question.
+            uid = snap.values.get("turn_uid") or current_reply_turn(thread_id)
+            if turn_id and uid and uid != turn_id:
+                if not await asyncio.to_thread(open_reply_matches_question, thread_id, session_id, turn_id, uid):
+                    logger.info("[turn] ignoring a late close for a different turn")
+                    return False
+            if not turn_id and uid:
+                # A gateway pause has no web request to open its reply.
+                turn_id = open_reply_turn(thread_id, str(uid))
+            asst = _this_turn_assistant_text(snap.values.get("messages") or [])
         paused = _snapshot_paused(snap)
         running = False
         claimed = False

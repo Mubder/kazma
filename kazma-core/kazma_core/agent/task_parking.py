@@ -111,6 +111,8 @@ def _format_effect_uncertain_question(ledger: TaskLedger, *, tool_name: str = ""
 
     def asked(lang: str) -> str:
         label = tool_name or effect_id or t("task.unknown_outcome.a_step", lang)
+        if tool_name and effect_id and ledger.waiting_on.get("step_id"):
+            label += " (" + ledger.waiting_on["step_id"] + ")"
         return t("task.effect_uncertain", lang, label=label, check=check_line(tool_name, lang))
 
     return language_lock.in_their_language(ledger.goal or "", asked("en"), asked("ar"))
@@ -331,12 +333,32 @@ def resume_parked_task(thread_id: str, *, approval: bool = True) -> bool:
     return True
 
 
+def wait_for_receipts(led: TaskLedger, rows: list[dict[str, Any]]) -> None:
+    """Make the first receipt the only question the next answer can settle."""
+    first, *remaining = rows
+    effect_id, tool_name, step_id = first["effect_id"], first["tool"], first.get("step_id", "")
+    # At boot the previous anchor predates downtime. Keep only work
+    # already recorded by the last task check or segment close.
+    led.spend["running_since"] = 0.0
+    led.task_state = "waiting"
+    led.waiting_on = {
+        "kind": "effect_uncertain",
+        "ref": str(effect_id or ""),
+        "tool": str(tool_name or ""),
+        "step_id": str(step_id or ""),
+        "remaining": [{"ref": row["effect_id"], "tool": row["tool"], "step_id": row.get("step_id", "")}
+                      for row in remaining or []],
+    }
+    led.touch()
+
+
 def _park_task_effect_uncertain(
     thread_id: str,
     effect_id: str,
     *,
     tool_name: str = "",
     step_id: str = "",
+    remaining: list[dict[str, Any]] | None = None,
 ) -> tuple[TaskLedger | None, str]:
     """Park *thread_id*'s runtime task with ``waiting_on.kind == 'effect_uncertain'`` (§30 G).
 
@@ -348,17 +370,7 @@ def _park_task_effect_uncertain(
     led = store.active_for(thread_id)
     if led is None or not led.task_id or led.task_state != "running":
         return None, ""
-    # At boot the previous anchor predates downtime. Keep only work
-    # already recorded by the last task check or segment close.
-    led.spend["running_since"] = 0.0
-    led.task_state = "waiting"
-    led.waiting_on = {
-        "kind": "effect_uncertain",
-        "ref": str(effect_id or ""),
-        "tool": str(tool_name or ""),
-        "step_id": str(step_id or ""),
-    }
-    led.touch()
+    wait_for_receipts(led, [{"effect_id": effect_id, "tool": tool_name, "step_id": step_id}, *(remaining or [])])
     if not store.save(led):
         logger.warning("[tasks] task changed before the uncertain operation could be parked")
         return None, ""
@@ -409,19 +421,21 @@ def _apply_effect_uncertain_answer(ledger: TaskLedger, user_text: str, *,
             if s.id == target_step_id:
                 target_step = s
                 break
-    if target_step is None:
-        for s in ledger.steps:
-            if s.status == "running":
-                target_step = s
-                break
+    if not target_step_id:
+        running = [s for s in ledger.steps if s.status == "running"]
+        if len(running) == 1:
+            target_step = running[0]
 
     effect_ref = str(ledger.waiting_on.get("ref") or "")
     tool_name = str(ledger.waiting_on.get("tool") or "")
-    if target_step is not None:
+    if effect_ref:
+        ledger.counters.setdefault("effect_answers", {})[effect_ref] = decision
+    if target_step is not None and target_step.status in ("running", "pending"):
         if decision == "done":
             target_step.status = "done"
             target_step.evidence = {
                 "call_id": effect_ref or "human_confirmed",
+                "effect_id": effect_ref,
                 "tool": tool_name or "human_confirmed",
                 "summary": "Marked done by user after uncertain effect.",
             }
@@ -431,6 +445,8 @@ def _apply_effect_uncertain_answer(ledger: TaskLedger, user_text: str, *,
                     break
         elif decision == "skip":
             target_step.status = "blocked"
+            target_step.settled_by_user = True
+            target_step.pending_claim = {}
             target_step.blocked_reason = "Skipped by user after uncertain effect."
             for nxt in ledger.steps:
                 if nxt.status == "pending":
@@ -439,8 +455,12 @@ def _apply_effect_uncertain_answer(ledger: TaskLedger, user_text: str, *,
         elif decision == "retry":
             target_step.status = "running"
 
-    ledger.task_state = "running"
-    ledger.spend["running_since"] = time.time()
-    ledger.waiting_on = {}
+    queued = ledger.waiting_on.get("remaining") or []
+    if queued:
+        ledger.waiting_on = {"kind": "effect_uncertain", **queued[0], "remaining": queued[1:]}
+    else:
+        ledger.task_state = "running"
+        ledger.spend["running_since"] = time.time()
+        ledger.waiting_on = {}
     ledger.touch()
     return decision

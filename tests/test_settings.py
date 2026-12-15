@@ -667,18 +667,19 @@ class TestSettingsAPI:
 
     def test_import_endpoint(self, client):
         """Import/Export restores through /api/settings/system/restore."""
-        resp = client.post(
-            "/api/settings/system/restore", content="agent:\n  name: imported\n",
-        )
+        url = "/api/settings/system/restore"
+        content = "agent:\n  name: imported\n"
+        digest = client.post(url + "?dry_run=true", content=content).json()["plan"]["digest"]
+        resp = client.post(url, content=content, params={"expect": digest})
         assert resp.status_code == 200, resp.text
         assert resp.json()["restored"] > 0
 
     def test_import_selective(self, client):
         """``sections`` restores only the picked sections."""
-        resp = client.post(
-            "/api/settings/system/restore?sections=agent",
-            content="agent:\n  name: selective\nmodels:\n  defaults:\n    chat: gpt-4\n",
-        )
+        url = "/api/settings/system/restore?sections=agent"
+        content = "agent:\n  name: selective\nmodels:\n  defaults:\n    chat: gpt-4\n"
+        digest = client.post(url + "&dry_run=true", content=content).json()["plan"]["digest"]
+        resp = client.post(url + "&expect=" + digest, content=content)
         assert resp.status_code == 200, resp.text
         assert resp.json()["plan"]["changed"] == ["agent.name"]
 

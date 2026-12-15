@@ -84,7 +84,7 @@ def journal(monkeypatch):
         def __init__(self, path):
             pass
 
-        def inspect(self, thread_id, limit=200):
+        def inspect(self, thread_id, limit=200, *, unresolved=False):
             return rows.get(thread_id, [])
 
     monkeypatch.setattr("kazma_core.agent.effect_journal._EffectJournal", _Journal)
@@ -104,7 +104,7 @@ def test_a_safe_cut_turn_is_found_and_continued_to_its_end(tmp_path, journal, mo
                 driven.append(kw["thread_id"])
                 await g.ainvoke(inp, cfg)
 
-            monkeypatch.setattr("kazma_ui.reply_sink.resolve_reply_turn", lambda tid, sid="": "turn-1")
+            monkeypatch.setattr("kazma_ui.reply_sink.resolve_reply_turn", lambda tid, sid="", uid="": uid or "turn-1")
 
             class _Sessions:
                 def get_by_thread_id(self, tid):

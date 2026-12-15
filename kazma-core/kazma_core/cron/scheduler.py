@@ -1035,7 +1035,7 @@ class CronScheduler:
                 from kazma_core.cron.settings import cron_settings
 
                 settings = await asyncio.to_thread(cron_settings)
-            if self._is_missed(job, now, settings.catchup_seconds):
+            if job.fire_window(now, settings.catchup_seconds) == "missed":
                 await self._record_missed(job, now)
                 continue
             if availability.is_away() and (job.kind != "reminder" or spaces_enforced()):
@@ -1063,6 +1063,7 @@ class CronScheduler:
             # the rest for later passes: 50 reminders due at once took 13
             # passes -- six minutes at the default interval (SCH-E14).
             self._in_flight.add(job.job_id)
+            job.queued_at = now
             exec_task = asyncio.create_task(self._execute_bounded(job, sem), name=f"cron-exec-{job.job_id}")
             self._exec_tasks.add(exec_task)
             exec_task.add_done_callback(self._exec_done(job.job_id))
@@ -1113,6 +1114,8 @@ class CronScheduler:
         from kazma_core.spaces.scope import space_of_record
         from kazma_core.spaces.space_limits import SpaceOverLimit
 
+        if job.queued_at is None:
+            job.queued_at = self._clock.now()
         if not self._takes_a_slot(job):
             async with sem:
                 await self._execute(job)
@@ -1140,18 +1143,6 @@ class CronScheduler:
         scheduled slot (Spaces S4-04): a reminder makes no model call and
         takes none."""
         return job.kind != "reminder"
-
-    @staticmethod
-    def _is_missed(job: ScheduledJob, now: datetime, default_catchup_s: int) -> bool:
-        """Due longer ago than the job's catch-up window (a day, a reload...)."""
-        try:
-            due = datetime.fromisoformat(str(job.next_run))
-        except (TypeError, ValueError):
-            return False
-        if due.tzinfo is None:
-            due = due.replace(tzinfo=UTC)
-        window = job.catchup_seconds or default_catchup_s
-        return (now - due).total_seconds() > window
 
     # ── recovery ─────────────────────────────────────────────────────────
 
@@ -1207,7 +1198,8 @@ class CronScheduler:
         # 15-minute task fire outlived its own lease (audit 2026-10-26 AUD-019).
         lease = max(_FIRE_LEASE_MIN_S, float(settings.task_budget_seconds) + _FIRE_LEASE_MARGIN_S)
         claimed = await self._store.claim_job(job.job_id, owner=self._owner, lease_seconds=lease,
-                                              expected_version=job.version)
+                                              expected_version=job.version,
+                                              default_catchup_s=settings.catchup_seconds, queued_at=job.queued_at)
         if not claimed:
             self._in_flight.discard(job.job_id)
             logger.debug("[CronScheduler] %s claimed by another instance or changed — skipping", job.job_id)
@@ -1330,6 +1322,9 @@ class CronScheduler:
                 outside=_outside_text_state(job.outside_text),
                 created_at=self._clock.now().isoformat(),
             )
+            # A released claim keeps the original due instant. The clock of
+            # this attempt still dates drafts and other turn-local content.
+            state["scheduled_occurrence"] = job.fire_due or job.next_run or ""
             from kazma_core.agent.turn import run_agent_turn
 
             # The turn runs in this fire's own task: on Python 3.11

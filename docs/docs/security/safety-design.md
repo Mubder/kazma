@@ -34,7 +34,9 @@ of Kazma has been done yet.
 3. **Never pretend.** A failed step is reported as failed, never as an
    answer: a turn whose model call failed says so instead of writing a
    plausible reply over it, and an action whose outcome is unknown is never
-   repeated as if it had not happened.
+   repeated as if it had not happened. A tool receipt distinguishes a replay
+   from a new call. Only a confirmed failure releases the reservation for
+   another attempt without a decision about an uncertain outcome.
 4. **Every safeguard is tested against its own absence.** Each fix lands
    with a test that fails on the old code (a *negative control*), and the
    classes of mistake that recur are held by *class gates* that read the

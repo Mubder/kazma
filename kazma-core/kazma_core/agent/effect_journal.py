@@ -14,6 +14,7 @@ import json
 import logging
 import sqlite3
 import time
+import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import closing
 from contextvars import ContextVar
@@ -28,6 +29,7 @@ logger = logging.getLogger(__name__)
 #: ``sqlite3.connect``'s wait for the write lock. A follow still inside its
 #: request is younger than the pinned-request timeout plus this.
 _CONNECT_TIMEOUT_S = 5
+_PROCESS = uuid.uuid4().hex
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS tool_effects (
@@ -159,6 +161,8 @@ def _effect_identity(state: dict[str, Any], call: dict[str, Any]) -> str:
         raise EffectUncertain("The effect has no tool-call identity; dispatch was withheld.", kind="withheld")
     parts = [space_of_state(state), thread, scope,
              int(state.get("iteration") or 0), call_id, str(call.get("name") or "")]
+    if state.get("scheduled_occurrence"):
+        parts.append(state["scheduled_occurrence"])
     return hashlib.sha256(json.dumps(parts, ensure_ascii=False).encode()).hexdigest()
 
 
@@ -187,7 +191,14 @@ class _EffectJournal:
             add_missing_columns(conn, "tool_effects", (
                 ("turn_id", "TEXT NOT NULL DEFAULT ''"),
                 ("space", "TEXT NOT NULL DEFAULT ''"),
+                ("operation", "TEXT NOT NULL DEFAULT ''"),
+                ("attempt", "TEXT NOT NULL DEFAULT ''"),
+                ("replay_id", "TEXT NOT NULL DEFAULT ''"),
+                ("task_id", "TEXT NOT NULL DEFAULT ''"),
+                ("step_id", "TEXT NOT NULL DEFAULT ''"),
             ))
+            conn.execute("CREATE INDEX IF NOT EXISTS effect_operation ON tool_effects(operation)")
+            conn.execute("CREATE INDEX IF NOT EXISTS effect_replay ON tool_effects(replay_id) WHERE replay_id != ''")
             ready = True
             return conn
         finally:
@@ -218,15 +229,24 @@ class _EffectJournal:
 
     def begin(
         self, effect_id: str, request_hash: str, thread_id: str, tool: str,
-        *, turn_id: str = "", space: str = "",
+        *, turn_id: str = "", space: str = "", operation: str = "",
+        proof: dict[str, str] | None = None, task_id: str = "", step_id: str = "",
+        retries: frozenset[str] = frozenset(), attempt: str = "", recover: bool = False,
     ) -> dict[str, Any] | None:
         with closing(self._connect()) as conn:
             with conn:
+                conn.execute("BEGIN IMMEDIATE")
+                if operation:
+                    effect_id = self._reserve_operation(
+                        conn, effect_id, operation, step_id, retries, attempt, recover,
+                    )
+                if proof is not None:
+                    proof["effect_id"] = effect_id
                 cur = conn.execute(
                     "INSERT OR IGNORE INTO tool_effects "
-                    "(effect_id, request_hash, thread_id, tool, state, started_at, turn_id, space) "
-                    "VALUES (?, ?, ?, ?, 'started', ?, ?, ?)",
-                    (effect_id, request_hash, thread_id, tool, time.time(), turn_id or "", space or ""),
+                    "(effect_id, request_hash, thread_id, tool, state, started_at, turn_id, space, operation, task_id, step_id, attempt) "
+                    "VALUES (?, ?, ?, ?, 'started', ?, ?, ?, ?, ?, ?, ?)",
+                    (effect_id, request_hash, thread_id, tool, time.time(), turn_id or "", space or "", operation, task_id, step_id, attempt),
                 )
                 if cur.rowcount == 1:
                     return None
@@ -246,14 +266,62 @@ class _EffectJournal:
                     raise EffectUncertain("The saved effect result is invalid; dispatch was withheld.", kind="recorded")
                 return result
 
+    @staticmethod
+    def _reserve_operation(
+        conn: sqlite3.Connection, effect_id: str, operation: str, step_id: str,
+        retries: frozenset[str], attempt: str, recover: bool,
+    ) -> str:
+        """Under the admission lock, replay each prior write once per recovery.
+
+        Uncertainty fences the whole request even if its step is ambiguous.
+        Success belongs to a step (or a scheduled occurrence). A new call in
+        the same attempt is deliberate. Remember a recovery call's own ID
+        too, in case its checkpoint is replayed before the next call.
+        """
+        exact = conn.execute(
+            "SELECT effect_id FROM tool_effects WHERE effect_id = ? OR (replay_id != '' AND replay_id = ?)",
+            (effect_id, effect_id),
+        ).fetchone()
+        if exact:
+            # An exact replay also consumes this receipt for the new
+            # attempt. Don't give it to a later deliberate call again.
+            if recover:
+                conn.execute("UPDATE tool_effects SET attempt = ? WHERE effect_id = ?", (attempt, exact[0]))
+            return exact[0]
+        previous = conn.execute(
+            "SELECT effect_id FROM tool_effects WHERE operation = ? AND "
+            "(state = 'started' OR json_extract(result_json, '$.effect_uncertain')) LIMIT 1",
+            (operation,),
+        ).fetchone()
+        if previous:
+            if previous[0] not in retries:
+                return previous[0]
+            # A human approved a new attempt. Keep the original receipt.
+            conn.execute("UPDATE tool_effects SET operation = '' WHERE effect_id = ?", (previous[0],))
+            return effect_id
+        if recover:
+            prior = conn.execute(
+                "SELECT effect_id FROM tool_effects WHERE operation = ? AND step_id = ? AND attempt != ? "
+                "AND state = 'completed' AND NOT coalesce(json_extract(result_json, '$.is_error'), 0) "
+                "AND NOT coalesce(json_extract(result_json, '$.refused'), 0) "
+                "ORDER BY rowid LIMIT 1", (operation, step_id, attempt),
+            ).fetchone()
+            if prior:
+                conn.execute("UPDATE tool_effects SET attempt = ?, replay_id = ? WHERE effect_id = ?",
+                             (attempt, effect_id, prior[0]))
+                return prior[0]
+        return effect_id
+
     def finish(self, effect_id: str, result: dict[str, Any]) -> None:
         encoded = json.dumps(result, ensure_ascii=False, allow_nan=False)
+        release = bool(result.get("refused") or result.get("is_error")) and not result.get("effect_uncertain")
         with closing(self._connect()) as conn:
             with conn:
                 cur = conn.execute(
-                    "UPDATE tool_effects SET state = 'completed', result_json = ?, completed_at = ? "
+                    "UPDATE tool_effects SET state = 'completed', result_json = ?, completed_at = ?, "
+                    "operation = CASE WHEN ? THEN '' ELSE operation END "
                     "WHERE effect_id = ? AND state = 'started'",
-                    (encoded, time.time(), effect_id),
+                    (encoded, time.time(), release, effect_id),
                 )
                 if cur.rowcount != 1:
                     raise EffectUncertain(
@@ -277,7 +345,7 @@ class _EffectJournal:
 
     def inspect(
         self, thread_id: str, *, limit: int = 200,
-        turn_ids: list[str] | None = None, space: str | None = None,
+        turn_ids: list[str] | None = None, space: str | None = None, unresolved: bool = False,
     ) -> list[dict[str, Any]]:
         """Read receipt metadata without exposing results or changing state.
 
@@ -319,11 +387,19 @@ class _EffectJournal:
                 else:
                     where += " AND space = ?"
                 args.append(space)
-            args.append(min(1000, max(1, limit)))
+            extra = ""
+            tail = " ORDER BY started_at DESC LIMIT ?"
+            if unresolved:
+                where += " AND (state != 'completed' OR json_extract(result_json, '$.effect_uncertain'))"
+                tail = " ORDER BY started_at, effect_id"
+                if {"task_id", "step_id"} <= columns:
+                    extra = "task_id, step_id, "
+            else:
+                args.append(min(1000, max(1, limit)))
             rows = conn.execute(
-                "SELECT effect_id, thread_id, tool, state, started_at, completed_at, "
+                "SELECT effect_id, thread_id, tool, state, started_at, completed_at, " + extra +
                 "json_extract(result_json, '$.effect_uncertain') AS result_uncertain "
-                "FROM tool_effects WHERE " + where + " ORDER BY started_at DESC LIMIT ?",
+                "FROM tool_effects WHERE " + where + tail,
                 args,
             ).fetchall()
             return [dict(row) for row in rows]
@@ -352,7 +428,7 @@ async def execute_operation(
     state = {
         "thread_id": namespace + ":" + actor,
         "tenant_id": require_space_id(),
-        "created_at": namespace, "iteration": 0,
+        "created_at": namespace, "iteration": 0, "_explicit_operation": True,
     }
     return await execute_effect(Executor(), state, {"id": operation_id, "name": tool}, arguments)
 
@@ -382,22 +458,64 @@ def checkpoint_has_effect(values: dict[str, Any], receipt: str) -> bool:
     for call in values.get("tool_calls_pending") or ():
         if _effect_identity(values, call) == receipt:
             return True
-    for cid, result in (values.get("tool_results") or {}).items():
+    for cid, result in {**(values.get("task_proofs") or {}), **(values.get("tool_results") or {})}.items():
         state = {**values, "iteration": result.get("iteration")}
         if _effect_identity(state, {"id": cid, "name": result.get("name")}) == receipt:
             return True
     return False
 
 
+def pending_receipts(ledger: Any, since: float) -> list[dict[str, Any]]:
+    """Recovery is independent of the history page size. Legacy rows use the task clock."""
+    from kazma_core.paths import tool_effects_db
+
+    rows = _EffectJournal(tool_effects_db()).inspect(ledger.thread_id, unresolved=True, space=ledger.tenant_id)
+    decided = ledger.counters.get("effect_answers") or {}
+    return [row for row in rows if row["effect_id"] not in decided and (
+        row["task_id"] == ledger.task_id if row.get("task_id") else row["started_at"] >= since - 1
+    )]
+
+
+def _binding(state: dict[str, Any], name: str, arguments: dict[str, Any]) -> tuple[str, str, frozenset[str]]:
+    from kazma_core.agent.task_check import _matches_step
+    from kazma_core.agent.task_ledger import get_ledger_store
+    from kazma_core.agent.turn_tasks import live_this_turn
+
+    live = live_this_turn(state)
+    if not live:
+        return "", "", frozenset()
+    ledger = get_ledger_store().active_for(state["thread_id"], strict=True)
+    if not ledger or ledger.task_id not in live:
+        return sorted(live)[-1], "", frozenset()
+    eligible = [s for s in ledger.steps if s.status in ("running", "pending") and s.kind != "synthesis"
+                and _matches_step(s, {"name": name, "arguments": arguments})]
+    running = [s for s in eligible if s.status == "running"]
+    matches = running or eligible
+    answers = ledger.counters.get("effect_answers") or {}
+    return (ledger.task_id, matches[0].id if len(matches) == 1 else "",
+            frozenset(ref for ref, answer in answers.items() if answer == "retry"))
+
+
+def _operation(state: dict[str, Any], tool: str, request_hash: str, task_id: str) -> str:
+    """Group identical requests for uncertainty checks across call IDs."""
+    if state.get("_explicit_operation"):
+        return ""  # execute_operation has its own deliberate operation id
+    scope = ["plan", task_id] if task_id else ["turn", str(state["created_at"])]
+    if state.get("scheduled_occurrence"):
+        scope = ["scheduled", state["scheduled_occurrence"]]
+    parts = [space_of_state(state), state["thread_id"], scope, tool, request_hash]
+    return hashlib.sha256(json.dumps(parts, ensure_ascii=False).encode()).hexdigest()
+
+
 async def execute_effect(
     executor: Any, state: dict[str, Any], call: dict[str, Any], arguments: dict[str, Any],
+    *, proof: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Dispatch reads normally; fence checkpoint replays of mutating tools."""
-    from kazma_core.safety.side_effects import is_read_only
+    from kazma_core.safety.side_effects import requires_receipt
 
     name = str(call.get("name") or "")
-    read_only = is_read_only(name)
-    if read_only:
+    if not requires_receipt(name):
         return await executor.execute(name, arguments)
     try:
         identity = _effect_identity(state, call)
@@ -421,10 +539,17 @@ async def execute_effect(
         ).encode()).hexdigest()
         # The turn id is a ContextVar: read it here, not in the worker thread.
         turn_id = current_turn_id()
+        task_id, step_id, retries = await asyncio.to_thread(_binding, state, name, arguments)
+        attempt = hashlib.sha256(json.dumps(
+            [_PROCESS, state["created_at"], state.get("turn_uid")], default=str,
+        ).encode()).hexdigest()
         cached = await asyncio.to_thread(
             journal.begin, identity, request_hash,
             str(state.get("thread_id") or ""), name,
             turn_id=turn_id, space=space_of_state(state),
+            operation=_operation(state, name, request_hash, task_id), proof=proof,
+            task_id=task_id, step_id=step_id, retries=retries, attempt=attempt,
+            recover=bool(step_id or state.get("scheduled_occurrence")),
         )
     except EffectUncertain as exc:
         raise exc.for_call(name, arguments)

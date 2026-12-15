@@ -86,6 +86,8 @@ _STEP_ITEM_SCHEMA: dict[str, Any] = {
     "properties": {
         "title": {"type": "string", "minLength": 1, "maxLength": 240},
         "kind": {"type": "string", "enum": list(_PLAN_STEP_KINDS)},
+        "tool": {"type": "string", "description": "Exact tool expected for this step, when known."},
+        "target": {"type": "string", "description": "Exact non-secret path or recipient for this operation."},
     },
     "required": ["title", "kind"],
     "additionalProperties": False,
@@ -153,6 +155,13 @@ def _next_step_id(existing: list[LedgerStep]) -> str:
     while f"s{n}" in used:
         n += 1
     return f"s{n}"
+
+
+def _expectation(spec: dict[str, Any]) -> dict[str, str]:
+    from kazma_core.agent.task_check import target_digest
+
+    return {"expected_tool": str(spec.get("tool") or "").strip(),
+            "target_digest": target_digest(spec.get("target"))}
 
 
 def _parse_step_specs(raw: Any, *, field_name: str, min_items: int = 1) -> list[tuple[str, str]]:
@@ -273,6 +282,7 @@ def _act_create(
             id=f"s{idx + 1}",
             kind=kind,
             opened_at_iter=int(current_iter) if idx == 0 else 0,
+            **_expectation(steps[idx]),
         )
         for idx, (title, kind) in enumerate(specs)
     ]
@@ -305,9 +315,9 @@ def _act_add(store: Any, led: TaskLedger, *, after: str, steps: list[dict[str, A
             f"Error: adding synthesis step(s) would exceed the {_MAX_SYNTHESIS_STEPS}-synthesis limit"
         )
     inserted: list[LedgerStep] = []
-    for title, kind in specs:
+    for offset, (title, kind) in enumerate(specs):
         sid = _next_step_id(led.steps + inserted)
-        inserted.append(LedgerStep(text=title, status="pending", id=sid, kind=kind))
+        inserted.append(LedgerStep(text=title, status="pending", id=sid, kind=kind, **_expectation(steps[offset])))
     led.steps[idx + 1 : idx + 1] = inserted
     led.touch()
     _persist(store, led)
@@ -357,6 +367,7 @@ def _act_split(
                 id=sid,
                 kind=kind,
                 opened_at_iter=int(current_iter) if is_running_sub else 0,
+                **_expectation(into[sub_idx]),
             )
         )
     led.steps[idx : idx + 1] = replacements
