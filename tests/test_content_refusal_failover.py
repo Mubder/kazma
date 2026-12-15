@@ -497,3 +497,19 @@ async def test_backoff_preserves_permanent_error(body, kind, monkeypatch):
     with pytest.raises(LLMError) as raised:
         await client._chat_inner([{"role": "user", "content": "test"}])
     assert raised.value.kind == kind
+
+
+async def test_length_retry_keeps_one_effective_limit():
+    import json
+
+    requests = []
+
+    def answer(request):
+        requests.append(json.loads(request.content))
+        choice = {"message": {"content": "ok"}, "finish_reason": "length" if len(requests) == 1 else "stop"}
+        return httpx.Response(200, json={"choices": [choice]})
+
+    client = _client(answer, "api.openai.com")
+    await client._chat_inner([{"role": "user", "content": "test"}], max_tokens=128)
+    assert [r.get("max_completion_tokens") for r in requests] == [128, 256]
+    assert all("max_tokens" not in r for r in requests)

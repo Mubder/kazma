@@ -1850,8 +1850,11 @@ class LLMProvider:
         # (never a recursive chat() call), so an instance-level flag would
         # only make CONCURRENT truncating calls skip their own retry.
         if response.finish_reason == "length":
-            current_cap = int(payload.get("max_tokens") or self.config.max_tokens)
-            retry_cap = min(current_cap * 2, max(self.config.max_tokens * 4, 32768))
+            limit = "max_completion_tokens" if "max_completion_tokens" in payload else "max_tokens"
+            current_cap = int(payload.get(limit) or self.config.max_tokens)
+            retry_cap = min(current_cap * 2, self.config.max_tokens * 4, 32768)
+            if retry_cap <= current_cap:
+                return response
             logger.warning(
                 "[LLMProvider] Response truncated at max_tokens=%d — retrying once "
                 "with max_tokens=%d (model=%s; %s)",
@@ -1860,7 +1863,7 @@ class LLMProvider:
             try:
                 retry_resp = await client.post(
                     "/chat/completions",
-                    json={**payload, "max_tokens": retry_cap},
+                    json={**payload, limit: retry_cap},
                 )
                 retry_resp.raise_for_status()
                 retry_response = self._parse_response(
