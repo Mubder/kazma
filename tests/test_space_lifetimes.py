@@ -88,6 +88,16 @@ def test_photo_decode_bounds():
     assert upload.dependencies
 
 
+def test_replica_default_is_opaque(monkeypatch):
+    import socket
+
+    from kazma_ui.replica_affinity import replica_id
+
+    monkeypatch.delenv("KAZMA_REPLICA_ID", raising=False)
+    monkeypatch.setattr(socket, "gethostname", lambda: "private-node")
+    assert replica_id() == replica_id() != "private-node"
+
+
 async def test_readiness_public_answer(monkeypatch):
     from starlette.requests import Request
     from starlette.responses import JSONResponse

@@ -4,7 +4,7 @@ Chat SSE and some swarm state are process-local. Behind a load balancer,
 affinity keeps a browser on the same replica for the session lifetime.
 
 Env:
-  ``KAZMA_REPLICA_ID`` — sticky value (default: hostname)
+  ``KAZMA_REPLICA_ID`` — sticky value (default: opaque process ID)
   ``KAZMA_REPLICA_AFFINITY=0`` — disable cookie
 
 Cookie: ``kazma-replica`` (HttpOnly, Path=/). Configure your LB to sticky
@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import logging
 import os
-import socket
+import secrets
 from collections.abc import Awaitable, Callable
 
 from starlette.requests import Request
@@ -26,16 +26,14 @@ logger = logging.getLogger(__name__)
 __all__ = ["COOKIE_NAME", "create_replica_affinity_middleware", "replica_id"]
 
 COOKIE_NAME = "kazma-replica"
+_PROCESS_ID = secrets.token_hex(12)
 
 
 def replica_id() -> str:
     env = (os.environ.get("KAZMA_REPLICA_ID") or "").strip()
     if env:
         return env
-    try:
-        return socket.gethostname() or "kazma-node"
-    except Exception:
-        return "kazma-node"
+    return _PROCESS_ID
 
 
 def create_replica_affinity_middleware() -> Callable[
