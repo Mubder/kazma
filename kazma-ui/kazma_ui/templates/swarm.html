@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "components/col_resizer.html" import col_resizer, split_style with context %}
 {% set active_page = "swarm" %}
-{% block title %}Kazma — {{ t('swarm.title') }}{% endblock %}
+{% block title %}{{ t('shell.brand') }} — {{ t('swarm.title') }}{% endblock %}
 {% block page_title %}<span class="ki" data-icon="swarm" aria-hidden="true"></span> {{ t('swarm.title') }}{% endblock %}
 
 {% block content %}

@@ -147,7 +147,7 @@ test("negative control: the shipped option handler refreshed over it silently", 
 const LEFT_EN = "This approval cannot be answered: the person it is for (Reem) can no longer act in this space. "
   + "Kazma closed it as denied, and nothing it asked for ran.";
 const LEFT_AR = "لا يمكن الإجابة عن طلب الموافقة هذا: صاحبه (Reem) لم يعد قادرًا على العمل في هذه المساحة. "
-  + "أغلقه Kazma مرفوضًا، ولم يُنفَّذ شيء مما طلبه.";
+  + "أغلقه كاظمه مرفوضًا، ولم يُنفَّذ شيء مما طلبه.";
 const asker = (text) => ({ ok: false, status: 409,
   json: async () => ({ ok: false, reason: "asker_left", code: "asker_left", error: text }) });
 

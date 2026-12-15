@@ -7,7 +7,7 @@
 {%- set text = t(key) -%}
 {%- if text != key -%}{{ text }}{%- else -%}<bdi translate="no">{{ value }}</bdi>{%- endif -%}
 {%- endmacro %}
-{% block title %}Kazma — {{ t('dashboard.title') }}{% endblock %}
+{% block title %}{{ t('shell.brand') }} — {{ t('dashboard.title') }}{% endblock %}
 {% block page_title %}{{ t('dashboard.title') }}{% endblock %}
 
 {% block content %}

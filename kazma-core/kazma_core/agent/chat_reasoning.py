@@ -138,6 +138,14 @@ def _reasoning_kwargs_for(client: Any, level: str) -> dict[str, Any]:
     return {}
 
 
+def reasoning_off_kwargs(client: Any) -> dict[str, Any]:
+    """``{"reasoning": "off"}`` where *client* can turn its reasoning off, else
+    ``{}``: for work that wants the answer, not the thinking (a memory review
+    reads a JSON object, and a model that reasons first can spend the whole
+    answer budget on reasoning and return nothing)."""
+    return _reasoning_kwargs_for(client, "off")
+
+
 async def chat_reasoning_kwargs(client: Any) -> dict[str, Any]:
     """The chat level's keyword for a model call on *client*, read off the loop."""
     level = await asyncio.to_thread(_chat_reasoning_level)

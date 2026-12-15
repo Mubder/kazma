@@ -9,7 +9,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "{tool} did not run: Kazma could not read its switch for running tools at Windows' "
               "Low integrity level (security.tool_integrity), and it never runs them at its own "
               "level instead. Nothing was changed. Try again in a moment.",
-        "ar": "لم يعمل {tool}: تعذّر على Kazma قراءة مفتاح تشغيل الأدوات بمستوى السلامة "
+        "ar": "لم يعمل {tool}: تعذّر على كاظمه قراءة مفتاح تشغيل الأدوات بمستوى السلامة "
               "المنخفض في Windows (security.tool_integrity)، وهو لا يشغّلها بمستواه هو بدلاً من "
               "ذلك. لم يتغيّر شيء. حاول مرة أخرى بعد قليل.",
     },
@@ -43,14 +43,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "integrity.check.off": {
         "en": "Tools run at Kazma's own integrity level (security.tool_integrity is off): only "
               "Kazma's own checks keep them out of its install.",
-        "ar": "تعمل الأدوات بمستوى سلامة Kazma نفسه (security.tool_integrity متوقف): لا يمنعها "
-              "من تثبيت Kazma إلا فحوص Kazma نفسه.",
+        "ar": "تعمل الأدوات بمستوى سلامة كاظمه نفسه (security.tool_integrity متوقف): لا يمنعها "
+              "من تثبيت كاظمه إلا فحوص كاظمه نفسه.",
     },
     "integrity.check.on": {
         "en": "Tools run at Windows' Low integrity level: Windows refuses them every write to "
               "Kazma's install, whatever their code does. Marked folders: {folders}.",
         "ar": "تعمل الأدوات بمستوى السلامة المنخفض في Windows: يرفض Windows كل كتابة منها في "
-              "تثبيت Kazma مهما فعلت شيفرتها. المجلدات المُعلَّمة: {folders}.",
+              "تثبيت كاظمه مهما فعلت شيفرتها. المجلدات المُعلَّمة: {folders}.",
     },
     "integrity.check.unmarked": {
         "en": "These folders lost their Low mark, so tools that work in them are refused: "
@@ -61,7 +61,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "integrity.check.probe_ok": {
         "en": "Probe: a Low-integrity child was refused a write to a planted file at Kazma's "
               "level and could write in a marked folder.",
-        "ar": "الاختبار: رُفضت كتابة عملية فرعية بالمستوى المنخفض في ملف مزروع بمستوى Kazma، "
+        "ar": "الاختبار: رُفضت كتابة عملية فرعية بالمستوى المنخفض في ملف مزروع بمستوى كاظمه، "
               "واستطاعت الكتابة في مجلد مُعلَّم.",
     },
     "integrity.check.probe_failed": {
@@ -70,7 +70,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "integrity.probe.wrote_up": {
         "en": "a Low-integrity child wrote to a file at Kazma's level",
-        "ar": "كتبت عملية فرعية بالمستوى المنخفض في ملف بمستوى Kazma",
+        "ar": "كتبت عملية فرعية بالمستوى المنخفض في ملف بمستوى كاظمه",
     },
     "integrity.probe.low_refused": {
         "en": "a Low-integrity child could not write in a marked folder",
@@ -83,7 +83,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "integrity.check.fix_off": {
         "en": "Keep the workspace in the projects folder, outside Kazma's folder, run `kazma setup "
               "integrity`, then `kazma setup integrity --on`.",
-        "ar": "أبقِ مساحة العمل في مجلد المشاريع خارج مجلد Kazma، وشغّل `kazma setup integrity`، ثم "
+        "ar": "أبقِ مساحة العمل في مجلد المشاريع خارج مجلد كاظمه، وشغّل `kazma setup integrity`، ثم "
               "`kazma setup integrity --on`.",
     },
     "integrity.check.mismatch": {
@@ -91,35 +91,35 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
               "security.tool_integrity reads off, absent or unreadable (a restore from before it, "
               "a settings store that fell back, or a change behind setup's back). Every tool is "
               "refused until they agree.",
-        "ar": "تقول علامة هذا الجهاز إن أدوات Kazma تعمل بمستوى السلامة المنخفض، لكن المفتاح "
+        "ar": "تقول علامة هذا الجهاز إن أدوات كاظمه تعمل بمستوى السلامة المنخفض، لكن المفتاح "
               "security.tool_integrity يُقرأ متوقفًا أو غائبًا أو تتعذّر قراءته (استعادة من قبله، أو "
               "مخزن إعدادات رجع إلى بديل، أو تغيير من خلف أداة الإعداد). تُرفض كل أداة حتى يتفقا.",
     },
     "integrity.check.secrets_open": {
         "en": "Low-integrity tools can read these secrets of Kazma's: {folders}.",
-        "ar": "تستطيع الأدوات بالمستوى المنخفض قراءة أسرار Kazma هذه: {folders}.",
+        "ar": "تستطيع الأدوات بالمستوى المنخفض قراءة أسرار كاظمه هذه: {folders}.",
     },
     "integrity.refused.mismatch": {
         "en": "{tool} did not run: this machine's marker says Kazma's tools run at Windows' Low "
               "integrity level, but the switch security.tool_integrity does not read on. It never "
               "runs a tool at its own level instead. Run `kazma setup integrity --check`. Nothing "
               "was changed.",
-        "ar": "لم يعمل {tool}: تقول علامة هذا الجهاز إن أدوات Kazma تعمل بمستوى السلامة المنخفض في "
+        "ar": "لم يعمل {tool}: تقول علامة هذا الجهاز إن أدوات كاظمه تعمل بمستوى السلامة المنخفض في "
               "Windows، لكن المفتاح security.tool_integrity لا يُقرأ مفعّلًا. ولا يشغّل أداة بمستواه هو "
               "بدلاً من ذلك. شغّل `kazma setup integrity --check`. لم يتغيّر شيء.",
     },
     "integrity.refused.peer": {
         "en": "Refused: this request comes from a program below Kazma's own integrity level on "
               "this computer (one of its tools at Low integrity).",
-        "ar": "مرفوض: يأتي هذا الطلب من برنامج على هذا الحاسوب بمستوى سلامة أدنى من مستوى Kazma "
+        "ar": "مرفوض: يأتي هذا الطلب من برنامج على هذا الحاسوب بمستوى سلامة أدنى من مستوى كاظمه "
               "(إحدى أدواته بالمستوى المنخفض).",
     },
     "integrity.refused.git": {
         "en": "This project's git configuration names a program git would run ({settings}). Kazma's "
               "tools run at Low integrity and can write this project, so git at Kazma's own level "
               "does not run it: remove it from .git/config, then try again.",
-        "ar": "يسمّي إعداد git لهذا المشروع برنامجًا سيشغّله git ({settings}). تعمل أدوات Kazma بمستوى "
-              "السلامة المنخفض وتستطيع الكتابة في هذا المشروع، فلا يشغّله git بمستوى Kazma: احذفه من "
+        "ar": "يسمّي إعداد git لهذا المشروع برنامجًا سيشغّله git ({settings}). تعمل أدوات كاظمه بمستوى "
+              "السلامة المنخفض وتستطيع الكتابة في هذا المشروع، فلا يشغّله git بمستوى كاظمه: احذفه من "
               ".git/config ثم حاول مرة أخرى.",
     },
     "integrity.probe.read_up": {
@@ -149,6 +149,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "integrity.problem.secrets_title": {
         "en": "Low-integrity tools can read a secret of Kazma's",
-        "ar": "تستطيع الأدوات بالمستوى المنخفض قراءة سرٍّ من أسرار Kazma",
+        "ar": "تستطيع الأدوات بالمستوى المنخفض قراءة سرٍّ من أسرار كاظمه",
     },
 }

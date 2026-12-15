@@ -515,8 +515,8 @@
         <div id="v2g-legend" class="mem-legend" aria-label="{{ t('memory.page.map_legend') }}"></div>
         <div id="v2g-canvas-wrap" class="mem-canvas-wrap" style="position:relative;flex:1;min-height:min(64vh,640px);height:min(64vh,640px);width:100%;border-radius:0;overflow:hidden;">
           {# Ring guides under the map (7.), then the map (Cytoscape draws into it). #}
-          <canvas id="v2g-guides" class="mem-map-guides" aria-hidden="true"></canvas>
-          <div id="v2g-map" class="mem-map" tabindex="0" role="img" aria-label="{{ t('memory.page.map_aria') }}"></div>
+          <canvas id="v2g-guides" class="mem-map-guides"></canvas>
+          <div id="v2g-map" class="mem-map" tabindex="0" role="application" aria-label="{{ t('memory.page.map_aria') }}"></div>
           <div id="v2g-grow-badge" class="mem-map-badge" hidden></div>
           <div id="v2g-path-hint" class="mem-map-path-hint" role="status" hidden></div>
           <div id="v2g-loading">{{ t('memory.page.map_loading') }}</div>

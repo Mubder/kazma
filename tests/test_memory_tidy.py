@@ -774,3 +774,49 @@ def test_a_review_start_keeps_the_records_to_their_retention(mem) -> None:
     assert not mem.db.execute("SELECT 1 FROM memory_tidy_proposals WHERE id = ?", (merge["id"],)).fetchone()
     # The "no" outlives its row: a hash.
     assert mem.db.execute("SELECT COUNT(*) FROM memory_tidy_rejections").fetchone()[0] == 1
+
+
+# -- the model's answer: no reasoning asked, an empty part said -------------
+
+
+class _CanSwitchReasoning(StubModel):
+    """A model that can turn its reasoning off (DeepSeek's own API), recording
+    what each call asked of it."""
+
+    def __init__(self, *a: Any, **kw: Any) -> None:
+        super().__init__(*a, **kw)
+        self.asked: list[dict[str, Any]] = []
+
+    def can_turn_off_reasoning(self) -> bool:
+        return True
+
+    async def chat(self, messages: list[dict[str, str]], **kw: Any) -> Any:
+        self.asked.append(dict(kw))
+        return await super().chat(messages, **kw)
+
+
+class _AnswersNothing(StubModel):
+    """A model whose reasoning took the whole answer budget: paid, and empty."""
+
+    async def chat(self, messages: list[dict[str, str]], **kw: Any) -> Any:
+        await super().chat(messages, **kw)
+        return SimpleNamespace(content="", cost_usd=self.cost, cost_known=True,
+                               usage={"prompt_tokens": self.tokens[0], "completion_tokens": 0})
+
+
+def test_a_review_asks_the_model_not_to_reason(mem) -> None:
+    """deepseek-flash reasons by default; on the live install a review's every
+    call spent its 4,096 and then 8,192 answer tokens on reasoning and read
+    nothing back (15 Dec 2026). Each call asks for no reasoning."""
+    _seed(mem.db, OWNER_SPACE_ID, "en")
+    model = _CanSwitchReasoning(ANSWERS["en"])
+    _review(model)
+    assert model.asked and all(kw.get("reasoning") == "off" for kw in model.asked), model.asked
+
+
+def test_a_part_that_gets_no_answer_is_said(mem) -> None:
+    """A part paid for and answered with nothing is the run's reason, which
+    the page says (memory.tidy.why_unanswered), never a quiet empty review."""
+    _seed(mem.db, OWNER_SPACE_ID, "en")
+    run = _review(_AnswersNothing(ANSWERS["en"]))
+    assert run["status"] == "done" and run["stop_reason"] == "unanswered", run

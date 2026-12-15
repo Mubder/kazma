@@ -40,7 +40,7 @@
     <style>
       html { background-color: {{ '#080d18' if theme() == 'dark' else '#f4f7fd' }}; color-scheme: {{ 'only dark' if theme() == 'dark' else 'only light' }}; }
     </style>
-    <title>{% block title %}Kazma{% endblock %}</title>
+    <title>{% block title %}{{ t('shell.brand') }}{% endblock %}</title>
     <link rel="icon" type="image/png" href="/static/img/favicon.png">
     <link rel="shortcut icon" href="/favicon.ico">
     <link rel="manifest" href="/manifest.webmanifest">

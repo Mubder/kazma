@@ -66,7 +66,7 @@
     <div class="mem-tidy-group" :data-kind="group.kind">
       <div class="mem-tidy-group-head">
         <h4 class="mem-tidy-group-title">
-          <span x-text="kindTitle(group.kind)"></span>
+          <span x-text="kindTitle(group.kind)">{{ t('memory.tidy.title') }}</span>
           <span class="badge badge-neutral" x-text="groupCount(group)"></span>
         </h4>
         <div class="mem-tidy-group-actions">

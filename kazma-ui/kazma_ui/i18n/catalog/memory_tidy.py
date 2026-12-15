@@ -53,6 +53,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "بلغت حدّك اليومي لهذا اليوم.",
     },
     "memory.tidy.why_time": {"en": "It reached its time limit.", "ar": "بلغت حدّها من الوقت."},
+    "memory.tidy.why_unanswered": {
+        "en": "Some parts got no answer from the model, so their proposals are missing. Run it again, or choose another model.",
+        "ar": "لم يُرجع النموذج إجابة لبعض الأجزاء، فغابت مقترحاتها. أعد المراجعة، أو اختر نموذجًا آخر.",
+    },
     "memory.tidy.why_truncated": {
         "en": "Your memory is larger than one review reads: it read the newest part.",
         "ar": "ذاكرتك أكبر مما تقرؤه مراجعة واحدة: فقرأت الجزء الأحدث.",

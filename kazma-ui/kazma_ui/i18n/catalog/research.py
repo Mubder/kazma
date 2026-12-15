@@ -377,7 +377,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Web searches from chat",
     },
     "research.ui.web_searches_note": {
-        "ar": "كل واحدة منها قائمة نتائج بحث واحد على الويب أجراه Kazma أثناء الرد في محادثة، وليست تقريرًا بحثيًا. التقارير وعمليات البحث المعمّق مدرجة أعلاه.",
+        "ar": "كل واحدة منها قائمة نتائج بحث واحد على الويب أجراه كاظمه أثناء الرد في محادثة، وليست تقريرًا بحثيًا. التقارير وعمليات البحث المعمّق مدرجة أعلاه.",
         "en": "Each is the result list of one web search Kazma ran while answering in a chat, not a research report. Reports and research runs are listed above.",
     },
     "research.ui.detail_web_search": {
@@ -594,7 +594,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "(no output)",
     },
     "research.canary.title": {"en": 'Daily crawl check', "ar": 'فحص الزحف اليومي'},
-    "research.canary.hint": {"en": 'Once a day Kazma crawls one known page the way it crawls your libraries, into a private store, and alerts you the same day if it fails.', "ar": 'يزحف Kazma مرة يومياً إلى صفحة معروفة بالطريقة التي يزحف بها إلى مكتباتك، في مخزن خاص، وينبهك في اليوم نفسه إن فشل.'},
+    "research.canary.hint": {"en": 'Once a day Kazma crawls one known page the way it crawls your libraries, into a private store, and alerts you the same day if it fails.', "ar": 'يزحف كاظمه مرة يومياً إلى صفحة معروفة بالطريقة التي يزحف بها إلى مكتباتك، في مخزن خاص، وينبهك في اليوم نفسه إن فشل.'},
     "research.canary.load": {"en": 'Show the daily check', "ar": 'عرض الفحص اليومي'},
     "research.canary.enabled": {"en": 'Run the check every day', "ar": 'تشغيل الفحص يومياً'},
     "research.canary.url": {"en": 'Page', "ar": 'الصفحة'},

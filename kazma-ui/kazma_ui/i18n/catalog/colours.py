@@ -24,7 +24,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
               "In a shared space the line shows every member's colour. Each colour belongs to one "
               "person on this Kazma.",
         "ar": "يميّز رسائلك، والخط الرفيع أعلى الصفحة وأنت في مساحتك الخاصة. في المساحة المشتركة "
-              "يُظهر الخط ألوان جميع أعضائها. كل لون لشخص واحد على Kazma هذا.",
+              "يُظهر الخط ألوان جميع أعضائها. كل لون لشخص واحد على كاظمه هذا.",
     },
     "colours.group": {"en": "Colours", "ar": "الألوان"},
     "colours.yours": {"en": "Yours", "ar": "لونك"},
@@ -41,7 +41,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "colours.preview_dark": {"en": "This is how your messages look.", "ar": "هكذا تبدو رسائلك."},
     "colours.kazma_blue": {
         "en": "Kazma's own blue is not offered: it stays Kazma's, for its replies and buttons.",
-        "ar": "لون Kazma الأزرق غير متاح: يبقى لـ Kazma، لردوده وأزراره.",
+        "ar": "لون كاظمه الأزرق غير متاح: يبقى لـ كاظمه، لردوده وأزراره.",
     },
     "colours.save": {"en": "Save", "ar": "حفظ"},
     "colours.saved": {"en": "Your colour is saved.", "ar": "حُفظ لونك."},
@@ -66,7 +66,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
               "beside yours. JPEG, PNG or WebP, up to 5 MB. Kazma keeps a small square copy, without the "
               "location or camera details.",
         "ar": "تظهر في الشريط العلوي وبجانب رسائلك، ويراها من يشاركك مساحة بجانب رسائلك. JPEG أو PNG أو WebP "
-              "حتى 5 ميغابايت. يحتفظ Kazma بنسخة مربعة صغيرة دون الموقع أو تفاصيل الكاميرا.",
+              "حتى 5 ميغابايت. يحتفظ كاظمه بنسخة مربعة صغيرة دون الموقع أو تفاصيل الكاميرا.",
     },
     "photo.upload": {"en": "Upload a photo", "ar": "ارفع صورة"},
     "photo.replace": {"en": "Change photo", "ar": "غيّر الصورة"},
@@ -90,7 +90,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "account_name.intro": {
         "en": "The name Kazma shows for you: at the foot of the menu, beside your messages, and to the people "
               "who share a space with you.",
-        "ar": "الاسم الذي يُظهره Kazma لك: أسفل القائمة، وبجانب رسائلك، ولمن يشاركك مساحة.",
+        "ar": "الاسم الذي يُظهره كاظمه لك: أسفل القائمة، وبجانب رسائلك، ولمن يشاركك مساحة.",
     },
     "account_name.label": {"en": "Display name", "ar": "الاسم المعروض"},
     "account_name.empty_note": {
@@ -116,7 +116,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "account_name.err_display_name_taken": {
         "en": "Someone on this Kazma already goes by that name. Choose another.",
-        "ar": "هناك من يحمل هذا الاسم على Kazma هذا. اختر اسمًا آخر.",
+        "ar": "هناك من يحمل هذا الاسم على كاظمه هذا. اختر اسمًا آخر.",
     },
     "account_name.err_own_sign_in_only": {
         "en": "Only your own sign-in can change your name.",
@@ -124,7 +124,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "account_name.err_no_account": {
         "en": "This sign-in has no Kazma account, so it has no name to change.",
-        "ar": "لا حساب في Kazma لتسجيل الدخول هذا، فلا اسم له يتغيّر.",
+        "ar": "لا حساب في كاظمه لتسجيل الدخول هذا، فلا اسم له يتغيّر.",
     },
     # How many people a shared space has, after its kind in the header's
     # space chip ("Shared · 2 people").

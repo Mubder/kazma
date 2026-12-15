@@ -527,12 +527,17 @@ def test_search_panel_and_the_kept_features(harness: Harness, lang: str, width: 
             z0 = pg.evaluate("() => window._v2gGetView().scale")
             pg.keyboard.press("+")
             assert pg.evaluate("() => window._v2gGetView().scale") > z0
+            # Interrupt a camera move, as when the list just focused a dot.
+            # Make the overlap deterministic even on a busy browser runner.
+            assert _cy(pg, """(() => {
+                cy.animate({zoom: 2.5, pan: {x: 0, y: 0}}, {duration: 10000});
+                return cy.animated();
+            })()""")
             pg.keyboard.press("Home")
-            # Home eases the map to fit: wait for every dot to be in view, which
-            # never comes if Home does not fit (CI read it mid-ease: 5 of 15).
-            pg.wait_for_function("() => { const v = window._v2gGetView(); return v.dots > 0 && v.inView === v.dots; }")
+            assert not _cy(pg, "cy.animated()"), "Home left the old camera move running"
+            _settle(pg)
             view = pg.evaluate("() => window._v2gGetView()")
-            assert view["inView"] == view["dots"], view
+            assert view["inView"] == view["dots"] > 0, view
             # From/To picks are marked on the map.
             pg.evaluate("() => window._v2gSetOpsSlots('kazma', 'shipx')")
             assert _cy(pg, "cy.getElementById('kazma').hasClass('ops-src') && cy.getElementById('shipx').hasClass('ops-tgt')")

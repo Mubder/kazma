@@ -230,7 +230,7 @@ def test_the_encrypted_cloud_copy_in_a_browser(monkeypatch, tmp_path) -> None:
                         mock.patch("kazma_core.backup.restic_repo.repo_state", return_value=("missing", "")):
                     _switch(ar, "#encrypted-cloud-enabled", True)
                     ar.locator("#encrypted-cloud-save").click()
-                    _says(ar, "#encrypted-cloud-state", "مشغّلة: تنشئ النسخة الاحتياطية التالية نسخة Kazma المشفرة")
+                    _says(ar, "#encrypted-cloud-state", "مشغّلة: تنشئ النسخة الاحتياطية التالية نسخة كاظمه المشفرة")
                 _switch(ar, "#offsite-enabled", False)
                 ar.locator("#encrypted-cloud-plain-none").wait_for(state="visible", timeout=15000)
                 _says(ar, "#encrypted-cloud-plain-none", "لا يغادر هذا الجهاز أي شيء غير مشفر.")

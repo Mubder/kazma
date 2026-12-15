@@ -61,7 +61,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Meaning search was unavailable: keyword matches only.",
     },
     "memory.console.mirror_unread": {
-        "ar": "تعذّرت الآن قراءة ذكريات تثبيتات Kazma الأخرى.",
+        "ar": "تعذّرت الآن قراءة ذكريات تثبيتات كاظمه الأخرى.",
         "en": "Memories from other Kazma installs could not be read just now.",
     },
     "memory.console.mirror_unread_whole": {
@@ -377,7 +377,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "V2 belief topology graph. Arrow keys pan, plus minus zoom, Home resets view. Click edges to edit or unlink beliefs.",
     },
     "memory.mc.no_beliefs_yet_the_graph": {
-        "ar": "لا معتقدات بعد — يمتلئ الرسم كلما تعلّم Kazma.",
+        "ar": "لا معتقدات بعد — يمتلئ الرسم كلما تعلّم كاظمه.",
         "en": "No beliefs yet — the graph populates as Kazma learns.",
     },
     "memory.mc.teach_me_a_fact": {
@@ -425,7 +425,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "filter…",
     },
     "memory.mc.no_beliefs_yet_teach_kazma": {
-        "ar": "لا معتقدات بعد — علّم Kazma حقيقة.",
+        "ar": "لا معتقدات بعد — علّم كاظمه حقيقة.",
         "en": "No beliefs yet — teach Kazma a fact.",
     },
     "memory.mc.teach_me_a_fact_2": {
@@ -485,7 +485,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Memories of conversations",
     },
     "memory.mc.download_everything_kazma_remembers_as": {
-        "ar": "نزّل ما يتذكره Kazma بصيغة JSON، والملف يذكر ما لا يتضمنه",
+        "ar": "نزّل ما يتذكره كاظمه بصيغة JSON، والملف يذكر ما لا يتضمنه",
         "en": "Download what Kazma remembers, as JSON; the file names anything it leaves out",
     },
     "memory.mc.weekly_summaries": {
@@ -493,11 +493,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Weekly summaries",
     },
     "memory.mc.changes_to_your_facts": {
-        "ar": "تغييرات على ما أخبرت به Kazma",
+        "ar": "تغييرات على ما أخبرت به كاظمه",
         "en": "Changes to what you told Kazma",
     },
     "memory.mc.changes_hint": {
-        "ar": "عندما يحلّ كلامك محلّ معلومة أخبرت بها Kazma، يظهر ذلك هنا ويمكنك التراجع عنه. وعندما لا يتأكد Kazma أن التغيير يخصّك، يُبقي المعلومة السابقة ويسألك هنا.",
+        "ar": "عندما يحلّ كلامك محلّ معلومة أخبرت بها كاظمه، يظهر ذلك هنا ويمكنك التراجع عنه. وعندما لا يتأكد كاظمه أن التغيير يخصّك، يُبقي المعلومة السابقة ويسألك هنا.",
         "en": "When something you said replaces a fact you told Kazma, it shows here and you can undo it. When Kazma is not sure a change is yours, it keeps the earlier fact and asks you here.",
     },
     "memory.mc.refresh_changes": {
@@ -509,7 +509,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Suggested for About me",
     },
     "memory.mc.suggested_hint": {
-        "ar": "أسطر يقترحها Kazma من معلومات قلتها بنفسك. لا يُضاف شيء إلى «عني» إلا إذا ضغطت «أضف»، ويمكنك تعديل «عني» في الإعدادات ← الذاكرة.",
+        "ar": "أسطر يقترحها كاظمه من معلومات قلتها بنفسك. لا يُضاف شيء إلى «عني» إلا إذا ضغطت «أضف»، ويمكنك تعديل «عني» في الإعدادات ← الذاكرة.",
         "en": "Lines Kazma suggests from facts you said yourself. Nothing joins About me unless you press Add; you can edit About me in Settings → Memory.",
     },
     "memory.mc.refresh_suggestions": {
@@ -885,7 +885,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "memory engine has a problem or is off",
     },
     "memory.console.demo_desc": {
-        "ar": "عرض تجريبي: الذاكرة متوقفة هنا. Kazma المثبَّت يتذكر محادثاتك.",
+        "ar": "عرض تجريبي: الذاكرة متوقفة هنا. كاظمه المثبَّت يتذكر محادثاتك.",
         "en": "Demo: memory is off here. An installed Kazma remembers your conversations.",
     },
     "memory.console.demo_badge": {
@@ -1183,7 +1183,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Recalled {count} · last {last} · source {method}",
     },
     "memory.console.probe_from_belief": {
-        "ar": "ما الذي سيستدعيه Kazma مع هذا؟",
+        "ar": "ما الذي سيستدعيه كاظمه مع هذا؟",
         "en": "What would Kazma recall with this?",
     },
     "memory.console.belief_meta": {
@@ -1203,7 +1203,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Remove this fact?",
     },
     "memory.console.unlink_message": {
-        "ar": "يتوقف Kazma عن استخدامها. وتبقى في سجل الحقائق السابقة.",
+        "ar": "يتوقف كاظمه عن استخدامها. وتبقى في سجل الحقائق السابقة.",
         "en": "Kazma stops using it. It stays in the record of past facts.",
     },
     "memory.console.unlink_native": {
@@ -1462,7 +1462,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Forget this memory?",
     },
     "memory.console.forget_memory_message": {
-        "ar": "يتوقف Kazma عن تذكّر هذا الجزء من المحادثة والحقائق التي تعلّمها منه، أينما حُفظت نسخة منها. تبقى المحادثة نفسها كما هي. النسخ الاحتياطية التي سبقت هذا تحتفظ به حتى تُستبدل (حتى سنة للنسخ الخارجية)، وكذلك النسخ التي تحفظها أدوات الإصلاح قبل تعديل قاعدة الذاكرة، حتى تُحذف.",
+        "ar": "يتوقف كاظمه عن تذكّر هذا الجزء من المحادثة والحقائق التي تعلّمها منه، أينما حُفظت نسخة منها. تبقى المحادثة نفسها كما هي. النسخ الاحتياطية التي سبقت هذا تحتفظ به حتى تُستبدل (حتى سنة للنسخ الخارجية)، وكذلك النسخ التي تحفظها أدوات الإصلاح قبل تعديل قاعدة الذاكرة، حتى تُحذف.",
         "en": "Kazma stops remembering this part of the conversation and the facts it learned from it, wherever a copy was kept. The chat itself stays as it is. Backups made before now keep it until they are replaced (up to a year for offsite backups), and so do the copies Kazma's repair scripts keep before changing the memory database, until they are removed.",
     },
     "memory.console.forgotten": {
@@ -1534,7 +1534,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "{n} failed",
     },
     "memory.console.no_summaries": {
-        "ar": "لا ملخصات أسبوعية بعد. يكتبها Kazma بعد يوم من نهاية كل أسبوع.",
+        "ar": "لا ملخصات أسبوعية بعد. يكتبها كاظمه بعد يوم من نهاية كل أسبوع.",
         "en": "No weekly summaries yet. Kazma writes them a day after each week ends.",
     },
     "memory.console.summary_turns.zero": {
@@ -1606,7 +1606,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Forget this summary?",
     },
     "memory.console.forget_summary_message": {
-        "ar": "يتوقف Kazma عن استخدام هذا الملخص ولن يكتبه مرة أخرى. تبقى المحادثات التي كُتب منها كما هي.",
+        "ar": "يتوقف كاظمه عن استخدام هذا الملخص ولن يكتبه مرة أخرى. تبقى المحادثات التي كُتب منها كما هي.",
         "en": "Kazma stops using this summary and never writes it again. The conversations it was written from stay as they are.",
     },
     "memory.console.summary_forgotten": {
@@ -1622,7 +1622,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Changed from what you said",
     },
     "memory.console.change_pending_title": {
-        "ar": "هل هذا تغيير؟ أبقى Kazma المعلومة السابقة",
+        "ar": "هل هذا تغيير؟ أبقى كاظمه المعلومة السابقة",
         "en": "Is this a change? Kazma kept the earlier fact",
     },
     "memory.console.change_was": {
@@ -1650,7 +1650,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "No longer: {value}",
     },
     "memory.console.change_pending_end_title": {
-        "ar": "هل انتهت هذه؟ أبقى Kazma المعلومة",
+        "ar": "هل انتهت هذه؟ أبقى كاظمه المعلومة",
         "en": "Has this ended? Kazma kept the fact",
     },
     "memory.console.change_heard_end": {
@@ -1690,11 +1690,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "That change could not be made",
     },
     "memory.console.change_reading_title": {
-        "ar": "قراءة Kazma لرسالتك",
+        "ar": "قراءة كاظمه لرسالتك",
         "en": "Kazma's reading of your message",
     },
     "memory.console.change_read": {
-        "ar": "قرأ Kazma: {value}",
+        "ar": "قرأ كاظمه: {value}",
         "en": "Kazma read: {value}",
     },
     "memory.console.change_reading_right": {
@@ -1710,7 +1710,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Kept as yours",
     },
     "memory.console.change_reading_removed": {
-        "ar": "أُزيلت، ولن يحفظها Kazma مرة أخرى",
+        "ar": "أُزيلت، ولن يحفظها كاظمه مرة أخرى",
         "en": "Removed. Kazma will not file it again",
     },
     "memory.console.no_suggestions": {
@@ -1734,7 +1734,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Added to About me",
     },
     "memory.console.suggestion_dismissed": {
-        "ar": "تم التجاهل. لن يقترحه Kazma مرة أخرى",
+        "ar": "تم التجاهل. لن يقترحه كاظمه مرة أخرى",
         "en": "Dismissed. Kazma will not suggest it again",
     },
     "memory.console.suggestion_failed": {
@@ -1742,7 +1742,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "That could not be done",
     },
     "memory.console.no_changes": {
-        "ar": "لم يتغيّر شيء في المعلومات التي أخبرت بها Kazma، ولا شيء ينتظر ردّك.",
+        "ar": "لم يتغيّر شيء في المعلومات التي أخبرت بها كاظمه، ولا شيء ينتظر ردّك.",
         "en": "Nothing has changed in the facts you told Kazma, and nothing is waiting for your answer.",
     },
     "memory.console.changes_load_failed": {
@@ -1974,7 +1974,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Remove fact",
     },
     "memory.console.cut_message": {
-        "ar": "إزالة هذه الحقيقة مما يعرفه Kazma؟",
+        "ar": "إزالة هذه الحقيقة مما يعرفه كاظمه؟",
         "en": "Remove this fact from what Kazma knows?",
     },
     "memory.console.cut_message_soft": {
@@ -3121,7 +3121,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Allow deleting and merging it again",
     },
     "memory.pg.core_always_protected": {
-        "ar": "محمي دائمًا: أحد الكيانات الأساسية (أنت، Kazma)",
+        "ar": "محمي دائمًا: أحد الكيانات الأساسية (أنت، كاظمه)",
         "en": "Always protected: one of the core entities (you, Kazma)",
     },
     "memory.pg.unprotect_first": {

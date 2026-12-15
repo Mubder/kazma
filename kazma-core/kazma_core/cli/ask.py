@@ -858,7 +858,7 @@ def handle_acp_request(
 
             version = get_version()
         except Exception:
-            version = "0.22.1"
+            version = "0.22.2"
         return {
             "jsonrpc": "2.0",
             "id": msg_id,

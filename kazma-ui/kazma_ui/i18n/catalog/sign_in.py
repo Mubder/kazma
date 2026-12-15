@@ -25,15 +25,15 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "More than one person has an account on this Kazma, so everyone signs in, the owner too, "
               "on this computer as anywhere. The owner signs in with their password or the install's "
               "secret (KAZMA_SECRET in its .env).",
-        "ar": "لأكثر من شخص حساب على Kazma هذا، لذلك يسجّل الجميع الدخول، والمالك أيضًا، على هذا "
+        "ar": "لأكثر من شخص حساب على كاظمه هذا، لذلك يسجّل الجميع الدخول، والمالك أيضًا، على هذا "
               "الحاسوب كما في أي مكان. يسجّل المالك الدخول بكلمة مروره أو بسرّ التثبيت "
               "(KAZMA_SECRET في ملف .env الخاص به).",
     },
 
     # ── The invitation page ───────────────────────────────────────────────
-    "invite.page_title": {"en": "Invitation · Kazma", "ar": "دعوة · Kazma"},
+    "invite.page_title": {"en": "Invitation · Kazma", "ar": "دعوة · كاظمه"},
     "invite.checking": {"en": "Checking the link…", "ar": "جارٍ التحقق من الرابط…"},
-    "invite.title": {"en": "You're invited to Kazma", "ar": "أنت مدعو إلى Kazma"},
+    "invite.title": {"en": "You're invited to Kazma", "ar": "أنت مدعو إلى كاظمه"},
     "invite.blurb": {
         "en": "Choose the name you sign in with and a password. Your account gets a space of its own.",
         "ar": "اختر الاسم الذي تسجّل به الدخول وكلمة مرور. يحصل حسابك على مساحة خاصة به.",
@@ -58,7 +58,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "invite.err_name_taken": {"en": "That name is taken. Choose another.", "ar": "هذا الاسم مستخدم. اختر اسمًا آخر."},
     "invite.err_not_ready": {
         "en": "This Kazma is not ready for a new person yet. Ask whoever invited you.",
-        "ar": "Kazma هذا غير جاهز لشخص جديد بعد. اسأل من دعاك.",
+        "ar": "كاظمه هذا غير جاهز لشخص جديد بعد. اسأل من دعاك.",
     },
     "invite.err_failed": {"en": "That did not work. Try again.", "ar": "لم ينجح ذلك. حاول مرة أخرى."},
 
@@ -67,7 +67,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "sign_in.intro": {
         "en": "After your password, Kazma asks for a code from an authenticator app on your phone. "
               "Someone who learns your password still cannot sign in.",
-        "ar": "بعد كلمة المرور، يطلب Kazma رمزًا من تطبيق مصادقة على هاتفك. "
+        "ar": "بعد كلمة المرور، يطلب كاظمه رمزًا من تطبيق مصادقة على هاتفك. "
               "من يعرف كلمة مرورك لا يستطيع تسجيل الدخول مع ذلك.",
     },
     "sign_in.load_failed": {"en": "Your second factor cannot be read right now.", "ar": "لا يمكن قراءة عامل التحقق الثاني الآن."},
@@ -139,7 +139,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "sign_in.auto_login_note": {
         "en": "On this computer Kazma doesn't ask for the code: it signs you in by itself here "
               "(the auto-login). Elsewhere it asks, on your local network too.",
-        "ar": "على هذا الحاسوب لا يطلب Kazma الرمز: يسجّل دخولك بنفسه هنا (الدخول التلقائي). "
+        "ar": "على هذا الحاسوب لا يطلب كاظمه الرمز: يسجّل دخولك بنفسه هنا (الدخول التلقائي). "
               "في أي مكان آخر يطلبه، وعلى شبكتك المحلية أيضًا.",
     },
     "sign_in.install_secret_note": {

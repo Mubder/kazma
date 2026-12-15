@@ -1557,7 +1557,7 @@ def test_doctor_says_the_running_kazma_armed_it(rs: Any, arming: dict[str, Any])
     assert lock.arm_at_start(app).armed
     status, line = doctor._second_lock_running(app)
     assert status == doctor.OK and "The running Kazma armed the second lock at its start" in line, line
-    assert "فعّل Kazma العامل القفل الثاني" in line, line
+    assert "فعّل كاظمه العامل القفل الثاني" in line, line
     _clean_again(arming)
 
 

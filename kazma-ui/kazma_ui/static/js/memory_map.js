@@ -946,14 +946,32 @@
 
     // ── View ────────────────────────────────────────────────────────────
 
+    // A manual view change supersedes a pending tap, search or focus.
+    // Stop only the viewport, leaving node layouts and effects alone.
+    function stopViewMotion() {
+      clearTimeout(tapMove);
+      fitMatchesNext = false;
+      cy.stop(true, false);
+    }
+
     function zoomBy(f) {
+      stopViewMotion();
       var w = container.clientWidth, h = container.clientHeight;
       var z = Math.max(cy.minZoom(), Math.min(cy.maxZoom(), cy.zoom() * f));
       cy.zoom({ level: z, renderedPosition: { x: w / 2, y: h / 2 } });
       userView = true;
     }
-    function panBy(dx, dy) { cy.panBy({ x: dx, y: dy }); userView = true; }
-    function fit() { cy.fit(cy.elements().not('.grp'), 30); userView = false; drawGuides(); }
+    function panBy(dx, dy) {
+      stopViewMotion();
+      cy.panBy({ x: dx, y: dy });
+      userView = true;
+    }
+    function fit() {
+      stopViewMotion();
+      cy.fit(cy.elements().not('.grp'), 30);
+      userView = false;
+      drawGuides();
+    }
     // Ease the view to a dot, in the part of the map a phone's details
     // sheet leaves open.
     function easeTo(n, zoom) {
