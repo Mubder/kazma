@@ -202,8 +202,14 @@ class _PublicationStore:
             existing = conn.execute("SELECT * FROM x_operations WHERE tenant_id = ? AND account_id = ? AND idempotency_key = ?",
                                     (tenant_id, account_id, idempotency_key)).fetchone()
             if existing:
-                if existing["payload_hash"] != digest:
-                    raise PublicationConflictError("The publication key is already bound to different text or target.")
+                # Older hashes cover only text, parent and kind. Compare the
+                # original attachment order and quote too, including legacy rows.
+                previous = json.loads(existing["metadata"])
+                proposed = metadata or {}
+                if (existing["payload_hash"] != digest or existing["origin"] != origin
+                        or (previous.get("media_ids") or []) != (proposed.get("media_ids") or [])
+                        or (previous.get("quote_tweet_id") or "") != (proposed.get("quote_tweet_id") or "")):
+                    raise PublicationConflictError("The publication key is already bound to different text or target, attachments or action.")
                 # A replay: the caller must judge it (a key already cancelled,
                 # failed or booked at another time is not a new booking --
                 # Scheduled audit SCH-E08).

@@ -50,6 +50,24 @@ async def test_concurrent_same_intent_sends_once(env):
     assert posts.count_since(0) == 1
 
 
+@pytest.mark.parametrize("changed", [
+    {"metadata": {"quote_tweet_id": "22", "media_ids": ["3", "4"]}},
+    {"metadata": {"quote_tweet_id": "11", "media_ids": ["4", "3"]}},
+    {"metadata": {}}, {"origin": "immediate"},
+])
+def test_a_booking_cannot_be_replayed_as_another_action_or_attachment_set(env, changed):
+    from kazma_core.x_api.publication_store import PublicationConflictError
+
+    _, store, _, _, _ = env
+    booking = dict(tenant_id="default", account_id="123", credential_revision="keys", idempotency_key="intent",
+                   text="Reviewed", reply_to_id="", due_at=time.time() + 600, max_day=5, max_month=10,
+                   duplicate_days=30, origin="schedule", metadata={"quote_tweet_id": "11", "media_ids": ["3", "4"]})
+    original = store.reserve(**booking)
+    assert store.reserve(**booking)["id"] == original["id"]
+    with pytest.raises(PublicationConflictError):
+        store.reserve(**{**booking, **changed})
+
+
 async def test_unknown_response_is_not_resubmitted(env):
     from kazma_core.x_api.client import XApiError
 
