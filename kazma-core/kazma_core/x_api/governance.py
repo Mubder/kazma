@@ -1,0 +1,212 @@
+"""Account controls shared by X booking, dispatch and the HTTP write boundary."""
+
+from __future__ import annotations
+
+import logging
+import time
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from kazma_core.x_api.ownership import x_config_key
+
+logger = logging.getLogger(__name__)
+
+CONTROL_KEY = "connectors.x.governance"
+_CLOCK = r"^([01][0-9]|2[0-3]):[0-5][0-9]$"
+
+
+class Controls(BaseModel):
+    """An administrator edits these fields. Times are civil minutes or UTC epochs."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True, allow_inf_nan=False)
+    pause_all: bool = False
+    pause_auto: bool = False
+    pause_schedule: bool = False
+    level: Literal["normal", "watch", "crisis"] = "normal"
+    zone: str = Field(default="UTC", min_length=1, max_length=96)
+    quiet_start: str = Field(default="", pattern=f"^$|{_CLOCK}")
+    quiet_end: str = Field(default="", pattern=f"^$|{_CLOCK}")
+    blackout_start: int = Field(default=0, ge=0, le=253402300799)
+    blackout_end: int = Field(default=0, ge=0, le=253402300799)
+
+    @model_validator(mode="after")
+    def valid_windows(self) -> Controls:
+        try:
+            ZoneInfo(self.zone)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError("Choose a known time zone.") from exc
+        if bool(self.quiet_start) != bool(self.quiet_end) or (self.quiet_start and self.quiet_start == self.quiet_end):
+            raise ValueError("Quiet hours require two different times.")
+        if (self.blackout_start or self.blackout_end) and not 0 < self.blackout_start < self.blackout_end:
+            raise ValueError("A blackout needs a start and a later end.")
+        return self
+
+    def stops_bookings(self) -> bool:
+        return self.pause_all or self.pause_schedule or self.level == "crisis"
+
+
+class Policy(Controls):
+    revision: int = Field(default=0, ge=0)
+    review_before: float = Field(default=0, ge=0)
+    permission_account: str = Field(default="", pattern=r"^[0-9]{0,20}$")
+    permission_at: float = Field(default=0, ge=0)
+    disclosure_confirmed: bool = False
+
+    @model_validator(mode="after")
+    def consistent_permission(self) -> Policy:
+        if not (bool(self.permission_account) == bool(self.permission_at) == self.disclosure_confirmed):
+            raise ValueError("X permission requires a verified account, timestamp and disclosure.")
+        return self
+
+
+class PolicyConflict(ValueError):
+    """The form was opened against an older policy."""
+
+
+def load_policy() -> Policy:
+    from kazma_core.config_store import get_config_store
+
+    raw = get_config_store().get(x_config_key(CONTROL_KEY))
+    return Policy() if raw is None else Policy.model_validate(raw)
+
+
+def save_policy(controls: Controls, *, expected_revision: int, permission_account: str | None = None,
+                disclosure_confirmed: bool = False) -> Policy:
+    """Never release old queue entries merely because an emergency ended."""
+    from kazma_core.config_store import get_config_store
+    from kazma_core.x_api.config import get_x_config
+
+    if permission_account and (not disclosure_confirmed or permission_account != get_x_config().account_id):
+        raise PolicyConflict("Verify the X account and disclosure before confirming permission.")
+
+    def update(raw: Any) -> dict[str, Any]:
+        previous = Policy() if raw is None else Policy.model_validate(raw)
+        if previous.revision != expected_revision:
+            raise PolicyConflict("X controls changed. Refresh before saving.")
+        cutoff = previous.review_before
+        if previous.stops_bookings() and not controls.stops_bookings():
+            cutoff = max(cutoff, time.time())
+        account = previous.permission_account if permission_account is None else permission_account
+        stamp = previous.permission_at if account == previous.permission_account else (time.time() if account else 0)
+        return Policy(**controls.model_dump(), revision=previous.revision + 1, review_before=cutoff,
+                      permission_account=account, permission_at=stamp,
+                      disclosure_confirmed=bool(account)).model_dump()
+
+    saved = get_config_store().atomic_update(x_config_key(CONTROL_KEY), update, category="connectors")
+    return Policy.model_validate(saved)
+
+
+@dataclass(frozen=True)
+class Action:
+    automatic_reply: bool = False
+    scheduled: bool = False
+    booking: bool = False
+    reviewed_at: float = 0
+    due_at: float = 0
+
+
+def action_for(row: dict[str, Any]) -> Action:
+    import json
+
+    metadata = row.get("metadata") or {}
+    if isinstance(metadata, str):
+        metadata = json.loads(metadata)
+    return Action(
+        automatic_reply=row["origin"] == "reply" and not metadata.get("approval_actor"),
+        scheduled=row["origin"] == "schedule",
+        reviewed_at=float(row.get("reviewed_at") or row["created_at"]),
+        due_at=float(row["due_at"]),
+    )
+
+
+def _window(policy: Policy, at: float) -> str:
+    if policy.blackout_start <= at < policy.blackout_end:
+        return "blackout"
+    start, end = policy.quiet_start, policy.quiet_end
+    if start:
+        clock = datetime.fromtimestamp(at, ZoneInfo(policy.zone)).strftime("%H:%M")
+        quiet = start <= clock < end if start < end else clock >= start or clock < end
+        if quiet:
+            return "quiet_hours"
+    return ""
+
+
+def decide(policy: Policy, action: Action, *, now: float) -> str:
+    """First hold wins. Empty means the existing approvals and caps still apply."""
+    if policy.pause_all:
+        return "pause_all"
+    if policy.level == "crisis":
+        return "crisis"
+    if action.automatic_reply and (policy.pause_auto or policy.level == "watch"):
+        return "pause_auto"
+    if action.scheduled:
+        if policy.pause_schedule:
+            return "pause_schedule"
+        if policy.review_before and action.reviewed_at <= policy.review_before:
+            return "review_schedule"
+    if action.scheduled or action.automatic_reply:
+        # A service restart during quiet hours must not catch up at the boundary.
+        return _window(policy, action.due_at or now) or ("" if action.booking else _window(policy, now))
+    return ""
+
+
+REASONS = {
+    "pause_all": "All X writes are paused.",
+    "pause_auto": "Automatic replies are paused. Review this reply.",
+    "pause_schedule": "Scheduled X publishing is paused.",
+    "review_schedule": "Review and reschedule this booking after the pause.",
+    "crisis": "Crisis mode is holding outgoing X actions.",
+    "blackout": "A publishing blackout applies at this time.",
+    "quiet_hours": "This time falls within quiet hours.",
+    "unavailable": "X publishing controls are unavailable. No write was authorized.",
+}
+
+
+def hold_reason(action: Action) -> str:
+    try:
+        code = decide(load_policy(), action, now=time.time())
+    except Exception:
+        logger.warning("Could not verify X publishing controls", exc_info=True)
+        code = "unavailable"
+    return REASONS[code] if code else ""
+
+
+def transport_hold() -> str:
+    """Check again after authentication, including uploads and generic API writes."""
+    from kazma_core.x_api.config import _env_flag
+    from kazma_core.x_api.operation_context import current_operation_id
+    from kazma_core.x_api.ownership import x_tenant_id
+    from kazma_core.x_api.publication_store import get_publication_store
+    from kazma_core.x_api.restore import restore_paused
+
+    try:
+        if _env_flag("KAZMA_X_POST") is False or restore_paused():
+            return REASONS["pause_all"]
+        ident = current_operation_id()
+        if not ident:
+            return hold_reason(Action())
+        row = get_publication_store().get(ident, tenant_id=x_tenant_id())
+        if not row or row["state"] != "sending":
+            return REASONS["unavailable"]
+        action = action_for(row)
+        held = hold_reason(action)
+        if held or row["origin"] != "reply":
+            return held
+        import json
+
+        from kazma_core.x_api.consent import reply_hold
+        from kazma_core.x_api.reply_store import get_reply_store
+
+        summon_id = json.loads(row["metadata"])["summon_id"]
+        record = get_reply_store().get(summon_id)
+        if not record:
+            return REASONS["unavailable"]
+        return reply_hold(record.decision.get("summon_context", {}).get("recipient_facts", {}),
+                          automatic=action.automatic_reply)
+    except Exception:
+        logger.warning("Could not verify X write permission", exc_info=True)
+        return REASONS["unavailable"]

@@ -92,6 +92,12 @@
       </div>
     </div>
     <div class="page-banner-actions">
+      {% if (install_settings_here is not defined or install_settings_here()) %}
+      <button type="button" class="btn btn-danger btn-sm" x-show="status.governance && !status.governance.pause_all" x-cloak
+              :disabled="controlsBusy" @click="saveControls(true)">{{ t('x_studio.pause_all') }}</button>
+      <button type="button" class="btn btn-secondary btn-sm" x-show="status.governance" x-cloak
+              :disabled="controlsBusy" @click="editControls()">{{ t('x_studio.controls') }}</button>
+      {% endif %}
       <a class="btn btn-secondary btn-sm" href="/scheduled">{{ t('x_studio.all_clocks') }}</a>
     </div>
   </div>
@@ -114,7 +120,59 @@
     {% endif %}
   </div>
 
-  <div class="notice tone-warning xs-warn" x-show="!status.can_post" x-cloak>
+  <template x-if="status.governance">
+    <div class="xs-row">
+      <span class="badge badge-warning" x-show="status.governance.pause_all" x-cloak>{{ t('x_studio.writes_paused') }}</span>
+      <span class="badge badge-warning" x-show="status.governance.pause_auto" x-cloak>{{ t('x_studio.pause_auto') }}</span>
+      <span class="badge badge-warning" x-show="status.governance.pause_schedule" x-cloak>{{ t('x_studio.pause_schedule') }}</span>
+      <span class="badge badge-warning" x-show="status.governance.level === 'watch'" x-cloak>{{ t('x_studio.watch') }}</span>
+      <span class="badge badge-warning" x-show="status.governance.level === 'crisis'" x-cloak>{{ t('x_studio.crisis') }}</span>
+    </div>
+  </template>
+  {% if (install_settings_here is not defined or install_settings_here()) %}
+  <p role="alert" class="notice tone-warning" x-show="controlsError" x-text="controlsError" x-cloak></p>
+  <template x-if="controls">
+    <section class="card xs-card">
+      <h2>{{ t('x_studio.controls') }}</h2>
+      <p class="xs-meta">{{ t('x_studio.controls_confirm') }}</p>
+      <fieldset :disabled="controlsBusy">
+        <legend>{{ t('x_studio.pauses') }}</legend>
+        <div class="xs-actions">
+          <label><input type="checkbox" x-model="controls.pause_all"> {{ t('x_studio.pause_all') }}</label>
+          <label><input type="checkbox" x-model="controls.pause_auto"> {{ t('x_studio.pause_auto') }}</label>
+          <label><input type="checkbox" x-model="controls.pause_schedule"> {{ t('x_studio.pause_schedule') }}</label>
+        </div>
+        <label for="xs-level">{{ t('x_studio.operating_mode') }}</label>
+        <select class="form-input" id="xs-level" x-model="controls.level">
+          <option value="normal">{{ t('x_studio.normal') }}</option>
+          <option value="watch">{{ t('x_studio.watch') }}</option>
+          <option value="crisis">{{ t('x_studio.crisis') }}</option>
+        </select>
+        <p class="xs-meta">{{ t('x_studio.quiet_hint') }}</p>
+        <div class="xs-actions">
+          <label>{{ t('x_studio.quiet_start') }}<input type="time" class="form-input" x-model="controls.quiet_start"></label>
+          <label>{{ t('x_studio.quiet_end') }}<input type="time" class="form-input" x-model="controls.quiet_end"></label>
+          <label>{{ t('x_studio.zone') }}<input class="form-input" dir="ltr" maxlength="96" x-model="controls.zone"></label>
+        </div>
+        <div class="xs-actions">
+          <label>{{ t('x_studio.blackout_start') }}<input type="datetime-local" class="form-input" x-model="controls.start"></label>
+          <label>{{ t('x_studio.blackout_end') }}<input type="datetime-local" class="form-input" x-model="controls.end"></label>
+        </div>
+        <div class="xs-actions">
+          <label><input type="checkbox" x-model="controls.permission" :disabled="!controls.account"> {{ t('x_studio.written_permission') }} <bdi translate="no" x-text="controls.account"></bdi></label>
+          <label><input type="checkbox" x-model="controls.disclosure" :disabled="!controls.account"> {{ t('x_studio.disclosure') }}</label>
+        </div>
+        <p class="xs-meta">{{ t('x_studio.permission_hint') }}</p>
+        <div class="xs-actions">
+          <button type="button" class="btn btn-primary" @click="saveControls()">{{ t('x_studio.apply_controls') }}</button>
+          <button type="button" class="btn btn-secondary" @click="controls = null; controlsError = ''">{{ t('common.cancel') }}</button>
+        </div>
+      </fieldset>
+    </section>
+  </template>
+  {% endif %}
+
+  <div class="notice tone-warning xs-warn" x-show="!status.can_post && !(status.governance && (status.governance.pause_all || status.governance.level === 'crisis'))" x-cloak>
     <span class="ki" aria-hidden="true" x-html="KazmaIcons.get('alert')"></span>
     {{ t('x_studio.connector_off') }}
     <a href="/settings?tab=x" style="color:var(--accent-light);margin-inline-start:.5rem;">{{ t('x_studio.open_settings') }}</a>

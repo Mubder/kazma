@@ -170,6 +170,28 @@ def test_studio_review_binds_account_and_exact_saved_text(client, tmp_path, monk
     assert attempts == ["123"]
 
 
+def test_emergency_pause_is_revision_bound_and_blocks_actual_sends(client, monkeypatch):
+    from kazma_core.tenant_context import tenant_scope
+
+    calls = []
+    monkeypatch.setattr("kazma_core.x_api.publication_service._client", lambda cfg: calls.append(cfg))
+    with tenant_scope("emergency"):
+        body = {"expected_revision": 0, "controls": {"pause_all": True}}
+        assert client.put("/api/x/governance", json=body).status_code == 403
+        saved = client.put("/api/x/governance", json=body, headers=_CSRF)
+        assert saved.status_code == 200, saved.text
+        assert not client.get("/api/x/status").json()["can_post"]
+        body["controls"]["pause_all"] = False
+        assert client.put("/api/x/governance", json=body, headers=_CSRF).status_code == 409
+        for url in ("/api/x/post", "/api/scheduled/x"):
+            refusal = client.post(url, json={"text": "لا تنشر", "when": "1h"}, headers=_CSRF)
+            assert "paused" in refusal.json()["error"]
+        assert not calls
+        body["expected_revision"] = 1
+        assert client.put("/api/x/governance", json=body, headers=_CSRF).status_code == 200
+        assert client.get("/api/x/status").json()["can_post"]
+
+
 def test_post_now_csrf_required(client) -> None:
     resp = client.post("/api/x/post", json={"text": "hello"})
     assert resp.status_code == 403

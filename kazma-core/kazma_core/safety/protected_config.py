@@ -67,6 +67,7 @@ __all__ = ["PROTECTED_CONFIG_PATTERNS", "PROTECTED_CONFIG_PREFIXES", "is_protect
 #: definition; ``tests/test_protected_config.py`` checks both call sites use it.
 PROTECTED_CONFIG_PREFIXES: tuple[str, ...] = (
     "safety.",
+    "connectors.x.governance",
     "agent.commitment.",
     "agent.hooks.",
     "mcp.",

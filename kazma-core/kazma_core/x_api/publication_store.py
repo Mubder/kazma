@@ -96,6 +96,7 @@ class _PublicationStore:
             from kazma_core.db.sqlite_columns import add_missing_columns
 
             add_missing_columns(conn, "x_projection_outbox", (("operation_version", "INTEGER NOT NULL DEFAULT 1"),))
+            add_missing_columns(conn, "x_operations", (("reviewed_at", "REAL"),))
 
     @contextmanager
     def _connection(self, *, transaction: bool = False) -> Iterator[sqlite3.Connection]:
@@ -355,16 +356,20 @@ class _PublicationStore:
                 conn.execute("UPDATE x_operations SET deleted_at = ? WHERE tenant_id = ? AND account_id = ? AND kind = 'post' AND tweet_id = ?", (now, row["tenant_id"], row["account_id"], tweet_id))
             return True
 
-    def fail(self, ident: str, *, owner: str, outcome: str, reason: str, defer_until: float | None = None) -> bool:
+    def fail(self, ident: str, *, owner: str, outcome: str, reason: str, defer_until: float | None = None,
+             review: bool = False) -> bool:
         """Only a typed rejection can release quota or enter a deferred state."""
         safe = outcome in ("rejected", "not_sent")
         state = "deferred" if safe and defer_until is not None else ("failed_permanent" if safe else "outcome_unknown")
+        if review and safe:
+            state, defer_until = "awaiting_approval", None
         with self._connection(transaction=True) as conn:
             cur = conn.execute("UPDATE x_operations SET state = ?, outcome = ?, reason = ?, due_at = COALESCE(?, due_at), updated_at = ?, version = version + 1, lease_until = NULL WHERE id = ? AND owner = ? AND state = 'sending'",
                                (state, outcome if safe else "unknown", reason[:500], defer_until, time.time(), ident, owner))
             if cur.rowcount != 1:
                 return False
-            self._event(conn, conn.execute("SELECT * FROM x_operations WHERE id = ?", (ident,)).fetchone())
+            self._event(conn, conn.execute("SELECT * FROM x_operations WHERE id = ?", (ident,)).fetchone(),
+                        {"action": "held" if state == "awaiting_approval" else "failed", "reason": reason[:500]})
             return True
 
     def confirm_receipt(self, ident: str, *, tenant_id: str, expected_version: int, tweet_id: str,
@@ -460,7 +465,10 @@ class _PublicationStore:
             if not row:
                 return False
             self._quota(conn, tenant_id=tenant_id, account_id=row["account_id"], due_at=due_at, max_day=max_day, max_month=max_month, exclude=ident)
-            conn.execute("UPDATE x_operations SET due_at = ?, state = 'scheduled', version = version + 1, updated_at = ? WHERE id = ?", (due_at, time.time(), ident))
+            now = time.time()
+            conn.execute("UPDATE x_operations SET due_at = ?, state = 'scheduled', version = version + 1, "
+                         "updated_at = ?, reviewed_at = ?, reason = '', outcome = '', sent_at = NULL, attempts = 0 "
+                         "WHERE id = ?", (due_at, now, now, ident))
             self._event(conn, conn.execute("SELECT * FROM x_operations WHERE id = ?", (ident,)).fetchone(), {"action": "rescheduled"})
             return True
 
@@ -591,9 +599,13 @@ class _PublicationStore:
     def hold(self, ident: str, *, tenant_id: str, reason: str) -> bool:
         """A live account/policy change holds unsent work instead of rerouting it."""
         with self._connection(transaction=True) as conn:
-            cur = conn.execute("UPDATE x_operations SET state = 'awaiting_approval', reason = ?, version = version + 1, updated_at = ? WHERE id = ? AND tenant_id = ? AND state IN ('scheduled', 'deferred')", (reason[:500], time.time(), ident, tenant_id))
+            cur = conn.execute("UPDATE x_operations SET state = CASE WHEN origin = 'schedule' THEN 'awaiting_approval' "
+                               "ELSE 'failed_permanent' END, outcome = 'not_sent', reason = ?, version = version + 1, "
+                               "updated_at = ? WHERE id = ? AND tenant_id = ? AND state IN ('scheduled', 'deferred')",
+                               (reason[:500], time.time(), ident, tenant_id))
             if cur.rowcount == 1:
-                self._event(conn, conn.execute("SELECT * FROM x_operations WHERE id = ?", (ident,)).fetchone(), {"action": "held"})
+                self._event(conn, conn.execute("SELECT * FROM x_operations WHERE id = ?", (ident,)).fetchone(),
+                            {"action": "held", "reason": reason[:500]})
             return cur.rowcount == 1
 
     def events(self, ident: str, *, tenant_id: str) -> list[dict[str, Any]]:

@@ -83,6 +83,7 @@ SCOPE_RULES: tuple[_ScopeRule, ...] = (
     # ── a space's own ───────────────────────────────────────────────────
     _ScopeRule("connectors.x.", SPACE, "the owner's space's X account (every other space's is "
               "under tenant.<id>., S1-17 part b)"),
+    _ScopeRule("connectors.x.governance", SPACE, "the space's X publishing controls, changed by an administrator"),
     _ScopeRule("connectors.x.reply.", INSTALL, "the reply bot's policy: continuing authority, the "
               "admin's (it answers the owner's account)"),
     _ScopeRule("connectors.github.", SPACE, "the owner's space's GitHub sign-in and the GitHub App "

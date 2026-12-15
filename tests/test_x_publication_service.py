@@ -50,6 +50,63 @@ async def test_concurrent_same_intent_sends_once(env):
     assert posts.count_since(0) == 1
 
 
+async def test_emergency_after_claim_blocks_send(env, monkeypatch):
+    from kazma_core.x_api import governance as gov
+
+    service, store, _, _, state = env
+    claim = store.claim
+    policy = [gov.Policy()]
+    monkeypatch.setattr(gov, "load_policy", lambda: policy[0])
+
+    def pause(*args, **kwargs):
+        row = claim(*args, **kwargs)
+        policy[0] = gov.Policy(pause_all=True)
+        return row
+
+    monkeypatch.setattr(store, "claim", pause)
+    ok, result = await service.publish(text="Hold this send")
+    assert not ok and result["outcome"] == "not_sent" and "paused" in result["error"]
+    assert not state["calls"]
+
+
+async def test_transport_hold_cannot_be_retried_as_a_network_outage(env):
+    from kazma_core.x_api import governance as gov
+    from kazma_core.x_api.client import XWriteHeld
+
+    service, store, _, _, state = env
+    row = service._reserve(state["cfg"], text="Paused in transport", reply_to_id="", due_at=time.time(),
+                           idempotency_key="transport-hold", origin="schedule")
+    state["error"] = XWriteHeld("Paused in transport")
+    ok, result = await service._dispatch_operation(row["id"])
+    assert not ok and result["state"] == "awaiting_approval"
+    held = store.get(row["id"], tenant_id="default")
+    assert held["updated_at"] > row["created_at"]
+    assert gov.action_for(held).reviewed_at == row["created_at"]
+    assert store.events(row["id"], tenant_id="default")[-1]["state"] == "awaiting_approval"
+    state["error"] = None
+    assert not (await service._dispatch_operation(row["id"]))[0]
+    assert len(state["calls"]) == 1
+
+
+async def test_resume_does_not_catch_up_a_booking_created_before_the_pause(env, monkeypatch):
+    from kazma_core.x_api import governance as gov
+
+    service, store, _, _, state = env
+    row = service._reserve(state["cfg"], text="Review this booking", reply_to_id="", due_at=time.time(),
+                           idempotency_key="test-resume", origin="schedule")
+    policy = gov.Policy(review_before=time.time())
+    monkeypatch.setattr(gov, "load_policy", lambda: policy)
+    ok, result = await service._dispatch_operation(row["id"])
+    assert not ok and result["state"] == "awaiting_approval"
+    assert not state["calls"]
+    held = store.get(row["id"], tenant_id="default")
+    assert service.update_schedule(row["id"], expected_version=held["version"],
+                                   action="reschedule", due_at=time.time() + 600)
+    reviewed = store.get(row["id"], tenant_id="default")
+    assert reviewed["state"] == "scheduled"
+    assert not gov.hold_reason(gov.action_for(reviewed))
+
+
 @pytest.mark.parametrize("changed", [
     {"metadata": {"quote_tweet_id": "22", "media_ids": ["3", "4"]}},
     {"metadata": {"quote_tweet_id": "11", "media_ids": ["4", "3"]}},
@@ -271,6 +328,21 @@ async def test_fenced_legacy_commitments_count_before_new_booking(env):
     assert not ok and "cap" in result["error"]
     assert len(store.list_operations(tenant_id="default")) == 1
     assert state["calls"] == []
+
+
+async def test_a_caller_cannot_turn_auto_into_reviewed_by_naming_an_approver(env, tmp_path, monkeypatch):
+    from kazma_core.x_api import reply_store, stance
+    from kazma_core.x_api.approval import capture_basis
+
+    service, _, _, _, state = env
+    replies = reply_store.XReplyStore(tmp_path / "replies.db")
+    monkeypatch.setattr(reply_store, "get_reply_store", lambda: replies)
+    assert replies.claim(summon_id="98", parent_id="98", target_handle="author", summoner="guest")
+    replies.mark_sending("98", draft="Automatic", subject_id="test",
+                         decision={"approval_basis": capture_basis(stance.get_reply_config())})
+    ok, result = await service.publish(text="Automatic", reply_to_id="98", origin="reply",
+                                       metadata={"summon_id": "98", "approval_actor": "claimed"})
+    assert not ok and "direct request" in result["error"] and not state["calls"]
 
 
 async def test_reply_service_binds_stored_draft_and_atomic_limits(env, tmp_path, monkeypatch):

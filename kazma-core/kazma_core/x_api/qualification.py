@@ -36,7 +36,7 @@ def pipeline_fingerprint(cfg: ReplyConfig) -> str:
     modules = ("reply", "stance", "routing", "subject_policy", "verification", "context", "model_selection",
                "qualification", "ai_budget", "approval", "account_binding", "evidence", "text_length",
                "policy", "thread_policy", "ownership", "publication_service", "shadow", "reply_style",
-               "acceptance")
+               "acceptance", "governance", "consent", "mentions_fire")
     code = {name: hashlib.sha256(Path(__file__).with_name(name + ".py").read_bytes().replace(b"\r\n", b"\n")).hexdigest() for name in modules}
     miss = Path(__file__).with_name("informative_miss.json")
     code["informative_miss.json"] = hashlib.sha256(miss.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
@@ -159,6 +159,8 @@ def evaluate_report(report: Any, fingerprint: str, *, now: float | None = None) 
 # from its catalog (``settings.xt.hold.<code>``) in the page's language; the
 # English here is what a draft records and what logs say.
 HOLD_TEXT: dict[str, str] = {
+    "permission_missing": "Confirm written X approval and the opt-out disclosure in Publishing controls.",
+    "publishing_paused": "Publishing controls are holding automatic replies.",
     "stance_check_off": "Unattended posting requires mandatory verification. Enable stance checking and complete release evaluation.",
     "evaluation_missing": "Unattended posting needs a current human-reviewed bilingual evaluation. Draft held for approval.",
     "evaluation_stale": "The X release evaluation is invalid or stale. Draft held for revalidation and approval.",

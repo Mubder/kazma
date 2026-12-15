@@ -1000,6 +1000,7 @@ async def handle_summon(
     trusted: bool = False,
     conversation_id: str = "",
     parent_authorized: bool = False,
+    recipient_facts: dict[str, Any] | None = None,
     context: ContextSnapshot | None = None,
 ) -> SummonResult:
     """Claim, gate, draft, screen, and publish-or-hold one summon.
@@ -1105,7 +1106,8 @@ async def handle_summon(
             summoner=summoner, target_followers=target_followers,
             summon_text=summon_text, trusted=trusted,
             context=context,
-            summon_context={"conversation_id": conv_id, "target_followers": target_followers},
+            summon_context={"conversation_id": conv_id, "target_followers": target_followers,
+                            "recipient_facts": recipient_facts or {}},
         )
     except asyncio.CancelledError:
         try:
@@ -1234,7 +1236,16 @@ async def _handle_summon_claimed(
         return SummonResult(False, "skipped", reason="Drafting is disabled for this subject.", summon_id=summon_id, parent_id=parent_id)
     auto_hold = ""
     if mode == MODE_AUTO:
-        auto_hold = await asyncio.to_thread(qualification_hold, cfg) if all(item.allow_auto for item in subjects) else "This subject permits drafts only."
+        from kazma_core.x_api.governance import Action, hold_reason
+
+        auto_hold = await asyncio.to_thread(hold_reason, Action(automatic_reply=True))
+        if not auto_hold:
+            auto_hold = await asyncio.to_thread(qualification_hold, cfg) if all(item.allow_auto for item in subjects) else "This subject permits drafts only."
+        if not auto_hold:
+            from kazma_core.x_api.consent import reply_hold
+
+            auto_hold = await asyncio.to_thread(reply_hold, (summon_context or {}).get("recipient_facts", {}),
+                                                automatic=True)
         if auto_hold:
             mode = MODE_DRAFT
     context = _aligned_context(context, parent_id, parent_text, parent_handle)
@@ -1733,6 +1744,7 @@ async def retry_summon(summon_id: str, *, actor: str = "operator") -> SummonResu
         parent_handle=rec.target_handle,
         summoner=rec.summoner,
         summon_text=rec.summon_text,
+        recipient_facts=rec.decision.get("summon_context", {}).get("recipient_facts", {}),
         trusted=True,
         target_followers=None,
         context=context,

@@ -2129,6 +2129,38 @@ async def test_retry_will_not_repost(_no_llm, monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("withdrawal", ["@KazmaAI STOP", "@KazmaAI توقف"])
+async def test_withdrawal_in_batch_blocks_earlier_mention_even_without_trigger(_no_llm, monkeypatch, withdrawal):
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from kazma_core.x_api import mentions_fire as mf
+    from kazma_core.x_api.consent import recipient_key
+    from kazma_core.x_api.reply_store import get_reply_store
+
+    class Client:
+        async def verify_credentials(self):
+            return {"id": "1", "username": "KazmaAI"}
+
+        async def get_mentions(self, uid, since_id="", start_time=""):
+            return ([
+                {"id": "100", "text": "@KazmaAI please help", "author_id": "2"},
+                {"id": "101", "text": withdrawal, "author_id": "2"},
+            ], {"users": [{"id": "2", "username": "balfaris"}]})
+
+    cfg = SimpleNamespace(credentials=XCredentials("k", "s", "t", "ts"), can_post=lambda: True)
+    monkeypatch.setattr(mf, "_identity", None)
+    monkeypatch.setattr("kazma_core.x_api.client.XClient", lambda *args: Client())
+    monkeypatch.setattr("kazma_core.x_api.config.get_x_config", lambda: cfg)
+    rows = await mf.poll_once(cfg=replace(_cfg(), trigger="please"))
+    assert [row["reason"] for row in rows] == ["recipient opted out", "recipient opted out"]
+    store = get_reply_store()
+    assert store.is_suppressed(recipient_key("1", "2"))
+    assert not store.is_suppressed(recipient_key("1", "3"))
+    assert not store.seen("101")
+
+
+@pytest.mark.asyncio
 async def test_poll_once_direct_mention_drafts(_no_llm, monkeypatch):
     """A standalone @KazmaAI 😂 is a summon, not a skip."""
     import kazma_core.x_api.mentions_fire as mf

@@ -3,6 +3,9 @@
 function xStudioPage() {
   return {
     status: { can_post: false, handle: '', caps: {} },
+    controls: null,
+    controlsBusy: false,
+    controlsError: '',
     text: '',
     when: '',
     replyToId: '',
@@ -863,6 +866,63 @@ function xStudioPage() {
     // The status the page renders always has its shape: an error answer (a
     // store behind the route failing) kept the last one -- it used to become
     // the status, and the quota pill threw on every render (2026-09-27).
+    editControls() {
+      const policy = this.status.governance;
+      if (!policy) return;
+      this.controls = { ...policy,
+        permission: !!policy.permission_account && policy.permission_account === this.status.verified_account_id,
+        disclosure: !!policy.disclosure_confirmed && policy.permission_account === this.status.verified_account_id,
+        account: this.status.verified_account_id || '',
+        start: policy.blackout_start ? this.toLocalInput(policy.blackout_start * 1000) : '',
+        end: policy.blackout_end ? this.toLocalInput(policy.blackout_end * 1000) : '' };
+      this.controlsError = '';
+    },
+
+    async saveControls(emergency = false) {
+      if (this.controlsBusy || !this.status.governance) return;
+      if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
+      const source = emergency ? { ...this.status.governance, pause_all: true } : this.controls;
+      if (!source) return;
+      const { revision, review_before, start, end, permission_account, permission_at,
+        disclosure_confirmed, permission, disclosure, account, ...controls } = source;
+      const body = { expected_revision: revision, controls };
+      this.controlsBusy = true;
+      this.controlsError = '';
+      try {
+        if (!emergency) {
+          if (permission && (!disclosure || !account || this.status.verified_account_id !== account)) {
+            this.controlsError = this.t('x_studio.permission_incomplete');
+            return;
+          }
+          body.permission_account = permission ? account : '';
+          body.disclosure_confirmed = !!disclosure;
+          controls.blackout_start = start ? Date.parse(this._scheduleInstant(start)) / 1000 : 0;
+          controls.blackout_end = end ? Date.parse(this._scheduleInstant(end)) / 1000 : 0;
+          const ok = await window.kazmaConfirm({
+            title: this.t('x_studio.controls'), message: this.t('x_studio.controls_confirm'),
+            confirmText: this.t('x_studio.apply_controls')
+          });
+          if (!ok || this._destroyed) return;
+        }
+        const response = await this._mutating('PUT', '/api/x/governance', body);
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || data.ok !== true) {
+          const key = response.status === 409 ? 'x_studio.controls_conflict'
+            : response.status === 422 ? 'x_studio.controls_invalid' : 'common.request_failed';
+          this.controlsError = this.t(key);
+          if (response.status === 409) await this.loadStatus();
+          return;
+        }
+        this.status.governance = data.governance;
+        this.status.can_post = false;
+        this.controls = null;
+        window.showToast(this.t('x_studio.controls_saved'), 'success');
+        await this.loadStatus();
+      } catch (e) {
+        this.controlsError = String(e.message || this.t('common.request_failed'));
+      } finally { this.controlsBusy = false; }
+    },
+
     async loadStatus() {
       await this._readSection('status', '/api/x/status', '', function (data) {
         const caps = (data.caps && typeof data.caps === 'object') ? data.caps : {};

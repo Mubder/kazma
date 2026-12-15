@@ -301,6 +301,7 @@ MOVE_RULES: dict[tuple[str, str], MoveRule] = {
     ("x_replies.db", "x_mentions_cursor"): _out("the reply bot answers the owner's account only"),
     ("x_replies.db", "x_closed_threads"): _out("the reply bot answers the owner's account only"),
     ("x_replies.db", "x_thread_permissions"): _out("the reply bot answers the owner's account only"),
+    ("x_replies.db", "x_reply_opt_outs"): _out("suppression belongs to the original X account"),
     ("x_replies.db", "x_notification_outbox"): _out("the old install's outbox of X notices"),
     ("x_publications.db", "x_operations"): _stopped(work="metadata:$.booker"),
     ("x_publications.db", "x_operation_events"): _out(_LEDGER),

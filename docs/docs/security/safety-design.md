@@ -71,6 +71,12 @@ app the turn came from. A tool with no tier is treated as dangerous.
   decision and a fresh check of the same post and operation version. Only
   correlated successful receipts can repair a post automatically. A missing
   result keeps the reservation and never triggers a resend.
+- **X controls.** An administrator can pause writes for the current space.
+  Publication checks run before reservation, at dispatch and again before
+  HTTP writes. Saving uses a revision check. Earlier bookings require a fresh
+  schedule after a stop. Automatic replies also require the verified account's
+  written-permission attestation, a direct request and an eligible recipient.
+  A withdrawal is checked across the incoming batch and again at dispatch.
 - **Reading the web after reading untrusted text asks.** Once a turn has
   read outside text, a fetch of an address the person did not name and no
   search found asks first, so a page cannot quietly send your data to

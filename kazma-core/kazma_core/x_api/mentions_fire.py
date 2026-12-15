@@ -586,6 +586,17 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
     results: list[dict[str, Any]] = []
     newest = since_id
 
+    from kazma_core.x_api.consent import mention_facts, opts_out
+
+    # Apply withdrawals for the entire batch before any trigger, classifier,
+    # draft or send. A later STOP must protect even an earlier pending question.
+    facts_by_id = {}
+    for mention in tweets:
+        facts = mention_facts(mention, account_id=uid, handle=my_handle)
+        facts_by_id[str(mention.get("id") or "")] = facts
+        if facts["recipient"] and opts_out(str(mention.get("text") or "")):
+            await asyncio.to_thread(store.suppress, facts["recipient"])
+
     # Oldest first, so a partial failure leaves the cursor at the last
     # mention actually processed rather than skipping the rest of the batch.
     for tweet in sorted(tweets, key=lambda t: str(t.get("id") or "")):
@@ -620,6 +631,10 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
 
         if summoner and summoner == my_handle:
             await _skip("own tweet", persist=False)
+            continue
+        facts = facts_by_id[tid]
+        if opts_out(text) or (facts["recipient"] and await asyncio.to_thread(store.is_suppressed, facts["recipient"])):
+            await _skip("recipient opted out", persist=False)
             continue
         if cfg.trigger and cfg.trigger not in text.lower():
             await _skip("trigger phrase absent")
@@ -768,6 +783,7 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
             summon_text=text,
             conversation_id=conversation_id,
             parent_authorized=trusted_parent,
+            recipient_facts=facts,
             context=context,
         )
         row = result.to_dict()

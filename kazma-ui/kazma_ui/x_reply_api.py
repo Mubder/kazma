@@ -220,6 +220,14 @@ def _payload() -> dict[str, Any]:
         ai = validate_selection(get_config_store().get(x_config_key("connectors.x.ai")))
         ai_options = model_options()
         hold_code = qualification_hold_code(cfg)
+        if not hold_code:
+            from kazma_core.x_api.governance import Action, hold_reason, load_policy
+
+            policy = load_policy()
+            if not xcfg.account_id or policy.permission_account != xcfg.account_id or not policy.disclosure_confirmed:
+                hold_code = "permission_missing"
+            elif hold_reason(Action(automatic_reply=True)):
+                hold_code = "publishing_paused"
     live_code, live_values = _live_status(cfg, xcfg, hold_code=hold_code)
 
     return {

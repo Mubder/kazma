@@ -387,6 +387,7 @@ _route("POST /api/x/operations/{operation_id}/check", {"expected_version": 1}, c
 _route("POST /api/x/queue/{operation_id}/{action}", {"expected_version": 1}, check=_not_found)
 _route("POST /api/x/preview", {"text": "a preview"})
 _route("POST /api/x/resume", the_admins=True)
+_route("PUT /api/x/governance", {"expected_revision": 0, "controls": {"pause_all": True}}, the_admins=True)
 _route("PUT /api/x/composer", {"expected_revision": 1, "text": "A's new words"})
 _route("POST /api/x/generate", {"brief": "a brief"})
 _route("POST /api/x/drafts/discard", {"id": "{draft}"})

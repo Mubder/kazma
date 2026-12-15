@@ -356,7 +356,7 @@ RETENTION: dict[str, str] = {
                             "web searches",
     "x_posts.db": "kept: the duplicate and daily-cap checks read every post published",
     "x_scheduled.db": "kept: every scheduled post and its outcome (the daily and monthly caps count them)",
-    "x_replies.db": "kept: the auto-reply queue, one row per mention answered",
+    "x_replies.db": "kept: one row per mention and account-bound suppression keys to honor opt-outs",
     "x_datasets.db": "kept: the operator's annotation collections",
     "x_audit.db": "kept: the X API audit log (purge_x_audit removes by age on request)",
     "x_publications.db": "ended operations after 90 days, by the publication fire cycle (hourly)",
@@ -802,6 +802,7 @@ SPACE_RULES: dict[str, SpaceRule] = {
         content={
             "x_replies": ("parent_text", "summon_text", "draft_text", "reason", "decision_json"),
             "x_reply_history": ("record_json",),
+            "x_reply_opt_outs": ("recipient",),
             "x_notification_outbox": ("message",),
         },
         today="apart"),

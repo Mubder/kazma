@@ -12,7 +12,7 @@ from dataclasses import replace
 from typing import Any
 
 from kazma_core.x_api.account_binding import credential_revision, record_account
-from kazma_core.x_api.client import XApiError
+from kazma_core.x_api.client import XApiError, XWriteHeld
 from kazma_core.x_api.config import XConfig
 from kazma_core.x_api.ownership import x_tenant_id
 from kazma_core.x_api.publication_store import (
@@ -85,11 +85,16 @@ def update_schedule(ident: str, *, expected_version: int, action: str, due_at: f
     if action == "cancel":
         changed = store.cancel(ident, tenant_id=tenant, expected_version=expected_version)
     elif action == "reschedule":
+        from kazma_core.x_api.governance import Action, hold_reason
+
         if (not cfg.can_post() or not cfg.account_id or cfg.account_id != row["account_id"]
                 or credential_revision(cfg.credentials) != row["credential_revision"]):
             raise PublicationPolicyError("Verify the original connected account before rescheduling this booking.")
         if due_at is None:
             raise ValueError("A future publication time is required.")
+        hold = hold_reason(Action(scheduled=True, booking=True, reviewed_at=time.time(), due_at=due_at))
+        if hold:
+            raise PublicationPolicyError(hold)
         changed = store.reschedule(ident, tenant_id=tenant, expected_version=expected_version,
                                    due_at=due_at, max_day=cfg.max_posts_per_day, max_month=cfg.max_posts_per_month)
     else:
@@ -162,14 +167,18 @@ async def _verified_config(cfg: XConfig) -> XConfig:
 def _reserve(cfg: XConfig, *, text: str, reply_to_id: str, due_at: float,
              idempotency_key: str, origin: str, origin_ref: str = "", kind: str = "post",
              metadata: dict[str, Any] | None = None) -> dict[str, Any]:
-    _backfill(cfg)
+    from kazma_core.x_api.governance import Action, hold_reason
+
     metadata = dict(metadata or {})
+    if origin == "reply" and not metadata.get("summon_id"):
+        raise PublicationPolicyError("A reply requires a stored summon.")
     if metadata.get("summon_id"):
         from kazma_core.x_api.reply import reply_target_id
         from kazma_core.x_api.reply_store import get_reply_store
         from kazma_core.x_api.stance import get_reply_config
 
-        rec = get_reply_store().get(metadata["summon_id"])
+        replies = get_reply_store()
+        rec = replies.get(metadata["summon_id"])
         if (rec is None or rec.status != "sending" or rec.draft_text != text
                 or reply_target_id(rec.summon_id, rec.parent_id) != reply_to_id):
             raise PublicationPolicyError("Reply publication must bind a currently claimed stored draft.")
@@ -178,8 +187,28 @@ def _reserve(cfg: XConfig, *, text: str, reply_to_id: str, due_at: float,
         hold = binding_hold(rec.decision.get("approval_basis"))
         if hold:
             raise PublicationPolicyError(hold)
+        from kazma_core.x_api.consent import reply_hold
+
+        # Authority comes from the atomic claim's snapshot, never caller metadata.
+        metadata.pop("approval_actor", None)
+        metadata.pop("approval_revision", None)
+        history = replies.history(rec.summon_id, limit=1)
+        if history and history[0]["event"] == "approved":
+            before = history[0]["record"]
+            if (before["revision"] + 1 == rec.revision and before["attempt_no"] == rec.attempt_no
+                    and before["draft_text"] == text and before.get("decision_actor")):
+                metadata.update(approval_actor=before["decision_actor"], approval_revision=before["revision"])
+        hold = reply_hold(rec.decision.get("summon_context", {}).get("recipient_facts", {}),
+                          automatic=not metadata.get("approval_actor"))
+        if hold:
+            raise PublicationPolicyError(hold)
         metadata.update(reply_target=rec.target_handle, reply_conversation=rec.parent_id,
                         operator_summon=get_reply_config().is_trusted_summoner(rec.summoner))
+    held = hold_reason(Action(automatic_reply=origin == "reply" and not metadata.get("approval_actor"),
+                              scheduled=origin == "schedule", booking=True, reviewed_at=time.time(), due_at=due_at))
+    if held:
+        raise PublicationPolicyError(held)
+    _backfill(cfg)
     return get_publication_store().reserve(tenant_id=x_tenant_id(), account_id=cfg.account_id,
         credential_revision=credential_revision(cfg.credentials), idempotency_key=idempotency_key,
         text=text, reply_to_id=reply_to_id, due_at=due_at, origin=origin, origin_ref=origin_ref,
@@ -478,7 +507,7 @@ async def _send(client: Any, row: dict[str, Any]) -> str:
         if media:
             held = await asyncio.to_thread(_media_hold, {"media_ids": media})
             if held:
-                raise XApiError(held, outcome="not_sent")
+                raise XWriteHeld(held)
         quote = _quote_from_row(row)
         extra: dict[str, Any] = {}
         if media:
@@ -519,6 +548,7 @@ def _result(row: dict[str, Any], *, repair_needed: bool = False) -> tuple[bool, 
 
 async def _dispatch_operation(ident: str, *, cfg: XConfig | None = None) -> tuple[bool, dict[str, Any]]:
     """An operation identity and exact account binding precede every network write."""
+    from kazma_core.x_api.governance import action_for, hold_reason
     from kazma_core.x_api.policy import evaluate_delete, evaluate_post
     from kazma_core.x_api.schedule import x_schedule_enabled
 
@@ -536,6 +566,12 @@ async def _dispatch_operation(ident: str, *, cfg: XConfig | None = None) -> tupl
         repair = await asyncio.to_thread(_project_pending) if row["state"] == "published" else {}
         ok, result = _result(row, repair_needed=bool(repair.get("failed")))
         return ok, {**result, "replayed": True}
+    action = action_for(row)
+    held = await asyncio.to_thread(hold_reason, action)
+    if held:
+        await asyncio.to_thread(store.hold, ident, tenant_id=tenant, reason=held)
+        await asyncio.to_thread(_project_pending)
+        return _result(await asyncio.to_thread(store.get, ident, tenant_id=tenant))
     if row["origin"] == "schedule" and time.time() - row["due_at"] > 300:
         await asyncio.to_thread(store.hold, ident, tenant_id=tenant,
                                reason="Scheduled time was missed by more than five minutes. Review and reschedule; no automatic catch-up.")
@@ -584,6 +620,11 @@ async def _dispatch_operation(ident: str, *, cfg: XConfig | None = None) -> tupl
                 hold = "Reply claim is no longer available." if rec is None else await asyncio.to_thread(binding_hold, rec.decision.get("approval_basis"))
                 if not hold:
                     hold = await asyncio.to_thread(evidence_binding_hold, rec.decision)
+                if not hold:
+                    from kazma_core.x_api.consent import reply_hold
+
+                    hold = await asyncio.to_thread(reply_hold, rec.decision.get("summon_context", {}).get("recipient_facts", {}),
+                                                   automatic=action.automatic_reply)
                 if hold:
                     await asyncio.to_thread(store.fail, ident, owner=owner, outcome="not_sent", reason=hold)
                     await asyncio.to_thread(_project_pending)
@@ -607,6 +648,9 @@ async def _dispatch_operation(ident: str, *, cfg: XConfig | None = None) -> tupl
                 await asyncio.to_thread(store.fail, ident, owner=owner, outcome="not_sent", reason=reason)
                 await asyncio.to_thread(_project_pending)
                 return _result(await asyncio.to_thread(store.get, ident, tenant_id=tenant))
+        held = await asyncio.to_thread(hold_reason, action)
+        if held:
+            raise XWriteHeld(held)
         tweet_id = await _send(client, row)
         if not tweet_id.isascii() or not tweet_id.isdigit():
             raise XApiError("X returned no valid confirmation identifier; verify on X before any resend.", outcome="unknown")
@@ -614,6 +658,11 @@ async def _dispatch_operation(ident: str, *, cfg: XConfig | None = None) -> tupl
         await asyncio.shield(asyncio.to_thread(store.fail, ident, owner=owner, outcome="unknown", reason="Send interrupted; verify on X."))
         await asyncio.shield(asyncio.to_thread(_project_pending))
         raise
+    except XWriteHeld as exc:
+        await asyncio.to_thread(store.fail, ident, owner=owner, outcome="not_sent", reason=str(exc),
+                                review=action.scheduled)
+        await asyncio.to_thread(_project_pending)
+        return _result(await asyncio.to_thread(store.get, ident, tenant_id=tenant))
     except XApiError as exc:
         from kazma_core.x_api.scheduled_fire import _parse_retry_wait
 

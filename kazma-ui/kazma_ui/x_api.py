@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from kazma_core.errors import described_error, validation_error
 from kazma_core.settings_validation import SettingRejected
+from kazma_core.x_api.governance import Controls, PolicyConflict, load_policy, save_policy
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
@@ -181,6 +182,7 @@ def _status_payload() -> dict[str, Any]:
     day = ledger.count_since(time.time() - 86400)
     month = ledger.count_since(time.time() - 30 * 86400)
     publication = get_publication_store().summary(tenant_id=_tenant_id(), account_id=cfg.account_id)
+    policy = load_policy()
     day = max(day, publication["posts_today"])
     month = max(month, publication["posts_30d"])
     return {
@@ -189,7 +191,8 @@ def _status_payload() -> dict[str, Any]:
         "enabled": cfg.enabled,
         "kill_switch": cfg.kill_switch,
         "handle": cfg.handle,
-        "can_post": cfg.can_post(),
+        "can_post": cfg.can_post() and not policy.pause_all and policy.level != "crisis",
+        "governance": policy.model_dump(),
         "restore_paused": cfg.restore_paused,
         "verified_account_id": cfg.account_id,
         "publication": publication,
@@ -219,6 +222,28 @@ def x_status() -> JSONResponse:
         return JSONResponse(_status_payload())
     except Exception as exc:
         return _safe_error(exc)
+
+
+class _ControlUpdate(BaseModel):
+    expected_revision: int = Field(ge=0, strict=True)
+    controls: Controls
+    permission_account: str | None = Field(default=None, pattern=r"^[0-9]{0,20}$")
+    disclosure_confirmed: bool = Field(default=False, strict=True)
+
+
+@protected_router.put("/governance", dependencies=[Depends(_verify_same_origin)])
+def x_governance(body: _ControlUpdate) -> JSONResponse:
+    try:
+        policy = save_policy(body.controls, expected_revision=body.expected_revision,
+                             permission_account=body.permission_account,
+                             disclosure_confirmed=body.disclosure_confirmed)
+    except PolicyConflict:
+        return JSONResponse({"ok": False, "code": "conflict", "error": "Refresh X controls before saving."},
+                            status_code=409)
+    except Exception as exc:
+        logger.warning("Could not save X publishing controls", exc_info=True)
+        return _safe_error(exc)
+    return JSONResponse({"ok": True, "governance": policy.model_dump()})
 
 
 @protected_router.post("/resume", dependencies=[Depends(_verify_same_origin)])

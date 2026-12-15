@@ -23,6 +23,39 @@ from draft to auto.
 
 المهمة اليومية التي تنشر أو تعيد النشر وقت تشغيلها تُرفض حين لا أحد يوافق على البطاقة. احجز المنشورات وإعادات النشر مسبقًا في مجدول استوديو إكس (أو بـ `x_schedule_post` و`x_schedule_repost`). كل حجز يُوافق عليه مرة. الصور تُرفع عند الحجز مع نص بديل، لا وقت النشر. النشر نفسه لا يطلب موافقة ثانية. هذا لا يحوّل ردود الإشارات من المسودة إلى التلقائي.
 
+## Publishing controls
+
+Open **Publishing controls** in X Studio as an administrator. **Pause all X writes**
+stops new API writes in this space, including deletes, generic actions and upload
+steps. A request already sent may finish. You can still read and draft. The
+smaller switches pause automatic replies or scheduled publishing separately.
+Watch requires a person to review replies. Crisis holds all writes. Resuming
+does not override environment switches or a restore hold. Review and reschedule
+bookings made before a scheduled pause ended.
+
+Quiet hours use the named time zone, including intervals across midnight.
+Blackout dates use the browser's local clock. Both windows include their
+start and exclude their end. They apply to automatic replies and scheduled
+posts. A person can still approve an immediate post outside a full stop.
+
+Automatic AI replies require [prior written X approval](https://help.x.com/en/rules-and-policies/x-automation).
+Record that approval for the verified account and confirm the automation
+disclosure and opt-out instructions. Those are administrator attestations.
+Kazma cannot check the correspondence with X. Revoking an attestation stops
+automatic replies. The quality report is a separate requirement.
+
+The mentions reader accepts only a conservative set of direct requests for
+automatic replies, such as “@account please explain …” or “@account اشرح لي …”.
+It processes STOP and توقف before the normal trigger across the fetched batch.
+An opt-out suppresses further mention replies for that account and recipient,
+even after a handle change. The suppression record stores a digest of both X
+IDs and the time. A missing or unreadable identity cannot authorize automation.
+Polling cannot act on requests it has not received yet.
+
+تتيح ضوابط النشر للمسؤول إيقاف كل إجراءات الكتابة على إكس أو تعليق الردود التلقائية أو المنشورات المجدولة فقط. بعد الاستئناف راجع الحجوزات السابقة وأعِد جدولتها. تُحسب ساعات الهدوء حسب المنطقة الزمنية المحددة وفترة منع النشر حسب الساعة المحلية للمتصفح.
+
+يتطلب الرد الآلي موافقة خطية مسبقة من إكس وإقرار المسؤول بالإفصاح عن الأتمتة وطريقة الإلغاء. تُعالج كلمة «توقف» قبل التحقق من عبارة التشغيل. يمكن للمسؤول عن المراجعة تولّي الحالات الحساسة وتسجيل الحل داخل المساحة دون نشر رد.
+
 ## How a summon is decided
 
 Kazma reads the conversation before it drafts. When recent search is

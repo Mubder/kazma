@@ -109,6 +109,12 @@ CREATE TABLE IF NOT EXISTS x_closed_threads (
     closed_at REAL NOT NULL,
     closed_by TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS x_reply_opt_outs (
+    tenant_id TEXT NOT NULL,
+    recipient TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    PRIMARY KEY (tenant_id, recipient)
+);
 CREATE TABLE IF NOT EXISTS x_thread_permissions (
     tenant_id TEXT NOT NULL,
     conversation_id TEXT NOT NULL,
@@ -665,6 +671,23 @@ class XReplyStore:
 
     def close_conversation(self, conversation_id: str, *, closed_by: str = "") -> None:
         self.set_thread_permission(conversation_id, state="closed", actor=closed_by, reopen=True)
+
+    def suppress(self, recipient: str) -> None:
+        """Persist an account-bound opt-out without retaining the request text."""
+        from contextlib import closing
+
+        if len(recipient) != 64 or any(c not in "0123456789abcdef" for c in recipient):
+            raise ValueError("Missing X recipient identity.")
+        with self._lock, closing(self._connect()) as conn, conn:
+            conn.execute("INSERT INTO x_reply_opt_outs VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+                         (x_tenant_id(), recipient, time.time()))
+
+    def is_suppressed(self, recipient: str) -> bool:
+        from contextlib import closing
+
+        with self._lock, closing(self._connect()) as conn:
+            return conn.execute("SELECT 1 FROM x_reply_opt_outs WHERE tenant_id = ? AND recipient = ?",
+                                (x_tenant_id(), recipient)).fetchone() is not None
         return
 
     def set_thread_permission(self, conversation_id: str, *, state: str, actor: str, reopen: bool = False) -> None:

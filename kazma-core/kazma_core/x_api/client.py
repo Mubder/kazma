@@ -141,6 +141,13 @@ class XApiError(Exception):
         self.outcome = outcome or ("rejected" if 400 <= status < 500 else "unknown")
 
 
+class XWriteHeld(XApiError):
+    """A policy decision before HTTP dispatch must never become a network retry."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, outcome="not_sent")
+
+
 #: An answer from X's OAuth 2.0 token endpoint is a few hundred bytes.
 _MAX_TOKEN_ANSWER = 64 * 1024
 
@@ -272,6 +279,12 @@ class XClient:
             async with httpx.AsyncClient(
                 timeout=timeout, follow_redirects=False, verify=await _shared_ssl_context()
             ) as client:
+                if method.upper() not in ("GET", "HEAD", "OPTIONS"):
+                    from kazma_core.x_api.governance import transport_hold
+
+                    hold = await asyncio.to_thread(transport_hold)
+                    if hold:
+                        raise XWriteHeld(hold)
                 resp = await client.request(method, url, headers=headers, json=json_body)
         except httpx.TimeoutException as exc:
             await _audit(
