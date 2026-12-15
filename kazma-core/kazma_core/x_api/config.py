@@ -77,6 +77,7 @@ class XConfig:
     account_id: str = ""
     restore_paused: bool = False
     audience: str = "unknown"
+    verified_username: str = ""
 
     def can_post(self) -> bool:
         return (
@@ -194,14 +195,18 @@ def get_x_config() -> XConfig:
         account_id = ""
     from kazma_core.x_api.restore import restore_paused
 
+    if not (account_id.isascii() and account_id.isdigit() and len(account_id) <= 20):
+        account_id = ""
     protected = account.get("protected") if account_id else None
+    username = str(account.get("username") or "") if account_id else ""
     return XConfig(
+        verified_username=username if username.isascii() and username.replace("_", "a").isalnum() and len(username) <= 15 else "",
         audience="protected" if protected is True else "public" if protected is False else "unknown",
         restore_paused=restore_paused(),
         enabled=enabled,
         handle=handle,
         credentials=credentials,
-        account_id=account_id if account_id.isascii() and account_id.isdigit() else "",
+        account_id=account_id,
         max_posts_per_day=_int_cfg("connectors.x.max_posts_per_day", 8, lo=1, hi=50),
         max_posts_per_month=_int_cfg("connectors.x.max_posts_per_month", 80, lo=1, hi=500),
         max_mentions=_int_cfg("connectors.x.max_mentions", 2, lo=0, hi=5),

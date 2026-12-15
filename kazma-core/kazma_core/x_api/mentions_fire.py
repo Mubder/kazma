@@ -508,35 +508,31 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
         return []
 
     client = XClient(xcfg.credentials)
-    store = get_reply_store()
+    store = await asyncio.to_thread(get_reply_store)
 
     global _identity, _identity_key
-    import hashlib
-
+    from kazma_core.x_api.account_binding import credential_revision, record_account
     from kazma_core.x_api.ownership import x_tenant_id
 
     # With no tenant bound the tenant rule is a settings read (audit 2026-10-26 AUD-111).
-    identity_key = await asyncio.to_thread(x_tenant_id) + ":" + hashlib.sha256(repr(xcfg.credentials).encode("utf-8")).hexdigest()
+    identity_key = await asyncio.to_thread(x_tenant_id) + ":" + credential_revision(xcfg.credentials)
     if _identity is None or _identity_key != identity_key:
-        _identity = None
         try:
             me = await client.verify_credentials()
-            _identity = (
-                str(me.get("id") or ""),
-                str(me.get("username") or "").lower(),
-            )
+            if not me.get("id"):
+                return []
+            # Only a fresh verification owns the audience and its timestamp.
+            uid = await asyncio.to_thread(record_account, xcfg.credentials, me)
+            my_handle = str(me.get("username") or "").lower()
+            _identity = (uid, my_handle)
             _identity_key = identity_key
         except XApiError as exc:
             logger.warning("[x-mentions] identity lookup failed: %s", exc)
             return []
-    uid, my_handle = _identity
-    if not uid:
-        _identity = None
-        return []
-
-    from kazma_core.x_api.account_binding import record_account
-
-    await asyncio.to_thread(record_account, xcfg.credentials, {"id": uid, "username": my_handle})
+    else:
+        uid, my_handle = _identity
+        if getattr(xcfg, "account_id", "") == uid and getattr(xcfg, "verified_username", ""):
+            my_handle = xcfg.verified_username.lower()
 
     stored_since = await asyncio.to_thread(store.get_since_id, account_id=uid)
     since_id = "" if ignore_cursor else stored_since

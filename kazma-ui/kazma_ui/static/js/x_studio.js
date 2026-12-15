@@ -800,7 +800,7 @@ function xStudioPage() {
       try {
         const title = this.t('x_studio.upload_image');
         const confirmed = await window.kazmaConfirm({ title, confirmText: title,
-          message: [this.t('x_studio.transfer_note'), (this.status.handle || '') + ' (' + account + ')', alt].join('\n') });
+          message: [this.t('x_studio.transfer_note'), this.accountLabel() + ' (' + account + ')', alt].join('\n') });
         if (!confirmed) return;
         if (!unchanged()) { this.uploadMessage = this.t('x_studio.review_changed'); return; }
         const response = await this._mutating('POST', '/api/x/media', {
@@ -827,6 +827,11 @@ function xStudioPage() {
       return String(this.mediaIds || '').split(/[\s,]+/).filter(Boolean);
     },
 
+    accountLabel() {
+      if (this.status.verified_username) return '@' + this.status.verified_username;
+      return this.status.verified_account_id ? 'X' : (this.status.handle || 'X');
+    },
+
     audienceNotice() {
       const scope = ['protected', 'public'].includes(this.status.audience) ? this.status.audience : 'unknown';
       return this.t('x_studio.audience_' + scope);
@@ -837,7 +842,7 @@ function xStudioPage() {
         : payload.reply_to_id ? 'x_studio.compose_reply' : 'x_studio.new_post';
       const target = payload.quote_tweet_id || payload.reply_to_id;
       const lines = [this.t(label) + (target ? ' · ' + target : ''),
-        this.t('x_studio.posting_as') + ' ' + (this.status.handle || '') + ' (' + payload.expected_account_id + ')'];
+        this.t('x_studio.posting_as') + ' ' + this.accountLabel() + ' (' + payload.expected_account_id + ')'];
       lines.push(this.audienceNotice());
       if (payload.media_ids) lines.push(this.t('x_studio.media_ids') + ' · ' + payload.media_ids.join(', '));
       if (payload.when) lines.push(this.fmtWhen(payload.when), payload.when);

@@ -204,7 +204,7 @@ def _status_payload() -> dict[str, Any]:
         "audience": cfg.audience,
         "publication": publication,
         "ai_budget": budget_status(),
-        "verified_username": "",
+        "verified_username": cfg.verified_username,
         "caps": {
             "max_posts_per_day": cfg.max_posts_per_day,
             "posts_today": day,
@@ -735,11 +735,12 @@ async def x_test() -> JSONResponse:
         me = await XClient(cfg.credentials).verify_credentials()
         from kazma_core.x_api.account_binding import record_account
 
-        await asyncio.to_thread(record_account, cfg.credentials, me)
-        username = str(me.get("username") or "")
+        verified = await asyncio.to_thread(record_account, cfg.credentials, me)
         payload = await asyncio.to_thread(_status_payload)
+        if payload["verified_account_id"] != verified:
+            return JSONResponse({"ok": False, "error": "account_changed",
+                                 "detail": "The connected account changed. Test again."}, status_code=409)
         payload["ok"] = True
-        payload["verified_username"] = username
         payload["verified"] = True
         return JSONResponse(payload)
     except XApiError as exc:

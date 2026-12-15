@@ -2161,6 +2161,43 @@ async def test_withdrawal_in_batch_blocks_earlier_mention_even_without_trigger(_
 
 
 @pytest.mark.asyncio
+async def test_poll_cache_preserves_audience_and_never_advances_verification(_no_llm, monkeypatch):
+    from types import SimpleNamespace
+
+    from kazma_core.config_store import get_config_store
+    from kazma_core.x_api import config, mentions_fire
+    from kazma_core.x_api.account_binding import record_account
+    from kazma_core.x_api.ownership import x_config_key
+
+    verified = []
+    creds = XCredentials("k", "s", "t", "ts")
+    monkeypatch.setattr(config, "_load_credentials", lambda: creds)
+    monkeypatch.setattr(config, "x_posting_enabled", lambda: True)
+    monkeypatch.setattr(mentions_fire, "_identity", None)
+    monkeypatch.setattr(mentions_fire, "_identity_key", "")
+    monkeypatch.delenv("KAZMA_X_POST", raising=False)
+
+    class Client:
+        async def verify_credentials(self):
+            verified.append(True)
+            return {"id": "123", "username": "Harbor", "protected": True}
+
+        async def get_mentions(self, uid):
+            return [], {}
+
+    monkeypatch.setattr("kazma_core.x_api.client.XClient", lambda *args: Client())
+    await mentions_fire.poll_once(cfg=SimpleNamespace())
+    assert config.get_x_config().audience == "protected"
+    record_account(creds, {"id": "123", "username": "NewHarbor", "protected": False})
+    key = x_config_key("connectors.x.account")
+    fresh = get_config_store().get(key)
+    await mentions_fire.poll_once(cfg=SimpleNamespace())
+    assert get_config_store().get(key) == fresh
+    assert config.get_x_config().verified_username == "NewHarbor"
+    assert config.get_x_config().audience == "public" and len(verified) == 1
+
+
+@pytest.mark.asyncio
 async def test_poll_once_direct_mention_drafts(_no_llm, monkeypatch):
     """A standalone @KazmaAI 😂 is a summon, not a skip."""
     import kazma_core.x_api.mentions_fire as mf

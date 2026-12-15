@@ -23,7 +23,7 @@ def record_account(credentials: XCredentials, me: dict[str, Any]) -> str:
     from kazma_core.x_api.ownership import x_config_key
 
     ident = str(me.get("id") or "")
-    if not ident.isascii() or not ident.isdigit():
+    if not ident.isascii() or not ident.isdigit() or len(ident) > 20:
         raise ValueError("X did not return a valid account ID. Queued work remains held.")
     get_config_store().batch_set([
         (x_config_key("connectors.x.account"), {"id": ident, "username": str(me.get("username") or ""),

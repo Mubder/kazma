@@ -78,6 +78,13 @@ X Agent opens **Today** at `/x`. The daily briefing counts the last 24 hours of 
 
 Use **Studio** for drafts and threads, **Calendar** for scheduled posts, **Agent** for settings and evaluation, **Insights** for health and **Activity** for individual operations. Existing links to `?tab=threads`, `?tab=conversations` and `?tab=datasets` still open the corresponding workspace.
 
+The posting dialog uses the account ID and username returned by X. The
+visibility shown is the last verification result. A cached poll never renews
+that result. Use **Test** after changing a handle or account visibility.
+
+تعرض نافذة النشر معرّف الحساب واسم المستخدم من إكس والجمهور عند آخر تحقق.
+استخدم **اختبار** بعد تغيير اسم المستخدم أو خصوصية الحساب.
+
 **Insights** counts review events over 24 hours. Reply latency runs from the
 local mention claim to its posted status. Usage sums the latest decision on
 each visible mention received in the window. Earlier retries, standalone

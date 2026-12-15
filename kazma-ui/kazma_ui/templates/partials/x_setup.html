@@ -29,7 +29,8 @@
       <strong x-text="t('settings.xt.job_' + xSetupJob)"></strong> ·
       <span x-show="!xStatus.verified_account_id">{{ t('settings.xt.setup_verify') }}</span>
       <span x-show="xStatus.verified_account_id">{{ t('settings.xt.setup_verified') }}
-        <bdi translate="no" x-text="xStatus.handle"></bdi> <bdi translate="no" x-text="xStatus.verified_account_id"></bdi>
+        <bdi translate="no" x-text="xStatus.verified_username ? '@' + xStatus.verified_username : ''"></bdi>
+        <bdi translate="no" x-text="xStatus.verified_account_id"></bdi>
       </span>
     </p>
     <p class="notice tone-warning" x-show="xSetupStep === 'preview' || xSetupStep === 'limits'" x-cloak>{{ t('settings.xt.setup_review') }}</p>

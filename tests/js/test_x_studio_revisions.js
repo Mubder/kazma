@@ -151,7 +151,7 @@ const deferred = () => {
 
   function composer() {
     return Object.assign(xStudioPage(), {
-      status: { can_post: true, handle: "@demo", verified_account_id: "123" },
+      status: { can_post: true, handle: "@old", verified_username: "demo", verified_account_id: "123" },
       text: "مرحبا", when: "2031-06-02T12:00",
       onInput() {}, loadDrafts() {}, loadQueue() {}, loadStatus() {}, loadAudit() {}
     });
@@ -173,6 +173,7 @@ const deferred = () => {
     assert.equal(sent.expected_audience, "unknown");
     assert(prompt.message.includes("x_studio.audience_unknown"));
     for (const part of ["@demo", "123", "654", "مرحبا"]) assert(prompt.message.includes(part));
+    assert(!prompt.message.includes("@old"));
     if (method === "schedule") assert(prompt.message.includes(sent.when));
     else {
       page.continueThread();

@@ -97,7 +97,7 @@
     <div>
       <h2 class="page-banner-title" style="margin:0;">{{ t('x_studio.title') }}</h2>
       <div class="page-banner-crumb xs-meta">
-      <span translate="no" x-text="status.handle || 'X'"></span>
+      <bdi translate="no" x-text="accountLabel()"></bdi>
       <span class="badge badge-neutral xs-pill" x-show="loadStates.status && loadStates.status.at" x-text="((status.caps && status.caps.posts_today) || 0) + '/' + ((status.caps && status.caps.max_posts_per_day) || 8) + ' ' + t('x_studio.quota')" x-cloak></span>
       <span class="badge badge-neutral xs-pill" x-show="status.ai_budget" x-cloak
             x-text="status.ai_budget ? t('x_studio.model_budget').replace('{used}', status.ai_budget.usage.calls).replace('{limit}', status.ai_budget.limits.max_daily_calls) : ''"></span>
