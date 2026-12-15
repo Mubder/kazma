@@ -160,9 +160,23 @@ _CREDENTIAL_WORDS = re.compile(
     r"(?i)(?:\b(?:token|api[\s_\-]?key|secret|password|passwd|passphrase|credential|client[\s_\-]?secret|"
     r"access[\s_\-]?key|private[\s_\-]?key|app[\s_\-]?id|bot[\s_\-]?id)s?\b|"
     r"رمز|(?:كلمة|كلمه)\s?(?:ال)?سر|(?:كلمة|كلمه)\s?(?:ال)?مرور|مفتاح|توكن)")
-#: An id-shaped value: eight or more letters, digits or - _ with a digit in
-#: it, or six digits. Possessive, so a long run is read once.
-_ID_SHAPE = re.compile(r"(?<![\w\-])(?=[\w\-]*\d)[\w\-]{8,}+|(?<!\d)\d{6,}+")
+_RUN = re.compile(r"[\w\-]+")
+_DIGITS = re.compile(r"\d+")
+
+
+def _id_spans(text: str) -> list[tuple[int, int]]:
+    """Where *text* holds an id-shaped value: a whole run of letters, digits,
+    - and _ that is eight or more long with a digit in it, or else six or more
+    digits in a row inside a run. Each run is read once, left to right."""
+    spans: list[tuple[int, int]] = []
+    for run in _RUN.finditer(text):
+        word = run.group()
+        if len(word) >= 8 and any(ch.isdecimal() for ch in word):
+            spans.append(run.span())
+            continue
+        spans.extend((run.start() + d.start(), run.start() + d.end())
+                     for d in _DIGITS.finditer(word) if d.end() - d.start() >= 6)
+    return spans
 
 
 def is_sensitive(fact: Fact) -> bool:
@@ -174,7 +188,7 @@ def is_sensitive(fact: Fact) -> bool:
     text = f"{fact.subject} {fact.predicate} {fact.object}"
     if has_token(text):
         return True
-    return bool(_CREDENTIAL_WORDS.search(text)) and bool(_ID_SHAPE.search(fact.object))
+    return bool(_CREDENTIAL_WORDS.search(text)) and bool(_id_spans(str(fact.object or "")))
 
 
 def masked(text: str) -> str:
@@ -182,7 +196,13 @@ def masked(text: str) -> str:
     values and id-shaped runs replaced by ``****``."""
     from kazma_core.security.token_shapes import MASK, mask_tokens
 
-    return _ID_SHAPE.sub(MASK, mask_tokens(str(text or "")))
+    masked = mask_tokens(str(text or ""))
+    parts, at = [], 0
+    for start, end in _id_spans(masked):
+        parts.append(masked[at:start])
+        parts.append(MASK)
+        at = end
+    return "".join(parts) + masked[at:]
 
 
 def for_model(text: str) -> str:

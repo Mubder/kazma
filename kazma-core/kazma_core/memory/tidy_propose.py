@@ -334,7 +334,8 @@ def _parse_answer(raw: Any) -> dict[str, Any] | None:
     text = str(text or "").strip()
     if text.startswith("```"):
         text = re.sub(r"^```(?:json)?\s*", "", text)
-        text = re.sub(r"(?<!\s)\s*+```$", "", text)  # from a run's start: linear
+        if text.endswith("```"):
+            text = text[:-3].rstrip()
     start, end = text.find("{"), text.rfind("}")
     if start < 0 or end <= start:
         return None

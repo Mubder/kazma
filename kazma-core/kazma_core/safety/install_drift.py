@@ -657,9 +657,10 @@ def _say_unfinished(progress: dict, files: list[str], since: float) -> None:
 
     title = "A deploy of Kazma did not finish"
     detail = _unfinished_words(progress, files)
-    logger.warning("[install_drift] a deploy did not finish (step %s, %d files differ)",
-                   str(progress.get("step") or "")[:20].encode("ascii", "replace").decode(),
-                   len(files))
+    # The step is read from a file: only one of the deploy's own step names is
+    # logged, so the record cannot write a line of its own into the log.
+    step = next((name for name in DEPLOY_STEP_WORDS if name == progress.get("step")), "unknown")
+    logger.warning("[install_drift] a deploy did not finish (step %s, %d files differ)", step, len(files))
     alert("install.deploy_unfinished", title, detail, severity="warn", cooldown_s=0)
     AlertDispatcher.post_banner(subsystem=CHANGED_KEY, title=title, reason=detail,
                                 severity="WARNING", status="DEGRADED", since=since,
