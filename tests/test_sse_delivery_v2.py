@@ -110,7 +110,8 @@ class TestAttachStream:
         # Two events land while the client is "disconnected"; the turn is
         # still RUNNING server-side (detached pump) — register it so attach
         # sees a live turn to reattach to.
-        await broker.emit("tA", {"type": "llm_delta", "data": {"content": "one"}})
+        first = await broker.emit("tA", {"type": "llm_delta", "data": {"content": "one"}})
+        start = first["seq"]
         await broker.emit("tA", {"type": "llm_delta", "data": {"content": "two"}})
         fake_turn = asyncio.create_task(asyncio.sleep(3600))
         from kazma_ui.active_turns import register_turn, unregister_turn
@@ -144,18 +145,18 @@ class TestAttachStream:
         all_ids: list[int] = []
         for f in frames[1:]:
             all_ids.extend(_ids(f))
-        assert all_ids == sorted(all_ids)
+        assert all_ids == list(range(start, start + 4))
         assert len(all_ids) == len(set(all_ids)) == 4
 
         # Contents survived the disconnect-reconnect window losslessly.
         assert '"one"' in joined and '"two"' in joined and '"live"' in joined
         # Terminal closed the stream.
-        assert frames[-1].startswith("id: 4\nevent: turn_complete")
+        assert frames[-1].startswith(f"id: {start + 3}\nevent: turn_complete")
 
         # Provenance: what was journaled before the attach is history, what
         # arrived after it is live. Every frame used to be stamped replay,
         # so a live approval on this tail was refused by the client.
-        by_id = {(_ids(f) or [0])[0]: f for f in frames[1:]}
+        by_id = {(_ids(f) or [0])[0] - start + 1: f for f in frames[1:]}
         assert '"replay": true' in by_id[1] and '"replay": true' in by_id[2]
         assert '"replay"' not in by_id[3] and '"replay"' not in by_id[4]
 
@@ -180,19 +181,20 @@ class TestAttachStream:
         broker = get_turn_broker()
         for i in range(5):
             await broker.emit("tB", {"type": "llm_delta", "data": {"i": i}})
-        frames = await _collect(_sse_attach_stream("tB", "sess-B", 3, replay_is_history=True))
+        cursor = broker.head_seq("tB") - 2
+        frames = await _collect(_sse_attach_stream("tB", "sess-B", cursor, replay_is_history=True))
         assert frames[0].startswith("event: resumed")
         body_ids = []
         for f in frames[1:]:
             body_ids.extend(_ids(f))
-        assert body_ids == [4, 5]
+        assert body_ids == [cursor + 1, cursor + 2]
 
     @pytest.mark.asyncio
     async def test_caught_up_and_idle_closes_immediately(self):
         broker = get_turn_broker()
         await broker.emit("tC", {"type": "llm_delta"})
         frames = await _collect(
-            _sse_attach_stream("tC", "sess-C", 1, replay_is_history=True), timeout=5.0
+            _sse_attach_stream("tC", "sess-C", broker.head_seq("tC"), replay_is_history=True), timeout=5.0
         )
         resumed = frames[0]
         assert '"count": 0' in resumed and '"running": false' in resumed
@@ -209,7 +211,7 @@ class TestAttachStream:
         monkeypatch.setattr(sse_streaming, "get_turn_broker", lambda: small)
 
         frames = await _collect(
-            _sse_attach_stream("tGap", "sess-G", 1, replay_is_history=True), timeout=5.0
+            _sse_attach_stream("tGap", "sess-G", small.head_seq("tGap") - 7, replay_is_history=True), timeout=5.0
         )
         joined = "\n".join(frames)
         assert '"gap": true' in joined
@@ -320,16 +322,17 @@ def test_endpoint_attach_without_message_replays_journal():
     for i in range(3):
         asyncio.run(broker.emit("v2-sse-thread", {"type": "llm_delta", "data": {"c": i}}))
 
+    cursor = broker.head_seq("v2-sse-thread") - 2
     client = _mk_client()
     resp = client.post(
         "/api/chat/stream",
-        json={"session_id": "v2-sse-session", "last_event_id": 1},
+        json={"session_id": "v2-sse-session", "last_event_id": cursor},
     )
     assert resp.status_code == 200
     body = resp.text
     assert "event: resumed" in body
     ids = _ids(body.split("event: resumed", 1)[1])
-    assert ids == [2, 3]
+    assert ids == [cursor + 1, cursor + 2]
 
 
 def test_endpoint_empty_message_still_rejected_for_fresh_sends():
