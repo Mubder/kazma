@@ -404,10 +404,44 @@ if __name__ == "__main__":
     pytest.main([__file__, "-v"])
 
 
+async def test_first_poll_seeds_cursor_without_replaying_history(monkeypatch):
+    from types import SimpleNamespace
+
+    calls = []
+    saved = {}
+    handled = []
+
+    async def history(url, *, json, headers):
+        calls.append(dict(json))
+        return SimpleNamespace(json=lambda: {"ok": True, "messages": [{"ts": "20.000003"}]})
+
+    def poll_cursor(channel, accepted=""):
+        if accepted:
+            saved[channel] = accepted
+        return saved.get(channel, "")
+
+    async def accept(cid, msg):
+        handled.append(msg["ts"])
+        return True
+
+    adapter = SlackAdapter(bot_token="test")
+    adapter._known_channels = [{"id": "channel-unit"}]
+    adapter._http = SimpleNamespace(post=history)
+    monkeypatch.setattr(adapter, "_poll_cursor", poll_cursor)
+    monkeypatch.setattr(adapter, "_handle_message", accept)
+    await adapter._poll_channels()
+
+    assert calls == [{"channel": "channel-unit", "limit": 1}]
+    assert saved == {"channel-unit": "20.000003"}
+    assert adapter._last_ts["channel-unit"] == "20.000003"
+    assert handled == []
+
+
 async def test_polling_pages_and_restarts(monkeypatch):
     from types import SimpleNamespace
 
     seen = []
+    cursors = {"channel-unit": "0.000000"}
 
     async def history(url, *, json, headers):
         posts = [{"ts": f"{i}.000000", "user": "unit", "text": "hello"} for i in range(6, 0, -1)]
@@ -426,6 +460,13 @@ async def test_polling_pages_and_restarts(monkeypatch):
         adapter = SlackAdapter(bot_token="test")
         adapter._known_channels = [{"id": "channel-unit"}]
         adapter._http = SimpleNamespace(post=history)
+
+        def poll_cursor(channel, accepted=""):
+            if accepted:
+                cursors[channel] = max(cursors.get(channel, ""), accepted)
+            return cursors.get(channel, "")
+
+        monkeypatch.setattr(adapter, "_poll_cursor", poll_cursor)
         monkeypatch.setattr(adapter, "_handle_message", accept)
         await adapter._poll_channels()
     assert seen == [f"{i}.000000" for i in range(1, 7)]
@@ -446,9 +487,17 @@ async def test_history_stops_at_the_first_unaccepted_message(monkeypatch):
         seen.append(msg["ts"])
         return len(seen) != 2
 
+    cursor = {"busy": "7.000000"}
+
+    def poll_cursor(channel, accepted=""):
+        if accepted:
+            cursor[channel] = max(cursor.get(channel, ""), accepted)
+        return cursor.get(channel, "")
+
     adapter = SlackAdapter(bot_token="test")
     adapter._known_channels = [{"id": "busy"}]
     adapter._http = SimpleNamespace(post=history)
+    monkeypatch.setattr(adapter, "_poll_cursor", poll_cursor)
     monkeypatch.setattr(adapter, "_handle_message", accept)
     await adapter._poll_channels()
     assert seen == ["8.000001", "9.000002"]

@@ -28,6 +28,18 @@ def _enable_runtime(tmp_path, monkeypatch, enabled: bool = True):
     return cs_mod, tl
 
 
+def test_title_derived_target_matches_call_path_suffix():
+    from kazma_core.agent.task_check import _matches_step
+    from kazma_core.agent.task_ledger import LedgerStep
+
+    step = LedgerStep(text="Save the final report to reports/monthly.md", kind="write")
+    matching_call = {"name": "file_write", "arguments": {"path": "/workspace/reports/monthly.md"}}
+    unrelated_call = {"name": "file_write", "arguments": {"path": "/workspace/reports/other.txt"}}
+
+    assert _matches_step(step, matching_call)
+    assert not _matches_step(step, unrelated_call)
+
+
 @pytest.mark.asyncio
 async def test_task_check_is_noop_when_runtime_off(tmp_path, monkeypatch):
     from kazma_core.agent.state import NodeName

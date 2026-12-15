@@ -267,6 +267,7 @@ def call_target(arguments: Any) -> str:
 
 
 def _matches_step(step: LedgerStep, result: dict[str, Any]) -> bool:
+    from kazma_core.agent.unknown_outcome import _TARGET_FIELDS
     from kazma_core.safety.side_effects import EffectKind, get_effect_profile, is_read_only
 
     name = str(result.get("name") or "")
@@ -288,7 +289,10 @@ def _matches_step(step: LedgerStep, result: dict[str, Any]) -> bool:
         named = [w for w in targets if "@" in w or w.startswith(("https://", "http://"))
                  or w.lower().endswith((".md", ".txt", ".pdf", ".docx", ".xlsx", ".json", ".csv", ".py"))]
         if len(named) == 1:
-            expected = target_digest(named[0])
+            arguments = result.get("arguments")
+            actual = next((str(arguments.get(k) or "") for k in _TARGET_FIELDS
+                           if isinstance(arguments, dict) and arguments.get(k)), "")
+            return not actual or actual.replace("\\", "/").rstrip("/").endswith(named[0])
     return not expected or expected == (result.get("target_digest") or call_target(result.get("arguments")))
 
 
