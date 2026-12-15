@@ -2614,7 +2614,7 @@ async def test_forget_removes_a_log_row_without_calling_x(_no_llm, monkeypatch):
     store = get_reply_store()
     store.claim(summon_id="gone1", parent_id="p", target_handle="t", summoner="s")
     store.mark_skipped("gone1", "nope")
-    res = await forget_summon("gone1", approval_token=_approval_token("gone1"))
+    res = await forget_summon("gone1", approval_token=_approval_token("gone1"), allow_remote=False)
     assert res.ok and res.action == "deleted"
     assert store.get("gone1") is None
 
@@ -2635,6 +2635,9 @@ async def test_forget_deletes_the_posted_tweet(_no_llm, monkeypatch):
     store.claim(summon_id="p1", parent_id="p", target_handle="t", summoner="s")
     store.mark_awaiting("p1", draft="the reply", subject_id="voice")
     store.mark_posted("p1", tweet_id="777", draft="the reply")
+    held = await forget_summon("p1", approval_token=_approval_token("p1"), allow_remote=False)
+    assert not held.ok and held.action == "approval_required" and not seen
+    assert store.get("p1").tweet_id == "777"
     res = await forget_summon("p1", approval_token=_approval_token("p1"))
     assert res.ok and seen["id"] == "777"
     assert store.get("p1") is None

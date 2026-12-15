@@ -399,6 +399,10 @@ def x_queue_action(operation_id: str, action: str, body: _XQueueActionBody) -> J
     from kazma_core.spaces.identity import IdentityUnavailable
 
     tool = {"reschedule": "x_schedule_post", "cancel": "x_cancel_scheduled_post"}.get(action, "")
+    if action == "reschedule":
+        denied = own_click_denied()
+        if denied is not None:
+            return denied
     try:
         refused = tool_door_refusal(tool) if tool else None
     except IdentityUnavailable:
@@ -511,6 +515,10 @@ def x_audit(limit: int = 50, action: str | None = None) -> JSONResponse:
 
 
 async def _own_click_refused() -> JSONResponse | None:
+    return await asyncio.to_thread(own_click_denied)
+
+
+def own_click_denied() -> JSONResponse | None:
     """A person whose cards go to approvers posts and deletes on X only
     through the chat's card (decision N4, Spaces S2-05 second review): their
     own click in X Studio is refused with a line naming the approvers."""
@@ -521,7 +529,7 @@ async def _own_click_refused() -> JSONResponse | None:
 
     lang = "ar" if current_language() == "ar" else "en"
     try:
-        refused = await asyncio.to_thread(own_click_refusal, lang)
+        refused = own_click_refusal(lang)
     except IdentityUnavailable:
         return JSONResponse({"ok": False, "code": "identity_unavailable",
                              "error": "Accounts cannot be read right now; nothing was sent."}, status_code=503)
@@ -1055,6 +1063,10 @@ async def _x_thread_action(ident: str, action: str, body: _XThreadActionBody, re
 
     from kazma_ui.x_reply_api import _actor
 
+    if action == "publish":
+        denied = await _own_click_refused()
+        if denied is not None:
+            return denied
     try:
         # The principal is a session-store read (audit 2026-10-26 AUD-111).
         actor = await asyncio.to_thread(_actor, request)

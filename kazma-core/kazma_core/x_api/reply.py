@@ -1619,7 +1619,7 @@ async def approve_summon(summon_id: str, *, approval_token: str = "", actor: str
     )
 
 
-async def forget_summon(summon_id: str, *, approval_token: str = "") -> SummonResult:
+async def forget_summon(summon_id: str, *, approval_token: str = "", allow_remote: bool = True) -> SummonResult:
     """Confirm deletion of the posted reply (if any), then archive the log row.
 
     Operator click on Conversations is the approval, matching X Studio
@@ -1628,7 +1628,7 @@ async def forget_summon(summon_id: str, *, approval_token: str = "") -> SummonRe
     from kazma_core.x_api.booking import delete_x_post
     from kazma_core.x_api.reply_store import get_reply_store
 
-    store = get_reply_store()
+    store = await asyncio.to_thread(get_reply_store)
     rec = await asyncio.to_thread(store.get, summon_id)
     if rec is None:
         return SummonResult(False, "failed", reason="unknown summon id",
@@ -1637,6 +1637,9 @@ async def forget_summon(summon_id: str, *, approval_token: str = "") -> SummonRe
         return SummonResult(False, "failed", reason="Conversation revision changed. Review the current record before deleting or archiving.", summon_id=summon_id)
     x_err = ""
     if rec.tweet_id:
+        if not allow_remote:
+            return SummonResult(False, "approval_required", reason="An approver must authorize deletion.",
+                                summon_id=summon_id)
         ok, payload = await delete_x_post(tweet_id=rec.tweet_id)
         if not ok:
             x_err = str(payload.get("error") or "delete failed")

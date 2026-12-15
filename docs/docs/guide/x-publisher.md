@@ -43,7 +43,7 @@ requires the normal X approval.
 | App **User authentication = Read and write** | Refuses 403 with that hint |
 | Generate the **four** OAuth 1.0a values | Stores them in the vault via **Settings → X** |
 | Label the account [Automated](https://help.x.com/en/using-x/automated-account-labels) | Reminds you; cannot set the label via API |
-| Approve outbound tweets | Chat tools are **always HITL**. On the Web, **your click** on X Studio (`/x`) or `/api/scheduled/x` is the approval |
+| Approve outbound tweets | Chat tools always ask. Web confirmation applies when you can approve your own actions. With delegated approvers, use the chat approval card. |
 
 Do **not** paste keys in chat. `vault_store` would put them in history. Settings → X writes `connectors.x.*` through ConfigStore, which vault-encrypts `api_key` / `*_secret` / `access_token`.
 
@@ -95,7 +95,8 @@ separately. With no known prices the dollar amount is unavailable.
 **Composer**
 
 - Live ToU preview from `evaluate_post` (280 chars, `@` / `#` / `$` caps) — no network, no ledger write (`POST /api/x/preview`).
-- **Post now** → `publish_x_post` (`POST /api/x/post`). Your click is the approval.
+- **Post now** → `publish_x_post` (`POST /api/x/post`). The same approval rule applies to uploading, booking, moving a scheduled post, approving a reply, publishing a thread and deleting on X.
+  إذا حُدّد لك معتمِدون فلا تكفي نقرتك للنشر أو الرفع أو الجدولة أو الحذف على إكس. اطلب الإجراء في المحادثة ليُراجعوا بطاقة الموافقة.
 - **Schedule** → `book_x_post` (`POST /api/scheduled/x`). Caps and the 30-day duplicate hash are reserved at booking.
 - **Generate drafts with X model** → `draft_posts` (`POST /api/x/generate`): one to three alternatives from your brief, each fact-checked, saved to **Drafts**; nothing is sent to X.
 - **Reference documents** (Settings → X, `connectors.x.drafting.reference_files`): up to three text files, one path per line, relative to the active workspace or absolute. Generate reads them whole every time, so an edited file is used at the next draft. The drafter gets them as the facts its posts may state, keeping their limits and status words, and the fact check gets them as evidence a claim can cite. They hold at most 40,000 characters together. A named file that cannot be read stops the draft before any model call, and Settings warns when you save one. To draft posts about Kazma itself, name `docs/docs/guide/what-is-kazma.md`. The Composer shows which files a draft was written from (`x_api/references.py`).

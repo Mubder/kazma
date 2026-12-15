@@ -541,7 +541,11 @@ def create_scheduled_router(agent: Any, templates: Jinja2Templates) -> APIRouter
     @protected.post("/api/scheduled/x", dependencies=mutating)
     def create_x(body: XScheduleBody) -> JSONResponse:
         from kazma_core.x_api.booking import book_x_post
+        from kazma_ui.x_api import own_click_denied
 
+        denied = own_click_denied()
+        if denied is not None:
+            return denied
         tenant = _tenant_id()
         text = body.text
         proposal_ref = (body.proposal_id or "").strip()

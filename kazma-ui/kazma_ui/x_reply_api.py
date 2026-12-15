@@ -889,6 +889,11 @@ def x_reply_handoff(body: _HandoffBody, request: Request) -> JSONResponse:
 
 @protected_router.post("/approve", dependencies=[Depends(_csrf)])
 async def x_reply_approve(body: SummonIdBody, request: Request) -> JSONResponse:
+    from kazma_ui.x_api import own_click_denied
+
+    denied = await asyncio.to_thread(own_click_denied)
+    if denied is not None:
+        return denied
     sid = (body.summon_id or "").strip()
     if not sid:
         return JSONResponse({"ok": False, "error": "summon_id required"}, status_code=400)
@@ -913,9 +918,13 @@ async def x_reply_delete(body: SummonIdBody) -> JSONResponse:
     try:
         from kazma_core.tenant_context import tenant_scope
         from kazma_core.x_api.reply import forget_summon
+        from kazma_ui.x_api import own_click_denied
 
         with tenant_scope(await asyncio.to_thread(x_tenant_id)):
-            result = await forget_summon(sid, approval_token=body.approval_token)
+            denied = await asyncio.to_thread(own_click_denied)
+            result = await forget_summon(sid, approval_token=body.approval_token, allow_remote=denied is None)
+            if denied is not None and result.action == "approval_required":
+                return denied
         status = 200 if result.ok else 400
         return JSONResponse(_summon_payload(result), status_code=status)
     except Exception as exc:  # noqa: BLE001

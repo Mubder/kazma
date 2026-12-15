@@ -72,6 +72,9 @@ app the turn came from. A tool with no tier is treated as dangerous.
   correlated successful receipts can repair a post automatically. A missing
   result keeps the reservation and never triggers a resend.
 - **X controls.** An administrator can pause writes for the current space.
+  People whose X actions require another approver cannot authorize a post,
+  booking, reschedule, upload, thread, reply or remote deletion by clicking.
+  They can still cancel a booking or archive a local conversation.
   Publication checks run before reservation, at dispatch and again before
   HTTP writes. Saving uses a revision check. Earlier bookings require a fresh
   schedule after a stop. Automatic replies also require the verified account's

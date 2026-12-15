@@ -408,7 +408,15 @@ def test_a_person_whose_cards_go_to_approvers_does_not_post_by_their_own_click(m
     _with_x_studio(matrix, monkeypatch)
     with world(matrix) as w:
         _approvers(matrix.account_a, [OWNER_ACCOUNT_ID])
-        for path, body in (("/api/x/post", {"text": "my own click"}), ("/api/x/delete", {"tweet_id": "12345"})):
+        for path, body in (
+            ("/api/x/post", {"text": "my own click"}),
+            ("/api/x/delete", {"tweet_id": "12345"}),
+            ("/api/x/media", {"expected_account_id": "123", "encoded": "AA==", "alt_text": "A boat"}),
+            ("/api/scheduled/x", {"text": "booked by me", "when": "2h"}),
+            ("/api/x/queue/example/reschedule", {"expected_version": 1, "when": "3h"}),
+            ("/api/x/threads/example/publish", {"expected_revision": 1}),
+            ("/api/x/reply/approve", {"summon_id": "12345"}),
+        ):
             refused = w.call("a", "POST", path, json=body)
             assert refused.status_code == 403 and refused.json()["code"] == "approvers_decide", refused.text
             assert "approval" in refused.json()["error"]
