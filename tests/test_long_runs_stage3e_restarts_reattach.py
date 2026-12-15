@@ -268,7 +268,7 @@ async def test_a_restart_inside_30_minutes_still_parks_a_started_send(tmp_path, 
             resumed.append(turn.thread_id)
             return True, "continued"
 
-        async def _legacy_sees_it(checkpointer: Any, graph: Any, *, archived: list) -> list:
+        async def _legacy_sees_it(checkpointer: Any, graph: Any, *, archived: list, **kwargs: Any) -> list:
             return [tr.CutTurn(thread_id=tid, at=time.time(), next=("supervisor",), platform="web",
                                target="", user_text="send it")]
 

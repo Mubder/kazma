@@ -48,3 +48,22 @@ async def test_terminal_checkpoint_is_not_driven(monkeypatch, state):
     graph = SimpleNamespace(aget_state=AsyncMock(return_value=state))
     assert await resume._resume_runtime_tasks(graph, already_seen=set()) == 0
     resume.continue_turn.assert_not_called()
+
+
+async def test_failed_read_does_not_hide_next_task(monkeypatch):
+    runtime(monkeypatch, "bad", "good")
+    graph = SimpleNamespace(aget_state=AsyncMock(side_effect=[OSError("busy"), snapshot()]))
+    assert await resume._resume_runtime_tasks(graph, already_seen=set()) == 1
+    assert resume.continue_turn.await_args.args[1].thread_id == "good"
+
+
+async def test_retry_only_failed_reads_after_readiness(monkeypatch):
+    from kazma_core import shutdown
+
+    runtime(monkeypatch, "bad", "good")
+    graph = SimpleNamespace(aget_state=AsyncMock(side_effect=[OSError(), snapshot(), snapshot()]))
+    ready = iter([None, graph, graph])
+    monkeypatch.setattr(shutdown, "sleep_or_shutdown", AsyncMock(side_effect=[False] * 3))
+    monkeypatch.setattr(resume, "_find_cut_turns", AsyncMock(return_value=[]))
+    assert await resume.resume_cut_turns(lambda: next(ready), lambda: object()) == 2
+    assert [call.args[1].thread_id for call in resume.continue_turn.await_args_list] == ["good", "bad"]

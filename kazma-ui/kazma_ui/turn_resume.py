@@ -37,10 +37,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from kazma_core.db.sqlite_session import NotReadableError
 from kazma_core.spaces.chat_links import PLATFORMS
 from kazma_core.spaces.row_work import install_statements
 
@@ -166,8 +168,22 @@ def _runnable(snapshot: Any, values: dict[str, Any], task_id: str = "") -> bool:
     return not task_id or not values.get(KEY) or task_id in live_this_turn(values)
 
 
+_READ_ERRORS = (OSError, LookupError, RuntimeError, ValueError, sqlite3.Error, NotReadableError)
+
+
+async def _read_for_restart(graph: Any, tid: str, deferred: set[str] | None) -> Any:
+    try:
+        return await graph.aget_state({"configurable": {"thread_id": tid, "checkpoint_ns": ""}})
+    except _READ_ERRORS:
+        logger.warning("[turn_resume] checkpoint unavailable for thread=%s", tid[:12])
+        if deferred is not None:
+            deferred.add(tid)
+        return None
+
+
 async def _find_cut_turns(checkpointer: Any, graph: Any, now: float | None = None, *,
-                          archived: list[CutTurn] | None = None) -> list[CutTurn]:
+                          archived: list[CutTurn] | None = None, deferred: set[str] | None = None,
+                          only: set[str] | None = None, handled: set[str] | None = None) -> list[CutTurn]:
     """Every chat whose newest checkpoint, written in the last 30 minutes,
     stops half way through a turn with no approval waiting. Those of an
     archived chat are not among them: they go to *archived*, to be ended."""
@@ -194,7 +210,9 @@ async def _find_cut_turns(checkpointer: Any, graph: Any, now: float | None = Non
             recent.append((thread_id, at))
     found: list[CutTurn] = []
     for thread_id, at in recent:
-        snapshot = await graph.aget_state({"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}})
+        if (only is not None and thread_id not in only) or (handled and thread_id in handled):
+            continue
+        snapshot = await _read_for_restart(graph, thread_id, deferred)
         values = getattr(snapshot, "values", None) or {}
         if not _runnable(snapshot, values):
             continue
@@ -542,6 +560,8 @@ async def _resume_runtime_tasks(
     already_seen: set[str],
     drive: Any = None,
     handled: set[str] | None = None,
+    deferred: set[str] | None = None,
+    only: set[str] | None = None,
 ) -> int:
     """Resume ``running`` runtime ledger tasks after a restart (Spec §12).
 
@@ -578,7 +598,7 @@ async def _resume_runtime_tasks(
     continued = 0
     for led in open_tasks:
         tid = led.thread_id
-        if not tid or tid in already_seen:
+        if not tid or tid in already_seen or (only is not None and tid not in only):
             continue
         # Every ledger read and write below is the asker's. The boot listing
         # above stays cross-space on purpose. An asker who cannot be read is
@@ -606,8 +626,7 @@ async def _resume_runtime_tasks(
                     await asyncio.to_thread(store.set_stopped, tid, "budget", stop_gen=int(led.stop_gen or 0))
             continue
 
-        cfg = {"configurable": {"thread_id": tid, "checkpoint_ns": ""}}
-        snapshot = await graph.aget_state(cfg)
+        snapshot = await _read_for_restart(graph, tid, deferred)
         values = getattr(snapshot, "values", None) or {}
         if handled is not None:
             handled.add(tid)
@@ -625,18 +644,36 @@ async def resume_cut_turns(graph_getter: Any, checkpointer_getter: Any, *, delay
     Returns how many were continued."""
     from kazma_core.shutdown import sleep_or_shutdown
 
-    if await sleep_or_shutdown(delay_s):
-        return 0
-    graph, checkpointer = graph_getter(), checkpointer_getter()
-    if graph is None or checkpointer is None:
-        return 0
+    total = 0
+    only: set[str] | None = None
+    while not await sleep_or_shutdown(delay_s):
+        delay_s = START_DELAY_S
+        try:
+            graph, checkpointer = graph_getter(), checkpointer_getter()
+        except _READ_ERRORS:
+            logger.warning("[turn_resume] checkpoint service is not ready")
+            continue
+        if graph is None or checkpointer is None:
+            continue
+        deferred: set[str] = set()
+        total += await _resume_pass(graph, checkpointer, only, deferred)
+        if not deferred:
+            break
+        only = deferred
+    return total
+
+
+async def _resume_pass(graph: Any, checkpointer: Any, only: set[str] | None, deferred: set[str]) -> int:
+    """Retry just unread threads, checking ownership and receipts on every pass."""
     continued = 0
     archived: list[CutTurn] = []
     # Runtime tasks first: their pass parks a started receipt and never offers
     # Continue; the legacy pass below leaves every thread it took alone.
     runtime_handled: set[str] = set()
-    continued += await _resume_runtime_tasks(graph, already_seen=set(), handled=runtime_handled)
-    for turn in await _find_cut_turns(checkpointer, graph, archived=archived):
+    continued += await _resume_runtime_tasks(graph, already_seen=set(), handled=runtime_handled,
+                                              only=only, deferred=deferred)
+    for turn in await _find_cut_turns(checkpointer, graph, archived=archived, only=only,
+                                      handled=runtime_handled, deferred=deferred):
         if turn.thread_id in runtime_handled:
             continue
         if turn.safe:
