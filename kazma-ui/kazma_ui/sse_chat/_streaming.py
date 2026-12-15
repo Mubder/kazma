@@ -2274,6 +2274,9 @@ async def _sse_attach_stream(
                 # (2026-12), or the chat moved to another (Spaces S2-12):
                 # nothing more is sent.
                 return
+            if broker.overflowed(queue):
+                yield _sse_frame("status_update", {"status": "resync", "seq": broker.head_seq(thread_id)})
+                return
             if is_shutting_down():
                 # Kazma is restarting: the page re-attaches when it is back
                 # (FA-261: this stream, open for a pending approval, held

@@ -350,6 +350,7 @@ class TurnBroker:
         # thread_id → {conn_id: socket}
         self._sockets: dict[str, dict[str, Any]] = {}
         # thread_id → [asyncio.Queue]
+        self._overflow: set[asyncio.Queue[dict[str, Any]]] = set()
         self._subscribers: dict[str, list[asyncio.Queue[dict[str, Any]]]] = {}
         # Per-thread emit serialization (live frames reach sockets in seq
         # order even if two coroutines race; production emits sequentially
@@ -446,6 +447,8 @@ class TurnBroker:
                 try:
                     queue.put_nowait(stamped)
                 except asyncio.QueueFull:
+                    with self._lock:
+                        self._overflow.add(queue)
                     dropped += 1
             delivered = await self._fan_out_sockets(thread_id, sockets, stamped)
             if dropped:
@@ -612,8 +615,14 @@ class TurnBroker:
             self._subscribers.setdefault(thread_id or "", []).append(queue)
         return queue
 
+    def overflowed(self, queue: asyncio.Queue[dict[str, Any]]) -> bool:
+        """A lost frame requires a snapshot even if both terminal frames were lost."""
+        with self._lock:
+            return queue in self._overflow
+
     def unsubscribe(self, thread_id: str, queue: asyncio.Queue[dict[str, Any]]) -> None:
         with self._lock:
+            self._overflow.discard(queue)
             subs = self._subscribers.get(thread_id or "")
             if subs and queue in subs:
                 subs.remove(queue)
