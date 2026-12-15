@@ -1823,12 +1823,25 @@ def _kazma_folders() -> list[Path]:
     return folders
 
 
+_MOVED_STORES = {
+    "KAZMA_MEMORY_STATE_DB": "primary_memory_db", "KAZMA_MEMORY_OPS_DB": "memory_ops_db",
+    "KAZMA_KNOWLEDGE_GRAPH_DB": "knowledge_graph_db", "KAZMA_VECTOR_DB": "vector_db",
+    "KAZMA_FTS5_PATH": "fts5_memory_path", "KAZMA_HUB_DB": "hub_registry_db",
+}
+
+
 #: Every store file, wherever its own variable puts it (``kazma_core.paths``).
 _STORE_FILE_GETTERS = (
-    "primary_memory_db", "memory_ops_db", "memory_forget_journal_db", "knowledge_graph_db",
-    "vector_db", "vault_db_path", "checkpoints_db", "settings_db", "knowledge_db",
-    "snapshots_db", "swarm_tasks_db", "audit_db", "rbac_db", "fts5_memory_path",
+    *_MOVED_STORES.values(), "memory_forget_journal_db", "vault_db_path", "checkpoints_db",
+    "settings_db", "knowledge_db", "snapshots_db", "swarm_tasks_db", "audit_db", "rbac_db",
 )
+
+
+def _moved_stores() -> set[Path]:
+    """Only overridden files need separate protection outside the data folder."""
+    from kazma_core import paths
+
+    return {Path(getattr(paths, getter)()) for key, getter in _MOVED_STORES.items() if os.environ.get(key)}
 
 
 def kazma_owned_paths() -> list[Path]:
@@ -2109,6 +2122,9 @@ def _store_link_roots() -> list[tuple[Path, bool]]:
         roots.append((_paths.user_home().resolve(), True))
     except (ImportError, OSError, RuntimeError):
         pass  # no data dir: the other folders are still looked in
+    roots.extend((path.parent, False) for path in _moved_stores())
+    if os.environ.get("KAZMA_VECTOR_PATH"):
+        roots.append((Path(_paths.vector_memory_path()), True))
     roots.extend((folder, True) for folder in _secret_folders())
     roots.extend((folder, False) for folder in dict.fromkeys(_install_env_dirs() + _kazma_config_dirs()))
     for variable in ("KAZMA_ENV_FILE", "KAZMA_DOCUMENT_BROKER_TOKEN_FILE"):
@@ -2132,6 +2148,14 @@ def _is_store_here(resolved: Path, write: bool) -> bool:
     name = _strip_sidecar(resolved.name)
     if name in _ALWAYS_PROTECTED or _is_archive_name(name):
         return True
+    moved = _moved_stores()
+    if resolved in moved or (name and resolved.with_name(resolved.name[:len(name)]) in moved):
+        return True
+    if os.environ.get("KAZMA_VECTOR_PATH"):
+        from kazma_core.paths import vector_memory_path
+
+        if _under(resolved, Path(vector_memory_path())):
+            return True
     try:
         return _in_kazmas_folders(resolved, name, write)
     except ImportError:

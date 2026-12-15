@@ -39,3 +39,40 @@ def test_device_names_never_reach_the_filesystem(monkeypatch):
                      r"\\?\Volume{00000000-0000-0000-0000-000000000000}", r"\\?\GLOBALROOT\??\C:"):
             for predicate in (stores.is_kazma_store, stores.is_kazma_secret_file, stores.is_kazma_install_path):
                 assert predicate(root + r"\data\settings.db")
+
+
+@pytest.mark.parametrize("key", ["KAZMA_MEMORY_STATE_DB", "KAZMA_MEMORY_OPS_DB", "KAZMA_KNOWLEDGE_GRAPH_DB",
+                                 "KAZMA_VECTOR_DB", "KAZMA_HUB_DB", "KAZMA_FTS5_PATH"])
+def test_relocated_database_and_sidecars(tmp_path, monkeypatch, key):
+    from kazma_core.store_registry import is_kazma_store
+
+    path = tmp_path / "moved.db"
+    assert not is_kazma_store(path)
+    monkeypatch.setenv(key, str(path))
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        assert is_kazma_store(str(path) + suffix)
+
+
+def test_movable_store_register_has_every_database():
+    import ast
+    import inspect
+
+    from kazma_core import paths, store_registry
+
+    def missing(source):
+        found = {(node.value, f.name) for f in ast.parse(source).body if isinstance(f, ast.FunctionDef)
+                 for node in ast.walk(f) if isinstance(node, ast.Constant) and isinstance(node.value, str)
+                 and node.value.startswith("KAZMA_") and node.value.endswith(("_DB", "_FTS5_PATH"))}
+        return found - set(store_registry._MOVED_STORES.items())
+
+    assert missing('def future_db(): return os.environ.get("KAZMA_FUTURE_DB")')
+    assert not missing(inspect.getsource(paths))
+
+
+def test_vector_store_follows_its_folder(tmp_path, monkeypatch):
+    from kazma_core.store_registry import is_kazma_store
+
+    path = tmp_path / "relocated" / "segment" / "vectors.bin"
+    assert not is_kazma_store(path)
+    monkeypatch.setenv("KAZMA_VECTOR_PATH", str(tmp_path / "relocated"))
+    assert is_kazma_store(path)
