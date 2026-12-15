@@ -14,3 +14,9 @@ mention replies. Sensitive phrases open a case for a person to handle.
 
 X Agent opens with a daily briefing. Studio can split a long draft into
 editable posts with Arabic or Latin numbering, preserving the original.
+
+Guided setup previews job and voice settings in English and Arabic. Inbox
+links to the shared subject editor. Calendar checks the lifetime of uploaded
+images before booking or moving posts. Insights separates recorded model
+costs from calls without a price. Delegated approvals apply across the web
+publishing actions.

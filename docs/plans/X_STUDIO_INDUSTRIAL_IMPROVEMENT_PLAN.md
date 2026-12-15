@@ -3,8 +3,9 @@
 ## X Agent delivery plan (2026-12-15)
 
 Build on the existing X Studio, approval registry, Spaces, official X client,
-shadow evaluator and publication ledger. Keep the work in one draft PR for
-independent review. The sections below this plan record the previous rollout.
+shadow evaluator and publication ledger. Keep the work local on
+`codex/x-agent` for Claude to review and land. The sections below this plan
+record the previous rollout.
 An unchecked item here needs implementation or verification.
 
 ### 1. Safe publication
@@ -12,20 +13,20 @@ An unchecked item here needs implementation or verification.
 - [ ] Confirm the exact account, audience, action, target, attachments, text
   and schedule. Continue a thread only by explicit choice. Reject stale edits
   and account changes. Remove misleading engagement actions.
-- [ ] Keep inconclusive remote outcomes uncertain. Test a lost response,
+- [x] Keep inconclusive remote outcomes uncertain. Test a lost response,
   conflicting targets, media, reposts, partial threads, restarts and restores.
 - [ ] Apply one ordered policy and durable bilingual decision reasons to
   Studio, chat, scheduled work, threads, automatic replies and generic writes.
   Recheck immediately before dispatch. Keep hard stops and one-time approvals.
 - [ ] Add scoped pauses, normal/watch/crisis policies, quiet hours, blackouts,
   reviewed holding statements and a resume flow that never drains stale work.
-- [ ] Gate automated AI replies on account-specific X permission, disclosure,
+- [x] Gate automated AI replies on account-specific X permission, disclosure,
   recipient intent, immediate bilingual opt-outs by X user ID, one reply per
   interaction, allowed subject and current qualification. Keep automated likes off.
 
 ### 2. Operator experience
 
-- [ ] Today, Inbox, Studio, Calendar, Agent, Insights, Activity and Settings
+- [x] Today, Inbox, Studio, Calendar, Agent, Insights, Activity and Settings
   share one account context. Preserve existing deep links. Keep evaluation in
   Agent testing. Show errors and remediation separately from empty results.
 - [ ] Guided setup offers personal, brand, support, community, research,
@@ -50,7 +51,7 @@ An unchecked item here needs implementation or verification.
 
 ### 4. Publishing
 
-- [ ] Verify media capabilities per account, preview uploads and alt text,
+- [x] Verify media capabilities per account, preview uploads and alt text,
   bind immutable attachments, handle expiry and recover interrupted uploads.
 - [ ] Split threads using weighted limits and optional Arabic numbering.
   Review ordered content and resume safely. Support a timezone-aware calendar,
@@ -72,9 +73,43 @@ An unchecked item here needs implementation or verification.
   and held-out conversations. Keep human attestation, 200 cases, 40 per
   language, five per required category, 50 eligible predictions, 98% precision,
   zero critical errors and 14-day expiry. Keep activation separate.
-- [ ] Record focused tests, affected browser tests, handoff and Linux checks,
-  PR checks, outstanding operator evidence and rollback instructions. No live
+- [ ] Record focused tests, affected browser tests, handoff and outstanding
+  operator evidence and rollback instructions. No live
   deployment, publishing, generated human labels or automatic activation.
+
+### Local review record
+
+The owner requires local commits with hooks enabled. Claude handles landing.
+The current verification scope excludes the network, providers, running
+servers, publishing, deployment and CI. The original Linux and full browser
+checks remain outstanding. No one should infer readiness to enable automation
+from these local results.
+
+- Setup has seven starting choices. They propose form values, never grant
+  automatic authority. Current saved authority is per subject. A voice request
+  recognizes a limited bilingual vocabulary. Unsupported input makes no change.
+- The offline browser test loads local templates and Alpine with no server.
+  It exercises English desktop and Arabic mobile from a simulated verified
+  account through a simulated first preview. The five-minute threshold in that
+  fixture is a regression check. Human setup time remains unmeasured.
+- The media receipt tests exercise isolated fake transfers, known expiry,
+  missing lifetime, credentials, Space changes, cancellation and response loss.
+  A successful upload proves only that transfer. The browser accepts JPEG and
+  PNG. Interrupted uploads stay held. No production capability is attested.
+- Today and Insights use local records. Model costs exclude unpriced calls,
+  earlier attempts and separate previews. The review counts measure decisions,
+  not the correctness of an answer.
+- Scope and role checks cover the element that authorizes each action. Review
+  the shared pause, consent, reply ledger, shadow and delegated-approval changes
+  together. Existing release reports require a new fingerprint.
+- The additional random-ID regression and its negative control took 0.09 s
+  under Node in the Tier 2 JS suite. No hook was added.
+
+For rollback, keep writes and the mentions poller off. Preserve publication
+receipts, unknown outcomes and opt-out records. Reverting application code to
+a version that ignores opt-outs or pauses cannot safely restore automation.
+Reconcile outstanding operations and review the account, policy and fresh
+human release evidence before explicitly re-enabling anything.
 
 ## Previous X Studio rollout
 
