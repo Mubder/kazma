@@ -492,3 +492,32 @@ async def test_a_first_poll_starts_from_the_newest_message_not_the_history(monke
     newest[0] = 402
     await adapter._poll_channels()
     assert seen == ["401.000000", "402.000000"]
+
+
+async def test_the_first_message_in_an_empty_channel_is_answered(monkeypatch):
+    """Nothing to start from: the channel starts from the time Slack answered
+    (its Date header, 1,000,000 s), so the first message written there later
+    is new, whatever this machine's clock says."""
+    from types import SimpleNamespace
+
+    posts: list[dict] = []
+    seen = []
+
+    async def history(url, *, json, headers):
+        found = [p for p in posts if p["ts"] > json.get("oldest", "")][: json["limit"]]
+        return SimpleNamespace(json=lambda: {"ok": True, "messages": found, "has_more": False},
+                               headers={"date": "Mon, 12 Jan 1970 13:46:40 GMT"})
+
+    async def accept(cid, msg):
+        seen.append(msg["ts"])
+        return True
+
+    adapter = SlackAdapter(bot_token="empty-channel")
+    adapter._known_channels = [{"id": "new"}]
+    adapter._http = SimpleNamespace(post=history)
+    monkeypatch.setattr(adapter, "_handle_message", accept)
+    await adapter._poll_channels()
+    assert seen == [] and adapter._last_ts["new"] == "1000000.000000"
+    posts.append({"ts": "1000005.000000", "user": "unit", "text": "hello"})
+    await adapter._poll_channels()
+    assert seen == ["1000005.000000"]

@@ -78,6 +78,18 @@ def _history_time(ts: str) -> tuple[int, int]:
     return int(seconds), int(fraction.ljust(6, "0"))
 
 
+def _answered_at(resp: Any) -> str:
+    """When Slack answered *resp*, as a message timestamp: its own clock (the
+    Date header), so a wrong clock here skips no message. This one when it
+    sends none."""
+    from email.utils import parsedate_to_datetime
+
+    try:
+        return f"{parsedate_to_datetime(resp.headers['date']).timestamp():.6f}"
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return f"{time.time():.6f}"
+
+
 class SlackAdapter(SenderGate, BaseAdapter):
     """Slack adapter supporting Socket Mode and polling.
 
@@ -1290,9 +1302,11 @@ class SlackAdapter(SenderGate, BaseAdapter):
                     data = resp.json()
                     if not data.get("ok"):
                         raise RuntimeError("Slack history unavailable")
-                    newest = next((str(m["ts"]) for m in data.get("messages") or [] if m.get("ts")), "")
-                    if newest:
-                        self._last_ts[cid] = await asyncio.to_thread(self._poll_cursor, cid, newest)
+                    # An empty channel starts from now: its first message
+                    # would otherwise become the cursor, and go unanswered.
+                    newest = next((str(m["ts"]) for m in data.get("messages") or [] if m.get("ts")),
+                                  "") or _answered_at(resp)
+                    self._last_ts[cid] = await asyncio.to_thread(self._poll_cursor, cid, newest)
                     continue
                 params: dict[str, Any] = {"channel": cid, "limit": 100, "inclusive": False}
                 if latest:
