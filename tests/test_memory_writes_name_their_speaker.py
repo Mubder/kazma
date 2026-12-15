@@ -70,10 +70,6 @@ UNASKED = {
         "and a shared space's hub as the target; a member's entry is never a source (core)",
     (_TOOLS, "register_memory_tools._mem_merge_entities"):
         "the same merge, by the same merge_refusal",
-    (_TOOLS, "register_memory_tools._mem_invalidate"):
-        "OPEN: the chat's forget-a-fact tool closes any fact of the space; its function is the tasks-forget "
-        "lane's this round -- reported to the main session as a follow-up (2026-12), to ask "
-        "speakers.may_change_fact there",
 }
 
 # ── 3. an in-place label is the writer helper's ──────────────────────────

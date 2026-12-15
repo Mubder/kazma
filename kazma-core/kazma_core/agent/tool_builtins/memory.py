@@ -105,19 +105,17 @@ def _speakers_here(tenant: str) -> tuple[Any, str | None]:
     return room(tenant), bound_asker()
 
 
-def _fact_said_by(belief_id: str, space: str) -> str | None:
-    """Who stated a fact of *space*, in a shared space (its ``said_by``)."""
+def _fact_people(belief_id: str, space: str) -> tuple[str | None, str | None]:
+    """The fact subject and the member who stated it, before any effects."""
     from kazma_core.paths import primary_memory_db
 
     conn = sqlite3.connect(primary_memory_db())
     try:
         row = conn.execute(
-            "SELECT json_extract(metadata_json, '$.said_by') FROM beliefs WHERE id = ? AND tenant_id = ?",
+            "SELECT subject, json_extract(metadata_json, '$.said_by') FROM beliefs WHERE id = ? AND tenant_id = ?",
             (belief_id, space),
         ).fetchone()
-        return str(row[0]) if row and row[0] else None
-    except sqlite3.Error:
-        return None
+        return (row[0], row[1]) if row else (None, None)
     finally:
         conn.close()
 
@@ -555,12 +553,15 @@ def register_memory_tools(registry: Any) -> None:
             # table was recorded as an unknown effect and failed the turn.
             return _forget_memory(bid, tenant)
         from kazma_core.memory.forget import notes_for_forgotten_facts
-        from kazma_core.memory.speakers import may_forget_turn
+        from kazma_core.memory.speakers import may_change_fact, may_forget_turn
         from kazma_core.spaces.scope import bound_asker
 
         try:
             asker = bound_asker()
-            if forget_source_turn and not may_forget_turn(tenant, asker, _fact_said_by(bid, tenant)):
+            subject, author = _fact_people(bid, tenant)
+            if not may_change_fact(tenant, asker, subject):
+                raise RefusedBeforeEffect("not_theirs")
+            if forget_source_turn and not may_forget_turn(tenant, asker, author):
                 # The source turn is another member's: theirs and the space
                 # owner's to forget (Spaces S1-11, N32). Nothing was changed.
                 raise RefusedBeforeEffect(
@@ -570,6 +571,8 @@ def register_memory_tools(registry: Any) -> None:
             # The turn's tenant, like the list tools above: an id from another
             # tenant reads as not found.
             result = invalidate_belief(bid, remove_graph=True, tenant_id=tenant)
+            if result.get("error") == "not_theirs":
+                raise RefusedBeforeEffect("not_theirs")
             if notes:
                 # N33: the other member's message stays and holds the words.
                 result["note"] = (
@@ -686,6 +689,8 @@ def register_memory_tools(registry: Any) -> None:
         except (sqlite3.Error, OSError) as exc:
             logger.warning("[memory_invalidate] forgetting %s failed: %s", episode_id, exc, exc_info=True)
             return f"Error: forgetting {episode_id} failed — {exc}"
+        if result.get("error") == "not_yours":
+            raise RefusedBeforeEffect("not_yours")
         if result.get("error") == "not_found":
             raise RefusedBeforeEffect(f"Error: memory {episode_id} not found (ids come from memory_search)")
         result["this_turn_kept_out"] = _keep_this_turn_out()

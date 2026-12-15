@@ -564,6 +564,14 @@ def forget_episode(
             return {"ok": False, "error": "not_found"}
 
         owner = space_of_record(row["tenant_id"])
+        if journal and by == "user":
+            from kazma_core.memory.speakers import NOT_YOURS, may_forget_turn
+            from kazma_core.spaces.scope import bound_asker
+
+            metadata = json.loads(row["metadata_json"] or "{}")
+            author = metadata.get("said_by") if isinstance(metadata, dict) else None
+            if not may_forget_turn(owner, bound_asker(), author):
+                return {"ok": False, "error": NOT_YOURS, "code": NOT_YOURS}
         turn = int(row["turn_number"] or 0)
         session = str(row["session_id"] or "")
         keys = chat_keys(session, tenant_id=owner)
@@ -1949,13 +1957,18 @@ def forget_belief_source(belief_id: str, *, tenant_id: str) -> dict[str, Any]:
     try:
         only = narrowed_to(caller)  # the caller's own fact, in the statement (Spaces S1-35)
         row = conn.execute(
-            f"SELECT tenant_id, source_session, source_turn, object, {_FACT_TURN_SHA} AS turn_sha, "
+            f"SELECT tenant_id, subject, source_session, source_turn, object, {_FACT_TURN_SHA} AS turn_sha, "
             f"{_FACT_TURN_UID} AS turn_uid FROM beliefs "
             "WHERE id = ? AND (? IS NULL OR tenant_id = ?)", (bid, only, only),
         ).fetchone()
         if row is None or (not sees_every_tenant(caller) and space_of_record(row["tenant_id"]) != caller):
             return {"ok": False, "error": "not_found"}
         owner = space_of_record(row["tenant_id"])
+        from kazma_core.memory.speakers import may_change_fact
+        from kazma_core.spaces.scope import bound_asker
+
+        if not may_change_fact(owner, bound_asker(), row["subject"]):
+            return {"ok": False, "error": "not_theirs"}
         session, turn = str(row["source_session"] or ""), row["source_turn"]
         source: list[str] = []
         if session and turn is not None:
@@ -1987,7 +2000,8 @@ def forget_belief_source(belief_id: str, *, tenant_id: str) -> dict[str, Any]:
     if not episodes:
         return {"ok": False, "error": "no_source_turn"}
     results = [forget_episode(eid, tenant_id=caller, by="user") for eid in episodes]
-    return {"ok": all(r.get("ok", True) for r in results), "episodes_forgotten": episodes,
+    forgotten = [eid for eid, result in zip(episodes, results, strict=True) if result.get("ok")]
+    return {"ok": len(forgotten) == len(episodes), "episodes_forgotten": forgotten,
             "source_turn": source, "repeated_value": [e for e in episodes if e not in source],
             "chat": session, "turn": int(turn) if turn is not None else None}
 
@@ -2020,11 +2034,16 @@ def forget_fact(belief_id: str, *, tenant_id: str) -> dict[str, Any]:
     try:
         only = narrowed_to(caller)  # the caller's own fact, in the statement (Spaces S1-35)
         row = conn.execute(
-            "SELECT tenant_id FROM beliefs WHERE id = ? AND (? IS NULL OR tenant_id = ?)", (bid, only, only),
+            "SELECT tenant_id, subject FROM beliefs WHERE id = ? AND (? IS NULL OR tenant_id = ?)", (bid, only, only),
         ).fetchone()
         if row is None or (not sees_every_tenant(caller) and space_of_record(row["tenant_id"]) != caller):
             return {"ok": False, "error": "not_found"}
         owner = space_of_record(row["tenant_id"])
+        from kazma_core.memory.speakers import may_change_fact
+        from kazma_core.spaces.scope import bound_asker
+
+        if not may_change_fact(owner, bound_asker(), row["subject"]):
+            return {"ok": False, "error": "not_theirs"}
         archived = [str(r[0]) for r in conn.execute(
             "SELECT id FROM beliefs_archive WHERE id = ? AND tenant_id = ?", (bid, owner))]
         found: dict[str, Any] = {"facts": [bid], "archived": archived, "keep_out": []}
