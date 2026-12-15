@@ -686,6 +686,11 @@
         </div>
       </template>
     </div>
+    <section class="card xs-card" id="xs-grades">
+      <p>{{ t('x_dataset.grade_release') }}</p>
+      <p x-show="qualificationError || !qualification?.qualified">{{ t('x_dataset.grade_absent') }}</p>
+      {% with grades='qualification?.metrics?.editorial' %}{% include 'partials/x_editorial_scores.html' %}{% endwith %}
+    </section>
     <section class="card xs-card" id="xs-post-counts" aria-labelledby="xs-counts-heading">
       <h3 id="xs-counts-heading">{{ t('x_studio.post_counts') }}</h3>
       <p class="xs-meta">{{ t('x_studio.counts_hint') }}</p>

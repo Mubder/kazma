@@ -141,7 +141,7 @@ function xStudioPage() {
       const url = new URL(window.location.href); url.searchParams.set('tab', name);
       window.history.replaceState(window.history.state, '', url);
       if (name === 'today' || name === 'insights') this.loadBriefing();
-      if (name === 'insights') this.loadHealth();
+      if (name === 'insights') { this.loadHealth(); this.loadQualification(); }
       if (name === 'calendar') this.loadQueue();
       if (name === 'activity') { this.loadOperations(); this.loadAudit(); }
       if (name === 'threads') this.loadThreads();
@@ -738,7 +738,7 @@ function xStudioPage() {
         if (!response.ok || !data.ok) throw new Error(data.error || this.t('common.request_failed'));
         this.qualification = data;
         this.qualificationError = '';
-      } catch (error) { this.qualificationError = String(error.message || error); }
+      } catch (error) { this.qualification = null; this.qualificationError = String(error.message || error); }
     },
 
     async uploadQualification(event) {

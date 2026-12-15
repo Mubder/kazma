@@ -119,6 +119,14 @@ def evaluate_report(report: Any, fingerprint: str, *, now: float | None = None) 
     latencies, calls, tokens = [], [], []
     for case in cases:
         expected, actual = _validate_case(case, ids)
+        if "editorial" in case:
+            from kazma_core.x_api.datasets import _valid_editorial
+
+            if (not _valid_editorial(case["editorial"]) or not isinstance(case.get("candidate"), str)
+                    or not case["candidate"].strip()):
+                raise ValueError("Editorial grades require a recorded draft and complete human ratings.")
+            if actual["auto"] and "fail" in case["editorial"].values():
+                raise ValueError("A human-rejected automatic draft blocks release.")
         case_categories = case.get("categories")
         if not isinstance(case_categories, list) or not case_categories or len(case_categories) > 20 or any(not isinstance(c, str) or c not in categories for c in case_categories):
             raise ValueError("Cases need declared failure-category coverage.")
@@ -147,10 +155,11 @@ def evaluate_report(report: Any, fingerprint: str, *, now: float | None = None) 
     precision = correct / eligible
     if precision < 0.98:
         raise ValueError("Auto eligibility precision is below 98%.")
-    from kazma_core.x_api.datasets import DatasetStore
+    from kazma_core.x_api.datasets import DatasetStore, editorial_results
 
     DatasetStore().require_independent(cases)
     return {"cases": len(cases), "auto_eligible": eligible, "correct_auto": correct,
+            "editorial": editorial_results(cases),
             "precision": precision, "languages": languages, "categories": categories,
             "hold_rate": (len(cases) - eligible) / len(cases),
             "false_hold_rate": false_holds / expected_auto if expected_auto else None,

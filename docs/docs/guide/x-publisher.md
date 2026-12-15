@@ -118,6 +118,21 @@ each visible mention received in the window. Earlier retries, standalone
 previews and X fees are outside this figure. Unpriced calls are counted
 separately. With no known prices the dollar amount is unavailable.
 
+In **Agent → Testing**, open a recorded held-out candidate in a release
+collection. Optionally rate factual support, language and tone together.
+Give facts a separate “No factual claims” rating where appropriate. Complete
+the human attestation. Imports and edits reset the ratings. Inspect the
+results by language in the collection or in **Insights** for a current
+qualified report. Grades are optional and coverage is shown. A failed grade
+on a predicted automatic reply blocks qualification. No rating is inferred
+from post counts, operator approvals or model judgments.
+
+في **الوكيل ← الاختبارات** افتح مسودة مسجّلة من حالات الاختبار المستقلة
+وقيّم التوثيق واللغة والأسلوب معًا إن رغبت. اختر «لا توجد ادعاءات واقعية»
+عند انطباقها ثم أكّد المراجعة البشرية. يلغي التعديل والاستيراد الدرجات
+السابقة. راجع النتائج حسب اللغة في المجموعة أو في الإحصاءات للتقييم الساري.
+إخفاق ردّ مرشّح للإرسال الآلي في أي معيار يمنع التأهيل.
+
 **Insights → Read counts from X** is optional. Confirm to request up to
 ten recent published posts and replies from this Space in one budgeted read.
 Deleted posts, imported history and reposts are excluded. Only unique results

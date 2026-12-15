@@ -79,7 +79,29 @@ def _case(raw: Any) -> dict[str, Any]:
     case["held_out"] = case.get("held_out") is True
     case["human_reviewed"] = False
     case["labeler"] = ""
+    case.pop("editorial", None)
     return case
+
+
+def _valid_editorial(grades: Any) -> bool:
+    return (isinstance(grades, dict) and set(grades) == {"facts", "language", "tone"}
+            and grades["facts"] in ("pass", "fail", "na")
+            and all(grades[k] in ("pass", "fail") for k in ("language", "tone")))
+
+
+def editorial_results(cases: list[dict[str, Any]]) -> dict[str, Any]:
+    """Describe explicit human grades after checking release conversation independence."""
+    rows = [c for c in cases if c.get("held_out") is True and isinstance(c.get("actual"), dict)
+            and isinstance(c.get("candidate"), str) and c["candidate"].strip() and not c.get("archived")]
+    rated = [c for c in rows if c.get("human_reviewed") is True and c.get("labeler")
+             and _valid_editorial(c.get("editorial"))]
+    groups = {}
+    for name in ("all", "en", "ar", "mixed"):
+        members = [c["editorial"] for c in rated if name == "all" or c["language"] == name]
+        groups[name] = {k: {"passed": sum(r[k] == "pass" for r in members),
+                            "assessed": sum(r[k] != "na" for r in members)}
+                        for k in ("facts", "language", "tone")}
+    return {"candidates": len(rows), "rated": len(rated), "groups": groups}
 
 
 class DatasetStore:
@@ -235,7 +257,8 @@ class DatasetStore:
         return self._write(uuid.uuid4().hex, doc, revision=0, actor=actor, action="import" if cases else "create")
 
     def save_case(self, ident: str, raw: dict[str, Any], *, revision: int, actor: str,
-                  reviewed: bool = False, critical_violations: int | None = None) -> dict[str, Any]:
+                  reviewed: bool = False, critical_violations: int | None = None,
+                  editorial: dict[str, str] | None = None) -> dict[str, Any]:
         doc = self.get(ident)
         doc.pop("id")
         doc.pop("revision")
@@ -249,6 +272,13 @@ class DatasetStore:
             for key in observation_fields:
                 if key in old:
                     case[key] = old[key]
+        if editorial is not None:
+            if (not reviewed or not case.get("held_out") or doc["purpose"] != "release"
+                    or not isinstance(case.get("actual"), dict) or not isinstance(case.get("candidate"), str)
+                    or not case["candidate"].strip() or case["candidate"] != raw.get("candidate")
+                    or not _valid_editorial(editorial)):
+                raise ValueError("Rate the recorded held-out candidate and attest your review.")
+            case["editorial"] = dict(editorial)
         if reviewed:
             expected = case.get("expected", {})
             if (case.get("language") not in ("en", "ar", "mixed") or not case["categories"]
@@ -307,4 +337,5 @@ class DatasetStore:
         if any(not c.get("human_reviewed") or not c.get("held_out") for c in cases):
             raise ValueError("Every release case needs explicit held-out status and human review of its recorded candidate.")
         self.require_independent(cases)
-        return {"cases": cases, "fingerprint": doc["fingerprint"], "evaluated_at": doc["evaluated_at"]}
+        return {"cases": cases, "fingerprint": doc["fingerprint"], "evaluated_at": doc["evaluated_at"],
+                "editorial": editorial_results(cases)}

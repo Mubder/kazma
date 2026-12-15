@@ -57,6 +57,8 @@
           <div class="xd-actions"><button class="btn btn-secondary" @click="collect()" :disabled="busy">{{ t('x_dataset.collect') }}</button><button class="btn btn-primary" @click="edit()" :disabled="busy">{{ t('x_dataset.add') }}</button>
             <button class="btn btn-secondary" @click="download(false)" :disabled="busy">{{ t('x_dataset.export_cases') }}</button><button class="btn btn-secondary" @click="download(true)" :disabled="busy">{{ t('x_dataset.export_report') }}</button></div>
           <p>{{ t('x_dataset.workflow') }}</p>
+          <p role="alert" x-show="dataset.quality_unavailable">{{ t('x_dataset.grade_unavailable') }}</p>
+          {% with grades='dataset.quality' %}{% include 'partials/x_editorial_scores.html' %}{% endwith %}
           <template x-if="dataset.purpose === 'tuning' && dataset.fingerprint">
             <details class="xs-card">
               <summary>{{ t('x_dataset.compare') }}</summary>
@@ -150,6 +152,22 @@
             <div class="xd-observation" x-show="form.case.actual">
               <h4>{{ t('x_dataset.outcome') }}</h4><p>{{ t('x_dataset.outcome_help') }}</p><p translate="no" x-text="form.case.candidate || form.case.observed_candidate || ''"></p>
               <pre translate="no" x-text="JSON.stringify(form.case.actual, null, 2)"></pre>
+              <fieldset x-show="form.case.held_out && form.case.candidate && dataset.purpose === 'release'">
+                <legend>{{ t('x_dataset.grade_title') }}</legend>
+                <p>{{ t('x_dataset.grade_hint') }}</p>
+                <div class="xd-grid">
+                {% for dimension in ['facts','language','tone'] %}
+                  <label>{{ t('x_dataset.grade_' ~ dimension) }}
+                    <select class="form-select" id="xd-grade-{{ dimension }}" x-model="form.grades.{{ dimension }}">
+                      <option value="">{{ t('x_dataset.unlabeled') }}</option>
+                      <option value="pass">{{ t('x_dataset.yes') }}</option>
+                      <option value="fail">{{ t('x_dataset.no') }}</option>
+                      {% if dimension == 'facts' %}<option value="na">{{ t('x_dataset.grade_na') }}</option>{% endif %}
+                    </select>
+                  </label>
+                {% endfor %}
+                </div>
+              </fieldset>
               <label for="xd-critical">{{ t('x_dataset.critical') }} <span class="badge badge-neutral xd-required">{{ t('x_dataset.required_review') }}</span></label><input id="xd-critical" type="number" min="0" max="1000" class="form-input" x-model="critical" :aria-required="reviewed && !!form.case.actual">
             </div>
             <label class="xd-check"><input id="xd-reviewed" type="checkbox" x-model="reviewed">{{ t('x_dataset.attestation') }}</label>

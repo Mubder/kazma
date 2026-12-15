@@ -2,6 +2,18 @@
 from __future__ import annotations
 
 TRANSLATIONS = {
+    "x_dataset.grade_title": {"en": "Human ratings of held-out drafts", "ar": "تقييم بشري لمسودات الاختبار المستقل"},
+    "x_dataset.grade_hint": {"en": "Optional. Review the exact draft and its sources. Answer all three questions or leave all blank. Saving a new review replaces the previous ratings. A failed rating on an automatic reply blocks release.", "ar": "اختياري. راجع المسودة نفسها ومصادرها. أجب عن الأسئلة الثلاثة أو اتركها فارغة. تحل المراجعة الجديدة محل التقييمات السابقة. يمنع إخفاق الرد التلقائي في أي معيار اجتياز التقييم."},
+    "x_dataset.grade_facts": {"en": "Are all facts supported?", "ar": "هل كل الحقائق موثّقة؟"},
+    "x_dataset.grade_language": {"en": "Is the language correct?", "ar": "هل اللغة صحيحة؟"},
+    "x_dataset.grade_tone": {"en": "Is the tone appropriate?", "ar": "هل الأسلوب مناسب؟"},
+    "x_dataset.grade_na": {"en": "No factual claims", "ar": "لا توجد ادعاءات واقعية"},
+    "x_dataset.grade_all": {"en": "All languages", "ar": "كل اللغات"},
+    "x_dataset.grade_scope": {"en": "The heading shows rated drafts out of eligible drafts. Each result shows passes out of assessed drafts. The facts count excludes drafts without factual claims. A dash means no assessment.", "ar": "يبيّن العنوان عدد المسودات المقيّمة من المسودات المؤهّلة. وتعرض النتيجة عدد الناجحة من المقيّمة لكل معيار. يستثني معيار الحقائق المسودات الخالية من الادعاءات الواقعية. تعني الشرطة عدم وجود تقييم."},
+    "x_dataset.grade_missing": {"en": "Complete all three draft ratings and attest the review, or clear the ratings.", "ar": "أكمل التقييمات الثلاثة وأكّد المراجعة أو امسح التقييمات."},
+    "x_dataset.grade_unavailable": {"en": "Cannot confirm independent conversations. Check source IDs and tuning history.", "ar": "تعذّر تأكيد استقلال المحادثات. راجع معرّفات المصادر وسجل الضبط."},
+    "x_dataset.grade_release": {"en": "Editorial review from the current release evaluation", "ar": "مراجعة تحريرية من تقييم الإصدار الحالي"},
+    "x_dataset.grade_absent": {"en": "No current results. Review recorded drafts under Agent testing.", "ar": "لا نتائج حالية. راجع المسودات المسجّلة في اختبارات الوكيل."},
     "x_dataset.compare": {"en": "Compare tuning runs", "ar": "مقارنة تجارب الضبط"},
     "x_dataset.compare_hint": {"en": "Use two recorded runs with the same inputs. Changes describe predictions only. No model runs and no activation changes.", "ar": "اختر تجربتين مسجلتين لهما المدخلات نفسها. تُظهر المقارنة التغيّرات في التوقعات فقط، دون تشغيل نموذج أو تغيير التفعيل."},
     "x_dataset.compare_second": {"en": "Choose a second run", "ar": "اختر التجربة الثانية"},

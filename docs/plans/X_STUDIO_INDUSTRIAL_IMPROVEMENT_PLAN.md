@@ -81,8 +81,8 @@ An unchecked item here needs implementation or verification.
   usage, known cost, reliability and holds from local records.
 - [x] Offer an explicit budgeted read of public post metrics and verify
   authorship, Space and account continuity. Preserve missing counts.
-- [ ] Add independent editorial quality measurement. Avoid inferring
-  accuracy from engagement or approval counts.
+- [x] Measure explicit human ratings for factual support, language and tone
+  on held-out candidates. Show coverage separately from engagement and approvals.
 - [ ] Enforce bounded retention, deletion and Space isolation for permitted
   audience history, feedback, derived records and backups. Exercise fault
   injection with isolated X and model transports.

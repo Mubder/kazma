@@ -21,6 +21,19 @@ def evaluate(value):
     return evaluate_report(value, "test-pipeline", now=1001)
 
 
+def test_editorial_coverage_uses_only_rated_drafts_and_a_failed_auto_grade_blocks_release():
+    data = report()
+    data["editorial"] = {"rated": 999}
+    data["cases"][0].update(candidate="Fixture", editorial={"facts": "pass", "language": "pass", "tone": "pass"})
+    data["cases"][1].update(candidate="مثال")
+    result = evaluate(data)["editorial"]
+    assert (result["rated"], result["candidates"]) == (1, 2)
+    assert result["groups"]["en"]["language"] == {"passed": 1, "assessed": 1}
+    data["cases"][0]["editorial"]["language"] = "fail"
+    with pytest.raises(ValueError, match="human-rejected"):
+        evaluate(data)
+
+
 def test_metrics_are_computed_from_cases_and_reject_claimed_percentage():
     value = report()
     value["precision"] = 0

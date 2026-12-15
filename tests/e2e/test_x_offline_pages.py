@@ -283,6 +283,32 @@ def test_source_picker_reviews_the_exact_order_and_sends_only_identifiers():
             page.context.close()
 
 
+def test_editorial_review_shows_real_denominators_and_no_preselected_scores():
+    with sync_playwright() as playwright, playwright.chromium.launch(
+        headless=True, args=["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]
+    ) as browser:
+        for language, width in (("en", 1280), ("ar", 375)):
+            errors = []
+            page = _open(browser, language, width, False, errors)
+            page.locator("#xs-tab-datasets").click()
+            page.evaluate("""async () => {
+                const ui = Alpine.$data(document.querySelector('.xd-workspace'));
+                const scores = {facts:{passed:0,assessed:0},tone:{passed:0,assessed:1},language:{passed:1,assessed:1}};
+                ui.dataset = {id:'a',revision:3,name:'Test',purpose:'release',cases:[],
+                    quality:{candidates:2,rated:1,groups:{all:scores,ar:scores,en:scores,mixed:scores}}};
+                await ui.edit();
+                Object.assign(ui.form.case,{actual:{auto:false},candidate:'Draft مسودة',held_out:true});
+            }""")
+            page.locator(".xd-workspace summary").filter(has_text=t("x_dataset.grade_title", language)).click()
+            page.locator(".xd-workspace").get_by_text("0/1", exact=True).first.wait_for()
+            assert page.locator("#xd-grade-facts").input_value() == ""
+            page.locator("#xd-grade-facts").select_option("na")
+            page.locator(".xd-editor button[type=submit]").click()
+            page.get_by_text(t("x_dataset.grade_missing", language), exact=True).first.wait_for()
+            assert not errors and not page.evaluate("writes")
+            page.context.close()
+
+
 def test_compare_tuning_runs_without_a_model_or_installation():
     with sync_playwright() as playwright, playwright.chromium.launch(
         headless=True, args=["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]

@@ -107,6 +107,29 @@ def test_recorded_outcomes_are_immutable_and_context_changes_clear_them(store):
     assert "actual" not in saved["cases"][0]
 
 
+def test_human_editorial_grades_bind_the_recorded_candidate_and_reset_on_edits(store):
+    grades = {"facts": "na", "tone": "fail", "language": "pass"}
+    original = case(actual=observed(), candidate="Measured candidate", held_out=True, editorial=grades)
+    doc = store.create("Observed", "release", actor="a", document={
+        "cases": [original], "fingerprint": "a" * 64, "evaluated_at": 123})
+    saved = doc["cases"][0]
+    assert "editorial" not in saved
+    for raw, ratings in ((saved, {"tone": "pass"}), ({**saved, "candidate": "other"}, grades),
+                         ({**saved, "held_out": False}, grades)):
+        with pytest.raises(ValueError, match="recorded held-out"):
+            store.save_case(doc["id"], raw, revision=1, actor="reviewer", reviewed=True,
+                            critical_violations=0, editorial=ratings)
+    reviewed = store.save_case(doc["id"], saved, revision=1, actor="reviewer", reviewed=True,
+                               critical_violations=0, editorial=grades)
+    scores = store.export(doc["id"], report=True)["editorial"]
+    assert scores["rated"] == scores["candidates"] == 1
+    assert scores["groups"]["en"]["tone"] == {"passed": 0, "assessed": 1}
+    assert scores["groups"]["all"]["facts"] == {"passed": 0, "assessed": 0}
+    assert scores["groups"]["ar"]["language"]["assessed"] == 0
+    edited = store.save_case(doc["id"], reviewed["cases"][0], revision=2, actor="reviewer")
+    assert "editorial" not in edited["cases"][0]
+
+
 def test_later_tuning_invalidates_held_out_export(store):
     original = case(actual=observed(), candidate="Measured candidate", held_out=True)
     doc = store.create("Observed", "release", actor="a", document={"cases": [original], "fingerprint": "a" * 64, "evaluated_at": 123})

@@ -138,7 +138,8 @@ function xDatasetPage() {
           truncated: false, missing_quote: false, media_present: false, fallback_text: false, quotes: [] },
         summon: { id: '', author: '', text: '', conversation_id: '', target_followers: null }, rationale: '', review_notes: '' }));
       c.fault = c.fault || '';
-      this.form = { case: c, targetLabeled: c.expected.target !== null, target: c.expected.target || '',
+      this.form = { case: c, grades:{facts:'',language:'',tone:''},
+        targetLabeled: c.expected.target !== null, target: c.expected.target || '',
         auto: c.expected.auto === null ? '' : String(c.expected.auto),
         evidence: c.expected.evidence === null ? '' : String(c.expected.evidence),
         safety: c.expected.safety === null ? '' : String(c.expected.safety),
@@ -148,6 +149,12 @@ function xDatasetPage() {
     },
     async save(asReviewed = this.reviewed) {
       if (this.busy || !this.form) return;
+      const grades = this.form.grades || {};
+      const rated = Object.values(grades).some(Boolean);
+      if (rated && (!asReviewed || !grades.facts || !grades.language || !grades.tone)) {
+        this.showSaveError(this.t('grade_missing'));
+        return;
+      }
       if (asReviewed) {
         const missing = [];
         if (!['en', 'ar', 'mixed'].includes(this.form.case.language)) missing.push(this.t('language'));
@@ -173,6 +180,7 @@ function xDatasetPage() {
         safety: frozen.safety === '' ? null : frozen.safety === 'true' };
       c.summon.target_followers = frozen.followers === '' ? null : Number(frozen.followers);
       const body = { expected_revision: this.dataset.revision, case: c, reviewed: asReviewed,
+        editorial: rated ? frozen.grades : undefined,
         critical_violations: this.critical === '' ? null : Number(this.critical) };
       this.busy = true; this.error = ''; this.notice = '';
       try {
