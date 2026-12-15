@@ -58,6 +58,15 @@ def _open(browser, language, width, settings, errors):
                 window.writes.push(url);
                 throw Error('Unexpected write');
             }
+            if (url.startsWith('/api/x/queue?')) return {ok:true, json:async () => ({
+                ok:true, count:1, items:[{id:'844',version:2,due_at:2200000000,text:'Open until 7 مساءً.',
+                    can_reschedule:true,can_cancel:true,state:'scheduled',media_ids:[]}]
+            })};
+            if (url.startsWith('/api/x/reply/conversations?')) return {ok:true, json:async () => ({
+                ok:true, rows:[{summon_id:'710',target:'Harbor',summoner:'visitor',at:1900000000,
+                    said:'Hours ساعات العمل',summon:'هل الميناء مفتوح؟',reply:'Open until 7 مساءً.',
+                    status:'awaiting_approval',can_approve:true,can_archive:true,checks:[]}]
+            })};
             return {ok:true, json: async () => ({
                 ok:true, content:{}, subjects:[], libraries:[{id:'approved',name:'Harbor notes'}], rows:[], threads:[], dataset:[],
                 governance:{level:'normal',revision:1,paused_subjects:['archived-topic'],zone:'UTC'},
@@ -175,7 +184,7 @@ def test_operator_navigation_and_guided_setup_offline():
     with sync_playwright() as driver, driver.chromium.launch(
         headless=True, args=["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]
     ) as browser:
-        for language, width in (("en", 1280), ("ar", 375)):
+        for language, width in (("en", 1280), ("ar", 375), ("ar", 1280), ("en", 375)):
             errors = []
             page = _open(browser, language, width, False, errors)
             page.locator("#xs-tab-today").wait_for()
@@ -185,7 +194,17 @@ def test_operator_navigation_and_guided_setup_offline():
                 assert not errors
                 assert page.locator('[role="tabpanel"]:visible').count() == 1
                 assert page.locator("#xs-panel-" + tab).is_visible()
-                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), (language, tab)
+                if tab == "conversations":
+                    issue = page.get_by_label(t("x_studio.issue_optional", language))
+                    issue.select_option("language")
+                    approve = page.locator(".xs-conv .btn-primary")
+                    assert approve.is_disabled()
+                    issue.select_option("")
+                    assert approve.is_enabled()
+                    assert page.locator(".xs-conv").get_by_text(t("x_studio.archive", language), exact=True).is_visible()
+                for theme in ("light", "dark"):
+                    page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
+                    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), (language, width, theme, tab)
             page.keyboard.press("Home")
             assert page.locator("#xs-tab-today").evaluate("el => el === document.activeElement")
             page.get_by_role("button", name=t("x_studio.controls", language), exact=True).click()
@@ -216,7 +235,9 @@ def test_operator_navigation_and_guided_setup_offline():
                     page.locator(target).fill("رد بالفصحى، اختصر" if language == "ar" else "Reply in formal Arabic, keep it short")
                     page.get_by_role("button", name=t("settings.xt.voice_review", language), exact=True).click()
                     assert page.locator("#xr-style-global-dialect").input_value() == "الفصحى"
-                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), (language, step)
+                for theme in ("light", "dark"):
+                    page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
+                    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), (language, width, theme, step)
             page.locator("#xr-preview-text").fill("When does Harbor open? متى يفتح الميناء؟")
             page.get_by_role("button", name=t("settings.xt.draft_reply", language), exact=True).click()
             page.get_by_text("Harbor · الميناء", exact=True).wait_for()

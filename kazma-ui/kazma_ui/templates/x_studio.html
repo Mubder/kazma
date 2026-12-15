@@ -40,6 +40,14 @@
   .xs-draft-actions { display: flex; flex-direction: column; gap: .3rem; flex-shrink: 0; }
   .xs-row .acts { display: flex; gap: 4px; flex-shrink: 0; flex-wrap: wrap; align-items: center; }
   .xs-row .acts input { width: 11.5rem; box-sizing: border-box; height: 32px; padding: 0 6px; font-size: .72rem; }
+  @media (max-width: 700px) {
+    .xs-row { flex-wrap:wrap; }
+    .xs-row .xs-body { flex-basis:100%; }
+    .xs-row .when { white-space:normal; overflow-wrap:anywhere; }
+    .xs-row .acts, .xs-row .acts input { max-width:100%; }
+    .xs-turn { flex-direction:column; }
+    .xs-turn .who { overflow-wrap:anywhere; }
+  }
   .xs-thread { display: flex; gap: .5rem; align-items: end; margin-bottom: .75rem; flex-wrap: wrap; }
   .xs-thread .grow { flex: 1; min-width: 180px; }
   .xs-thread label { display: block; font-size: .72rem; color: var(--text-muted); margin-bottom: 4px; }
@@ -831,7 +839,7 @@
           <span x-text="convWhen(c.at)"></span>
           <a x-show="c.url" x-cloak :href="c.url" target="_blank" rel="noopener"
              style="color:var(--accent);">{{ t('x_studio.open_on_x') }}</a>
-          <span class="xs-row acts" style="margin-inline-start:auto;">
+          <span class="xs-actions" style="margin-inline-start:auto;max-width:100%;">
             <button class="btn btn-secondary btn-sm" @click="loadHistory(c)" :aria-expanded="!!c.historyOpen">{{ t('x_studio.history') }}</button>
             <button class="btn btn-primary btn-sm"
                     x-show="c.can_approve" x-cloak
