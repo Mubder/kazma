@@ -394,6 +394,14 @@ async def close_turn(
                 if snap and getattr(snap, "values", None):
                     from kazma_ui.sse_chat._helpers import _this_turn_assistant_text
 
+                    from kazma_ui.reply_sink import current_reply_turn
+
+                    # The detached saver may read after the next prompt has
+                    # opened a new turn. Never attribute its answer to this id.
+                    uid = snap.values.get("turn_uid") or current_reply_turn(thread_id)
+                    if turn_id and uid and uid != turn_id:
+                        logger.info("[turn] ignoring a late close for a different turn")
+                        return False
                     asst = _this_turn_assistant_text(snap.values.get("messages") or [])
             except Exception:
                 logger.debug("[turn] close_turn aget_state failed", exc_info=True)
