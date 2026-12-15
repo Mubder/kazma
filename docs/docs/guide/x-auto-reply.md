@@ -43,6 +43,19 @@ settings. Only **All settings** offers automatic mode.
 يبدأ قياس الوقت بعد التحقق من الحساب وينتهي عند أول معاينة ناجحة في الصفحة.
 الرد التلقائي متاح من **كل الإعدادات** فقط.
 
+### Voice preview
+
+Choose an Arabic variety or a bilingual reply. The bilingual option asks for
+the same claim on two lines within the shared post limit. A script check can
+catch a missing language. A reviewer still needs to compare the meaning.
+The voice editor recognizes a short list of phrases in either language,
+including “Reply in Kuwaiti Arabic, keep it short”. It shows a proposed
+change and leaves unsupported or contradictory requests untouched.
+
+اختر اللهجة أو جرّب الرد باللغتين ضمن حد واحد للمنشور. راجع تطابق المعنى
+في السطرين. يقبل المحرّر عبارات محددة مثل «رد بالكويتي، اختصر» ويعرض التغييرات
+قبل تطبيقها. تبقى الإعدادات كما هي إذا تعذّر فهم الطلب كاملًا.
+
 ## Publishing controls
 
 Open **Publishing controls** in X Studio as an administrator. **Pause all X writes**

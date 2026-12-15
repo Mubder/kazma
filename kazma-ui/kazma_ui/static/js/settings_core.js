@@ -647,6 +647,7 @@
         xSetupSteps: ['job', 'connection', 'model', 'sources', 'voice', 'limits', 'preview'],
         xSetupClock: null,
         xSetupSeconds: null,
+        xVoiceRequest: '',
         // "Another model" chosen for X's model: the typed box shows.
         xReplyAIModelTyped: false,
         xReplyModelTesting: false,

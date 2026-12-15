@@ -5450,6 +5450,17 @@
 
                 <section x-show="!xSetupStep || xSetupStep === 'voice'" id="xr-style-section" aria-labelledby="xr-style-title" style="margin-top:20px;">
                     <h4 id="xr-style-title" class="x-policy-heading">{{ t('settings.xt.style_title') }}</h4>
+                    <div class="xr-guide-row" role="group" aria-label="{{ t('settings.xt.quick_voice') }}">
+                        {% for voice in ['source', 'en', 'bilingual', 'msa', 'kw', 'sa', 'ae', 'gulf', 'eg'] %}
+                        <button type="button" class="btn btn-sm btn-secondary" @click="xVoiceReview('{{ voice }}')">
+                            {{ t('settings.xt.' + ('style_' if voice in ['source', 'en', 'bilingual'] else 'voice_') + voice) }}
+                        </button>
+                        {% endfor %}
+                    </div>
+                    <label for="xr-voice-request">{{ t('settings.xt.voice_request') }}</label>
+                    <input class="form-input" id="xr-voice-request" dir="auto" maxlength="300" x-model="xVoiceRequest">
+                    <p class="form-hint">{{ t('settings.xt.voice_examples') }}</p>
+                    <button class="btn btn-secondary" type="button" @click="xVoiceReview('')" :disabled="!xVoiceRequest.trim()">{{ t('settings.xt.voice_review') }}</button>
                     <p class="form-hint">{{ t('settings.xt.style_defaults_hint') }}</p>
                     {{ style_controls('xReply.reply_style', "'xr-style-global'") }}
                 </section>

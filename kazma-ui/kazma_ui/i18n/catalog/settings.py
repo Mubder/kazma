@@ -8,6 +8,11 @@ One slice of the translation catalog, extracted from the former
 from __future__ import annotations
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
+    "settings.xt.voice_request": {"en": "Describe the change", "ar": "صِف التغيير"},
+    "settings.xt.voice_examples": {"en": "Try “Reply in Kuwaiti Arabic, keep it short” or “Reply in Arabic and English, keep it formal”. Separate requests with commas.", "ar": "جرّب «رد بالكويتي، اختصر» أو «رد بالعربية والإنجليزية، خلك رسمي». افصل الطلبات بفواصل."},
+    "settings.xt.voice_unknown": {"en": "I couldn’t match the whole request to voice settings. Choose a voice or try one of the examples.", "ar": "لم أتمكن من مطابقة الطلب كاملًا بإعدادات الأسلوب. اختر أسلوبًا أو جرّب أحد الأمثلة."},
+    "settings.xt.voice_review": {"en": "Review voice changes", "ar": "مراجعة تغييرات الأسلوب"},
+    "settings.xt.voice_review_hint": {"en": "This changes the default voice in the editor. Check the preview before saving. Subject overrides stay in effect.", "ar": "يعدّل هذا الأسلوب الافتراضي في المحرّر. راجع المعاينة قبل الحفظ. تبقى إعدادات المواضيع الخاصة سارية."},
     "settings.xt.guided": {"en": "Guided setup", "ar": "الإعداد خطوة بخطوة"},
     "settings.xt.advanced_form": {"en": "All settings", "ar": "كل الإعدادات"},
     "settings.xt.setup_job": {"en": "Choose a job", "ar": "اختر مهمة"},

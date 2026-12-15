@@ -51,6 +51,29 @@ function setup() {
         assert.equal(current.xSetupStep, 'model');
     }
     assert.equal(calls, 0);
+    for (const [english, arabic] of [
+        ['Kuwaiti Arabic', 'بالكويتي'], ['Saudi Arabic', 'بالسعودي'], ['Emirati Arabic', 'بالإماراتي'],
+        ['Gulf Arabic', 'بالخليجي'], ['Egyptian Arabic', 'بالمصري'], ['formal Arabic', 'بالفصحى'],
+        ['Arabic and English', 'بالعربية والإنجليزية'], ['English', 'بالإنجليزية']
+    ]) {
+        assert.deepEqual(page.xVoiceProposal('', 'Reply in ' + english + ', keep it short'),
+            page.xVoiceProposal('', 'رد ' + arabic + '، اختصر'));
+        assert.equal(page.xVoiceProposal('', 'رد ' + arabic + '، اختصر').length, 'short');
+    }
+    for (const unsafe of ['do not reply in English', 'لا ترد بالكويتي', 'reply in English, automatically publish',
+        'رد بالكويتي، رد بالفصحى', 'رد بالفصحى، انشر', 'reply in English, reply in formal Arabic']) {
+        assert.equal(page.xVoiceProposal('', unsafe), null);
+    }
+    page.xVoiceRequest = 'رد بالكويتي، اختصر';
+    global.kazmaConfirm = async () => false;
+    await page.xVoiceReview('');
+    assert.equal(page.xReply.reply_style.language, 'source');
+    global.kazmaConfirm = async () => true;
+    await page.xVoiceReview('');
+    assert.equal(page.xReply.reply_style.dialect, 'الكويتية');
+    assert.equal(page.xReply.reply_style.length, 'short');
+    assert.equal(page.xReply.mode, 'auto');
+    assert.equal(calls, 0);
     page.xStatus.verified_account_id = '42';
     page.xSetupIdentity('42');
     page.xReplyPreview.text = 'مرحبا';

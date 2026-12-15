@@ -1151,6 +1151,57 @@
             this.xSetupVisit('connection');
         },
 
+        xVoiceProposal(voice, request) {
+            const dialects = { msa: 'الفصحى', kw: 'الكويتية', sa: 'السعودية', ae: 'الإماراتية', gulf: 'الخليجية', eg: 'المصرية' };
+            const phrases = new Map([
+                ['reply in kuwaiti arabic', 'kw'], ['رد بالكويتي', 'kw'],
+                ['reply in saudi arabic', 'sa'], ['رد بالسعودي', 'sa'],
+                ['reply in emirati arabic', 'ae'], ['رد بالإماراتي', 'ae'],
+                ['reply in gulf arabic', 'gulf'], ['رد بالخليجي', 'gulf'],
+                ['reply in egyptian arabic', 'eg'], ['رد بالمصري', 'eg'],
+                ['reply in formal arabic', 'msa'], ['رد بالفصحى', 'msa'],
+                ['reply in english', 'en'], ['رد بالإنجليزية', 'en'],
+                ['reply in arabic and english', 'bilingual'], ['رد بالعربية والإنجليزية', 'bilingual'],
+                ['match the original language', 'source'], ['رد بلغة المنشور', 'source'],
+                ['keep it short', 'short'], ['اختصر', 'short'],
+                ['keep it formal', 'formal'], ['خلك رسمي', 'formal']
+            ]);
+            const parts = voice ? [voice] : request.normalize('NFKC').toLowerCase().split(/[,،\n]/u)
+                .map(piece => phrases.get(piece.trim().replace(/\.$/u, '')));
+            const changes = {};
+            for (const part of parts) {
+                if (part === 'short') changes.length = 'short';
+                else if (part === 'formal') changes.slang = 'none';
+                else if (changes.language || !part) return null;
+                else if (Object.hasOwn(dialects, part)) {
+                    Object.assign(changes, { language: 'ar', dialect: dialects[part] });
+                } else if (['en', 'source', 'bilingual'].includes(part)) {
+                    Object.assign(changes, { language: part, dialect: '' });
+                } else return null;
+            }
+            return changes;
+        },
+
+        async xVoiceReview(voice) {
+            const request = this.xVoiceRequest;
+            const changes = this.xVoiceProposal(voice, request);
+            if (!changes) { showToast(this.t('settings.xt.voice_unknown'), 'warning'); return; }
+            const before = this.xReplySettingsSnapshot();
+            const label = (field, value) => field === 'dialect' ? value || '—' : this.t('settings.xt.style_' + value);
+            const diff = Object.entries(changes).map(([field, value]) => this.t('settings.xt.style_' + field)
+                + ' · ' + label(field, this.xReply.reply_style[field]) + ' → ' + label(field, value));
+            if (!await root.kazmaConfirm({ title: this.t('settings.xt.voice_review'),
+                message: [this.t('settings.xt.voice_review_hint'), ...diff].join('\n'),
+                confirmText: this.t('settings.xt.apply_form') })) return;
+            if (before !== this.xReplySettingsSnapshot() || request !== this.xVoiceRequest || this.xReplySaving || this.xReplyLoading) {
+                showToast(this.t('settings.xt.preview_changed'), 'warning');
+                return;
+            }
+            Object.assign(this.xReply.reply_style, changes);
+            this.xReplyPreview.result = null;
+            this.xReplyModelResult = null;
+        },
+
         xSetupIdentity(account) {
             if (!account) {
                 this.xSetupClock = this.xSetupSeconds = null;
