@@ -123,6 +123,10 @@ def moved(tmp_path_factory) -> dict[str, Any]:
         world_gen = plant_world(patch, folder)
         world = next(world_gen)
         try:
+            from kazma_core.stores.bookmarks import BookmarkStore
+
+            with scope.bind_scope(A, OWNER_ACCOUNT_ID), closing(BookmarkStore()) as marks:
+                marks.create_bookmark("guide", "url", "https://example.test/guide")
             maya = people.create_person(f"maya-{uuid.uuid4().hex[:4]}", "a-long-enough-password",
                                         by=OWNER_ACCOUNT_ID)["id"]
             people.add_member(A, maya, by=OWNER_ACCOUNT_ID)
@@ -236,6 +240,8 @@ def test_only_the_owner_arrives(moved, target) -> None:
     nowhere here."""
     owner = target["person"]
     _bring_in(moved["bundle"], owner)
+    assert [(r["name"], r["target"]) for r in space_data._settings_rows(A, "bookmarks")] == [
+        ("guide", "https://example.test/guide")]
     assert _where_word(moved["maya"]) == {}, "Maya's id arrived"
     assert _where_word("maya-about") == {} and not _rows("memory_state.db", "beliefs", "object = 'diabetic'")
     assert not _rows("cron.db", "cron_jobs", "job_id = ?", (moved["maya_job"]["job_id"],))

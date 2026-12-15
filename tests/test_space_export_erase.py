@@ -415,3 +415,25 @@ def test_control_without_spaces_nothing_is_counted(client, monkeypatch) -> None:
     _as(monkeypatch, {"source": "secret", "role": "admin", "user_id": "", "actor": "secret"})
     answer = client.get(f"/api/spaces/{A}/counts")
     assert answer.status_code == 409 and answer.json()["error"] == "spaces_off"
+
+
+def test_bookmarks_follow_space_erasure(world, tmp_path):
+    from kazma_core.spaces import scope
+    from kazma_core.stores.bookmarks import BookmarkStore
+
+    with closing(BookmarkStore()) as bookmarks:
+        for space in (A, B):
+            with scope.bind_scope(space, OWNER_ACCOUNT_ID):
+                bookmarks.create_bookmark("link-" + space, "url", "https://example.test/" + space)
+        target = tmp_path / "bookmarks.zip"
+        space_data.export_space(A, target)
+        with zipfile.ZipFile(target) as zipped:
+            assert "bookmarks.json" in zipped.namelist()
+            assert ("link-" + A).encode() in zipped.read("bookmarks.json")
+            assert ("link-" + B).encode() not in zipped.read("bookmarks.json")
+        assert space_data.count_space(A)["bookmarks"] == 1
+        space_data.erase_space(A, by=OWNER_ACCOUNT_ID)
+        with scope.bind_scope(A, OWNER_ACCOUNT_ID):
+            assert not bookmarks.list_bookmarks()
+        with scope.bind_scope(B, OWNER_ACCOUNT_ID):
+            assert len(bookmarks.list_bookmarks()) == 1

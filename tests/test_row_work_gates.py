@@ -776,6 +776,7 @@ BINDERS: dict[str, str] = {
     "kazma-core/kazma_core/spaces/machine.py": "a space of the owner's, after its own membership check",
     "kazma-core/kazma_core/spaces/departure_ends.py": "the pair the identity store said departed (departures.note)",
     "kazma-core/kazma_core/spaces/people.py": "the shared space just made",
+    "kazma-core/kazma_core/spaces/space_move.py": "the verified bundle's space and its receiving owner for bookmarks",
     "kazma-core/kazma_core/spaces/threads.py": "the thread's record",
     "kazma-core/kazma_core/swarm/patterns.py": "the task's own space and person (work_scope)",
     "kazma-core/kazma_core/web_acquire/canary.py": "the owner's: the canary's library",
