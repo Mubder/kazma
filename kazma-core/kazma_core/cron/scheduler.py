@@ -1330,6 +1330,9 @@ class CronScheduler:
                 outside=_outside_text_state(job.outside_text),
                 created_at=self._clock.now().isoformat(),
             )
+            # A released claim keeps the original due instant. The clock of
+            # this attempt still dates drafts and other turn-local content.
+            state["scheduled_occurrence"] = job.fire_due or job.next_run or ""
             from kazma_core.agent.turn import run_agent_turn
 
             # The turn runs in this fire's own task: on Python 3.11

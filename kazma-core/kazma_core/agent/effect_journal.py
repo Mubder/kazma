@@ -159,6 +159,8 @@ def _effect_identity(state: dict[str, Any], call: dict[str, Any]) -> str:
         raise EffectUncertain("The effect has no tool-call identity; dispatch was withheld.", kind="withheld")
     parts = [space_of_state(state), thread, scope,
              int(state.get("iteration") or 0), call_id, str(call.get("name") or "")]
+    if state.get("scheduled_occurrence"):
+        parts.append(state["scheduled_occurrence"])
     return hashlib.sha256(json.dumps(parts, ensure_ascii=False).encode()).hexdigest()
 
 
@@ -454,6 +456,8 @@ def _operation(state: dict[str, Any], tool: str, request_hash: str, task_id: str
     if state.get("_explicit_operation"):
         return ""  # execute_operation has its own deliberate operation id
     scope = ["plan", task_id] if task_id else ["turn", str(state["created_at"])]
+    if state.get("scheduled_occurrence"):
+        scope = ["scheduled", state["scheduled_occurrence"]]
     parts = [space_of_state(state), state["thread_id"], scope, tool, request_hash]
     return hashlib.sha256(json.dumps(parts, ensure_ascii=False).encode()).hexdigest()
 

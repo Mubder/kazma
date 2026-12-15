@@ -268,6 +268,7 @@ class SupervisorState(TypedDict, total=False):
     """Iteration number at which the last Time Travel snapshot was captured."""
 
     created_at: str
+    scheduled_occurrence: str
     """ISO-8601 UTC timestamp of state creation."""
 
     # ── Circuit Breaker ─────────────────────────────────────────────
@@ -520,6 +521,7 @@ def initial_supervisor_state(
         snapshot_id="",
         snapshot_iteration=-1,
         created_at=now,
+        scheduled_occurrence="",
         consecutive_tool_failures=0,
         test_fail_retries=0,
         circuit_breaker_tripped=False,
