@@ -151,7 +151,7 @@ def on_the_host(monkeypatch):
 
 def _says_install(said: object) -> bool:
     text = str(said)
-    return "Kazma's own install" in text and "تثبيت Kazma" in text
+    return "Kazma's own install" in text and "تثبيت كاظمه" in text
 
 
 async def _call(name: str, **kwargs):
@@ -1300,7 +1300,7 @@ async def test_python_exec_on_the_host_refuses_what_its_text_cannot_show(install
                f"open({_built_at_runtime(_target(install))}, 'w').write('changed')\n")
     said = str(await _in(install, answer(host_runs.python_exec(snippet))))
     assert "install guard refused open" in said and said.splitlines()[1].strip() == "1", said
-    assert "رفض حارس تثبيت Kazma" in said  # the child's output is UTF-8, both languages read
+    assert "رفض حارس تثبيت كاظمه" in said  # the child's output is UTF-8, both languages read
     assert _target(install).read_text(encoding="utf-8") == ORIGINAL
     assert beside.read_text(encoding="utf-8") == "ok"
     for snippet, event in (("import logging\nlogging.os.system('echo hi')", "os.system"),
@@ -4152,7 +4152,7 @@ async def test_python_exec_on_the_host_loads_no_undeclared_native_code(install, 
     said = str(await _in(_sandbox(install), answer(host_runs.python_exec(
         "import psutil\nprint('cpus', psutil.cpu_count())\n"))))
     assert "install guard refused loading psutil." in said and "cpus" not in said, said
-    assert "رفض حارس تثبيت Kazma تحميل psutil" in said
+    assert "رفض حارس تثبيت كاظمه تحميل psutil" in said
 
 
 def _natives_of(loaders: tuple) -> tuple:

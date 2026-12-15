@@ -258,6 +258,11 @@ def test_provider_settings_in_a_browser(kazma) -> None:
             ctx.add_cookies([{"name": "kazma-lang", "value": "ar", "domain": host, "path": "/"}])
             ar = ctx.new_page()
             ar.on("pageerror", lambda exc: errors.append(str(exc)))
+            # A second load from the Models deep link replaces the rows and
+            # closes an editor that the user just opened.
+            details_reads = []
+            ar.on("request", lambda req: details_reads.append(req.url)
+                  if req.method == "GET" and req.url.endswith("/api/settings/model-details") else None)
             ar.goto(base + "/settings?tab=models", wait_until="domcontentloaded")
             ar.locator("#model-details h4").first.wait_for(state="visible", timeout=30000)
             assert ar.evaluate("document.documentElement.dir") == "rtl"
@@ -267,6 +272,7 @@ def test_provider_settings_in_a_browser(kazma) -> None:
             ar_row.wait_for(state="visible", timeout=15000)
             assert "غير معروف" in ar_row.locator(".model-detail-price").inner_text()
             ar_row.locator("button", has_text="تعديل").click()
+            assert len(details_reads) == 1, details_reads
             ar_edit = ar.locator("#model-details .mc-edit:visible").first
             assert "الإخراج" in ar_edit.inner_text() and "السعر بالدولار" in ar_edit.inner_text()
             out = ar_edit.locator("input.model-detail-price-output")

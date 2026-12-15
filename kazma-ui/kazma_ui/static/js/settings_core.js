@@ -674,6 +674,7 @@
 
         async init() {
             const self = this;
+            let hubLoaded = false;
             self.loading = true;
             const areasRoot = document.getElementById('settings-root');
             const areas = areasRoot && areasRoot.getAttribute('data-areas');
@@ -805,6 +806,7 @@
                         self.loadAdapterRouting(),
                         self.loadModelDetails(),
                     ]);
+                    hubLoaded = true;
                 }
             } catch (e) {
                 console.error('[Settings] Init failed:', e);
@@ -840,7 +842,7 @@
                     }
                 } catch (e) { /* storage unavailable */ }
                 if (requested && requested !== self.tab) {
-                    await self.onTabChange(requested);
+                    await self.onTabChange(requested, { hubLoaded });
                 }
             } catch (e) {
                 /* ignore bad query strings */
@@ -967,7 +969,7 @@
             }
         },
 
-        async onTabChange(newTab) {
+        async onTabChange(newTab, { hubLoaded = false } = {}) {
             // Legacy deep-links → consolidated homes
             var scrollEmbedder = false;
             var subtabParam = '';
@@ -1007,6 +1009,10 @@
             }
             switch (newTab) {
                 case 'providers_connectors':
+                    // Models and Connectors deep links select a subtab of the
+                    // hub just loaded by init. A second response would replace
+                    // the rows and discard edits made while it was in flight.
+                    if (hubLoaded) break;
                     await Promise.all([
                         this.loadHubProviders(),
                         this.loadProviderTidy(),

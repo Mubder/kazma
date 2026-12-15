@@ -930,14 +930,14 @@ def _off_words(feature: str, *, web: bool, lang: str) -> str:
     if feature == "research" and web:
         en = ("Deep research is off for you on this Kazma. I can do a quick web search instead, "
               "or you can ask the admin to turn Research on.")
-        ar = ("البحث المعمّق غير مفعّل لك على Kazma هذا. يمكنني إجراء بحث سريع في الويب بدلًا منه، "
+        ar = ("البحث المعمّق غير مفعّل لك في هذا التثبيت من كاظمه. يمكنني إجراء بحث سريع في الويب بدلًا منه، "
               "أو يمكنك أن تطلب من المسؤول تفعيل «البحث».")
     elif feature == "research":
         en = "Deep research is off for you on this Kazma, and so is the web. You can ask the admin to turn Research on."
-        ar = "البحث المعمّق غير مفعّل لك على Kazma هذا، ولا الويب كذلك. يمكنك أن تطلب من المسؤول تفعيل «البحث»."
+        ar = "البحث المعمّق غير مفعّل لك في هذا التثبيت من كاظمه، ولا الويب كذلك. يمكنك أن تطلب من المسؤول تفعيل «البحث»."
     else:
         en = f"{english} is off for you on this Kazma. You can ask the admin to turn it on."
-        ar = f"ميزة «{arabic}» غير مفعّلة لك على Kazma هذا. يمكنك أن تطلب من المسؤول تفعيلها."
+        ar = f"ميزة «{arabic}» غير مفعّلة لك في هذا التثبيت من كاظمه. يمكنك أن تطلب من المسؤول تفعيلها."
     return ar if lang == "ar" else en if lang == "en" else f"{ar}\n{en}"
 
 

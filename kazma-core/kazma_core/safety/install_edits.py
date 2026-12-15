@@ -260,7 +260,7 @@ def _refusal(path: Path, door: str, *, runs: bool, why: str) -> str:
             f"not ask), so {door} did not run. Nothing was changed."
         )
         arabic = (
-            f"{shown} جزء من تثبيت Kazma نفسه. لا يُسمح بتغييره إلا بموافقة المالك على كل "
+            f"{shown} جزء من تثبيت كاظمه نفسه. لا يُسمح بتغييره إلا بموافقة المالك على كل "
             "تغيير، على بطاقته الخاصة في المحادثة، وهذا الاستدعاء لم يحصل عليها (نافذة YOLO "
             f"أو إذن دائم أو الموافقات معطّلة أو أداة لا تسأل)، فلم تعمل {door}. لم يتغيّر شيء."
         )
@@ -272,26 +272,26 @@ def _refusal(path: Path, door: str, *, runs: bool, why: str) -> str:
             f"them, so {door} did not run. Ask for the change in a chat. Nothing was changed."
         )
         arabic = (
-            f"{shown} جزء من تثبيت Kazma نفسه. لا تُقبل تغييراته إلا ببطاقة خاصة في المحادثة، "
+            f"{shown} جزء من تثبيت كاظمه نفسه. لا تُقبل تغييراته إلا ببطاقة خاصة في المحادثة، "
             f"ولا تستطيع لوحة السرب أو بيئة التطوير أو kazma mcp قبولها، فلم تعمل {door}. اطلب "
             "التغيير في محادثة. لم يتغيّر شيء."
         )
         return english + "\n" + arabic
     if runs:
         english_head = f"{door} would work inside Kazma's own install ({shown}), which it may not change."
-        arabic_head = f"كانت {door} ستعمل داخل تثبيت Kazma نفسه ({shown})، ولا يجوز لها تغييره."
+        arabic_head = f"كانت {door} ستعمل داخل تثبيت كاظمه نفسه ({shown})، ولا يجوز لها تغييره."
     else:
         english_head = f"{shown} is part of Kazma's own install; {door} may not change it."
-        arabic_head = f"{shown} جزء من تثبيت Kazma نفسه؛ لا يجوز لـ {door} تغييره."
+        arabic_head = f"{shown} جزء من تثبيت كاظمه نفسه؛ لا يجوز لـ {door} تغييره."
     english = (
         f"{english_head} Kazma's running code changes only by a deploy from the developer's "
         "own checkout (a separate clone of the repository): make the change and run its "
         "tests there, then deploy it. Reading Kazma's code here is fine. Nothing was changed."
     )
     arabic = (
-        f"{arabic_head} لا تتغيّر شيفرة Kazma العاملة إلا بنشرٍ من نسخة المطوّر الخاصة "
+        f"{arabic_head} لا تتغيّر شيفرة كاظمه العاملة إلا بنشرٍ من نسخة المطوّر الخاصة "
         "(نسخة منفصلة من المستودع): أجرِ التغيير وشغّل اختباراته هناك ثم انشره. قراءة "
-        "شيفرة Kazma هنا مسموحة. لم يتغيّر شيء."
+        "شيفرة كاظمه هنا مسموحة. لم يتغيّر شيء."
     )
     return english + "\n" + arabic
 
@@ -668,7 +668,7 @@ def _unmapped_refusal(spelled: str, use: str) -> str:
         "install; only reading through it is allowed. Name the file by its drive path "
         "(C:\\...). Nothing was changed.\n"
         f"كانت python_exec ستمرّر {spelled} إلى {use}. هذا مسار جهاز أو مشاركة على هذا الحاسوب "
-        "لا يستطيع Kazma ربطه بمحرّك أقراص، فلا يعرف إن كان تثبيت Kazma نفسه؛ لا يُسمح من خلاله "
+        "لا يستطيع كاظمه ربطه بمحرّك أقراص، فلا يعرف إن كان تثبيت كاظمه نفسه؛ لا يُسمح من خلاله "
         "إلا بالقراءة. سمِّ الملف بمسار محرّك الأقراص (C:\\...). لم يتغيّر شيء."
     )
 

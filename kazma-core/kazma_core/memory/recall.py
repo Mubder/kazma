@@ -5100,7 +5100,7 @@ def _episode_texts(row: tuple[Any, Any, Any, Any] | None, *, compact: bool = Fal
 #: trust, and this tag is what tells the model which recalled facts the user
 #: actually said. In the fact's own language.
 READING_TAG_EN = "(Kazma's reading)"
-READING_TAG_AR = "(قراءة Kazma)"
+READING_TAG_AR = "(قراءة كاظمه)"
 #: Before a fact whose source is not recorded (an older row, another
 #: install's on the shared store): it is not known to be the user's either
 #: (the main session's check of the third review, fix 3).

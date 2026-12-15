@@ -409,7 +409,7 @@ def space_command(platform: str, meta: dict[str, Any], sender_id: str, text: str
                     and str(link.get("user_id")) == uid), "")
     if not account or not ((reg.get("accounts") or {}).get(account) or {}).get("enabled", True):
         return _say(text, "Link this account to your Kazma account first (My account → Chat apps).",
-                    "اربط هذا الحساب بحسابك في Kazma أولًا (حسابي ← تطبيقات الدردشة).")
+                    "اربط هذا الحساب بحسابك في كاظمه أولًا (حسابي ← تطبيقات الدردشة).")
     mine = [s for s in identity.spaces_of(account) if not s.get("erasing_at")]
     direct = _is_direct(plat, meta)
     bindings = _bindings()

@@ -550,7 +550,7 @@ def _where(path, dir_fd, own, k, c, f):  # type: ignore[no-untyped-def]
             raise perm_error(
                 "Kazma's install guard refused the relative path " + text + ", which climbs "
                 "(..), while another thread runs: the working folder could move before the "
-                "system reads it. Give the full path.\nرفض حارس تثبيت Kazma المسار النسبي "
+                "system reads it. Give the full path.\nرفض حارس تثبيت كاظمه المسار النسبي "
                 + text + " الذي يصعد (..) بينما يعمل خيط آخر: قد يتغيّر مجلد العمل قبل أن "
                 "يقرأه النظام. أعطِ المسار الكامل.")
     if ty(dir_fd) is t_int and proc_fd and not text.startswith("/"):
@@ -1059,7 +1059,7 @@ def _module_spec(spec, k, n):  # type: ignore[no-untyped-def]
                 "Kazma's install guard refused loading " + name + ": native code from outside "
                 "Python's own library and the packages that write files only through Python "
                 "(install_guard.SITE_EXTENSIONS), which this guard cannot watch.\n"
-                "رفض حارس تثبيت Kazma تحميل " + name + ": شيفرة أصلية من خارج مكتبة Python "
+                "رفض حارس تثبيت كاظمه تحميل " + name + ": شيفرة أصلية من خارج مكتبة Python "
                 "نفسها والحزم التي لا تكتب الملفات إلا عبر Python، ولا يستطيع هذا الحارس مراقبتها.")
     return namespace(name=name, origin=origin, parent=parent, loader=spec.loader,
                      submodule_search_locations=spec.submodule_search_locations,
@@ -1121,7 +1121,7 @@ def _pipe_name(address, k):  # type: ignore[no-untyped-def]
         else:
             return address
     raise perm_error("Kazma's install guard refused _overlapped.ConnectPipe: it opens only a "
-                     "named pipe here.\nرفض حارس تثبيت Kazma _overlapped.ConnectPipe: لا يفتح "
+                     "named pipe here.\nرفض حارس تثبيت كاظمه _overlapped.ConnectPipe: لا يفتح "
                      "هنا إلا أنبوبًا مسمًّى.")
 
 
@@ -1262,8 +1262,8 @@ def _hook(event, args, k, c, e, f):  # type: ignore[no-untyped-def]
         raise perm_error(
             "Kazma's install guard refused " + event + ": " + why + ". Kazma's running code "
             "changes only by a deploy from the developer's own checkout.\n"
-            "رفض حارس تثبيت Kazma " + event + ": هذا جزء من تثبيت Kazma نفسه أو خارج ما يُسمح "
-            "به هنا. لا تتغيّر شيفرة Kazma العاملة إلا بنشرٍ من نسخة المطوّر الخاصة.")
+            "رفض حارس تثبيت كاظمه " + event + ": هذا جزء من تثبيت كاظمه نفسه أو خارج ما يُسمح "
+            "به هنا. لا تتغيّر شيفرة كاظمه العاملة إلا بنشرٍ من نسخة المطوّر الخاصة.")
 
 
 #: The functions that run on each event, in the order ``f`` holds them

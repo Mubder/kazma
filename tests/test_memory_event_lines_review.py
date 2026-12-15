@@ -392,7 +392,7 @@ def test_forgetting_the_chat_takes_its_days_and_an_archived_copys(mem):
 
 @pytest.mark.parametrize(("said", "city", "tag"), [
     ("I live in Lisbon.", "Lisbon", "[since 2019, Kazma's reading] user lives in Lisbon"),
-    ("أسكن في لشبونة.", "لشبونة", "[since 2019، قراءة Kazma] user lives in لشبونة"),
+    ("أسكن في لشبونة.", "لشبونة", "[since 2019، قراءة كاظمه] user lives in لشبونة"),
 ])
 def test_a_day_the_model_read_is_tagged_on_the_users_own_fact(mem, said, city, tag):
     mem.says(said)
