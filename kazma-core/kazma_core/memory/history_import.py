@@ -306,6 +306,7 @@ def import_history(history: History, *, tenant_id: str | None = None,
     the space named, else the one this work is bound to (the owner's on an
     install that does not enforce Spaces)."""
     from kazma_core.memory.dual_write import episode_row, write_episode
+    from kazma_core.memory.outside_source import STAMP_KEY
     from kazma_core.memory.speakers import episode_metadata
     from kazma_core.spaces.scope import bound_asker, require_space_id
 
@@ -316,7 +317,7 @@ def import_history(history: History, *, tenant_id: str | None = None,
     total, done = history.turn_count, 0
     for index, chat in enumerate(history.chats, 1):
         session = _session_of(history.source, chat, index)
-        meta = {"imported_from": history.source, "chat_title": chat.title, **author}
+        meta = {STAMP_KEY: ["import"], "imported_from": history.source, "chat_title": chat.title, **author}
         rows = [episode_row(session_id=session, turn_number=n, user_text=t.user, assistant_text=t.assistant,
                             tenant_id=tenant_id, source=SOURCE, created_at=t.at or None, metadata=meta)
                 for n, t in enumerate(chat.turns, 1)]

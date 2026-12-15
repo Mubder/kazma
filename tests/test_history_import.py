@@ -147,6 +147,10 @@ def test_import_writes_each_turn_at_its_own_time_once(memory, tmp_path) -> None:
     assert {r["tier"] for r in rows} == {"episodic"}, "written after the fact: never the live working buffer"
     assert {r["session_id"] for r in rows} == {"import-chatgpt-c0ffee-1"}
     meta = json.loads(rows[0]["metadata_json"])
+    from kazma_core.memory.outside_source import STAMP_KEY, episode_sources
+
+    assert meta[STAMP_KEY] == ["import"]
+    assert episode_sources({"imported_from": "claude"}) == ["import"]
     assert meta["source"] == "history_import" and meta["chat_title"] == "Kitchen tiles"
     again = import_history(history)
     assert (again.written, again.already) == (0, 2), "a second import skips what is there"

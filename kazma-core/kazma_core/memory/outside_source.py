@@ -740,8 +740,11 @@ def episode_sources(metadata: object, user_text: str | None = None) -> list[str]
         except (TypeError, ValueError):
             meta = {}
     stamp = meta.get(STAMP_KEY) if isinstance(meta, dict) else None
-    if isinstance(stamp, (list, tuple)) and stamp:
-        return sorted({str(k) for k in stamp if str(k)})
+    kinds = {str(k) for k in stamp if str(k)} if isinstance(stamp, (list, tuple)) else set()
+    if isinstance(meta, dict) and (meta.get("imported_from") or meta.get("source") == "history_import"):
+        kinds.add("import")
+    if kinds:
+        return sorted(kinds)
     if holds_outside(user_text):
         return sorted({part.kind for part in parts(user_text)})
     return []
