@@ -32,3 +32,23 @@ async def test_unknown_operation_blocks_fresh_id(tmp_path, monkeypatch):
             await journal.execute_effect(executor, {"thread_id": "t", "created_at": "now", "iteration": i},
                                          {"id": str(i), "name": "file_append"}, {"path": "same"})
     assert executor.execute.await_count == 1
+
+
+async def test_evicted_success_remains_provable():
+    from kazma_core.agent.graph_tool_worker import tool_worker_node
+    from kazma_core.agent.task_check import _verify_pending_claims
+    from kazma_core.agent.task_ledger import LedgerStep, TaskLedger
+
+    old = {"proof": {"name": "file_write", "content": "private", "iteration": 1}}
+    old.update({str(i): {"name": "web_search", "iteration": 2} for i in range(199)})
+    state = await tool_worker_node({
+        "thread_id": "t", "messages": [{"role": "user", "content": "plan"}],
+        "tool_results": old, "iteration": 3,
+        "tool_calls_pending": [{"id": "latest", "name": "web_search", "arguments": {"q": "q"}}],
+    }, tool_executor=Mock(execute=AsyncMock(return_value={"content": "ok"})), tracer=Mock(), allow_interrupt=False)
+    assert len(state["tool_results"]) == 200 and "proof" not in state["tool_results"]
+    step = LedgerStep("write", kind="write", status="running", pending_claim={"call_id": "proof"})
+    ledger = TaskLedger(thread_id="t", task_id="plan", steps=[step])
+    assert _verify_pending_claims(ledger, state)[0]
+    assert "private" not in str(state["task_proofs"])
+    assert step.evidence["call_id"] == "proof"

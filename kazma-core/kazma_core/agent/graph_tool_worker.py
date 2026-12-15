@@ -2163,8 +2163,18 @@ async def tool_worker_node(
             tr["iteration"] = _iter_now
             tr["completed_at"] = _ts_now
             cumulative[tr["tool_call_id"]] = tr
+        proofs = dict(state.get("task_proofs") or {})
         if len(cumulative) > 200:
-            cumulative = dict(list(cumulative.items())[-200:])
+            from kazma_core.agent.task_check import _is_successful_tool_result
+
+            # Keep only the facts the checker needs, never the output or arguments.
+            for cid in list(cumulative)[:-200]:
+                old = cumulative.pop(cid)
+                proofs.pop(cid, None)
+                if isinstance(old, dict) and _is_successful_tool_result(old) and old.get("iteration") is not None:
+                    proofs[cid] = {k: old[k] for k in (
+                        "name", "iteration", "completed_at", "target_digest", "effect_id"
+                    ) if k in old}
 
         def _is_task_plan_claim(tr_obj: Any) -> bool:
             if not isinstance(tr_obj, dict) or tr_obj.get("name") != "task_plan" or tr_obj.get("is_error"):
@@ -2181,6 +2191,7 @@ async def tool_worker_node(
             "tool_calls_pending": [],  # all consumed
             "tool_calls_done": list(results),
             "tool_results": cumulative,
+            "task_proofs": proofs,
             "consecutive_tool_failures": consecutive_failures,
             "circuit_breaker_tripped": breaker_tripped_now,
             "consecutive_refusals": breaker_state.consecutive_refusal_rounds,

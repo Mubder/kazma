@@ -184,6 +184,7 @@ class SupervisorState(TypedDict, total=False):
     """Completed tool results from the current (or last) iteration."""
 
     tool_results: dict[str, Any]
+    task_proofs: dict[str, Any]
     """Historical tool results keyed by tool_call_id (cumulative)."""
 
     # ── Compaction ──────────────────────────────────────────────────
@@ -501,6 +502,7 @@ def initial_supervisor_state(
         tool_calls_pending=[],
         tool_calls_done=[],
         tool_results={},
+        task_proofs={},
         needs_compaction=False,
         last_model="",
         last_tokens=0,

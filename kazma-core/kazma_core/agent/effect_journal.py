@@ -396,7 +396,7 @@ def checkpoint_has_effect(values: dict[str, Any], receipt: str) -> bool:
     for call in values.get("tool_calls_pending") or ():
         if _effect_identity(values, call) == receipt:
             return True
-    for cid, result in (values.get("tool_results") or {}).items():
+    for cid, result in {**(values.get("task_proofs") or {}), **(values.get("tool_results") or {})}.items():
         state = {**values, "iteration": result.get("iteration")}
         if _effect_identity(state, {"id": cid, "name": result.get("name")}) == receipt:
             return True

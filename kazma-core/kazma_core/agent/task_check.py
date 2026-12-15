@@ -132,7 +132,7 @@ def _resolve_exit_cause(state: dict[str, Any], *, ignore_settings_cap: bool = Fa
 
 def _collect_tool_results(state: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """Map ``tool_call_id -> ToolResult dict`` from state."""
-    out: dict[str, dict[str, Any]] = {}
+    out: dict[str, dict[str, Any]] = dict(state.get("task_proofs") or {})
     raw_map = state.get("tool_results")
     if isinstance(raw_map, dict):
         for cid, tr in raw_map.items():
