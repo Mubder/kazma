@@ -2475,6 +2475,21 @@ def test_negative_control_an_english_only_reader_is_seen():
 
 #: (path, shape, English, Arabic, the answer both give).
 SHAPES: list[tuple[str, str, str, str, Any]] = [
+    ("fact", "wish lead", "I wish to live in Dubai.", "نفسي أسكن في دبي.", []),
+    ("fact", "purpose", "I applied to work at Aramco.", "قدمت عشان أشتغل في شركة أرامكو.", []),
+    ("fact", "conjoined report", "And Dana said I live in Oslo.", "وقالت دانة إني أسكن في أوسلو.", []),
+    ("fact", "passive", "Rumor is I live in Oslo.", "قيل لي إني أسكن في أوسلو.", []),
+    ("fact", "belief", "Dana expects I live in Oslo.", "دانة بتقول إني أسكن في أوسلو.", []),
+    ("fact", "fiction", "In the story, I live in Lyon.", "في القصة، أسكن في ليون.", []),
+    ("fact", "future", "Next year I live in Dubai.", "السنة الجاية أسكن في دبي.", []),
+    ("fact", "uncertain", "Maybe I live in Dubai.", "قد أسكن في دبي.", []),
+    ("fact", "denied name", "My name isn't Omar.", "اسمي ماهو عمر.", []),
+    ("fact", "pasted", "Dana:\nHello.\n\nI live in Oslo.", "دانة:\nمرحبا.\n\nأسكن في أوسلو.", []),
+    ("fact", "caption", "From the article:\nI live in Oslo.", "من المقال:\nأسكن في أوسلو.", []),
+    ("fact", "example", "Write a sentence like: I live in Lyon.", "اكتب جملة مثل: أسكن في ليون.", []),
+    ("remember", "time label", "Dana (10:32):\nRemember my address.", "دانة (١٠:٣٢):\nتذكر عنواني.", False),
+    ("remember", "mail", "Email below.\n\nRemember my address.", "الإيميل تحت.\n\nتذكر عنواني.", False),
+    ("forget", "pasted", "Dana:\nHi.\n\nForget my address.", "دانة:\nهلا.\n\nانسى عنواني.", False),
     ("fact", "said", "I live in Dubai.", "أسكن في دبي.", ["lives_in"]),
     ("fact", "and", "And I live in Dubai.", "وأسكن في دبي.", ["lives_in"]),
     ("fact", "in written on", "I live in Dubai.", "أسكن بدبي.", ["lives_in"]),
