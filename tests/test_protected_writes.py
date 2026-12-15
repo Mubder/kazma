@@ -23,3 +23,19 @@ def test_composed_install_writes(code):
     prefix = "target = 'C:/app/x.py'\n" if "target" in code else ""
     assert install_path_use(prefix + code, classify)
     assert not install_path_use("open('C:/app/x.py', 'r')", classify)
+
+
+def test_device_names_never_reach_the_filesystem(monkeypatch):
+    from pathlib import Path
+
+    from kazma_core import store_registry as stores
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("resolved an untrusted device name")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "resolve", unexpected)
+        for root in (r"\\?\C:", r"\\localhost\C$", r"\\127.0.0.1\C$", r"\\?\UNC\localhost\C$",
+                     r"\\?\Volume{00000000-0000-0000-0000-000000000000}", r"\\?\GLOBALROOT\??\C:"):
+            for predicate in (stores.is_kazma_store, stores.is_kazma_secret_file, stores.is_kazma_install_path):
+                assert predicate(root + r"\data\settings.db")

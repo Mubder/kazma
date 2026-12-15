@@ -1384,6 +1384,10 @@ def is_kazma_secret_file(path: str | Path) -> bool:
     folder (:func:`_secret_folders`). A file with more than one name (a hard
     link) by every name it has (:func:`_by_another_name`).
     """
+    from kazma_core.workspace.remote_paths import remote_path_reason
+
+    if remote_path_reason(path):
+        return True
     try:
         resolved = Path(path).expanduser().resolve()
     except (OSError, RuntimeError, ValueError):
@@ -1779,6 +1783,10 @@ def is_kazma_config_file(path: str | Path) -> bool:
     the setup record). Readable by every door; no write door may change it
     (``is_kazma_store(path, write=True)``).
     """
+    from kazma_core.workspace.remote_paths import remote_path_reason
+
+    if remote_path_reason(path):
+        return True
     try:
         resolved = Path(path).expanduser().resolve()
     except (OSError, RuntimeError, ValueError):
@@ -2042,6 +2050,10 @@ def is_kazma_store(path: str | Path, *, write: bool = False) -> bool:
     or a junction all name the file they open. A file with more than one
     name (a hard link) is judged by every name it has (2026-12).
     """
+    from kazma_core.workspace.remote_paths import remote_path_reason
+
+    if remote_path_reason(path):
+        return True
     try:
         resolved = Path(path).expanduser().resolve()
     except (OSError, RuntimeError, ValueError):
@@ -2332,6 +2344,10 @@ def is_kazma_install_path(path: str | Path) -> bool:
     link) is judged by every name it has (2026-12): a write through a hard
     link to the install's code changes that code.
     """
+    from kazma_core.workspace.remote_paths import remote_path_reason
+
+    if remote_path_reason(path):
+        return True
     try:
         # Folded as the system folds a name first (abspath: GetFullPathNameW
         # drops a trailing dot or space, so "package.json." is package.json).
