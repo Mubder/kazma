@@ -211,10 +211,20 @@ jobs:
         # (tests/test_kazma_secret_files_refused.py) checks what it reads; the
         # Python fallback reads no dot file, so without rg that check is empty.
         run: |
+          packages=(libreoffice-writer fonts-noto-core fontconfig
+                    tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng ripgrep)
+          download() { sudo timeout "$1" apt-get install -y --no-install-recommends --download-only "${packages[@]}"; }
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libreoffice-writer fonts-noto-core fontconfig \
-            tesseract-ocr tesseract-ocr-ara tesseract-ocr-eng ripgrep
+          # A mirror that only trickles never trips apt's own timeout: 4% of the
+          # shards waited here 2 to 42 minutes (2026-12-15). End the download and
+          # ask again (what arrived is kept), then ask Ubuntu's main archive.
+          if ! download 90 && ! download 90; then
+            echo "::warning::the runner's Ubuntu mirror is slow or failing; using archive.ubuntu.com"
+            echo "http://archive.ubuntu.com/ubuntu/" | sudo tee /etc/apt/apt-mirrors.txt
+            sudo apt-get update
+            download 900
+          fi
+          sudo apt-get install -y --no-install-recommends "${packages[@]}"
           fonts=$(fc-list)
           if ! grep -qi "naskh" <<< "$fonts"; then
             echo "::error::Noto Naskh Arabic is missing — tests/test_docx_rtl_visual.py would skip silently."
