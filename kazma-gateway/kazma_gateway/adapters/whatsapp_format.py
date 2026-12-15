@@ -84,7 +84,9 @@ def _pieces(text: str) -> list[str]:
 
 
 def _hard_split(piece: str, limit: int) -> list[str]:
-    """A piece longer than *limit*: by lines, then by characters."""
+    """A long piece splits by line or word before splitting a single token."""
+    from kazma_gateway.adapters.message_parts import boundary
+
     out: list[str] = []
     current = ""
     for line in piece.split("\n"):
@@ -92,8 +94,9 @@ def _hard_split(piece: str, limit: int) -> list[str]:
             if current:
                 out.append(current)
                 current = ""
-            out.append(line[:limit])
-            line = line[limit:]
+            cut = boundary(line[:limit])
+            out.append(line[:cut])
+            line = line[cut:]
         candidate = f"{current}\n{line}" if current else line
         if len(candidate) > limit:
             out.append(current)

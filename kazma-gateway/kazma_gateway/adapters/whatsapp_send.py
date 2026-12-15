@@ -57,7 +57,7 @@ def make_whatsapp_send_handler(
     ``Error: ...`` (``send_message.send_failed`` reads it)."""
 
     async def _handler(target_id: str, text: str, **kwargs: Any) -> str:
-        from kazma_core.tools.send_message import send_failed
+        from kazma_core.tools.send_message import SendResult, send_failed
 
         target = str(target_id or "")
         adapter = manager.adapter_named("whatsapp") if hasattr(manager, "adapter_named") else None
@@ -73,6 +73,8 @@ def make_whatsapp_send_handler(
             return f"Error: not sent to {target}: {why}"
         with adapter.collecting_ids() as ids:
             answer = await base(f"whatsapp:{number}", text, **kwargs)
+        if SendResult(answer).unconfirmed:
+            return answer
         if send_failed(answer):
             why = adapter.failure(number)
             return f"Error: WhatsApp did not take the message for {target}: {why}" if why else answer
@@ -81,11 +83,19 @@ def make_whatsapp_send_handler(
         outcome, why = await adapter.confirm(ids, CONFIRM_S)
         if outcome == "delivered":
             return answer
+        if outcome == "failed" and len(ids) > 1:
+            return SendResult.uncertain(text, partial=True)
         if outcome == "failed":
             return f"Error: WhatsApp did not deliver the message to {target}: {why}"
         logger.warning("[whatsapp-send] WhatsApp did not confirm a message to %s within %.0f s", number, CONFIRM_S)
-        return (f"Error: WhatsApp took the message for {target} but did not confirm within {int(CONFIRM_S)} s "
-                "that it reached them. Kazma has had no message from this person since it started, so it "
-                "cannot tell whether WhatsApp's 24-hour window is open.")
+        return _unconfirmed(text)
 
     return _handler
+
+
+def _unconfirmed(text: str) -> str:
+    from kazma_core.language_lock import in_their_language
+    from kazma_core.tools.send_message import SendResult
+
+    detail = in_their_language(text, "WhatsApp did not confirm delivery.", "لم يؤكد واتساب وصول الرسالة.")
+    return SendResult(f"{SendResult.uncertain(text)} {detail}")

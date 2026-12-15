@@ -130,7 +130,7 @@ async def deliver(row: dict[str, Any]) -> str:
     platform = str(origin.get("platform") or "")
     target = str(origin.get("target") or "")
     if platform in _CHAT_PLATFORMS and target:
-        from kazma_core.tools.send_message import send_failed
+        from kazma_core.tools.send_message import SendResult, send_failed
 
         offered = list(row.get("actions") or []) if row.get("state") == "open" else []
         card = {"incident_id": row["id"], "actions": offered,
@@ -155,6 +155,9 @@ async def deliver(row: dict[str, Any]) -> str:
             await asyncio.to_thread(store.finish_notification, row["id"], outcome="delivered", detail=platform)
             logger.info("[runs] incident %s sent to %s", row["id"], platform)
             return "delivered"
+        if SendResult(result).unconfirmed:
+            await asyncio.to_thread(store.finish_notification, row["id"], outcome="uncertain", detail=str(result))
+            return "uncertain"
         logger.warning("[runs] incident %s: %s did not take the card (%s); trying the ops channels",
                        row["id"], platform, str(result)[:200])
     from kazma_core.observability.ops_alerts import alert
@@ -196,13 +199,16 @@ async def _send_text(row: dict[str, Any], text: Any, key: str) -> None:
     platform = str(origin.get("platform") or "")
     target = str(origin.get("target") or "")
     if platform in _CHAT_PLATFORMS and target:
-        from kazma_core.tools.send_message import send_failed
+        from kazma_core.tools.send_message import SendResult, send_failed
 
         try:
             result = await _send(target, text(code=True), backend=platform)
         except WORK_FAILURES as exc:  # a send that raises is a refused send (AUD-018)
             result = f"Error: {type(exc).__name__}: {exc}"
         if not send_failed(result):
+            return
+        if SendResult(result).unconfirmed:
+            logger.warning("[runs] %s for %s unconfirmed on %s", key, row["id"], platform)
             return
         logger.warning("[runs] %s for %s not taken by %s: %s", key, row["id"], platform, str(result)[:200])
     from kazma_core.observability.ops_alerts import alert

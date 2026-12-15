@@ -210,15 +210,20 @@ async def test_a_swarm_ending_with_nothing_bound_reaches_its_own_task(store, not
     from kazma_core.agent import child_run_tool as crt
     from kazma_core.swarm.engine import SwarmConfig, SwarmEngine
 
+    from kazma_core.background import background_tasks
+
     _plant_task(store, "t-swarm-a", child=("swarm", "sw-1"), space="space-a", chat="chat-a")
+    _plant_task(store, "t-swarm-b", child=("swarm", "sw-1"), space="space-b", chat="chat-b")
     _enforce_spaces(monkeypatch)
     engine = SwarmEngine(SwarmConfig(enabled=True, workers=[]), task_store=None)
+    before = background_tasks()
     engine._schedule_child_end_note("sw-1", "completed", "ok", child_space="space-a")
-    for _ in range(20):
-        if notes:
-            break
-        await asyncio.sleep(0.01)
+    # Wait for the scheduled work itself, including its off-loop ledger writes.
+    work, = [task for task in background_tasks() - before if task.get_name() == "swarm-child-end:sw-1"]
+    await work
     assert notes == ["chat-a"]
+    assert store.active_for("t-swarm-a").child_runs[0]["state"] == "completed"
+    assert store.active_for("t-swarm-b").child_runs[0]["state"] == "running"
     # Without the space, nothing is found: the control for the lost note.
     assert await crt.deliver_child_run_end_note("swarm", "sw-1", "completed") == 0
 

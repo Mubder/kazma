@@ -14,6 +14,8 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
+
 import pytest
 import os
 
@@ -170,7 +172,7 @@ class TestMaybeSendToOutputTarget:
         from kazma_gateway.agent_handler import _maybe_send_to_output_target
 
         manager = MagicMock()
-        manager.send = AsyncMock()
+        manager.send = AsyncMock(return_value=True)
         override = {"platform": "telegram", "chat_id": -100555, "enabled": True}
 
         result = await _maybe_send_to_output_target(manager, "hello", override)
@@ -180,6 +182,7 @@ class TestMaybeSendToOutputTarget:
         # Verify the OutboundMessage shape
         call_args = manager.send.call_args
         outbound = call_args.args[0]
+        assert outbound.durable is False
         assert outbound.target_id == "telegram:-100555"
         assert outbound.text == "hello"
         assert outbound.context_metadata.get("chat_id") == -100555
@@ -190,7 +193,7 @@ class TestMaybeSendToOutputTarget:
         from kazma_gateway.agent_handler import _maybe_send_to_output_target
 
         manager = MagicMock()
-        manager.send = AsyncMock()
+        manager.send = AsyncMock(return_value=True)
 
         mock_cs = MagicMock()
         mock_cs.get.return_value = None
@@ -219,7 +222,7 @@ class TestMaybeSendToOutputTarget:
         from kazma_gateway.agent_handler import _maybe_send_to_output_target
 
         manager = MagicMock()
-        manager.send = AsyncMock()
+        manager.send = AsyncMock(return_value=True)
         config_target = {
             "platform": "telegram",
             "chat_id": -100999,
@@ -236,13 +239,29 @@ class TestMaybeSendToOutputTarget:
         outbound = call_args.args[0]
         assert outbound.target_id == "telegram:-100999"
 
+    async def test_dedicated_bot_never_duplicates_an_ambiguous_send(self):
+        from kazma_gateway.agent_handler import _maybe_send_to_output_target
+
+        manager = MagicMock()
+        manager.send = AsyncMock(return_value=True)
+        override = {"platform": "telegram", "chat_id": -100555, "enabled": True, "bot_token": "fake"}
+        for status, body in ((200, {}), (200, {"ok": "maybe"}), (503, {"ok": False})):
+            response = httpx.Response(status, json=body, request=httpx.Request("POST", "https://example.invalid"))
+            client = AsyncMock()
+            client.post.return_value = response
+            client.__aenter__.return_value = client
+            with patch("httpx.AsyncClient", return_value=client):
+                assert await _maybe_send_to_output_target(manager, "hello", override) is False
+            client.post.assert_awaited_once()
+            manager.send.assert_not_awaited()
+
     @pytest.mark.asyncio
     async def test_direct_send_success(self):
         """If explicit bot_token is set, tries direct API call first and returns True if successful."""
         from kazma_gateway.agent_handler import _maybe_send_to_output_target
 
         manager = MagicMock()
-        manager.send = AsyncMock()
+        manager.send = AsyncMock(return_value=True)
         override = {
             "platform": "telegram",
             "chat_id": -100555,
@@ -250,8 +269,7 @@ class TestMaybeSendToOutputTarget:
             "bot_token": "mock_dedicated_token",
         }
 
-        mock_resp = MagicMock()
-        mock_resp.json.return_value = {"ok": True}
+        mock_resp = httpx.Response(200, json={"ok": True}, request=httpx.Request("POST", "https://example.invalid"))
 
         # Mock httpx.AsyncClient
         mock_client = AsyncMock()
@@ -273,7 +291,7 @@ class TestMaybeSendToOutputTarget:
         from kazma_gateway.agent_handler import _maybe_send_to_output_target
 
         manager = MagicMock()
-        manager.send = AsyncMock()
+        manager.send = AsyncMock(return_value=True)
         override = {
             "platform": "telegram",
             "chat_id": -100555,
@@ -281,8 +299,10 @@ class TestMaybeSendToOutputTarget:
             "bot_token": "mock_dedicated_token",
         }
 
-        mock_resp_fail = MagicMock()
-        mock_resp_fail.json.return_value = {"ok": False, "description": "Chat not found"}
+        mock_resp_fail = httpx.Response(
+            400, json={"ok": False, "description": "Chat not found"},
+            request=httpx.Request("POST", "https://example.invalid"),
+        )
 
         mock_client = AsyncMock()
         mock_client.post = AsyncMock(return_value=mock_resp_fail)
@@ -303,7 +323,7 @@ class TestMaybeSendToOutputTarget:
         from kazma_gateway.agent_handler import _maybe_send_to_output_target
 
         manager = MagicMock()
-        manager.send = AsyncMock()
+        manager.send = AsyncMock(return_value=True)
         override = {
             "platform": "telegram",
             "chat_id": -100555,

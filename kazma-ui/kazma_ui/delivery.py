@@ -253,6 +253,22 @@ class TurnJournal:
                 return [], True
             return [frame for frame in bucket if frame["seq"] > after], False
 
+    def already_announced(self, thread_id: str, frame: dict[str, Any]) -> bool:
+        """The two terminal frames describe one answer. Called under the emit lock."""
+        turn = _frame_turn_id(frame)
+        with self._lock:
+            events = self._events.get(thread_id or "") or ()
+            if not turn:
+                # Legacy producers without turn ids emit the pair consecutively.
+                return bool(events and frame.get("type") == "turn_complete"
+                            and events[-1].get("type") == "done"
+                            and events[-1].get("data") == frame.get("data"))
+            return any(
+                old.get("type") in _TURN_END_TYPES and _frame_turn_id(old) == turn
+                and (old.get("data") or {}).get("content") and not old["data"].get("capacity")
+                for old in reversed(events)
+            )
+
     def ended_turns(self, thread_id: str) -> frozenset[str]:
         """The turns of *thread_id* whose end (``_TURN_END_TYPES``) is journaled."""
         with self._lock:
@@ -406,6 +422,7 @@ class TurnBroker:
                     frame = await asyncio.to_thread(_stamp_gate_view, frame, ftype, thread_id)
                 except asyncio.CancelledError:
                     cancelled = True
+            push_end = ftype in _TURN_END_TYPES and not self._journal.already_announced(thread_id, frame)
             if needs_view:
                 # The journal keeps a card's notes as references, made after
                 # the gate view's stamp: its view and every view carry the
@@ -450,7 +467,7 @@ class TurnBroker:
         # ``capacity`` done frames are slash-command acks (/yolo, /long,
         # /unrestricted): their content is the confirmation the sending
         # tab already painted — pushing it to every device is noise.
-        if stamped.get("type") in ("turn_complete", "done"):
+        if push_end:
             data = stamped.get("data") or {}
             summary = str(data.get("content") or "").strip()
             if summary and not (isinstance(data, dict) and data.get("capacity")):

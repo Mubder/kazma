@@ -46,8 +46,6 @@ DECLARED: dict[tuple[str, str], str] = {
         "the adapter's own task: a halt closes the socket and its client, owners wait bounded",
     ("kazma-gateway/kazma_gateway/adapters/slack.py", "_listen_polling"):
         "the adapter's own task: the same owners",
-    ("kazma-gateway/kazma_gateway/gateway.py", "_consume"):
-        "the gateway-consumer task; its owner cancels it to stop it",
     ("kazma-gateway/kazma_gateway/typing_keepalive.py", "_loop"):
         "the keepalive task, ended by its owner's cancel_and_wait and its stop flag",
     ("kazma-ui/kazma_ui/delivery.py", "emit"):

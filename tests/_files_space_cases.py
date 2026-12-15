@@ -435,8 +435,8 @@ def _browser_case(tool_name: str, **kwargs: Any) -> None:
         w.patch.setitem(browser._state, "space", None)
         try:
             # B leaves a page open that shows B's marker.
-            w.tool("b", "browser_navigate", url=f"https://example.org/{w.marks.b}")
-            assert len(pages) == 1 and w.marks.b in pages[0].shown
+            opened = w.tool("b", "browser_navigate", url=f"https://example.org/{w.marks.b}")
+            assert len(pages) == 1 and w.marks.b in pages[0].shown, opened
             try:
                 shown = w.tool("a", tool_name, **kwargs)
             except Exception as exc:  # noqa: BLE001 -- a stand-in page's limits

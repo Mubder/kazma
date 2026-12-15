@@ -800,7 +800,7 @@ def register_filesystem_tools(registry: Any) -> None:
 
         # Resolve the target chat from the gateway ContextVar (set by the
         # agent handler on every turn from the inbound message's sender).
-        from kazma_core.tools.send_message import get_current_delivery_target, send_failed, send_file_message
+        from kazma_core.tools.send_message import SendResult, get_current_delivery_target, send_failed, send_file_message
 
         target_id = get_current_delivery_target()
         backend = "telegram"
@@ -826,13 +826,16 @@ def register_filesystem_tools(registry: Any) -> None:
             return f"File saved in workspace at {p}. (No active Telegram/chat channel configured)"
 
         try:
-            result = await send_file_message(
+            answer = await send_file_message(
                 target_id=target_id,
                 text=caption or f"📎 {p.name}",
                 file_path=str(p),
                 backend=backend,
             )
+            result = SendResult.from_backend(answer, target_id, caption or p.name)
             if send_failed(result):
+                if SendResult(result).unconfirmed:
+                    return effect_unknown(str(result))
                 # "File sent: ... -> Error: ..." until 2026-10-02: the model
                 # told the user a file went out that never did.
                 return effect_unknown(f"Error: {p.name} was not sent: {result}")

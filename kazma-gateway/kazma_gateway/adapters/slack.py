@@ -549,6 +549,8 @@ class SlackAdapter(SenderGate, BaseAdapter):
                             continue
                         return False
 
+                    if resp.status_code >= 400:
+                        resp.raise_for_status()
                     data = resp.json()
                     if data.get("ok"):
                         logger.info("[Slack] Sent chunk %d/%d to channel=%s (ts=%s)", 
@@ -573,7 +575,8 @@ class SlackAdapter(SenderGate, BaseAdapter):
                         logger.error("[Slack] Send failed: %s", data.get("error", "unknown"))
                         return False
 
-                except httpx.HTTPStatusError:
+                except httpx.HTTPStatusError as exc:
+                    send_report.part_failed(exc)
                     logger.exception("[Slack] HTTP error sending to channel=%s", channel_id)
                     return False
                 except Exception as exc:
@@ -821,6 +824,9 @@ class SlackAdapter(SenderGate, BaseAdapter):
             logger.info("[Slack] uploaded %s (%d bytes) to %s", safe_name, len(data), channel_id)
             return True
         except Exception as exc:  # noqa: BLE001
+            from kazma_gateway import send_report
+
+            send_report.part_failed(exc)
             logger.warning("[Slack] attachment send failed: %s", type(exc).__name__)
             return False
 

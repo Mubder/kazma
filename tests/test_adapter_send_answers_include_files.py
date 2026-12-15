@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
 
 from kazma_gateway.gateway import Attachment, OutboundMessage
 
@@ -301,3 +302,27 @@ def test_swarm_reply_answers_the_adapter() -> None:
     )
     assert asyncio.run(_send_swarm_reply(msg, _Store(), _Manager(False), "t1", "r")) is False
     assert asyncio.run(_send_swarm_reply(msg, _Store(), _Manager(True), "t1", "r")) is True
+
+
+async def test_telegram_unknown_does_not_fall_back_or_enqueue(monkeypatch, tmp_path):
+    from kazma_gateway.agent_handler.swarm_output import TelegramSwarmOutputTarget
+    from kazma_gateway.chat_outbox import ChatOutbox
+    from kazma_gateway.gateway import GatewayManager
+
+    class Lost:
+        name = "telegram"
+
+        async def send(self, outbound):
+            raise httpx.ReadTimeout("lost")
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("a lost acknowledgement must not trigger a second send")
+
+    monkeypatch.setattr(httpx, "AsyncClient", unexpected)
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:primary")
+    manager = GatewayManager()
+    manager.add_adapter(Lost())
+    box = ChatOutbox(tmp_path / "replies.db")
+    manager.set_outbox(box)
+    assert not await TelegramSwarmOutputTarget().send(manager, "report", {"chat_id": "-100"})
+    assert box.counts() == {}

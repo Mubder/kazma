@@ -279,11 +279,14 @@ async def _deliver(post: ScheduledXPost, text: str) -> None:
     target = post.delivery_target or ""
     if target and ":" in target:
         try:
-            from kazma_core.tools.send_message import send_failed, send_message
+            from kazma_core.tools.send_message import SendResult, send_failed, send_message
 
             platform = target.split(":", 1)[0]
             result = await send_message(target, text, backend=platform)
             if not send_failed(result):
+                return
+            if SendResult(result).unconfirmed:
+                logger.warning("[x-schedule] notification unconfirmed, not repeated: %s", result)
                 return
             # Refused: fall through to every connected chat app (it returned
             # here as if delivered until 2026-10-02).
@@ -295,6 +298,7 @@ async def _deliver(post: ScheduledXPost, text: str) -> None:
                 "[x-schedule] could not deliver notification to %s",
                 target, exc_info=True,
             )
+            return
     try:
         import asyncio as _aio
 

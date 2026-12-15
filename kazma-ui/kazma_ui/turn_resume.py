@@ -41,6 +41,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from kazma_core.spaces.chat_links import PLATFORMS
 from kazma_core.spaces.row_work import install_statements
 
 logger = logging.getLogger(__name__)
@@ -53,7 +54,7 @@ RESUME_WINDOW_S = 30 * 60.0
 START_DELAY_S = 30.0
 #: At most this many checkpoints are read looking for cut turns.
 _SCAN_LIMIT = 400
-_CHAT_APPS = frozenset({"telegram", "discord", "slack"})
+_CHAT_APPS = frozenset(PLATFORMS)
 
 #: thread_id -> the cut turn left to the owner (the runs adapter lists them).
 _left: dict[str, CutTurn] = {}

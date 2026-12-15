@@ -72,34 +72,6 @@ def chunk_message(text: str, limit: int = DISCORD_MAX_MESSAGE_LEN) -> list[str]:
     cut mid-token, producing broken markup and half-URLs on every long
     reply (audit L-11).
     """
-    if not text:
-        return []
-    if len(text) <= limit:
-        return [text]
+    from kazma_gateway.adapters.message_parts import markdown_parts
 
-    chunks: list[str] = []
-    remaining = text
-    while remaining:
-        if len(remaining) <= limit:
-            chunks.append(remaining)
-            break
-
-        window = remaining[:limit]
-        # Prefer the last newline inside the window (keeps words/URLs whole).
-        cut = window.rfind("\n")
-        if cut < limit // 2:
-            cut = window.rfind(" ")
-        if cut < limit // 2:
-            cut = limit
-
-        chunk = remaining[:cut]
-        remaining = remaining[cut:].lstrip("\n") if remaining[cut:].startswith("\n") else remaining[cut:]
-
-        # Fence repair: count unclosed ``` fences in the emitted chunk; if
-        # odd, close it here and reopen in the next chunk.
-        if chunk.count("```") % 2 == 1:
-            chunk += "\n```"
-            if remaining:
-                remaining = "```\n" + remaining
-        chunks.append(chunk)
-    return chunks or [text]
+    return markdown_parts(text, limit)

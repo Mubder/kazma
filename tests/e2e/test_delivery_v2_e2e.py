@@ -72,14 +72,14 @@ def server():
 
     from kazma_core.config_store import ConfigStore, set_config_store
     from tempfile import TemporaryDirectory
+    from unittest.mock import patch
 
-    def _stop_push_loop():
-        try:
-            _push_loop.call_soon_threadsafe(_push_loop.stop)
-        except Exception:
-            pass
-
-    with TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir, background_memory_contained():
+    # Server discovery merges the temporary YAML with the settings store.
+    with (
+        TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir,
+        background_memory_contained(),
+        patch("kazma_core.mcp_servers_store.list_mcp_servers", return_value=[]),
+    ):
         cs = ConfigStore(db_path=os.path.join(tmp_dir, "e2e_delivery.db"))
         set_config_store(cs)
 
@@ -91,18 +91,32 @@ def server():
         sess.thread_id = THREAD_ID
         get_session_manager().put(sess)
 
-        app = create_app()
+        # Never launch the shipped filesystem MCP server in a delivery test.
+        from tests.e2e._unified_turn_harness import isolated_config
+
+        app = create_app(config_path=isolated_config(tmp_dir))
         port = _free_port()
         config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
         server = uvicorn.Server(config)
-        t = threading.Thread(target=server.run, daemon=True)
-        t.start()
-        _wait_live(f"http://127.0.0.1:{port}")
-        yield f"http://127.0.0.1:{port}"
+        # WebSocket transports and the broker's locks belong to the server
+        # loop. A second loop in a daemon thread left open Windows handles.
+        loop = None
 
-        server.should_exit = True
-        t.join(timeout=3.0)
-        _stop_push_loop()
+        async def serve():
+            nonlocal loop
+            loop = asyncio.get_running_loop()
+            await server.serve()
+
+        t = threading.Thread(target=lambda: asyncio.run(serve()), daemon=True)
+        t.start()
+        try:
+            _wait_live(f"http://127.0.0.1:{port}")
+            assert loop is not None
+            yield f"http://127.0.0.1:{port}", loop
+        finally:
+            server.should_exit = True
+            t.join(timeout=3.0)
+            assert not t.is_alive(), "delivery fixture left its server thread running"
 
         # Delete this run's session row. SessionManager persists to the project
         # data dir regardless of the temporary ConfigStore above, so without
@@ -156,26 +170,13 @@ _RUN = uuid.uuid4().hex[:12]
 SESSION_ID = f"e2e-delivery-session-{_RUN}"
 THREAD_ID = f"e2e-delivery-thread-{_RUN}"
 
-# One stable loop for all test-side broker emissions (module-level so both
-# the fixture and _emit share it; broker asyncio locks bind to one loop).
-_push_loop = asyncio.new_event_loop()
-threading.Thread(target=_push_loop.run_forever, daemon=True).start()
-
-
-def _emit(event_type: str, data: dict, thread_id: str | None = None) -> None:
-    """Emit a journaled frame through the SAME broker the server uses.
-
-    Scheduled onto the fixture's dedicated push loop — Playwright's sync
-    API keeps an ambient loop in this thread, and broker locks must bind to
-    exactly one loop.
-    """
-    import asyncio
-
+def _emit(loop: asyncio.AbstractEventLoop, event_type: str, data: dict, thread_id: str) -> None:
+    """Send on the server loop while Playwright runs in this thread."""
     from kazma_ui.delivery import get_turn_broker
 
     fut = asyncio.run_coroutine_threadsafe(
         get_turn_broker().emit(thread_id or THREAD_ID, {"type": event_type, "data": data}),
-        _push_loop,
+        loop,
     )
     fut.result(timeout=10)
 
@@ -244,6 +245,7 @@ def _wait_delivery_ready(page, timeout: float = 20.0) -> str:
 
 def _emit_until_painted(
     page,
+    loop: asyncio.AbstractEventLoop,
     frames: list[tuple[str, dict]],
     thread_id: str,
     needle: str,
@@ -282,7 +284,7 @@ def _emit_until_painted(
     while True:
         attempts += 1
         for event_type, data in frames:
-            _emit(event_type, data, thread_id)
+            _emit(loop, event_type, data, thread_id)
         try:
             page.wait_for_function(
                 f"() => document.body.innerText.includes({json.dumps(needle)})",
@@ -300,10 +302,11 @@ def _emit_until_painted(
                 ) from None
 
 
-def test_journaled_frames_paint_live_and_resume_handshake(server: str) -> None:
+def test_journaled_frames_paint_live_and_resume_handshake(server) -> None:
     """The plan's core promise, end-to-end at the browser level."""
     from playwright.sync_api import sync_playwright
 
+    base, loop = server
     resumed_seen = {"flag": False}
 
     with sync_playwright() as p:
@@ -323,7 +326,7 @@ def test_journaled_frames_paint_live_and_resume_handshake(server: str) -> None:
                     "flag", resumed_seen["flag"] or ("Resumed:" in msg.text)
                 ),
             )
-            page.goto(f"{server}/chat", timeout=15000)
+            page.goto(f"{base}/chat", timeout=15000)
             # Wait for the bus to actually be OPEN, not for 800ms to pass.
             # `agentStore` sets connectionStatus in the socket's onopen, so
             # this is the real signal. With the sleep, a slow connect meant the
@@ -336,7 +339,7 @@ def test_journaled_frames_paint_live_and_resume_handshake(server: str) -> None:
             # Retried rather than emitted once: see _emit_until_painted. This
             # is the assertion that failed intermittently in CI.
             _emit_until_painted(
-                page,
+                page, loop,
                 [
                     ("status_update", {"status": "thinking"}),
                     ("llm_delta", {"content": "Hello "}),
@@ -371,7 +374,7 @@ def test_journaled_frames_paint_live_and_resume_handshake(server: str) -> None:
             # dropped — the same bet as the one that actually broke phase 1, and
             # it is retired the same way.
             _emit_until_painted(
-                page,
+                page, loop,
                 [
                     ("llm_delta", {"content": "post-reload continuation"}),
                     ("turn_complete", {"content": "post-reload continuation"}),

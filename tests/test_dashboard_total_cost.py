@@ -12,6 +12,7 @@ held to the same cases.
 
 from __future__ import annotations
 
+import ast
 import json
 import shutil
 import subprocess
@@ -68,5 +69,13 @@ def test_the_page_says_the_same():
 
 def test_the_supervisor_passes_the_price_flag():
     src = (REPO / "kazma-core" / "kazma_core" / "agent" / "graph_supervisor.py").read_text(encoding="utf-8")
-    call = src[src.index("tracer.trace_llm_call("):]
-    assert "priced=bool(getattr(response, \"cost_known\", True))" in call[:400]
+    calls = [n for n in ast.walk(ast.parse(src))
+             if isinstance(n, ast.Call) and ast.unparse(n.func) == "tracer.trace_llm_call"]
+    assert calls
+    for call in calls:
+        fields = {kw.arg: kw.value for kw in call.keywords}
+        # The flag must come from the same response as this call's cost.
+        cost = fields["cost"]
+        assert isinstance(cost, ast.Attribute) and cost.attr == "cost_usd"
+        expected = ast.parse(f'bool(getattr({ast.unparse(cost.value)}, "cost_known", True))', mode="eval")
+        assert ast.dump(fields["priced"]) == ast.dump(expected.body)

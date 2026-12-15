@@ -730,7 +730,7 @@ def _outbound_attachments(text: str, platform: str, raw_attachments: Any) -> lis
 
 
 def make_gateway_send_handler(manager: Any, store: Any):
-    """send_message backend: parse platform: off target_id, GatewayManager.send.
+    """send_message backend: route target_id through the gateway and keep its receipt.
 
     Used for telegram, discord, and slack so cron delivery_target fires
     on every configured platform (audit H-2), and behind WhatsApp's own
@@ -783,9 +783,9 @@ def make_gateway_send_handler(manager: Any, store: Any):
             target_id=target_id, text=out_text, context_metadata=out_ctx,
             attachments=outbound_attachments, durable=False,
         )
-        if not await manager.send(outbound):
-            return f"Error: {platform} did not take the message for {target_id}"
-        return f"sent:{target_id}"
+        from kazma_gateway.gateway import send_once
+
+        return await send_once(manager, outbound)
 
     return _handler
 
@@ -2561,9 +2561,9 @@ def create_graph_handler(
                         target_id=_build_target_id(msg.platform, ctx),
                         text=language_lock.in_their_language(
                             msg.text,
-                            "⚠️ Part of my reply did not arrive here; the whole answer is saved in "
+                            "⚠️ I could not confirm the full reply here. The whole answer is saved in "
                             "this chat on the web (/sessions).",
-                            "⚠️ لم يصل جزء من ردّي هنا؛ الرد كاملاً محفوظ في هذه المحادثة على الويب (/sessions).",
+                            "⚠️ لم أتمكن من تأكيد وصول ردّي كاملاً. الرد محفوظ في هذه المحادثة على الويب (/sessions).",
                         ),
                         context_metadata=dict(ctx),
                     ))

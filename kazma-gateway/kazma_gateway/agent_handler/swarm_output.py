@@ -13,7 +13,8 @@ import asyncio
 import logging
 from typing import Any
 
-from kazma_gateway.gateway import OutboundMessage
+from kazma_core.tools.send_message import SendResult
+from kazma_gateway.gateway import OutboundMessage, send_once
 from kazma_gateway.telegram_format import md_to_tg_html
 from kazma_core.http_tls import shared_ssl_context
 
@@ -34,37 +35,18 @@ async def _send_via_manager(
     chat_id: Any,
     text: str,
     context_metadata: dict[str, Any],
-) -> bool:
-    """Send through the gateway manager and answer what the adapter answered.
-
-    ``GatewayManager.send`` returns False when no adapter took the message
-    (none for the platform, a refusal, a timeout). The routes discarded it
-    and logged "routed" over a dead adapter, so the direct Telegram
-    fallback never ran (audit 2026-10-26 AUD-032, §51).
-    """
+) -> SendResult:
+    """A direct fallback is safe only when the gateway confirmed refusal."""
     try:
-        ok = await manager.send(OutboundMessage(
-            target_id=f"{platform}:{chat_id}",
-            text=text,
-            context_metadata=context_metadata,
+        receipt = await send_once(manager, OutboundMessage(
+            target_id=f"{platform}:{chat_id}", text=text, context_metadata=context_metadata,
         ))
     except Exception:
-        logger.warning(
-            "[swarm-output] Failed routing swarm output to %s:%s via gateway manager",
-            platform, chat_id, exc_info=True,
-        )
-        return False
-    if not ok:
-        logger.warning(
-            "[swarm-output] The %s adapter did not take the swarm output for %s",
-            platform, chat_id,
-        )
-        return False
-    logger.info(
-        "[swarm-output] Swarm output routed to %s:%s via gateway manager",
-        platform, chat_id,
-    )
-    return True
+        logger.warning("[swarm-output] Unconfirmed gateway send to %s", platform, exc_info=True)
+        return SendResult.uncertain(text)
+    if receipt.outcome != "sent":
+        logger.warning("[swarm-output] %s gateway send: %s", platform, receipt.outcome)
+    return receipt
 
 
 class SwarmOutputTarget(abc.ABC):
@@ -139,7 +121,11 @@ class TelegramSwarmOutputTarget(SwarmOutputTarget):
         html_text = text if is_html else md_to_tg_html(text)
 
         # Helper: Mode 1 - Direct Bot API send
-        async def try_mode1_direct_send(token: str) -> bool:
+        async def try_mode1_direct_send(token: str) -> SendResult:
+            from kazma_gateway import send_report
+
+            target = f"{platform}:{chat_id}"
+            sent_parts = 0
             try:
                 import httpx
                 from kazma_gateway.adapters.telegram_send import (
@@ -149,7 +135,6 @@ class TelegramSwarmOutputTarget(SwarmOutputTarget):
 
                 chunks = chunk_html_message(html_text)
                 async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0), verify=shared_ssl_context()) as client:
-                    all_chunks_ok = True
                     for chunk in chunks:
                         chunk_ok = False
                         # HTML enables real Telegram Quote (<blockquote>) + bold headings
@@ -161,10 +146,12 @@ class TelegramSwarmOutputTarget(SwarmOutputTarget):
                             f"https://api.telegram.org/bot{token}/sendMessage",
                             json=payload,
                         )
+                        if resp.status_code >= 500 or resp.status_code == 408:
+                            resp.raise_for_status()
                         resp_json = resp.json()
-                        if resp_json.get("ok"):
+                        if resp_json.get("ok") is True:
                             chunk_ok = True
-                        else:
+                        elif resp_json.get("ok") is False:
                             desc = resp_json.get("description", "")
                             logger.warning(
                                 "[swarm-output] Telegram HTML send failed: %s. Retrying in plain text...",
@@ -179,37 +166,37 @@ class TelegramSwarmOutputTarget(SwarmOutputTarget):
                                 f"https://api.telegram.org/bot{token}/sendMessage",
                                 json=payload_plain,
                             )
+                            resp_plain.raise_for_status()
                             resp_plain_json = resp_plain.json()
-                            if resp_plain_json.get("ok"):
+                            if resp_plain_json.get("ok") is True:
                                 chunk_ok = True
-                            else:
+                            elif resp_plain_json.get("ok") is False:
                                 logger.warning(
                                     "[swarm-output] Telegram fallback plain send failed: %s",
                                     resp_plain_json.get("description", "unknown"),
                                 )
 
+                            else:
+                                return SendResult.uncertain(text, partial=bool(sent_parts))
+                        else:
+                            return SendResult.uncertain(text, partial=bool(sent_parts))
+
                         if not chunk_ok:
-                            all_chunks_ok = False
-                            break
+                            if sent_parts:
+                                return SendResult.uncertain(text, partial=True)
+                            return SendResult.refused("Telegram rejected the message")
+                        sent_parts += 1
+                    return SendResult.sent(target)
+            except Exception as exc:
+                logger.warning("[swarm-output] Telegram send raised %s", type(exc).__name__)
+                with send_report.reporting() as report:
+                    report.parts = sent_parts
+                    send_report.part_failed(exc)
+                    return report.result(False, target, text)
 
-                    if all_chunks_ok:
-                        logger.info(
-                            "[swarm-output] Swarm output routed via direct bot to %s",
-                            chat_id,
-                        )
-                        return True
-                    return False
-            except Exception:
-                logger.warning(
-                    "[swarm-output] Failed routing swarm output via direct bot to %s",
-                    chat_id, exc_info=True,
-                )
-                return False
-
-        # Helper: Mode 2 - Gateway adapter send
-        async def try_mode2_gateway_send() -> bool:
+        async def try_mode2_gateway_send() -> SendResult:
             if manager is None:
-                return False
+                return SendResult.refused("no gateway")
             return await _send_via_manager(
                 manager, platform, chat_id, html_text,
                 {
@@ -235,25 +222,17 @@ class TelegramSwarmOutputTarget(SwarmOutputTarget):
             except Exception:
                 return ""
 
-        # Execute resolution logic:
         if explicit_bot_token:
-            # Scenario A: User explicitly configured a separate dedicated swarm bot token
-            if await try_mode1_direct_send(explicit_bot_token):
-                return True
-            # If dedicated direct send fails, fall back to gateway manager if available
-            if await try_mode2_gateway_send():
-                return True
-            return False
+            receipt = await try_mode1_direct_send(explicit_bot_token)
+            if receipt.outcome == "not_sent":
+                receipt = await try_mode2_gateway_send()
         else:
-            # Scenario B: User wants standard gateway adapter routing
-            if await try_mode2_gateway_send():
-                return True
-            # If manager is None or failed, resolve the primary token and fallback to direct send
-            primary_token = await asyncio.to_thread(resolve_primary_token)  # settings and vault (audit 2026-10-26 AUD-111)
-            if primary_token:
-                if await try_mode1_direct_send(primary_token):
-                    return True
-            return False
+            receipt = await try_mode2_gateway_send()
+            if receipt.outcome == "not_sent":
+                primary_token = await asyncio.to_thread(resolve_primary_token)
+                if primary_token:
+                    receipt = await try_mode1_direct_send(primary_token)
+        return receipt.outcome == "sent"
 
     def validate_config(self, config: dict[str, Any]) -> bool:
         """Validate Telegram output target config."""
@@ -287,9 +266,10 @@ class DiscordSwarmOutputTarget(SwarmOutputTarget):
             logger.warning("[swarm-output] No gateway manager for Discord output")
             return False
 
-        return await _send_via_manager(
+        receipt = await _send_via_manager(
             manager, platform, chat_id, text, {"chat_id": chat_id},
         )
+        return receipt.outcome == "sent"
 
     def validate_config(self, config: dict[str, Any]) -> bool:
         platform = config.get("platform", "discord")
@@ -322,9 +302,10 @@ class SlackSwarmOutputTarget(SwarmOutputTarget):
             logger.warning("[swarm-output] No gateway manager for Slack output")
             return False
 
-        return await _send_via_manager(
+        receipt = await _send_via_manager(
             manager, platform, chat_id, text, {"chat_id": chat_id},
         )
+        return receipt.outcome == "sent"
 
     def validate_config(self, config: dict[str, Any]) -> bool:
         platform = config.get("platform", "slack")

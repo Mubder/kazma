@@ -47,6 +47,7 @@ import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 
+from kazma_core.background import spawn_background
 from kazma_core.security.secret_compare import same_secret
 from kazma_gateway.adapters.whatsapp_api import DEFAULT_API_VERSION, WhatsAppClient, WhatsAppError, explain
 from kazma_gateway.adapters.whatsapp_format import md_to_whatsapp, split_for_whatsapp
@@ -105,8 +106,10 @@ def _keep(table: dict[str, Any], key: str, value: Any) -> None:
 
 def _sent(message_id: str) -> None:
     """One message a send made: kept for the block collecting its ids."""
+    if not message_id:
+        raise ValueError("WhatsApp returned no message ID")
     ids = _SENT_IDS.get()
-    if ids is not None and message_id:
+    if ids is not None:
         ids.append(message_id)
 
 
@@ -138,9 +141,11 @@ class WhatsAppAdapter(SenderGate, BaseAdapter):
         self._allowed_users = {wa_digits(u) for u in (allowed_users or []) if wa_digits(u)}
         self._allow_all = allow_all
         self._queue: asyncio.Queue[IncomingMessage] | None = None
+        self._stopping = False
         self._receive = ReceiveLog(WHATSAPP_REASONS)
         self._seen: dict[str, float] = {}
         self._chains: dict[str, asyncio.Task[None]] = {}
+        self._readers: dict[asyncio.Task[None], WaInbound | None] = {}
         self._bg: set[asyncio.Task[Any]] = set()
         # The 24-hour window and the fate of each message sent (2026-12):
         # number -> when it last wrote to this number (wall clock);
@@ -177,6 +182,7 @@ class WhatsAppAdapter(SenderGate, BaseAdapter):
 
     async def start(self, queue: asyncio.Queue[IncomingMessage], shutdown_event: asyncio.Event) -> None:
         self._queue = queue
+        self._stopping = False
         await super().start(queue, shutdown_event)
 
     async def listen(self, queue: asyncio.Queue[IncomingMessage], shutdown_event: asyncio.Event) -> None:
@@ -217,15 +223,29 @@ class WhatsAppAdapter(SenderGate, BaseAdapter):
                     await asyncio.wait_for(shutdown_event.wait(), timeout=wait)
                 except TimeoutError:
                     pass
+            # Let acknowledged messages reach the gateway under the existing
+            # listener shutdown bound. New webhooks get 503 for redelivery.
+            self._stopping = True
+            await self.settled()
         finally:
-            from kazma_core.bounded_cancel import cancel_and_wait
+            from kazma_core.bounded_cancel import cancel_all_and_wait
 
-            for task in list(self._chains.values()) + list(self._bg):
-                await cancel_and_wait(task, what="whatsapp message")
+            self._stopping = True
+            # The chain tail can be waiting for a media download. Keep every
+            # reader, including the one doing the download, until it finishes.
+            readers = self._readers.copy()
+            await cancel_all_and_wait([*readers, *self._bg], what="whatsapp message")
+            if shutdown_event.is_set():
+                for task, message in readers.items():
+                    if message is not None and (task.cancelled() or not task.done()):
+                        self.interrupted.append(IncomingMessage(
+                            platform=self.name, sender_id=f"whatsapp:{message.from_id}", text=message.text,
+                            context_metadata={"chat_id": message.from_id, "message_id": message.message_id},
+                        ))
             await self._client.aclose()
 
     def _spawn(self, coro: Any) -> asyncio.Task[Any]:
-        task = asyncio.get_running_loop().create_task(coro)
+        task = spawn_background(coro, name="whatsapp-receipt")
         self._bg.add(task)
         task.add_done_callback(self._bg.discard)
         return task
@@ -263,20 +283,18 @@ class WhatsAppAdapter(SenderGate, BaseAdapter):
         previous = self._chains.get(message.from_id)
 
         async def run() -> None:
-            if previous is not None and not previous.done():
-                # Wait for the previous message's end, never its outcome
-                # (asyncio.wait does not raise it).
-                await asyncio.wait({previous})
             try:
-                await self._process(message)
+                await self._process(message, previous)
             except Exception:
                 logger.exception("[whatsapp] Reading a message failed")
                 self._note_drop("processing_failed", message)
 
-        task = asyncio.get_running_loop().create_task(run())
+        task = spawn_background(run(), name="whatsapp-reader")
+        self._readers[task] = None
         self._chains[message.from_id] = task
 
         def done(t: asyncio.Task[None], key: str = message.from_id) -> None:
+            self._readers.pop(t, None)
             if self._chains.get(key) is t:
                 del self._chains[key]
 
@@ -321,19 +339,19 @@ class WhatsAppAdapter(SenderGate, BaseAdapter):
             user_text=message.text,
         )
 
-    async def _process(self, m: WaInbound) -> None:
+    def _admit(self, m: WaInbound) -> bool:
         if not self._first_time(m.message_id):
             # Counted, but not under its id: the first copy's fate stands.
             self._receive.message(None, person=False)
             record = self._receive.drop("duplicate", author_id=m.from_id, channel_id=m.from_id,
                                         where="direct message", person=False)
             self._receive.log_drop(logger, "whatsapp", record, warn=self._DROP_WARNINGS)
-            return
+            return False
         # Every message a person sent is counted, whatever becomes of it.
         self._receive.message(m.message_id, author_id=m.from_id, where="direct message")
         if self._phone_number_id and m.phone_number_id and m.phone_number_id != self._phone_number_id:
             self._note_drop("not_this_number", m)
-            return
+            return False
         # Any message to this number opens its 24-hour window, whatever
         # becomes of it here.
         self.heard_from(m.from_id, m.timestamp)
@@ -344,10 +362,25 @@ class WhatsAppAdapter(SenderGate, BaseAdapter):
             target_id=f"whatsapp:{m.from_id}", context_metadata={"chat_id": m.from_id},
         ):
             self._note_drop(LINK_CODE, m)
-            return
+            return False
         refusal = self.sender_refusal(m.from_id)
         if refusal:
             self._refuse(refusal, m)
+            return False
+        return True
+
+    async def _process(self, m: WaInbound, previous: asyncio.Task[None] | None = None) -> None:
+        # Only admitted messages can earn a shutdown notice. Include a
+        # waiter blocked on this sender's previous media download.
+        admitted = self._admit(m)
+        reader = asyncio.current_task()
+        if admitted and reader is not None and reader in self._readers:
+            self._readers[reader] = m
+        # Even a duplicate must wait its turn, or the next message could
+        # overtake a download when the duplicate ends.
+        if previous is not None and not previous.done():
+            await asyncio.wait({previous})
+        if not admitted:
             return
         self._spawn(self._mark_read(m.message_id))
         if m.button_id:
@@ -761,7 +794,7 @@ def whatsapp_webhook_router(resolve: Callable[[], WhatsAppAdapter | None]) -> An
             return JSONResponse({"error": "Invalid JSON"}, status_code=400)
         if not isinstance(payload, dict):
             return JSONResponse({"error": "Invalid payload"}, status_code=400)
-        if adapter._queue is None:
+        if adapter._queue is None or adapter._stopping:
             return JSONResponse({"error": "Gateway not ready"}, status_code=503)
         # Meta needs a 2xx at once or it resends; each message's fate is in
         # the receive record and the log.

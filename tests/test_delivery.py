@@ -546,3 +546,41 @@ class TestStats:
             broker.unregister_socket("t1", c1)
             broker.unregister_socket("t1", c2)
             broker.unsubscribe("t1", q)
+
+
+async def test_one_push_per_completed_reply(monkeypatch):
+    from kazma_ui import delivery
+
+    broker = TurnBroker()
+    pushes = []
+
+    def collect(coro, *, name):
+        pushes.append(coro)
+        coro.close()
+
+    monkeypatch.setattr(delivery, "spawn_background", collect)
+    monkeypatch.setattr(delivery, "_stamp_gate_view", lambda frame, *_: frame)
+    for turn in ("first", "second"):
+        for kind in ("done", "turn_complete"):
+            await broker.emit("t", {"type": kind, "data": {"content": "same answer", "turn_id": turn}})
+    assert len(pushes) == 2
+    await broker.emit("t", {"type": "turn_complete", "data": {"turn_id": "third", "content": "alone"}})
+    for kind in ("done", "turn_complete"):
+        await broker.emit("legacy", {"type": kind, "data": {"content": "answer"}})
+    assert len(pushes) == 4
+
+
+async def test_both_terminal_kinds_reach_the_notification_hook(monkeypatch):
+    from unittest.mock import AsyncMock, call
+
+    from kazma_ui import delivery, push
+
+    broker = TurnBroker()
+    notify = AsyncMock()
+    scheduled = []
+    monkeypatch.setattr(push, "notify_push_turn_complete", notify)
+    monkeypatch.setattr(delivery, "spawn_background", lambda coro, *, name: scheduled.append(coro))
+    for kind in ("done", "turn_complete"):
+        await broker.emit("chat", {"type": kind, "data": {"content": kind, "turn_id": kind}})
+    await asyncio.gather(*scheduled)
+    assert notify.await_args_list == [call("done", thread_id="chat"), call("turn_complete", thread_id="chat")]

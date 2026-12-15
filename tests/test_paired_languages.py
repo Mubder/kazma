@@ -352,7 +352,14 @@ def _budget_texts(text: str) -> bool:
 def _outbox_notices(text: str) -> bool:
     """A reply that went out late, or after one that may not have arrived
     whole, opens with that line in the reader's language (plan F3)."""
+    from kazma_core.tools.send_message import SendResult
+    from kazma_gateway.adapters.whatsapp_send import _unconfirmed
     from kazma_gateway.gateway import _earlier_reply_notice, _late_reply_notice
+
+    unknown = SendResult.uncertain(text)
+    messages = (unknown, SendResult.uncertain(text, partial=True), _unconfirmed(text).removeprefix(unknown))
+    if any(detect_user_language(msg.split("] ")[-1]) != detect_user_language(text) for msg in messages):
+        return False
 
     lang = detect_user_language(text)
     return all(detect_user_language(notice(text).splitlines()[0]) == lang
@@ -1437,7 +1444,8 @@ PAIRS: list[Pair] = [
          ("احفظ التقرير PDF.", "حفظت لك الملف report.pdf في مجلد العمل."), _receipt_line, True),
     Pair("budget_texts", (M + "agent/turn_token_budget.py",),
          "Summarise the report, please.", "لخص لي التقرير لو سمحت.", _budget_texts, True),
-    Pair("outbox_notices", ("kazma-gateway/kazma_gateway/gateway.py",),
+    Pair("outbox_notices", ("kazma-gateway/kazma_gateway/gateway.py", M + "tools/send_message.py",
+                            "kazma-gateway/kazma_gateway/adapters/whatsapp_send.py"),
          "Here is the summary you asked for.", "هذا الملخص الذي طلبته.", _outbox_notices, True),
     Pair("read_only_notice", ("kazma-ui/kazma_ui/read_only_mode.py",),
          "hello, are you there?", "مرحبا، أنت موجود؟", _read_only_notice, True),

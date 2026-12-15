@@ -67,6 +67,7 @@ def _cases(store: SQLiteCronStore) -> list[tuple[str, str, object]]:
     alert outbox (2026-10-15) added its reads and marks.
     """
     from kazma_core.cron.store import FireResult
+    from kazma_core.tools.send_message import SendResult
 
     now = datetime.now(UTC)
     return [
@@ -91,8 +92,8 @@ def _cases(store: SQLiteCronStore) -> list[tuple[str, str, object]]:
         ("finish_fire", "a failure, its alert queued with it", lambda: store.finish_fire(
             "c", owner="o1", advance=_never, result=FireResult(success=False, outcome="error", result_text="x"))),
         ("claim_delivery", "", lambda: store.claim_delivery(owner="o1")),
-        ("finish_delivery", "refused, retried", lambda: store.finish_delivery(1, owner="o1", delivered=False,
-                                                                                error="Error: no")),
+        ("finish_delivery", "refused, retried", lambda: store.finish_delivery(1, owner="o1",
+                                                       result=SendResult.refused("no"))),
         ("recover_deliveries", "", lambda: store.recover_deliveries(owner="o1")),
         ("pending_alerts", "", lambda: store.pending_alerts()),
         ("alert_failed", "the alert could not be raised", lambda: store.alert_failed(1, error="Error: no")),
