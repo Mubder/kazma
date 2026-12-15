@@ -432,6 +432,15 @@ def _pointer_belongs_to(name: str, root: str) -> bool:
     return secret_scope(name)[0] == "space"
 
 
+def _pointer_at_its_own_path(name: str, path: str) -> bool:
+    """True for the pointer this store's write of a whole setting puts at
+    *path* inside it (``{"llm": {"api_key": ...}}`` -> ``cfg:llm.api_key`` at
+    ``llm.api_key``). A credential with a setting of its own is refused
+    anywhere else inside a parent (:func:`_pointer_belongs_to`): under another
+    name it would be read out under a name no mask knows."""
+    return _pointer_target(name) == path
+
+
 def is_own_vault_pointer(value: Any, root: str) -> bool:
     """True when *value* is a ``vault://`` pointer naming one of the setting
     *root*'s own secrets (:func:`_pointer_belongs_to`): the one rule for
@@ -1930,7 +1939,7 @@ class ConfigStore(_ChangeNotices):
 
         if is_vault_ref(val):
             name = str(val)[len(_VAULT_REF_PREFIX):]
-            if not _pointer_belongs_to(name, root):
+            if not (_pointer_at_its_own_path(name, key) or _pointer_belongs_to(name, root)):
                 logger.warning(
                     "[ConfigStore] %s holds a vault pointer that is not one of its own "
                     "secrets; it is read as nothing", key,
@@ -2281,8 +2290,7 @@ class ConfigStore(_ChangeNotices):
         return None
 
     def _encrypt_nested_sensitive(
-        self, value: Any, path: str, existing: Any = None, *, migration: PlaintextMove | None = None,
-        root: str = ""
+        self, value: Any, path: str, existing: Any = None, *, migration: PlaintextMove | None = None
     ) -> Any:
         """Vault-encrypt sensitive-named string values INSIDE dicts/lists.
 
@@ -2294,14 +2302,13 @@ class ConfigStore(_ChangeNotices):
         no lazy migration — see _resolve_vault_value), so there is no
         read-side ping-pong.
         """
-        root = root or path
         if isinstance(value, dict):
             return {
                 k: self._encrypt_nested_sensitive(
                     v,
                     f"{path}.{k}" if path else k,
                     self._existing_child(existing, k, -1, ""),
-                    migration=migration, root=root,
+                    migration=migration,
                 )
                 for k, v in value.items()
             }
@@ -2318,7 +2325,7 @@ class ConfigStore(_ChangeNotices):
                     ident = str(item.get("name") or item.get("id") or "").strip()
                 item_path = f"{path}.{ident}" if ident else f"{path}.{i}"
                 out.append(self._encrypt_nested_sensitive(
-                    item, item_path, self._existing_child(existing, "", i, ident), migration=migration, root=root
+                    item, item_path, self._existing_child(existing, "", i, ident), migration=migration
                 ))
             return out
         if not isinstance(value, str) or not value:
@@ -2337,8 +2344,6 @@ class ConfigStore(_ChangeNotices):
                 return existing
             return value
         if is_vault_ref(value):
-            if not _pointer_belongs_to(value[len(_VAULT_REF_PREFIX):], root):
-                raise ForeignVaultPointer()
             return self._kept_pointer(value, path, existing)
         if is_masked_secret_placeholder(value):
             return value

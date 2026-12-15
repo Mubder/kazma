@@ -607,13 +607,38 @@ def test_deleted_password_leaves_the_vault(store, vault_env, monkeypatch):
         assert not vault_env.retrieve(name)
 
 
-def test_merged_child_settings_keep_their_own_vault_names(store):
+def test_a_credential_moves_into_its_parent_under_no_other_name(store):
+    """``llm.api_key`` inside ``llm`` is the place this store writes it; any
+    other name there (``llm.note``) would show the credential unmasked."""
     assert store.get("llm")["api_key"] == SECRET
     with pytest.raises(ForeignVaultPointer):
-        store.set("llm", {"api_key": FOREIGN})
-    _plant(store, "llm", {"api_key": FOREIGN})
+        store.set("llm", {"note": FOREIGN})
+    _plant(store, "llm", {"note": FOREIGN})
     assert not _holds(store.get("llm"), SECRET)
     assert store.get("llm.api_key") == SECRET
+
+
+@pytest.mark.parametrize(("parent", "leaf"), [
+    ("llm", ("api_key",)), ("logging", ("langfuse", "secret_key")),
+])
+def test_a_secret_saved_inside_its_parent_reads_back(store, parent, leaf):
+    """A save of a whole setting (``{"llm": {"api_key": ...}}``) puts the
+    secret in the vault and its pointer at the secret's own path; that
+    pointer read as nothing, and every later update of the row raised
+    ForeignVaultPointer, once a credential with a setting of its own was
+    refused anywhere inside a parent (review of 16 Dec)."""
+    value: Any = "demo-" + "nested-secret-value"
+    for part in reversed(leaf):
+        value = {part: value}
+    store.set(parent, value)
+    assert cs.is_vault_ref(functools.reduce(lambda node, part: node[part], leaf, _raw(store, parent)))
+
+    def read() -> Any:
+        return functools.reduce(lambda node, part: node[part], leaf, store.get(parent))
+
+    assert read() == "demo-nested-secret-value"
+    store.atomic_update(parent, lambda old: {**old, "extra": 1})
+    assert read() == "demo-nested-secret-value" and store.get(parent)["extra"] == 1
 
 
 def test_unlisted_install_name_is_refused_on_write_and_read(store):
