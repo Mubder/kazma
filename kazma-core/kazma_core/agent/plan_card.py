@@ -21,7 +21,8 @@ EDIT_INTERVAL_S = 12.0
 
 #: Step statuses the card knows. The words are the catalog's ``chat.plan_*``
 #: keys, read through ``t`` in the asker's language. There is no second copy.
-_PLAN_STATUSES = frozenset({"pending", "running", "done", "blocked", "failed"})
+#: ``unfinished`` is shown, never recorded: :func:`step_status`.
+_PLAN_STATUSES = frozenset({"pending", "running", "done", "blocked", "failed", "unfinished"})
 
 _LISTENER: ContextVar[Callable[[str], None] | None] = ContextVar(
     "kazma_plan_listener", default=None
@@ -39,7 +40,23 @@ __all__ = [
     "notify_plan",
     "reset_plan_listener",
     "set_plan_listener",
+    "step_status",
 ]
+
+
+def step_status(ledger: Any, step: Any) -> str:
+    """What a step of *ledger* is shown as, on the card and in the stopped
+    summary. A step still open when its task ended (stopped or failed) is
+    ``unfinished``: the task stopped with step 1 recorded "running", and its
+    card showed it running under the finished turn (live 2026-12-15)."""
+    from kazma_core.agent.task_ledger import ENDED_STATES
+
+    status = str(getattr(step, "status", None) or "pending").strip().lower() or "pending"
+    if status not in _PLAN_STATUSES:
+        status = "pending"
+    if status in ("running", "pending") and str(getattr(ledger, "task_state", "") or "") in ENDED_STATES:
+        return "unfinished"
+    return status
 
 
 def _steps_of(ledger: Any) -> list[dict[str, Any]]:
@@ -49,9 +66,7 @@ def _steps_of(ledger: Any) -> list[dict[str, Any]]:
         title = str(getattr(step, "title", None) or getattr(step, "text", None) or "").strip()
         if not title:
             continue
-        status = str(getattr(step, "status", None) or "pending").strip().lower() or "pending"
-        if status not in _PLAN_STATUSES:
-            status = "pending"
+        status = step_status(ledger, step)
         out.append({
             "n": i + 1,
             "id": str(getattr(step, "id", None) or f"s{i + 1}"),

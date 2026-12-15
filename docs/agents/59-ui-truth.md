@@ -17,4 +17,4 @@
 - Run weekly only on ready marked private installs away from live port and environment. Require elevation on Windows. Fail unexecutable steps with reasons (`scripts/chaos_week.py`).
 - Check database, server, Docker, network, disk floor and reload outcomes against target responses and actual guard state fields and events (`tests/test_chaos_week.py`).
 - Exercise recorded database service with guard recovery or named container. Skip Docker only without containers (`tests/test_chaos_week.py`).
-
+- A finished turn's plan shows no running step: an ended task's open steps read Not done (`plan_card.step_status`, `TD.planAtTurnEnd`, `tests/e2e/test_plan_card_browser.py`).

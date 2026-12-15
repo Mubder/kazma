@@ -371,6 +371,69 @@ def _verify_pending_claims(
     return any_accepted, refusals
 
 
+#: A task the person's "no" ended (:func:`_check_live_task`):
+#: ``declined:<tool>[,<tool>...]``, the tools they declined in its turn.
+DECLINED = "declined"
+
+
+def _declined_calls(state: dict[str, Any]) -> list[tuple[int, str, str]]:
+    """This turn's calls the person declined on their approval card,
+    ``(iteration, call_id, tool)`` in the order they were asked. The tool
+    worker's own class of the result (``classify_tool_result``): a call
+    whose approval expired unanswered is ``terminal``, never a decline."""
+    from kazma_core.agent.tool_loop_breaker import ToolOutcome, classify_tool_result
+
+    found = [
+        (int(tr.get("iteration") or 0), cid, str(tr.get("name") or "tool"))
+        for cid, tr in _collect_tool_results(state).items()
+        if classify_tool_result(tr) == ToolOutcome.USER_DENY
+    ]
+    return sorted(found)
+
+
+def _block_declined_steps(ledger: TaskLedger, state: dict[str, Any]) -> bool:
+    """A call the person declined blocks the step it was asked for: the
+    running step that needs a tool and opened at or before the call. The
+    step had only that call; nothing closes it, and the check sent the
+    model back for it until the task stopped "no_progress" with the step
+    still running under a finished turn (live 2026-12-15). Each declined
+    call blocks one step once (its id is the step's evidence)."""
+    accounted = {
+        str(s.evidence.get("declined_call"))
+        for s in ledger.steps
+        if isinstance(s.evidence, dict) and s.evidence.get("declined_call")
+    }
+    blocked = False
+    for iteration, cid, tool in _declined_calls(state):
+        if cid in accounted:
+            continue
+        step = next((s for s in ledger.steps if s.status == "running"), None)
+        if step is None or step.kind == "synthesis" or int(step.opened_at_iter or 0) > iteration:
+            continue
+        step.status = "blocked"
+        step.blocked_reason = f"the person declined {tool}"
+        step.evidence = {"declined_call": cid, "tool": tool}
+        step.pending_claim = {}
+        accounted.add(cid)
+        blocked = True
+        nxt = next((s for s in ledger.steps if s.status == "pending"), None)
+        if nxt is not None:
+            nxt.status = "running"
+            nxt.opened_at_iter = int(state.get("iteration", 0) or 0)
+            ledger.declare_next(nxt.title)
+    if blocked:
+        ledger.touch()
+    return blocked
+
+
+def declined_tools(ledger: TaskLedger) -> list[str]:
+    """The tools named by a ``declined:`` stop reason, in order."""
+    reason = str(ledger.stop_reason or "")
+    if not reason.startswith(DECLINED + ":"):
+        return []
+    return [t for t in reason.split(":", 1)[1].split(",") if t]
+
+
 def _budget_exceeded_reason(ledger: TaskLedger) -> str:
     budget = ledger.budget or {}
     spend = ledger.spend or {}
@@ -391,17 +454,26 @@ def _budget_exceeded_reason(ledger: TaskLedger) -> str:
     return ""
 
 
+def _word(lang: str, key: str, *, count: int | None = None, **values: Any) -> str:
+    """Catalog entry *key* in *lang* (``t_plural`` when *count* is given)."""
+    from kazma_ui.i18n import t, t_plural
+
+    return t(key, lang, **values) if count is None else t_plural(key, count, lang, **values)
+
+
+def _said(user_text: str, say: Any) -> str:
+    """``say(lang)`` in the language of the person's message, as
+    ``turn_tasks`` says a task's end (``language_lock.in_their_language``).
+    The words are the catalog's ``task.*``: they were written here in both
+    languages (UI 1)."""
+    from kazma_core.language_lock import in_their_language
+
+    return in_their_language(user_text, say("en"), say("ar"))
+
+
 def _read_only_question(user_text: str, write_steps: list[LedgerStep]) -> str:
     names = ", ".join(s.title[:80] for s in write_steps[:5])
-    if _is_arabic_text(user_text):
-        return (
-            f"هذه المحادثة مضبوطة على وضع القراءة فقط، لكن الخطة تتضمن خطوات كتابة أو إرسال ({names}). "
-            "هل تريد الإبقاء على وضع القراءة فقط (تُعلّق خطوات الكتابة)، أم السماح بالكتابة لهذه المهمة؟"
-        )
-    return (
-        f"This task is currently set to read-only, but the plan includes write/external step(s) ({names}). "
-        "Keep read-only (blocking write steps), or allow writes for this task?"
-    )
+    return _said(user_text, lambda lang: _word(lang, "task.read_only_question", names=names))
 
 
 def _accrue_active_time(
@@ -486,46 +558,62 @@ def apply_read_only_answer(ledger: TaskLedger, user_text: str, *, caller: str | 
     return "steer"
 
 
+def _unpriced_line(lang: str, unpriced: int) -> str:
+    return _word(lang, "task.unpriced_calls", count=unpriced)
+
+
 def format_unpriced_calls_note(ledger: TaskLedger, *, user_text: str = "") -> str:
     """Return the unpriced-calls sentence when ``spend['unpriced_calls'] > 0``, else ``""``."""
     unpriced = int((ledger.spend or {}).get("unpriced_calls") or 0)
     if unpriced <= 0:
         return ""
-    if _is_arabic_text(user_text or ledger.goal):
-        return f"ملاحظة: تضمّنت المهمة {unpriced} استدعاءً بدون سعر مسجّل."
-    return f"Note: {unpriced} model call(s) had no configured price ($0 recorded)."
+    return _said(user_text or ledger.goal, lambda lang: _unpriced_line(lang, unpriced))
+
+
+def _stopped_summary_in(lang: str, ledger: TaskLedger) -> str:
+    """The stopped summary in *lang*. A step is said with the plan card's
+    word for it (``plan_card.step_status``): a step left open is "Not done",
+    never "[running]" under a finished turn."""
+    from kazma_core.agent.plan_card import step_status
+
+    sep = _word(lang, "task.stopped.list_sep")
+
+    def _steps(steps: list[LedgerStep]) -> str:
+        return sep.join(
+            _word(lang, "task.stopped.step", id=s.id, title=s.title,
+                  status=_word(lang, f"chat.plan_{step_status(ledger, s)}"))
+            for s in steps
+        )
+
+    done_steps = [s for s in ledger.steps if s.status == "done"]
+    open_steps = [s for s in ledger.steps if s.status != "done"]
+    tools = declined_tools(ledger)
+    if tools:
+        head = _word(lang, "task.stopped.declined", count=len(tools), tools=sep.join(tools))
+    else:
+        head = _word(lang, "task.stopped.head", reason=ledger.stop_reason or "stopped")
+    lines = [head]
+    # Each line only with steps in it: "Completed steps (0/3): none" under
+    # an answer that did the work by hand read as the opposite of it.
+    if done_steps:
+        lines.append(_word(lang, "task.stopped.done", done=len(done_steps), total=len(ledger.steps),
+                           steps=_steps(done_steps)))
+    if open_steps:
+        lines.append(_word(lang, "task.stopped.open", n=len(open_steps), steps=_steps(open_steps)))
+    unpriced = int((ledger.spend or {}).get("unpriced_calls") or 0)
+    if unpriced > 0:
+        lines.append("- " + _unpriced_line(lang, unpriced))
+    lines.append(_word(lang, "task.stopped.continue"))
+    return "\n".join(lines)
 
 
 def format_stopped_task_summary(ledger: TaskLedger, *, user_text: str = "") -> str:
-    """Honest status block for a ``stopped`` task (never reports ``done``)."""
-    done_steps = [s for s in ledger.steps if s.status == "done"]
-    open_steps = [s for s in ledger.steps if s.status not in ("done",)]
-    unpriced = int((ledger.spend or {}).get("unpriced_calls") or 0)
-    reason = ledger.stop_reason or "stopped"
-    if _is_arabic_text(user_text or ledger.goal):
-        lines = [
-            f"توقّفت المهمة قبل اكتمالها ({reason}).",
-            f"- الخطوات المكتملة ({len(done_steps)}/{len(ledger.steps)}): "
-            + (", ".join(f"{s.id}: {s.title}" for s in done_steps) or "لا يوجد"),
-            f"- الخطوات المتبقية ({len(open_steps)}): "
-            + (", ".join(f"{s.id}: {s.title} [{s.status}]" for s in open_steps) or "لا يوجد"),
-        ]
-        if unpriced > 0:
-            lines.append(f"- ملاحظة: تضمّنت المهمة {unpriced} استدعاءً بدون سعر مسجّل.")
-        lines.append("للمتابعة، أرسل رسالة توضّح ما تريد استكماله.")
-        return "\n".join(lines)
-
-    lines = [
-        f"Task stopped before completion (reason: {reason}).",
-        f"- Completed steps ({len(done_steps)}/{len(ledger.steps)}): "
-        + (", ".join(f"{s.id}: {s.title}" for s in done_steps) or "none"),
-        f"- Open steps ({len(open_steps)}): "
-        + (", ".join(f"{s.id}: {s.title} [{s.status}]" for s in open_steps) or "none"),
-    ]
-    if unpriced > 0:
-        lines.append(f"- Note: {unpriced} model call(s) had no configured price ($0 recorded).")
-    lines.append("Reply with how you want to continue.")
-    return "\n".join(lines)
+    """Honest status block for a ``stopped`` task (never reports ``done``),
+    in the language of the person's message. A task the person's "no" ended
+    (``declined:<tools>``) says which tools they declined and that what is
+    above was written without them (``graph_respond._say_task`` keeps the
+    answer above it)."""
+    return _said(user_text or ledger.goal, lambda lang: _stopped_summary_in(lang, ledger))
 
 
 def _no_plan_bounce_note(user_text: str) -> str:
@@ -658,6 +746,9 @@ async def _check_live_task(
         logger.info("[task_check] thread=%s task=%s claim refused: %s",
                     thread_id[:12], str(ledger.task_id)[:8], _note[:300])
 
+    # A call the person declined blocks the step it was for.
+    _block_declined_steps(ledger, state)
+
     # Active time accounting: accumulate only while running; freeze while waiting.
     _accrue_active_time(ledger)
 
@@ -695,6 +786,20 @@ async def _check_live_task(
         if not await _save_ledger(ledger):
             return _gone_meanwhile(ledger)
         return _back_to_supervisor(messages, task_check_nudge=False, exit_cause="")
+
+    # The person declined a call in this turn and the model then wrote its
+    # answer: the task ends there, with that answer. Sent back, the model
+    # asked for the declined tool again or repeated its answer until the
+    # task stopped "no_progress" (live 2026-12-15).
+    declined = list(dict.fromkeys(tool for _i, _c, tool in _declined_calls(state)))
+    if exit_cause == "model_done" and declined:
+        ledger.spend["running_since"] = 0.0
+        ledger.task_state = "stopped"
+        ledger.stop_reason = f"{DECLINED}:{','.join(declined)}"
+        ledger.touch()
+        if not await _save_ledger(ledger):
+            return _gone_meanwhile(ledger)
+        return {"next_node": NodeName.RESPOND, "task_check_nudge": False}
 
     # Hard exit causes stop the task honestly. Settings' iteration cap and
     # a turn that ended on a tool result are not that stop while the task

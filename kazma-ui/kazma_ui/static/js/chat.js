@@ -5935,6 +5935,7 @@
   function _paintLiveTextNow(textEl, final) {
     if (!textEl) return;
     if (textEl.closest && textEl.closest('.message-user')) return;
+    textEl._kzNarrationMd = null;  // this painter owns the slot now (_paintNarration)
     var liveText = _liveAnswerText();
     // Nothing to say means DO NOT PAINT, rather than paint nothing. Both
     // transports deliver a terminal frame, so the second one used to flush
@@ -9999,6 +10000,7 @@
     var TD = window.KazmaTurnDocument;
     var text = _answerFromDoc(TD, doc);
     if (!text) return;
+    textEl._kzNarrationMd = null;  // this painter owns the slot now (_paintNarration)
     // A plan feeds the RUNNING turn's narration, not the answer. This
     // painter paints every turn, including each finished one on reload.
     // Ingesting from the answer logged "Plan locked" and left a working
@@ -10240,6 +10242,7 @@
     if (status === 'done') return ti('plan_done', 'Done');
     if (status === 'blocked') return ti('plan_blocked', 'Blocked');
     if (status === 'failed') return ti('plan_failed', 'Failed');
+    if (status === 'unfinished') return ti('plan_unfinished', 'Not done');
     return '';
   }
 
@@ -10291,6 +10294,8 @@
     var TD = window.KazmaTurnDocument;
     var part = _planOfDoc(doc);
     if (!el || !TD || typeof TD.planCardHtml !== 'function' || !part) return;
+    // A finished turn's card has no running step (TD.planAtTurnEnd).
+    if (doc && (doc.status === 'done' || doc.status === 'error')) part = TD.planAtTurnEnd(part);
     var html = TD.planCardHtml(part, _planWords(), _planDir, (doc && doc.parts) || []);
     var complete = !part.waiting && part.steps.length && part.steps.every(function (step) { return step.status === 'done'; });
     if (el._kzPlanHtml === html && el._kzComplete === complete) return;
@@ -10315,6 +10320,18 @@
     });
   }
 
+  /** Narration as Markdown. A plan fence in it is the model's plan, a
+   *  thought: it stays, shown as the plan (transformRenderedForPlan), where
+   *  the answer's painter strips it (stripPlanFenceForDisplay). A closer the
+   *  model glued to its next words is closed first (splitPlanAndProse). */
+  function _narrationHTML(text) {
+    var parts = splitPlanAndProse(text);
+    var md = parts.plan
+      ? '```plan\n' + parts.plan + '\n```' + (parts.prose ? '\n\n' + parts.prose : '')
+      : String(text || '');
+    return transformRenderedForPlan(KS.markdown(_scrubDsml(md)));
+  }
+
   function _paintNarration(el, part) {
     // A tool turns the first answer slot into narration in place. A queued
     // paint or terminal flush would put the next stretch into this same node.
@@ -10328,8 +10345,18 @@
     if (el.className !== 'turn-narration') el.className = 'turn-narration';
     try { el.setAttribute('dir', 'auto'); } catch (e) { /* ignore */ }
     try { el.setAttribute('translate', 'no'); } catch (e2) { /* ignore */ }
-    if (el.textContent !== text) el.textContent = text;
     try { el.setAttribute('data-md', text); } catch (e3) { /* ignore */ }
+    // The model's Markdown reads as Markdown here too, as it did while it
+    // streamed as the answer: written as plain text it showed **Add 17 and
+    // 25:** with its asterisks (live 2026-12-15, English and Arabic).
+    if (el._kzNarrationMd === text) return;
+    try {
+      _paintHTML(el, _narrationHTML(text));
+    } catch (eMd) {
+      if (el.textContent !== text) el.textContent = text;
+      el._kzPaintedHTML = null;
+    }
+    el._kzNarrationMd = text;
     if (window.KazmaBidi) {
       try { KazmaBidi.apply(el, text); } catch (eB) { /* ignore */ }
     }

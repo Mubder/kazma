@@ -231,15 +231,23 @@ def _add_line(messages: list[dict[str, Any]], line: str) -> None:
 
 async def _say_task(led: Any, messages: list[dict[str, Any]], user_txt: str) -> None:
     """The stopped summary in place of the model's claim, or the unpriced
-    note after a done task's answer."""
+    note after a done task's answer.
+
+    A task the person's "no" ended (``task_check.declined_tools``) keeps the
+    model's answer, written after the decline, and says the summary after
+    it, once. In its place, the answer the page had streamed stayed on the
+    page as plain narration beside the summary (live 2026-12-15)."""
     from kazma_core.agent.task_check import (
+        declined_tools,
         format_stopped_task_summary,
         format_unpriced_calls_note,
     )
 
     if led.task_state == "stopped":
         summary = format_stopped_task_summary(led, user_text=user_txt)
-        if messages and messages[-1].get("role") == "assistant":
+        if declined_tools(led):
+            _add_line(messages, summary)
+        elif messages and messages[-1].get("role") == "assistant":
             messages[-1] = {**messages[-1], "content": summary}
         else:
             messages.append({"role": "assistant", "content": summary})

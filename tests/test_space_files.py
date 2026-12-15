@@ -362,7 +362,9 @@ def test_python_exec_in_a_container_sees_its_own_folder_only(matrix, enforced) -
     async def run() -> str:
         with matrix.as_a():
             root = await asyncio.to_thread(resolve_active_root)
-            (root / "note.md").write_text("a-only-word", encoding="utf-8")
+            await asyncio.to_thread((root / "note.md").write_text, "a-only-word", encoding="utf-8")
+            # POSIX keeps the host path. Windows uses a fixed container path.
+            target = path_policy.sandbox_workspace_target(str(root))
             try:
                 await asyncio.to_thread(code_exec._workspace_mounts, root)
             except RuntimeError as exc:
@@ -372,9 +374,9 @@ def test_python_exec_in_a_container_sees_its_own_folder_only(matrix, enforced) -
             return await code_exec.python_exec(
                 # Fail loudly on a missing or unreadable bind instead of
                 # silently turning every OSError into an empty successful run.
-                "print(open('/workspace/note.md').read())\n"
+                f"print(open({target + '/note.md'!r}).read())\n"
                 "import glob\n"
-                "for path in sorted(glob.glob('/workspace/**', recursive=True)):\n"
+                f"for path in sorted(glob.glob(glob.escape({target!r}) + '/**', recursive=True)):\n"
                 "    try:\n"
                 "        print(path, open(path).read())\n"
                 "    except OSError:\n"

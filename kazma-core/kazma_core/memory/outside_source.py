@@ -480,6 +480,9 @@ NOTE_WRITERS: dict[str, tuple[str, str]] = {
                      "reply they answer; a task's plan is task_plan's"),
     "kazma-core/kazma_core/agent/task_check.py:_verify_pending_claims":
         ("no words", "names the plan's next step from the plan itself"),
+    "kazma-core/kazma_core/agent/task_check.py:_block_declined_steps":
+        ("declared", "Kazma's own words naming the tool the person declined on their card, and the plan's "
+                     "next step from the plan itself; no outside text"),
     "kazma-core/kazma_core/memory/consolidator.py:_mirror_turn_to_v2":
         ("stamped", "kazma-core/kazma_core/memory/consolidator.py:remember_turn"),
     "kazma-core/kazma_core/memory/turn_reconcile.py:_reconcile_session":

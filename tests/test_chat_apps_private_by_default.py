@@ -58,13 +58,15 @@ _ENV = (
 
 
 @pytest.fixture
-def store(tmp_path, monkeypatch) -> ConfigStore:
+def store(monkeypatch) -> ConfigStore:
     """A private settings store as the process's one (the notice record and
     the owner's ids are read through ``get_config_store``)."""
     for name in _ENV:
         monkeypatch.delenv(name, raising=False)
-    cs = ConfigStore(db_path=str(tmp_path / "settings.db"), yaml_path=str(tmp_path / "none.yaml"))
-    monkeypatch.setattr(config_store_module, "_config_store", cs)
+    # The root fixture already gives this test a private settings.db.
+    # Patching the singleton again can restore that same database (including
+    # the demo tokens) after the root fixture has put the previous store back.
+    cs = config_store_module.get_config_store()
     sender_rule._forget_told_for_tests()
     yield cs
     sender_rule._forget_told_for_tests()
