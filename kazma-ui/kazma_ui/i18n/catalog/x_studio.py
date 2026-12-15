@@ -243,6 +243,29 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Reply to (tweet id or URL)",
     },
     "x_studio.compose_reply": {"en": "Reply", "ar": "رد"},
+    "x_studio.new_post": {"en": "New post", "ar": "منشور جديد"},
+    "x_studio.continue_thread": {"en": "Continue thread", "ar": "متابعة السلسلة"},
+    "x_studio.posting_as": {"en": "Post on X as", "ar": "النشر على إكس بحساب"},
+    "x_studio.verify_account": {
+        "en": "Verify your account with Test in Settings → X before publishing.",
+        "ar": "تحقّق من الحساب بزر الاختبار في الإعدادات ← إكس قبل النشر.",
+    },
+    "x_studio.invalid_target": {
+        "en": "Enter the post ID or its X link before reviewing.",
+        "ar": "أدخل معرّف المنشور أو رابطه على إكس قبل المراجعة.",
+    },
+    "x_studio.invalid_media": {
+        "en": "Check media access and provide up to four numeric media IDs.",
+        "ar": "تحقّق من صلاحية الوسائط وأدخل أربعة معرّفات رقمية كحد أقصى.",
+    },
+    "x_studio.review_changed": {
+        "en": "The account or post changed. Review it again.",
+        "ar": "تغيّر الحساب أو المنشور. راجعه مجددًا.",
+    },
+    "x_studio.hidden_marks": {
+        "en": "Invisible characters appear as ⟨U+…⟩ in this review.",
+        "ar": "تظهر الأحرف غير المرئية في المراجعة بالصيغة ⟨U+…⟩.",
+    },
     "x_studio.compose_quote": {"en": "Quote", "ar": "اقتباس"},
     "x_studio.quote_of": {"en": "Quote this post (id or URL)", "ar": "اقتبس هذه التغريدة (المعرّف أو الرابط)"},
     "x_studio.media_ids": {"en": "Media ids", "ar": "معرّفات الوسائط"},
@@ -253,13 +276,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "x_studio.alt_text_note": {
         "en": "Upload the file with alt text first. The id from that upload goes here.",
         "ar": "ارفع الملف مع النص البديل أولاً. معرّف ذلك الرفع يُكتب هنا.",
-    },
-    "x_studio.like": {"en": "Like", "ar": "إعجاب"},
-    "x_studio.repost": {"en": "Repost", "ar": "إعادة النشر"},
-    "x_studio.bookmark": {"en": "Bookmark", "ar": "إشارة مرجعية"},
-    "x_studio.attended_card": {
-        "en": "This fills the operation. The approval card sends it.",
-        "ar": "هذا يملأ العملية. بطاقة الموافقة هي التي ترسلها.",
     },
     "x_studio.quote_posts_now": {
         "en": "A quote posts now. Scheduling here is a reply.",

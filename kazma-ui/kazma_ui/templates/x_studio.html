@@ -286,8 +286,10 @@
                 x-effect="stampAr($el, text)"
                 placeholder="{{ t('x_studio.placeholder') }}"></textarea>
       <div class="xs-thread">
+        <button type="button" class="btn btn-secondary btn-sm" x-show="lastPostId && !replyToId && composeMode !== 'quote'" x-cloak
+                @click="continueThread()">{{ t('x_studio.continue_thread') }}</button>
         <button class="btn btn-sm" type="button" :class="composeMode === 'quote' ? 'btn btn-secondary' : 'btn btn-primary'"
-                @click="composeMode = 'reply'">{{ t('x_studio.compose_reply') }}</button>
+                @click="composeMode = 'reply'" x-text="replyToId ? t('x_studio.compose_reply') : t('x_studio.new_post')"></button>
         <button class="btn btn-sm" type="button" :class="composeMode === 'quote' ? 'btn btn-primary' : 'btn btn-secondary'"
                 @click="composeMode = 'quote'">{{ t('x_studio.compose_quote') }}</button>
       </div>
@@ -307,20 +309,15 @@
                  @change="quoteOf = parseTweetId(quoteOf)">
         </div>
       </div>
-      <div x-show="mediaAllowed()" x-cloak>
+      <div x-show="mediaAllowed() || mediaIds" x-cloak>
         <label for="xs-media">{{ t('x_studio.media_ids') }}</label>
         <input id="xs-media" class="form-input" type="text" x-model="mediaIds">
         <p class="xs-meta">{{ t('x_studio.alt_text_note') }}</p>
       </div>
       <p class="xs-meta" x-show="!mediaAllowed()">{{ t('x_studio.media_pending') }}</p>
-      <div class="xs-actions">
-        <button class="btn btn-secondary btn-sm" type="button" @click="fillAttended('likePost')">{{ t('x_studio.like') }}</button>
-        <button class="btn btn-secondary btn-sm" type="button" @click="fillAttended('repostPost')">{{ t('x_studio.repost') }}</button>
-        <button class="btn btn-secondary btn-sm" type="button" @click="fillAttended('createUsersBookmark')">{{ t('x_studio.bookmark') }}</button>
-      </div>
-      <p class="xs-meta" x-show="attendedOperation" x-cloak>{{ t('x_studio.attended_card') }} <span translate="no" x-text="attendedOperation"></span></p>
+      <p class="xs-meta" x-show="status.can_post && !status.verified_account_id" x-cloak>{{ t('x_studio.verify_account') }}</p>
       <div class="xs-counts">
-        <span class="badge badge-neutral xs-pill" x-show="replyToId" x-cloak
+        <span class="badge badge-neutral xs-pill" x-show="replyToId && composeMode !== 'quote'" x-cloak
               x-text="t('x_studio.thread_on') + ' ' + replyToId"></span>
         <span :class="preview.chars > preview.max_chars ? 'over' : ''"
               x-text="(preview.chars || 0) + '/' + (preview.max_chars || 280)"></span>
@@ -329,12 +326,12 @@
         <span x-text="'$' + (preview.cashtags ? preview.cashtags.length : 0)"></span>
       </div>
       <div class="xs-actions">
-        <button class="btn btn-primary" :disabled="busy || !status.can_post" @click="postNow()">{{ t('x_studio.post_now') }}</button>
+        <button class="btn btn-primary" :disabled="busy || !status.can_post || !status.verified_account_id" @click="postNow()">{{ t('x_studio.post_now') }}</button>
         <div class="when">
           <label for="xs-when">{{ t('x_studio.when') }}</label>
           <input id="xs-when" class="form-input" type="datetime-local" x-model="when">
         </div>
-        <button class="btn btn-secondary" :disabled="busy || !status.can_post" @click="schedule()">{{ t('x_studio.schedule') }}</button>
+        <button class="btn btn-secondary" :disabled="busy || !status.can_post || !status.verified_account_id" @click="schedule()">{{ t('x_studio.schedule') }}</button>
       </div>
       <div class="xs-reason" translate="no" x-show="preview.allow === false && text.trim()" x-cloak x-text="preview.reason"></div>
     </div>

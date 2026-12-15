@@ -50,11 +50,13 @@ def studio_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 @pytest.fixture()
 def client(studio_env):
+    from kazma_ui.scheduled_api import create_scheduled_router
     from kazma_ui.x_api import protected_router, router
 
     app = FastAPI()
     app.include_router(router)
     app.include_router(protected_router)
+    app.include_router(create_scheduled_router(None, None))
     with TestClient(app) as c:
         yield c
 
@@ -132,6 +134,40 @@ async def test_publish_generic_exception_is_sanitized(
     assert "SECRET" not in err
     assert "traceback" not in err.lower()
     assert "X request failed" in err
+
+
+@pytest.mark.parametrize("endpoint", ["/api/x/post", "/api/scheduled/x"])
+def test_studio_review_binds_account_and_exact_saved_text(client, tmp_path, monkeypatch, endpoint):
+    from kazma_core.agent.artifacts import ArtifactStore
+    from kazma_core.x_api import publication_service
+
+    store = ArtifactStore(tmp_path / "proposals.db")
+    saved = store.save_proposal("default", "thread-a", "tweets", ["نص معتمد"])
+    monkeypatch.setattr("kazma_core.agent.artifacts.get_artifact_store", lambda: store)
+    payload = {"text": "نص معتمد", "proposal_id": saved["items"][0]["id"], "expected_account_id": "123"}
+    if endpoint.endswith("/x"):
+        payload["when"] = "1h"
+    attempts = []
+    reserve = publication_service._reserve
+
+    def track(cfg, **kwargs):
+        attempts.append(cfg.account_id)
+        return reserve(cfg, **kwargs)
+
+    class Stub:
+        async def create_tweet(self, text, reply_to_id=""):
+            return {"id": "12345", "text": text}
+
+    monkeypatch.setattr(publication_service, "_reserve", track)
+    monkeypatch.setattr(publication_service, "_client", lambda cfg: Stub())
+    for change in ({"expected_account_id": "456"}, {"text": "another draft"}):
+        refused = client.post(endpoint, json={**payload, **change}, headers=_CSRF)
+        assert refused.status_code in (400, 409), refused.text
+        assert refused.json()["ok"] is False
+        assert not attempts
+    approved = client.post(endpoint, json=payload, headers=_CSRF)
+    assert approved.status_code == 200, approved.text
+    assert attempts == ["123"]
 
 
 def test_post_now_csrf_required(client) -> None:

@@ -9,7 +9,7 @@ function xStudioPage() {
     composeMode: 'reply',
     quoteOf: '',
     mediaIds: '',
-    attendedOperation: '',
+    lastPostId: '',
     proposalId: '',
     _draftText: '',
     _intentKey: '',
@@ -525,7 +525,7 @@ function xStudioPage() {
       if (this.$watch) {
         this.$watch('when', () => this.queueComposerSave());
         this.$watch('replyToId', () => { this.queueComposerSave(); this.onInput(); });
-        this.$watch('composeMode', () => this.queueComposerSave());
+        this.$watch('composeMode', () => this.onInput());
         this.$watch('quoteOf', () => this.queueComposerSave());
         this.$watch('mediaIds', () => this.queueComposerSave());
         this.$watch('threadSegments', () => this.queueComposerSave());
@@ -728,9 +728,8 @@ function xStudioPage() {
 
     parseTweetId(raw) {
       const s = String(raw || '').trim();
-      if (!s) return '';
-      const m = s.match(/status(?:es)?\/(\d+)/i) || s.match(/^(\d+)$/);
-      return m ? m[1] : s;
+      const match = s.match(/^https?:\/\/(?:(?:www|mobile)\.)?(?:x|twitter)\.com\/(?:[\w]{1,15}|i\/web)\/status(?:es)?\/(\d{1,20})(?:[/?#].*)?$/i);
+      return match ? match[1] : s;
     },
 
     mediaAllowed() {
@@ -738,19 +737,56 @@ function xStudioPage() {
     },
 
     _mediaList() {
-      return String(this.mediaIds || '').split(/[\s,]+/).map((part) => part.trim()).filter((part) => /^\d+$/.test(part)).slice(0, 4);
+      return String(this.mediaIds || '').split(/[\s,]+/).filter(Boolean);
     },
 
-    fillAttended(operationId) {
-      const attended = ['likePost', 'repostPost', 'createUsersBookmark'];
-      if (!attended.includes(operationId)) return;
-      this.attendedOperation = operationId;
-      window.showToast(this.t('x_studio.attended_card'), 'info');
+    _reviewMessage(payload) {
+      const label = payload.quote_tweet_id ? 'x_studio.compose_quote'
+        : payload.reply_to_id ? 'x_studio.compose_reply' : 'x_studio.new_post';
+      const target = payload.quote_tweet_id || payload.reply_to_id;
+      const lines = [this.t(label) + (target ? ' · ' + target : ''),
+        this.t('x_studio.posting_as') + ' ' + (this.status.handle || '') + ' (' + payload.expected_account_id + ')'];
+      if (payload.media_ids) lines.push(this.t('x_studio.media_ids') + ' · ' + payload.media_ids.join(', '));
+      if (payload.when) lines.push(this.fmtWhen(payload.when), payload.when);
+      const [body, marks] = window.KazmaBidi ? window.KazmaBidi.markHidden(payload.text) : [payload.text, 0];
+      if (marks) lines.push(this.t('x_studio.hidden_marks'));
+      return body + '\n\n' + lines.join('\n');
+    },
+
+    _reviewProblem() {
+      if (!this.status.can_post || !this.status.verified_account_id) return 'x_studio.verify_account';
+      const quote = this.composeMode === 'quote';
+      const target = this.parseTweetId(quote ? this.quoteOf : this.replyToId);
+      if ((quote || target) && !/^\d{1,20}$/.test(target)) return 'x_studio.invalid_target';
+      const media = this._mediaList();
+      if (media.length && (!this.mediaAllowed() || media.length > 4 || media.some(id => !/^\d{1,20}$/.test(id)))) {
+        return 'x_studio.invalid_media';
+      }
+      return '';
+    },
+
+    async _confirmPublication(payload) {
+      const issue = this._reviewProblem();
+      if (issue) {
+        window.showToast(this.t(issue), 'error');
+        return false;
+      }
+      const verb = this.t(payload.when ? 'x_studio.schedule' : 'x_studio.post_now');
+      const accepted = await window.kazmaConfirm({
+        title: verb, message: this._reviewMessage(payload), confirmText: verb
+      });
+      if (!accepted) return false;
+      if (this._samePost(payload)) return true;
+      window.showToast(this.t('x_studio.review_changed'), 'error');
+      return false;
     },
 
     _samePost(payload) {
+      if (this._reviewProblem() || this._destroyed) return false;
+      if (payload.when && this.when !== this.toLocalInput(payload.when)) return false;
       const now = this._payload();
       return payload.text === now.text
+        && payload.expected_account_id === now.expected_account_id
         && payload.reply_to_id === now.reply_to_id
         && (payload.quote_tweet_id || '') === (now.quote_tweet_id || '')
         && JSON.stringify(payload.media_ids || []) === JSON.stringify(now.media_ids || [])
@@ -779,7 +815,7 @@ function xStudioPage() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             text: this.text || '',
-            reply_to_id: this.parseTweetId(this.replyToId),
+            reply_to_id: this.composeMode === 'quote' ? '' : this.parseTweetId(this.replyToId),
           }),
         });
         const data = await resp.json().catch(() => ({}));
@@ -993,6 +1029,8 @@ function xStudioPage() {
     },
 
     useDraft(d) {
+      this.clearThread();
+      this.mediaIds = '';
       this.text = (d && d.text) || '';
       this.proposalId = (d && (d.id || d.proposal_id)) || '';
       this._draftText = this.text;
@@ -1000,16 +1038,24 @@ function xStudioPage() {
     },
 
     clearThread() {
+      this.composeMode = 'reply';
+      this.quoteOf = '';
       this.replyToId = '';
     },
 
+    continueThread() {
+      if (this.lastPostId) this.replyTo({ tweet_id: this.lastPostId });
+    },
+
     replyTo(entry) {
+      this.clearThread();
       this.replyToId = this.parseTweetId((entry && entry.tweet_id) || '');
     },
 
     _payload() {
       const quoteMode = this.composeMode === 'quote';
       const body = {
+        expected_account_id: this.status.verified_account_id,
         text: (this.text || '').trim(),
         reply_to_id: quoteMode ? '' : this.parseTweetId(this.replyToId),
         quote_tweet_id: quoteMode ? this.parseTweetId(this.quoteOf) : '',
@@ -1028,16 +1074,15 @@ function xStudioPage() {
       return body;
     },
 
-    _resetComposer(nextReplyId) {
+    _resetComposer() {
       this.text = '';
       this.proposalId = '';
       this._draftText = '';
       this._intentKey = '';
       this._intentSignature = '';
-      this.composeMode = 'reply';
-      this.quoteOf = '';
+      this.clearThread();
       this.mediaIds = '';
-      if (nextReplyId) this.replyToId = String(nextReplyId);
+      this.when = this._defaultWhen();
       this.onInput();
     },
 
@@ -1051,18 +1096,15 @@ function xStudioPage() {
       }
       this.busy = true;
       try {
-      const ok = await window.kazmaConfirm({
-        title: this.t('x_studio.post_now'),
-        message: this.t('x_studio.confirm_post') + '\n\n' + body,
-        confirmText: this.t('x_studio.post_now'),
-      });
-      if (!ok) return;
-      if (!this._samePost(payload)) return;
+        if (!await this._confirmPublication(payload)) return;
         const resp = await this._mutating('POST', '/api/x/post', payload);
         const data = await resp.json().catch(() => ({}));
-        if (resp.ok && data.ok) {
+        if (resp.ok && data.ok === true && data.posted === true) {
           window.showToast(this.t('x_studio.posted'), 'success');
-          if (this._samePost(payload)) this._resetComposer(data.tweet_id || "");
+          if (this._samePost(payload)) {
+            this.lastPostId = String(data.tweet_id || '');
+            this._resetComposer();
+          }
           await Promise.all([this.loadStatus(), this.loadAudit(), this.loadDrafts()]);
         } else {
           window.showToast(data.error || data.reason || this.t('x_studio.post_failed'), 'error');
@@ -1100,11 +1142,12 @@ function xStudioPage() {
         delete payload.quote_tweet_id;
         delete payload.media_ids;
         payload.when = whenIso;
+        if (!await this._confirmPublication(payload)) return;
         const resp = await this._mutating('POST', '/api/scheduled/x', payload);
         const data = await resp.json().catch(() => ({}));
-        if (resp.ok && data.ok !== false) {
+        if (resp.ok && data.ok === true && data.scheduled === true) {
           window.showToast(this.t('x_studio.scheduled_ok'), 'success');
-          if (payload.text === (this.text || "").trim() && payload.reply_to_id === this.parseTweetId(this.replyToId)) this._resetComposer(this.parseTweetId(this.replyToId));
+          if (this._samePost(payload)) this._resetComposer();
           await Promise.all([this.loadQueue(), this.loadDrafts()]);
         } else {
           window.showToast(data.error || this.t('x_studio.schedule_failed'), 'error');

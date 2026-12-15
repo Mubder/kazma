@@ -97,9 +97,9 @@ space is refused on save and ignored while drafting.
 
 تقرأ مراقبة الإشارات حتى ثلاث صفحات. الصفحة الأقصر من الحجم المطلوب هي النهاية، حتى لو أرسل X رمز الصفحة التالية. انتظار حد المعدل لا يُحسب عطلاً. البث المرشّح يبقى متوقفاً.
 
-A quote or a photo is attended. The operator chooses Quote rather than Reply, then approves the post. Harbor may quote a Northwind post that way. A photo needs alt text, and the attach control stays off until a capability check allows media. A like, a repost, or a bookmark only fills the operation id; the approval card is what sends it. Auto mode does not post a quote or a photo.
+A quote or a photo requires review. Harbor can quote a Northwind post by choosing Quote, checking its destination and confirming. A photo needs alt text and verified media access. The composer has no like, repost or bookmark buttons. Automatic replies do not include quotes or photos.
 
-الاقتباس والصورة يحتاجان حضور المشغّل. يختار المشغّل اقتباسًا بدل الرد، ثم يوافق على المنشور. يستطيع Harbor أن يقتبس منشور Northwind بهذه الطريقة. الصورة تحتاج نصًا بديلًا، ويبقى الإرفاق متوقفًا حتى يسمح فحص القدرة بالوسائط. الإعجاب وإعادة النشر والإشارة المرجعية تملأ معرّف العملية فقط، وبطاقة الموافقة هي التي ترسلها. الوضع التلقائي لا ينشر اقتباسًا ولا صورة.
+يحتاج الاقتباس والصورة إلى مراجعة. يستطيع Harbor اقتباس منشور Northwind بعد اختيار الاقتباس والتحقّق من الوجهة وتأكيد النشر. تحتاج الصورة إلى نص بديل وصلاحية وسائط مؤكّدة. لا توجد أزرار للإعجاب أو إعادة النشر أو الحفظ في محرّر المنشورات. لا تتضمّن الردود التلقائية اقتباسات أو صورًا.
 
 Conversations can filter Informative, a composed reply, and Context incomplete. An Objective row has no subject and was not skipped. Harbor can be Support while Northwind is Against in the same reply. An Informative miss stays the fixed line, in English or Arabic: the answer is not in the selected notes. Auto stays off until a release report is approved. Informative auto also needs that fixed line in the shadow report. Support and Against do not wait for a stack of articles.
 

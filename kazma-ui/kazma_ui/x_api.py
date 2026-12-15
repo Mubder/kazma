@@ -41,6 +41,7 @@ class XPreviewBody(BaseModel):
 
 class XPostBody(BaseModel):
     text: str = Field(..., min_length=1)
+    expected_account_id: str | None = Field(default=None, pattern=r"^[0-9]{1,20}$")
     reply_to_id: str = Field(default="")
     proposal_id: str = Field(default="")
     idempotency_key: str = Field(default="", max_length=200)
@@ -513,6 +514,8 @@ async def x_post_now(body: XPostBody) -> JSONResponse:
                 status_code=400,
             )
         meta: dict[str, Any] = {"proposal_id": proposal_ref}
+        if body.expected_account_id is not None:
+            meta["studio_review"] = (body.expected_account_id, body.text.strip())
         if media:
             meta["media_ids"] = media
         ok, payload = await publish_x_post(

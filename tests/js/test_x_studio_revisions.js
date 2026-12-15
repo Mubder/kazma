@@ -68,6 +68,7 @@ const deferred = () => {
 
   page = xStudioPage();
   page.text = "Reviewed post";
+  page.status = { can_post: true, handle: "@demo", verified_account_id: "123" };
   const confirm = deferred();
   let confirmations = 0, sends = 0;
   global.kazmaConfirm = () => { confirmations++; return confirm.promise; };
@@ -81,6 +82,73 @@ const deferred = () => {
   await pending;
   assert.strictEqual(sends, 0);
   assert.strictEqual(page.busy, false);
+
+  function composer() {
+    return Object.assign(xStudioPage(), {
+      status: { can_post: true, handle: "@demo", verified_account_id: "123" },
+      text: "مرحبا", when: "2031-06-02T12:00",
+      onInput() {}, loadDrafts() {}, loadQueue() {}, loadStatus() {}, loadAudit() {}
+    });
+  }
+  for (const method of ["postNow", "schedule"]) {
+    page = composer();
+    page.replyTo({ tweet_id: "654" });
+    let prompt, sent;
+    global.kazmaConfirm = async options => { prompt = options; return true; };
+    page._mutating = async (_, url, payload) => {
+      sent = payload;
+      return response({ ok: true, posted: true, scheduled: true, tweet_id: "789" });
+    };
+    await page[method]();
+    assert.strictEqual(page.replyToId, "", "Never continue a thread implicitly");
+    assert.strictEqual(page.text, "");
+    assert.strictEqual(sent.reply_to_id, "654");
+    assert.strictEqual(sent.expected_account_id, "123");
+    for (const part of ["@demo", "123", "654", "مرحبا"]) assert(prompt.message.includes(part));
+    if (method === "schedule") assert(prompt.message.includes(sent.when));
+    else {
+      page.continueThread();
+      assert.strictEqual(page.replyToId, "789");
+    }
+    for (const change of [
+      p => { p.status.verified_account_id = "456"; },
+      p => { p.replyToId = "789"; },
+      p => { p.composeMode = "quote"; p.quoteOf = "555"; },
+      p => { p.mediaIds = "456"; },
+      ...(method === "schedule" ? [p => { p.when = "2031-07-02T12:00"; }] : [])
+    ]) {
+      page = composer();
+      let attempted = false;
+      global.kazmaConfirm = async () => { change(page); return true; };
+      page._mutating = async () => { attempted = true; return response({ ok: true }); };
+      await page[method]();
+      assert(!attempted);
+      assert.strictEqual(page.text, "مرحبا");
+    }
+  }
+  page = composer();
+  page.composeMode = "quote";
+  page.quoteOf = "https://x.com/example/status/456";
+  page.health = { capabilities: { media: "allowed" } };
+  page.mediaIds = "777, 888";
+  let shown;
+  global.kazmaConfirm = async options => { shown = options.message; return false; };
+  await page.postNow();
+  for (const value of ["456", "777", "888"]) assert(shown.includes(value));
+  for (const invalid of ["", "bad", "https://unrelated.test/status/777"]) {
+    page.quoteOf = invalid;
+    shown = null;
+    await page.postNow();
+    assert.strictEqual(shown, null);
+  }
+  page = composer();
+  page.replyTo({ tweet_id: "660" });
+  page.useDraft({ id: "a", text: "standalone" });
+  assert.strictEqual(page.replyToId, "");
+  page._mutating = async () => response({});
+  global.kazmaConfirm = async () => true;
+  await page.schedule();
+  assert.strictEqual(page.text, "standalone");
 
   page = xStudioPage();
   const approveConfirm = deferred();

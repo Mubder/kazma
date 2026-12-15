@@ -85,7 +85,8 @@ The Web operator surface for posting. Alpine page `xStudioPage()` (`static/js/x_
 - **Reference documents** (Settings → X, `connectors.x.drafting.reference_files`): up to three text files, one path per line, relative to the active workspace or absolute. Generate reads them whole every time, so an edited file is used at the next draft. The drafter gets them as the facts its posts may state, keeping their limits and status words, and the fact check gets them as evidence a claim can cite. They hold at most 40,000 characters together. A named file that cannot be read stops the draft before any model call, and Settings warns when you save one. To draft posts about Kazma itself, name `docs/docs/guide/what-is-kazma.md`. The Composer shows which files a draft was written from (`x_api/references.py`).
 - **Post length** (Settings → X, `connectors.x.drafting.post_length`): short (one sentence), standard (up to two) or full (as many sentences as the post needs; the default), always within X's limit. It is the length in the language contract the drafter and every check read, for posts written by Generate and by `x_draft_posts`; replies keep **Reply length**. Posts took the reply length until 2026-10-26, and the safety check rejected a three-sentence post for it.
 - **Thinking models**: every X model call (drafting and the checks) asks the model for its answer without hidden reasoning, where the provider has a switch for it (DeepSeek's API does). Each call's token limit is sized for the answer, and a thinking model's reasoning counts against it: with `deepseek-flash` the evidence check spent its whole limit thinking and returned nothing. A check whose reply is still cut off says "cut off at its token limit".
-- **Reply-to** accepts a tweet id or an `x.com/…/status/…` URL. After a successful Post now, the composer hops onto the new tweet id so the next send is a thread hop. **Clear thread** drops it.
+- **Reply to** accepts a numeric post ID or an X post URL. Choose **Quote** for an immediate quote. After publication the next draft starts independently. **Continue thread** targets the post just published. Loading a saved text draft clears the previous target and media.
+- **Review** shows the text, account ID, action, target and any media IDs. Scheduling also shows the time in the browser's zone and UTC. Verify the account in Settings first. If the account or saved text changed, reload and review again.
 - **Use** on a saved `save_proposal` draft stamps `proposal_id`. On post or schedule the **stored** text wins over whatever is in the box; then **that draft** is marked used (posted or scheduled, with the tweet or booking id). Its siblings in the same set stay in **Drafts** — until 2026-09-25 posting one draft hid the whole set, and a partly posted set aged out on the 14-day clock meant for spent ones. Editing the box after Use clears the id on the client so a later type-in is not rewritten. An id that does not name exactly one saved draft (unknown, or a bare id of a multi-draft set) returns **400** — one post, one draft, the same rule the chat gate applies.
 
 **Planner (X-only)**
@@ -96,7 +97,7 @@ The Web operator surface for posting. Alpine page `xStudioPage()` (`static/js/x_
 - **Audit** from `GET /api/x/audit` (`x_audit.db`).
 - **All clocks** → `/scheduled` (cron + X together). The Studio queue stays X-only so a reminder job does not sit next to a tweet.
 
-Not in this version: media, polls, quote tweets, likes, follows, DMs, scrape, recurring identical tweets, native X schedule API.
+The composer supports immediate quotes. It offers media IDs only when access has been verified. Scheduling from this composer is limited to text posts and replies. The composer has no engagement controls.
 
 ## Fail-safes (X rules / ToU)
 

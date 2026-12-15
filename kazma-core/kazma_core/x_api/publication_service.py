@@ -625,6 +625,18 @@ async def _dispatch_operation(ident: str, *, cfg: XConfig | None = None) -> tupl
     return _result(await asyncio.to_thread(store.get, ident, tenant_id=tenant), repair_needed=bool(repair["failed"]))
 
 
+def _studio_review_problem(meta: dict[str, Any], cfg: XConfig, text: str) -> str:
+    """Compare the displayed account and draft against the actual reservation inputs.
+
+    Older API clients and chat tools have no Studio dialog. Never persist a
+    second copy of its text in operation metadata.
+    """
+    review = meta.pop("studio_review", None)
+    if review is not None and review != (cfg.account_id, text):
+        return "The X account or saved draft changed. Refresh X Studio and review the post again."
+    return ""
+
+
 async def publish(*, text: str, reply_to_id: str = "", idempotency_key: str = "",
                   origin: str = "immediate", origin_ref: str = "", metadata: dict[str, Any] | None = None) -> tuple[bool, dict[str, Any]]:
     from kazma_core.x_api.policy import evaluate_post
@@ -635,7 +647,7 @@ async def publish(*, text: str, reply_to_id: str = "", idempotency_key: str = ""
     if not decision.allow:
         return False, {"posted": False, "outcome": "not_sent", "error": decision.reason}
     meta = {"handle": cfg.handle, **(metadata or {})}
-    problem = _quote_problem(meta, reply_to_id)
+    problem = _studio_review_problem(meta, cfg, body) or _quote_problem(meta, reply_to_id)
     if problem:
         return False, {"posted": False, "outcome": "not_sent", "error": problem}
     media_ids = meta.get("media_ids")
@@ -719,7 +731,7 @@ def schedule(*, text: str, fire_at: float, reply_to_id: str = "", idempotency_ke
     if not decision.allow:
         return False, {"error": decision.reason}
     meta = dict(metadata or {})
-    problem = _quote_problem(meta, reply_to_id) or _media_hold(meta)
+    problem = _studio_review_problem(meta, cfg, body) or _quote_problem(meta, reply_to_id) or _media_hold(meta)
     if problem:
         return False, {"error": problem}
     quote = _quote_id(meta)

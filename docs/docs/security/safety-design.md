@@ -63,6 +63,10 @@ app the turn came from. A tool with no tier is treated as dangerous.
   window covers them, and their card offers "Approve once" only. A draft is
   published only after the person has seen it in an earlier turn, on a card
   that says it publishes.
+- **Review the destination on X.** The Studio composer confirms the account,
+  text, action, target, media IDs and schedule. Its reviewed posts and bookings
+  fail before reservation if the verified account or saved draft text changed.
+  Clients without a Studio review retain their existing approval contract.
 - **Reading the web after reading untrusted text asks.** Once a turn has
   read outside text, a fetch of an address the person did not name and no
   search found asks first, so a page cannot quietly send your data to
