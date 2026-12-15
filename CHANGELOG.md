@@ -2,6 +2,32 @@
 
 **December 2026**
 
+## The Arabic pages say كاظمه everywhere (2026-12-15)
+
+**Web UI** · Every Arabic text and tab title names Kazma كاظمه instead of the Latin "Kazma".
+
+404 Arabic texts and 20 page titles still wrote the name in Latin letters. Kazma Watch and technical names such as KazmaAI stay as written. A check keeps the Latin name out of Arabic text.
+
+## Memory tidy-up: the model answers, and a project note is no secret (2026-12-15)
+
+**Memory** · A memory review now gets the model's proposals, says when a part came back empty, and no longer proposes to forget a note that only mentions an app id.
+
+<details>
+<summary>Details</summary>
+
+- Each review call asks the model not to reason first. DeepSeek's model reasoned by default and spent the whole answer budget on it, so a review paid for its calls and read nothing back.
+- A part that comes back with no answer is the review's stated reason on the page, in English and Arabic.
+- A fact counts as a secret only when its value stands close to a credential word; an app id or a bot id is public and no longer counts.
+- Stop works even when pressed before the section has read the running review.
+
+</details>
+
+## Scheduled works on every visit through the side menu (2026-12-15)
+
+**Web UI** · Opening Scheduled a second time from the side menu no longer stops its page with an error.
+
+The side menu runs a page's script again on each visit; Scheduled declared three names in a way that cannot be declared twice, so its second visit failed. A check now keeps every page script safe to run again.
+
 ## The account button shows your name and your role (2026-12-15)
 
 **Web UI** · The account button at the foot of the menu shows the name you choose in My account and your role as a coloured badge.
