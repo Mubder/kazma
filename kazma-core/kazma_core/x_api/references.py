@@ -174,6 +174,7 @@ def proposal_sources(ref: str, text: str) -> dict[str, Any] | None:
 def source_review_hold(basis: dict[str, Any] | None, *, due_at: float = 0) -> str:
     """Read only currently approved paths, through the same workspace checks as drafting."""
     from kazma_core.x_api.evidence import source_hold
+    from kazma_core.x_api.governance import REASONS
     from kazma_core.x_api.stance import get_reply_config
 
     if basis is None:
@@ -181,18 +182,18 @@ def source_review_hold(basis: dict[str, Any] | None, *, due_at: float = 0) -> st
     cfg = get_reply_config()
     subject = cfg.subject_by_id(basis["subject"]) if basis["subject"] else None
     if basis["subject"] and (not subject or not subject.allow_draft or subject.revision != basis["revision"]):
-        return "The source policy changed. Generate and review a fresh draft."
+        return REASONS["source_policy"]
     try:
         docs = load_references(cfg.drafting_references)
     except (OSError, ValueError, PermissionError):
-        return "A reviewed source is no longer accessible. Check the approved references."
+        return REASONS["source_access"]
     if not docs or _manifest([doc.summary() for doc in docs]) != basis["manifest"]:
-        return "The references changed. Generate and review a fresh draft."
+        return REASONS["source_changed"]
     age = subject.evidence_max_age_days if subject else 30
     now = time.time()
     for doc in docs:
         evidence = doc.evidence()
         if (source_hold(evidence, max_age_days=age, now=now)
                 or due_at > now and source_hold(evidence, max_age_days=age, now=due_at)):
-            return "A source would be stale at publication. Refresh the references and review a fresh draft."
+            return REASONS["source_stale"]
     return ""

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
+    "x_studio.policy_hold": {"en": "Held before sending", "ar": "عُلّق قبل الإرسال"},
     "x_studio.campaign_rate_error": {"en": "Enter a whole number of US cents between 0 and 100,000,000, or clear the rate to save.", "ar": "أدخل عددًا صحيحًا من السنتات الأمريكية بين ٠ و١٠٠٬٠٠٠٬٠٠٠ أو امسح السعر للحفظ."},
     "x_studio.campaign_start": {"en": "Plan a campaign", "ar": "خطّط لحملة"},
     "x_studio.campaign_title": {"en": "Campaign plan", "ar": "خطة الحملة"},

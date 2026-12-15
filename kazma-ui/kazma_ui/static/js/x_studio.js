@@ -105,7 +105,7 @@ function xStudioPage() {
 
     get auditRows() {
       if (!this.auditWritesOnly) return this.audit;
-      const writes = ['post', 'reply', 'delete'];
+      const writes = ['post', 'reply', 'delete', 'policy_hold'];
       return (this.audit || []).filter(function (e) {
         return writes.indexOf((e && e.action) || '') !== -1;
       });
@@ -1283,7 +1283,9 @@ function xStudioPage() {
           bits.push(window.KazmaFormat ? window.KazmaFormat.dateTime(entry.ts) : String(entry.ts));
         } catch (_e) { bits.push(String(entry.ts)); }
       }
-      if (entry.status && entry.status !== 'success') {
+      if (entry.action === 'policy_hold') {
+        bits.push(this.t('x_studio.policy_hold'));
+      } else if (entry.status && entry.status !== 'success') {
         bits.push(String(entry.status).toUpperCase());
       }
       if (entry.http_status && Number(entry.http_status) >= 400) {

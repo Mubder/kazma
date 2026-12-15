@@ -91,12 +91,14 @@ def test_invalid_controls_are_rejected(body):
         gov.Controls.model_validate(body)
 
 
-async def test_every_http_write_is_refused_while_paused_but_reads_still_work(monkeypatch):
-    from kazma_core.x_api import ai_budget
+async def test_every_http_write_is_refused_while_paused_but_reads_still_work(monkeypatch, tmp_path):
+    from kazma_core.x_api import ai_budget, audit
     from kazma_core.x_api.client import XApiError, XClient
     from kazma_core.x_api.config import XCredentials
 
     requests = []
+    store = audit.XAuditLog(tmp_path / "audit.db")
+    monkeypatch.setattr(audit, "_audit", store)
     real = httpx.AsyncClient
 
     async def response(request):
@@ -109,10 +111,33 @@ async def test_every_http_write_is_refused_while_paused_but_reads_still_work(mon
     client = XClient(XCredentials("a", "b", "c", "d"))
     for method in ("POST", "PUT", "DELETE", "PATCH"):
         with pytest.raises(XApiError, match="paused") as error:
-            await client._request(method, "/2/test")
+            await client._request(method, "/2/test", json_body={"text": "never log this"})
         assert error.value.outcome == "not_sent"
+    entries = store.query(action="policy_hold")
+    assert len(entries) == 4
+    for entry in entries:
+        assert entry["policy_code"] == "pause_all" and entry["stage"] == "transport"
+        assert "paused" in entry["error_detail"] and "متوقفة" in entry["error_detail"]
+        assert "never log this" not in str(entry) and not entry["request_body"] and not entry["endpoint"]
     await client.verify_credentials()
     assert requests == ["GET"]
     monkeypatch.setattr(gov, "load_policy", gov.Policy)
     await client._request("POST", "/2/test")
     assert requests == ["GET", "POST"]
+
+
+def test_hold_audit_is_space_bound_and_keeps_free_text_out(tmp_path, monkeypatch):
+    from kazma_core.tenant_context import tenant_scope
+    from kazma_core.x_api import audit
+
+    store = audit.XAuditLog(tmp_path / "audit.db")
+    monkeypatch.setattr(audit, "_audit", store)
+    with tenant_scope("one"):
+        gov.record_hold("private reason", "reserve")
+        assert store.query()[0]["policy_code"] == "other"
+        assert "private reason" not in str(store.query())
+    with tenant_scope("two"):
+        assert not store.query()
+        monkeypatch.setenv("KAZMA_X_SHADOW", "1")
+        gov.record_hold(gov.REASONS["opt_out"], "reply")
+        assert not store.query()

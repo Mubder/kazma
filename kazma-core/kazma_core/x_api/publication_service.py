@@ -14,6 +14,7 @@ from typing import Any
 from kazma_core.x_api.account_binding import credential_revision, record_account
 from kazma_core.x_api.client import XApiError, XWriteHeld
 from kazma_core.x_api.config import XConfig
+from kazma_core.x_api.governance import REASONS, record_hold
 from kazma_core.x_api.ownership import x_tenant_id
 from kazma_core.x_api.publication_store import (
     PublicationConflictError,
@@ -99,17 +100,18 @@ def update_schedule(ident: str, *, expected_version: int, action: str, due_at: f
         metadata = json.loads(row["metadata"])
         stale = source_review_hold(metadata.get("source_review"), due_at=due_at)
         if stale:
-            raise PublicationPolicyError(stale)
+            raise PublicationPolicyError(record_hold(stale, "reschedule", ident))
         expected = metadata.get("expected_audience")
         if expected and expected != cfg.audience:
-            raise PublicationPolicyError("The verified audience changed. Cancel this booking and review a new one.")
+            raise PublicationPolicyError(record_hold(REASONS["audience"], "reschedule", ident))
         if _media_ids(row):
             from kazma_core.x_api.media_receipts import attachment_hold
 
             expired = attachment_hold(_media_ids(row), due_at=due_at)
             if expired:
-                raise PublicationPolicyError(expired)
-        hold = hold_reason(Action(scheduled=True, booking=True, reviewed_at=time.time(), due_at=due_at))
+                raise PublicationPolicyError(record_hold(expired, "reschedule", ident))
+        hold = hold_reason(Action(scheduled=True, booking=True, reviewed_at=time.time(), due_at=due_at),
+                           stage="reschedule", operation_id=ident)
         if hold:
             raise PublicationPolicyError(hold)
         changed = store.reschedule(ident, tenant_id=tenant, expected_version=expected_version,
@@ -198,7 +200,7 @@ def _reserve(cfg: XConfig, *, text: str, reply_to_id: str, due_at: float,
         if basis:
             stale = source_review_hold(basis, due_at=due_at)
             if stale:
-                raise PublicationPolicyError(stale)
+                raise PublicationPolicyError(record_hold(stale, "reserve"))
             metadata["source_review"] = basis
     if origin == "reply" and not metadata.get("summon_id"):
         raise PublicationPolicyError("A reply requires a stored summon.")
@@ -231,11 +233,12 @@ def _reserve(cfg: XConfig, *, text: str, reply_to_id: str, due_at: float,
                 metadata.update(approval_actor=before["decision_actor"], approval_revision=before["revision"])
         hold = dispatch_hold(rec, automatic=not metadata.get("approval_actor"))
         if hold:
-            raise PublicationPolicyError(hold)
+            raise PublicationPolicyError(record_hold(hold, "reply"))
         metadata.update(reply_target=rec.target_handle, reply_conversation=rec.parent_id,
                         operator_summon=get_reply_config().is_trusted_summoner(rec.summoner))
     held = hold_reason(Action(automatic_reply=origin == "reply" and not metadata.get("approval_actor"),
-                              scheduled=origin == "schedule", booking=True, reviewed_at=time.time(), due_at=due_at))
+                              scheduled=origin == "schedule", booking=True, reviewed_at=time.time(), due_at=due_at),
+                       stage="reserve")
     if held:
         raise PublicationPolicyError(held)
     _backfill(cfg)
@@ -496,7 +499,7 @@ def _media_hold(metadata: dict[str, Any], *, due_at: float = 0) -> str:
         return ""
     from kazma_core.x_api.media_receipts import attachment_hold
 
-    return attachment_hold(ids, due_at=due_at)
+    return record_hold(attachment_hold(ids, due_at=due_at), "attachment")
 
 
 def _quote_from_row(row: dict[str, Any]) -> str:
@@ -595,7 +598,7 @@ async def _dispatch_operation(ident: str, *, cfg: XConfig | None = None) -> tupl
         ok, result = _result(row, repair_needed=bool(repair.get("failed")))
         return ok, {**result, "replayed": True}
     action = action_for(row)
-    held = await asyncio.to_thread(hold_reason, action)
+    held = await asyncio.to_thread(hold_reason, action, stage="claim", operation_id=ident)
     if held:
         await asyncio.to_thread(store.hold, ident, tenant_id=tenant, reason=held)
         await asyncio.to_thread(_project_pending)
@@ -640,10 +643,10 @@ async def _dispatch_operation(ident: str, *, cfg: XConfig | None = None) -> tupl
         metadata = json.loads(row["metadata"])
         stale = await asyncio.to_thread(source_review_hold, metadata.get("source_review"))
         if stale:
-            raise XWriteHeld(stale)
+            raise XWriteHeld(await asyncio.to_thread(record_hold, stale, "dispatch", ident))
         expected_audience = metadata.get("expected_audience")
         if expected_audience and expected_audience != live.audience:
-            raise XWriteHeld("The last verified X audience changed. Review the account again.")
+            raise XWriteHeld(await asyncio.to_thread(record_hold, REASONS["audience"], "dispatch", ident))
         if not live.can_post() or (live.account_id and live.account_id != cfg.account_id) or credential_revision(live.credentials) != credential_revision(cfg.credentials):
             await asyncio.to_thread(store.fail, ident, owner=owner, outcome="not_sent", reason="Posting disabled or account changed before dispatch.")
             await asyncio.to_thread(_project_pending)
@@ -663,6 +666,7 @@ async def _dispatch_operation(ident: str, *, cfg: XConfig | None = None) -> tupl
 
                     hold = await asyncio.to_thread(dispatch_hold, rec, automatic=action.automatic_reply)
                 if hold:
+                    await asyncio.to_thread(record_hold, hold, "reply", ident)
                     await asyncio.to_thread(store.fail, ident, owner=owner, outcome="not_sent", reason=hold)
                     await asyncio.to_thread(_project_pending)
                     return _result(await asyncio.to_thread(store.get, ident, tenant_id=tenant))
@@ -685,7 +689,7 @@ async def _dispatch_operation(ident: str, *, cfg: XConfig | None = None) -> tupl
                 await asyncio.to_thread(store.fail, ident, owner=owner, outcome="not_sent", reason=reason)
                 await asyncio.to_thread(_project_pending)
                 return _result(await asyncio.to_thread(store.get, ident, tenant_id=tenant))
-        held = await asyncio.to_thread(hold_reason, action)
+        held = await asyncio.to_thread(hold_reason, action, stage="dispatch", operation_id=ident)
         if held:
             raise XWriteHeld(held)
         tweet_id = await _send(client, row)
@@ -741,7 +745,7 @@ def _studio_review_problem(meta: dict[str, Any], cfg: XConfig, text: str) -> str
     """
     review = meta.pop("studio_review", None)
     if meta.get("expected_audience") and meta["expected_audience"] != cfg.audience:
-        return "The last verified X audience changed. Review the account again."
+        return record_hold(REASONS["audience"], "review")
     if review is not None and review != (cfg.account_id, text):
         return "The X account or saved draft changed. Refresh X Studio and review the post again."
     return ""
@@ -757,7 +761,7 @@ async def publish(*, text: str, reply_to_id: str = "", idempotency_key: str = ""
     if not decision.allow:
         return False, {"posted": False, "outcome": "not_sent", "error": decision.reason}
     meta = {"handle": cfg.handle, **(metadata or {})}
-    problem = _studio_review_problem(meta, cfg, body) or _quote_problem(meta, reply_to_id)
+    problem = await asyncio.to_thread(_studio_review_problem, meta, cfg, body) or _quote_problem(meta, reply_to_id)
     if problem:
         return False, {"posted": False, "outcome": "not_sent", "error": problem}
     media_ids = meta.get("media_ids")

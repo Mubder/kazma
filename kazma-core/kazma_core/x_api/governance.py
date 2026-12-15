@@ -186,30 +186,90 @@ def decide(policy: Policy, action: Action, *, now: float) -> str:
     return ""
 
 
-REASONS = {
-    "pause_all": "All X writes are paused.",
-    "pause_auto": "Automatic replies are paused. Review this reply.",
-    "pause_subject": "Automatic replies are paused for a matched subject. Review this reply.",
-    "pause_schedule": "Scheduled X publishing is paused.",
-    "review_schedule": "Review and reschedule this booking after the pause.",
-    "crisis": "Crisis mode is holding outgoing X actions.",
-    "blackout": "A publishing blackout applies at this time.",
-    "quiet_hours": "This time falls within quiet hours.",
-    "unavailable": "X publishing controls are unavailable. No write was authorized.",
+_WORDS = {
+    "pause_all": ("All X writes are paused.",
+                  "جميع إجراءات الكتابة في إكس متوقفة."),
+    "pause_auto": ("Automatic replies are paused. Review this reply.",
+                  "الردود التلقائية متوقفة. راجع هذا الرد."),
+    "pause_subject": ("Automatic replies are paused for a matched subject. Review this reply.",
+                  "الردود التلقائية متوقفة لأحد المواضيع المطابقة. راجع هذا الرد."),
+    "pause_schedule": ("Scheduled X publishing is paused.",
+                  "النشر المجدول على إكس متوقف."),
+    "review_schedule": ("Review and reschedule this booking after the pause.",
+                  "راجع المنشور وأعد جدولته بعد الإيقاف."),
+    "crisis": ("Crisis mode is holding outgoing X actions.",
+                  "وضع الأزمة يعلّق الإجراءات الصادرة إلى إكس."),
+    "blackout": ("A publishing blackout applies at this time.",
+                  "هذا الوقت ضمن فترة حظر النشر."),
+    "quiet_hours": ("This time falls within quiet hours.",
+                  "هذا الموعد ضمن ساعات الهدوء."),
+    "unavailable": ("X publishing controls are unavailable. No write was authorized.",
+                  "تعذّر التحقق من ضوابط نشر إكس. لم يُسمح بالكتابة."),
+    "opt_out": ("This person opted out of replies.",
+                  "اختار هذا الشخص إيقاف الردود."),
+    "intent": ("No direct request for an automated reply was verified.",
+                  "لم نتحقق من طلب مباشر لرد تلقائي."),
+    "account": ("The mention belongs to a different or unverified X account.",
+                  "الإشارة تخص حساب إكس آخر أو غير مؤكّد."),
+    "permission": ("Record written X approval and confirm the disclosure and opt-out instructions first.",
+                  "سجّل موافقة إكس الخطية وأكّد الإفصاح وتعليمات إيقاف الردود أولًا."),
+    "permission_unknown": ("X reply permissions could not be verified.",
+                  "تعذّر التحقق من أذونات الرد في إكس."),
+    "disabled": ("Automatic replies are disabled.",
+                  "الردود التلقائية معطلة."),
+    "subject": ("Every matched subject must permit automatic replies.",
+                  "يجب أن يسمح كل موضوع مطابق بالردود التلقائية."),
+    "verification": ("Every required verification must pass before an automatic reply.",
+                  "يجب اجتياز كل فحص مطلوب قبل الرد التلقائي."),
+    "source_policy": ("The source policy changed. Generate and review a fresh draft.",
+                  "تغيّرت سياسة المصادر. أنشئ مسودة جديدة وراجعها."),
+    "source_access": ("A reviewed source is no longer accessible. Check the approved references.",
+                  "تعذّر الوصول إلى مصدر راجعته. تحقّق من المراجع المعتمدة."),
+    "source_changed": ("The references changed. Generate and review a fresh draft.",
+                  "تغيّرت المراجع. أنشئ مسودة جديدة وراجعها."),
+    "source_stale": ("A source would be stale at publication. Refresh the references and review a fresh draft.",
+                  "ستكون صلاحية أحد المصادر منتهية عند النشر. حدّث المراجع وراجع مسودة جديدة."),
+    "audience": ("The last verified X audience changed. Review the account again.",
+                  "تغيّر آخر جمهور مؤكّد في إكس. راجع الحساب مجددًا."),
+    "attachment": ("An attachment is unavailable, unverified or expires too soon. Review the media.",
+                  "أحد المرفقات غير متاح أو غير مؤكّد أو تنتهي صلاحيته قريبًا. راجع الوسائط."),
+    "other": ("X held this action. Review the current account, evidence and permissions.",
+                  "تم تعليق الإجراء. راجع الحساب والأدلة والأذونات الحالية."),
 }
+REASONS = {code: f"[x.{code}] {english} · {arabic}" for code, (english, arabic) in _WORDS.items()}
 
 
-def hold_reason(action: Action) -> str:
+def record_hold(reason: str, stage: str, operation_id: str = "") -> str:
+    """Only catalogued text reaches the shared audit. No draft, handle, target or URL."""
+    if not reason:
+        return ""
+    from kazma_core.x_api.audit import log_x_event
+    from kazma_core.x_api.operation_context import current_operation_id
+    from kazma_core.x_api.shadow import shadow_transport_blocked
+
+    if not shadow_transport_blocked():
+        code = next((key for key, message in REASONS.items() if reason == message), "other")
+        log_x_event(action="policy_hold", status="held", operation_id=operation_id or current_operation_id(),
+                    response_body={"error": REASONS[code], "policy_code": code, "stage": stage})
+    return reason
+
+
+def hold_reason(action: Action, *, stage: str = "", operation_id: str = "") -> str:
     try:
         code = decide(load_policy(), action, now=time.time())
     except Exception:
         logger.warning("Could not verify X publishing controls", exc_info=True)
         code = "unavailable"
-    return REASONS[code] if code else ""
+    reason = REASONS[code] if code else ""
+    return record_hold(reason, stage, operation_id) if stage else reason
 
 
 def transport_hold() -> str:
     """Check again after authentication, including uploads and generic API writes."""
+    return record_hold(_transport_problem(), "transport")
+
+
+def _transport_problem() -> str:
     from kazma_core.x_api.config import _env_flag
     from kazma_core.x_api.operation_context import current_operation_id
     from kazma_core.x_api.ownership import x_tenant_id
@@ -242,7 +302,7 @@ def transport_hold() -> str:
             from kazma_core.x_api.config import get_x_config
 
             if get_x_config().audience != metadata["expected_audience"]:
-                return "The verified X audience changed. Cancel and review a new booking."
+                return REASONS["audience"]
         if metadata.get("media_ids"):
             from kazma_core.x_api.media_receipts import attachment_hold
 

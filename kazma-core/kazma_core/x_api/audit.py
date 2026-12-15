@@ -143,6 +143,9 @@ def enrich_row(row: dict[str, Any]) -> dict[str, Any]:
         out["text"] = text
         out["reply_to"] = reply_to
         out["error_detail"] = error_detail
+        if action == "policy_hold":
+            out["policy_code"] = resp.get("policy_code", "")
+            out["stage"] = resp.get("stage", "")
         out["post_url"] = f"https://x.com/i/web/status/{tweet_id}" if tweet_id else ""
         if tweet_id:
             out["tweet_id"] = tweet_id

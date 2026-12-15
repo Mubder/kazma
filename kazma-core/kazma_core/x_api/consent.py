@@ -70,33 +70,33 @@ def mention_facts(tweet: dict[str, Any], *, account_id: str, handle: str) -> dic
 def reply_hold(facts: dict[str, Any], *, automatic: bool) -> str:
     """Check at drafting and immediately before sending. Missing proof cannot allow auto."""
     from kazma_core.x_api.config import get_x_config
-    from kazma_core.x_api.governance import load_policy
+    from kazma_core.x_api.governance import REASONS, load_policy
     from kazma_core.x_api.reply_store import get_reply_store
 
     try:
         key = facts.get("recipient")
         if key and get_reply_store().is_suppressed(key):
-            return "This person opted out of replies."
+            return REASONS["opt_out"]
         if not automatic:
             return ""
         if not isinstance(key, str) or not re.fullmatch("[0-9a-f]{64}", key) or facts.get("requested") is not True:
-            return "No direct request for an automated reply was verified."
+            return REASONS["intent"]
         account = get_x_config().account_id
         if not account or facts.get("account_id") != account:
-            return "The mention belongs to a different or unverified X account."
+            return REASONS["account"]
         policy = load_policy()
         if policy.permission_account != account or not policy.disclosure_confirmed:
-            return "Record written X approval and confirm the disclosure and opt-out instructions first."
+            return REASONS["permission"]
         return ""
     except Exception:
         logger.warning("Could not check X reply permissions", exc_info=True)
-        return "X reply permissions could not be verified."
+        return REASONS["permission_unknown"]
 
 
 def dispatch_hold(record: Any, *, automatic: bool) -> str:
     """Re-evaluate the stored interaction. A dry-run approval cannot substitute for auto permission."""
     from kazma_core.x_api.config import get_x_config
-    from kazma_core.x_api.governance import Action, hold_reason
+    from kazma_core.x_api.governance import REASONS, Action, hold_reason
     from kazma_core.x_api.qualification import qualification_hold
     from kazma_core.x_api.shadow import shadow_transport_blocked
     from kazma_core.x_api.stance import MODE_AUTO, _killed, get_reply_config
@@ -108,7 +108,7 @@ def dispatch_hold(record: Any, *, automatic: bool) -> str:
     if reason or not automatic:
         return reason
     if not asks_for_reply(record.summon_text, get_x_config().handle):
-        return "No direct request for an automated reply was verified."
+        return REASONS["intent"]
     ids = decision.get("subject_ids")
     held = hold_reason(Action(automatic_reply=True, subjects=tuple(ids) if isinstance(ids, list) else ()))
     if held:
@@ -116,16 +116,16 @@ def dispatch_hold(record: Any, *, automatic: bool) -> str:
     cfg = get_reply_config()
     shadow = shadow_transport_blocked()
     if _killed() or cfg.config_errors or (not shadow and (not cfg.enabled or cfg.mode != MODE_AUTO)):
-        return "Automatic replies are disabled."
+        return REASONS["disabled"]
     if not isinstance(ids, list) or not ids or any(
         not (subject := cfg.subject_by_id(sid)) or not subject.allow_draft or not subject.allow_auto
         for sid in ids
     ):
-        return "Every matched subject must permit automatic replies."
+        return REASONS["subject"]
     checks = decision.get("checks", [])
     if (not cfg.stance_check or any(check.get("verdict") != "pass" for check in checks)
             or {check.get("check") for check in checks} != set(CHECK_NAMES)):
-        return "Every required verification must pass before an automatic reply."
+        return REASONS["verification"]
     # The isolated evaluator is producing the evidence needed for qualification.
     # It cannot dispatch. Production never takes this branch.
     return "" if shadow else qualification_hold(cfg)

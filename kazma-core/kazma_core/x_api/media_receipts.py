@@ -12,6 +12,7 @@ from typing import Any
 from kazma_core.x_api.account_binding import credential_revision
 from kazma_core.x_api.client import XApiError, XClient
 from kazma_core.x_api.config import XConfig
+from kazma_core.x_api.governance import REASONS
 from kazma_core.x_api.ownership import x_tenant_id
 from kazma_core.x_api.publication_store import get_publication_store
 
@@ -29,7 +30,7 @@ CREATE INDEX IF NOT EXISTS idx_x_media_expiry ON x_media_receipts(expires_at);
 """
 
 _UNKNOWN = "The upload has no confirmed result. Do not repeat it. Check X before continuing."
-_EXPIRED = "An attachment is unavailable, unverified or expires too soon. Review the media."
+_EXPIRED = REASONS["attachment"]
 _MARGIN = 60
 
 
