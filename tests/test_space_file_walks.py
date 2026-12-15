@@ -541,6 +541,8 @@ REVIEWED: dict[str, frozenset[str]] = {
     }),
     "another folder: a database's, the engine's, a package's, Kazma's own code": frozenset({
         "kazma-core/kazma_core/store_registry.py::_secret_folders",
+        # The install checkout's top: code an interpreter started there would import.
+        "kazma-core/kazma_core/store_registry.py::untracked_code_at_top",
         "kazma-cli/kazma_cli/setup.py::_holds_files",
         "kazma-cli/kazma_cli/update.py::_cleanup_broken_distributions",
         "kazma-cli/kazma_cli/update.py::_vector_memory_data_present",

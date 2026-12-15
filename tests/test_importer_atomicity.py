@@ -105,6 +105,9 @@ def _fake_tools(monkeypatch, tmp_path):
 
     monkeypatch.setattr("kazma_core.db.backend.is_postgres", lambda: True)
     monkeypatch.setattr("kazma_core.db.backend.get_database_url", lambda: "postgresql://test")
+    # The configured database is the one restored into; the refusal test
+    # below sets this False to see the restore stop before the tool runs.
+    monkeypatch.setattr("kazma_core.db.availability.kazma_database", lambda dsn, *, by_identity: True)
     monkeypatch.setattr("kazma_core.security.file_access.restrict_to_owner", lambda path: True)
     monkeypatch.setattr(pg_bridge, "_create_kazma_functions", lambda dsn: None)
     monkeypatch.setattr(pg_bridge, "_close_kazma_functions", lambda *args: None)
