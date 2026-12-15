@@ -528,6 +528,9 @@ def test_search_panel_and_the_kept_features(harness: Harness, lang: str, width: 
             pg.keyboard.press("+")
             assert pg.evaluate("() => window._v2gGetView().scale") > z0
             pg.keyboard.press("Home")
+            # Home eases the map to fit: wait for every dot to be in view, which
+            # never comes if Home does not fit (CI read it mid-ease: 5 of 15).
+            pg.wait_for_function("() => { const v = window._v2gGetView(); return v.dots > 0 && v.inView === v.dots; }")
             view = pg.evaluate("() => window._v2gGetView()")
             assert view["inView"] == view["dots"], view
             # From/To picks are marked on the map.
