@@ -42,6 +42,7 @@ KAZMA_KEYS: dict[str, str] = {
     "source": "the surface that started the task",
     "source_platform": "the chat app a task from a chat came from",
     "source_delivery_target": "the chat address its result and incidents are sent to",
+    "source_turn_uid": "the turn that started the task",
     "source_thread_id": "the conversation that started it",
     "source_chat_id": "the chat app's chat that started it",
     "source_user": "the chat app's sender that started it",

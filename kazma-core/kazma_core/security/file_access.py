@@ -112,6 +112,10 @@ def write_private(path: Path, data: bytes | str, *, mtime_ns: int | None = None)
     renamed = False
     try:
         restricted = restrict_to_owner(tmp)
+        from kazma_core.security import integrity_labels, low_integrity
+
+        if low_integrity.supported() and low_integrity.armed():
+            integrity_labels.set_label(tmp, integrity_labels.NO_READ_UP_FILE)
         with open(tmp, "wb") as fh:
             fh.write(payload)
             fh.flush()

@@ -44,7 +44,7 @@ from typing import Any
 
 import pytest
 from kazma_core.spaces import identity, scope
-from kazma_core.spaces.scope import OWNER_ACCOUNT_ID
+from kazma_core.spaces.scope import OWNER_ACCOUNT_ID, bind_scope
 
 TEAM = "team-p4"
 OTHER = "other-p4"
@@ -261,7 +261,8 @@ def test_a_forgotten_neighbour_leaves_the_line(group):
     follow = _say(KHALID, "trip", group.lang.follow, n=2)
     hits, _block = _recall(group.lang.asked, NOURA)
     assert _line(hits, group.lang.trip).metadata.get("joined") == [follow]
-    assert forget_episode(follow, tenant_id=TEAM)["ok"]
+    with bind_scope(TEAM, KHALID):
+        assert forget_episode(follow, tenant_id=TEAM)["ok"]
     hits, block = _recall(group.lang.asked, NOURA)
     hit = _line(hits, group.lang.trip)
     assert not hit.metadata.get("joined"), hit.metadata
@@ -393,7 +394,8 @@ def test_a_forgotten_answer_never_comes_back_through_the_pairing(group):
     assert _line(hits, group.lang.question).metadata.get("joined") == [reply]
     hits, _block = _recall(group.lang.asked_reply, KHALID)
     assert _line(hits, group.lang.reply).metadata.get("joined") == [asked]
-    assert forget_episode(reply, tenant_id=TEAM)["ok"]
+    with bind_scope(TEAM, KHALID):
+        assert forget_episode(reply, tenant_id=TEAM)["ok"]
     hits, block = _recall(group.lang.asked_question, NOURA)
     assert not _line(hits, group.lang.question).metadata.get("joined")
     assert group.lang.reply not in block and "-> then:" not in block, block
@@ -401,7 +403,8 @@ def test_a_forgotten_answer_never_comes_back_through_the_pairing(group):
     other = _say(KHALID, "keys", group.lang.reply, n=2)
     keys_question = str(group.db.execute("SELECT id FROM episodes WHERE session_id = 'keys' AND turn_number = 1")
                         .fetchone()[0])
-    assert forget_episode(keys_question, tenant_id=TEAM)["ok"]
+    with bind_scope(TEAM, NOURA):
+        assert forget_episode(keys_question, tenant_id=TEAM)["ok"]
     hits, block = _recall(group.lang.asked_reply, KHALID)
     hit = next(h for h in hits if h.id == other)
     assert not hit.metadata.get("joined") and "before that:" not in str(hit.metadata["display"]), hit.metadata

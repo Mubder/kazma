@@ -368,7 +368,10 @@ def test_control_the_edit_of_before_rewrites_her_fact(team, monkeypatch) -> None
 def test_control_the_close_of_before_closes_her_fact(team, monkeypatch, how) -> None:
     from kazma_ui import memory_api
 
+    from kazma_core.memory import speakers
+
     monkeypatch.setattr(memory_api, "_change_refusal", lambda tenant, subject: None)
+    monkeypatch.setattr(speakers, "may_change_fact", lambda *args: True)
     bid = _sara_lives_in(team)
     path, body = CLOSE[how](bid)
     assert _route(OMAR, path, body=body).body.get("ok")
@@ -378,6 +381,9 @@ def test_control_the_close_of_before_closes_her_fact(team, monkeypatch, how) -> 
 def test_control_hygiene_of_before_closes_omars_note(team, monkeypatch) -> None:
     from kazma_ui import memory_api
 
+    from kazma_core.memory import speakers
+
+    monkeypatch.setattr(speakers, "may_change_fact", lambda *args: True)
     monkeypatch.setattr(memory_api, "_belief_change_refusal", lambda conn, bid, tenant: None)
     with pytest.raises(AssertionError, match="member_omar"):
         test_hygiene_leaves_another_members_notes(team)

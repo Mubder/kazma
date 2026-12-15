@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import sqlite3
+import threading
 from typing import Any
 
 from fastapi import Request, Response
@@ -27,6 +28,21 @@ __all__ = ["LOGIN_TABLE_MAX", "register_auth_routes"]
 #: addresses -- grew them without bound inside the window). How a full
 #: table makes room is :func:`_reserve`'s rule.
 LOGIN_TABLE_MAX = 4096
+_PASSWORD_SLOTS = threading.BoundedSemaphore(4)
+
+
+def _check_password(username: str, password: str) -> Any:
+    from kazma_core.security.platform_rbac import authenticate_local_user
+
+    if not _PASSWORD_SLOTS.acquire(blocking=False):
+        return _BUSY
+    try:
+        return authenticate_local_user(username, password)
+    finally:
+        _PASSWORD_SLOTS.release()
+
+
+_BUSY = object()
 
 #: The key a client's login failures are counted under: its IPv4 address,
 #: or the /64 network of an IPv6 one. One rule for the login throttle and
@@ -402,9 +418,12 @@ def register_auth_routes(self: Any) -> None:
             _is_https,
             aget_kazma_secret,
             client_address,
+            undeclared_forwarding,
             verify_secret,
         )
 
+        if undeclared_forwarding(request):
+            return _JSONResponse({"error": "undeclared_proxy"}, status_code=403)
         # Counted per address, an IPv6 address by its /64 (_login_throttle_key).
         client_ip = _login_throttle_key(client_address(request) or "unknown")
         now = _time.time()
@@ -493,9 +512,9 @@ def register_auth_routes(self: Any) -> None:
         # (0.2 s) froze every chat stream per attempt (audit AUD-002).
         if username and password:
             try:
-                from kazma_core.security.platform_rbac import authenticate_local_user
-
-                pu = await asyncio.to_thread(authenticate_local_user, username, password)
+                pu = await asyncio.to_thread(_check_password, username, password)
+                if pu is _BUSY:
+                    return _too_many()
                 if pu is not None:
                     authenticated = True
                     session_user = pu.username
@@ -705,8 +724,12 @@ def register_auth_routes(self: Any) -> None:
             )
             resp.delete_cookie(binding, path=BINDING_COOKIE_PATH)
             return resp
+        except PermissionError:
+            denied = _JSONResponse({"error": "oidc_refused"}, status_code=400)
+            denied.delete_cookie(binding, path=BINDING_COOKIE_PATH)
+            return denied
         except Exception as exc:
-            logger.exception("[oidc] callback failed")
+            logger.warning("[oidc] callback failed (%s)", type(exc).__name__)
             failed = _JSONResponse({"error": safe_error(exc)}, status_code=400)
             failed.delete_cookie(binding, path=BINDING_COOKIE_PATH)
             return failed

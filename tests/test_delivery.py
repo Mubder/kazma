@@ -22,6 +22,13 @@ from kazma_ui.delivery import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _known_journal_origin(monkeypatch):
+    # Use a fixed origin for exact ordinal arithmetic. The reconnect and
+    # transport tests exercise the real origin across resets and eviction.
+    monkeypatch.setattr(TurnJournal, "_new_origin", staticmethod(lambda: 0))
+
+
 class _FakeSocket:
     """Duck-typed Starlette WebSocket stand-in collecting sent frames."""
 

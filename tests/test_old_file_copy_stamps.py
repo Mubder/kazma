@@ -163,3 +163,14 @@ def test_the_owners_relabel_and_the_pass_share_one_decision():
     source = Path(__import__("kazma_core.memory.outside_relabel", fromlist=["x"]).__file__).read_text(encoding="utf-8")
     assert source.count("users_words_hold(") == 1
     assert source.count("_from_outside(") == 3  # the definition and its two readers
+
+
+@pytest.mark.parametrize("lang", LANGS)
+def test_exact_copy_without_stored_time(mem, lang):
+    turn = _old_copy(mem, lang, store=False)
+    text = mem.db.execute("SELECT user_text FROM episodes WHERE id=? AND tenant_id='default'",
+                          (turn["copy"],)).fetchone()[0]
+    _store(mem, [{"role": "user", "content": text}, {"role": "assistant", "content": "Done."}])
+    assert _pass()["stamped"] == 1
+    assert _method(mem, "b_file") == "outside_text"
+    assert _method(mem, "b_other_turn") == "user_stated"

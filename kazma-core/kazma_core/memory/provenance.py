@@ -72,10 +72,6 @@ OUTSIDE_TEXT = "outside_text"
 #: Facts the user said: only the user's own words replace them.
 USER_SOURCES = frozenset({USER_EXPLICIT, USER_STATED})
 
-#: The share of the stored text's content words the user's message must hold
-#: for a tool write to count as the user's own (paraphrase is the model's).
-_HELD_SHARE = 0.8
-
 
 def may_overrule(existing: str | None, incoming: str) -> bool:
     """Whether a statement from *incoming* may replace a fact from
@@ -90,9 +86,12 @@ def may_overrule(existing: str | None, incoming: str) -> bool:
 
 
 def _holds(message: str, text: str) -> bool:
-    """Whether *message* holds ``_HELD_SHARE`` of *text*'s content words. A
+    """Whether *message* holds all *text*'s content words. A
     hyphenated word counts as held when its parts are ("AUDIT-2611" in the
     message holds ``audit`` and ``2611``, and the reverse)."""
+    import re
+
+    from kazma_core.memory.clause_subject import _NEGATIONS, _fold
     from kazma_core.memory.query_terms import content_terms
 
     wanted = content_terms(text)
@@ -107,7 +106,13 @@ def _holds(message: str, text: str) -> bool:
         parts = [p for p in word.split("-") if p]
         return word in present or (len(parts) > 1 and all(p in present for p in parts))
 
-    return sum(1 for w in wanted if held(w)) / len(wanted) >= _HELD_SHARE
+    def significant(value: str) -> set[str]:
+        # Negations, short numbers and addresses can disappear in a search index.
+        words = re.findall(r"[\w'’]+", value) + [w.strip(".,،") for w in value.split() if "@" in w]
+        return {w.strip("'’").casefold() for w in words if "@" in w or any(ch.isdigit() for ch in w)
+                or _fold(w).lower().replace("'", "").replace("’", "") in _NEGATIONS}
+
+    return all(held(w) for w in wanted) and significant(text) <= significant(message)
 
 
 def agent_write_source(text: str, latest_user_message: str | None, *, read_outside: bool = False,
@@ -131,10 +136,14 @@ def agent_write_source(text: str, latest_user_message: str | None, *, read_outsi
     from kazma_core.memory.remember_request import is_remember_request
 
     message = own_words(latest_user_message)
-    if is_remember_request(message) and _holds(message, text):
+    outside = read_outside or holds_outside(latest_user_message)
+    if is_remember_request(message):
+        if not _holds(message, text):
+            return OUTSIDE_TEXT if outside else AGENT_ASSERTED
+        if outside and not users_words_hold(text, latest_user_message, names=names):
+            return OUTSIDE_TEXT
         return USER_EXPLICIT if is_plain(latest_user_message) else USER_STATED
-    if (read_outside or holds_outside(latest_user_message)) and not users_words_hold(text, latest_user_message,
-                                                                                     names=names):
+    if outside and not users_words_hold(text, latest_user_message, names=names):
         # The turn read outside text (*read_outside*: its state, by route;
         # or a fence in the message) and the user's own words do not hold
         # the value: it came from a page, a file, a mail or a forward.

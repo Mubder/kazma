@@ -402,3 +402,56 @@ class TestSlackAdapter:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+async def test_polling_pages_and_restarts(monkeypatch):
+    from types import SimpleNamespace
+
+    seen = []
+
+    async def history(url, *, json, headers):
+        posts = [{"ts": f"{i}.000000", "user": "unit", "text": "hello"} for i in range(6, 0, -1)]
+        posts = [p for p in posts if p["ts"] > json.get("oldest", "")]
+        if json.get("cursor"):
+            posts = posts[5:]
+        body = {"ok": True, "messages": posts[:5], "has_more": len(posts) > 5,
+                "response_metadata": {"next_cursor": "older" if len(posts) > 5 else ""}}
+        return SimpleNamespace(json=lambda: body)
+
+    async def accept(cid, msg):
+        seen.append(msg["ts"])
+        return True
+
+    for _ in range(2):
+        adapter = SlackAdapter(bot_token="test")
+        adapter._known_channels = [{"id": "channel-unit"}]
+        adapter._http = SimpleNamespace(post=history)
+        monkeypatch.setattr(adapter, "_handle_message", accept)
+        await adapter._poll_channels()
+    assert seen == [f"{i}.000000" for i in range(1, 7)]
+
+
+async def test_history_stops_at_the_first_unaccepted_message(monkeypatch):
+    from types import SimpleNamespace
+
+    seen = []
+
+    async def history(url, *, json, headers):
+        stamps = ["10.000001", "9.000002"] if "latest" not in json else ["11.000001", "8.000001"]
+        body = {"ok": True, "messages": [{"ts": stamp, "text": "hello", "user": "unit"} for stamp in stamps],
+                "has_more": "latest" not in json}
+        return SimpleNamespace(json=lambda: body)
+
+    async def accept(cid, msg):
+        seen.append(msg["ts"])
+        return len(seen) != 2
+
+    adapter = SlackAdapter(bot_token="test")
+    adapter._known_channels = [{"id": "busy"}]
+    adapter._http = SimpleNamespace(post=history)
+    monkeypatch.setattr(adapter, "_handle_message", accept)
+    await adapter._poll_channels()
+    assert seen == ["8.000001", "9.000002"]
+    assert adapter._last_ts["busy"] == "8.000001"
+    await adapter._poll_channels()
+    assert seen[2:] == ["9.000002", "10.000001"]

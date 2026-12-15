@@ -225,8 +225,8 @@ def test_erasing_the_other_space_takes_its_workspaces_and_only_them(two_hosts) -
     store, folders, other = two_hosts["store"], two_hosts["folders"], two_hosts["other"]
     with scope.bind_scope(other, OWNER_ACCOUNT_ID):
         project = store.create_workspace("project", str(folders["project-repo"]))
-    assert [row["id"] for row in space_data._workspace_rows(other)] == [project["id"]]
-    assert space_data._erase_workspaces(other) == 1
-    assert space_data._workspace_rows(other) == []
+    assert [row["id"] for row in space_data._settings_rows(other, "workspaces")] == [project["id"]]
+    assert space_data._erase_settings_rows(other, "workspaces") == 1
+    assert space_data._settings_rows(other, "workspaces") == []
     with scope.bind_scope(OWNER_SPACE_ID, OWNER_ACCOUNT_ID):
         assert store.get_workspace(two_hosts["admin_ws"]["id"]) is not None

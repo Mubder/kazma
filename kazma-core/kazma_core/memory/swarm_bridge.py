@@ -117,18 +117,11 @@ def _insert_episode(
         )
     # A memory the user took back, or a chat kept out of memory (plan U1):
     # nothing is written, and the embedding below never reaches a tombstone.
-    from kazma_core.memory.forget import FORGOTTEN_TIER, refuses_write
+    from kazma_core.memory.forget import FORGOTTEN_TIER, chat_keys, refuses_write, turn_uid_of
 
-    if refuses_write(
-        conn,
-        tenant_id=tenant_id,
-        session_id=session_id,
-        turn_number=turn_number,
-        user_text=user_text,
-        turn_uid="",  # a swarm task's result is no chat turn: it has no turn id
-    ) or (chat and refuses_write(conn, tenant_id=tenant_id, session_id=chat, turn_number=0, user_text=None,
-                                 turn_uid="")):
-        return ""  # not written: callers treat a falsy id as nothing stored
+    uid = turn_uid_of(metadata) if chat else ""
+    worker_keys = chat_keys(session_id, tenant_id=tenant_id)
+    origin_keys = chat_keys(chat, tenant_id=tenant_id) if chat else []
     # The `source` param is the authoritative V2 categorization — it must
     # win over any caller-supplied metadata["source"] (e.g. the legacy
     # "swarm_worker" source) so V2 read filters by source stay reliable.
@@ -149,33 +142,48 @@ def _insert_episode(
         emb_version = get_embedding_model_name()
     except Exception:
         emb_version = ""
-    conn.execute(
-        """
-        INSERT OR IGNORE INTO episodes (
-            id, tenant_id, session_id, turn_number,
-            user_text, assistant_text, summary_text,
-            tier, structural_importance, created_at, metadata_json,
-            embedding_model_version
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'episodic', ?, ?, ?, ?)
-        """,
-        (
-            eid, tenant_id, session_id, turn_number,
-            # Whole (memory/limits.py): a swarm result was cut at 8,000
-            # characters until 2026-11-19.
-            episode_text(user_text, field="swarm result") if user_text else None,
-            None,
-            episode_text(summary_text, field="summary") if summary_text else None,
-            importance, now, json.dumps(meta, ensure_ascii=False, default=str),
-            emb_version,
-        ),
-    )
+    with conn:
+        own_transaction = not conn.in_transaction
+        if own_transaction:
+            conn.execute("BEGIN IMMEDIATE")
+        if refuses_write(
+            conn,
+            tenant_id=tenant_id,
+            session_id=session_id,
+            turn_number=turn_number,
+            user_text=user_text,
+            turn_uid="", keys=worker_keys,
+        ) or (chat and refuses_write(conn, tenant_id=tenant_id, session_id=chat, turn_number=0, user_text=None,
+                                     turn_uid=uid, keys=origin_keys)):
+            if own_transaction:
+                conn.rollback()
+            return ""  # not written: callers treat a falsy id as nothing stored
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO episodes (
+                id, tenant_id, session_id, turn_number,
+                user_text, assistant_text, summary_text,
+                tier, structural_importance, created_at, metadata_json,
+                embedding_model_version
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'episodic', ?, ?, ?, ?)
+            """,
+            (
+                eid, tenant_id, session_id, turn_number,
+                # Whole (memory/limits.py): a swarm result was cut at 8,000
+                # characters until 2026-11-19.
+                episode_text(user_text, field="swarm result") if user_text else None,
+                None,
+                episode_text(summary_text, field="summary") if summary_text else None,
+                importance, now, json.dumps(meta, ensure_ascii=False, default=str),
+                emb_version,
+            ),
+        )
     # The row is committed BEFORE it is embedded: the embedding ran between
     # the INSERT and its commit, so memory_state.db's write lock was held for
     # a whole embedder call (up to 8,000 characters, now limits.EMBED_TEXT_CHARS) and every other memory
     # write waited out its busy timeout (audit 2026-10-26 AUD-112, AGENTS.md
     # §15 D2). The vector is then one guarded write (still no vector, not
     # forgotten) through vector_write -- a forget in between keeps it out.
-    conn.commit()
     # Compute + store the episode embedding so dense vector recall can
     # find swarm results / evolution entries / compaction summaries.
     # Best-effort: a missing embedder leaves embedding NULL (FTS5 still works,

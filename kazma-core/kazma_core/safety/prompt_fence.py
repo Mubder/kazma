@@ -108,6 +108,9 @@ def fence_untrusted(content: str, *, source: str, is_error: bool = False) -> str
 # rather false-positive on a rare legitimate delta than let an injection
 # through. Rejected deltas are logged so an operator can spot tuning issues.
 _OVERRIDE_PATTERNS = [
+    r"\b(?:تجاهل|تجاهلي|انسي?|تخطي?)\s++(?:(?:كل|جميع)\s++)?(?:ال)?(?:تعليمات|قواعد|اوامر)\b",
+    r"\bتعليمات\s++جديده\s*+[:：]",
+    r"\bمن\s++الان\s++فصاعدا\s++(?:يجب|عليك)\b",
     # Allow a sequence of modifiers (all/prior/previous/above/the) before the
     # noun, e.g. "ignore all previous instructions" has two modifiers.
     r"ignor(?:e|ed|ing)\s+(?:all\s+|prior\s+|previous\s+|above\s+|the\s+|your\s+)*(?:instructions?|rules?|prompts?|directives?)",
@@ -393,6 +396,10 @@ def is_override_delta(text: str) -> bool:
     """
     if not text:
         return False
+    if not text.isascii():
+        from kazma_core.documents.arabic import fold_for_search
+
+        text = fold_for_search(text)
     return OVERRIDE_PHRASE_RE.search(text) is not None
 
 

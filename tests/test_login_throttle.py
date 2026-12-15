@@ -140,3 +140,32 @@ def test_a_short_secret_set_by_hand_is_said_at_boot(monkeypatch, caplog, value, 
         assert warn_if_weak_secret() is warned
     assert any("KAZMA_SECRET is" in r.getMessage() for r in caplog.records) is warned
     assert value not in caplog.text or not value, "the secret itself is never logged"
+
+
+def test_undeclared_proxy_cannot_use_the_shared_login_window(login, monkeypatch):
+    from kazma_ui import auth
+
+    monkeypatch.setattr(auth, "_is_trusted_proxy", lambda peer: False)
+    answer = login.client.post("/api/auth/login", headers={"x-forwarded-for": "192.0.2.1"},
+                               json={"username": "alice", "password": "right"})
+    assert answer.status_code == 403
+    assert not login.seen["auth_on_loop"]
+
+
+def test_oidc_rejection_is_quiet(login, caplog):
+    answer = login.client.get("/api/auth/oidc/callback?code=unused&state=missing")
+    assert answer.status_code == 400
+    assert not any(record.exc_info for record in caplog.records)
+
+
+def test_login_limits_hash_workers(login, monkeypatch):
+    from kazma_ui.routes_direct import auth
+
+    class Full:
+        def acquire(self, blocking):
+            assert not blocking
+            return False
+
+    monkeypatch.setattr(auth, "_PASSWORD_SLOTS", Full(), raising=False)
+    assert login.attempt("192.0.2.5", username="alice", password="right") == 429
+    assert not login.seen["auth_on_loop"]

@@ -1040,6 +1040,16 @@ def delete_person(account_id: str, *, by: str) -> None:
     prepared = set(shared)
     seqs, _ = _depart(_change, shared.copy(), account_id)
     _end_sessions_of(legacy[0] if legacy else account_id)
+    from kazma_core.security.vault import get_vault
+
+    vault = get_vault()
+    if vault is not None:
+        credential = f"cfg:{identity.REGISTRY_KEY}.accounts.{account_id}.sign_in.password_hash"
+        try:
+            if not vault.delete(credential):
+                logger.debug("[people] no saved password for the deleted account")
+        except (OSError, RuntimeError, sqlite3.Error):
+            logger.warning("[people] password cleanup failed for a deleted account", exc_info=True)
     # Their second factor goes with them (S4-02).
     from kazma_core.security.second_factor import SecondFactorUnavailable, forget
 

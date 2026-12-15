@@ -251,6 +251,17 @@ def _after_time_phrase(words: list[_Word], i: int) -> bool:
     return j < i - 1
 
 
+def _present_lead(words: list[_Word], i: int) -> bool:
+    if _own_clause(words, i) or _after_time_phrase(words, i):
+        return True
+    if words[i - 1].folded in {"زلت", "زلنا", "ازال", "صرت", "بس", "لكن", "بل"}:
+        return True
+    if words[i - 1].folded in {"اني", "انني", "اننا"}:
+        opening = [w.folded for w in words[max(0, i - 3):i - 1]]
+        return opening[-1:] in (["تذكر"], ["اخبرك"]) or opening == ["قلت", "لك"]
+    return False
+
+
 def _first_person(words: list[_Word], i: int, named: list[str | None]) -> bool:
     """Whether word *i*, a trigger, speaks of the user. *named* is who the
     words before each word last named (``clause_subject.subjects``)."""
@@ -259,6 +270,10 @@ def _first_person(words: list[_Word], i: int, named: list[str | None]) -> bool:
         return (_own_clause(words, i) or _after_time_phrase(words, i)) and named[i] != OTHER
     if w.folded in _NAME_TRIGGERS:
         return _own_clause(words, i)
+    # A present verb can also be the object of a wish, plan or report.
+    # Only a fresh clause or a personal lead supports direct attribution.
+    if w.bare in _MARKED and not _present_lead(words, i):
+        return False
     if w.bare in _HAMZA_VERBS:
         return w.text.lstrip("وف").startswith("أ") or (i > 0 and words[i - 1].folded in _I)
     return True

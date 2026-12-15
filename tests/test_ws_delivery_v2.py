@@ -64,10 +64,10 @@ class TestBrokerFanOut:
         ca = broker.register_socket("tX", tab_a)
         cb = broker.register_socket("tX", tab_b)
         try:
-            await broker.emit("tX", {"type": "token", "data": {"content": "hi"}})
+            frame = await broker.emit("tX", {"type": "token", "data": {"content": "hi"}})
             # Both tabs received the SAME seq-stamped frame.
-            assert tab_a.frames[0]["seq"] == 1
-            assert tab_b.frames[0]["seq"] == 1
+            assert tab_a.frames[0]["seq"] == frame["seq"] > 0
+            assert tab_b.frames[0]["seq"] == frame["seq"]
             assert tab_b.frames[0]["data"]["content"] == "hi"
         finally:
             broker.unregister_socket("tX", ca)
@@ -79,10 +79,10 @@ class TestBrokerFanOut:
         # the tab died; frames are journaled even though nobody is listening.
         broker = get_turn_broker()
         assert broker.socket_count("tY") == 0
-        await broker.emit("tY", {"type": "llm_delta", "data": {"content": "chunk"}})
+        frame = await broker.emit("tY", {"type": "llm_delta", "data": {"content": "chunk"}})
         frames, gap, head = broker.resume("tY", 0)
         assert gap is False
-        assert head == 1
+        assert head == frame["seq"] > 0
         assert frames[0]["data"]["content"] == "chunk"
 
     @pytest.mark.asyncio
@@ -109,18 +109,19 @@ class TestResumeHandshake:
         for i in range(3):
             await broker.emit("tZ", {"type": "llm_delta", "data": {"content": f"c{i}"}})
         sock = _FakeSocket()
-        await _ws_resume_handshake(sock, "tZ", 2)
+        cursor = broker.head_seq("tZ") - 1
+        await _ws_resume_handshake(sock, "tZ", cursor)
         assert len(sock.frames) == 2
         resumed = sock.frames[0]
         assert resumed["type"] == "resumed"
         data = resumed["data"]
-        assert data["from"] == 2
-        assert data["to"] == 3
+        assert data["from"] == cursor
+        assert data["to"] == cursor + 1
         assert data["count"] == 1
         assert data["gap"] is False
         assert isinstance(data["running"], bool)
         replayed = sock.frames[1]
-        assert replayed["seq"] == 3
+        assert replayed["seq"] == cursor + 1
         assert replayed["data"]["content"] == "c2"
 
     @pytest.mark.asyncio
@@ -150,7 +151,7 @@ class TestResumeHandshake:
             await small.emit("tGap", {"type": "llm_delta"})
         monkeypatch.setattr(ws_chat_mod, "get_turn_broker", lambda: small)
         sock = _FakeSocket()
-        await _ws_resume_handshake(sock, "tGap", 1)
+        await _ws_resume_handshake(sock, "tGap", small.head_seq("tGap") - 7)
         assert len(sock.frames) == 1  # resumed only — zero partial history
         assert sock.frames[0]["data"]["gap"] is True
         assert sock.frames[0]["data"]["count"] == 0
@@ -173,9 +174,10 @@ class TestResumeHandshake:
         broker = get_turn_broker()
         await self._two_turns_and_a_third_running(broker)
         sock = _FakeSocket()
-        await _ws_resume_handshake(sock, "tEnd", 3)  # inside turn 1
+        cursor = broker.head_seq("tEnd") - 9
+        await _ws_resume_handshake(sock, "tEnd", cursor)  # inside turn 1
         resumed, *replayed = sock.frames
-        assert resumed["data"]["to"] == 12 and resumed["data"]["gap"] is False
+        assert resumed["data"]["to"] == cursor + 9 and resumed["data"]["gap"] is False
         assert resumed["data"]["ended"] == 7 and resumed["data"]["count"] == 2
         assert [(f["type"], f["data"].get("turn_id")) for f in replayed] == [
             ("status_update", None), ("token", "turn-3")]
@@ -188,7 +190,7 @@ class TestResumeHandshake:
         await self._two_turns_and_a_third_running(broker)
         monkeypatch.setattr(broker, "catch_up", lambda tid, seq: (*broker.resume(tid, seq), 0))
         sock = _FakeSocket()
-        await _ws_resume_handshake(sock, "tEnd", 3)
+        await _ws_resume_handshake(sock, "tEnd", broker.head_seq("tEnd") - 9)
         turns = {f["data"].get("turn_id") for f in sock.frames[1:]}
         assert {"turn-1", "turn-2"} <= turns
 
@@ -228,14 +230,15 @@ def test_endpoint_serves_cursor_resume_on_connect():
         asyncio.run(broker.emit("v2-cursor-thread", {"type": "llm_delta", "data": {"content": f"p{i}"}}))
 
     client = _mk_client()
-    with client.websocket_connect("/ws/chat/v2-cursor-session?last_seq=1") as ws:
+    cursor = broker.head_seq("v2-cursor-thread") - 2
+    with client.websocket_connect(f"/ws/chat/v2-cursor-session?last_seq={cursor}") as ws:
         resumed = ws.receive_json()
         assert resumed["type"] == "resumed"
-        assert resumed["data"]["from"] == 1
-        assert resumed["data"]["to"] == 3
+        assert resumed["data"]["from"] == cursor
+        assert resumed["data"]["to"] == cursor + 2
         f2 = ws.receive_json()
         f3 = ws.receive_json()
-        assert [f["seq"] for f in (f2, f3)] == [2, 3]
+        assert [f["seq"] for f in (f2, f3)] == [cursor + 1, cursor + 2]
         assert [f["data"]["content"] for f in (f2, f3)] == ["p1", "p2"]
         # Connection fully functional after resume.
         ws.send_json({"action": "ping"})
@@ -259,7 +262,7 @@ def test_endpoint_legacy_clients_get_no_resumed_frame():
         resumed = ws.receive_json()
         assert resumed["type"] == "resumed"
         assert resumed["data"]["count"] == 1
-        assert ws.receive_json()["seq"] == 1
+        assert ws.receive_json()["seq"] == broker.head_seq("v2-legacy-thread") > 0
 
 
 def test_endpoint_multi_tab_both_receive_live_frames():
@@ -281,8 +284,8 @@ def test_endpoint_multi_tab_both_receive_live_frames():
                                                            "data": {"status": "thinking"}}))
             got1 = ws1.receive_json()
             got2 = ws2.receive_json()
-            assert got1["type"] == "status_update" and got1["seq"] == 1
-            assert got2["type"] == "status_update" and got2["seq"] == 1
+            assert got1["type"] == "status_update" and got1["seq"] == broker.head_seq("v2-multitab-thread") > 0
+            assert got2["type"] == "status_update" and got2["seq"] == got1["seq"]
 
 
 def test_v2_cursor_connection_survives_send_prompt_ack_path():

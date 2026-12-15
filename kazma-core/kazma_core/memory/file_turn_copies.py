@@ -148,7 +148,7 @@ STAMP_SQL = (
     f"AND {_SOURCE_SQL} = 'turn_reconcile' AND {_NO_UID_SQL} "
     "AND instr(user_text, '<kazma:data') = 0 "
     "AND (instr(user_text, '[Attached') > 0 OR instr(user_text, '[Full document at') > 0) "
-    f"AND COALESCE(json_extract({_META}, '$.{STAMP_KEY}.version'), 0) < 1 "
+    f"AND COALESCE(json_extract({_META}, '$.{STAMP_KEY}.version'), 0) < 2 "
     f"AND NOT EXISTS (SELECT 1 FROM json_each(CASE WHEN json_type({_META}, '$.outside') = 'array' "
     f"THEN json_extract({_META}, '$.outside') ELSE '[]' END) WHERE value = 'file')"
 )
@@ -721,9 +721,12 @@ def _stamp_one(conn: sqlite3.Connection, copy: _Memory, report: dict[str, Any]) 
         report["waiting"] += 1  # never a verdict without the stored chat
         return
     turns = _stored_turns(conversations)
-    proven = any(t.index == copy.turn and t.when is not None and abs(t.when - copy.created_at) < 1e-3
+    # Some chat exports omit timestamps. Require an unambiguous stored
+    # question at that index and keep the episode time for fact matching.
+    same_index = [t for t in turns if t.index == copy.turn]
+    proven = any((len(same_index) == 1 if t.when is None else abs(t.when - copy.created_at) < 1e-3)
                  and t.question == copy.text and holds_file_stub(t.question) and "<kazma:data" not in t.question
-                 for t in turns)
+                 for t in same_index)
     if not proven:
         if _stamp(conn, copy, {"state": "left", "reason": "chat_not_stored" if not conversations else
                                "no_stored_turn"}, add_file=False):
@@ -762,7 +765,7 @@ def _stamp(conn: sqlite3.Connection, copy: _Memory, mark: dict[str, Any], *, add
     """Mark the copy's verdict, and with *add_file* add ``file`` to its
     outside stamp, in one write: a copy forgotten or changed meanwhile is
     left for the next pass."""
-    stamp = json.dumps({"version": 1, **mark, "at": round(time.time(), 3)})
+    stamp = json.dumps({"version": 2, **mark, "at": round(time.time(), 3)})
     outside = "json_set(json_set({m}, '$.{k}', json(?)), '$.outside', json(?))"
     with _write(conn):
         meta = _meta(conn.execute("SELECT metadata_json FROM episodes WHERE id = ? AND tenant_id IS ?",

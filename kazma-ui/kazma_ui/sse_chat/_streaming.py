@@ -2223,10 +2223,15 @@ async def _sse_attach_stream(
 
     whose = current_scope() if spaces_enforced() else None
     asker, space = (whose.asker, whose.space_id) if whose is not None else (None, None)
-    watched = stream_watched(asker, space, queue, SHUTDOWN_WAKE, chat=thread_id)
+    from contextlib import ExitStack
+
     attached_at = time.monotonic()
-    watched.__enter__()
+    watches = ExitStack()
     try:
+        watches.callback(broker.unsubscribe, thread_id, queue)
+        ended = watches.enter_context(stream_watched(asker, space, queue, SHUTDOWN_WAKE, chat=thread_id))
+        if ended and ended.is_set():
+            return
         frames, gap, head = broker.resume(thread_id, after_seq)
         running = is_turn_running(thread_id)
         yield _sse_frame(
@@ -2241,10 +2246,12 @@ async def _sse_attach_stream(
                 "thread_id": thread_id,
             },
         )
+        if ended and ended.is_set():
+            return
         if gap:
             # Said in the log: a page re-attaching with a cursor the journal
-            # does not hold (a server restart or an idle thread restarts its
-            # seq at 1) is how "the turn looks dead after I came back" began
+            # does not hold (a server restart or an idle thread starts a
+            # fresh sequence) is how "the turn looks dead after I came back" began
             # (2026-10-16), and nothing on the server showed it.
             logger.info(
                 "[delivery] attach cursor not in the journal: thread=%s after=%s "
@@ -2254,6 +2261,8 @@ async def _sse_attach_stream(
             yield _sse_frame("status_update", {"status": "resync", "seq": head})
             return
         for frame in frames:
+            if ended and ended.is_set():
+                return
             if is_replayable(frame):
                 # Already journaled when this client attached: history for a
                 # reconnect, this turn's own opening frames for a sender.
@@ -2268,7 +2277,7 @@ async def _sse_attach_stream(
 
         idle_ticks = 0
         while True:
-            if (departures.departed(asker, space) or departures.signed_out_since(asker, attached_at)
+            if ((ended and ended.is_set()) or departures.departed(asker, space) or departures.signed_out_since(asker, attached_at)
                     or is_gone(thread_id)):
                 # Their person left the space, their sessions were ended
                 # (2026-12), or the chat moved to another (Spaces S2-12):
@@ -2291,6 +2300,8 @@ async def _sse_attach_stream(
                 frame = await asyncio.wait_for(
                     queue.get(), timeout=_ATTACH_IDLE_TIMEOUT_S
                 )
+                if ended and ended.is_set():
+                    return
                 if frame is SHUTDOWN_WAKE:
                     continue
             except TimeoutError:
@@ -2319,5 +2330,4 @@ async def _sse_attach_stream(
             if _attach_frame_is_terminal(frame):
                 return
     finally:
-        watched.__exit__(None, None, None)
-        broker.unsubscribe(thread_id, queue)
+        watches.close()

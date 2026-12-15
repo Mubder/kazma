@@ -73,8 +73,6 @@ READS_EVERY_JOB: dict[str, str] = {
         "the job of the research run that just finished, by its own identity"),
     "kazma-core/kazma_core/stores/knowledge_ingest.py:_crawl_scope_for": (
         "a resume's own job, which the resume route found in the caller's space first (kb_api.resume_job)"),
-    "kazma-core/kazma_core/agent/child_run_tool.py:_query_crawl": (
-        "the one crawl a task started as its child; a row of another space is refused there itself"),
     "kazma-core/kazma_core/agent/child_run_tool.py:note_crawl_ended": (
         "the crawl a Knowledge crawl task just ran, told by that task; the note goes to the job's own space"),
     "kazma-gateway/kazma_gateway/agent_handler/commands.py:_kb_crawl_outcome": (

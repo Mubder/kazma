@@ -592,3 +592,40 @@ def test_control_the_old_pointer_resolvers_are_caught() -> None:
         "kazma-core/kazma_core/mcp/secrets.py::_read_ref: reads the vault before asking _servers_pointer",
         "kazma-core/kazma_core/settings_snapshot.py::_resolve: reads the vault before asking is_own_vault_pointer",
     ]
+
+
+def test_deleted_password_leaves_the_vault(store, vault_env, monkeypatch):
+    from kazma_core.spaces import people, scope
+
+    monkeypatch.setattr(cs, "get_config_store", lambda: store)
+    with scope.as_if_enforced():
+        person = people.create_person("temporary-user", "a-long-enough-password", by=scope.OWNER_ACCOUNT_ID)
+        account = person["id"]
+        name = f"cfg:identity.registry.accounts.{account}.sign_in.password_hash"
+        assert bool(vault_env.retrieve(name))
+        people.delete_person(account, by=scope.OWNER_ACCOUNT_ID)
+        assert not vault_env.retrieve(name)
+
+
+def test_merged_child_settings_keep_their_own_vault_names(store):
+    assert store.get("llm")["api_key"] == SECRET
+    with pytest.raises(ForeignVaultPointer):
+        store.set("llm", {"api_key": FOREIGN})
+    _plant(store, "llm", {"api_key": FOREIGN})
+    assert not _holds(store.get("llm"), SECRET)
+    assert store.get("llm.api_key") == SECRET
+
+
+def test_unlisted_install_name_is_refused_on_write_and_read(store):
+    from kazma_core.spaces import scope
+
+    with scope.as_if_enforced(), scope.bind_scope("space-b", "member"):
+        store.set("voice.livekit.api_secret", SECRET)
+        pointer = _raw(store, "voice.livekit.api_secret")
+        assert cs.is_vault_ref(pointer)
+        for key, value in (("tenant.space-b.voice.livekit.api_secret", pointer),
+                           ("tenant.space-b.voice", {"livekit": {"api_secret": pointer}})):
+            with pytest.raises(ForeignVaultPointer):
+                store.set(key, value)
+            _plant(store, key, value)
+            assert not _holds(store.get(key), SECRET)

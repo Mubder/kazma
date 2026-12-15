@@ -101,7 +101,7 @@ the undocumented count is on a ratchet that may only go down.
 | `KAZMA_FILE_CHECKPOINTS_DB` | (none) | `kazma_core.ide.file_checkpoints` | yes |
 | `KAZMA_FIRECRAWL_API_KEY` | (none) | `kazma_core.stores.knowledge_ingest`, `kazma_core.tools.read_url`, `kazma_core.tools.research_readiness` +1 | yes |
 | `KAZMA_FIRECRAWL_URL` | (none) | `kazma_core.stores.knowledge_ingest`, `kazma_core.tools.read_url`, `kazma_core.web_acquire.credits` | yes |
-| `KAZMA_FTS5_PATH` | (none) | `kazma_core.memory.backfill_v2`, `kazma_core.paths` | yes |
+| `KAZMA_FTS5_PATH` | (none) | `kazma_core.memory.backfill_v2`, `kazma_core.paths`, `kazma_core.store_registry` | yes |
 | `KAZMA_GATEWAY_ADMINS` | (none) | `kazma_core.spaces.chat_links`, `kazma_gateway.allowlists` | yes |
 | `KAZMA_GATEWAY_OPEN_TO_EVERYONE` | (none) | `kazma_core.security.boot_guard`, `kazma_gateway.sender_rule` | yes |
 | `KAZMA_GATEWAY_STRICT_ALLOWLIST` | (none) | `kazma_core.security.boot_guard`, `kazma_gateway.sender_rule` | yes |
@@ -125,7 +125,7 @@ the undocumented count is on a ratchet that may only go down.
 | `KAZMA_HITL_GRANT_TTL_SECONDS` | (none) | `kazma_core.safety.hitl_grants` | yes |
 | `KAZMA_HOST` | `"127.0.0.1"` | `kazma_cli.main`, `kazma_core.security.boot_guard`, `kazma_core.security.cloud_profile` +7 | yes |
 | `KAZMA_HOST_SHELL` | (none) | `kazma_core.safety.post_hitl` | yes |
-| `KAZMA_HUB_DB` | (none) | `kazma_core.hub.cli`, `kazma_core.paths` | yes |
+| `KAZMA_HUB_DB` | (none) | `kazma_core.hub.cli`, `kazma_core.paths`, `kazma_core.store_registry` | yes |
 | `KAZMA_HUB_URL` | (none) | `kazma_core.hub.cli` | yes |
 | `KAZMA_IDE_LSP` | (none) | `kazma_core.ide.lsp` | yes |
 | `KAZMA_IMAGE_PROVIDER` | `"auto"` | `kazma_core.tools.image_backends.router` | yes |
@@ -144,7 +144,7 @@ the undocumented count is on a ratchet that may only go down.
 | `KAZMA_KB_MAX_PAGES` | `200` | `kazma_core.stores.knowledge_ingest` | yes |
 | `KAZMA_KB_SCOPE_MODE` | (none) | `kazma_core.stores.knowledge_ingest` | yes |
 | `KAZMA_KB_SMART_SEARCH` | (none) | `kazma_core.stores.knowledge_index` | yes |
-| `KAZMA_KNOWLEDGE_GRAPH_DB` | (none) | `kazma_core.memory.backfill_v2`, `kazma_core.paths` | yes |
+| `KAZMA_KNOWLEDGE_GRAPH_DB` | (none) | `kazma_core.memory.backfill_v2`, `kazma_core.paths`, `kazma_core.store_registry` | yes |
 | `KAZMA_LANGFUSE` | `""` | `kazma_core.tracing.langfuse_enable` | yes |
 | `KAZMA_LITELLM` | (none) | `kazma_core.llm_gateway`, `kazma_core.web_acquire.research_pipeline_job` | yes |
 | `KAZMA_LITELLM_FALLBACK_DIRECT` | (none) | `kazma_core.llm_gateway`, `kazma_core.web_acquire.research_pipeline_job` | yes |
@@ -172,8 +172,8 @@ the undocumented count is on a ratchet that may only go down.
 | `KAZMA_MCP_TRUSTED_IN_PROD` | (none) | `kazma_core.mcp.manager` | yes |
 | `KAZMA_MEMORY_CONFLICT_POLICY` | (none) | `kazma_core.memory.backends` | yes |
 | `KAZMA_MEMORY_ENFORCE_TENANT` | `""` | `kazma_core.memory.config` | yes |
-| `KAZMA_MEMORY_OPS_DB` | (none) | `kazma_core.memory.backfill_v2`, `kazma_core.paths` | yes |
-| `KAZMA_MEMORY_STATE_DB` | (none) | `kazma_core.memory.backfill_v2`, `kazma_core.paths` | yes |
+| `KAZMA_MEMORY_OPS_DB` | (none) | `kazma_core.memory.backfill_v2`, `kazma_core.paths`, `kazma_core.store_registry` | yes |
+| `KAZMA_MEMORY_STATE_DB` | (none) | `kazma_core.memory.backfill_v2`, `kazma_core.paths`, `kazma_core.store_registry` | yes |
 | `KAZMA_MEMORY_STATE_REGION` | (none) | `kazma_core.memory.backends` | yes |
 | `KAZMA_MEMORY_STATE_ROLE` | (none) | `kazma_core.memory.backends` | yes |
 | `KAZMA_MIGRATE_CHECK_PORT` | (none) | `kazma_core.migration.importer` | yes |
@@ -292,7 +292,7 @@ the undocumented count is on a ratchet that may only go down.
 | `KAZMA_UPDATE_VERIFY_SIGNATURES` | `""` | `kazma_cli.update` | yes |
 | `KAZMA_USER_HOME` | (none) | `kazma_core.paths`, `kazma_core.store_registry` | yes |
 | `KAZMA_VAULT_KEY` | `""` | `kazma_cli.vault_key`, `kazma_core.backup.restore_drill`, `kazma_core.migration.bundle` +6 | yes |
-| `KAZMA_VECTOR_DB` | (none) | `kazma_core.paths` | yes |
+| `KAZMA_VECTOR_DB` | (none) | `kazma_core.paths`, `kazma_core.store_registry` | yes |
 | `KAZMA_VECTOR_MODEL` | `""` | `kazma_core.memory.embedder`, `kazma_core.memory.embedding_profiles` | yes |
 | `KAZMA_VECTOR_PATH` | (none) | `kazma_core.paths`, `kazma_core.store_registry`, `kazma_core.stores.knowledge_index` | yes |
 | `KAZMA_VERBOSE_ERRORS` | (none) | `kazma_core.errors` | yes |

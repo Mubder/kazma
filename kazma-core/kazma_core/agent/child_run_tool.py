@@ -118,21 +118,11 @@ def _query_research(child_id: str) -> tuple[bool, str, bool, dict[str, Any]]:
 
 def _query_crawl(child_id: str) -> tuple[bool, str, bool, dict[str, Any]]:
     """Return ``(found, state, is_terminal, details)`` for a crawl job."""
-    from kazma_core.spaces.scope import current_scope, spaces_enforced
     from kazma_core.web_acquire import crawl_jobs
 
-    # ``inspect_jobs(job_id)`` is that job's row (None when there is none);
-    # reading it as a mapping of rows made every crawl child "not found"
-    # (the crawl-stop takeover, 2026-12-08).
-    row = crawl_jobs.inspect_jobs(child_id)
+    row = crawl_jobs.inspect_jobs(child_id, within=crawl_jobs.jobs_here())
     if not isinstance(row, dict):
         return False, "not_found", True, {}
-    if spaces_enforced():
-        row_space = str(row.get("space") or "").strip()
-        bound = current_scope()
-        cur_space = str(bound.space_id if bound is not None else "").strip()
-        if row_space and cur_space and row_space != cur_space:
-            return False, "not_found", True, {}
     state = str(row.get("status") or "pending").lower()
     is_term = state in _CRAWL_TERMINAL
     details: dict[str, Any] = {

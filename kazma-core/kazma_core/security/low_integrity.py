@@ -324,6 +324,11 @@ def low_command(argv: Iterable[str | os.PathLike[str]], *, tool: str,
         raise ValueError(f"{tool!r} is not one of the runners in low_integrity.RUNNERS")
     if not _low_wanted(tool):
         return command
+    state = status()
+    if state.secrets_open:
+        raise _LowIntegrityError(_both("integrity.check.secrets_open", folders=", ".join(state.secrets_open)))
+    if state.armed is None:
+        raise _LowIntegrityError(_both("integrity.refused.unreadable", tool=tool))
     if only_from_low_folders and not _touches_low(cwd, command, env or {}):
         return command
     home_path: Path | None = None

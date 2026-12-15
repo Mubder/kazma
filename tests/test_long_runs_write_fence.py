@@ -239,7 +239,7 @@ async def test_a_crawl_that_ends_sends_its_end_note(store, notes, monkeypatch):
         "crawl-reload": {"status": "interrupted", "interrupted_by": "process_ended", "space": "space-a"},
         "crawl-running": {"status": "running", "space": "space-a"},
     }
-    monkeypatch.setattr(crawl_jobs, "inspect_jobs", lambda job_id=None: rows.get(job_id))
+    monkeypatch.setattr(crawl_jobs, "_read", lambda: (None, {k: dict(v) for k, v in rows.items()}))
     for job_id in rows:
         _plant_task(store, f"t-{job_id}", child=("crawl", job_id), space="space-a", chat=f"chat-{job_id}")
         rows[job_id].update(pages=[], fetched=1, failed=0)
@@ -252,7 +252,11 @@ async def test_a_crawl_that_ends_sends_its_end_note(store, notes, monkeypatch):
     assert await crt.note_crawl_ended("crawl-running") == 0
     assert notes == ["chat-crawl-done", "chat-crawl-partial"]
     # A wait on a crawl that ended partial ends too.
-    assert crt._query_crawl("crawl-partial")[2] is True
+    from kazma_core.spaces.scope import bind_scope
+
+    assert not crt._query_crawl("crawl-partial")[0]
+    with bind_scope("space-a", "member"):
+        assert crt._query_crawl("crawl-partial")[2] is True
 
 
 def test_the_knowledge_crawl_task_sends_the_end_note():
