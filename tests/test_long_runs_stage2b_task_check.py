@@ -684,7 +684,7 @@ async def test_stopped_replaces_done_unpriced_on_done_and_synthesis_strictness(t
         final_stop = out_stop["messages"][-1]["content"]
         assert "All done!" not in final_stop
         assert "Task stopped before completion" in final_stop
-        assert "2 model call(s) had no configured price" in final_stop
+        assert "2 model calls had no configured price" in final_stop
 
         # M10b: done task with unpriced_calls > 0 includes the unpriced sentence.
         led_done = store.get_or_create("t-m10-done")
@@ -709,7 +709,7 @@ async def test_stopped_replaces_done_unpriced_on_done_and_synthesis_strictness(t
         )
         final_done = out_done["messages"][-1]["content"]
         assert "Here is the final report." in final_done
-        assert "3 model call(s) had no configured price" in final_done
+        assert "3 model calls had no configured price" in final_done
 
         # M11a: create refuses >2 synthesis steps.
         tok = _current_thread_id.set("t-m11-cap")

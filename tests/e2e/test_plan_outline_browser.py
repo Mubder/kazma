@@ -45,7 +45,9 @@ def _plant() -> str:
     sid = "e2e-outline-" + uuid.uuid4().hex[:12]
     parts = [
         {"type": "tool", "name": "web_search", "call_id": "c0", "state": "done", "result": "3 results"},
-        {"type": "plan", "steps": [
+        # The task waits for the person mid-step: a finished turn shows a
+        # running step only then (TD.planAtTurnEnd, 2026-12-15).
+        {"type": "plan", "waiting": True, "steps": [
             {"n": 1, "id": "s1", "title": "Read the sources", "status": "done"},
             {"n": 2, "id": "s2", "title": "اكتب الملخص", "status": "running"},
             {"n": 3, "id": "s3", "title": "Check the dates", "status": "pending"},

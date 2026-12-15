@@ -13,3 +13,4 @@
 - Mutate inboxes only through transactional `TaskLedgerStore.append_steer`, `take_steers` and `take_unread_at_end` with state checks. Append only while running (`tests/test_steer_reaches_a_turn.py`).
 - Preserve inboxes on whole-row saves and block stale resurrection via `_moved_since_read`. Deliver pending steers before completion (`tests/test_steer_reaches_a_turn.py`).
 - Declare unread drains and report once at task end or next turn through localized `task.unread_steers.*`. Restrict `record_active_seconds` to running/waiting tasks (`tests/test_steer_reaches_a_turn.py`).
+- A declined call blocks its step. An answer after a decline ends the task `declined:<tools>`, the answer kept (`task_check._block_declined_steps`, `tests/test_a_declined_tool_ends_its_task.py`).

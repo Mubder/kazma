@@ -112,5 +112,34 @@ assert("five visible colour labels",
   && five.indexOf('<span class="task-plan-status tone-danger" translate="yes">Failed</span>') >= 0);
 assert("no second copy for screen readers", five.indexOf("sr-only") < 0);
 
+// A finished turn shows no step running (live 2026-12-15: step 1 "Running"
+// under a "Completed" header after its tool was declined).
+const declined = {
+  steps: [
+    { n: 1, title: "Add 17 and 25", status: "running" },
+    { n: 2, title: "Multiply the result by 3", status: "pending" },
+    { n: 3, title: "Write the number in words", status: "done" },
+    { n: 4, title: "Ask first", status: "blocked" },
+  ],
+  waiting: false,
+};
+const ended = TD.planAtTurnEnd(declined);
+assert("open steps of a finished turn are not done",
+  ended.steps.map(function (s) { return s.status; }).join(",") === "unfinished,unfinished,done,blocked");
+assert("the stored part is not changed", declined.steps[0].status === "running");
+const endedHtml = TD.planCardHtml(ended, {
+  title: "Plan",
+  count: words.count,
+  status: function (s) { return s === "unfinished" ? "Not done" : words.status(s); },
+}, function () { return "ltr"; });
+assert("no spinner under a finished turn", endedHtml.indexOf("task-plan-spin") < 0
+  && endedHtml.indexOf('data-status="running"') < 0);
+assert("not done is a quiet dash with its word",
+  endedHtml.indexOf('data-mark="unfinished"') >= 0
+  && endedHtml.indexOf('<span class="task-plan-status tone-muted" translate="yes">Not done</span>') >= 0);
+// Control: a task waiting for the person keeps its running step.
+const waitingPart = { steps: [{ n: 1, title: "Write", status: "running" }], waiting: true };
+assert("a waiting task keeps its running step", TD.planAtTurnEnd(waitingPart) === waitingPart);
+
 if (fail) process.exit(1);
 console.log("all ok");
