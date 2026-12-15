@@ -227,6 +227,49 @@ def _status_payload() -> dict[str, Any]:
     }
 
 
+class _MetricsBody(BaseModel, extra="forbid"):
+    expected_account_id: str = Field(pattern=r"^[0-9]{1,20}$", strict=True)
+
+
+@protected_router.post("/post-metrics", dependencies=[Depends(_verify_same_origin)])
+async def x_post_metrics(body: _MetricsBody) -> JSONResponse:
+    """One explicit read, using only confirmed IDs from this space's publication ledger."""
+    import time
+
+    from kazma_core.x_api.account_binding import credential_revision
+    from kazma_core.x_api.client import XApiError, XClient
+    from kazma_core.x_api.config import get_x_config
+    from kazma_core.x_api.publication_store import get_publication_store
+
+    def binding():
+        cfg = get_x_config()
+        if (cfg.account_id != body.expected_account_id or not cfg.enabled or cfg.restore_paused
+                or not cfg.credentials.complete()):
+            return None
+        return _tenant_id(), cfg.account_id, credential_revision(cfg.credentials), cfg.credentials
+
+    changed = JSONResponse({"ok": False, "code": "account_changed"}, status_code=409)
+    try:
+        original = await asyncio.to_thread(binding)
+        if original is None:
+            return changed
+        tenant, account, _, credentials = original
+        store = await asyncio.to_thread(get_publication_store)
+        ids = await asyncio.to_thread(store.recent_publications, tenant_id=tenant, account_id=account)
+        if await asyncio.to_thread(binding) != original:
+            return changed
+        counts = await XClient(credentials).get_public_metrics(ids, expected_author=account) if ids else {}
+        if await asyncio.to_thread(binding) != original:
+            return changed
+        return JSONResponse({"ok": True, "account": account, "as_of": time.time(), "requested": len(ids),
+                             "rows": [{"id": ident, "counts": counts[ident]} for ident in ids if ident in counts]})
+    except XApiError as exc:
+        code = "denied" if exc.status in (401, 403) else "unavailable"
+        return JSONResponse({"ok": False, "code": code}, status_code=409)
+    except Exception as exc:
+        return _safe_error(exc)
+
+
 @router.get("/briefing")
 def x_briefing() -> JSONResponse:
     from kazma_core.x_api.briefing import briefing

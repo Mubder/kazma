@@ -686,6 +686,33 @@
         </div>
       </template>
     </div>
+    <section class="card xs-card" id="xs-post-counts" aria-labelledby="xs-counts-heading">
+      <h3 id="xs-counts-heading">{{ t('x_studio.post_counts') }}</h3>
+      <p class="xs-meta">{{ t('x_studio.counts_hint') }}</p>
+      <button type="button" class="btn btn-secondary btn-sm" @click="readPostCounts()"
+              :disabled="postCountsBusy || !status.verified_account_id">{{ t('x_studio.counts_fetch') }}</button>
+      <p x-show="!status.verified_account_id">{{ t('x_studio.verify_account') }}</p>
+      <p x-show="postCountsBusy" role="status">{{ t('common.loading') }}</p>
+      <p x-show="postCountsError" role="alert" x-text="postCountsError"></p>
+      <template x-if="postCounts && postCounts.account === status.verified_account_id">
+        <div>
+          <p x-show="!postCounts.requested">{{ t('x_studio.counts_empty') }}</p>
+          <p x-show="postCounts.requested" role="status">{{ t('x_studio.counts_coverage') }}
+            <bdi dir="ltr" x-text="postCounts.rows.length + '/' + postCounts.requested"></bdi> ·
+            <bdi x-text="fmtWhen(postCounts.as_of * 1000)"></bdi></p>
+          <template x-for="post in postCounts.rows" :key="post.id">
+            <div class="xs-source">
+              <a :href="'https://x.com/i/web/status/' + post.id" target="_blank" rel="noopener noreferrer" x-text="post.id"></a>
+              <div class="xs-actions">
+              {% for key in ['impression_count','like_count','reply_count','retweet_count','quote_count','bookmark_count'] %}
+                <span>{{ t('x_studio.counts_' ~ key) }} <bdi x-text="post.counts.{{ key }} ?? '—'"></bdi></span>
+              {% endfor %}
+              </div>
+            </div>
+          </template>
+        </div>
+      </template>
+    </section>
   <details class="card xs-card" style="margin-bottom:12px;" @toggle="if ($event.target.open) loadHealth()">
     <summary>{{ t('x_studio.health') }}</summary>
     <button type="button" class="btn btn-secondary btn-sm" @click="loadHealth()" :disabled="healthBusy">{{ t('common.refresh') }}</button>

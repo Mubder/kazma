@@ -91,6 +91,38 @@ def _open(browser, language, width, settings, errors):
     return page
 
 
+def test_metrics_require_a_click_and_distinguish_missing_counts_from_zero():
+    with sync_playwright() as playwright, playwright.chromium.launch(
+        headless=True, args=["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]
+    ) as browser:
+        for language, width in (("en", 1280), ("ar", 375)):
+            errors = []
+            page = _open(browser, language, width, False, errors)
+            page.evaluate("""() => {
+                const original = window.fetch;
+                window.accept = false;
+                window.kazmaConfirm = async () => accept;
+                window.fetch = async (url, opts) => {
+                    if (url !== '/api/x/post-metrics') return original(url,opts);
+                    writes.push(JSON.parse(opts.body));
+                    return {ok:true,json:async () => ({ok:true,account:'123',as_of:1800000000,requested:2,
+                        rows:[{id:'901',counts:{like_count:0,impression_count:102}}]})};
+                };
+            }""")
+            page.locator("#xs-tab-insights").click()
+            panel = page.locator("#xs-post-counts")
+            panel.get_by_role("button").click()
+            assert not page.evaluate("writes")
+            page.evaluate("window.accept = true")
+            panel.get_by_role("button").click()
+            panel.get_by_text("1/2", exact=True).wait_for()
+            assert page.evaluate("writes") == [{"expected_account_id": "123"}]
+            assert panel.locator(".xs-actions bdi").all_text_contents() == ["102", "0", "—", "—", "—", "—"]
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+            assert not errors
+            page.context.close()
+
+
 def test_job_switch_preserves_limits_and_cannot_activate_auto_on_save():
     with sync_playwright() as playwright, playwright.chromium.launch(
         headless=True, args=["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]

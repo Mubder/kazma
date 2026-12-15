@@ -751,21 +751,42 @@ class XClient:
             self._canonical_includes(includes),
         )
 
-    async def get_public_metrics(self, tweet_ids: list[str]) -> dict[str, dict[str, Any]]:
+    async def get_public_metrics(self, tweet_ids: list[str], *, expected_author: str = "") -> dict[str, dict[str, Any]]:
         """``GET /2/tweets?ids=`` -- each post's public counts, ONE read for
         up to 100 posts (``public_metrics``: likes, reposts, replies, quotes,
         bookmarks, impressions). A post X no longer returns (deleted, not
         visible) is left out. Live 2026-10-20: asked for the last five posts'
         likes, the agent had no read for them and fetched each post's public
         page, which shows views only."""
-        ids = [str(t).strip() for t in tweet_ids if str(t).strip().isdigit()][:100]
+        ids = [str(t).strip() for t in tweet_ids if str(t).strip().isascii() and str(t).strip().isdigit()][:100]
         if not ids:
             return {}
+        fields = "public_metrics,author_id" if expected_author else "public_metrics"
         data = await self._request(
-            "GET", f"/2/tweets?ids={','.join(ids)}&tweet.fields=public_metrics",
+            "GET", f"/2/tweets?ids={','.join(ids)}&tweet.fields={fields}",
             audit_action="read_metrics",
         )
         posts = data.get("data") or []
+        if expected_author:
+            seen: set[str] = set()
+            result = {}
+            for post in posts if isinstance(posts, list) else [posts]:
+                if not isinstance(post, dict) or post.get("id") not in ids:
+                    continue
+                ident = post["id"]
+                if ident in seen:
+                    result.pop(ident, None)
+                    continue
+                seen.add(ident)
+                counts = post.get("public_metrics")
+                if post.get("author_id") != expected_author or not isinstance(counts, dict):
+                    continue
+                clean = {key: counts[key] for key in ("like_count", "retweet_count", "reply_count",
+                                                      "quote_count", "bookmark_count", "impression_count")
+                         if type(counts.get(key)) is int and 0 <= counts[key] < 2 ** 53}
+                if clean:
+                    result[ident] = clean
+            return result
         return {
             str(post.get("id")): dict(post.get("public_metrics") or {})
             for post in (posts if isinstance(posts, list) else [posts])

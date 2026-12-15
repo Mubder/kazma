@@ -3,6 +3,19 @@
 from __future__ import annotations
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
+    "x_studio.post_counts": {"en": "Public post counts", "ar": "الأرقام العامة للمنشورات"},
+    "x_studio.counts_hint": {"en": "One budgeted X read for up to ten recent posts and replies published here. Only counts returned for the verified author appear. Missing counts are unknown. These numbers measure engagement, not accuracy.", "ar": "طلب واحد من ميزانية قراءة إكس لآخر عشرة منشورات وردود نُشرت هنا بحد أقصى. تظهر أرقام الكاتب الموثّق فقط. القيم المفقودة غير معروفة. تقيس هذه الأرقام التفاعل ولا تقيس الدقة."},
+    "x_studio.counts_fetch": {"en": "Read counts from X", "ar": "قراءة الأرقام من إكس"},
+    "x_studio.counts_denied": {"en": "X denied access to these counts. Check the connected account and app permissions.", "ar": "رفض إكس الوصول للأرقام. راجع الحساب المتصل وصلاحيات التطبيق."},
+    "x_studio.counts_unavailable": {"en": "Counts are unavailable. Check the X read budget and connection.", "ar": "الأرقام غير متاحة. راجع ميزانية القراءة والاتصال بإكس."},
+    "x_studio.counts_empty": {"en": "No confirmed posts for this account in this Space.", "ar": "لا توجد منشورات مؤكّدة لهذا الحساب في هذه المساحة."},
+    "x_studio.counts_coverage": {"en": "Posts with verified counts", "ar": "منشورات بأرقام مؤكّدة"},
+    "x_studio.counts_like_count": {"en": "Likes", "ar": "إعجابات"},
+    "x_studio.counts_retweet_count": {"en": "Reposts", "ar": "إعادات نشر"},
+    "x_studio.counts_quote_count": {"en": "Quotes", "ar": "اقتباسات"},
+    "x_studio.counts_reply_count": {"en": "Replies", "ar": "ردود"},
+    "x_studio.counts_bookmark_count": {"en": "Bookmarks", "ar": "إشارات مرجعية"},
+    "x_studio.counts_impression_count": {"en": "Impressions", "ar": "مرات الظهور"},
     "x_studio.editorial": {"en": "Approved notes", "ar": "ملاحظات معتمدة"},
     "x_studio.editorial_reload": {"en": "Verify the account and reload settings before editing notes.", "ar": "تحقّق من الحساب وأعد تحميل الإعدادات قبل تحرير الملاحظات."},
     "x_studio.editorial_confirm": {"en": "Approve this complete list for X account", "ar": "اعتماد هذه القائمة الكاملة لحساب إكس"},

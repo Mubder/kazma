@@ -79,8 +79,10 @@ An unchecked item here needs implementation or verification.
 - [x] Provide a daily briefing in Today and optional approved delivery to chat.
   Measure review decisions, response times, language issues, source gaps,
   usage, known cost, reliability and holds from local records.
-- [ ] Add verified X performance metrics and independent editorial quality
-  measurement. Avoid inferring accuracy from engagement or approval counts.
+- [x] Offer an explicit budgeted read of public post metrics and verify
+  authorship, Space and account continuity. Preserve missing counts.
+- [ ] Add independent editorial quality measurement. Avoid inferring
+  accuracy from engagement or approval counts.
 - [ ] Enforce bounded retention, deletion and Space isolation for permitted
   audience history, feedback, derived records and backups. Exercise fault
   injection with isolated X and model transports.
@@ -128,7 +130,8 @@ from these local results.
   missing lifetime, credentials, Space changes, cancellation and response loss.
   A successful upload proves only that transfer. The browser accepts JPEG and
   PNG. Interrupted uploads stay held. No production capability is attested.
-- Today and Insights use local records. Model costs exclude unpriced calls,
+- Today and Insights use local records until an operator requests public
+  counts in Insights. Model costs exclude unpriced calls,
   earlier attempts and separate previews. Review counts describe operator
   decisions. They cannot establish the correctness of an answer.
 - Scope and role checks cover the element that authorizes each action. Review

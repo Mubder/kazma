@@ -402,6 +402,7 @@ TOOL_ROUTE_DOORS: dict[tuple[str, str], tuple[str, ...]] = {
     ("POST", "/api/swarm/dispatch$"): ("dispatch_swarm",),
     ("POST", "/api/swarm/tasks/{task_id}/retry$"): ("dispatch_swarm",),
     ("POST", "/api/x/generate$"): ("x_draft_posts",),
+    ("POST", "/api/x/post-metrics$"): ("x_status",),
     ("POST", "/api/x/drafts/discard$"): ("discard_proposal",),
     ("POST", "/api/ide/write$"): ("file_write",),
     ("POST", "/api/ide/apply_patch$"): ("file_apply_patch",),

@@ -64,6 +64,55 @@ async def test_legacy_policy_checks_record_only_bilingual_hold_categories(env, t
     assert "Private" not in str(rows) and not state["calls"]
 
 
+async def test_insights_read_only_ledger_ids_and_check_each_author_and_current_account(env, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from kazma_core.x_api.client import XApiError, XClient
+    from kazma_ui.x_api import protected_router
+
+    service, _, _, _, state = env
+    app = FastAPI()
+    app.include_router(protected_router)
+    calls = []
+    scenario = "partial"
+
+    async def request(self, method, path, **kwargs):
+        calls.append((method, path))
+        if scenario == "changed":
+            state["cfg"] = replace(state["cfg"], account_id="987")
+        if scenario == "denied":
+            raise XApiError("private", status=403)
+        rows = [{"id": "901", "author_id": "123", "public_metrics": {
+                    "like_count": 0, "reply_count": True, "impression_count": -1, "quote_count": 2, "unknown": 5}},
+                {"id": "902", "author_id": "456", "public_metrics": {"like_count": 99}},
+                {"id": "999", "author_id": "123", "public_metrics": {"like_count": 45}}]
+        if scenario == "duplicate":
+            rows.append(rows[0])
+        return {"data": rows}
+
+    monkeypatch.setattr(XClient, "_request", request)
+    with TestClient(app) as client:
+        def read(**changes):
+            return client.post("/api/x/post-metrics", headers={"X-Requested-With": "XMLHttpRequest"},
+                               json={"expected_account_id": "123", **changes})
+
+        assert read().json()["requested"] == 0
+        assert read(ids=["999"]).status_code == 422
+        assert read(expected_account_id="987").status_code == 409
+        assert (await service.publish(text="First"))[0] and (await service.publish(text="Second"))[0]
+        assert not calls
+        data = read().json()
+        assert data["requested"] == 2 and data["account"] == "123"
+        assert data["rows"] == [{"id": "901", "counts": {"like_count": 0, "quote_count": 2}}]
+        assert calls == [("GET", "/2/tweets?ids=902,901&tweet.fields=public_metrics,author_id")]
+        scenario = "duplicate"
+        assert read().json()["rows"] == []
+        scenario = "denied"
+        assert read().json() == {"ok": False, "code": "denied"}
+        scenario = "changed"
+        assert read().json() == {"ok": False, "code": "account_changed"}
+
+
 async def test_concurrent_same_intent_sends_once(env):
     service, store, posts, _, state = env
     outcomes = await asyncio.gather(*(service.publish(text="One intent", idempotency_key="same") for _ in range(2)))

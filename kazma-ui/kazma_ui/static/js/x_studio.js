@@ -54,6 +54,9 @@ function xStudioPage() {
     editorialNotes: [],
     chosenNotes: [],
     qualification: null,
+    postCounts: null,
+    postCountsBusy: false,
+    postCountsError: '',
     qualificationBusy: false,
     qualificationError: '',
     operations: [],
@@ -158,6 +161,31 @@ function xStudioPage() {
       event.preventDefault();
       this.selectTab(names[next]);
       document.getElementById('xs-tab-' + names[next]).focus();
+    },
+
+    async readPostCounts() {
+      const account = this.status.verified_account_id;
+      if (!account || this.postCountsBusy) return;
+      this.postCountsBusy = true;
+      this.postCountsError = '';
+      try {
+        const message = [this.accountLabel(),account,this.t('x_studio.counts_hint')].join('\n');
+        if (!await window.kazmaConfirm({title:this.t('x_studio.counts_fetch'),message})) return;
+        this.postCounts = null;
+        const current = () => !this._destroyed && account === this.status.verified_account_id;
+        if (!current()) throw Error(this.t('x_studio.verify_account'));
+        const resp = await this._mutating('POST', '/api/x/post-metrics', {expected_account_id:account});
+        const data = await resp.json();
+        if (!current() || data.code === 'account_changed') throw Error(this.t('x_studio.verify_account'));
+        if (data.code === 'denied') throw Error(this.t('x_studio.counts_denied'));
+        if (!resp.ok || data.ok !== true || data.account !== account || !Array.isArray(data.rows)) {
+          throw Error(this.t('x_studio.counts_unavailable'));
+        }
+        this.postCounts = data;
+      } catch (error) {
+        this.postCountsError = ['verify_account','counts_denied'].map(key => this.t('x_studio.' + key))
+          .includes(error.message) ? error.message : this.t('x_studio.counts_unavailable');
+      } finally { this.postCountsBusy = false; }
     },
 
     loadBriefing() {

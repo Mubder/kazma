@@ -91,6 +91,7 @@ def _route_body_limits() -> dict[tuple[str, str], int]:
         # (x_api.datasets); the page's JSON around it needs room.
         ("POST", "/api/x/datasets"): 4 * 1024 * 1024,
         ("POST", "/api/x/media"): 6 * 1024 * 1024,  # 4 MiB image, base64 and description
+        ("POST", "/api/x/post-metrics"): 1024,
         ("POST", "/api/ide/write"): ide_file,
         ("POST", "/api/ide/apply_patch"): ide_file,
         ("POST", "/api/ide/apply_patch_set"): ide_file,

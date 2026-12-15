@@ -118,6 +118,19 @@ each visible mention received in the window. Earlier retries, standalone
 previews and X fees are outside this figure. Unpriced calls are counted
 separately. With no known prices the dollar amount is unavailable.
 
+**Insights → Read counts from X** is optional. Confirm to request up to
+ten recent published posts and replies from this Space in one budgeted read.
+Deleted posts, imported history and reposts are excluded. Only unique results
+whose author matches the verified account are displayed. A dash means the
+count was unavailable. Coverage and measurement time accompany every result.
+These public counts do not prove access to private analytics or answer quality.
+
+في **الإحصاءات ← قراءة الأرقام من إكس** أكّد الطلب لجلب أرقام آخر عشرة
+منشورات وردود من هذه المساحة بقراءة واحدة. تُستبعد المنشورات المحذوفة
+والمستوردة وإعادات النشر. تظهر فقط النتائج الفريدة المطابقة للحساب
+الموثّق مع وقت القياس ونطاقه. تعني الشرطة أن الرقم غير متاح.
+لا تثبت الأرقام العامة جودة الرد أو صلاحية الاطّلاع على التحليلات الخاصة.
+
 Daily chat delivery is off by default. In the owner's space an administrator
 can set a time under **Publishing controls**. This approves sending counts
 only to the owner's configured operations channels in the selected time zone.

@@ -320,6 +320,16 @@ class _PublicationStore:
         if any(str(meta["summon_id"]) == str(metadata["summon_id"]) for _, meta in prior):
             raise PublicationPolicyError("This interaction already has a reserved, possible or confirmed reply.")
 
+    def recent_publications(self, *, tenant_id: str, account_id: str) -> list[str]:
+        """Only confirmed originals and replies with a local receipt for this account."""
+        with self._connection() as conn:
+            return [r["tweet_id"] for r in conn.execute(
+                "SELECT tweet_id FROM x_operations WHERE tenant_id=? AND account_id=? AND kind='post' "
+                "AND state='published' AND deleted_at IS NULL AND published_at IS NOT NULL "
+                "AND length(tweet_id) BETWEEN 1 AND 20 AND tweet_id NOT GLOB '*[^0-9]*' "
+                "AND json_valid(metadata) AND json_extract(metadata,'$.legacy') IS NOT 1 "
+                "GROUP BY tweet_id ORDER BY MAX(published_at) DESC, tweet_id DESC LIMIT 10", (tenant_id, account_id))]
+
     def post_by_tweet(self, tweet_id: str, *, tenant_id: str) -> dict[str, Any] | None:
         """The published post row for this X id, or None."""
         tid = str(tweet_id or "").strip()
