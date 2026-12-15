@@ -114,6 +114,27 @@ def test_operator_target_exception_still_obeys_daily_reply_cap(store):
         reserve(store, key="second", text="Second", **args)
 
 
+@pytest.mark.parametrize("outcome", ["scheduled", "unknown", "published", "not_sent"])
+def test_one_reply_per_interaction_even_with_new_text_and_key(store, outcome):
+    from kazma_core.x_api.publication_store import PublicationPolicyError
+
+    args = dict(metadata={"summon_id": "101", "operator_summon": True}, max_day=10, reply_limits={})
+    first = reserve(store, **args)
+    if outcome != "scheduled":
+        assert store.claim(first["id"], owner="owner", tenant_id="default", account_id="account",
+                           credential_revision="rev")
+        if outcome == "published":
+            assert store.confirm(first["id"], owner="owner", tweet_id="991")
+        else:
+            assert store.fail(first["id"], owner="owner", outcome=outcome, reason="test")
+    if outcome == "not_sent":
+        assert reserve(store, key="another", text="Changed", **args)
+    else:
+        with pytest.raises(PublicationPolicyError, match="interaction"):
+            reserve(store, key="another", text="Changed", **args)
+    assert reserve(store, key="separate", text="Separate", account_id="other", **args)
+
+
 def test_unknown_never_reclaims_and_keeps_quota(store):
     from kazma_core.x_api.publication_store import PublicationPolicyError
 

@@ -85,6 +85,10 @@ even after a handle change. The suppression record stores a digest of both X
 IDs and the time. A missing or unreadable identity cannot authorize automation.
 Polling cannot act on requests it has not received yet.
 
+The publication ledger reserves one reply per mention and account. A new
+draft or key cannot bypass an existing reservation or uncertain outcome.
+يحجز سجل النشر ردًا واحدًا لكل إشارة وحساب، حتى إذا تغيّر النص أو تعذّر تأكيد الإرسال.
+
 The first pass looks for specific phrases indicating a safety concern, data
 loss, privacy incident, legal matter, official inquiry or complaint. It can
 miss paraphrases. These cases have no generated public reply. In Conversations,

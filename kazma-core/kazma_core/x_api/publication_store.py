@@ -279,6 +279,8 @@ class _PublicationStore:
         if cooldown and metadata.get("reply_conversation") and not metadata.get("operator_summon"):
             if any(meta.get("reply_conversation") == metadata["reply_conversation"] and abs(at - due_at) < cooldown for at, meta in prior):
                 raise PublicationPolicyError("Reply conversation cooldown includes a reserved or possibly sent reply.")
+        if any(str(meta["summon_id"]) == str(metadata["summon_id"]) for _, meta in prior):
+            raise PublicationPolicyError("This interaction already has a reserved, possible or confirmed reply.")
 
     def post_by_tweet(self, tweet_id: str, *, tenant_id: str) -> dict[str, Any] | None:
         """The published post row for this X id, or None."""
