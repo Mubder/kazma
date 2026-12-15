@@ -392,7 +392,7 @@ def refresh_gates(sync, ci):
     assert check["needs"] == "generate" and jobs["sync"]["needs"] == "generate"
     assert "github.ref == 'refs/heads/main'" in check["if"]
     assert not check.get("continue-on-error")
-    assert any(step.get("run") == 'python scripts/refresh_repository.py --verify "$RUNNER_TEMP/site-metrics/METRICS.md" --grace-days 4'
+    assert any(step.get("run") == 'python scripts/refresh_repository.py --verify "$RUNNER_TEMP/site-metrics/METRICS.md" --grace-days 7'
                and not step.get("continue-on-error") for step in check["steps"])
     gate = yaml.safe_load(ci)["jobs"]["readme-metrics"]
     assert any(step.get("run") == 'python scripts/refresh_repository.py --check-pr "$BASE_SHA" "$HEAD_SHA"'

@@ -11,7 +11,7 @@
 
 - Stage new files before handoff. Run `python scripts/prepush.py` against origin/main within 90 seconds. Never edit files under test.
 - Budget 1.5 CI minutes for affected tests alongside blocking Ruff. Inspect --list and .pytest-tmp/prepush logs. Report all failures (testing-1, `scripts/prepush.py`).
-- Add one `changelog.d/<slug>.md` fragment per change and never stage generated metrics. Refresh every 3-4 days through one refresh PR (`scripts/refresh_repository.py`).
+- Add one `changelog.d/<slug>.md` fragment per change and never stage generated metrics. Refresh weekly, or when the owner asks, through one refresh PR (`scripts/refresh_repository.py`).
 - Allow concurrent Tier 2 checkouts. Respect primary .kazma/fast_test.json CPU schedule. Never overlap full suites. --cores 0 selects all cores (`scripts/prepush.py`).
 - Expect machine locking for Linux, --whole, --all-browsers and --near-minutes above five (`scripts/prepush.py`).
 
@@ -28,7 +28,7 @@
 
 **Tier 3**
 
-- Before pushing a PR branch, run `python scripts/prepush.py --only linux` outside the sandbox. For UI changes also run `pr_plan`'s browser selection (--list).
+- Optional before pushing: PR CI runs the same plan in parallel. Run `python scripts/prepush.py --only linux` outside the sandbox to reproduce a failed PR; for UI changes add `pr_plan`'s browser selection (--list).
 - Linux uses only desktop-linux, never kazma-engine. Run `pr_plan` units, --whole for the full suite or --gates-here for additional local gates (`scripts/prepush.py`).
 - Use --only browser for nearby files and --all-browsers for all. Reproduce bandit and readme separately via --only (`scripts/prepush.py`).
 - Run `python scripts/fast_test.py` locally without --chunks or xdist. Bound parallelism, isolate workers, kill timed-out trees, retry crashes and report unmeasured files (`tests/test_fast_test_runner.py`).
