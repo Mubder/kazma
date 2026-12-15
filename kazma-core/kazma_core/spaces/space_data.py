@@ -903,8 +903,16 @@ def forget_chat_state(thread_id: str) -> int:
     store = get_config_store()
     keys = [key for group in store.get_all().values() for key in group if _is_chat_state(key, {thread_id})]
     for key in keys:
-        store.delete(key)
+        if not store.delete(key):
+            logger.warning("[spaces] a chat setting was not removed")
+    _refresh_copy(store)
     return len(keys)
+
+
+def _refresh_copy(store: Any) -> None:
+    from kazma_core.settings_snapshot import write_snapshot
+
+    write_snapshot(store, existing_only=True)
 
 
 def space_settings(space: str, threads: list[str]) -> dict[str, dict[str, Any]]:
@@ -1327,6 +1335,7 @@ def _erase_settings(space: str, threads: list[str]) -> int:
 
         store.atomic_update(key, _drop)
         gone += 1
+    _refresh_copy(store)
     return gone
 
 

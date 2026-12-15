@@ -16,6 +16,18 @@ def test_unbound_workspace():
         WorkspaceStore._space()
 
 
+def test_chat_forget_refreshes_snapshot():
+    from kazma_core import settings_snapshot
+    from kazma_core.config_store import get_config_store
+    from kazma_core.spaces.space_data import forget_chat_state
+
+    key = "plan_mode.audit-chat"
+    get_config_store().set(key, "distinct chat value")
+    settings_snapshot.write_snapshot()
+    assert forget_chat_state("audit-chat") == 1
+    assert "distinct chat value" not in settings_snapshot._snapshot_path().read_text(encoding="utf-8")
+
+
 def test_member_dashboard_hides_global_breaker(monkeypatch):
     from kazma_ui import dashboard
 

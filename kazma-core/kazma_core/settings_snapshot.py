@@ -16,6 +16,7 @@ every write (:class:`SettingsReadOnly`).
 from __future__ import annotations
 
 import logging
+import threading
 import os
 from collections.abc import Callable
 from pathlib import Path
@@ -44,7 +45,10 @@ def _snapshot_path() -> Path:
     return Path(data_dir()) / SNAPSHOT_NAME
 
 
-def write_snapshot(store: Any = None, path: Path | None = None) -> int:
+_WRITE_LOCK = threading.Lock()
+
+
+def write_snapshot(store: Any = None, path: Path | None = None, *, existing_only: bool = False) -> int:
     """Write the settings' copy (whole, then a rename). Returns its size."""
     from kazma_core.atomic_files import atomic_write_text
 
@@ -52,8 +56,11 @@ def write_snapshot(store: Any = None, path: Path | None = None) -> int:
         from kazma_core.config_store import get_config_store
 
         store = get_config_store()
-    text = store.export_yaml()
-    atomic_write_text(path or _snapshot_path(), text)
+    with _WRITE_LOCK:
+        if existing_only and not has_snapshot(path):
+            return 0
+        text = store.export_yaml()
+        atomic_write_text(path or _snapshot_path(), text)
     return len(text)
 
 
