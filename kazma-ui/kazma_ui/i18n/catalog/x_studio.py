@@ -385,6 +385,20 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "x_studio.studio": {"en": "Studio", "ar": "الاستوديو"},
     "x_studio.today": {"en": "Today", "ar": "اليوم"},
+    "x_studio.split": {"en": "Split into thread", "ar": "تقسيم إلى سلسلة"},
+    "x_studio.split_hint": {
+        "en": "Copy only the text into editable segments. The original stays here. Nothing is posted.",
+        "ar": "انسخ النص فقط إلى منشورات قابلة للتحرير. تبقى المسودة الأصلية هنا ولا يُنشر أي شيء.",
+    },
+    "x_studio.numbering": {"en": "Numbering", "ar": "الترقيم"},
+    "x_studio.no_numbers": {"en": "No numbers", "ar": "بلا ترقيم"},
+    "x_studio.replace_segments": {
+        "en": "Replace the current thread draft? Its unsaved edits will be lost.",
+        "ar": "هل تريد استبدال مسودة السلسلة الحالية؟ ستفقد التعديلات غير المحفوظة.",
+    },
+    "x_studio.split_short": {"en": "This fits in one post.", "ar": "يتسع منشور واحد لهذا النص."},
+    "x_studio.split_many": {"en": "Shorten the thread to fit 25 posts.", "ar": "اختصر السلسلة لتتسع في 25 منشورًا."},
+    "x_studio.split_long": {"en": "Check for invalid text or a word too long for one post.", "ar": "تحقّق من النص أو وجود كلمة أطول من منشور واحد."},
     "x_studio.briefing": {"en": "Daily briefing", "ar": "الموجز اليومي"},
     "x_studio.section_briefing": {"en": "Daily briefing", "ar": "الموجز اليومي"},
     "x_studio.day_scope": {

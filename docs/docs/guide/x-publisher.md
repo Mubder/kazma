@@ -221,6 +221,12 @@ Manage the X content calendar in **X Studio** (`/x`). Open **All clocks** (or `/
 
 ## Ordered text threads
 
+Choose **Split into thread** under a long draft. Choose numbering such as
+1/3 or ١/٣, or omit it. The splitter counts URLs, emoji and numbering using
+the same weighted limit as publication. It copies text into editable segments
+and leaves the original draft intact. It refuses to cut a word or silently
+drop segments. Saving for review and publishing remain separate actions.
+
 The **Threads** tab stores 2–25 ordered text segments. Edits and reordering use
 the same server composer autosave and revision conflict checks. Save the thread
 for review; all segments reserve quota in one transaction. Insufficient quota

@@ -48,6 +48,9 @@ function xStudioPage() {
     checkBusy: '',
     deleteBusy: '',
     threadSegments: ['', ''],
+    numbering: document.documentElement.lang === 'ar' ? 'arabic' : 'latin',
+    splitBusy: false,
+    splitError: '',
     threads: [],
     threadsNext: '',
     threadBusy: false,
@@ -228,6 +231,40 @@ function xStudioPage() {
       this.queueComposerSave();
     },
 
+    async splitThread() {
+      if (this.threadBusy || this.splitBusy || !this.text.trim()) return;
+      this.splitBusy = true;
+      this.splitError = '';
+      const signature = this._composerSignature();
+      const numbering = this.numbering;
+      try {
+        if (this.threadSegments.some(segment => segment.trim())) {
+          const replace = await window.kazmaConfirm({
+            title: this.t('x_studio.split'), message: this.t('x_studio.replace_segments'),
+            confirmText: this.t('x_studio.split')
+          });
+          if (!replace) return;
+        }
+        const resp = await this._mutating('POST', '/api/x/preview', {text: this.text, split_numbering: numbering});
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data.ok || !Array.isArray(data.segments)) {
+          const keys = {too_short: 'x_studio.split_short', too_many: 'x_studio.split_many',
+            unbreakable: 'x_studio.split_long', invalid_text: 'x_studio.split_long'};
+          this.splitError = this.t(keys[data.code] || 'common.request_failed');
+          return;
+        }
+        if (this._destroyed || signature !== this._composerSignature() || numbering !== this.numbering) {
+          this.splitError = this.t('x_studio.review_changed');
+          return;
+        }
+        this.threadSegments = data.segments;
+        this.queueComposerSave();
+        this.selectTab('threads');
+      } catch (error) {
+        this.splitError = String(error.message || this.t('common.request_failed'));
+      } finally { this.splitBusy = false; }
+    },
+
     async stageThread() {
       if (this.threadBusy) return;
       this.threadBusy = true;
@@ -245,7 +282,7 @@ function xStudioPage() {
         });
         const data = await response.json();
         if (!response.ok || !data.ok) throw new Error(data.error || this.t('x_studio.load_failed'));
-        this.threadSegments = ['', ''];
+        if (signature === JSON.stringify(this.threadSegments)) this.threadSegments = ['', ''];
         this.queueComposerSave();
         this._threadIntent = ''; this._threadSignature = '';
         await this.loadThreads();

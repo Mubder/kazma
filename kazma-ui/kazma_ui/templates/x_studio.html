@@ -345,10 +345,25 @@
         <span translate="no" dir="ltr" x-text="generatedReferences.map(ref => ref.name).join(', ')"></span>
       </div>
       <label for="xs-text">{{ t('x_studio.public_text') }}</label>
-      <textarea id="xs-text" class="form-input" x-model="text" @input="onInput()" maxlength="2000"
+      <textarea id="xs-text" class="form-input" x-model="text" @input="onInput()" maxlength="32000"
                 :dir="textDir(text)"
                 x-effect="stampAr($el, text)"
                 placeholder="{{ t('x_studio.placeholder') }}"></textarea>
+      <details>
+        <summary>{{ t('x_studio.split') }}</summary>
+        <p class="xs-meta">{{ t('x_studio.split_hint') }}</p>
+        <div class="xs-actions">
+          <label for="xs-numbering">{{ t('x_studio.numbering') }}</label>
+          <select class="form-select" id="xs-numbering" x-model="numbering">
+            <option value="none">{{ t('x_studio.no_numbers') }}</option>
+            <option value="latin" dir="ltr">1/3</option>
+            <option value="arabic" dir="ltr">١/٣</option>
+          </select>
+          <button type="button" class="btn btn-secondary" :disabled="splitBusy || threadBusy || !text.trim()"
+                  @click="splitThread()">{{ t('x_studio.split') }}</button>
+        </div>
+        <p role="alert" class="xs-reason" x-show="splitError" x-text="splitError" x-cloak></p>
+      </details>
       <div class="xs-thread">
         <button type="button" class="btn btn-secondary btn-sm" x-show="lastPostId && !replyToId && composeMode !== 'quote'" x-cloak
                 @click="continueThread()">{{ t('x_studio.continue_thread') }}</button>

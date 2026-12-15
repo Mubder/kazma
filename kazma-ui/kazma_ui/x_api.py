@@ -38,6 +38,7 @@ class XCredentialsBody(BaseModel):
 class XPreviewBody(BaseModel):
     text: str = Field(default="")
     reply_to_id: str = Field(default="")
+    split_numbering: str = Field(default="", max_length=12)
 
 
 class XPostBody(BaseModel):
@@ -343,17 +344,30 @@ async def x_preview(body: XPreviewBody) -> JSONResponse:
 
         cfg = await asyncio.to_thread(get_x_config)
         text = body.text or ""
+        from kazma_core.x_api.capabilities import public_char_cap
+        from kazma_core.x_api.thread_split import split_thread
+
+        cap = await asyncio.to_thread(public_char_cap, cfg.max_chars)
+        if body.split_numbering:
+            try:
+                pieces = await asyncio.to_thread(split_thread, text, maximum=cap, numbering=body.split_numbering)
+            except ValueError as exc:
+                code = str(exc)
+                if code not in {"too_short", "too_many", "unbreakable", "invalid_text"}:
+                    code = "invalid_text"
+                return JSONResponse({"ok": False, "code": code, "error": "Cannot split this text."}, status_code=422)
+            return JSONResponse({"ok": True, "segments": pieces, "max_chars": cap})
         decision = await asyncio.to_thread(evaluate_post, text, cfg=cfg, reply_to_id=body.reply_to_id or "")
         from kazma_core.x_api.text_length import validate_text
 
-        length = await asyncio.to_thread(validate_text, text.strip(), maximum=cfg.max_chars)
+        length = await asyncio.to_thread(validate_text, text.strip(), maximum=cap)
         return JSONResponse(
             {
                 "ok": True,
                 "allow": decision.allow,
                 "reason": decision.reason,
                 "chars": length.weighted,
-                "max_chars": cfg.max_chars,
+                "max_chars": cap,
                 "mentions": list(decision.mentions),
                 "hashtags": list(decision.hashtags),
                 "cashtags": list(decision.cashtags),
