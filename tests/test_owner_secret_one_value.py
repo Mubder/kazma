@@ -586,6 +586,7 @@ WRITERS = {
     "store_install_once": "an install name, refused otherwise: one row",
     "import_space_sealed": "the rows of a space moved in, never the owner's (refused)",
     "erase_space": "every row of one space, never the owner's (refused)",
+    "disconnect_accounts": "one departing member's connections in one shared space, by stored_by, never the owner's (refused)",
 }
 
 _WRITES = re.compile(r"\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+secrets\b", re.IGNORECASE)
