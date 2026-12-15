@@ -107,7 +107,7 @@ def dispatch_hold(record: Any, *, automatic: bool) -> str:
     reason = reply_hold(facts, automatic=automatic)
     if reason or not automatic:
         return reason
-    if not asks_for_reply(record.summon_text, get_x_config().handle):
+    if not asks_for_reply(record.summon_text, get_x_config().verified_username):
         return REASONS["intent"]
     ids = decision.get("subject_ids")
     held = hold_reason(Action(automatic_reply=True, subjects=tuple(ids) if isinstance(ids, list) else ()))

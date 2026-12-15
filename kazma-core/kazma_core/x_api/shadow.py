@@ -155,8 +155,8 @@ async def evaluate_case(case: dict[str, Any], *, isolated_root: Path) -> dict[st
         from kazma_core.x_api.config import get_x_config
 
         xcfg = await asyncio.to_thread(get_x_config)
-        own_source = (context.verified_source and context.author_resolved
-                      and bool(xcfg.handle) and context.author_handle.lstrip("@").lower() == xcfg.handle.lstrip("@").lower())
+        own_source = (context.verified_source and context.author_resolved and bool(xcfg.verified_username)
+                      and context.author_handle.lstrip("@").lower() == xcfg.verified_username.lower())
         facts = summon.get("recipient_facts") or {}
         if not isinstance(facts, dict):
             raise ValueError("Invalid recipient facts.")

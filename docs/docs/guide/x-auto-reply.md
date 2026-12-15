@@ -108,6 +108,12 @@ request again. Older examples without that evidence can still produce a
 draft, but cannot count as eligible for automatic posting. A simulated
 approval cannot override the current pause, subject rules or a withdrawal.
 Production checks activation and qualification again before sending.
+Automatic replies and shadow evaluation use the username last verified by X.
+A missing username holds automatic replies. After a rename, verify the new
+username and review the new evaluation fingerprint before enabling automation.
+
+تستخدم الردود التلقائية والمحاكاة آخر اسم مستخدم تحققت منه منصة إكس.
+عند تغييره تحقّق من الاسم الجديد وراجع بصمة التقييم الجديدة قبل التفعيل.
 
 **Archive** hides an exchange and its history from Inbox. It preserves the
 local record, including the protection against a second reply. **Delete on X

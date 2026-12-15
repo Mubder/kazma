@@ -67,7 +67,8 @@ def pipeline_fingerprint(cfg: ReplyConfig) -> str:
     for asset in sorted(text_root.rglob("*")):
         if asset.is_file() and asset.suffix in (".py", ".txt", ".json"):
             code["_text/" + asset.relative_to(text_root).as_posix()] = hashlib.sha256(asset.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
-    document = {"reply_config": policy, "ai": get_config_store().get(x_config_key("connectors.x.ai")),
+    document = {"reply_config": policy, "verified_username": getattr(xcfg, "verified_username", "").lower(),
+                "ai": get_config_store().get(x_config_key("connectors.x.ai")),
                 "ai_limits": get_config_store().get(x_config_key("connectors.x.ai_limits")),
                 "providers": providers, "active_profile": registry.get_active_profile(), "code": code, "knowledge": knowledge,
                 "account": xcfg.account_id, "credential_revision": credential_revision(xcfg.credentials)}

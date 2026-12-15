@@ -26,7 +26,7 @@ def shadow_env(tmp_path, monkeypatch):
     cfg = replace(get_reply_config(), enabled=False, mode="draft", summoners=("owner",), trigger="",
                       subjects=(Subject(id="coffee", side="support", match=("coffee",),
                                         target="Coffee", allow_auto=True, evidence_policy="opinion_only"),))
-    xcfg = replace(get_x_config(), enabled=True, account_id="123", handle="kazma",
+    xcfg = replace(get_x_config(), enabled=True, account_id="123", handle="old", verified_username="kazma",
                    credentials=XCredentials("k", "s", "t", "ts"))
     monkeypatch.setattr("kazma_core.x_api.config.get_x_config", lambda: xcfg)
     monkeypatch.setattr("kazma_core.x_api.stance.get_reply_config", lambda: cfg)
