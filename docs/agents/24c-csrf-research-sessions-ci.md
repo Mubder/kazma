@@ -23,5 +23,5 @@
 **E. Deep canary and CI**
 
 - Poll `/health/deep` for actual ConfigStore write/read/delete, recall, workspace binding, research readiness, brain imports and database ping. Cache 30 seconds, failing 503 (`kazma_ui/health.py`).
-- Block merges pending required checks. Run six unit and four Playwright smoke shards plus unified-turn acceptance with Mermaid (`.github/workflows/ci.yml`).
+- Block merges pending required checks. Run twelve unit and eight Playwright smoke shards plus unified-turn acceptance with Mermaid (`.github/workflows/ci.yml`).
 - Gate tracked JavaScript with `scripts/check_js_syntax.py` and `tests/test_js_suites.py`. Require Python compilation, blocking Ruff and Bandit HIGH at MEDIUM confidence or above (`.github/workflows/ci.yml`).
