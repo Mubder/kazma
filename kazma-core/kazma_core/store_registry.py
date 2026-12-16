@@ -1384,12 +1384,14 @@ def is_kazma_secret_file(path: str | Path) -> bool:
     folder (:func:`_secret_folders`). A file with more than one name (a hard
     link) by every name it has (:func:`_by_another_name`).
     """
-    from kazma_core.workspace.remote_paths import remote_path_reason
+    from kazma_core.workspace.remote_paths import remote_path_reason, resolve_local_path
 
     if remote_path_reason(path):
         return True
     try:
-        resolved = Path(path).expanduser().resolve()
+        resolved = resolve_local_path(Path(path).expanduser())
+    except PermissionError:
+        return True
     except (OSError, RuntimeError, ValueError):
         return False
     if _is_secret_here(resolved):
@@ -1783,12 +1785,14 @@ def is_kazma_config_file(path: str | Path) -> bool:
     the setup record). Readable by every door; no write door may change it
     (``is_kazma_store(path, write=True)``).
     """
-    from kazma_core.workspace.remote_paths import remote_path_reason
+    from kazma_core.workspace.remote_paths import remote_path_reason, resolve_local_path
 
     if remote_path_reason(path):
         return True
     try:
-        resolved = Path(path).expanduser().resolve()
+        resolved = resolve_local_path(Path(path).expanduser())
+    except PermissionError:
+        return True
     except (OSError, RuntimeError, ValueError):
         return False
     name = resolved.name.lower()
@@ -2063,12 +2067,14 @@ def is_kazma_store(path: str | Path, *, write: bool = False) -> bool:
     or a junction all name the file they open. A file with more than one
     name (a hard link) is judged by every name it has (2026-12).
     """
-    from kazma_core.workspace.remote_paths import remote_path_reason
+    from kazma_core.workspace.remote_paths import remote_path_reason, resolve_local_path
 
     if remote_path_reason(path):
         return True
     try:
-        resolved = Path(path).expanduser().resolve()
+        resolved = resolve_local_path(Path(path).expanduser())
+    except PermissionError:
+        return True
     except (OSError, RuntimeError, ValueError):
         return False
     if _is_store_here(resolved, write):
@@ -2368,14 +2374,16 @@ def is_kazma_install_path(path: str | Path) -> bool:
     link) is judged by every name it has (2026-12): a write through a hard
     link to the install's code changes that code.
     """
-    from kazma_core.workspace.remote_paths import remote_path_reason
+    from kazma_core.workspace.remote_paths import remote_path_reason, resolve_local_path
 
     if remote_path_reason(path):
         return True
     try:
         # Folded as the system folds a name first (abspath: GetFullPathNameW
         # drops a trailing dot or space, so "package.json." is package.json).
-        resolved = Path(os.path.abspath(Path(path).expanduser())).resolve()
+        resolved = resolve_local_path(Path(path).expanduser(), fold_first=True)
+    except PermissionError:
+        return True
     except (OSError, RuntimeError, ValueError):
         return False
     if os.name == "nt" and ":" in str(resolved)[2:]:
@@ -2864,7 +2872,7 @@ def _what_kazmas_file_holds(path_or_name: str | Path) -> str | None:
     data dir it is in (:data:`DATA_DIR_ENTRIES`); "" for another file in the
     data dir or Kazma's home; None when it is neither (a database's
     refusal)."""
-    from kazma_core.workspace.remote_paths import remote_path_reason
+    from kazma_core.workspace.remote_paths import remote_path_reason, resolve_local_path
 
     raw = str(path_or_name or "")
     if remote_path_reason(raw):
@@ -2876,7 +2884,7 @@ def _what_kazmas_file_holds(path_or_name: str | Path) -> str | None:
     try:
         from kazma_core import paths as _paths
 
-        resolved = Path(raw).expanduser().resolve()
+        resolved = resolve_local_path(Path(raw).expanduser())
         root = _paths.data_dir().resolve()
         home = _paths.user_home().resolve()
     except (ImportError, OSError, RuntimeError, ValueError):

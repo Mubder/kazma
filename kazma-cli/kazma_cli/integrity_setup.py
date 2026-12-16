@@ -68,7 +68,7 @@ def _report(*, probe: bool) -> int:
 
     state = li.status()
     result = li.probe(state.secrets) if probe else None
-    passed, message, fix = li.report_words(state, result)
+    passed, _message, fix = li.report_words(state, result)
     switch = "unreadable" if state.on is None else ("on" if state.on else "off")
     marker = "unreadable" if state.armed is None else ("armed" if state.armed else "not armed")
     _say(f"  switch security.tool_integrity: {switch}; this machine's marker: {marker}")
@@ -78,8 +78,8 @@ def _report(*, probe: bool) -> int:
         protected = len(state.secrets) - len(state.secrets_open)
         _say(f"  {_mark(not state.secrets_open):4} no-read-up: {protected}/{len(state.secrets)} protected")
     if result is not None:
-        _say(f"  {_mark(result.passed):4} probe: {result.reason() or 'refused up, read refused, Low folder written'}")
-    _say(message)
+        _say(f"  {_mark(result.passed):4} probe")
+    _say("Integrity checks passed." if passed else "Integrity checks failed. See the security report for details.")
     _say(f"Next: {fix}")
     return 0 if passed else 1
 
@@ -149,7 +149,7 @@ def run(options, *, ask: Callable[[str], str] = input, run_command=subprocess.ru
     state = li.status()
     result = li.probe(state.secrets)
     if not result.passed:
-        _say(f"Tools at Low stay off: the probe failed ({result.reason()}).")
+        _say("Tools at Low stay off: the probe failed. See the security report for details.")
         return 1
     setup.set_switch(True)
     _say("Tools at Low integrity are on: Kazma's tools start at Low (the server reads it within "

@@ -225,7 +225,7 @@ class IdeService:
         # On the text, before anything below resolves it: resolving a
         # network path connects to its host (2026-11-14, the 2026-11-10 rule
         # this resolver missed; gate tests/test_remote_paths_refused_before_touching.py).
-        from kazma_core.workspace.remote_paths import remote_path_reason
+        from kazma_core.workspace.remote_paths import remote_path_reason, resolve_local_path
 
         remote = remote_path_reason(rel_path)
         if remote:
@@ -257,7 +257,7 @@ class IdeService:
             # Absolute inputs are NOT blindly trusted; we resolve them and
             # let the containment check below decide whether they fall inside
             # the workspace root or a path grant.
-            target = Path(rel).resolve()
+            target = resolve_local_path(rel)
         else:
             # A drive or rooted segment can discard the join's left side.
             # Check the lexical path before following any link, then check
@@ -266,7 +266,7 @@ class IdeService:
             if candidate == str(ws_root):
                 target = ws_root
             elif candidate.startswith(str(ws_root).rstrip(os.sep) + os.sep):
-                target = Path(candidate).resolve()
+                target = resolve_local_path(candidate)
             else:
                 raise ValueError("Path escapes the workspace root.")
 

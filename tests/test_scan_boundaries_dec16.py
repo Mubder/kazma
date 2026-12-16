@@ -81,3 +81,23 @@ def test_ide_checks_component_boundaries(tmp_path, monkeypatch):
     monkeypatch.setattr(path_policy, "check_path_access", lambda *args: SimpleNamespace(allowed=False))
     with pytest.raises(ValueError, match="outside"):
         ide.resolve(str(root.parent / "project-other" / "readme.md"))
+
+
+def test_local_path_checks_the_destination_before_any_store_lookup(monkeypatch, tmp_path):
+    from kazma_core import store_registry
+    from kazma_core.workspace import remote_paths
+
+    candidate = tmp_path / "notes.txt"
+    assert remote_paths.resolve_local_path(candidate) == candidate.resolve()
+    assert not store_registry.is_kazma_store(candidate)
+    original = remote_paths.os.path.realpath
+
+    def redirected(path, *args, **kwargs):
+        if str(path) == str(candidate):
+            return r"\\server\share\notes.txt"
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(remote_paths.os.path, "realpath", redirected)
+    with pytest.raises(PermissionError):
+        remote_paths.resolve_local_path(candidate)
+    assert store_registry.is_kazma_store(candidate)
