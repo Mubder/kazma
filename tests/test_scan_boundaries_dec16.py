@@ -47,6 +47,12 @@ def test_receipt_labels_use_only_catalog_words():
     assert _receipt_label("database.away") == "database.away"
     assert "planted" not in _receipt_label("llm.provider_unreachable.planted")
     assert "planted" not in _receipt_label("planted")
+    assert _receipt_label("planted") != _receipt_label("other")
+    from kazma_core.observability.alert_catalog import entry_for
+
+    first = _receipt_label("llm.provider_unreachable.planted")
+    assert first != _receipt_label("llm.provider_unreachable.other")
+    assert entry_for(first).key == "llm.provider_unreachable.{provider}"
 
 
 def test_project_name_is_not_a_git_argument(tmp_path, monkeypatch):

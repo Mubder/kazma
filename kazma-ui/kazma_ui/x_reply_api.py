@@ -585,7 +585,10 @@ async def x_reply_save(body: ReplyConfigBody) -> JSONResponse:
             try:
                 await asyncio.to_thread(load_references, tuple(references))
             except ReferenceUnreadable:
-                warnings.append("X Studio cannot draft until all reference documents can be read.")
+                from pathlib import Path
+
+                names = ", ".join(Path(path).name for path in references)
+                warnings.append(f"X Studio cannot draft until all reference documents can be read. Check {names}.")
 
         items: list[tuple[str, Any, str]] = [
             ("connectors.x.reply.enabled", bool(body.enabled), _CATEGORY),

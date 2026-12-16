@@ -145,7 +145,16 @@ def _receipt_label(key: str) -> str:
     from kazma_core.observability.alert_catalog import entry_for
 
     entry = entry_for(key)
-    return entry.key if entry else "uncatalogued"
+    if entry and "{" not in entry.key:
+        return entry.key
+
+    # Give the initial line and its receipt the same opaque identifier.
+    # Keep the catalog pattern recognizable to the Settings reader.
+    import hashlib
+    import re
+
+    token = hashlib.sha256(key.encode("utf-8", "replace")).hexdigest()[:24]
+    return re.sub(r"\{[^{}]+\}", token, entry.key) if entry else f"uncatalogued.{token}"
 
 
 def _say_lost(key: str, card: tuple[str, str, str] | None, result: bool | None) -> None:
@@ -1146,7 +1155,7 @@ def alert(
         if held:
             # Recorded, not sent: whoever pages it says it once, and its
             # recovery. Not the "[ops_alert]" line the digest counts.
-            logger.info("[ops_alert_held] %s | %s (paged by %s)", key, title, held)
+            logger.info("[ops_alert_held] %s | %s (paged by %s)", _receipt_label(key), title, held)
             return False
         cooldown = DEFAULT_COOLDOWN_S if cooldown_s is None else cooldown_s
         send, suppressed = _should_send(key, cooldown)
@@ -1158,7 +1167,7 @@ def alert(
         logger.log(
             logging.INFO if severity in _NOTICE_SEVERITIES else logging.WARNING,
             "[ops_alert] %s | %s%s",
-            key, title, "" if send else " (throttled)",
+            _receipt_label(key), title, "" if send else " (throttled)",
         )
         if not send:
             return False
