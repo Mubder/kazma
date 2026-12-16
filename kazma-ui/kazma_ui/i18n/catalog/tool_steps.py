@@ -32,6 +32,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "chat.step.file_apply_patch": {"en": "Edited a file", "ar": "عدّل ملفًا"},
     "chat.step.file_apply_patch_set": {"en": "Edited several files", "ar": "عدّل عدة ملفات"},
     "chat.step.file_delete": {"en": "Deleted a file", "ar": "حذف ملفًا"},
+    "chat.step.file_restore": {"en": "Put files back as they were", "ar": "أعاد الملفات كما كانت"},
     "chat.step.file_list": {"en": "Listed files", "ar": "عرض الملفات"},
     "chat.step.file_search": {"en": "Found files", "ar": "بحث عن ملفات"},
     "chat.step.request_path_access": {"en": "Asked to open a folder", "ar": "طلب فتح مجلد"},
