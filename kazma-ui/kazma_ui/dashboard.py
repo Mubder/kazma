@@ -207,7 +207,7 @@ def dashboard(request: Request) -> HTMLResponse:
     cost_color = "text-success"
     silence_info = _("dashboard.no_cost_threshold")
 
-    if _cost_breaker:
+    if _cost_breaker and require_admin(request) is None:
         status = _cost_breaker.status()
         cost_current = status["current_cost"]
         cost_max = status["max_cost"]
@@ -300,7 +300,7 @@ def _safe_silence(sr: Any) -> float | None:
 
 
 @router.get("/api/dashboard/status")
-def dashboard_status() -> JSONResponse:
+def dashboard_status(request: Request) -> JSONResponse:
     """JSON endpoint for dashboard status (for AJAX refresh)."""
     status: dict[str, Any] = {
         "tracing_backend": "console",
@@ -319,7 +319,11 @@ def dashboard_status() -> JSONResponse:
     if _tracer:
         status["tracing_backend"] = _tracer.backend.value
 
-    if _cost_breaker:
+    status["metrics"] = _get_metrics()
+    if require_admin(request) is not None:
+        status["cost"] = {"current": status["metrics"]["total_cost"]}
+        status["circuit_breaker"] = {}
+    elif _cost_breaker:
         cb_status = _cost_breaker.status()
         status["cost"] = {
             "current": cb_status.get("current_cost", 0.0),
@@ -332,7 +336,6 @@ def dashboard_status() -> JSONResponse:
             "silence_remaining": _safe_silence(cb_status.get("silence_remaining")),
         }
 
-    status["metrics"] = _get_metrics()
     status["traces"] = _get_trace_data()
 
     # Active LLM profile chip (reliability sprint 2)

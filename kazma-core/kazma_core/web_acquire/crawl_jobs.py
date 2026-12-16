@@ -1146,6 +1146,12 @@ def _a_running_crawl_of(row, space_id):
             and row.get('kind', 'site') != 'research_pipeline')
 
 
+def running_for(space_id, account):
+    """Running Knowledge jobs belonging to this person in this space only."""
+    return [key for key, row in _read()[1].items()
+            if _a_running_crawl_of(row, space_id) and row.get("asker") == account]
+
+
 def running_in(space_id):
     """How many crawls *space_id* runs now (the journal's rows that name it)."""
     return sum(1 for row in _read()[1].values() if _a_running_crawl_of(row, space_id))

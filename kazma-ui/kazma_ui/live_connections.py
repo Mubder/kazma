@@ -78,22 +78,29 @@ def socket_watched(asker: str | None, space: str | None, websocket: Any, *,
 
 @contextmanager
 def stream_watched(asker: str | None, space: str | None, queue: Any, wake: Any, *,
-                   chat: str = "") -> Iterator[None]:
-    """Register a stream's *queue* as *asker*'s in *space*: a departure puts
-    *wake* on it, and the stream ends once it sees the departure. *chat* is
-    the thread it streams."""
-    if not asker or not space:
-        yield
-        return
-    _install()
-    token = next(_TOKENS)
-    with _LOCK:
-        _STREAMS[token] = (str(asker), str(space), queue, wake, asyncio.get_running_loop(), str(chat or ""))
-    try:
-        yield
-    finally:
+                   chat: str = "") -> Iterator[threading.Event | None]:
+    """Watch this session even if Spaces is off. A full queue already wakes the reader."""
+    from kazma_core.security.web_sessions import watch_session
+
+    loop = asyncio.get_running_loop()
+
+    def signal() -> None:
+        if not queue.full():
+            queue.put_nowait(wake)
+
+    with watch_session(lambda: _on_loop(loop, signal)) as ended:
+        if not asker or not space:
+            yield ended
+            return
+        _install()
+        token = next(_TOKENS)
         with _LOCK:
-            _STREAMS.pop(token, None)
+            _STREAMS[token] = (str(asker), str(space), queue, wake, loop, str(chat or ""))
+        try:
+            yield ended
+        finally:
+            with _LOCK:
+                _STREAMS.pop(token, None)
 
 
 def _on_departure(account: str, space: str) -> None:

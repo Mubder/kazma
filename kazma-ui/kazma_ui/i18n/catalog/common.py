@@ -2422,6 +2422,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "قيمة KAZMA_SECRET",
         "en": "KAZMA_SECRET value",
     },
+    "login.busy": {
+        "en": "Sign-in is busy. Try again in a moment.",
+        "ar": "تسجيل الدخول مشغول الآن. حاول مرة أخرى بعد لحظات.",
+    },
     "login.failed": {
         "ar": "فشل تسجيل الدخول",
         "en": "Login failed",

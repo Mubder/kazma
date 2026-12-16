@@ -40,6 +40,7 @@ async def _index_worker_l4_memory(
     output: str,
     task_id: str = "",
     chat: str = "",
+    turn_uid: str = "",
     tenant_id: str = "",
 ) -> None:
     """Best-effort memory index for a completed swarm worker.
@@ -71,6 +72,8 @@ async def _index_worker_l4_memory(
         "task_id": task_id or "",
         "type": "swarm_result",
     }
+    if turn_uid and chat:
+        meta["turn_uid"] = turn_uid
     # V2-native write: store the snippet as a V2 episode (source="swarm_result").
     # No worker→produced belief is written — nothing reads it and it flooded
     # the Beliefs UI; per-worker recall is served by the episode's worker
@@ -90,9 +93,13 @@ async def _index_worker_l4_memory(
 
 def _source_chat(context: Any) -> str:
     """The conversation that started the task (``source_thread_id``), or ``""``."""
+    return _source_field(context, "source_thread_id")
+
+
+def _source_field(context: Any, key: str) -> str:
     metadata = getattr(context, "metadata", None)
-    chat = metadata.get("source_thread_id") if isinstance(metadata, dict) else None
-    return chat if isinstance(chat, str) else ""
+    value = metadata.get(key) if isinstance(metadata, dict) else None
+    return value if isinstance(value, str) else ""
 
 
 class _TaskOfNoSpace(RuntimeError):
@@ -539,6 +546,7 @@ async def dispatch_worker(
                         output=str(worker_result.output or ""),
                         task_id=getattr(context, "task_id", "") if context is not None else "",
                         chat=_source_chat(context),
+                        turn_uid=_source_field(context, "source_turn_uid"),
                         tenant_id=_task_space,
                     )
                 )

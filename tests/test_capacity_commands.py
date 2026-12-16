@@ -192,3 +192,11 @@ def test_capacity_offers_only_grants_this_person_can_start(monkeypatch) -> None:
     for reason in ("approvers_decide", "identity_unavailable"):
         monkeypatch.setattr(approvals, "standing_grant_refusal", lambda person=None, why=reason: why)
         check(False, False)
+
+
+def test_only_the_command_line_selects_options():
+    from kazma_core.agent.capacity_commands import _split_command_and_body
+
+    for task in ("Review invoices", "mission report", "off site meeting", "راجع التقارير", "٣ تقارير"):
+        for command in ("/long", "/long yolo", "/mission", "/unrestricted"):
+            assert _split_command_and_body(command + "\n\n" + task) == (command, task)

@@ -592,3 +592,65 @@ def test_control_the_old_pointer_resolvers_are_caught() -> None:
         "kazma-core/kazma_core/mcp/secrets.py::_read_ref: reads the vault before asking _servers_pointer",
         "kazma-core/kazma_core/settings_snapshot.py::_resolve: reads the vault before asking is_own_vault_pointer",
     ]
+
+
+def test_deleted_password_leaves_the_vault(store, vault_env, monkeypatch):
+    from kazma_core.spaces import people, scope
+
+    monkeypatch.setattr(cs, "get_config_store", lambda: store)
+    with scope.as_if_enforced():
+        person = people.create_person("temporary-user", "a-long-enough-password", by=scope.OWNER_ACCOUNT_ID)
+        account = person["id"]
+        name = f"cfg:identity.registry.accounts.{account}.sign_in.password_hash"
+        assert bool(vault_env.retrieve(name))
+        people.delete_person(account, by=scope.OWNER_ACCOUNT_ID)
+        assert not vault_env.retrieve(name)
+
+
+def test_a_credential_moves_into_its_parent_under_no_other_name(store):
+    """``llm.api_key`` inside ``llm`` is the place this store writes it; any
+    other name there (``llm.note``) would show the credential unmasked."""
+    assert store.get("llm")["api_key"] == SECRET
+    with pytest.raises(ForeignVaultPointer):
+        store.set("llm", {"note": FOREIGN})
+    _plant(store, "llm", {"note": FOREIGN})
+    assert not _holds(store.get("llm"), SECRET)
+    assert store.get("llm.api_key") == SECRET
+
+
+@pytest.mark.parametrize(("parent", "leaf"), [
+    ("llm", ("api_key",)), ("logging", ("langfuse", "secret_key")),
+])
+def test_a_secret_saved_inside_its_parent_reads_back(store, parent, leaf):
+    """A save of a whole setting (``{"llm": {"api_key": ...}}``) puts the
+    secret in the vault and its pointer at the secret's own path; that
+    pointer read as nothing, and every later update of the row raised
+    ForeignVaultPointer, once a credential with a setting of its own was
+    refused anywhere inside a parent (review of 16 Dec)."""
+    value: Any = "demo-" + "nested-secret-value"
+    for part in reversed(leaf):
+        value = {part: value}
+    store.set(parent, value)
+    assert cs.is_vault_ref(functools.reduce(lambda node, part: node[part], leaf, _raw(store, parent)))
+
+    def read() -> Any:
+        return functools.reduce(lambda node, part: node[part], leaf, store.get(parent))
+
+    assert read() == "demo-nested-secret-value"
+    store.atomic_update(parent, lambda old: {**old, "extra": 1})
+    assert read() == "demo-nested-secret-value" and store.get(parent)["extra"] == 1
+
+
+def test_unlisted_install_name_is_refused_on_write_and_read(store):
+    from kazma_core.spaces import scope
+
+    with scope.as_if_enforced(), scope.bind_scope("space-b", "member"):
+        store.set("voice.livekit.api_secret", SECRET)
+        pointer = _raw(store, "voice.livekit.api_secret")
+        assert cs.is_vault_ref(pointer)
+        for key, value in (("tenant.space-b.voice.livekit.api_secret", pointer),
+                           ("tenant.space-b.voice", {"livekit": {"api_secret": pointer}})):
+            with pytest.raises(ForeignVaultPointer):
+                store.set(key, value)
+            _plant(store, key, value)
+            assert not _holds(store.get(key), SECRET)

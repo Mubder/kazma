@@ -140,3 +140,81 @@ def test_a_short_secret_set_by_hand_is_said_at_boot(monkeypatch, caplog, value, 
         assert warn_if_weak_secret() is warned
     assert any("KAZMA_SECRET is" in r.getMessage() for r in caplog.records) is warned
     assert value not in caplog.text or not value, "the secret itself is never logged"
+
+
+def test_undeclared_proxy_cannot_use_the_shared_login_window(login, monkeypatch):
+    from kazma_ui import auth
+
+    monkeypatch.setattr(auth, "_is_trusted_proxy", lambda peer: False)
+    answer = login.client.post("/api/auth/login", headers={"x-forwarded-for": "192.0.2.1"},
+                               json={"username": "alice", "password": "right"})
+    assert answer.status_code == 403
+    assert not login.seen["auth_on_loop"]
+
+
+def test_oidc_rejection_is_quiet(login, caplog):
+    answer = login.client.get("/api/auth/oidc/callback?code=unused&state=missing")
+    assert answer.status_code == 400
+    assert not any(record.exc_info for record in caplog.records)
+
+
+def test_login_limits_hash_workers(login, monkeypatch):
+    from kazma_ui.routes_direct import auth
+
+    class Full:
+        def acquire(self, blocking):
+            assert not blocking
+            return False
+
+    real = auth._PASSWORD_SLOTS
+    monkeypatch.setattr(auth, "_PASSWORD_SLOTS", Full(), raising=False)
+    monkeypatch.setattr(auth, "_PASSWORD_WAIT_S", 0.0)
+    # Busy is not a failure: more than a window's worth of them, then the
+    # right password signs in (review of 16 Dec).
+    for _ in range(12):
+        answer = login.client.post("/api/auth/login", json={"username": "alice", "password": "right"},
+                                   headers={"x-test-addr": "192.0.2.5"})
+        assert answer.status_code == 503 and answer.json()["error"] == "sign_in_busy"
+        assert answer.headers["Retry-After"]
+    assert not login.seen["auth_on_loop"]
+    monkeypatch.setattr(auth, "_PASSWORD_SLOTS", real)
+    assert login.attempt("192.0.2.5", username="alice", password="right") == 200
+
+
+def test_a_sign_in_waits_for_a_password_check_to_come_free(login, monkeypatch):
+    """Every check taken for a moment: the sign-in waits its turn and goes
+    through; it is not sent away as busy."""
+    from kazma_ui.routes_direct import auth
+
+    real, refused = auth._PASSWORD_SLOTS, []
+
+    class FreeAfterThree:
+        def acquire(self, blocking):
+            if len(refused) < 3:
+                refused.append(1)
+                return False
+            return real.acquire(blocking=blocking)
+
+        def release(self):
+            real.release()
+
+    monkeypatch.setattr(auth, "_PASSWORD_SLOTS", FreeAfterThree())
+    assert login.attempt("192.0.2.6", username="alice", password="right") == 200
+    assert len(refused) == 3
+
+
+def test_only_so_many_sign_ins_wait_at_once(login, monkeypatch):
+    """Past the waiting limit a sign-in is answered busy at once."""
+    from kazma_ui.routes_direct import auth
+
+    tries = []
+
+    class Full:
+        def acquire(self, blocking):
+            tries.append(1)
+            return False
+
+    monkeypatch.setattr(auth, "_PASSWORD_SLOTS", Full())
+    monkeypatch.setattr(auth, "_PASSWORD_WAITERS", 0)
+    assert login.attempt("192.0.2.7", username="alice", password="right") == 503
+    assert len(tries) == 1

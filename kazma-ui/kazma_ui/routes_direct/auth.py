@@ -10,6 +10,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import sqlite3
+import threading
+import time
 from typing import Any
 
 from fastapi import Request, Response
@@ -27,6 +29,25 @@ __all__ = ["LOGIN_TABLE_MAX", "register_auth_routes"]
 #: addresses -- grew them without bound inside the window). How a full
 #: table makes room is :func:`_reserve`'s rule.
 LOGIN_TABLE_MAX = 4096
+_PASSWORD_SLOTS = threading.BoundedSemaphore(4)
+#: How long a sign-in waits for a password check to come free, and how many
+#: may wait at once; past either it is answered busy.
+_PASSWORD_WAIT_S = 5.0
+_PASSWORD_WAITERS = 16
+
+
+def _check_password(username: str, password: str) -> Any:
+    from kazma_core.security.platform_rbac import authenticate_local_user
+
+    if not _PASSWORD_SLOTS.acquire(blocking=False):
+        return _BUSY
+    try:
+        return authenticate_local_user(username, password)
+    finally:
+        _PASSWORD_SLOTS.release()
+
+
+_BUSY = object()
 
 #: The key a client's login failures are counted under: its IPv4 address,
 #: or the /64 network of an IPv6 one. One rule for the login throttle and
@@ -366,6 +387,34 @@ def register_auth_routes(self: Any) -> None:
             {"detail": "Too many failed login attempts — try again later"},
             status_code=429,
         )
+
+    waiting = 0
+
+    async def _checked(username: str, password: str) -> Any:
+        """The password's check, waiting its turn for a bounded while:
+        ``_BUSY`` when none came free. The wait holds no thread, so waiting
+        sign-ins never use up the pool every other route reads through."""
+        nonlocal waiting
+        answer = await asyncio.to_thread(_check_password, username, password)
+        if answer is not _BUSY or waiting >= _PASSWORD_WAITERS:
+            return answer
+        waiting += 1
+        try:
+            until = time.monotonic() + _PASSWORD_WAIT_S
+            while answer is _BUSY and time.monotonic() < until:
+                await asyncio.sleep(0.05)
+                answer = await asyncio.to_thread(_check_password, username, password)
+            return answer
+        finally:
+            waiting -= 1
+
+    def _busy() -> Response:
+        """Every password check is taken: this one never ran. Not a failure."""
+        return _JSONResponse(
+            {"detail": "Sign-in is busy. Try again in a moment.", "error": "sign_in_busy"},
+            status_code=503, headers={"Retry-After": "2"},
+        )
+
     def _language_cookie(request: Request, resp: Response, session_uid: Any) -> None:
         """Set the language cookie of a sign-in (``page_language``). Blocking.
 
@@ -402,9 +451,12 @@ def register_auth_routes(self: Any) -> None:
             _is_https,
             aget_kazma_secret,
             client_address,
+            undeclared_forwarding,
             verify_secret,
         )
 
+        if undeclared_forwarding(request):
+            return _JSONResponse({"error": "undeclared_proxy"}, status_code=403)
         # Counted per address, an IPv6 address by its /64 (_login_throttle_key).
         client_ip = _login_throttle_key(client_address(request) or "unknown")
         now = _time.time()
@@ -471,6 +523,7 @@ def register_auth_routes(self: Any) -> None:
         from kazma_core.spaces.scope import spaces_enforced
 
         account_key = named if named and spaces_enforced() else ""
+        account_slot: tuple[dict[str, list[float]], str] | None = None
         if account_key:
             real = await asyncio.to_thread(_is_account, account_key)
             table = _login_failures_account if real else _login_failures_unknown
@@ -485,6 +538,7 @@ def register_auth_routes(self: Any) -> None:
                     await asyncio.to_thread(_note_paused, account_key)
                 return _too_many()
             account_recent.append(now)
+            account_slot = (table, account_key)
             if not real:
                 account_key = ""  # nothing of a name with no account is kept or released
 
@@ -493,9 +547,17 @@ def register_auth_routes(self: Any) -> None:
         # (0.2 s) froze every chat stream per attempt (audit AUD-002).
         if username and password:
             try:
-                from kazma_core.security.platform_rbac import authenticate_local_user
-
-                pu = await asyncio.to_thread(authenticate_local_user, username, password)
+                pu = await _checked(username, password)
+                if pu is _BUSY:
+                    # Nothing was checked, so nothing failed: every slot
+                    # reserved above is given back (a right password while
+                    # others were being checked counted as a failure).
+                    _release(_login_failures, client_ip, now)
+                    if user_key:
+                        _release(_login_failures_user, user_key, now)
+                    if account_slot:
+                        _release(*account_slot, now)
+                    return _busy()
                 if pu is not None:
                     authenticated = True
                     session_user = pu.username
@@ -705,8 +767,12 @@ def register_auth_routes(self: Any) -> None:
             )
             resp.delete_cookie(binding, path=BINDING_COOKIE_PATH)
             return resp
+        except PermissionError:
+            denied = _JSONResponse({"error": "oidc_refused"}, status_code=400)
+            denied.delete_cookie(binding, path=BINDING_COOKIE_PATH)
+            return denied
         except Exception as exc:
-            logger.exception("[oidc] callback failed")
+            logger.warning("[oidc] callback failed (%s)", type(exc).__name__)
             failed = _JSONResponse({"error": safe_error(exc)}, status_code=400)
             failed.delete_cookie(binding, path=BINDING_COOKIE_PATH)
             return failed

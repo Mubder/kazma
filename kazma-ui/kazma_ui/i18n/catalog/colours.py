@@ -77,7 +77,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "photo.failed": {"en": "The photo could not be saved.", "ar": "تعذّر حفظ الصورة."},
     "photo.load_failed": {"en": "Your photo could not be read.", "ar": "تعذّرت قراءة صورتك."},
     "photo.photo_format": {"en": "Choose a JPEG, PNG or WebP picture.", "ar": "اختر صورة JPEG أو PNG أو WebP."},
-    "photo.photo_too_large": {"en": "The picture is larger than 5 MB.", "ar": "الصورة أكبر من 5 ميغابايت."},
+    "photo.photo_too_large": {
+        "en": "Choose a picture up to 5 MB and 12 megapixels.",
+        "ar": "اختر صورة لا تتجاوز 5 ميغابايت و12 ميغابكسل.",
+    },
+    "photo.photo_busy": {
+        "en": "Another photo is being processed. Try again in a moment.",
+        "ar": "تجري معالجة صورة أخرى. حاول مجددًا بعد قليل.",
+    },
     "photo.photo_unreadable": {"en": "This picture could not be read.", "ar": "تعذّرت قراءة هذه الصورة."},
     "photo.photo_empty": {"en": "Choose a picture first.", "ar": "اختر صورة أولًا."},
     "photo.photo_unavailable": {

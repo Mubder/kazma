@@ -402,9 +402,9 @@ def _pointer_made_here(name: str, path: str) -> bool:
     own = base_key(path)
     if own == path or _pointer_target(name) != own:
         return False
-    from kazma_core.security.vault import is_install_scoped_secret
+    from kazma_core.security.vault import secret_scope
 
-    return not is_install_scoped_secret(name)
+    return secret_scope(name)[0] == "space"
 
 
 def _pointer_belongs_to(name: str, root: str) -> bool:
@@ -415,14 +415,30 @@ def _pointer_belongs_to(name: str, root: str) -> bool:
     target = _pointer_target(name)
     if target is None:
         return False
-    if target == root or target.startswith(root + "."):
+    if target == root:
         return True
+    if target.startswith(root + "."):
+        from kazma_core.security.vault import INSTALL_SCOPED_SECRETS
+        from kazma_core.settings_validation import shipped_values
+
+        # A separately addressed credential cannot move into a parent
+        # object. Container entries (provider lists, identities) remain nested.
+        return base_key(target) not in shipped_values() and all(name != key for key, _ in INSTALL_SCOPED_SECRETS)
     own = base_key(root)
     if own == root or not (target == own or target.startswith(own + ".")):
         return False
-    from kazma_core.security.vault import is_install_scoped_secret
+    from kazma_core.security.vault import secret_scope
 
-    return not is_install_scoped_secret(name)
+    return secret_scope(name)[0] == "space"
+
+
+def _pointer_at_its_own_path(name: str, path: str) -> bool:
+    """True for the pointer this store's write of a whole setting puts at
+    *path* inside it (``{"llm": {"api_key": ...}}`` -> ``cfg:llm.api_key`` at
+    ``llm.api_key``). A credential with a setting of its own is refused
+    anywhere else inside a parent (:func:`_pointer_belongs_to`): under another
+    name it would be read out under a name no mask knows."""
+    return _pointer_target(name) == path
 
 
 def is_own_vault_pointer(value: Any, root: str) -> bool:
@@ -1168,6 +1184,10 @@ class ConfigRevisionConflict(ValueError):
     """A conditional settings batch no longer matches its reviewed revision."""
 
 
+class _ChildRows(dict[str, Any]):
+    """A synthetic parent of separate settings rows, never a stored mapping."""
+
+
 class SettingsSnapshot:
     """Detached settings view from one DB statement, with the usual precedence.
 
@@ -1873,14 +1893,16 @@ class ConfigStore(_ChangeNotices):
         ).fetchall()
         if not rows:
             return {}
-        result: dict[str, Any] = {}
+        result = _ChildRows()
         for row in rows:
+            if not row["key"].startswith(prefix + "."):
+                continue
             sub_key = row["key"][len(prefix) + 1:]  # strip "prefix."
             parts = sub_key.split(".")
             target = result
             for part in parts[:-1]:
                 if part not in target or not isinstance(target[part], dict):
-                    target[part] = {}
+                    target[part] = _ChildRows()
                 target = target[part]
             target[parts[-1]] = json.loads(row["value"])
         return result
@@ -1905,7 +1927,8 @@ class ConfigStore(_ChangeNotices):
         if isinstance(val, dict):
             return {
                 sub_k: self._resolve_vault_value(
-                    f"{key}.{sub_k}" if key else sub_k, sub_v, migrate=False, root=root
+                    f"{key}.{sub_k}" if key else sub_k, sub_v, migrate=False,
+                    root=None if isinstance(val, _ChildRows) else root
                 )
                 for sub_k, sub_v in val.items()
             }
@@ -1916,7 +1939,7 @@ class ConfigStore(_ChangeNotices):
 
         if is_vault_ref(val):
             name = str(val)[len(_VAULT_REF_PREFIX):]
-            if not _pointer_belongs_to(name, root):
+            if not (_pointer_at_its_own_path(name, key) or _pointer_belongs_to(name, root)):
                 logger.warning(
                     "[ConfigStore] %s holds a vault pointer that is not one of its own "
                     "secrets; it is read as nothing", key,
@@ -3262,13 +3285,17 @@ class ConfigStore(_ChangeNotices):
         )
         if not rows:
             return None
-        merged: dict[str, Any] = {}
+        merged = _ChildRows()
         for row in rows:
+            if not row["key"].startswith(prefix):
+                continue
             rest = row["key"][len(prefix) :]
             parts = rest.split(".")
             cursor: Any = merged
             for p in parts[:-1]:
-                cursor = cursor.setdefault(p, {})
+                if not isinstance(cursor.get(p), dict):
+                    cursor[p] = _ChildRows()
+                cursor = cursor[p]
             val = row["value"]
             cursor[parts[-1]] = json.loads(val) if isinstance(val, str) else val
         return merged or None

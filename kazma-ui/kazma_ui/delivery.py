@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import secrets
 import threading
 import time
 import uuid
@@ -173,14 +174,21 @@ class TurnJournal:
         self._max_threads = max(1, int(max_threads))
         # thread_id → deque[(seq, frame)]; frames carry their own "seq" key.
         self._events: dict[str, deque[dict[str, Any]]] = {}
-        # thread_id → next seq to assign (starts at 1; 0 == "nothing yet").
+        # thread_id → last assigned sequence (0 means nothing yet).
         self._next_seq: dict[str, int] = {}
+        # Live cursors fit in JavaScript safe integers. A fresh thread after
+        # restart or eviction starts a different contiguous sequence.
+        self._origins: dict[str, int] = {}
         # thread_id → monotonic time of last append (TTL/LRU clock).
         self._last_activity: dict[str, float] = {}
         # Registry integrity across loops/threadpools (mirrors active_turns).
         self._lock = threading.RLock()
 
     # ── Write path ────────────────────────────────────────────────
+
+    @staticmethod
+    def _new_origin() -> int:
+        return secrets.randbits(51)
 
     def append(self, thread_id: str, frame: dict[str, Any]) -> dict[str, Any]:
         """Assign the next seq for *thread_id*, stamp it on a copy of *frame*,
@@ -193,7 +201,9 @@ class TurnJournal:
         with self._lock:
             self._prune_locked()
             now = time.monotonic()
-            seq = self._next_seq.get(thread_id, 0) + 1
+            if thread_id not in self._next_seq:
+                self._origins[thread_id] = self._new_origin()
+            seq = self._next_seq.get(thread_id, self._origins[thread_id]) + 1
             self._next_seq[thread_id] = seq
             stamped = dict(frame)
             stamped["seq"] = seq
@@ -249,6 +259,8 @@ class TurnJournal:
                 return [], True
             if after == head:
                 return [], False
+            if not after and first == self._origins.get(thread_id, 0) + 1:
+                return list(bucket), False
             if after < first - 1:
                 return [], True
             return [frame for frame in bucket if frame["seq"] > after], False
@@ -313,6 +325,7 @@ class TurnJournal:
     def _drop_thread_locked(self, thread_id: str) -> None:
         self._events.pop(thread_id, None)
         self._next_seq.pop(thread_id, None)
+        self._origins.pop(thread_id, None)
         self._last_activity.pop(thread_id, None)
 
 

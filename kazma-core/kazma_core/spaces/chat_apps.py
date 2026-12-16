@@ -198,6 +198,19 @@ def groups_bound_to(space_id: str) -> list[str]:
                   if str(entry.get("space") or "") == str(space_id or ""))
 
 
+def forget_bindings(space_id: str) -> None:
+    """Drop only bindings still pointing at the erased space."""
+    def update(current: Any) -> dict[str, Any]:
+        table = dict(current or {})
+        for part in ("direct", "group"):
+            if isinstance(table.get(part), dict):
+                table[part] = {k: v for k, v in table[part].items()
+                               if not isinstance(v, dict) or v.get("space") != space_id}
+        return table
+
+    _store().atomic_update(BINDINGS_KEY, update, category="identity")
+
+
 def _bind(part: str, key: str, entry: dict[str, Any] | None) -> None:
     def update(current: Any) -> dict[str, Any]:
         table: dict[str, Any] = dict(current) if isinstance(current, dict) else {}

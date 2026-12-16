@@ -458,3 +458,20 @@ def test_the_manager_is_the_same_engine(store) -> None:
     assert yaml.safe_load(backup)[sr.BACKUP_MARKER] == 1
     store.set("agent.language", "fr", category="agent")
     assert sm.restore_backup(backup, dry_run=True)["plan"]["changed"] == ["agent.language"]
+
+
+def test_undo_record_failure_leaves_settings_intact(store, monkeypatch):
+    store.set("agent.language", "ar", category="agent")
+    backup = sr.backup_text(store)
+    store.set("agent.language", "fr", category="agent")
+    prepare = store._prepare_value_for_storage
+
+    def fail(key, value):
+        if key == sr.UNDO_KEY:
+            raise OSError("undo unavailable")
+        return prepare(key, value)
+
+    monkeypatch.setattr(store, "_prepare_value_for_storage", fail)
+    with pytest.raises(OSError, match="undo unavailable"):
+        _restore(store, backup)
+    assert store.get("agent.language") == "fr"

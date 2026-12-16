@@ -47,6 +47,7 @@ _SKIP_FILES = frozenset({
 #: ``path::function`` of a write whose key the scan cannot read -> the key
 #: patterns it writes (each must be named by a rule), or why there are none.
 DYNAMIC_WRITES: dict[str, tuple[str, ...] | str] = {
+    "kazma-gateway/kazma_gateway/adapters/slack.py::_poll_cursor": ("system.slack.poll.",),
     # A member who leaves a shared space: their mail aliases out of the
     # space's account list, and the space's copies of the connection keys
     # they connected deleted (space_setting_key of _MOVED_SETTINGS keys).

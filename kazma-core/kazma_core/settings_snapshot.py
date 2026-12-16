@@ -16,6 +16,7 @@ every write (:class:`SettingsReadOnly`).
 from __future__ import annotations
 
 import logging
+import threading
 import os
 from collections.abc import Callable
 from pathlib import Path
@@ -44,7 +45,10 @@ def _snapshot_path() -> Path:
     return Path(data_dir()) / SNAPSHOT_NAME
 
 
-def write_snapshot(store: Any = None, path: Path | None = None) -> int:
+_WRITE_LOCK = threading.Lock()
+
+
+def write_snapshot(store: Any = None, path: Path | None = None, *, existing_only: bool = False) -> int:
     """Write the settings' copy (whole, then a rename). Returns its size."""
     from kazma_core.atomic_files import atomic_write_text
 
@@ -52,8 +56,11 @@ def write_snapshot(store: Any = None, path: Path | None = None) -> int:
         from kazma_core.config_store import get_config_store
 
         store = get_config_store()
-    text = store.export_yaml()
-    atomic_write_text(path or _snapshot_path(), text)
+    with _WRITE_LOCK:
+        if existing_only and not has_snapshot(path):
+            return 0
+        text = store.export_yaml()
+        atomic_write_text(path or _snapshot_path(), text)
     return len(text)
 
 
@@ -123,20 +130,8 @@ class SnapshotSettings:
         return SettingsSnapshot(prefix, values, {})
 
     def get(self, key: str, default: Any = None) -> Any:
-        if key in self._flat:
-            return _resolve(self._flat[key], key)
-        prefix = key + "."
-        children = {k[len(prefix):]: v for k, v in self._flat.items() if k.startswith(prefix)}
-        if not children:
-            return default
-        nested: dict[str, Any] = {}
-        for sub, value in children.items():
-            node = nested
-            parts = sub.split(".")
-            for part in parts[:-1]:
-                node = node.setdefault(part, {}) if isinstance(node.get(part, {}), dict) else node
-            node[parts[-1]] = value
-        return _resolve(nested, key)
+        # Resolve each stored child's own pointers before assembling a parent.
+        return self.snapshot(key).get(key, default)
 
     def get_category(self, category: str) -> dict[str, Any]:
         value = self.get(category, {})

@@ -144,3 +144,34 @@ def test_the_gate_fails_on_the_old_gap_handlers():
     )
     problems = _gap_branches_adopt_the_head(old_chat, old_agent)
     assert len(problems) == 3, problems
+
+
+def test_equal_cursor_from_previous_process_needs_resync():
+    from kazma_ui.delivery import get_turn_broker, reset_turn_broker
+
+    reset_turn_broker()
+    try:
+        old = get_turn_broker()._journal
+        cursor = old.append("thread", {"type": "token"})["seq"]
+        reset_turn_broker()
+        current = get_turn_broker()._journal
+        current.append("thread", {"type": "token"})
+        current.append("thread", {"type": "token"})
+        assert current.replay("thread", cursor) == ([], True)
+        frames, gap = current.replay("thread", 0)
+        assert not gap and len(frames) == 2
+    finally:
+        reset_turn_broker()
+
+
+def test_eviction_also_starts_a_new_cursor_range():
+    from kazma_ui.delivery import TurnJournal
+
+    journal = TurnJournal(max_threads=1, ttl_seconds=0)
+    cursor = journal.append("thread", {"type": "token"})["seq"]
+    journal.append("other", {"type": "token"})
+    fresh = journal.append("thread", {"type": "token"})["seq"]
+    assert 0 < fresh < 2**53
+    assert journal.replay("thread", cursor) == ([], True)
+    assert journal.replay("thread", fresh) == ([], False)
+    assert journal.replay("thread", 0)[0][0]["seq"] == fresh

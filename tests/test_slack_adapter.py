@@ -402,3 +402,122 @@ class TestSlackAdapter:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+async def test_polling_pages_and_restarts(monkeypatch):
+    from types import SimpleNamespace
+
+    seen = []
+
+    async def history(url, *, json, headers):
+        posts = [{"ts": f"{i}.000000", "user": "unit", "text": "hello"} for i in range(6, 0, -1)]
+        posts = [p for p in posts if p["ts"] > json.get("oldest", "")]
+        if json.get("cursor"):
+            posts = posts[5:]
+        body = {"ok": True, "messages": posts[:5], "has_more": len(posts) > 5,
+                "response_metadata": {"next_cursor": "older" if len(posts) > 5 else ""}}
+        return SimpleNamespace(json=lambda: body)
+
+    async def accept(cid, msg):
+        seen.append(msg["ts"])
+        return True
+
+    # A channel polled before: its stored cursor is where reading starts.
+    SlackAdapter(bot_token="test")._poll_cursor("channel-unit", "0.000001")
+    for _ in range(2):
+        adapter = SlackAdapter(bot_token="test")
+        adapter._known_channels = [{"id": "channel-unit"}]
+        adapter._http = SimpleNamespace(post=history)
+        monkeypatch.setattr(adapter, "_handle_message", accept)
+        await adapter._poll_channels()
+    assert seen == [f"{i}.000000" for i in range(1, 7)]
+
+
+async def test_history_stops_at_the_first_unaccepted_message(monkeypatch):
+    from types import SimpleNamespace
+
+    seen = []
+
+    async def history(url, *, json, headers):
+        stamps = ["10.000001", "9.000002"] if "latest" not in json else ["11.000001", "8.000001"]
+        body = {"ok": True, "messages": [{"ts": stamp, "text": "hello", "user": "unit"} for stamp in stamps],
+                "has_more": "latest" not in json}
+        return SimpleNamespace(json=lambda: body)
+
+    async def accept(cid, msg):
+        seen.append(msg["ts"])
+        return len(seen) != 2
+
+    adapter = SlackAdapter(bot_token="test")
+    adapter._poll_cursor("busy", "1.000000")
+    adapter._known_channels = [{"id": "busy"}]
+    adapter._http = SimpleNamespace(post=history)
+    monkeypatch.setattr(adapter, "_handle_message", accept)
+    await adapter._poll_channels()
+    assert seen == ["8.000001", "9.000002"]
+    assert adapter._last_ts["busy"] == "8.000001"
+    await adapter._poll_channels()
+    assert seen[2:] == ["9.000002", "10.000001"]
+
+
+async def test_a_first_poll_starts_from_the_newest_message_not_the_history(monkeypatch):
+    """No cursor stored (a first poll, a new channel, a new bot token): the
+    newest message becomes the cursor and nothing older is answered; the next
+    poll reads what came after it."""
+    from types import SimpleNamespace
+
+    asked, seen = [], []
+    newest = [400]
+
+    async def history(url, *, json, headers):
+        asked.append(dict(json))
+        top = newest[0]
+        posts = [{"ts": f"{i}.000000", "user": "unit", "text": "hello"} for i in range(top, 0, -1)]
+        posts = [p for p in posts if p["ts"] > json.get("oldest", "")][: json["limit"]]
+        body = {"ok": True, "messages": posts, "has_more": False}
+        return SimpleNamespace(json=lambda: body)
+
+    async def accept(cid, msg):
+        seen.append(msg["ts"])
+        return True
+
+    adapter = SlackAdapter(bot_token="first-poll")
+    adapter._known_channels = [{"id": "fresh"}]
+    adapter._http = SimpleNamespace(post=history)
+    monkeypatch.setattr(adapter, "_handle_message", accept)
+    await adapter._poll_channels()
+    assert asked == [{"channel": "fresh", "limit": 1}]
+    assert seen == []
+    assert adapter._last_ts["fresh"] == "400.000000"
+    newest[0] = 402
+    await adapter._poll_channels()
+    assert seen == ["401.000000", "402.000000"]
+
+
+async def test_the_first_message_in_an_empty_channel_is_answered(monkeypatch):
+    """Nothing to start from: the channel starts from the time Slack answered
+    (its Date header, 1,000,000 s), so the first message written there later
+    is new, whatever this machine's clock says."""
+    from types import SimpleNamespace
+
+    posts: list[dict] = []
+    seen = []
+
+    async def history(url, *, json, headers):
+        found = [p for p in posts if p["ts"] > json.get("oldest", "")][: json["limit"]]
+        return SimpleNamespace(json=lambda: {"ok": True, "messages": found, "has_more": False},
+                               headers={"date": "Mon, 12 Jan 1970 13:46:40 GMT"})
+
+    async def accept(cid, msg):
+        seen.append(msg["ts"])
+        return True
+
+    adapter = SlackAdapter(bot_token="empty-channel")
+    adapter._known_channels = [{"id": "new"}]
+    adapter._http = SimpleNamespace(post=history)
+    monkeypatch.setattr(adapter, "_handle_message", accept)
+    await adapter._poll_channels()
+    assert seen == [] and adapter._last_ts["new"] == "1000000.000000"
+    posts.append({"ts": "1000005.000000", "user": "unit", "text": "hello"})
+    await adapter._poll_channels()
+    assert seen == ["1000005.000000"]

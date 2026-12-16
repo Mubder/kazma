@@ -495,6 +495,8 @@ def _start_pull(model: str) -> dict[str, Any] | None:
     Blocking (it starts the process)."""
     import subprocess
 
+    from kazma_core.security.child_env import tool_child_env
+
     with _pull_waiters_lock:
         if any(proc.poll() is None for proc in _pulls_running.values()):
             return None
@@ -502,7 +504,7 @@ def _start_pull(model: str) -> dict[str, Any] | None:
         # nothing read, so once Ollama's progress output filled the buffer
         # the pull blocked for good and the UI said "pulling" forever.
         proc = subprocess.Popen(
-            ["ollama", "pull", model],
+            ["ollama", "pull", model], env=tool_child_env(),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

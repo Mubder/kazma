@@ -689,3 +689,19 @@ def test_the_heldout_questions_show_no_one_else_as_the_asker(monkeypatch) -> Non
     report = run_speaker_benchmark(load_speakers(), questions=held["questions"])
     assert report["overall"]["n"] == len(held["questions"])
     assert report["overall"]["misattributed"] == 0, report["overall"]
+
+
+@pytest.mark.parametrize("table", ["episodes", "beliefs"])
+def test_chat_forget_respects_the_speaker(team, table):
+    from kazma_core.agent.tool_refusal import RefusedBeforeEffect
+    from tests.test_memory_routes_tenant_scope import _as_tenant, _memory_tools
+
+    _say(SARA, "chat-sara", "I live in Kuwait City.")
+    key = team.db.execute(f"SELECT id FROM {table} WHERE tenant_id = ?", (TEAM,)).fetchone()[0]
+    tool = _memory_tools()["memory_invalidate"]
+    with scope.bind_scope(TEAM, OMAR), pytest.raises(RefusedBeforeEffect):
+        _as_tenant(TEAM, tool, key)
+    assert _current(team.db, "lives_in") == {f"member_{SARA}": "Kuwait City"}
+    with scope.bind_scope(TEAM, SARA):
+        assert json.loads(_as_tenant(TEAM, tool, key))["ok"]
+    assert not _current(team.db, "lives_in")

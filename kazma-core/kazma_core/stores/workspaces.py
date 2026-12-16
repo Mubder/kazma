@@ -193,15 +193,10 @@ class WorkspaceStore:
     def _space() -> str | None:
         """The space whose workspaces a call reads and changes (Spaces
         S1-34): None while Spaces is not enforced (one list, one active
-        row, as before); once it is, the bound space's, and the owner's for
-        the install's own work (the MCP binding, the code index, health:
-        the machine's workspace)."""
-        from kazma_core.spaces.scope import OWNER_SPACE_ID, current_scope, spaces_enforced
+        row, as before). Enforced work must name its space."""
+        from kazma_core.spaces.scope import require_space_id, spaces_enforced
 
-        if not spaces_enforced():
-            return None
-        bound = current_scope()
-        return bound.space_id if bound is not None else OWNER_SPACE_ID
+        return require_space_id() if spaces_enforced() else None
 
     @staticmethod
     def _where_space(space: str | None) -> tuple[str, tuple[Any, ...]]:

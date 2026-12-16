@@ -229,6 +229,14 @@ def invalidate_belief(
                 return row[name]
             return row[idx]
 
+        from kazma_core.memory.speakers import may_change_fact
+        from kazma_core.spaces.scope import bound_asker
+
+        if not may_change_fact(space_of_record(_col("tenant_id", 4)), bound_asker(), _col("subject", 1)):
+            if own_conn:
+                conn.close()
+            return {"ok": False, "updated": 0, "error": "not_theirs"}
+
         # Already soft-deleted → idempotent success (UI unlink must not fail)
         if _col("valid_until", 5) is not None or _col("invalidated_at", 6) is not None:
             if own_conn:
@@ -245,9 +253,9 @@ def invalidate_belief(
             conn,
             """
             UPDATE beliefs SET valid_until=?, invalidated_at=?
-            WHERE id=? AND valid_until IS NULL AND (? IS NULL OR tenant_id = ?)
+            WHERE id=? AND valid_until IS NULL AND (? IS NULL OR tenant_id = ?) AND subject IS ?
             """,
-            (ts, ts, bid, only, only),
+            (ts, ts, bid, only, only, _col("subject", 1)),
         )
         conn.commit()
         n = int(cur.rowcount or 0)

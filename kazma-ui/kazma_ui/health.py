@@ -468,7 +468,14 @@ async def readiness(request: Request):
         runtime = getattr(request.app.state, "kazma_runtime", None)
         configured = (getattr(getattr(runtime, "config", None), "raw", {}) or {}).get("health", {})
         required = configured.get("required_capabilities", []) if isinstance(configured, dict) else ["invalid_health_configuration"]
-        return await _readiness(runtime=runtime, required=required)
+        import json
+
+        from kazma_ui.auth import _arrived_through_a_proxy, client_address
+
+        result = await _readiness(runtime=runtime, required=required)
+        if not _arrived_through_a_proxy(request) and _is_local_client(client_address(request)):
+            return result
+        return JSONResponse({"status": json.loads(result.body)["status"]}, status_code=result.status_code)
 
 
 #: The thread each component's check is running in, while it runs (FA-259).

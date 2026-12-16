@@ -262,6 +262,11 @@ def _auth_disabled_behind_proxy_response() -> JSONResponse:
     )
 
 
+def undeclared_forwarding(request: Request) -> bool:
+    """Forwarding from an unknown peer cannot identify a login throttle bucket."""
+    return not _is_trusted_proxy(_peer_host(request)) and _arrived_through_a_proxy(request)
+
+
 def _note_forwarded_headers(request: Request) -> None:
     """Detect a reverse proxy the operator did not declare, and fail closed.
 
@@ -2452,7 +2457,9 @@ def create_tenant_middleware() -> Callable[[Request, Callable[[Request], Awaitab
                         return _tool_off_response(request, switched_off)
                     allowance_token = remember_allowance(allowance)
                     grants_token = remember_page_grants(grants)
-            with _connecting_here(request):
+            from kazma_core.security.web_sessions import session_lifetime
+
+            with _connecting_here(request), session_lifetime(request.cookies.get(SESSION_COOKIE)):
                 response = await call_next(request)
             _keep_chosen_tenant(request, response, tenant_id, explicit=explicit_tenant, lab=allow_spoof)
             return response

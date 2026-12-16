@@ -903,8 +903,16 @@ def forget_chat_state(thread_id: str) -> int:
     store = get_config_store()
     keys = [key for group in store.get_all().values() for key in group if _is_chat_state(key, {thread_id})]
     for key in keys:
-        store.delete(key)
+        if not store.delete(key):
+            logger.warning("[spaces] a chat setting was not removed")
+    _refresh_copy(store)
     return len(keys)
+
+
+def _refresh_copy(store: Any) -> None:
+    from kazma_core.settings_snapshot import write_snapshot
+
+    write_snapshot(store, existing_only=True)
 
 
 def space_settings(space: str, threads: list[str]) -> dict[str, dict[str, Any]]:
@@ -1005,31 +1013,34 @@ def _vault_keys(space: str) -> int:
             return 0
 
 
-def _workspace_rows(space: str) -> list[dict[str, Any]]:
-    """The space's own workspaces (S1-34: a host space's), from the
-    ``workspaces`` table of ``settings.db``."""
-    from kazma_core import paths
+_SPACE_TABLES = ("workspaces", "bookmarks")
 
+
+def _settings_rows(space: str, table: str) -> list[dict[str, Any]]:
+    """The space-stamped tables sharing the settings database."""
+    from kazma_core import paths
+    from kazma_core.db.sqlite_session import connect_read_only
+
+    if table not in _SPACE_TABLES:
+        raise ValueError(table)
     path = Path(paths.settings_db())
     if not path.is_file():
         return []
-    from kazma_core.db.sqlite_session import connect_read_only
     with closing(connect_read_only(path)) as conn:
         conn.row_factory = sqlite3.Row
-        if "space_id" not in _columns(conn, "workspaces"):
+        if "space_id" not in _columns(conn, table):
             return []
-        return [dict(r) for r in conn.execute("SELECT * FROM workspaces WHERE space_id = ?", (space,))]
+        return [dict(r) for r in conn.execute(f"SELECT * FROM {table} WHERE space_id = ?", (space,))]
 
 
-def _erase_workspaces(space: str) -> int:
+def _erase_settings_rows(space: str, table: str) -> int:
     from kazma_core import paths
 
-    if not _workspace_rows(space):
+    if not _settings_rows(space, table):
         return 0
     with closing(sqlite3.connect(paths.settings_db(), timeout=30)) as conn:
-        gone = conn.execute("DELETE FROM workspaces WHERE space_id = ?", (space,)).rowcount
-        conn.commit()
-    return gone
+        with conn:
+            return conn.execute(f"DELETE FROM {table} WHERE space_id = ?", (space,)).rowcount
 
 
 # ── files ───────────────────────────────────────────────────────────────
@@ -1116,7 +1127,7 @@ def count_space(space: str) -> dict[str, Any]:
         # points of the space (Qdrant; pgvector's are a Postgres table above).
         "vectors": _vector_points(space),
         "secrets": len(_vault_rows(space)),
-        "workspaces": len(_workspace_rows(space)),
+        **{table: len(_settings_rows(space, table)) for table in _SPACE_TABLES},
         "files": _file_count(folders),
         "libraries": len(ctx.ids["libraries"]),
         "chats": len(ctx.ids["threads"]),
@@ -1188,7 +1199,8 @@ def export_space(space: str, target: Path, *, password: str | None = None) -> di
         settings = {key: _withheld(held["value"], key)
                     for key, held in space_settings(space, ctx.ids["threads"]).items()}
         zipped.writestr("settings.json", json.dumps(settings, ensure_ascii=False, indent=1, default=str))
-        zipped.writestr("workspaces.json", json.dumps(_workspace_rows(space), indent=1, default=str))
+        for table in _SPACE_TABLES:
+            zipped.writestr(f"{table}.json", json.dumps(_settings_rows(space, table), indent=1, default=str))
         zipped.writestr("secrets.json", json.dumps(
             [{"name": name, "space": tenant or ""} for name, tenant in _vault_rows(space)], indent=1))
         for folder in _folders(space):
@@ -1323,6 +1335,7 @@ def _erase_settings(space: str, threads: list[str]) -> int:
 
         store.atomic_update(key, _drop)
         gone += 1
+    _refresh_copy(store)
     return gone
 
 
@@ -1427,7 +1440,7 @@ def erase_space(space: str, *, by: str, chats_gone: Callable[[], None] = lambda:
         "vectors": _erase_vectors(space),
         "settings": settings,
         "secrets": _erase_secrets(space),
-        "workspaces": _erase_workspaces(space),
+        **{table: _erase_settings_rows(space, table) for table in _SPACE_TABLES},
         "libraries": len(ctx.ids["libraries"]),
         "files": 0,
     }
@@ -1450,7 +1463,13 @@ def erase_space(space: str, *, by: str, chats_gone: Callable[[], None] = lambda:
             logger.warning("[spaces] the photo of space %s could not be removed", space, exc_info=True)
             raise SpaceDataRefused("files_remain", 503, _FILES_REMAIN) from exc
         erased["files"] += 1
+    from kazma_core.spaces import chat_apps
+
     chats_gone()
+    chat_apps.forget_bindings(space)
+    from kazma_core.config_store import get_config_store
+
+    _refresh_copy(get_config_store())
     people.forget_space(space, by=by)
     logger.warning("[spaces] space erased space=%s by=%s rows=%d files=%d", space, by,
                    erased["rows"], erased["files"])

@@ -623,6 +623,7 @@ ALWAYS_ON: dict[str, AlwaysOn] = {
     "account": AlwaysOn(
         "My account: a person's own sign-in, sessions, appearance, side menu, notifications "
         "and alerts.",
+        background=_loops("kazma-ui/kazma_ui/routes_direct/auth.py::register_auth_routes._checked"),
         routes=("/api/auth/me$", "/api/account", "/api/settings/account", "/api/settings/appearance$",
                 "/api/settings/shortcuts", "/api/nav-menu$", "/api/push",
                 "/api/notifications/turn-complete$", "/api/alerts", "/api/problems",
@@ -1019,7 +1020,17 @@ def intent_refusal(handler: str) -> str | None:
     return next((feature for feature in needed if not grants.has(feature)), None)
 
 
-def work_refusal(feature: str, account: str | None) -> str | None:
+def _left_work_space(registry: dict[str, Any], space: str | None, account: str) -> bool:
+    from kazma_core.spaces import identity
+    from kazma_core.spaces.scope import current_scope
+
+    bound = current_scope()
+    if not space and bound and bound.asker == account:
+        space = bound.space_id
+    return bool(space and identity.left_here(registry, space, account))
+
+
+def work_refusal(feature: str, account: str | None, *, space: str | None = None) -> str | None:
     """Whether background work of *feature* may run for *account* now (the
     check made again when the work runs). None: it may. Blocking. Raises
     ``identity.IdentityUnavailable`` when the store cannot be read: the
@@ -1029,6 +1040,8 @@ def work_refusal(feature: str, account: str | None) -> str | None:
     from kazma_core.spaces import identity
 
     registry = identity.read_registry()
+    if _left_work_space(registry, space, account):
+        return _left_refusal()
     if str(account) not in (registry.get("accounts") or {}):
         # A deleted person's work runs no more; anything else is no person:
         # Kazma's own work, or a record made before Spaces (a document's
@@ -1048,7 +1061,7 @@ def tool_off_text(tool: str, lang: str = "both") -> str:
     return ar if lang == "ar" else en if lang == "en" else f"{ar}\n{en}"
 
 
-def tool_work_refusal(tool: str, account: str | None, lang: str = "both") -> str | None:
+def tool_work_refusal(tool: str, account: str | None, lang: str = "both", *, space: str | None = None) -> str | None:
     """Whether the work of the tool *tool* may run for *account* now, at a
     door that is not a call of the tool (:data:`TOOL_ROUTE_DOORS`,
     :data:`TOOL_WORK_DOORS`): None when it may, else the refusal -- the
@@ -1063,6 +1076,8 @@ def tool_work_refusal(tool: str, account: str | None, lang: str = "both") -> str
     from kazma_core.spaces import identity
 
     registry = identity.read_registry()
+    if _left_work_space(registry, space, account):
+        return _left_refusal(lang)
     if str(account) not in (registry.get("accounts") or {}):
         return _left_refusal(lang) if _former_person(registry, str(account)) else None
     grants = grants_of(registry, account)

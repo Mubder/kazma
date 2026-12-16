@@ -54,9 +54,23 @@ def test_a_hyphenated_word_is_held_by_its_parts():
 
 
 @pytest.mark.parametrize(("message", "predicate", "value"), PAIRS, ids=["en", "ar"])
-def test_the_old_judgment_lost_the_arabic_fact(message, predicate, value):
+def test_the_old_judgment_lost_the_arabic_fact(message, predicate, value, monkeypatch):
     """Negative control: judging the subject, predicate and value together
     (the tool before FA-228) failed the Arabic request only."""
-    judged = provenance.agent_write_source(" ".join(("user", predicate, value)), message)
+    from kazma_core.memory.query_terms import content_terms
+
+    triple = " ".join(("user", predicate, value))
+    assert provenance.agent_write_source(triple, message) == provenance.AGENT_ASSERTED
+
+    def old_share(said, text):
+        terms = content_terms(said)
+        present = set(terms)
+        for term in terms:
+            present.update(part for part in term.split("-") if len(part) >= 2)
+        wanted = content_terms(text)
+        return bool(wanted) and sum(w in present or all(p in present for p in w.split("-")) for w in wanted) >= 0.8 * len(wanted)
+
+    monkeypatch.setattr(provenance, "_holds", old_share)
+    judged = provenance.agent_write_source(triple, message)
     expected = provenance.USER_EXPLICIT if message is EN else provenance.AGENT_ASSERTED
     assert judged == expected

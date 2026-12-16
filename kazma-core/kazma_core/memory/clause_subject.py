@@ -66,7 +66,7 @@ _QUESTION_END = {"?", "؟"}
 _NEGATIONS = {
     "not", "never", "no", "nor", "neither", "cannot", "dont", "doesnt", "didnt", "isnt", "arent", "wasnt",
     "werent", "wont", "cant", "couldnt", "wouldnt", "shouldnt", "havent", "hasnt", "hadnt", "aint",
-    "ما", "مو", "موب", "مب", "مش", "لا", "لم", "لن", "ليس", "ليست", "لست", "ماني", "مانيب", "مافي",
+    "ما", "مو", "موب", "مب", "مش", "لا", "لم", "لن", "ليس", "ليست", "لست", "ماهو", "ماهي", "ماني", "مانيب", "مافي",
 }
 #: Words after which their clause says nothing of the present (2026-12): the
 #: past ("كنت أسكن", "ما عدت", "لم أعد", "I used to"), a wish or a want
@@ -82,6 +82,7 @@ _NOT_NOW = frozenset({
     "ليت", "ياليت", "عسي", "ناوي", "ناويه", "ناوين",
     "used", "wish", "wished", "hope", "hoped", "will", "i'll", "we'll", "would", "i'd", "we'd", "want",
     "wanted", "wanna", "gonna", "going", "might", "could", "should", "plan", "planning", "dream",
+    "maybe", "perhaps", "apparently", "soon", "next", "false", "impossible", "مستحيل", "قريبا", "قد",
 })
 #: Of :data:`_NOT_NOW`, the words that say it only before "to" ("I used to",
 #: "going to"): "I used Python" and "I'm going home" are no tense.

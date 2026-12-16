@@ -953,6 +953,8 @@ def export_bundle(space: str, target: Path, password: str, *, by: str) -> dict[s
             _write_tables(zipped, plan, ctx, tables, manifest)
             secret_names = {str(row["name"]) for row in rows}
             settings = _space_settings(space, staying, secret_names, plan.left_out)
+            bookmarks = space_data._settings_rows(space, "bookmarks")
+            _put(zipped, plan, "bookmarks.json", json.dumps(bookmarks, ensure_ascii=False).encode("utf-8"))
             manifest["settings"] = len(settings)
             _put(zipped, plan, "settings.json", json.dumps(settings, ensure_ascii=False, default=str).encode("utf-8"))
             for row in rows:
@@ -1128,7 +1130,7 @@ def _open_bundle(reader: Any) -> _Bundle:
                 bundle.tables.setdefault(parts[1], []).append(parts[2][: -len(".jsonl")])
             elif name.startswith("files/"):
                 continue
-            elif name not in ("settings.json", "secrets.jsonl", "keys.json"):
+            elif name not in ("bookmarks.json", "settings.json", "secrets.jsonl", "keys.json"):
                 raise SpaceMoveRefused("not_a_bundle", 400, "The bundle holds an entry it should not.")
         handed = True
         return bundle
@@ -1404,6 +1406,8 @@ def _nothing_of_the_space_here(space: str) -> None:
         reason = "the identity store"
     elif sum(item.rows for item in space_data._walk(space)[1]):
         reason = "a store's rows"
+    elif space_data._settings_rows(space, "bookmarks"):
+        reason = "bookmarks"
     elif space_data._settings_keys(space, []):
         reason = "a setting"
     elif space_data._vault_rows(space) or space_data._vault_keys(space):
@@ -1953,6 +1957,7 @@ def _take_back(space: str, *, mark: int, claiming: bool = False) -> None:
     ctx, found = space_data._walk(space)
     space_data._erase_rows(found, ctx)
     space_data._erase_settings(space, ctx.ids["threads"])
+    space_data._erase_settings_rows(space, "bookmarks")
     for thread in ctx.ids["threads"]:
         threads.release_thread(thread)  # its record went with the rows; its cached space too
     if space_data._vault_rows(space) or space_data._vault_keys(space):
@@ -2098,6 +2103,11 @@ def _take_in(bundle: _Bundle, *, owner: str, by: str, people_module: Any, here: 
     for row in rows:
         people.check_row(MoveRule("moves"), {"metadata": row.get("metadata") or "{}"}, "the vault")
         _, row["metadata"] = _rewrite(row.get("metadata") or "{}", people.swap)
+    bookmarks = bundle.json("bookmarks.json", [])
+    if not isinstance(bookmarks, list) or any(
+            not isinstance(row, dict) or row.get("space_id") != space or row.get("type") not in ("url", "file")
+            or not all(isinstance(row.get(k), str) for k in ("name", "target")) for row in bookmarks):
+        raise SpaceMoveRefused("not_a_bundle", 400, "Invalid bookmark data.")
     settings = bundle.json("settings.json", {})
     if not isinstance(settings, dict):
         raise SpaceMoveRefused("not_a_bundle", 400, "The bundle's settings are not as written.")
@@ -2128,6 +2138,13 @@ def _take_in(bundle: _Bundle, *, owner: str, by: str, people_module: Any, here: 
         written += _write_rows(bundle, {k: t for k, t in targets.items() if k != _THREADS}, people, stop_ctx, mark)
         expired = _expire_waiting_cards(space, ctx.ids["threads"])
         _write_settings(space, settings, people)
+        if bookmarks:
+            from kazma_core.spaces.scope import bind_scope
+            from kazma_core.stores.bookmarks import BookmarkStore
+
+            with bind_scope(space, owner), closing(BookmarkStore()) as store:
+                for row in bookmarks:
+                    store.create_bookmark(row["name"], row["type"], row["target"])
         files = _write_files(bundle, entries, mark)
         try:
             people_module.record_moved_space(space, name, owner, by=by)

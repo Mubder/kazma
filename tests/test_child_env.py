@@ -204,6 +204,7 @@ async def test_a_repositorys_git_hook_does_not_see_the_secrets(server_env, tmp_p
 # ── the gate ─────────────────────────────────────────────────────────────
 
 _SPAWN_DIRS = (
+    "kazma-core/kazma_core/models",
     "kazma-core/kazma_core/tools",
     "kazma-core/kazma_core/agent/tool_builtins",
     # The whole agent folder: tool_hooks.py runs operator hook commands on

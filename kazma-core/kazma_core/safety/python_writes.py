@@ -43,6 +43,7 @@ from __future__ import annotations
 import ast
 import itertools
 import logging
+import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
@@ -304,6 +305,7 @@ class _Snippet:
         for node in ast.walk(tree):
             for child in ast.iter_child_nodes(node):
                 self.parents[child] = node
+        self.sequences: dict[str, list[list[str]]] = {}
         self.spelled: dict[str, list[str]] = {}
         self.kinds: dict[str, set[str]] = {}
         self.bound: set[str] = set()  # names the snippet binds itself
@@ -392,6 +394,15 @@ class _Snippet:
         except ValueError:
             return []
 
+    def _sequence(self, node: ast.AST) -> list[list[str]]:
+        # Snapshot values during binding. Recursing through an arbitrary
+        # name here could cycle back through a list's own expression.
+        if isinstance(node, ast.Name):
+            return self.sequences.get(node.id, [])
+        if isinstance(node, (ast.List, ast.Tuple)):
+            return [self.strings(e) for e in node.elts]
+        return []
+
     def _call_strings(self, node: ast.Call) -> list[str]:
         name = _call_name(node)
         if isinstance(node.func, ast.Name):
@@ -413,10 +424,11 @@ class _Snippet:
                         continue
             return out[:_MOST]
         if name == "join" and receiver is not None and isinstance(receiver, ast.Constant):
-            if len(node.args) == 1 and isinstance(node.args[0], (ast.List, ast.Tuple)):
-                parts = [self.strings(e) for e in node.args[0].elts]
+            if len(node.args) == 1:
+                parts = self._sequence(node.args[0])
                 if parts and all(parts):
-                    sep = str(receiver.value)
+                    sep = (receiver.value.decode("utf-8", "replace") if isinstance(receiver.value, bytes)
+                           else str(receiver.value))
                     return _combine(parts, lambda a, b, s=sep: a + s + b)
             return []
         if name in _STR_RESHAPERS and receiver is not None:
@@ -437,6 +449,12 @@ class _Snippet:
                 if receiver_text:
                     parts.append(receiver_text)
             for arg in node.args:
+                if isinstance(arg, ast.Starred):
+                    expanded = self._sequence(arg.value)
+                    if not expanded or not all(expanded):
+                        return []
+                    parts.extend(expanded)
+                    continue
                 known = self.strings(arg)
                 if not known:
                     return []
@@ -498,7 +516,10 @@ class _Snippet:
             return
         if isinstance(target, (ast.Tuple, ast.List)):
             for inner in target.elts:
-                yield (inner.value if isinstance(inner, ast.Starred) else inner), value, "element"
+                if isinstance(inner, ast.Starred):
+                    yield inner.value, value, "value"
+                else:
+                    yield inner, value, "element"
             return
         yield target, value, "value"
 
@@ -588,6 +609,8 @@ class _Snippet:
         if how == "with":
             kinds.update(self.kind(value))
             return
+        if value is not None and (parts := self._sequence(value)):
+            self.sequences[name] = parts
         self._spell(name, self.strings(value))
         kinds.update(self.kind(value))
 
@@ -694,6 +717,12 @@ class _Snippet:
         for text in self.strings(node):
             if self.classify(text) == "code":
                 return text
+            # SQL, file URIs, shell operands and embedded interpreter arguments.
+            for part in re.split(r"""[\s'"<>|();,=?]+""", text):
+                candidate = part.removeprefix("file:")
+                if candidate != text and ("/" in candidate or "\\" in candidate):
+                    if self.classify(candidate) == "code":
+                        return candidate
         if isinstance(node, ast.Name):
             return self.tainted.get(node.id)
         if isinstance(node, ast.Starred):
@@ -963,6 +992,14 @@ class _Snippet:
             for node in ast.walk(self.tree):
                 if isinstance(node, ast.Call):
                     self._taint_call(node)
+                elif isinstance(node, ast.Try):
+                    for statement in node.body:
+                        if isinstance(statement, ast.Raise) and isinstance(statement.exc, ast.Call):
+                            for argument in statement.exc.args:
+                                if held := self.held(argument):
+                                    for handler in node.handlers:
+                                        if handler.name:
+                                            self.tainted.setdefault(handler.name, held)
                 elif isinstance(node, (ast.Return, ast.Yield, ast.YieldFrom)) and node.value:
                     held = self.held(node.value)
                     owner = self._enclosing_function(node)

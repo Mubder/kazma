@@ -22,13 +22,14 @@ import asyncio
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response
 from starlette.formparsers import MultiPartException
 from kazma_core.spaces import photos
 from kazma_core.spaces.identity import IdentityUnavailable
 
 from kazma_ui import auth, space_binding
+from kazma_ui.rate_limit import rate_limit
 
 __all__ = ["create_person_photo_router"]
 
@@ -83,7 +84,7 @@ def _save(request: Request, raw: bytes) -> JSONResponse:
     try:
         version = photos.save_photo(account, raw)
     except photos.PhotoRefused as exc:
-        status = 503 if exc.code == "photo_unavailable" else (413 if exc.code == "photo_too_large" else 400)
+        status = 503 if exc.code in {"photo_busy", "photo_unavailable"} else (413 if exc.code == "photo_too_large" else 400)
         return JSONResponse({"ok": False, "error": exc.code}, status_code=status)
     except OSError:
         logger.warning("[photos] a photo could not be saved", exc_info=True)
@@ -135,7 +136,7 @@ def create_person_photo_router() -> APIRouter:
     def my_photo(request: Request) -> JSONResponse:
         return _mine(request)
 
-    @router.post("/photo")
+    @router.post("/photo", dependencies=[Depends(rate_limit("photo", 10))])
     async def upload_photo(request: Request) -> JSONResponse:
         try:
             form = await request.form(max_files=1, max_fields=2)
