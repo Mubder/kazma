@@ -303,6 +303,35 @@ def test_what_a_command_answers_is_in_view(page, command) -> None:
     assert page.evaluate(_SEEN, "document.getElementById('chat-messages').scrollTop") == [300]
 
 
+def test_the_context_read_after_a_reply_leaves_the_mode_buttons_alone(page) -> None:
+    """The number is read again once a reply ends. Read as the whole bar is,
+    it held the mode buttons until it answered: they went dead a second time
+    after every reply, and a click in that moment waited or was lost."""
+    _open_chat(page)
+    ready = "() => [...document.querySelectorAll('.capacity-pill[data-cap]')].every((b) => !b.disabled)"
+    page.wait_for_function(ready, timeout=30000)
+    page.evaluate("""() => {
+      const real = window.fetch;
+      window.__asked = 0;
+      const held = new Promise((go) => { window.__answer = go; });
+      window.fetch = async (...args) => {
+        const response = await real(...args);
+        if (String(args[0]).includes('/api/chat/capacity?')) { window.__asked += 1; await held; }
+        return response;
+      };
+    }""")
+    _send(page, "Where is Failaka?")
+    page.wait_for_function("(a) => document.getElementById('chat-messages').textContent.includes(a)",
+                           arg=ANSWER, timeout=60000)
+    page.wait_for_function("() => window.__asked > 0", timeout=15000)
+    assert page.evaluate(ready), "the number's own read holds the buttons"
+    # Control: a read of the whole bar does hold them until it answers.
+    page.evaluate("() => { window.KazmaChat.refreshCapacity(); }")
+    page.wait_for_function("() => [...document.querySelectorAll('.capacity-pill[data-cap]')].every((b) => b.disabled)")
+    page.evaluate("() => window.__answer()")
+    page.wait_for_function(ready, timeout=15000)
+
+
 def test_a_reader_who_scrolls_up_as_the_page_jumps_is_left_there(page) -> None:
     """The jump's own scroll event comes a frame later. A reader who moves
     within that frame was compared with where the view was before the jump,
