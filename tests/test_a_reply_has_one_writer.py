@@ -290,6 +290,8 @@ async def test_a_newer_message_reads_its_own_turn_to_the_end(chat_of):
     await chat.until(lambda: chat.model.thinking, "the first turn's model is asked")
     first = current_reply_turn(chat.tid)
     tasks.append(chat.ask("what is the capital"))
+    await chat.until(lambda: current_reply_turn(chat.tid) not in ("", first), "the new turn is open")
+    second = current_reply_turn(chat.tid)
 
     def ended() -> list[str]:
         frames = get_turn_broker().resume(chat.tid, 0)[0]
@@ -298,8 +300,7 @@ async def test_a_newer_message_reads_its_own_turn_to_the_end(chat_of):
     await chat.until(lambda: first in ended(), "the replaced turn has ended")
     await asyncio.wait_for(tasks[0], 20)
     assert not tasks[1].done(), "the new message is still being answered"
-    second = current_reply_turn(chat.tid)
-    assert second and second != first, "and its turn is still open"
+    assert current_reply_turn(chat.tid) == second, "and its turn is still open"
     chat.model.go.set()
     body = await asyncio.wait_for(tasks[1], 20)
     assert "Kuwait" in body and body.count("event: done") == 1 and first not in body
