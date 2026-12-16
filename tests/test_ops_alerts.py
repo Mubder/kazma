@@ -120,10 +120,12 @@ def test_a_success_is_logged_as_information_not_a_warning(sent, caplog):
             ops_alerts.alert(f"k.{severity}", "T", severity=severity, cooldown_s=0)
     levels = {r.message.split(" | ")[0]: r.levelname
               for r in caplog.records if r.message.startswith("[ops_alert] ")}
+    import hashlib
+
+    expected = {"success": "INFO", "info": "INFO", "warn": "WARNING", "error": "WARNING", "critical": "WARNING"}
     assert levels == {
-        "[ops_alert] k.success": "INFO", "[ops_alert] k.info": "INFO",
-        "[ops_alert] k.warn": "WARNING", "[ops_alert] k.error": "WARNING",
-        "[ops_alert] k.critical": "WARNING",
+        "[ops_alert] uncatalogued." + hashlib.sha256(f"k.{severity}".encode()).hexdigest()[:24]: level
+        for severity, level in expected.items()
     }
 
 

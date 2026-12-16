@@ -544,7 +544,7 @@ def hub_registry_db() -> str:
     """Hub skill registry database (user-level)."""
     env = os.environ.get("KAZMA_HUB_DB")
     if env:
-        return env
+        return str(Path(env).expanduser().resolve())
     return str(user_home() / "hub" / "registry.db")
 
 

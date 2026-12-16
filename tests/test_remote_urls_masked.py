@@ -18,8 +18,10 @@ planted unmasked echo are the negative controls.
 from __future__ import annotations
 
 import ast
+import json
 import subprocess
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -55,7 +57,7 @@ def test_the_masker_hides_every_form_of_credential():
     for remote in REMOTES:
         shown = mask_url_userinfo(f"Failed to parse: {remote}")
         assert not _leaks(shown), shown
-        assert "git.example.org" in shown or "gitlab.example.org" in shown, shown
+        assert urlsplit(shown.removeprefix("Failed to parse: ")).hostname == urlsplit(remote).hostname
     # Negative control: what carries no credential is left as it was.
     for plain in ("git@github.com:team/project.git", "ssh://git@github.com/team/project",
                   "https://git.example.org/team/project.git?x=a@b"):
@@ -72,7 +74,7 @@ async def test_the_status_route_never_echoes_a_remotes_credential(tmp_path, monk
     body = response.body.decode("utf-8")
     assert '"is_github":false' in body.replace(" ", ""), body
     assert not _leaks(body), body
-    assert "example.org" in body, "the remote is still named, without its credential"
+    assert urlsplit(json.loads(body)["remote_url"]).hostname == urlsplit(remote).hostname
 
 
 @pytest.mark.parametrize("remote", REMOTES)

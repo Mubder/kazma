@@ -389,14 +389,19 @@ def init_repository(folder: Path) -> None:
     ``subprocess.SubprocessError`` when git cannot run. Blocking."""
     from kazma_core.security.child_env import tool_child_env
     from kazma_core.security.low_integrity import low_command
+    from kazma_core.workspace.root_policy import validate_root
 
+    # Recheck after creation. Refuse a folder redirected since validation,
+    # even when the new destination would also be an allowed project.
+    if not folder.is_absolute() or validate_root(folder) != folder:
+        raise PermissionError("The project folder changed before git initialization.")
     # At Low integrity while Kazma's tools run there (security/low_integrity):
     # the new folder lies in the projects folder they can write, and git
     # writes its .git there.
-    argv = low_command(["git", "init", "--quiet", "--template=", str(folder)], tool="git_init",
-                       cwd=str(folder.parent))
+    argv = low_command(["git", "init", "--quiet", "--template=", "."], tool="git_init",
+                       cwd=str(folder))
     subprocess.run(  # noqa: S603 -- a fixed argv; the folder is ours, made a moment ago
-        argv, cwd=str(folder.parent),
+        argv, cwd=str(folder),
         check=True, capture_output=True, text=True, timeout=30, env=tool_child_env(),
     )
 

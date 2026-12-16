@@ -1613,6 +1613,7 @@ async def _stream_langgraph_events(
             thread_id = (config.get("configurable") or {}).get("thread_id", "")
             interrupted = False
             _hitl_payload_saved: dict[str, Any] | None = None
+            waiting_plan: dict[str, Any] | None = None
             snapshot = None
             if _timed_out_reply:
                 # Cut by the turn's time limit (kazma_core.agent.turn_budget):
@@ -1678,7 +1679,6 @@ async def _stream_langgraph_events(
                                 if not payload:
                                     continue
                                 interrupted = True
-                                mark_thread_paused(thread_id)
                                 _hitl_payload_saved = {
                                     "thread_id": thread_id,
                                     "kind": payload.get("kind", "security"),
@@ -1758,24 +1758,10 @@ async def _stream_langgraph_events(
                                         "[SSE] gate register skipped",
                                         exc_info=True,
                                     )
-                                yield await emit_j(
-                                    "approval_required",
-                                    _hitl_payload_saved,
-                                )
-                                _pp = await _task_plan_frame(thread_id, _plan_since)
-                                if _pp:
-                                    _pp = dict(_pp)
-                                    _pp["waiting"] = True
-                                    _durable.note({
-                                        "type": "plan",
-                                        "steps": list(_pp["steps"]),
-                                        "waiting": True,
-                                    })
-                                    await _durable.commit(content_acc)
-                                    yield await emit_j("task_plan", {
-                                        "steps": _pp["steps"],
-                                        "waiting": True,
-                                    })
+                                waiting_plan = await _task_plan_frame(thread_id, _plan_since)
+                                if waiting_plan:
+                                    waiting_plan = {"steps": list(waiting_plan["steps"]), "waiting": True}
+                                    _durable.note({"type": "plan", **waiting_plan})
                                 logger.info(
                                     "[SSE] HITL interrupt: thread=%s tool=%s — awaiting approval",
                                     thread_id,
@@ -1983,6 +1969,12 @@ async def _stream_langgraph_events(
                 # emit terminal done. Attached clients wait; approve JSON
                 # resumes into the same journal.
                 mark_thread_paused(thread_id)
+                # A reader can disconnect or approve at the first frame. Finish
+                # the pause write before either can race the pending row.
+                if _hitl_payload_saved:
+                    yield await emit_j("approval_required", _hitl_payload_saved)
+                    if waiting_plan:
+                        yield await emit_j("task_plan", waiting_plan)
                 if wait_for_resume:
                     head = 0
                     try:

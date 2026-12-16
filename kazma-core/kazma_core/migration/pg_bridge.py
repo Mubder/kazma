@@ -254,7 +254,7 @@ def dump_database(
     env = carry_env(cmd, _libpq_env(parts))
     if progress:
         progress(f"pg_dump {conn_parts.dbname}@{conn_parts.host}:{conn_parts.port} -> {out_path.name}")
-    logger.info("[pg_bridge] dump: %s", " ".join(_redact_cmd(cmd)))
+    logger.info("[pg_bridge] starting dump")
     try:
         from kazma_core.security.file_access import create_private
 
@@ -339,7 +339,7 @@ def restore_database(
     env = carry_env(cmd, _libpq_env(parts))
     if progress:
         progress(f"pg_restore {dump_path.name} -> {conn_parts.dbname}@{conn_parts.host}:{conn_parts.port}")
-    logger.info("[pg_bridge] restore: %s", " ".join(_redact_cmd(cmd)))
+    logger.info("[pg_bridge] starting restore")
     with open(dump_path, "rb") as f:
         proc = _run_bounded(
             cmd, what="pg_restore", env=env, stdin=f, stdout=subprocess.PIPE,

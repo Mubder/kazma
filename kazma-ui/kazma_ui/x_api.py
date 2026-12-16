@@ -13,7 +13,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
-from kazma_core.errors import described_error, validation_error
+from kazma_core.errors import described_error, refused_sentence, validation_error
 from kazma_core.settings_validation import SettingRejected
 from pydantic import BaseModel, Field
 
@@ -495,9 +495,9 @@ async def x_post_now(body: XPostBody) -> JSONResponse:
             text, proposal_ref = await asyncio.to_thread(
                 _bind_proposal, body.text, body.proposal_id
             )
-        except ValueError as exc:
+        except ValueError:
             return JSONResponse(
-                {"ok": False, "posted": False, "error": validation_error(exc)},
+                {"ok": False, "posted": False, "error": "proposal_id did not resolve to a single saved draft"},
                 status_code=400,
             )
         quote = (body.quote_tweet_id or "").strip()
@@ -596,11 +596,11 @@ def x_save_credentials(body: XCredentialsBody) -> JSONResponse:
         payload["saved"] = True
         return JSONResponse(payload)
     except SettingRejected as exc:
-        # A value the settings store refuses (a ``vault://`` pointer it did
-        # not write there): a refusal, said in the reader's language, never
-        # "something went wrong". Nothing was saved (one batch).
-        return JSONResponse({"ok": False, "error": "refused", "detail": validation_error(exc)},
-                            status_code=400)
+        from kazma_core.config_store import ForeignVaultPointer
+
+        detail = (refused_sentence("settings.vault_pointer_refused")
+                  if isinstance(exc, ForeignVaultPointer) else refused_sentence())
+        return JSONResponse({"ok": False, "error": "refused", "detail": detail}, status_code=400)
     except Exception as exc:
         return _safe_error(exc)
 
@@ -629,7 +629,7 @@ async def x_test() -> JSONResponse:
         return JSONResponse(payload)
     except XApiError as exc:
         return JSONResponse(
-            {"ok": False, "error": "x_api", "detail": validation_error(exc)},
+            {"ok": False, "error": "x_api", "detail": described_error("X credential verification failed", exc)},
             status_code=400,
         )
     except Exception as exc:
@@ -930,7 +930,7 @@ async def x_entitlements() -> JSONResponse:
         await asyncio.to_thread(probe_media, None)
     except XApiError as exc:
         return JSONResponse(
-            {"ok": False, "error": "x_api", "detail": validation_error(exc)},
+            {"ok": False, "error": "x_api", "detail": described_error("X entitlement check failed", exc)},
             status_code=400,
         )
     return JSONResponse({"ok": True, "entitlements": result})

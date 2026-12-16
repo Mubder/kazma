@@ -46,7 +46,9 @@ def add_integrity_parser(sub) -> None:
 
 
 def _say(text: str = "") -> None:
-    print(text, flush=True)
+    from kazma_core.errors import redact_secrets
+
+    print(redact_secrets(text), flush=True)
 
 
 def _mark(ok: bool | None) -> str:
@@ -66,27 +68,28 @@ def _report(*, probe: bool) -> int:
 
     state = li.status()
     result = li.probe(state.secrets) if probe else None
-    passed, message, fix = li.report_words(state, result)
+    passed, _message, fix = li.report_words(state, result)
     switch = "unreadable" if state.on is None else ("on" if state.on else "off")
     marker = "unreadable" if state.armed is None else ("armed" if state.armed else "not armed")
     _say(f"  switch security.tool_integrity: {switch}; this machine's marker: {marker}")
     for folder in state.folders:
         _say(f"  {_mark(folder not in state.unmarked):4} labelled Low: {folder}")
-    for secret in state.secrets:
-        _say(f"  {_mark(secret not in state.secrets_open):4} no-read-up: {secret}")
+    if state.secrets:
+        protected = len(state.secrets) - len(state.secrets_open)
+        _say(f"  {_mark(not state.secrets_open):4} no-read-up: {protected}/{len(state.secrets)} protected")
     if result is not None:
-        _say(f"  {_mark(result.passed):4} probe: {result.reason() or 'refused up, read refused, Low folder written'}")
-    _say(message)
+        _say(f"  {_mark(result.passed):4} probe")
+    _say("Integrity checks passed." if passed else "Integrity checks failed. See the security report for details.")
     _say(f"Next: {fix}")
     return 0 if passed else 1
 
 
 def _show_plan(targets) -> None:
     _say("What Kazma's tools may write (labelled Low) and may not read (labelled no-read-up):")
-    for item in targets:
+    for number, item in enumerate(targets, start=1):
         space = f" [space {item.space}]" if item.space else ""
         state = "refused: " + item.refusal if item.refusal else item.state
-        _say(f"  {_mark(item.refusal is None):4} {_ROLE[item.role]}{space}: {item.path} ({state})")
+        _say(f"  [{number}] {_mark(item.refusal is None):4} {_ROLE[item.role]}{space}: {item.path} ({state})")
     _say("Each run's own temporary folder is labelled as the run starts; the system's temporary "
          "folder itself is not.")
 
@@ -131,8 +134,17 @@ def run(options, *, ask: Callable[[str], str] = input, run_command=subprocess.ru
         _say("Nothing changed.")
         return 1
     results = setup.apply(targets, run=run_command)
-    for target, ok, detail in results:
-        _say(f"  {_mark(ok):4} {target.path}: {detail}")
+    for number, (target, ok, detail) in enumerate(results, start=1):
+        # The plan above identifies what the operator approved. A refusal
+        # from a later check can include a private path or command output.
+        label = _ROLE[target.role] if target.secret else str(target.path)
+        if not ok:
+            status = "label not applied; review the setup plan and permissions"
+        elif "WRITE_OWNER" in detail:
+            status = "label applied with WRITE_OWNER"
+        else:
+            status = "label applied" if target.labels else "unchanged"
+        _say(f"  [{number}] {_mark(ok):4} {label}: {status}")
     failed = [target for target, ok, _ in results if not ok]
     if not options.on:
         if not failed:
@@ -141,12 +153,12 @@ def run(options, *, ask: Callable[[str], str] = input, run_command=subprocess.ru
     blocking = [t for t in failed if t.role in ("projects", "tool_home") or t.secret]
     if blocking:
         _say("Tools at Low stay off: a folder they need, or a secret they must not read, is not "
-             "labelled (each one's reason is above).")
+             "labelled. Review the setup plan and permissions.")
         return 1
     state = li.status()
     result = li.probe(state.secrets)
     if not result.passed:
-        _say(f"Tools at Low stay off: the probe failed ({result.reason()}).")
+        _say("Tools at Low stay off: the probe failed. See the security report for details.")
         return 1
     setup.set_switch(True)
     _say("Tools at Low integrity are on: Kazma's tools start at Low (the server reads it within "

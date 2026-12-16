@@ -24,9 +24,9 @@ module is imported early (AGENTS.md §24 A).
 from __future__ import annotations
 
 import os
-from pathlib import PureWindowsPath
+from pathlib import Path, PureWindowsPath
 
-__all__ = ["device_path_reason", "drive_relative_reason", "remote_path_reason"]
+__all__ = ["device_path_reason", "drive_relative_reason", "remote_path_reason", "resolve_local_path"]
 
 
 def _flat_text(path: str | os.PathLike[str] | None) -> str | None:
@@ -137,3 +137,29 @@ def remote_path_reason(path: str | os.PathLike[str] | None) -> str | None:
             "only; copy the file into the workspace first."
         )
     return _inner_drive_reason(text) if os.name == "nt" else None
+
+_LOCAL_ROOTS = (
+    tuple(letter + ":\\" for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+    if os.name == "nt" else ("/",)
+)
+
+
+def resolve_local_path(path: str | os.PathLike[str], *, fold_first: bool = False,
+                       expand_home: bool = False) -> Path:
+    """Canonical local path for classification. This does not grant access.
+
+    Reject network spellings before probing. Check the final destination too,
+    since a junction can leave the local namespace. Keep symlink/.. semantics
+    unless the caller needs Windows filename folding before resolution.
+    """
+    if remote_path_reason(path):
+        raise PermissionError("Network and device paths are not local.")
+    if expand_home:
+        path = os.path.expanduser(path)
+        if remote_path_reason(path):
+            raise PermissionError("The home directory is not local.")
+    source = os.path.abspath(path) if fold_first else path
+    real = os.path.realpath(source)
+    if real.startswith(_LOCAL_ROOTS) and not remote_path_reason(real):
+        return Path(real)
+    raise PermissionError("The resolved path is not local.")

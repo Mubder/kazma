@@ -225,7 +225,7 @@ class IdeService:
         # On the text, before anything below resolves it: resolving a
         # network path connects to its host (2026-11-14, the 2026-11-10 rule
         # this resolver missed; gate tests/test_remote_paths_refused_before_touching.py).
-        from kazma_core.workspace.remote_paths import remote_path_reason
+        from kazma_core.workspace.remote_paths import remote_path_reason, resolve_local_path
 
         remote = remote_path_reason(rel_path)
         if remote:
@@ -253,19 +253,29 @@ class IdeService:
                 f"({ws_root}); access denied."
             )
 
-        if os.path.isabs(rel):
-            # Absolute inputs are NOT blindly trusted; we resolve them and
-            # let the containment check below decide whether they fall inside
-            # the workspace root or a path grant.
-            target = Path(rel).resolve()
-        else:
-            target = (ws_root / norm).resolve()
+        try:
+            if os.path.isabs(rel):
+                # Absolute inputs are NOT blindly trusted; we resolve them and
+                # let the containment check below decide whether they fall inside
+                # the workspace root or a path grant.
+                target = resolve_local_path(rel)
+            else:
+                # A drive or rooted segment can discard the join's left side.
+                # Check the lexical path before following any link, then check
+                # the real destination below as well.
+                candidate = os.path.abspath(os.path.join(ws_root, norm))
+                if candidate == str(ws_root):
+                    target = ws_root
+                elif candidate.startswith(str(ws_root).rstrip(os.sep) + os.sep):
+                    target = resolve_local_path(candidate)
+                else:
+                    raise ValueError("Path escapes the workspace root.")
+        except PermissionError:
+            raise ValueError("This is not a local workspace path.") from None
 
-        # Backstop containment check via pure string normalization (no
-        # symlink resolution), so symlinked temp dirs can't mask an escape.
-        root_norm = os.path.normpath(str(ws_root))
-        target_norm = os.path.normpath(str(target))
-        if target_norm != root_norm and not target_norm.startswith(root_norm + os.path.sep):
+        # Both paths are canonical. Compare path components, including at a
+        # filesystem root, where appending another separator is incorrect.
+        if not target.is_relative_to(ws_root):
             # Path grants / durable extra roots / allow_absolute (shared policy)
             try:
                 from kazma_core.workspace.path_policy import check_path_access

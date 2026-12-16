@@ -122,8 +122,8 @@ def _normalize_one(
     card["mood"] = str(source.get("mood") or "dry").strip().lower()
     try:
         card["reply_style"] = normalize_style(source.get("reply_style", {}), partial=True)
-    except ValueError as exc:
-        errors.append(f"{label}: {exc}")
+    except ValueError:
+        errors.append(f"{label}: invalid reply style. Check language, length, dialect and profanity settings.")
         card["reply_style"] = {}
     if card["side"] not in ("", "against", "support", "informative"):
         errors.append(f"{label} has an invalid side.")

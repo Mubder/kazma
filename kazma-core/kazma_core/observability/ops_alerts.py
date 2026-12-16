@@ -140,6 +140,23 @@ RECEIPT_KEPT = "kept off the chats"
 UNDELIVERED_PREFIX = "undelivered:"
 
 
+def _receipt_label(key: str) -> str:
+    """Only static catalog names belong in logs, never caller-supplied suffixes."""
+    from kazma_core.observability.alert_catalog import entry_for
+
+    entry = entry_for(key)
+    if entry and "{" not in entry.key:
+        return entry.key
+
+    # Give the initial line and its receipt the same opaque identifier.
+    # Keep the catalog pattern recognizable to the Settings reader.
+    import hashlib
+    import re
+
+    token = hashlib.sha256(key.encode("utf-8", "replace")).hexdigest()[:24]
+    return re.sub(r"\{[^{}]+\}", token, entry.key) if entry else f"uncatalogued.{token}"
+
+
 def _say_lost(key: str, card: tuple[str, str, str] | None, result: bool | None) -> None:
     """Post an alert no route took (*result* False) to the bell, titled from
     the catalog's entry when it has one; clear it once the alert is
@@ -164,7 +181,7 @@ def _say_lost(key: str, card: tuple[str, str, str] | None, result: bool | None) 
             reason=detail[:MAX_DETAIL_CHARS], severity="ERROR" if severity in ("error", "critical") else "WARNING",
             link=(entry.page if entry is not None and entry.page else "/settings?tab=alerts"))
     except (*store_errors(), ImportError, KeyError) as exc:  # the bell is best effort; the log line stands
-        logger.warning("[ops_alerts] the lost alert %s could not reach the bell: %s", key, type(exc).__name__)
+        logger.warning("[ops_alerts] the lost alert %s could not reach the bell: %s", _receipt_label(key), type(exc).__name__)
 
 
 class _Receipt:
@@ -193,7 +210,7 @@ class _Receipt:
         self.card = card
 
     def __call__(self, result: bool | None) -> None:
-        logger.info("%s%s: %s", RECEIPT_MARKER, self.key, RECEIPT_OUTCOMES.get(result, "uncertain"))
+        logger.info("%s%s: %s", RECEIPT_MARKER, _receipt_label(self.key), RECEIPT_OUTCOMES.get(result, "uncertain"))
         _say_lost(self.key, self.card, result)
         _delivery_receipt(self.page, result)
         _delivery_receipt(self.then, result)
@@ -201,7 +218,7 @@ class _Receipt:
     def kept(self) -> None:
         """A notice the owner keeps off the chat apps: the bell and the daily
         digest have it, which is where it was meant to go."""
-        logger.info("%s%s: %s", RECEIPT_MARKER, self.key, RECEIPT_KEPT)
+        logger.info("%s%s: %s", RECEIPT_MARKER, _receipt_label(self.key), RECEIPT_KEPT)
         _delivery_receipt(self.page, True)
         _delivery_receipt(self.then, True)
 
@@ -1138,7 +1155,7 @@ def alert(
         if held:
             # Recorded, not sent: whoever pages it says it once, and its
             # recovery. Not the "[ops_alert]" line the digest counts.
-            logger.info("[ops_alert_held] %s | %s (paged by %s)", key, title, held)
+            logger.info("[ops_alert_held] %s | %s (paged by %s)", _receipt_label(key), title, held)
             return False
         cooldown = DEFAULT_COOLDOWN_S if cooldown_s is None else cooldown_s
         send, suppressed = _should_send(key, cooldown)
@@ -1150,7 +1167,7 @@ def alert(
         logger.log(
             logging.INFO if severity in _NOTICE_SEVERITIES else logging.WARNING,
             "[ops_alert] %s | %s%s",
-            key, title, "" if send else " (throttled)",
+            _receipt_label(key), title, "" if send else " (throttled)",
         )
         if not send:
             return False

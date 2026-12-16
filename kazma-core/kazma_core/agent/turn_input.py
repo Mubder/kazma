@@ -828,6 +828,10 @@ _NO_SEND_RE = re.compile(
 )
 
 
+_OUTSIDE_SCOPE = re.compile(r"(?:(?:files?|code|anything)\s+)?(?:outside|beyond)\b|خارج(?:\s|$)", re.I)
+_MOUNT_DESCRIPTION = re.compile(r"(?:mount|volume|filesystem)\b", re.I)
+
+
 def _has_global_audit_instruction(text: str) -> bool:
     """Keep global refusals, without widening a workspace boundary into one.
 
@@ -836,17 +840,18 @@ def _has_global_audit_instruction(text: str) -> bool:
     """
     for match in _AUDIT_ONLY_RE.finditer(text):
         phrase = match.group(0).lower()
-        suffix = text[match.end():]
+        end = match.end()
+        start = end
+        while start < len(text) and text[start].isspace():
+            start += 1
         if re.search(r"(?:write|edit|modify|regenerate|change|changing|تغي|تغير)", phrase):
-            if re.match(r"\s+(?:(?:files?|code|anything)\s+)?(?:outside|beyond)\b", suffix, re.I):
-                continue
-            if re.match(r"\s+خارج(?:\s|$)", suffix):
+            if start > end and _OUTSIDE_SCOPE.match(text, start):
                 continue
         if re.fullmatch(r"read[\s-]?only", phrase):
             prefix = text[max(0, match.start() - 40):match.start()]
             if re.search(r"\bmounted\s+(?:as\s+)?$", prefix, re.I):
                 continue
-            if re.match(r"\s+(?:mount|volume|filesystem)\b", suffix, re.I):
+            if start > end and _MOUNT_DESCRIPTION.match(text, start):
                 continue
         return True
     return False

@@ -401,7 +401,7 @@ def test_notices_kept_off_the_chats_go_to_the_bell(delivered, caplog):
     with caplog.at_level(logging.INFO, logger="kazma_core.observability.ops_alerts"):
         ops_alerts.alert(notice, "Crawl of the docs finished", "12 pages", severity="success",
                          on_delivery=receipts.append)
-        ops_alerts.alert("test.problem", "Backups are failing", severity="error")
+        ops_alerts.alert("backup.offsite_failed", "Backups are failing", severity="error")
         ops_alerts.alert(recovery, "It is back", severity="success")
         ops_alerts.drain_alerts()
     assert not any("Crawl of the docs" in t for t in sent), "a notice stayed off the chats"
@@ -410,8 +410,11 @@ def test_notices_kept_off_the_chats_go_to_the_bell(delivered, caplog):
     bell = [a for a in AlertDispatcher.get_recent_alerts() if a.subsystem == f"notice:{notice}"]
     assert bell and bell[0].title == "Crawl of the docs finished" and bell[0].severity == "SUCCESS"
     assert receipts == [True]
-    assert f"[ops_alerts] receipt {notice}: kept off the chats" in caplog.text
-    assert "[ops_alerts] receipt test.problem: delivered" in caplog.text
+    import hashlib
+
+    token = hashlib.sha256(notice.encode()).hexdigest()[:24]
+    assert f"[ops_alerts] receipt uncatalogued.{token}: kept off the chats" in caplog.text
+    assert "[ops_alerts] receipt backup.offsite_failed: delivered" in caplog.text
 
 
 def test_control_notices_go_to_the_chats_by_default(delivered):
@@ -443,7 +446,7 @@ def test_recent_alerts_from_every_sender_with_their_receipts(tmp_path, monkeypat
     with caplog.at_level(logging.INFO, logger="kazma_core.observability.ops_alerts"):
         ops_alerts.alert("backup.offsite_failed", "Backups are local only", severity="critical", cooldown_s=3600)
         ops_alerts.alert("backup.offsite_failed", "Backups are local only", severity="critical", cooldown_s=3600)
-        ops_alerts.alert("mcp.server_down", "An MCP server is down", cooldown_s=0)
+        ops_alerts.alert("mcp.servers_unavailable", "An MCP server is down", cooldown_s=0)
     lines = [(r.levelname, r.getMessage()) for r in caplog.records
              if r.getMessage().startswith(("[ops_alert] ", "[ops_alerts] receipt "))]
     assert len(lines) == 5, lines
@@ -476,7 +479,7 @@ def test_recent_alerts_from_every_sender_with_their_receipts(tmp_path, monkeypat
     offsite = by[("kazma", "backup.offsite_failed")]
     assert offsite["delivered"] is True and offsite["held"] == 1 and offsite["severity"] == "critical"
     assert offsite["link"] == "/settings?tab=backup" and offsite["title_ar"]
-    assert by[("kazma", "mcp.server_down")]["delivered"] is False
+    assert by[("kazma", "mcp.servers_unavailable")]["delivered"] is False
     crashed = by[("guard", "guard.crashed")]
     assert crashed["delivered"] is False and crashed["severity"] == "error"
     tunnel = by[("watch", "watch.tunnel_down")]

@@ -370,6 +370,7 @@ LIMIT_REFUSALS: dict[str, str] = {
     "SpaceOverLimit": "before",
     "CapacityError": "before",
     "StorageQuotaExceededError": "before",
+    "_ReferenceLimitExceeded": "before",
     "XBudgetUnavailable": "before",
     "XDailyLimitReached": "before",
     "LimitRefused": "before",

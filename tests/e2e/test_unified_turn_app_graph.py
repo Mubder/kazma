@@ -312,23 +312,21 @@ def test_gates_are_registered_and_settled(harness: Harness) -> None:
 
 
 def _slow_segment_tail(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Hold every segment open for a second after it journals its gate.
+    """Keep the emitter alive after the broker makes each card observable."""
+    import asyncio
 
-    The turn totals are read after the approval card is journaled; a slow
-    read keeps the segment's task running while the card is on screen. The
-    sleep runs in the worker thread the read already uses.
-    """
-    import time
+    from kazma_ui.sse_chat import _streaming
 
-    from kazma_ui import turn_usage
+    broker = _streaming.get_turn_broker()
+    publish = broker.emit
 
-    real = turn_usage.turn_totals
+    async def slow(thread_id, frame, *args, **kwargs):
+        stamped = await publish(thread_id, frame, *args, **kwargs)
+        if frame.get("type") == "approval_required":
+            await asyncio.sleep(1.0)
+        return stamped
 
-    def slow(*args: object, **kwargs: object) -> object:
-        time.sleep(1.0)
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(turn_usage, "turn_totals", slow)
+    monkeypatch.setattr(broker, "emit", slow)
 
 
 def test_an_approve_sent_as_the_card_appears_is_taken(
@@ -336,8 +334,8 @@ def test_an_approve_sent_as_the_card_appears_is_taken(
 ) -> None:
     """A click on a card the human can see is a decision, however fast.
 
-    The segment that shows a gate finishes AFTER it journals the card (the
-    turn's totals, the reply's save), and until its task ends the thread
+    The segment that shows a gate finishes AFTER it journals the card.
+    Until its task ends the thread
     counts as running. The approve route refused every decision in that
     window as "no longer pending" over a gate that was pending -- the button
     did nothing. The lifecycle job caught it on 2026-10-01, once the route's
