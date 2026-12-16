@@ -135,7 +135,16 @@ def run(options, *, ask: Callable[[str], str] = input, run_command=subprocess.ru
         return 1
     results = setup.apply(targets, run=run_command)
     for target, ok, detail in results:
-        _say(f"  {_mark(ok):4} {target.path}: {detail}")
+        # The plan above identifies what the operator approved. A refusal
+        # from a later check can include a private path or command output.
+        label = _ROLE[target.role] if target.secret else str(target.path)
+        if not ok:
+            status = "label not applied; review the setup plan and permissions"
+        elif "WRITE_OWNER" in detail:
+            status = "label applied with WRITE_OWNER"
+        else:
+            status = "label applied" if target.labels else "unchanged"
+        _say(f"  {_mark(ok):4} {label}: {status}")
     failed = [target for target, ok, _ in results if not ok]
     if not options.on:
         if not failed:
@@ -144,7 +153,7 @@ def run(options, *, ask: Callable[[str], str] = input, run_command=subprocess.ru
     blocking = [t for t in failed if t.role in ("projects", "tool_home") or t.secret]
     if blocking:
         _say("Tools at Low stay off: a folder they need, or a secret they must not read, is not "
-             "labelled (each one's reason is above).")
+             "labelled. Review the setup plan and permissions.")
         return 1
     state = li.status()
     result = li.probe(state.secrets)

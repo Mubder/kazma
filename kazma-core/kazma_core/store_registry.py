@@ -1389,7 +1389,7 @@ def is_kazma_secret_file(path: str | Path) -> bool:
     if remote_path_reason(path):
         return True
     try:
-        resolved = resolve_local_path(Path(path).expanduser())
+        resolved = resolve_local_path(path, expand_home=True)
     except PermissionError:
         return True
     except (OSError, RuntimeError, ValueError):
@@ -1790,7 +1790,7 @@ def is_kazma_config_file(path: str | Path) -> bool:
     if remote_path_reason(path):
         return True
     try:
-        resolved = resolve_local_path(Path(path).expanduser())
+        resolved = resolve_local_path(path, expand_home=True)
     except PermissionError:
         return True
     except (OSError, RuntimeError, ValueError):
@@ -2072,7 +2072,7 @@ def is_kazma_store(path: str | Path, *, write: bool = False) -> bool:
     if remote_path_reason(path):
         return True
     try:
-        resolved = resolve_local_path(Path(path).expanduser())
+        resolved = resolve_local_path(path, expand_home=True)
     except PermissionError:
         return True
     except (OSError, RuntimeError, ValueError):
@@ -2381,7 +2381,7 @@ def is_kazma_install_path(path: str | Path) -> bool:
     try:
         # Folded as the system folds a name first (abspath: GetFullPathNameW
         # drops a trailing dot or space, so "package.json." is package.json).
-        resolved = resolve_local_path(Path(path).expanduser(), fold_first=True)
+        resolved = resolve_local_path(path, expand_home=True, fold_first=True)
     except PermissionError:
         return True
     except (OSError, RuntimeError, ValueError):
@@ -2884,7 +2884,7 @@ def _what_kazmas_file_holds(path_or_name: str | Path) -> str | None:
     try:
         from kazma_core import paths as _paths
 
-        resolved = resolve_local_path(Path(raw).expanduser())
+        resolved = resolve_local_path(raw, expand_home=True)
         root = _paths.data_dir().resolve()
         home = _paths.user_home().resolve()
     except (ImportError, OSError, RuntimeError, ValueError):

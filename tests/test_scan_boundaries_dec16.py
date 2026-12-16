@@ -101,3 +101,18 @@ def test_local_path_checks_the_destination_before_any_store_lookup(monkeypatch, 
     with pytest.raises(PermissionError):
         remote_paths.resolve_local_path(candidate)
     assert store_registry.is_kazma_store(candidate)
+
+
+def test_integrity_setup_does_not_echo_late_refusal_text(tmp_path, monkeypatch, capsys):
+    from kazma_cli import integrity_setup
+    from kazma_core.security import low_integrity, low_integrity_setup
+
+    target = low_integrity_setup.Target(tmp_path / "private", "secret_file", "", None, "to protect")
+    monkeypatch.setattr(low_integrity, "supported", lambda: True)
+    monkeypatch.setattr(low_integrity_setup, "plan", lambda: [target])
+    monkeypatch.setattr(low_integrity_setup, "apply", lambda targets, run: [(target, False, "planted-private-detail")])
+    options = SimpleNamespace(check=False, off=False, on=True, undo=False, dry_run=False, yes=True)
+    assert integrity_setup.run(options) == 1
+    shown = capsys.readouterr().out
+    assert "planted-private-detail" not in shown
+    assert "label not applied" in shown

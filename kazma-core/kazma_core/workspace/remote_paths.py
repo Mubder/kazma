@@ -144,7 +144,8 @@ _LOCAL_ROOTS = (
 )
 
 
-def resolve_local_path(path: str | os.PathLike[str], *, fold_first: bool = False) -> Path:
+def resolve_local_path(path: str | os.PathLike[str], *, fold_first: bool = False,
+                       expand_home: bool = False) -> Path:
     """Canonical local path for classification. This does not grant access.
 
     Reject network spellings before probing. Check the final destination too,
@@ -153,6 +154,10 @@ def resolve_local_path(path: str | os.PathLike[str], *, fold_first: bool = False
     """
     if remote_path_reason(path):
         raise PermissionError("Network and device paths are not local.")
+    if expand_home:
+        path = os.path.expanduser(path)
+        if remote_path_reason(path):
+            raise PermissionError("The home directory is not local.")
     source = os.path.abspath(path) if fold_first else path
     real = os.path.realpath(source)
     if real.startswith(_LOCAL_ROOTS) and not remote_path_reason(real):
