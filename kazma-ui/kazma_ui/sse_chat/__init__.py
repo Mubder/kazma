@@ -1589,6 +1589,8 @@ def create_sse_chat_router(
                 backfilled chunk skipped it entirely and let two other
                 writers each append their own row (2026-08-28 duplicates).
                 """
+                if _paused_here:
+                    return  # its runs save the text (see _paused_here)
                 from kazma_ui.turn_document import activity_of, parts_from_stream, text_of
 
                 streamed = str(content_acc or "")
@@ -1730,7 +1732,7 @@ def create_sse_chat_router(
                         # the running length landed exactly on a multiple of
                         # 50, so a reply delivered as one backfilled chunk
                         # (125 chars → 125 % 50 == 25) never flushed at all.
-                        if not _paused_here and len(content_acc) - _flushed_at[0] >= 50:
+                        if len(content_acc) - _flushed_at[0] >= 50:
                             _flushed_at[0] = len(content_acc)
                             await asyncio.to_thread(_persist_now)
                     elif ev_type in ("tool_call", "tool_result", "status_update"):
@@ -1773,10 +1775,9 @@ def create_sse_chat_router(
                             # A subscriber's final token flush can race the
                             # pump's terminal write. Reassert terminal text
                             # before yielding done; clients may close here.
-                            if not _paused_here:
-                                await asyncio.to_thread(
-                                    _persist_now, final=done_text, open_turn=False,
-                                )
+                            await asyncio.to_thread(
+                                _persist_now, final=done_text, open_turn=False,
+                            )
 
                     yield frame
 
@@ -1831,14 +1832,13 @@ def create_sse_chat_router(
                 # Once done was observed, the stream buffer is superseded.
                 # A late disconnect flush must not replace the final reply
                 # with narration or two copies emitted by a model recheck.
-                if not _terminal_received and not _paused_here:
+                if not _terminal_received:
                     await asyncio.to_thread(_persist_now, open_turn=True)
                 raise
 
             except Exception as exc:
                 logger.error("SSE generator error: %s", exc, exc_info=True)
-                if not _paused_here:
-                    await asyncio.to_thread(_persist_now, open_turn=False)
+                await asyncio.to_thread(_persist_now, open_turn=False)
                 yield _sse_frame("error", {"content": sanitize_error(exc)})
 
         async def _guarded_events() -> AsyncGenerator[str, None]:
@@ -2630,10 +2630,10 @@ def create_sse_chat_router(
         the LangGraph thread from the session, atomically unregisters and
         cancels the pump task. The pump's done_callback persists whatever
         the checkpointer already wrote — a Stop never corrupts the
-        transcript. Returns ``{"cancelled", "stopped", "turn_id"}``:
-        whether a run was cancelled, whether the turn's reply now says it was
-        stopped (a turn waiting for an approval has no run: its cards are
-        released instead), and which turn that is.
+        transcript. Returns ``{"cancelled": bool}``, whether a run was
+        cancelled, and for a turn that was open its ``turn_id`` and
+        ``stopped``: whether its reply now says so. A turn waiting for an
+        approval has no run: its cards are released instead.
         """
         try:
             payload = await read_json(request, allow_empty=True)
@@ -2659,7 +2659,7 @@ def create_sse_chat_router(
 
         _stopped_turn = current_reply_turn(thread_id)  # before its end clears it
         task = cancel_turn(thread_id) if thread_id else None
-        _stopped = False
+        answer: dict[str, Any] = {"cancelled": task is not None}
         if thread_id:
             from kazma_core.agent.steer import clear_all_steers
             from kazma_core.agent.task_stop import stop_task_and_children
@@ -2676,6 +2676,9 @@ def create_sse_chat_router(
             # A card of a stopped turn asks about nothing any more; left
             # pending, the page drew it again and its turn as waiting. Before
             # the mark, while the row is still the open turn's.
+            from kazma_ui.turn_runtime import resolve_session_id
+
+            session_id = session_id or await asyncio.to_thread(resolve_session_id, thread_id)
             waiting = await asyncio.to_thread(thread_has_live_gate, thread_id)
             if waiting and not _stopped_turn:  # a restart since it asked: its row names it
                 _stopped_turn = await asyncio.to_thread(resolve_reply_turn, thread_id, session_id)
@@ -2683,15 +2686,16 @@ def create_sse_chat_router(
                 from kazma_ui.hitl_gate_bridge import abort_thread_hitl
 
                 await abort_thread_hitl(thread_id, session_id=session_id)  # never raises
-                _stopped = await asyncio.to_thread(mark_reply_stopped, session_id, thread_id, _stopped_turn)
+                answer["turn_id"] = _stopped_turn
+                answer["stopped"] = await asyncio.to_thread(
+                    mark_reply_stopped, session_id, thread_id, _stopped_turn)
             if not recorded:
-                return {"cancelled": task is not None, "stopped": _stopped, "turn_id": _stopped_turn,
-                        "warning": "stop_not_recorded"}
+                return {**answer, "warning": "stop_not_recorded"}
         logger.info(
             "[SSE] Stop requested for thread=%s -> %s",
             thread_id[:12] if thread_id else "?", "cancelled" if task else "no active turn",
         )
-        return {"cancelled": task is not None, "stopped": _stopped, "turn_id": _stopped_turn}
+        return answer
 
     @r.get("/api/chat/capacity")
     async def chat_capacity(session_id: str = "", thread_id: str = "") -> dict[str, Any]:

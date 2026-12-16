@@ -56,6 +56,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from kazma_core.chaos import InjectionTarget, chaos_injection
+from kazma_core.db.pg_helpers import store_errors
 
 from kazma_ui.session_manager import ChatDeleted
 
@@ -435,7 +436,7 @@ def mark_reply_stopped(session_id: str, thread_id: str, turn_id: str) -> bool:
                 row["rev"] = 1
     except ChatDeleted:
         return False
-    except Exception:
+    except store_errors():
         logger.warning("[reply_sink] the stop was not written on the reply session=%s turn=%s",
                        str(session_id)[:12], str(turn_id)[:12], exc_info=True)
         return False
@@ -798,7 +799,7 @@ def stored_stretches(session_id: str, turn_id: str) -> int:
 
     try:
         session = _store().get(session_id)
-    except Exception:
+    except store_errors():
         logger.warning("[reply_sink] the turn's stored text could not be read session=%s turn=%s",
                        str(session_id)[:12], str(turn_id)[:12], exc_info=True)
         return 0

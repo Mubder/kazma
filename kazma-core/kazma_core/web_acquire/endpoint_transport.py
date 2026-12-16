@@ -19,7 +19,9 @@ Both seams substitute httpcore's network backend, like ssrf_pin.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import ipaddress
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
 import httpcore
@@ -139,6 +141,25 @@ class _ToProxy(httpcore.AsyncNetworkBackend):
         await self.backend.sleep(seconds)
 
 
+@contextlib.asynccontextmanager
+async def _closed_if_it_fails(connection: Any) -> AsyncIterator[None]:
+    """A tunnel that was not opened leaves no socket behind, cancelled too."""
+    try:
+        yield
+    except BaseException:
+        await connection.aclose()
+        raise
+
+
+@contextlib.contextmanager
+def _sync_closed_if_it_fails(connection: Any) -> Iterator[None]:
+    try:
+        yield
+    except BaseException:
+        connection.close()
+        raise
+
+
 class _TunnelBackend(httpcore.AsyncNetworkBackend):
     """Each connection to an origin: a tunnel through the proxy to its checked address."""
 
@@ -152,23 +173,17 @@ class _TunnelBackend(httpcore.AsyncNetworkBackend):
 
             stream = await self.backend.connect_tcp(self.proxy.host, self.proxy.port, timeout=timeout,
                 local_address=local_address, socket_options=socket_options)
-            try:
+            async with _closed_if_it_fails(stream):
                 await _init_socks5_connection(stream, host=address, port=port, auth=self.proxy.auth)
-            except BaseException:
-                await stream.aclose()
-                raise
             return stream
         connection = httpcore.AsyncHTTPConnection(
             self.proxy.origin, ssl_context=self.proxy.tls, network_backend=self.backend,
             local_address=local_address, socket_options=socket_options)
-        try:
+        async with _closed_if_it_fails(connection):
             response = await connection.handle_async_request(self.proxy.connect_request(address, port, timeout))
             if not 200 <= response.status <= 299:
                 raise self.proxy.refusal(response)
             return response.extensions["network_stream"]
-        except BaseException:
-            await connection.aclose()
-            raise
 
     async def connect_unix_socket(self, path, timeout=None, socket_options=None):
         raise AcquisitionError(FetchErrorCode.ROUTING, 'Acquisition endpoint transport requires TCP.')
@@ -247,23 +262,17 @@ class _SyncTunnelBackend(httpcore.NetworkBackend):
 
             stream = self.backend.connect_tcp(self.proxy.host, self.proxy.port, timeout=timeout,
                 local_address=local_address, socket_options=socket_options)
-            try:
+            with _sync_closed_if_it_fails(stream):
                 _init_socks5_connection(stream, host=address, port=port, auth=self.proxy.auth)
-            except BaseException:
-                stream.close()
-                raise
             return stream
         connection = httpcore.HTTPConnection(
             self.proxy.origin, ssl_context=self.proxy.tls, network_backend=self.backend,
             local_address=local_address, socket_options=socket_options)
-        try:
+        with _sync_closed_if_it_fails(connection):
             response = connection.handle_request(self.proxy.connect_request(address, port, timeout))
             if not 200 <= response.status <= 299:
                 raise self.proxy.refusal(response)
             return response.extensions["network_stream"]
-        except BaseException:
-            connection.close()
-            raise
 
     def connect_unix_socket(self, path, timeout=None, socket_options=None):
         raise AcquisitionError(FetchErrorCode.ROUTING, 'Acquisition endpoint transport requires TCP.')

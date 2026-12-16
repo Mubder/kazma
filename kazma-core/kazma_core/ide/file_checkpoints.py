@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from kazma_core.workspace.binding import resolve_active_root, resolve_tool_path
-from kazma_core.workspace.path_policy import check_path_access, denied_message
+from kazma_core.workspace.path_policy import check_path_access
 
 logger = logging.getLogger(__name__)
 
@@ -281,6 +281,8 @@ class FileCheckpointStore:
             access = check_path_access(raw, "write")
             if not access.allowed:
                 if want is not None and resolve_tool_path(raw) == want:
+                    from kazma_core.workspace.path_policy import denied_message
+
                     refused = denied_message(raw, "write", result=access)
                 continue
             held = Path(access.resolved)

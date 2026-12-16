@@ -73,6 +73,7 @@ async def file_restore(
     checkpoint_id: str, path: str = "", hunk_index: int = -1, changes: list[str] | None = None,
 ) -> str:
     """Put the checkpoint's files back (see the module)."""
+    from kazma_core.db.pg_helpers import store_errors
     from kazma_core.errors import described_error
     from kazma_core.ide.file_checkpoints import StaleRestore, get_file_checkpoint_store
 
@@ -99,6 +100,6 @@ async def file_restore(
 
     try:
         await asyncio.to_thread(index)
-    except Exception:  # the files are restored; the index catches up on its own
+    except store_errors():  # the files are restored; the index catches up on its own
         logger.debug("[file_restore] the code index was not told", exc_info=True)
     return f"Restored from checkpoint {checkpoint_id}:\n" + "\n".join(s.said() for s in steps)

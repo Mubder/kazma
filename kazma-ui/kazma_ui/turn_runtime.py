@@ -140,8 +140,8 @@ def _close_aborted(thread_id: str, turn_id: str, note: str) -> bool:
                           thread_id=thread_id, parts=[], allow_shrink=False)
     from kazma_ui.reply_sink import mark_reply_stopped
 
-    mark_reply_stopped(session_id, thread_id, turn_id)
-    return saved
+    stopped = mark_reply_stopped(session_id, thread_id, turn_id)
+    return saved or stopped  # either write closed the row
 
 
 def persist_reply(
