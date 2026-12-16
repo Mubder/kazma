@@ -93,66 +93,72 @@ async def test_cron_failure_budget_and_alerts(tmp_path):
     db_path = str(tmp_path / "cron.db")
     store = SQLiteCronStore(db_path)
     await store.init()
-    scheduler = CronScheduler(store=store, graph_builder=lambda: _FailingGraph())
+    from tests.test_cron_clock import fire_when_due
 
-    job = ScheduledJob(
-        job_id="failing_job",
-        timing="daily at 9am",
-        prompt="fail me",
-        platform="telegram",
-        thread_id="t1",
-        status=JobStatus.PENDING,
-        kind="task",
-    )
-    await store.insert(job)
+    try:
+        scheduler = CronScheduler(store=store, graph_builder=lambda: _FailingGraph())
 
-    with patch("kazma_core.observability.ops_alerts.alert") as mock_alert:
-        # First failure
-        await scheduler._execute(await store.get("failing_job"))
-        jobs = await store.list_active()
-        assert len(jobs) == 1
-        assert jobs[0].failure_count == 1
-        assert jobs[0].status == JobStatus.PENDING  # rescheduled
-        mock_alert.assert_called_once()
-        assert "cron.job_failure" in mock_alert.call_args[0]
+        job = ScheduledJob(
+            job_id="failing_job",
+            timing="daily at 9am",
+            next_run=store.clock.now().isoformat(),
+            prompt="fail me",
+            platform="telegram",
+            thread_id="t1",
+            status=JobStatus.PENDING,
+            kind="task",
+        )
+        await store.insert(job)
 
-        # Second failure
-        await scheduler._execute(await store.get("failing_job"))
-        jobs = await store.list_active()
-        assert jobs[0].failure_count == 2
-        assert jobs[0].status == JobStatus.PENDING
+        with patch("kazma_core.observability.ops_alerts.alert") as mock_alert:
+            # First failure
+            await fire_when_due(scheduler, store, await store.get("failing_job"))
+            jobs = await store.list_active()
+            assert len(jobs) == 1
+            assert jobs[0].failure_count == 1
+            assert jobs[0].status == JobStatus.PENDING  # rescheduled
+            mock_alert.assert_called_once()
+            assert "cron.job_failure" in mock_alert.call_args[0]
 
-        # Third failure - failure budget exceeded
-        await scheduler._execute(await store.get("failing_job"))
-        # Should now be marked FAILED (no longer in list_active)
-        active_jobs = await store.list_active()
-        assert len(active_jobs) == 0
-        all_jobs = await store.list_all()
-        assert len(all_jobs) == 1
-        assert all_jobs[0].failure_count == 3
-        assert all_jobs[0].status == JobStatus.FAILED
+            # Second failure
+            await fire_when_due(scheduler, store, await store.get("failing_job"))
+            jobs = await store.list_active()
+            assert jobs[0].failure_count == 2
+            assert jobs[0].status == JobStatus.PENDING
 
-    # Test success resets failure count (a reminder's fire succeeds without a
-    # model; its delivery is the outbox's business, not the fire's).
-    job2 = ScheduledJob(
-        job_id="flaky_job",
-        timing="daily at 9am",
-        prompt="recover me",
-        platform="telegram",
-        thread_id="t1",
-        status=JobStatus.PENDING,
-        kind="reminder",
-        failure_count=1,
-    )
-    await store.insert(job2)
-    job2_active = await store.get(job2.job_id)
-    assert job2_active.failure_count == 1
+            # Third failure - failure budget exceeded
+            await fire_when_due(scheduler, store, await store.get("failing_job"))
+            # Should now be marked FAILED (no longer in list_active)
+            active_jobs = await store.list_active()
+            assert len(active_jobs) == 0
+            all_jobs = await store.list_all()
+            assert len(all_jobs) == 1
+            assert all_jobs[0].failure_count == 3
+            assert all_jobs[0].status == JobStatus.FAILED
 
-    with patch("kazma_core.observability.ops_alerts.alert"):
-        await scheduler._execute(job2_active)
-    job2_final = await store.get(job2.job_id)
-    assert job2_final.failure_count == 0
-    await store.close()
+        # Test success resets failure count (a reminder's fire succeeds without a
+        # model; its delivery is the outbox's business, not the fire's).
+        job2 = ScheduledJob(
+            job_id="flaky_job",
+            timing="daily at 9am",
+            next_run=store.clock.now().isoformat(),
+            prompt="recover me",
+            platform="telegram",
+            thread_id="t1",
+            status=JobStatus.PENDING,
+            kind="reminder",
+            failure_count=1,
+        )
+        await store.insert(job2)
+        job2_active = await store.get(job2.job_id)
+        assert job2_active.failure_count == 1
+
+        with patch("kazma_core.observability.ops_alerts.alert"):
+            await fire_when_due(scheduler, store, job2_active)
+        job2_final = await store.get(job2.job_id)
+        assert job2_final.failure_count == 0
+    finally:
+        await store.close()
 
 
 # ============================================================================
