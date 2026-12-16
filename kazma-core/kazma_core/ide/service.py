@@ -253,22 +253,25 @@ class IdeService:
                 f"({ws_root}); access denied."
             )
 
-        if os.path.isabs(rel):
-            # Absolute inputs are NOT blindly trusted; we resolve them and
-            # let the containment check below decide whether they fall inside
-            # the workspace root or a path grant.
-            target = resolve_local_path(rel)
-        else:
-            # A drive or rooted segment can discard the join's left side.
-            # Check the lexical path before following any link, then check
-            # the real destination below as well.
-            candidate = os.path.abspath(os.path.join(ws_root, norm))
-            if candidate == str(ws_root):
-                target = ws_root
-            elif candidate.startswith(str(ws_root).rstrip(os.sep) + os.sep):
-                target = resolve_local_path(candidate)
+        try:
+            if os.path.isabs(rel):
+                # Absolute inputs are NOT blindly trusted; we resolve them and
+                # let the containment check below decide whether they fall inside
+                # the workspace root or a path grant.
+                target = resolve_local_path(rel)
             else:
-                raise ValueError("Path escapes the workspace root.")
+                # A drive or rooted segment can discard the join's left side.
+                # Check the lexical path before following any link, then check
+                # the real destination below as well.
+                candidate = os.path.abspath(os.path.join(ws_root, norm))
+                if candidate == str(ws_root):
+                    target = ws_root
+                elif candidate.startswith(str(ws_root).rstrip(os.sep) + os.sep):
+                    target = resolve_local_path(candidate)
+                else:
+                    raise ValueError("Path escapes the workspace root.")
+        except PermissionError:
+            raise ValueError("This is not a local workspace path.") from None
 
         # Both paths are canonical. Compare path components, including at a
         # filesystem root, where appending another separator is incorrect.

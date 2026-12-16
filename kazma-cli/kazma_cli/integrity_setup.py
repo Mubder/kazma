@@ -86,10 +86,10 @@ def _report(*, probe: bool) -> int:
 
 def _show_plan(targets) -> None:
     _say("What Kazma's tools may write (labelled Low) and may not read (labelled no-read-up):")
-    for item in targets:
+    for number, item in enumerate(targets, start=1):
         space = f" [space {item.space}]" if item.space else ""
         state = "refused: " + item.refusal if item.refusal else item.state
-        _say(f"  {_mark(item.refusal is None):4} {_ROLE[item.role]}{space}: {item.path} ({state})")
+        _say(f"  [{number}] {_mark(item.refusal is None):4} {_ROLE[item.role]}{space}: {item.path} ({state})")
     _say("Each run's own temporary folder is labelled as the run starts; the system's temporary "
          "folder itself is not.")
 
@@ -134,7 +134,7 @@ def run(options, *, ask: Callable[[str], str] = input, run_command=subprocess.ru
         _say("Nothing changed.")
         return 1
     results = setup.apply(targets, run=run_command)
-    for target, ok, detail in results:
+    for number, (target, ok, detail) in enumerate(results, start=1):
         # The plan above identifies what the operator approved. A refusal
         # from a later check can include a private path or command output.
         label = _ROLE[target.role] if target.secret else str(target.path)
@@ -144,7 +144,7 @@ def run(options, *, ask: Callable[[str], str] = input, run_command=subprocess.ru
             status = "label applied with WRITE_OWNER"
         else:
             status = "label applied" if target.labels else "unchanged"
-        _say(f"  {_mark(ok):4} {label}: {status}")
+        _say(f"  [{number}] {_mark(ok):4} {label}: {status}")
     failed = [target for target, ok, _ in results if not ok]
     if not options.on:
         if not failed:

@@ -116,3 +116,30 @@ def test_integrity_setup_does_not_echo_late_refusal_text(tmp_path, monkeypatch, 
     shown = capsys.readouterr().out
     assert "planted-private-detail" not in shown
     assert "label not applied" in shown
+    assert shown.count("[1]") == 2
+
+
+def test_ide_returns_its_usual_refusal_on_a_nonlocal_destination(tmp_path, monkeypatch):
+    from kazma_core.ide import service
+    from kazma_core.workspace import remote_paths
+
+    def redirected(path):
+        raise PermissionError("planted-private-path")
+
+    monkeypatch.setattr(service, "_resolve_workspace_root", lambda: tmp_path)
+    monkeypatch.setattr(remote_paths, "resolve_local_path", redirected)
+    for path in ("notes.txt", str(tmp_path / "notes.txt")):
+        with pytest.raises(ValueError, match="not a local workspace path"):
+            service.IdeService().resolve(path)
+
+
+def test_incomplete_link_index_refuses_without_logging_a_filename(tmp_path, monkeypatch, caplog):
+    from kazma_core import store_registry
+    from kazma_core.security import hard_links
+
+    monkeypatch.setattr(hard_links, "link_count", lambda path: 2)
+    monkeypatch.setattr(hard_links, "other_names", lambda path, roots: ([], False))
+    candidate = tmp_path / "planted-sensitive-file"
+    assert store_registry._by_another_name(candidate, lambda name: False, lambda: [])
+    assert "could not all be found" in caplog.text
+    assert candidate.name not in caplog.text

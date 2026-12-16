@@ -2108,8 +2108,8 @@ def _by_another_name(
     if any(judge(name) for name in names):
         return True
     if not complete:
-        logger.warning("[store_registry] %s has names that could not all be found; it is refused "
-                       "as Kazma's own", resolved.name)
+        logger.warning("[store_registry] a file has names that could not all be found; it is refused "
+                       "as Kazma's own")
         return True
     return False
 
