@@ -1071,6 +1071,9 @@
         spaceDataLoaded: false,
         spaceDataBusy: false,
         spaceDataError: '',
+        // The admin's own space is backed up with the install: the server
+        // answers that instead of a count. It is how it is, not an error.
+        spaceDataIsTheInstalls: false,
 
         _spaceDataError(data) {
             const code = (data && data.error) || 'failed';
@@ -1083,6 +1086,7 @@
 
         async loadSpaceData() {
             this.spaceDataError = '';
+            this.spaceDataIsTheInstalls = false;
             const space = this._thisSpace();
             if (!space) {
                 this.spaceDataError = this._spaceDataError({ error: 'no_such_space' });
@@ -1093,7 +1097,8 @@
                 const data = await resp.json().catch(() => ({}));
                 if (!resp.ok) {
                     this.spaceDataLoaded = false;
-                    this.spaceDataError = this._spaceDataError(data);
+                    if (resp.status === 409 && data.error === 'owners_space') this.spaceDataIsTheInstalls = true;
+                    else this.spaceDataError = this._spaceDataError(data);
                     return;
                 }
                 this.spaceData = data;

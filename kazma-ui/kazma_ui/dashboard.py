@@ -167,6 +167,41 @@ def _cost_text(cost: float, unpriced: int) -> str:
     return ("≥ " if unpriced else "") + f"${cost:.4f}"
 
 
+def _budget(total_cost: float) -> dict[str, Any] | None:
+    """The install's cost budget against what was spent: ``{"current", "max",
+    "headroom", "is_halted", "silence_remaining"}``, None with no breaker. It
+    is the admin's to see: the caller asks. ``current`` is what the Total cost
+    card shows, so the headroom beside it is that card's own: the Uptime card
+    showed the breaker's, and the two disagreed."""
+    if not _cost_breaker:
+        return None
+    status = _cost_breaker.status()
+    # The breaker may not have counted yet what the trace store holds.
+    current = max(float(status.get("current_cost") or 0.0), total_cost)
+    top = float(status.get("max_cost") or 0.0)
+    return {
+        "current": current,
+        "max": top,
+        "headroom": max(0.0, top - current),
+        "is_halted": bool(status.get("is_halted")),
+        "seconds_since_user": status.get("seconds_since_user", 0.0),
+        "silence_remaining": _safe_silence(status.get("silence_remaining")),
+    }
+
+
+def _budget_line(budget: dict[str, Any] | None, translate: Any) -> str:
+    """The line under Total cost: what is left of the budget, or that it is
+    over or halted; "" with no budget. ``static/js/dashboard.js``
+    ``budgetLine`` is the same rule."""
+    if budget is None:
+        return ""
+    if budget["is_halted"]:
+        return str(translate("dashboard.halted_spent", amount=f"{budget['current']:.4f}"))
+    if budget["silence_remaining"] is not None:  # over: the halt is counted down
+        return str(translate("dashboard.over_budget", seconds=f"{budget['silence_remaining']:.0f}"))
+    return str(translate("dashboard.headroom_remaining", amount=f"{budget['headroom']:.4f}"))
+
+
 def _get_metrics() -> dict[str, Any]:
     """Get aggregate metrics from the in-memory TraceStore.
 
@@ -199,46 +234,22 @@ def dashboard(request: Request) -> HTMLResponse:
 
     _ = make_translator(current_language())
 
-    cost_current = 0.0
-    cost_max = 0.50
-    cost_headroom = 0.50
     breaker_status = _("dashboard.breaker_ok")
     breaker_color = "text-success"
-    cost_color = "text-success"
-    silence_info = _("dashboard.no_cost_threshold")
 
-    if _cost_breaker and require_admin(request) is None:
-        status = _cost_breaker.status()
-        cost_current = status["current_cost"]
-        cost_max = status["max_cost"]
-        cost_headroom = status["cost_headroom"]
-        is_halted = status["is_halted"]
-
-        if is_halted:
-            breaker_status = _("dashboard.breaker_halted")
-            breaker_color = "text-error"
-            cost_color = "text-error"
-            silence_info = _("dashboard.halted_spent", amount=f"{cost_current:.4f}")
-        elif cost_current >= cost_max:
-            breaker_status = _("dashboard.breaker_warning")
-            breaker_color = "text-warning"
-            cost_color = "text-warning"
-            remaining = status["silence_remaining"]
-            silence_info = _("dashboard.over_budget", seconds=f"{remaining:.0f}")
-        else:
-            silence_info = _("dashboard.headroom_remaining", amount=f"{cost_headroom:.4f}")
+    raw_metrics = _get_metrics()
+    budget = _budget(raw_metrics["total_cost"]) if require_admin(request) is None else None
+    cost_current = budget["current"] if budget else raw_metrics["total_cost"]
+    if budget and budget["is_halted"]:
+        breaker_status = _("dashboard.breaker_halted")
+        breaker_color = "text-error"
+    elif budget and budget["headroom"] <= 0:
+        breaker_status = _("dashboard.breaker_warning")
+        breaker_color = "text-warning"
 
     tracing_backend = "console"
     if _tracer:
         tracing_backend = _tracer.backend.value
-
-    raw_metrics = _get_metrics()
-    # Prefer TraceStore totals for the cost card when the cost breaker is
-    # still at zero (e.g. breaker not yet wired) but LLM traces accumulated.
-    display_cost = max(float(cost_current or 0.0), float(raw_metrics.get("total_cost") or 0.0))
-    if display_cost > cost_current:
-        cost_current = display_cost
-        cost_headroom = max(0.0, cost_max - cost_current)
 
     # Template expects display strings for some fields (legacy SSR)
     metrics_ssr = {
@@ -262,14 +273,10 @@ def dashboard(request: Request) -> HTMLResponse:
         request,
         "dashboard.html",
         {
-            "cost_current": cost_current,
             "cost_text": _cost_text(cost_current, raw_metrics["unpriced_llm_calls"]),
-            "cost_max": cost_max,
-            "cost_headroom": cost_headroom,
-            "cost_color": cost_color,
+            "budget_line": _budget_line(budget, _),
             "breaker_status": breaker_status,
             "breaker_color": breaker_color,
-            "silence_info": silence_info,
             "tracing_backend": tracing_backend,
             "traces": _get_trace_data(),
             "metrics": metrics_ssr,
@@ -304,37 +311,18 @@ def dashboard_status(request: Request) -> JSONResponse:
     """JSON endpoint for dashboard status (for AJAX refresh)."""
     status: dict[str, Any] = {
         "tracing_backend": "console",
-        "cost": {
-            "current": 0.0,
-            "max": 0.50,
-            "headroom": 0.50,
-        },
-        "circuit_breaker": {
-            "is_halted": False,
-            "seconds_since_user": 0.0,
-            "silence_remaining": None,
-        },
     }
 
     if _tracer:
         status["tracing_backend"] = _tracer.backend.value
 
     status["metrics"] = _get_metrics()
-    if require_admin(request) is not None:
-        status["cost"] = {"current": status["metrics"]["total_cost"]}
-        status["circuit_breaker"] = {}
-    elif _cost_breaker:
-        cb_status = _cost_breaker.status()
-        status["cost"] = {
-            "current": cb_status.get("current_cost", 0.0),
-            "max": cb_status.get("max_cost", 0.50),
-            "headroom": cb_status.get("cost_headroom", 0.50),
-        }
-        status["circuit_breaker"] = {
-            "is_halted": cb_status.get("is_halted", False),
-            "seconds_since_user": cb_status.get("seconds_since_user", 0.0),
-            "silence_remaining": _safe_silence(cb_status.get("silence_remaining")),
-        }
+    budget = _budget(status["metrics"]["total_cost"]) if require_admin(request) is None else None
+    # No budget to show: what was spent, and nothing made up beside it.
+    status["cost"] = ({key: budget[key] for key in ("current", "max", "headroom")} if budget
+                      else {"current": status["metrics"]["total_cost"]})
+    status["circuit_breaker"] = ({key: budget[key] for key in ("is_halted", "seconds_since_user", "silence_remaining")}
+                                 if budget else {})
 
     status["traces"] = _get_trace_data()
 

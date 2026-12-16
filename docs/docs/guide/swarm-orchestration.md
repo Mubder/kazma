@@ -772,7 +772,10 @@ so the swarm works with zero pre-registered workers.
   an earlier run's instance is never inherited), capped per-template by
   `max_instances`, and idle-reaped after 5 min (`AutoScaler.record_activity`
   refreshes the timer on each dispatch). An instance with a dispatch in flight
-  (`SwarmWorker.in_flight`) is never reaped.
+  (`SwarmWorker.in_flight`) is never reaped. While one waits, the Swarm page
+  still says **On demand, ready**: it is not a worker you registered. A worker
+  of your own that is stopped reads **Stopped**, and so does an instance whose
+  circuit breaker is open.
 - **An idle instance takes the next task before a new one is spawned**
   (`AutoScaler._take`, for `maybe_scale` and `spawn_by_name`): one with no
   dispatch in flight and no task already handed to it. A handed-out instance

@@ -363,6 +363,46 @@
     return (unpriced ? '≥ ' : '') + '$' + cost.toFixed(4);
   }
 
+  // The line under Total cost: what is left of the budget, or that it is over
+  // or halted; '' with no budget to show (dashboard.py _budget_line is the
+  // same rule).
+  function budgetLine(budget) {
+    if (!budget) return '';
+    if (budget.is_halted) {
+      return window.kazmaT('dashboard.halted_spent', 'Halted — ${amount} spent, user silence exceeded',
+        { amount: budget.current.toFixed(4) });
+    }
+    if (budget.silence_remaining != null) {
+      return window.kazmaT('dashboard.over_budget', 'Over budget — {seconds}s until halt',
+        { seconds: budget.silence_remaining.toFixed(0) });
+    }
+    return window.kazmaT('dashboard.headroom_remaining', '${amount} headroom remaining',
+      { amount: budget.headroom.toFixed(4) });
+  }
+
+  // The budget of the last full read. A live trace brings metrics alone: the
+  // headroom then follows the new cost, against the same budget.
+  var _budget = null;
+  function readBudget(data, totalCost) {
+    if (data.cost) {
+      var halt = data.circuit_breaker || {};
+      _budget = data.cost.max == null ? null : {
+        max: parseMetricNumber(data.cost.max),
+        spent: parseMetricNumber(data.cost.current),
+        is_halted: !!halt.is_halted,
+        silence_remaining: halt.silence_remaining == null ? null : parseMetricNumber(halt.silence_remaining),
+      };
+    }
+    if (!_budget) return null;
+    var current = Math.max(totalCost, _budget.spent);
+    return {
+      current: current,
+      headroom: Math.max(0, _budget.max - current),
+      is_halted: _budget.is_halted,
+      silence_remaining: _budget.silence_remaining,
+    };
+  }
+
   function updateMetrics(data) {
     var metrics = data.metrics || data;
 
@@ -372,22 +412,14 @@
     var traces = parseMetricNumber(metrics.total_traces);
     var llmCalls = parseMetricNumber(metrics.total_llm_calls);
 
-    // Cost: prefer max(trace-store total, cost-breaker current) so cards stay real
-    var breakerCost = data.cost ? parseMetricNumber(data.cost.current) : 0;
-    var displayCost = Math.max(totalCost, breakerCost);
-    var headroom = data.cost ? parseMetricNumber(data.cost.headroom) : 0;
-    if (data.cost && breakerCost < totalCost) {
-      var maxBudget = parseMetricNumber(data.cost.max) || 0.5;
-      headroom = Math.max(0, maxBudget - totalCost);
-    }
+    // The larger of the trace store's total and what the budget counted, and
+    // the headroom from that same number.
+    var budget = readBudget(data, totalCost);
+    var displayCost = budget ? budget.current : totalCost;
 
     setMetric('metric-cost', costText(displayCost, parseMetricNumber(metrics.unpriced_llm_calls)));
-    // Keep trailing label from SSR when present (i18n "headroom")
     var headEl = $('metric-headroom');
-    if (headEl) {
-      var headLabel = (headEl.textContent || '').replace(/\$[\d.,]+/, '').trim() || 'headroom';
-      headEl.textContent = '$' + headroom.toFixed(4) + (headLabel ? ' ' + headLabel : '');
-    }
+    if (headEl) headEl.textContent = budgetLine(budget);
     setMetric('metric-tokens', KS.formatTokens(totalTokens));
     setMetric('metric-tools', String(Math.round(toolCalls)));
     // Sub-lines under tokens / tools cards — preserve SSR labels when possible
@@ -409,7 +441,7 @@
       if (cb.is_halted) {
         if (breakerEl) { breakerEl.textContent = dashT('breakerHalted', 'HALTED'); breakerEl.style.color = 'var(--danger)'; }
         setTileTone('breaker-tile', 'tone-danger');
-      } else if (displayCost > 0 && headroom < 0.01 && data.cost) {
+      } else if (budget && budget.headroom <= 0) {
         if (breakerEl) { breakerEl.textContent = dashT('breakerWarning', 'WARNING'); breakerEl.style.color = 'var(--warning)'; }
         setTileTone('breaker-tile', 'tone-warning');
       } else {
@@ -427,8 +459,8 @@
 
     var costEl = $('metric-cost');
     if (costEl) {
-      if (headroom < 0.01 && data.cost) costEl.style.color = 'var(--danger)';
-      else if (headroom < 0.10 && data.cost) costEl.style.color = 'var(--warning)';
+      if (budget && budget.headroom < 0.01) costEl.style.color = 'var(--danger)';
+      else if (budget && budget.headroom < 0.10) costEl.style.color = 'var(--warning)';
       else costEl.style.color = '';  // the tile's own tone
     }
 
