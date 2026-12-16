@@ -1428,6 +1428,20 @@
     return String(text || '').trim().split(/\s+/)[0].toLowerCase();
   }
 
+  /** A slash command, whoever sent it (the person, or a button of the page):
+   *  the server's own test (kazma_core command_catalog.command_name). A path
+   *  ("/etc/hosts is wrong") is not one. */
+  function isSlashCommand(text) {
+    return /^\/[a-z_][a-z0-9_]*!?$/.test(_cmdHead(text));
+  }
+
+  /** What a message would name its chat: its first words, or '' for a
+   *  command (session_manager.ChatSession.auto_title has the same rule). */
+  function _titleWords(text) {
+    var said = String(text || '').trim().replace(/\s+/g, ' ');
+    return isSlashCommand(said) ? '' : said.slice(0, 60);
+  }
+
   function isAbortCommand(text) {
     var head = _cmdHead(text);
     return head === '/abort' || head === '/stop';
@@ -3129,7 +3143,8 @@
       var helpLines = SLASH_COMMANDS.map(function(c) {
         return '`' + c.cmd + '` — ' + c.desc;
       }).join('\n');
-      appendMessage('user', text);
+      _appendSent(text);
+      // The one scroll of _appendSent runs on the next frame, with this in.
       appendMessage('assistant', '**' + ti('slash_commands_heading', 'Slash commands') + '**\n\n' + helpLines +
         '\n\n' + ti('slash_allow_tool_tip', 'On danger tools you can also **Allow tool (session)** to stop repeat prompts without full YOLO.'));
       inputEl.value = '';
@@ -3175,7 +3190,7 @@
         // Visible in the transcript (parity with /steer) — an invisible
         // command that only toasts reads as "not really working"
         // (command audit 2026-08-19).
-        appendMessage('user', _cmdLow);
+        _appendSent(_cmdLow);
         if (window.showToast) window.showToast(ti('aborting_task', '⛔ Aborting task…'), 'warning', 2500);
         _releaseHitlComposer('abort');
         if (activeStream) { try { activeStream.abort(); } catch (_e) {} activeStream = null; }
@@ -3217,7 +3232,7 @@
         return;
       }
       // Visible in the transcript; composer clears so they can queue another.
-      appendMessage('user', text);
+      _appendSent(text);
       inputEl.value = '';
       inputEl.style.height = 'auto';
       syncSendButtonForDraft();
@@ -3310,11 +3325,11 @@
             sendMessage();
             return;
           }
-          appendMessage('user', '/steer ' + text);
+          _appendSent('/steer ' + text);
           if (window.showToast) window.showToast(
             ti('steer_steering_paused', '🧭 Steering the paused task with your note.'), 'info', 3000);
         }).catch(function() {
-          appendMessage('user', '/steer ' + text);
+          _appendSent('/steer ' + text);
         });
         return;
       }
@@ -3396,9 +3411,17 @@
     _dispatchChat(content, { text, attachmentsPayload, textAttachment, displayAttachName });
   }
 
-  function _showOutgoing(content, displayAttachName) {
+  /** The person's own message, put in the transcript and in view: sending
+   *  re-pins a reader who had scrolled up. Every way of sending goes through
+   *  here -- /help, /abort and a steer did not, and /help's answer landed a
+   *  screen below what was shown. */
+  function _appendSent(content, displayAttachName) {
     appendMessage('user', content, displayAttachName);
     scrollToBottomForce();
+  }
+
+  function _showOutgoing(content, displayAttachName) {
+    _appendSent(content, displayAttachName);
     currentMsgEl = null;
     _turnPainted = false;
   }
@@ -3741,6 +3764,7 @@
           };
           _paintTurnStatsFor(data, currentMsgEl);
           updateContextBadgeSoon();
+          _readContextSoon();
         }
         // Typed-chat replies stay silent. Speak is the 🔊 on the message
         // (toggleSpeakMessage). Live voice (/ws/voice) still speaks itself.
@@ -4002,40 +4026,14 @@
     return null;
   }
 
-  // A step's tool, named in the reader's language: [catalog key, English].
-  // These were English literals, so an Arabic page read "Read file".
-  var _TOOL_FRIENDLY = {
-    web_search: ['tool_search', 'Searched the web'],
-    read_url: ['tool_read_page', 'Read a page'],
-    read_url_to_file: ['tool_save_page', 'Saved a page'],
-    crawl_site: ['tool_crawl_site', 'Crawled a site'],
-    crawl_page: ['tool_crawl_page', 'Crawled a page'],
-    knowledge_ingest_url: ['tool_kb_ingest', 'Added to the library'],
-    knowledge_ingest_site: ['tool_kb_crawl', 'Crawled into the library'],
-    knowledge_search: ['tool_kb_search', 'Searched the library'],
-    knowledge_create_library: ['tool_kb_create', 'Created a library'],
-    knowledge_list_libraries: ['tool_kb_list', 'Listed libraries'],
-    file_read: ['tool_read_file', 'Read a file'],
-    file_write: ['tool_write_file', 'Wrote a file'],
-    file_delete: ['tool_delete_file', 'Deleted a file'],
-    file_list: ['tool_list_files', 'Listed files'],
-    file_search: ['tool_find_files', 'Found files'],
-    shell_exec: ['tool_shell', 'Ran a command'],
-    code_exec: ['tool_code', 'Ran code'],
-    python_exec: ['tool_python', 'Ran Python'],
-    current_datetime: ['tool_clock', 'Checked the clock'],
-    digest_research_file: ['tool_digest', 'Digest'],
-    list_research_chunks: ['tool_chunks', 'Chunks'],
-    read_research_chunk: ['tool_chunk', 'Chunk'],
-    summarize_research_file: ['tool_summarize', 'Summarize']
-  };
-
+  // A step's tool in the reader's words: the catalog's chat.step.<tool>
+  // (i18n/catalog/tool_steps.py). A tool it does not know -- one of an MCP
+  // server's -- shows its own name.
   function _friendlyToolName(name) {
     var n = String(name || '').trim();
     if (!n) return n;
-    var entry = _TOOL_FRIENDLY[n] || _TOOL_FRIENDLY[n.toLowerCase()];
-    if (entry) return ti(entry[0], entry[1]);
-    return n.replace(/_/g, ' ');
+    var words = window.kazmaT ? window.kazmaT('chat.step.' + n.toLowerCase(), '') : '';
+    return words || n.replace(/_/g, ' ');
   }
 
   function _toolFamily(rawTitle) {
@@ -5567,9 +5565,15 @@
   // the two-tone mark on the light one (kazma.css shows the theme's; one
   // img per face, so a theme switch needs no repaint). scripts/make_app_icons.py.
   function _kazmaMarkHtml(cls, extra) {
-    var more = extra || '';
-    return '<img src="/static/img/kazma-icon-dark-theme.png" alt="Kazma" class="' + cls + ' brand-on-dark"' + more + '>' +
-      '<img src="/static/img/kazma-icon.png" alt="Kazma" class="' + cls + ' brand-on-light"' + more + '>';
+    var more = ' alt="' + escapeHtml(_agentName()) + '"' + (extra || '');
+    return '<img src="/static/img/kazma-icon-dark-theme.png" class="' + cls + ' brand-on-dark"' + more + '>' +
+      '<img src="/static/img/kazma-icon.png" class="' + cls + ' brand-on-light"' + more + '>';
+  }
+
+  // Kazma's name in the page's language: the catalog's, put on the
+  // transcript by chat.html. The tag under each answer reads it (kazma.css).
+  function _agentName() {
+    return (messagesEl && messagesEl.getAttribute('data-agent')) || 'Kazma';
   }
 
   // The person's own photo beside their messages (UI note 7). Where Spaces
@@ -5769,7 +5773,7 @@
       ? (authorName
           ? _memberAvatarHtml(authorName)
           : '<div class="message-avatar message-avatar-user">' + escapeHtml(ti('you_avatar', 'You')) + '</div>')
-      : '<div class="message-avatar message-avatar-agent" title="Kazma">' +
+      : '<div class="message-avatar message-avatar-agent" title="' + escapeHtml(_agentName()) + '">' +
           _kazmaMarkHtml('message-avatar-img',
             ' onerror="this.parentNode.textContent=\'K\';"') +
         '</div>';
@@ -5790,7 +5794,8 @@
         '<div class="message-text" dir="auto">' +
           (role === 'user' ? renderUserContentHtml(content) : KS.markdown(_scrubDsml(stripPlanFenceForDisplay(content)))) +
         '</div>' +
-        '<div class="message-meta" data-ts="' + escapeHtml(iso) + '">' +
+        '<div class="message-meta" data-ts="' + escapeHtml(iso) + '"' +
+          (role === 'assistant' ? ' data-agent="' + escapeHtml(_agentName()) + '"' : '') + '>' +
           _authorMetaHtml(authorName) +
           (attachmentName ? '\uD83D\uDCCE ' + escapeHtml(attachmentName) + ' \u00B7 ' : '') +
           '<time datetime="' + escapeHtml(iso) + '" title="' + escapeHtml(fullMsgDate(iso)) + '">' +
@@ -7541,6 +7546,7 @@
         session_id: sid,
         title: partial.title || '',
         message_count: partial.message_count != null ? partial.message_count : 0,
+        untitled: !!partial.untitled,
         platform: partial.platform || 'web',
         created_at: partial.created_at || now,
         updated_at: partial.updated_at || now,
@@ -7563,14 +7569,16 @@
         ? messagesEl.querySelectorAll('.message-user .message-text')
         : [];
       userCount = userEls.length;
-      if (userEls.length) {
-        firstUser = (userEls[0].textContent || '').trim().slice(0, 60);
+      for (var i = 0; i < userEls.length && !firstUser; i++) {
+        firstUser = _titleWords(userEls[i].textContent);
       }
     } catch (e) {}
     if (userCount === 0 && !lastSentUserText) return null;
+    var named = firstUser || _titleWords(lastSentUserText);
     return {
       session_id: sid,
-      title: firstUser || (lastSentUserText || '').trim().slice(0, 60) || ti('untitled_chat', 'New chat'),
+      title: named || ti('untitled_chat', 'New chat'),
+      untitled: !named,
       message_count: Math.max(userCount * 2, userCount || 1),
       platform: 'web',
       created_at: new Date().toISOString(),
@@ -7581,7 +7589,6 @@
 
   function noteSessionActivity(userText) {
     if (!chatSessionId) return;
-    var titleHint = (userText || lastSentUserText || '').trim().replace(/\s+/g, ' ').slice(0, 60);
     var existing = null;
     for (var i = 0; i < sessions.length; i++) {
       if (sessions[i].session_id === chatSessionId) { existing = sessions[i]; break; }
@@ -7589,9 +7596,14 @@
     var nextCount = existing
       ? (existing.message_count || 0) + 1
       : 1;
+    // A name the chat has stays; a chat only commands were sent in takes its
+    // first message's (the server's list says which: `untitled`).
+    var named = (existing && existing.title && !existing.untitled)
+      ? existing.title : _titleWords(userText || lastSentUserText);
     upsertSessionLocal({
       session_id: chatSessionId,
-      title: (existing && existing.title) ? existing.title : (titleHint || ti('untitled_chat', 'New chat')),
+      title: named || ti('untitled_chat', 'New chat'),
+      untitled: !named,
       message_count: nextCount,
       platform: 'web',
       updated_at: new Date().toISOString(),
@@ -8910,6 +8922,8 @@
       // read says nothing about whether this page created the chat.
       if (!snap || !snap.ok) return unavailable();
       showCapacityFailure(status, false);
+      _contextRead = snap.context || null;
+      updateContextBadge();
       if (status) {
         var bits = [];
         if (snap.plan_active) bits.push(ti('plan', 'Plan'));
@@ -9001,8 +9015,10 @@
   // the forget finds the chat's other key through the chat store, which the
   // delete empties -- and a failed forget stops the delete.
   async function deleteSession(sessionId) {
+    var row = sessions.find(function(x) { return x.session_id === sessionId; });
     var choice = await window.kazmaConfirm({
       title: ti('delete_chat_title', 'Delete chat'),
+      item: (row && row.title) || sessionId.slice(0, 8),
       message: ti('delete_chat_body', 'Delete this chat? This cannot be undone. Its saved Time Travel steps are deleted with it. What Kazma learned from it stays in its memory unless you tick the box below.'),
       confirmText: ti('delete_chat_confirm', 'Delete'),
       danger: true,
@@ -9073,6 +9089,7 @@
     _sessionTotals.tokens = 0;
     _sessionTotals.cost = 0;
     _sessionTotals.costKnown = true;
+    _contextRead = null;
     _paintCostBadge();
     if (tokensBadge) {
       tokensBadge.textContent = '0';
@@ -9080,7 +9097,24 @@
     }
   }
 
-  // ── Context conversation badge (chars → estimated tokens) ──
+  // ── Context badge: what the chat's last model call was sent ──
+  // The server's count of it, instructions, tools and memory included
+  // (/api/chat/capacity `context`), or null: before the first answer, or a
+  // provider that counts nothing. Then the visible text is estimated, and
+  // the badge says it is an estimate. The estimate used to be all there was:
+  // 760 for a chat whose calls sent 13,500, and another number on reload.
+  var _contextRead = null;
+  var _contextReadTimer = null;
+
+  /** Read the number again: a turn ended. Both transports report one end. */
+  function _readContextSoon() {
+    if (_contextReadTimer) clearTimeout(_contextReadTimer);
+    _contextReadTimer = setTimeout(function() {
+      _contextReadTimer = null;
+      refreshCapacity();
+    }, 350);
+  }
+
   /**
    * Token heuristic with no dependencies: ~4 chars/token for Latin script,
    * ~2 chars/token for Arabic script (per-string detection). Matches the
@@ -9104,12 +9138,21 @@
   }
 
   /**
-   * Recompute "N chars ≈ M tokens" from the RENDERED transcript (DOM), so it
-   * is accurate after live turns, session switches, restores and edits.
+   * The server's count when there is one; else "N chars ≈ M tokens" from the
+   * RENDERED transcript (DOM), named an estimate.
    * textContent reads only — must never trigger layout work per message.
    */
   function updateContextBadge() {
     if (!contextBadge || !messagesEl) return;
+    // Each count in its own plural form (window.kazmaCount, base.html).
+    var fmt = window.KazmaFormat ? window.KazmaFormat.number : function (v) { return String(v); };
+    var sent = _contextRead ? Number(_contextRead.prompt_tokens) || 0 : 0;
+    if (sent > 0) {
+      contextBadge.textContent = formatCompactCount(sent) + ' ' + ti('ctx_unit', 'ctx');
+      contextBadge.title = tiFmt('ctx_sent', 'Sent to the model in the last call: {tokens} (instructions, tools, memory and this conversation)',
+        { tokens: window.kazmaCount('common.ui.tokens', sent, { n: fmt(sent) }) });
+      return;
+    }
     var totalChars = 0;
     var totalTokens = 0;
     try {
@@ -9120,14 +9163,14 @@
         totalTokens += estimateTokens(t);   // per-message: preserves script mix
       }
     } catch (e) { return; }
-    // Each count in its own plural form (window.kazmaCount, base.html).
-    var fmt = window.KazmaFormat ? window.KazmaFormat.number : function (v) { return String(v); };
     var full = window.kazmaCount('common.ui.chars', totalChars, { n: fmt(totalChars) }) + ' \u2248 ' +
       window.kazmaCount('common.ui.tokens', totalTokens, { n: fmt(totalTokens) });
     contextBadge.textContent = totalTokens
-      ? ('~' + formatCompactCount(totalTokens) + ' ' + ti('ctx_unit', 'ctx'))
+      ? tiFmt('ctx_estimate', '~{n} estimated', { n: formatCompactCount(totalTokens) })
       : '—';
-    contextBadge.title = full;
+    contextBadge.title = totalTokens
+      ? tiFmt('ctx_estimate_title', 'Estimated from the visible text only: {size}. What the model is really sent shows after its next answer.', { size: full })
+      : ti('context_size_hint', 'What the last call to the model was sent');
   }
 
   // ── Utils ─────────────────────────────────────────────
@@ -9153,8 +9196,15 @@
   function _installScrollPinTracker() {
     if (!messagesEl || messagesEl.__pinTracked) return;
     messagesEl.__pinTracked = true;
+    // Only a move UP lets go of the bottom. The scroll event comes after the
+    // scroll: an answer drawn in between makes the view look scrolled up by
+    // its own height, and an instant reply (/long on) then stayed below.
+    var lastTop = messagesEl.scrollTop;
     messagesEl.addEventListener('scroll', function() {
-      _userPinnedToBottom = _isNearBottom();
+      var top = messagesEl.scrollTop;
+      if (_isNearBottom()) _userPinnedToBottom = true;
+      else if (top < lastTop) _userPinnedToBottom = false;
+      lastTop = top;
     }, { passive: true });
   }
 
@@ -11243,6 +11293,7 @@
       // The line under the answer, as the stream paints it.
       _paintTurnStatsFor(data, currentMsgEl);
       updateContextBadgeSoon();
+      _readContextSoon();
     },
     isGenerating: function() { return _isGenerating; },
     /** Dump the turn-lifecycle trace (dispatch/terminal sequence) — the

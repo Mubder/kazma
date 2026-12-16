@@ -199,7 +199,11 @@ class ChatSession:
             "message_count": len(self.messages),
             "created_at": self.created_at,
             "updated_at": self.updated_at or self.created_at,
-            "title": self.title or f"{platform.capitalize()} Session",
+            # A chat nothing was asked in yet (only commands) has no name of
+            # its own: the list says so in the reader's language, and
+            # ``untitled`` tells the page its first message may name it.
+            "title": self.title or _unnamed_chat(platform),
+            "untitled": not self.title,
             "archived": bool(self.archived),
             "pinned": bool(self.pinned),
             "total_cost": self.total_cost,
@@ -208,7 +212,13 @@ class ChatSession:
         }
 
     def auto_title(self) -> str:
-        """Derive a human-readable title from the first user message."""
+        """Derive a human-readable title from the first user message.
+
+        A slash command is an instruction to Kazma, not what the chat is
+        about: pressing Long in a new chat named it "/long on". Until
+        something is asked the chat has no title ("")."""
+        from kazma_core.agent.command_catalog import command_name
+
         for msg in self.messages:
             if msg.get("role") != "user":
                 continue
@@ -224,7 +234,7 @@ class ChatSession:
                 continue
             if "[SelfImprovement]" in text and "BEGIN OBSERVATION" in text:
                 continue
-            if not text:
+            if not text or command_name(text):
                 continue
             return text[:60] + ("\u2026" if len(text) > 60 else "")
         return ""
@@ -233,6 +243,15 @@ class ChatSession:
         """Cap the message history to prevent unbounded memory growth."""
         if len(self.messages) > max_messages:
             self.messages = self.messages[-max_messages:]
+
+
+def _unnamed_chat(platform: str) -> str:
+    """What a list calls a chat with no title."""
+    if platform != "web":
+        return f"{platform.capitalize()} Session"
+    from kazma_ui.i18n import current_language, t
+
+    return t("chat.untitled_chat", lang=current_language())
 
 
 class SessionManager:

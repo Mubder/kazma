@@ -1,4 +1,4 @@
-"""Two small truths of the chat page, in a real Chromium, English and Arabic.
+"""Small truths of the chat page, in a real Chromium, English and Arabic.
 
 * A brand-new chat is not asked about until its first message (live, 11
   Dec 2026: once Spaces is enforced the server answers an unwritten chat's
@@ -11,6 +11,15 @@
   bar's read answered it ``ok: false``, and the bar kept the template's
   placeholder). Control: main's old answer, served to the page, leaves the
   placeholder.
+* Pressing Long in a new chat does not name it (16 Dec 2026: the chat was
+  called "/long on"): it is "New chat" until something is asked, and then the
+  question is its name.
+* What a command answers is in view. ``/help`` is drawn by the page itself,
+  and landed a screen below what was shown; ``/long``'s quick answer stayed
+  just under it. A reader who then scrolls up is left where they are.
+* The Context number is what the last model call was sent, the server's count,
+  and the same after a reload. Before the first answer it is an estimate and
+  says so (it counted the visible text alone: 760 for 13,500).
 
 The page is reached by the sidebar from another page.
 """
@@ -21,12 +30,16 @@ import json
 import os
 import re
 import time
+import uuid
+from collections.abc import Iterator
+from dataclasses import dataclass
+from typing import Any
 
 import pytest
 
 pytest.importorskip("playwright.sync_api")
 
-from tests.e2e._unified_turn_harness import Script, Step, unified_turn_server  # noqa: E402
+from tests.e2e._unified_turn_harness import Harness, Script, Step, unified_turn_server  # noqa: E402
 
 NEW_CHAT = "button.header-btn[title*='Ctrl+N']"
 
@@ -160,3 +173,159 @@ def test_every_approval_button_is_named_as_it_reads(lang):
             pg.wait_for_function("() => /All done here\\./.test(document.body.textContent)", timeout=60000)
         finally:
             browser.close()
+
+
+# ── commands, a chat's name and the Context number ───────────────────────
+
+SENT = 13_512
+ANSWER = "Failaka is an island in Kuwait Bay."
+
+
+@dataclass
+class _Counted(Script):
+    """A model that says what it was sent, as a provider does."""
+
+    def respond(self, messages: list[dict[str, Any]]) -> Any:
+        answer = super().respond(messages)
+        answer.usage = {"prompt_tokens": SENT, "completion_tokens": 20, "total_tokens": SENT + 20}
+        return answer
+
+
+@pytest.fixture(scope="module")
+def harness() -> Iterator[Harness]:
+    with unified_turn_server(_Counted(steps=[], final=ANSWER)) as h:
+        yield h
+
+
+@pytest.fixture(params=["en", "ar"])
+def page(request, harness) -> Iterator[Any]:
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            context = browser.new_context(viewport={"width": 1280, "height": 800})
+            pg = context.new_page()
+            pg.lang = request.param
+            pg.base = harness.base
+            yield pg
+        finally:
+            browser.close()
+
+
+def _open_chat(pg: Any, session_id: str = "") -> None:
+    if session_id:
+        pg.goto(f"{pg.base}/memory", wait_until="domcontentloaded")
+        pg.evaluate("(sid) => localStorage.setItem('kazma.chatSessionId', sid)", session_id)
+    _to_chat_by_the_sidebar(pg, pg.base, pg.lang)
+
+
+def _send(pg: Any, text: str) -> None:
+    pg.fill("#chat-input", text)
+    pg.evaluate("() => window.KazmaChat.sendMessage()")
+
+
+def _open_title(pg: Any) -> str:
+    return pg.evaluate("() => (document.querySelector('.session-item.active .session-title') || {}).textContent || ''")
+
+
+def _long_chat(rows: int = 24) -> str:
+    """A saved chat several screens tall; its session id."""
+    from kazma_ui.session_manager import get_session_manager
+
+    sid = "e2e-view-" + uuid.uuid4().hex[:12]
+    store = get_session_manager()
+    session = store.get_or_create(sid, thread_id=sid)
+    session.title = "A long chat"
+    for n in range(rows):
+        session.add_message("user", f"question {n}")
+        session.add_message("assistant", f"answer {n}\n\n" + "More of the answer. " * 40)
+    store.put(session)
+    return sid
+
+
+#: How far the end of the last message is below what is shown (px).
+_BELOW = """() => {
+  const box = document.getElementById('chat-messages');
+  const rows = box.querySelectorAll('.message');
+  return Math.round(rows[rows.length - 1].getBoundingClientRect().bottom - box.getBoundingClientRect().bottom);
+}"""
+
+
+#: Every value an expression has over the next two seconds of frames.
+_SEEN = """(expression) => new Promise((done) => {
+  const read = new Function('return ' + expression), seen = new Set(), until = performance.now() + 2000;
+  const look = () => { seen.add(read()); performance.now() < until ? requestAnimationFrame(look) : done([...seen]); };
+  look();
+})"""
+
+
+def test_a_command_never_names_the_chat(page) -> None:
+    from kazma_ui.i18n import t
+
+    _open_chat(page)
+    # By the page's own click: the setup card may stand over the composer.
+    page.wait_for_function("() => { const b = document.querySelector(\".capacity-pill[data-cap='/long on']\");"
+                           " if (!b || b.disabled) return false; b.click(); return true; }", timeout=30000)
+    page.wait_for_function("() => document.querySelectorAll('#chat-messages .message-assistant').length > 0",
+                           timeout=30000)
+    page.wait_for_function("(w) => ((document.querySelector('.session-item.active .session-title')||{}).textContent"
+                           "||'').trim() === w", arg=t("chat.untitled_chat", page.lang), timeout=15000)
+
+    _send(page, "Where is Failaka?")
+    page.wait_for_function("(a) => document.getElementById('chat-messages').textContent.includes(a)",
+                           arg=ANSWER, timeout=60000)
+    page.wait_for_function("() => /^Where is Failaka/.test((document.querySelector('.session-item.active "
+                           ".session-title')||{}).textContent||'')", timeout=15000)
+    # The server names it the same: the list of a fresh page.
+    page.reload(wait_until="domcontentloaded")
+    page.wait_for_function("() => !!document.querySelector('.session-item.active .session-title')", timeout=30000)
+    assert _open_title(page) == "Where is Failaka?"
+
+
+@pytest.mark.parametrize("command", ["/help", "/long on"])
+def test_what_a_command_answers_is_in_view(page, command) -> None:
+    sid = _long_chat()
+    _open_chat(page, sid)
+    page.wait_for_function("() => document.querySelectorAll('#chat-messages .message').length >= 48", timeout=30000)
+    page.wait_for_function(f"() => ({_BELOW})() <= 80", timeout=10000)  # it opens at its end
+    page.evaluate("() => { document.getElementById('chat-messages').scrollTop = 300; }")  # reading further up
+    assert page.evaluate(_SEEN, "document.getElementById('chat-messages').scrollTop") == [300]
+
+    before = page.locator("#chat-messages .message-assistant").count()
+    _send(page, command)
+    page.wait_for_function("(n) => document.querySelectorAll('#chat-messages .message-assistant').length > n",
+                           arg=before, timeout=30000)
+    page.wait_for_function(f"() => ({_BELOW})() <= 80", timeout=10000)
+
+    # A reader who scrolls up again is left there.
+    page.evaluate("() => { document.getElementById('chat-messages').scrollTop = 300; }")
+    assert page.evaluate(_SEEN, "document.getElementById('chat-messages').scrollTop") == [300]
+
+
+def test_the_context_number_is_what_the_last_call_was_sent(page) -> None:
+    from kazma_ui.i18n import t
+
+    sent = "13.5k " + t("chat.ctx_unit", page.lang)
+
+    sid = _long_chat(rows=2)
+    _open_chat(page, sid)
+    # A chat whose calls were not counted: an estimate, and it says so.
+    estimate = t("chat.ctx_estimate", page.lang).replace("~{n}", "").strip()
+    page.wait_for_function("(w) => document.getElementById('context-size').textContent.includes(w)",
+                           arg=estimate, timeout=30000)
+
+    _send(page, "Where is Failaka?")
+    page.wait_for_function("(a) => document.getElementById('chat-messages').textContent.includes(a)",
+                           arg=ANSWER, timeout=60000)
+    page.wait_for_function("(w) => document.getElementById('context-size').textContent.trim() === w",
+                           arg=sent, timeout=15000)
+    assert "13,512" in page.evaluate("() => document.getElementById('context-size').title")
+
+    page.reload(wait_until="domcontentloaded")
+    page.wait_for_function("(a) => document.getElementById('chat-messages').textContent.includes(a)",
+                           arg=ANSWER, timeout=30000)
+    page.wait_for_function("(w) => document.getElementById('context-size').textContent.trim() === w",
+                           arg=sent, timeout=15000)
+    # Nothing paints the estimate back.
+    assert page.evaluate(_SEEN, "document.getElementById('context-size').textContent.trim()") == [sent]

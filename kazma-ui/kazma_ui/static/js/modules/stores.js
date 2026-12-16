@@ -10,6 +10,24 @@ function uiText(key, fallback) {
     return typeof window.tOr === 'function' ? window.tOr(key, fallback) : fallback;
 }
 
+/* What a confirmation is about (`item`): its words on one line, cut. */
+const CONFIRM_ITEM_MAX = 120;
+function confirmItem(value) {
+    const chars = Array.from(String(value == null ? '' : value).replace(/\s+/g, ' ').trim());
+    return chars.length > CONFIRM_ITEM_MAX ? chars.slice(0, CONFIRM_ITEM_MAX - 1).join('').trimEnd() + '…' : chars.join('');
+}
+
+/* The same as a line of the dialog: escaped, content (never translated), and
+   in the direction of its own language whatever the page's is. */
+function confirmItemHtml(value) {
+    const text = confirmItem(value);
+    if (!text) return '';
+    const entityMap = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+    const dir = (window.KazmaBidi && window.KazmaBidi.blockDir && window.KazmaBidi.blockDir(text)) || 'auto';
+    return `<p class="confirm-item" dir="${dir}" translate="no">`
+        + text.replace(/[&<>"']/g, function (c) { return entityMap[c]; }) + '</p>';
+}
+
 export function registerStores() {
     document.addEventListener('alpine:init', () => {
         Alpine.store('toast', {
@@ -172,7 +190,10 @@ export function registerStores() {
              * With `checkbox` (a label) it also shows that checkbox, unticked,
              * and resolves `{ ok, checked }` instead: `checked` is the box as
              * it was when Confirm was pressed (false on Cancel).
-             * @param {Object} opts - { title, message, confirmText, cancelText, danger, checkbox }
+             * `item` is what the question is about, as its owner named it (a
+             * chat's title, a task's words): shown on a line of its own, in
+             * its own direction, escaped and cut at CONFIRM_ITEM_MAX.
+             * @param {Object} opts - { title, message, item, confirmText, cancelText, danger, checkbox }
              * @returns {Promise<boolean|{ok: boolean, checked: boolean}>}
              */
             confirmAsync(opts = {}) {
@@ -201,7 +222,7 @@ export function registerStores() {
                     };
                     self.show({
                         title: title,
-                        body: `<p class="confirm-message">${escapedMsg}</p>`,
+                        body: `${opts.item ? confirmItemHtml(opts.item) : ''}<p class="confirm-message">${escapedMsg}</p>`,
                         size: 'sm',
                         checkbox: opts.checkbox || '',
                         onClose: function () { settle(answer(false)); },
@@ -308,6 +329,7 @@ export function registerStores() {
             // Fallback if Alpine hasn't booted yet (shouldn't happen on user action).
             // Same shape as confirmAsync: a checkbox option answers {ok, checked},
             // and the native dialog has no box to tick.
+            if (opts && opts.item) opts = { ...opts, message: confirmItem(opts.item) + '\n\n' + (opts.message || '') };
             const nativeOk = _nativeConfirm(opts && opts.message ? opts.message : '');
             return Promise.resolve(opts && opts.checkbox ? { ok: nativeOk, checked: false } : nativeOk);
         };

@@ -25,6 +25,7 @@ __all__ = [
     "SessionEntry",
     "bind_sender_to_thread",
     "canonical_web_session",
+    "chat_began",
     "create_named_session",
     "enrich_summary",
     "find_mouth_thread",
@@ -393,6 +394,20 @@ def enrich_summary(summary: dict[str, Any]) -> dict[str, Any]:
     out["thread_id"] = tid
     out["short_id"] = tid[-8:] if len(tid) >= 8 else tid
     return out
+
+
+def chat_began(thread_id: str) -> float | None:
+    """When the first message a chat holds was written (epoch), 0.0 when the
+    message does not say, None when the chat holds no message: a new one, or
+    one whose history was cleared. Blocking: the chat store."""
+    from kazma_core.memory.chat_history import epoch_of
+    from kazma_ui.session_manager import get_session_manager
+
+    session = get_session_manager().get_by_thread_id(thread_id)
+    for row in list(getattr(session, "messages", None) or []):
+        if isinstance(row, dict):
+            return epoch_of(row.get("ts")) or 0.0
+    return None
 
 
 def _entry_from_chat_session(sess: Any) -> SessionEntry:
