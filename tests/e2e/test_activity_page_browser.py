@@ -12,6 +12,7 @@ The server half (every route enumerated, the control) is
 from __future__ import annotations
 
 import os
+import time
 
 import pytest
 
@@ -30,6 +31,15 @@ def _t(key: str, lang: str, **values: str) -> str:
     from kazma_ui.i18n import t
 
     return t(key, lang, **values)
+
+
+def _until_recorded(space: str, action: str, timeout: float = 30.0) -> None:
+    from kazma_core.spaces import activity
+
+    end = time.monotonic() + timeout
+    while not any(row.action == action for row in activity.recent(space)):
+        assert time.monotonic() < end, f"never recorded: {action}"
+        time.sleep(0.02)
 
 
 @pytest.mark.parametrize("lang", ["en", "ar"])
@@ -58,6 +68,9 @@ def test_the_activity_page_lists_what_was_done_here(lang):
                 "{'Content-Type': 'application/json', 'X-Kazma-Space': 'default'}, "
                 "body: JSON.stringify({limits: {swarm: 3}})}).then(r => r.status)")
             assert done == 200
+            # Recorded behind the answer (``activity.ActivityRecorder``), and
+            # the page reads its list once: opened before, it never shows it.
+            _until_recorded("default", "PUT /api/people/space-limits")
             _soft_nav(pg, "/activity")
             pg.locator("#activity-root").wait_for(state="attached", timeout=20000)
             # The row of the change made here, by its route: the page's own
