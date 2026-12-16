@@ -2035,7 +2035,7 @@ class SettingsRouterBuilder:
             try:
                 result = await asyncio.to_thread(
                     _get_sm().restore_backup, text,
-                    dry_run=dry_run, sections=wanted, expect=expect or None,
+                    dry_run=dry_run, sections=wanted, expect=expect,
                 )
             except NotABackup as exc:
                 raise HTTPException(status_code=400, detail=validation_error(exc)) from None
@@ -2060,7 +2060,7 @@ class SettingsRouterBuilder:
             if is_volatile_store(config_store):
                 raise HTTPException(status_code=503, detail=_VOLATILE_SETTINGS)
             try:
-                result = await asyncio.to_thread(_get_sm().undo_restore, expect=expect or None)
+                result = await asyncio.to_thread(_get_sm().undo_restore, expect=expect)
             except PlanChanged as exc:
                 return JSONResponse(
                     status_code=409,

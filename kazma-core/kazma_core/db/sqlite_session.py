@@ -118,7 +118,15 @@ async def write_transaction(conn: aiosqlite.Connection) -> AsyncIterator[aiosqli
     """
     async with _GROUP_LOCKS.setdefault(conn, asyncio.Lock()):
         committed = False
-        await conn.execute("BEGIN IMMEDIATE")
+        already_open = conn.in_transaction
+        try:
+            await conn.execute("BEGIN IMMEDIATE")
+        except asyncio.CancelledError:
+            # Cancelling the wait does not cancel aiosqlite's queued BEGIN.
+            # Queue rollback behind it before another group takes this lock.
+            if not already_open:
+                await conn.rollback()
+            raise
         try:
             yield conn
             await conn.commit()

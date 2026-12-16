@@ -195,3 +195,13 @@ def test_negative_control_the_gate_sees_the_old_reads():
     )
     assert [(s, c) for s, _, c in clock_reads(old)] == [
         ("_loop", "time.time"), ("_loop", "asyncio.sleep"), ("finish_fire", "datetime.now")]
+
+
+async def fire_when_due(scheduler, store, job):
+    """Drive one booked occurrence at its due time, including recurring test jobs."""
+    from unittest.mock import patch
+
+    when = datetime.fromisoformat(job.next_run)
+    clock = _FakeClock(when)
+    with patch.object(store, "clock", clock), patch.object(scheduler, "_clock", clock):
+        await scheduler._execute(job)
