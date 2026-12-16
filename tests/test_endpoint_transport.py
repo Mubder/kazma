@@ -31,6 +31,8 @@ async def test_actual_connect_handshake_preserves_target_and_proxy_auth(monkeypa
     port = server.sockets[0].getsockname()[1]
     resolver = AsyncMock(return_value='127.0.0.1')
     monkeypatch.setattr(dns_worker, 'resolve_endpoint', resolver)
+    origin = AsyncMock(return_value=('2606:2800:220:1::1', '93.184.216.34'))
+    monkeypatch.setattr(dns_worker, 'validate_public_url', origin)
     try:
         async with httpx.AsyncClient(transport=EndpointAsyncTransport(proxy=f'http://operator:secret@proxy.example:{port}'),
                 trust_env=False, timeout=2) as client:
@@ -41,17 +43,23 @@ async def test_actual_connect_handshake_preserves_target_and_proxy_auth(monkeypa
         server.close()
         await server.wait_closed()
     resolver.assert_awaited_once_with('proxy.example', trusted_proxy=True)
-    assert observed[0].startswith(b'CONNECT target.example:443 HTTP/1.1\r\n')
-    assert b'Proxy-Authorization: Basic ' in observed[0]
+    origin.assert_awaited_once_with('https://target.example:443/')
+    # The address Kazma checked (an IPv4 one first), never the name for the
+    # proxy to look up again.
+    assert observed[0].startswith(b'CONNECT 93.184.216.34:443 HTTP/1.1\r\n')
+    assert b'Host: 93.184.216.34:443\r\n' in observed[0] and b'target.example' not in observed[0]
+    assert b'Proxy-Authorization: Basic b3BlcmF0b3I6c2VjcmV0\r\n' in observed[0]
     assert b'private' not in observed[0] and b'127.0.0.1' not in observed[0]
 
 
 @pytest.mark.asyncio
 async def test_proxy_backend_refuses_unexpected_direct_destination():
+    """The only connection it makes is to the proxy: the part that opens
+    sockets refuses any other host."""
     transport = EndpointAsyncTransport(proxy='http://proxy.example:1080')
     try:
         with pytest.raises(AcquisitionError, match='unexpected endpoint'):
-            await transport._pool._network_backend.connect_tcp('target.example', 443)
+            await transport._pool._network_backend.backend.connect_tcp('target.example', 443)
     finally:
         await transport.aclose()
 

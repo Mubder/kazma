@@ -36,6 +36,13 @@ def ide(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     configure_workspace(workspace=str(ws))
     store = FileCheckpointStore(tmp_path / "ck.db")
     monkeypatch.setattr("kazma_core.ide.file_checkpoints.get_file_checkpoint_store", lambda: store)
+    # A restore asks for an approval (tests/test_ide_restore_asks_first.py);
+    # here every one is given.
+    from unittest.mock import AsyncMock, MagicMock
+
+    safety = MagicMock(enabled=True, check=AsyncMock(return_value=True))
+    safety.is_danger_tool.return_value = True
+    monkeypatch.setattr("kazma_core.swarm.safety.get_safety", lambda: safety)
     from kazma_ui.ide_api import create_ide_router
 
     app = FastAPI()

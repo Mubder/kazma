@@ -30,11 +30,11 @@ _LINE = re.compile(r"^\s*([a-z0-9_]+):\s*\{\{\s*(t|plural_forms)\('([a-z0-9_.]+)
 
 
 # chat.js reads two tables as ti(pair[0], pair[1]): the turn header's phase
-# labels and the steps' tool names. Each name is a bridge line like any
-# literal ti() key. Until 2026-09-28 the phase names were not, and an Arabic
-# turn ended under "Completed"; the tool names were English literals until
-# 2026-09-29 ("Read file" on an Arabic page).
-_PHASE_TABLE = re.compile(r"var (?:_HEADER_PHASE_LABELS|_TOOL_FRIENDLY|_PUBLIC_ACTION_LABELS) = \{(.*?)\};", re.S)
+# labels and the public actions. Each name is a bridge line like any literal
+# ti() key. Until 2026-09-28 the phase names were not, and an Arabic turn ended
+# under "Completed". The steps' tool names come from the catalog by the tool's
+# own name (tests/test_every_tool_has_a_step_name.py).
+_PHASE_TABLE = re.compile(r"var (?:_HEADER_PHASE_LABELS|_PUBLIC_ACTION_LABELS) = \{(.*?)\};", re.S)
 _PHASE_NAME = re.compile(r"\[\s*'([a-z0-9_]+)'\s*,")
 
 

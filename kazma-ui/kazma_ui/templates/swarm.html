@@ -34,7 +34,6 @@
   </div>
 
   <!-- ── Metrics Bar ── -->
-  {% set on_demand = not started and not worker_count and template_count %}
   <div class="metrics-grid swarm-metrics-grid swarm-block">
     <div class="stat-tile tone-accent">
       <div class="stat-tile-icon"><span class="ki" data-icon="swarm" aria-hidden="true"></span></div>
@@ -122,7 +121,7 @@
               <!-- Worker checkboxes rendered by JS with capability badges -->
               <div id="worker-checkboxes" style="display:flex;flex-direction:column;gap:4px;">
                 <label style="display:flex;align-items:center;gap:8px;padding:4px 8px;border-radius:4px;cursor:pointer;font-size:0.85rem;" class="worker-check-label">
-                  <input type="checkbox" name="selected_workers" value="auto" {% if not workers %}checked{% endif %} style="accent-color:var(--accent);">
+                  <input type="checkbox" name="selected_workers" value="auto" {% if not (workers | rejectattr('auto_spawned') | list) %}checked{% endif %} style="accent-color:var(--accent);">
                   <span style="font-weight:500;">{{ t('swarm.auto_worker') }}</span>
                   <span style="font-size:0.7rem;color:var(--text-muted);margin-inline-start:auto;">{{ t('swarm.auto_worker_hint') }}</span>
                 </label>
@@ -348,7 +347,7 @@
             <div id="play-worker-select-container" class="swarm-picker" style="max-height:150px;">
               <div id="play-worker-checkboxes" style="display:flex;flex-direction:column;gap:4px;">
                 <label style="display:flex;align-items:center;gap:8px;padding:4px 8px;border-radius:4px;cursor:pointer;font-size:0.85rem;" class="worker-check-label">
-                  <input type="checkbox" name="play_selected_workers" value="auto" {% if not workers %}checked{% endif %} style="accent-color:var(--accent);">
+                  <input type="checkbox" name="play_selected_workers" value="auto" {% if not (workers | rejectattr('auto_spawned') | list) %}checked{% endif %} style="accent-color:var(--accent);">
                   <span style="font-weight:500;">{{ t('swarm.auto_worker') }}</span>
                   <span style="font-size:0.7rem;color:var(--text-muted);margin-inline-start:auto;">{{ t('swarm.auto_worker_hint') }}</span>
                 </label>
@@ -799,9 +798,9 @@
       <div id="history-pagination" class="swarm-pagination">
         <span id="history-count">0 {{ t('swarm.tasks_count') }}</span>
         <div style="display:flex;gap:8px;">
-          <button class="btn btn-sm btn-secondary" id="history-prev" onclick="KazmaSwarm.historyPrev()" disabled><span class="ki" data-icon="chevron-right" aria-hidden="true" style="transform:rotate(180deg);display:inline-flex"></span> {{ t('swarm.prev') }}</button>
+          <button class="btn btn-sm btn-secondary" id="history-prev" onclick="KazmaSwarm.historyPrev()" disabled>{{ t('swarm.prev') }}</button>
           <span id="history-page-info">{{ t('swarm.page') }} 1</span>
-          <button class="btn btn-sm btn-secondary" id="history-next" onclick="KazmaSwarm.historyNext()" disabled>{{ t('swarm.next') }} <span class="ki" data-icon="chevron-right" aria-hidden="true"></span></button>
+          <button class="btn btn-sm btn-secondary" id="history-next" onclick="KazmaSwarm.historyNext()" disabled>{{ t('swarm.next') }}</button>
         </div>
       </div>
     </div>

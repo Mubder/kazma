@@ -448,6 +448,21 @@ def register_filesystem_tools(registry: Any) -> None:
         return await _set_tool(patches, verify=verify, path=path)
     @registry.register(
         description=(
+            "Put files back as a checkpoint holds them (file_apply_patch_set answers "
+            "checkpoint=<id>). All its files, or one with path, or one change of that "
+            "file with hunk_index. Call it once without changes to be told the lines "
+            "it would do, then again with exactly those lines in changes."
+        ),
+        category="filesystem",
+    )
+    async def file_restore(
+        checkpoint_id: str, path: str = "", hunk_index: int = -1, changes: list[str] | None = None,
+    ) -> str:
+        from kazma_core.tools.file_restore import file_restore as _restore_tool
+
+        return await _restore_tool(checkpoint_id, path=path, hunk_index=hunk_index, changes=changes)
+    @registry.register(
+        description=(
             "Append content to the end of a local file. Creates the file and parent "
             "directories if needed. Use this to build LARGE files in chunks — one "
             "file_write to create, then file_append for each subsequent section — "

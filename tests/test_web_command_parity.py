@@ -54,7 +54,7 @@ def test_abort_is_visible_in_the_transcript():
     js = _CHAT_JS.read_text(encoding="utf-8")
     # The bubble shows the command typed: /abort, or its alias /stop.
     branch = js[js.index("if (_abortCmd) {"):]
-    assert "appendMessage('user', _cmdLow);" in branch[:600]
+    assert "_appendSent(_cmdLow);" in branch[:600]
     assert "head === '/abort' || head === '/stop'" in js
 
 

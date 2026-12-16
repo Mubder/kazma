@@ -61,13 +61,12 @@ def _turn(monkeypatch, sid: str, *, body_model: str | None, done_model: str | No
           pins: list[str]) -> dict[str, Any]:
     """One turn through the route; the reply row it stored."""
     from kazma_ui import sse_chat
+    from kazma_ui.reply_sink import current_reply_turn
     from kazma_ui.session_manager import get_session_manager
     from kazma_ui.sse_chat import _sse_frame, create_sse_chat_router
     from kazma_ui.turn_document import parts_from_stream
     from kazma_ui.turn_runtime import persist_reply
 
-    # Past 50 characters: the stream saves the row as it arrives, and
-    # the pump's save below finds it.
     final = "The answer, long enough for the stream to save it as it arrives."
 
     async def drive(*args, **kwargs):
@@ -76,8 +75,7 @@ def _turn(monkeypatch, sid: str, *, body_model: str | None, done_model: str | No
     async def attach(thread_id, session_id, *args, **kwargs):
         yield _sse_frame("token", {"content": final})
         # The pump saves first, naming the model that answered (FA-210)...
-        row = get_session_manager().get(session_id).messages[-1]
-        assert persist_reply(session_id, row["turn_id"], final, thread_id=thread_id,
+        assert persist_reply(session_id, current_reply_turn(thread_id), final, thread_id=thread_id,
                              model=done_model or "", parts=parts_from_stream(final=final))
         # ...then tells the page the turn is over.
         done = {"content": final, "interrupted": False, "tokens": 12, "cost": 0.001}

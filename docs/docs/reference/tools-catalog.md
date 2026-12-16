@@ -31,6 +31,7 @@ description: Complete catalog of built-in agent tools and native skill tools
 | `file_write` | filesystem | **danger** | Write content to a local file (full overwrite). Creates parent directories if needed. Prefer file_apply_patch for edits to files that already exist. |
 | `file_apply_patch` | filesystem | **danger** | Surgically edit an existing workspace file. Prefer this over file_write for changes to files that already exist — send a unique old_string plus new_string (Aider-style), or a unified diff / Morph Begin Patch in patch=. HITL danger-tier like file_write. |
 | `file_apply_patch_set` | filesystem | **danger** | Apply several surgical edits in one step (one HITL card). Each item is &#123;path, old_string, new_string&#125; or &#123;path, patch&#125;; a top-level path is the file of every patch that names none. Prefer this over N× file_apply_patch / file_write for a multi-file fix. Max 20 hunks. Failed hunks restore a workspace… |
+| `file_restore` | filesystem | **danger** | Put files back as a checkpoint holds them (file_apply_patch_set answers checkpoint=&lt;id&gt;). All its files, or one with path, or one change of that file with hunk_index. Call it once without changes to be told the lines it would do, then again with exactly those lines in changes. |
 | `file_append` | filesystem | **danger** | Append content to the end of a local file. Creates the file and parent directories if needed. Use this to build LARGE files in chunks — one file_write to create, then file_append for each subsequent section — instead of one giant write that can exceed the model's output limit. |
 | `file_delete` | filesystem | **danger** | Delete a file or directory. Directories are removed recursively. Restricted to the workspace. Danger-tier (requires HITL approval). |
 | `file_list` | filesystem | safe/read | List files and directories at a path. Returns names sorted alphabetically. |
@@ -53,7 +54,7 @@ description: Complete catalog of built-in agent tools and native skill tools
 | `memory_purge_empty_entities` | memory | **danger** | WRITE: Purge entity shells with zero active beliefs (safe clutter cleanup). Dry-run by default (confirm=false). Set confirm=true to delete. Also: memory_admin action=purge_empty_entities confirm=true. |
 | `memory_store` | memory | safe/read | Store a note in long-term memory, ONLY when the user's own words ask you to remember something ("remember that ...", "don't forget ...", "note that ...", "تذكر ...", "احفظ ..."); any other call is refused and stores nothing. Every turn is already remembered and the facts the user states are learned… |
 | `current_datetime` | utility | safe/read | Get the current date, time, and timezone in ISO-8601 format. |
-| `use_tools` | utility | safe/read | Offer a family of tools that is not in your current tool list; they are yours from your next step in this turn. Only some families are offered on each call, to keep calls small. Call this when the work needs a tool you do not have, instead of telling the person you cannot. Families: - documents: th… |
+| `use_tools` | utility | safe/read | Offer a family of tools that is not in your current tool list; they are yours from your next step in this turn, with the family's guide. Only some families are offered on each call, to keep calls small. Call this when the work needs a tool you do not have, instead of telling the person you cannot,… |
 | `mcp_test_server` | system | safe/read | Test a configured MCP server connection: runs the real initialize → tools/list handshake and reports tool count or the exact error (auth failure, spawn error, timeout). Use this when asked to test/check/verify an MCP server — do NOT probe the server URL with curl/python_exec (sandboxed). |
 | `config_save` | system | **danger** | Save a configuration setting to the persistent settings store. Use this when the user asks to save, update, or configure a setting (e.g. Telegram allowed users, Discord tokens, model preferences). Common keys: connectors.telegram.allowed_users (comma-separated user IDs), connectors.discord.allowed_… |
 | `config_read` | system | safe/read | Read a configuration setting from the persistent settings store. Returns a structured status so you can tell missing vs unset vs set: status=missing (key never stored), unset (key present but empty), set (has a value), or secret (value exists but is hidden). Use for allowed users, agent.personality… |
@@ -130,6 +131,7 @@ These modules implement or support tools (some registered at startup, some via s
 - `export_session.py`
 - `file_apply_patch.py`
 - `file_read.py`
+- `file_restore.py`
 - `file_write.py`
 - `image_download.py`
 - `image_gen.py`
@@ -299,6 +301,7 @@ From `kazma_core/safety/hitl.py`: `CANONICAL_DANGER_TOOLS` plus every `danger` t
 - `file_apply_patch`
 - `file_apply_patch_set`
 - `file_delete`
+- `file_restore`
 - `file_write`
 - `git_checkout`
 - `git_commit`

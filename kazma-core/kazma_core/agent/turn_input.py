@@ -774,6 +774,7 @@ WRITE_EXECUTE_TOOL_NAMES = frozenset(
         "file_apply_patch_set",
         "file_create",
         "file_delete",
+        "file_restore",
         "file_edit",
         "file_move",
         "file_rename",

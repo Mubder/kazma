@@ -191,7 +191,7 @@ def _hb_quote(text: str, limit: int) -> str:
 
 from kazma_ui.sse_chat._helpers import (
     _extract_hitl_payload,
-    _last_assistant_text,
+    _this_turn_assistant_text,
     _user_facing_reply,
 )
 from kazma_ui.sse_chat._persistence import (
@@ -354,13 +354,15 @@ class DurablePresentation:
         self._thinking: dict[str, Any] | None = None
         self._thinking_at = time.monotonic()
         self._thinking_len = 0
-        # Closed text stretches, in order, and how much of the accumulator
-        # they cover. The open stretch is the suffix. A tool start closes
+        # Closed text stretches, in order, and the text of the accumulator
+        # they cover. The open stretch is what follows it. A tool start closes
         # the stretch so the tool lands after it, not instead of it.
         self._flow: list[dict[str, Any]] = []
         self._pending: list[dict[str, Any]] = []
-        self._closed_len = 0
+        self._closed = ""
         self._arm_close = False
+        # Whether the model has said something since the last closed stretch.
+        self._speaking = False
         # The parts last written. A pause merges the gate into these
         # stretches instead of sending the whole accumulator as stretch 0.
         self._written: list[dict[str, Any]] = []
@@ -368,6 +370,52 @@ class DurablePresentation:
         # duration once a tool, the answer, or the end of the turn follows it.
         self._think_wall: dict[str, float] = {}
         self._think_secs: dict[str, int] = {}
+        # The number of this run's first text stretch (continue_turn).
+        self._first_stretch = 0
+
+    async def continue_turn(self) -> None:
+        """Number this run's text after what the turn already holds.
+
+        A turn that waited for an approval goes on in a new run, with a new
+        one of these. Counting from 0 again, its first text replaced what the
+        model had said before it asked, and the answer was stored twice
+        (live 2026-12-16). Called before the run starts, while the stored
+        row holds only the runs before it. Never raises.
+        """
+        if not self.enabled:
+            return
+        from kazma_ui.reply_sink import stored_stretches
+
+        self._first_stretch = await asyncio.to_thread(stored_stretches, self.session_id, self.reply_turn_id)
+
+    def _next_stretch(self, parts: list[dict[str, Any]]) -> int:
+        return self._first_stretch + sum(1 for p in parts if p.get("type") == "text")
+
+    def _open_text(self, text: str) -> str:
+        """The part of *text* no closed stretch covers: what is being said now.
+
+        *text* is the run's accumulator. At the end it gives way to the answer
+        alone, as the checkpoint holds it, which does not start with the
+        closed stretches. When the model has spoken since the last of them,
+        the answer is the open stretch, whole (cut by their length, its first
+        words were lost: 2026-12-16). When it has not, its last words are
+        already a stretch of their own, and the checkpoint only repeats them:
+        taken for new, the same narration was stored twice.
+        """
+        if text.startswith(self._closed):
+            rest = text[len(self._closed):]
+            self._speaking = bool(rest.strip())
+            return rest
+        said, before = text.strip(), self._closed.strip()
+        last = next((str(p.get("text") or "") for p in reversed(self._flow) if p.get("type") == "text"), "")
+        if not self._speaking and (said in (before, last) or before.endswith("\n" + said)):
+            return ""
+        return text
+
+    @property
+    def holds_text(self) -> bool:
+        """Whether the row holds this run's text, each stretch in its place."""
+        return any(p.get("type") == "text" and p.get("stretch") not in (None, "") for p in self._written)
 
     @property
     def enabled(self) -> bool:
@@ -437,12 +485,7 @@ class DurablePresentation:
         parts = _hitl_persist_parts(
             content, True, hitl_payload, streamed=streamed,
         ) or []
-        if any(
-            isinstance(p, dict)
-            and p.get("type") == "text"
-            and p.get("stretch") not in (None, "")
-            for p in self._written
-        ):
+        if self.holds_text:
             parts = [
                 p for p in parts
                 if not (isinstance(p, dict) and p.get("type") == "text")
@@ -465,6 +508,7 @@ class DurablePresentation:
     def text_is_due(self, text: str, now: float) -> bool:
         if not self.enabled:
             return False
+        self._open_text(text)  # notes that the model is speaking
         if len(text) - self._last_len >= DURABLE_TEXT_CHARS:
             return True
         return bool(text) and (now - self._last_at) >= DURABLE_TEXT_INTERVAL_S
@@ -484,27 +528,25 @@ class DurablePresentation:
             return False
         body = str(text or "")
         flow = [dict(p) for p in self._flow]
-        closed_len = self._closed_len
+        closed, rest = self._closed, self._open_text(body)
         if self._arm_close:
-            stretch = body[closed_len:].strip()
+            stretch = rest.strip()
             if stretch:
-                n = sum(1 for p in flow if p.get("type") == "text")
-                flow.append({"type": "text", "text": stretch, "stretch": n})
-            closed_len = len(body)
+                flow.append({"type": "text", "text": stretch, "stretch": self._next_stretch(flow)})
+            closed, rest = (body or closed), ""
         for part in self._pending:
             self._place(flow, part)
         if thinking is not None:
             self._place(flow, thinking)
         open_text = ""
         if wants_text and body:
-            open_text = body[closed_len:].strip()
+            open_text = rest.strip()
         if self._arm_close or force or open_text:
             self._freeze_thinking(time.time())
         self._apply_think_secs(flow)
         parts = [dict(p) for p in flow]
         if open_text:
-            n = sum(1 for p in parts if p.get("type") == "text")
-            parts.append({"type": "text", "text": open_text, "stretch": n})
+            parts.append({"type": "text", "text": open_text, "stretch": self._next_stretch(parts)})
         if not parts:
             return False
         try:
@@ -532,7 +574,9 @@ class DurablePresentation:
             self._flow = flow
             self._written = parts
             self._pending = []
-            self._closed_len = closed_len
+            self._closed = closed
+            if self._arm_close:
+                self._speaking = False
             self._arm_close = False
             if thinking is not None:
                 self._thinking = None
@@ -849,6 +893,9 @@ async def _stream_langgraph_events(
     interrupted = False
     # The server began shutting down while this stream ran (FA-262).
     _stopped_for_shutdown = False
+    # Somebody ended this run on purpose: Stop, an abort, its chat going away.
+    # It has nothing to apologise for, and no card that could not be built.
+    _run_cut = False
     thread_id = tid or ""
     _snapshot_info: dict[str, Any] | None = None  # last snapshot_id/iteration from graph state
     # The model that answered, from the turn's checkpoint (``last_model``,
@@ -859,6 +906,7 @@ async def _stream_langgraph_events(
     # partial answer, every tool row and every reasoning note — and tool
     # rows were never persisted at all, at any point in the turn.
     _durable = DurablePresentation(session_id, reply_turn_id, thread_id)
+    await _durable.continue_turn()
     # The model's thinking text: sent to the page and kept with the turn only
     # when the owner asked to see it (agent/show_thinking.py). Each running
     # stretch of the turn is its own segment (a turn that pauses for
@@ -946,7 +994,7 @@ async def _stream_langgraph_events(
                     })
                     async for frame in _sse_attach_stream(
                         thread_id, session_id or "", 0,
-                        replay_is_history=True,
+                        replay_is_history=True, own_turn=reply_turn_id,
                     ):
                         yield frame
                     return
@@ -1120,12 +1168,10 @@ async def _stream_langgraph_events(
                                         })
                         if _resume_task.done():
                             break
-                        try:
-                            await asyncio.wait_for(
-                                asyncio.shield(_resume_task), timeout=0.25
-                            )
-                        except TimeoutError:
-                            pass
+                        # Never raises the run's own end: a run that failed or
+                        # was stopped has its last words in the queue still,
+                        # and the next round reads them before it leaves.
+                        await asyncio.wait({_resume_task}, timeout=0.25)
                         _now = time.monotonic()
                         if _now - _last_hb >= 8.0:
                             _last_hb = _now
@@ -1157,7 +1203,7 @@ async def _stream_langgraph_events(
                 _stream_done = False
                 # T1 watchdog: last-progress clock written by the pump on every
                 # queue put; read by _pump_watchdog to detect a stalled pump.
-                _progress = {"last": time.monotonic()}
+                _progress: dict[str, Any] = {"last": time.monotonic(), "reaped": False}
                 # T5: capture the live loop at registration time — the pump
                 # done_callback may fire from any thread, and
                 # asyncio.get_event_loop() is not safe there.
@@ -1223,6 +1269,7 @@ async def _stream_langgraph_events(
                             "(no events for %.0fs)",
                             thread_id[:12], DETACHED_TTL_S,
                         )
+                        _progress["reaped"] = True
                         pump_task.cancel()
                         return
 
@@ -1254,6 +1301,7 @@ async def _stream_langgraph_events(
                                 streamed_text=content_acc,
                                 interrupted=interrupted,
                                 reply_turn_id=reply_turn_id,
+                                cut=t.cancelled() and not _progress["reaped"],
                             ),
                             name=f"sse-persist:{thread_id[:12]}",
                         )
@@ -1308,6 +1356,8 @@ async def _stream_langgraph_events(
                             continue
                         if event is None:
                             _stream_completed = True
+                            _run_cut = bool(pump_task.cancelling()) and not (
+                                _timed_out_reply or _progress["reaped"])
                             break  # stream finished
                         if isinstance(event, TurnSegment):
                             # The budget cut the run; its reply ends the turn.
@@ -1556,8 +1606,11 @@ async def _stream_langgraph_events(
                                 # CRITICAL: LLMProvider uses custom httpx (not
                                 # BaseChatModel), so on_chat_model_stream never fires.
                                 # Surface final assistant text from graph state.
+                                # This turn's text only: until it has said
+                                # something, the chat's last answer is the
+                                # turn before's (live 2026-12-16).
                                 if not content_acc:
-                                    msg_content = _last_assistant_text(
+                                    msg_content = _this_turn_assistant_text(
                                         output.get("messages") or []
                                     )
                                     if msg_content:
@@ -1592,6 +1645,7 @@ async def _stream_langgraph_events(
                 # own ending: no reply is saved from here, nothing is judged.
                 logger.info("[SSE] thread=%s stream closed for shutdown (%d chars streamed); the turn "
                             "ends on its own", thread_id[:12], len(content_acc or ""))
+                await _durable.commit(content_acc, force=True)  # what was said so far; the turn stays open
                 yield await emit_j("done", _shutdown_done_payload())
                 return
 
@@ -1647,7 +1701,7 @@ async def _stream_langgraph_events(
                     if isinstance(_lm, str) and _lm.strip():
                         _answered_by = _lm.strip()
                     msgs = vals.get("messages") if isinstance(vals, dict) else None
-                    ckpt_text = _last_assistant_text(msgs or [])
+                    ckpt_text = _this_turn_assistant_text(msgs or [])
                     if ckpt_text and not _snap_next:
                         chosen = _user_facing_reply(ckpt_text)
                     else:
@@ -1790,7 +1844,7 @@ async def _stream_langgraph_events(
                                     exc_info=True,
                                 )
                         # Paused mid-graph but no parseable HITL payload
-                        if not interrupted and not content_acc:
+                        if not interrupted and not content_acc and not _run_cut:
                             logger.warning(
                                 "[SSE] Graph paused (next=%s) without HITL payload "
                                 "thread=%s — emitting recovery notice",
@@ -1811,7 +1865,7 @@ async def _stream_langgraph_events(
             # (skipped when the stream itself crashed — the error frame above
             # already told the client the turn failed; don't stack a second
             # generic notice on top of it)
-            if not content_acc and not interrupted and not stream_error:
+            if not content_acc and not interrupted and not stream_error and not _run_cut:
                 notice = (
                     "⚠️ No assistant text was returned for this turn "
                     "(model may have failed silently or only planned tools). "
@@ -1915,7 +1969,7 @@ async def _stream_langgraph_events(
                 "duration_ms": duration_ms,
                 "tokens_per_second": _rate,
                 "interrupted": interrupted,
-                "empty": (not content_acc and not interrupted),
+                "empty": (not content_acc and not interrupted and not _run_cut),
                 "content": content_acc or "",
                 "model": _done_model,
                 "turn_id": current_turn_id(),
@@ -1949,21 +2003,28 @@ async def _stream_langgraph_events(
             # not yet contain the reply it had just rendered. Awaited in a
             # thread: the order holds, and the loop serving every other
             # stream does not wait on the store's lock or Postgres.
-            await asyncio.to_thread(
-                _turn_runtime.persist_reply,
-                session_id,
-                reply_turn_id,
-                content_acc,
-                interrupted=interrupted,
-                thread_id=thread_id,
-                model=_done_model,
-                tokens=total_tokens,
-                cost=total_cost,
-                cost_known=_cost_known,
-                duration_ms=duration_ms,
-                tokens_per_second=_rate,
-                parts=pause_parts,
-            )
+            # A run cut before its first word has nothing to save: whoever cut
+            # it says on the row what became of the turn.
+            if _run_cut and not content_acc.strip():
+                from kazma_ui.reply_sink import close_reply_turn
+
+                await asyncio.to_thread(close_reply_turn, thread_id, session_id, reply_turn_id)
+            else:
+                await asyncio.to_thread(
+                    _turn_runtime.persist_reply,
+                    session_id,
+                    reply_turn_id,
+                    content_acc,
+                    interrupted=interrupted,
+                    thread_id=thread_id,
+                    model=_done_model,
+                    tokens=total_tokens,
+                    cost=total_cost,
+                    cost_known=_cost_known,
+                    duration_ms=duration_ms,
+                    tokens_per_second=_rate,
+                    parts=pause_parts,
+                )
             if interrupted:
                 # Pause is not a finished turn. Journal the card; do not
                 # emit terminal done. Attached clients wait; approve JSON
@@ -1985,7 +2046,7 @@ async def _stream_langgraph_events(
                     # which its own client has not seen -- live.
                     async for frame in _sse_attach_stream(
                         thread_id, session_id or "", max(0, head - 1),
-                        replay_is_history=False,
+                        replay_is_history=False, own_turn=reply_turn_id,
                     ):
                         yield frame
                 return
@@ -2027,7 +2088,10 @@ async def _stream_langgraph_events(
                 yield await emit_j("snapshot", _snapshot_info)
 
         except asyncio.CancelledError:
-            logger.info("SSE stream cancelled by client disconnect (thread=%s)", thread_id)
+            # A resumed run that was stopped leaves here. What it said since
+            # the last checkpoint is saved first: nothing else has it.
+            logger.info("SSE stream cancelled (thread=%s)", thread_id)
+            await _durable.commit(content_acc, force=True)
             raise
 
         except ThreadEnded:
@@ -2072,6 +2136,10 @@ async def _stream_langgraph_events(
                 interrupted=interrupted,
                 thread_id=thread_id,
                 allow_shrink=False,
+                # The stretches are in their places already. The whole run as
+                # one text does not start with the turn's earlier ones, and
+                # was kept beside them.
+                parts=[] if _durable.holds_text else None,
             )
             yield await emit_j("error", {"content": sanitize_error(exc)})
     finally:
@@ -2133,6 +2201,13 @@ def _frame_turn(frame: dict[str, Any]) -> str:
     return str((data or {}).get("turn_id") or "") if isinstance(data, dict) else ""
 
 
+def _ends_another_turn(frame: dict[str, Any], own_turn: str) -> bool:
+    """Whether *frame* is the end of a turn that is not *own_turn*. False for
+    a stream that follows the chat, and for an end that names no turn."""
+    named = _frame_turn(frame)
+    return bool(own_turn and named and named != own_turn) and _attach_frame_is_terminal(frame)
+
+
 #: How long an attached tab waits, once Kazma begins to stop, for the turn's
 #: own ``done`` to come through the journal: the producer sends it at its next
 #: event or wake (milliseconds), well inside uvicorn's graceful window (3 s
@@ -2181,8 +2256,15 @@ async def _sse_attach_stream(
     after_seq: int,
     *,
     replay_is_history: bool,
+    own_turn: str = "",
 ) -> AsyncGenerator[str, None]:
     """Reattach a reconnecting SSE client to a live (or finished) turn.
+
+    ``own_turn`` is the turn this stream was opened to read, when it was
+    opened for one. The journal is the chat's, and a turn that a newer message
+    replaced is still saving itself when the new one starts: its ``done``
+    ended the new message's stream, and closed the new reply while it ran
+    (2026-12-16). Another turn's end is not passed on and ends nothing here.
 
     ``replay_is_history`` says what the frames after ``after_seq`` that are
     already in the journal are to THIS client. For a reconnect they are
@@ -2255,7 +2337,7 @@ async def _sse_attach_stream(
         for frame in frames:
             if ended and ended.is_set():
                 return
-            if is_replayable(frame):
+            if is_replayable(frame) and not _ends_another_turn(frame, own_turn):
                 # Already journaled when this client attached: history for a
                 # reconnect, this turn's own opening frames for a sender.
                 yield _frame_from_journaled(frame, replay=replay_is_history)
@@ -2318,6 +2400,8 @@ async def _sse_attach_stream(
             if seq <= last_yielded:
                 continue  # emitted during the replay window — already served
             last_yielded = seq
+            if _ends_another_turn(frame, own_turn):
+                continue
             turn_id = _frame_turn(frame) or turn_id
             # Emitted while this client was attached: live, and a pending
             # approval in it must paint as one.

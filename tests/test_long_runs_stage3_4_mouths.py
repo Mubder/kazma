@@ -782,6 +782,9 @@ async def test_restart_parks_a_sending_tool_and_reattaches_research(tmp_path, mo
         return True, "continued"
 
     monkeypatch.setattr(tr, "continue_turn", _fake_continue)
+    # Telegram has registered: until it has, a start waits 30 s and looks
+    # again, and alone this test hung where another file had not left one.
+    monkeypatch.setattr(tr, "_continuer", object())
     tr._left.clear()
     snap = _FakeSnap(values={"messages": [], "task_status": "in_progress"})
     graph = _FakeGraph({send: snap, free: snap, research: snap})

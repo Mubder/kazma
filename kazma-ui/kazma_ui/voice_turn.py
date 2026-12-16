@@ -351,7 +351,7 @@ async def run_voice_user_turn(
     try:
         # The utterance's own turn, from before it started: live.
         async for frame in _sse_attach_stream(
-            thread_id, session_id, journal_head, replay_is_history=False,
+            thread_id, session_id, journal_head, replay_is_history=False, own_turn=reply_turn,
         ):
             parsed = _parse_sse_frame(frame)
             if parsed is None:

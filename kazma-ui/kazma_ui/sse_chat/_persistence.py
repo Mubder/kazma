@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 from kazma_ui.sse_chat import _helpers
 from kazma_ui.sse_chat._helpers import (
-    _last_assistant_text,
+    _this_turn_assistant_text,
     _user_facing_reply,
 )
 
@@ -78,7 +78,7 @@ def _snapshot_paused(snap: Any) -> bool:
 async def _persist_detached_reply(
     graph: Any, config: dict, session_id: str, thread_id: str,
     streamed_text: str = "", interrupted: bool = False,
-    reply_turn_id: str = "",
+    reply_turn_id: str = "", cut: bool = False,
 ) -> None:
     """Persist a DETACHED turn's reply — the client is gone, the graph ran on.
 
@@ -93,6 +93,8 @@ async def _persist_detached_reply(
     converge on ONE row no matter which of them lands first — the race that
     produced duplicate assistant bubbles (2026-08-28) is gone by
     construction rather than by ordering luck.
+
+    *cut*: the run was ended on purpose (``close_turn``).
     """
     try:
         from kazma_ui.turn_runtime import close_turn
@@ -105,6 +107,7 @@ async def _persist_detached_reply(
             turn_id=reply_turn_id,
             streamed_text=streamed_text,
             interrupted=interrupted,
+            cut=cut,
         )
         return
     except Exception:
@@ -305,7 +308,7 @@ async def _checkpoint_backfill_unanswered(session: Any) -> list[dict]:
             ),
             None,
         )
-        asst = _user_facing_reply(_last_assistant_text(vals.get("messages") or []))
+        asst = _user_facing_reply(_this_turn_assistant_text(vals.get("messages") or []))
         cp_last_role = ""
         if isinstance(cp_last, dict):
             cp_last_role = (cp_last.get("role") or cp_last.get("type") or "").lower()

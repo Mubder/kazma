@@ -111,6 +111,8 @@ INSTALL_DOORS: dict[str, str] = {
                             "install guard and is held to the workspace "
                             "(install_guard_boot.guarded_pytest_command)",
     "file_delete": "the path policy's write mode",
+    "file_restore": "the path policy's write mode for every file (FileCheckpointStore.plan): a "
+                    "file in the install is left out of the restore",
     "format_code": "the path policy's write mode; ruff runs in the workspace, with no cache",
     "shell_exec": "safety/shell_paths: a program other than a plain reader may not name a value "
                   "in the install, create a file there, move a folder holding it, run in it, "

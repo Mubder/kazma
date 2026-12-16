@@ -92,6 +92,9 @@ async def abort_turn(thread_id: str, graph_inst: Any, *, session_id: str = "") -
 
     # Drop any pending steers first so a stray drain/resume can't fire.
     clear_all_steers(thread_id)
+    from kazma_ui.reply_sink import current_reply_turn
+
+    turn_id = current_reply_turn(thread_id)  # before its run ends and closes it
     # Cancel the running pump (no-op if no turn is running).
     cancelled = cancel_turn(thread_id) is not None
 
@@ -106,7 +109,7 @@ async def abort_turn(thread_id: str, graph_inst: Any, *, session_id: str = "") -
         await _write_abandoned(graph_inst, thread_id)
         from kazma_ui.turn_runtime import close_aborted_turn
 
-        await close_aborted_turn(thread_id)  # never raises
+        await close_aborted_turn(thread_id, turn_id)  # never raises
         from kazma_core.agent.task_ledger import scrub_ledger_for_forget
 
         await asyncio.to_thread(

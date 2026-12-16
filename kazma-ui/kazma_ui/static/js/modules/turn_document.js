@@ -658,15 +658,26 @@
     return true;
   }
 
+  /** Whether two texts are one stretch, the shorter an earlier state of it. */
+  function sameStretchText(a, b) {
+    var one = String(a || '').trim();
+    var other = String(b || '').trim();
+    return one.indexOf(other) === 0 || other.indexOf(one) === 0;
+  }
+
   /**
    * Parts in event order: each text stretch keeps its place. An unkeyed
    * text (a legacy final, or the content column) updates the last stretch
    * instead of becoming a second answer. A reasoning blob already present
-   * as those stretches is not copied again.
+   * as those stretches is not copied again. A final text that becomes a
+   * stretch of its own is `placed`: when the run's own stretch comes for
+   * that number with other words, it takes the place and the answer goes on
+   * to the end. Mirrors turn_document.py:_merge_ordered.
    */
   function mergeOrdered(existing, incoming) {
     var out = [];
     var seen = {};
+    var moved = '';
     function atKey(key) {
       for (var i = 0; i < out.length; i++) {
         if (partKey(out[i]) === key) return i;
@@ -690,6 +701,13 @@
       if (at >= 0) {
         if (!replace) return;
         if (part.type === 'text') {
+          if (!!out[at].placed !== !!part.placed && !sameStretchText(out[at].text, part.text)) {
+            if (part.placed) { moved = String(part.text || ''); return; }
+            moved = String(out[at].text || '');
+            out.splice(at, 1);
+            out.push(part);
+            return;
+          }
           var copy = {};
           var k;
           for (k in out[at]) {
@@ -698,6 +716,7 @@
           copy.text = mergeLiveStretch(String(out[at].text || ''), 0, String(part.text || '')).live;
           copy.type = 'text';
           copy.stretch = stretchOf(part);
+          if (!part.placed) delete copy.placed;
           out[at] = copy;
         } else if (part.type === 'tool') out[at] = mergeToolPart(out[at], part);
         else if (part.type === 'hitl') out[at] = mergeHitlPart(out[at], part);
@@ -719,7 +738,7 @@
     var i;
     for (i = 0; i < existing.length; i++) add(existing[i], false);
     for (i = 0; i < incoming.length; i++) add(incoming[i], true);
-    var bare = unkeyedText(incoming) || unkeyedText(existing);
+    var bare = unkeyedText(incoming) || unkeyedText(existing) || moved.trim();
     if (!bare) return out;
     var stretches = [];
     var last = -1;
@@ -742,7 +761,7 @@
     var use = bare;
     if (prefix && bare.indexOf(prefix) === 0) use = bare.slice(prefix.length).trim();
     if (!use) return out;
-    var cur = String(out[last].text || '');
+    var cur = String(out[last].text || '').trim();
     // A tool already sits after this narration. The checkpoint's answer is
     // the next stretch, after that tool. Writing it into the narration left
     // the tool after the answer on reload (2026-12-09).
@@ -768,7 +787,7 @@
         var got = stretchOf(out[i]);
         if (got != null && got + 1 > nxtStretch) nxtStretch = got + 1;
       }
-      out.push({ type: 'text', text: use, stretch: nxtStretch });
+      out.push({ type: 'text', text: use, stretch: nxtStretch, placed: true });
       return out;
     }
     var doubled = use && cur.indexOf(use) === 0 && cur.slice(-use.length) === use
@@ -780,7 +799,7 @@
         var gotMore = stretchOf(out[i]);
         if (gotMore != null && gotMore + 1 > more) more = gotMore + 1;
       }
-      out.push({ type: 'text', text: use, stretch: more });
+      out.push({ type: 'text', text: use, stretch: more, placed: true });
       return out;
     }
     var nextText = doubled
@@ -923,6 +942,10 @@
       elapsedAtMs: 0,
       seen: {},
       status: 'streaming',
+      // A person stopped the turn: asked (`stopping`), and the server's word
+      // that it took (`stopped`, with status 'done'). Never set by a guess.
+      stopping: false,
+      stopped: false,
       model: '',
       stream: '',
       // The stretch streaming after the turn's first tool call. It is the
@@ -1335,7 +1358,10 @@
     var use = finalText;
     if (prefix && finalText.indexOf(prefix) === 0) use = finalText.slice(prefix.length).trim();
     if (!use) return;
-    var cur = String(parts[last].text || '');
+    // Trimmed, as the final text is: a live stretch after a tool starts with
+    // a blank line, and read with it the final copy of the same answer
+    // looked like another sentence and was drawn under it (2026-12-16).
+    var cur = String(parts[last].text || '').trim();
     if (!(use.indexOf(cur) === 0 || cur.indexOf(use) === 0)) {
       // A different sentence is the next stretch, not a rewrite of the
       // narration already on screen.
@@ -1371,6 +1397,8 @@
       elapsedAtMs: Number(doc.elapsedAtMs || 0),
       seen: {},
       status: doc.status || 'streaming',
+      stopping: !!doc.stopping,
+      stopped: !!doc.stopped,
       model: doc.model || '',
       stream: doc.stream || '',
       narrationLive: String(doc.narrationLive || ''),
@@ -1388,6 +1416,24 @@
     if (ev.turn_id && !next.turnId) next.turnId = String(ev.turn_id);
 
     var type = String(ev.type || '');
+    if (type === 'stop_requested' || type === 'stop_refused') {
+      next.stopping = type === 'stop_requested' && doc.status !== 'done';
+      return next;
+    }
+    if (type === 'stopped') {
+      next.stopping = false;
+      next.stopped = true;
+      next.narrationLive = '';
+      next.liveAck = 0;
+      next.status = 'done';
+      // The server released its approvals with it: none is still asking.
+      for (var sp = 0; sp < next.parts.length; sp++) {
+        if (next.parts[sp] && next.parts[sp].type === 'hitl' && next.parts[sp].state === 'pending') {
+          next.parts[sp] = mergeHitlPart(next.parts[sp], { type: 'hitl', state: 'denied' });
+        }
+      }
+      return next;
+    }
     if (type === 'hydrate') {
       // ── U05: an old snapshot cannot regress an authoritative revision ──
       // /messages and /status are fetched in parallel on every resync, and
@@ -1489,6 +1535,11 @@
       else if ((hState === 'approved' || hState === 'denied' || hState === 'inflight')
           && (ev.open || ev.pending)) next.status = 'streaming';
       else next.status = (ev.open || ev.pending) ? 'paused' : 'done';
+      if (ev.stopped) {
+        next.stopping = false;
+        next.stopped = true;
+        next.status = 'done';
+      }
       peelGluedText(next);
       return liftOpenStretch(next, ev);
     }
@@ -1722,6 +1773,7 @@
       model: msg.model || '',
       open: msg.open,
       pending: msg.pending,
+      stopped: msg.stopped,
       // Carried so a later resync can tell this snapshot's age. A row from
       // before revisions existed reads as 0, which is older than anything.
       rev: msg.rev,

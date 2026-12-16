@@ -56,6 +56,52 @@ def test_with_a_registered_worker_auto_is_offered_not_chosen(three_templates):
     assert card == "Stopped"
 
 
+def _spawned_worker():
+    """The worker a finished on-demand task leaves: the real autoscaler made
+    it for the task, and it waits there for the next one until it is reaped."""
+    from kazma_ui.services import get_swarm_service
+
+    worker = get_swarm_service().get_autoscaler().maybe_scale("explain how tides work")
+    assert worker is not None and worker.auto_spawned is True
+    return worker
+
+
+def _card(html: str) -> str:
+    return re.search(r'id="metric-swarm-status"[^>]*>([^<]*)<', html).group(1)
+
+
+def test_after_an_on_demand_task_the_swarm_is_ready_again():
+    """The page said "Stopped, swarm idle" once the task had finished: the
+    worker made for it counted as one of the operator's own, stopped."""
+    client = _build_client()
+    assert client.get("/api/swarm/status").json()["on_demand"] is True
+    _spawned_worker()
+    status = client.get("/api/swarm/status").json()
+    assert (status["count"], status["started"], status["on_demand"]) == (1, False, True)
+    html = client.get("/swarm").text
+    assert _card(html) == "On demand"
+    assert _auto_boxes(html) == {"selected_workers": True, "play_selected_workers": True}
+
+
+def test_a_real_stop_keeps_its_word():
+    """The operator's own worker, stopped, beside a spawned one: stopped."""
+    client = _build_client()
+    _spawned_worker()
+    _add_workers(client, "alpha")
+    assert client.get("/api/swarm/status").json()["on_demand"] is False
+    assert _card(client.get("/swarm").text) == "Stopped"
+
+
+def test_a_real_failure_keeps_its_word(monkeypatch):
+    """A spawned worker whose breaker opened takes no task until it closes."""
+    client = _build_client()
+    failing = _spawned_worker().name
+    monkeypatch.setattr(SwarmService, "get_circuit_breaker_status", lambda self, name: {
+        "state": "open" if name == failing else "closed", "consecutive_failures": 5})
+    assert client.get("/api/swarm/status").json()["on_demand"] is False
+    assert _card(client.get("/swarm").text) == "Stopped"
+
+
 def test_without_templates_nothing_is_ready(monkeypatch):
     monkeypatch.setattr(SwarmService, "template_count", lambda self: 0)
     html = _build_client().get("/swarm").text

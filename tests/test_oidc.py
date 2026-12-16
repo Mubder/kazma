@@ -92,18 +92,39 @@ def _unsigned_forged(claims: dict[str, Any] | None = None) -> str:
     return f"{header}.{body}.{sig}"
 
 
+def _jwks(public_key) -> dict[str, Any]:
+    """The key set an identity provider publishes for *public_key*."""
+    from jwt.algorithms import RSAAlgorithm
+
+    key = RSAAlgorithm.to_jwk(public_key, as_dict=True)
+    return {"keys": [{**key, "kid": "k1", "use": "sig", "alg": "RS256"}]}
+
+
+class _Provider:
+    """The identity provider behind :func:`oidc._oidc_request`: an answer per
+    endpoint, and what was asked. An endpoint with no answer must not be asked."""
+
+    def __init__(self, **answers: Any) -> None:
+        self.answers = answers
+        self.asked: list[tuple[str, str, dict[str, Any]]] = []
+
+    async def __call__(self, method, url, cfg, what, *, headers=None, data=None):
+        oidc_mod._endpoint_kind(url, cfg, what)
+        self.asked.append((method, url, {"headers": headers or {}, "data": data or {}}))
+        answer = self.answers.get(url.rsplit("/", 1)[-1])
+        if answer is None:
+            raise AssertionError(f"{what} must not be asked ({url})")
+        return answer if isinstance(answer, _Resp) else _Resp(200, answer)
+
+
+def _provider(monkeypatch, **answers: Any) -> _Provider:
+    provider = _Provider(**answers)
+    monkeypatch.setattr(oidc_mod, "_oidc_request", provider)
+    return provider
+
+
 def _patch_jwks(monkeypatch, public_key) -> None:
-    class _Key:
-        key = public_key
-
-    class _Client:
-        def __init__(self, uri, *a, **k):
-            self.uri = uri
-
-        def get_signing_key_from_jwt(self, token):
-            return _Key()
-
-    monkeypatch.setattr("jwt.PyJWKClient", _Client)
+    _provider(monkeypatch, jwks=_jwks(public_key))
 
 
 def _disc(**extra: Any) -> dict[str, Any]:
@@ -280,30 +301,19 @@ async def test_exchange_code_verified_id_token(rsa_keys, oidc_env, monkeypatch) 
     _install_store(monkeypatch)
     token = _rs_token(priv)
 
-    class _Client:
-        def __init__(self, *a, **k):
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *a):
-            return False
-
-        async def post(self, url, data=None):
-            return _Resp(200, {"id_token": token, "token_type": "Bearer", "expires_in": 3600})
-
-        async def get(self, url, headers=None):
-            raise AssertionError("userinfo must not run when id_token verifies")
+    # No userinfo answer: it must not be asked when the id_token verifies.
+    provider = _provider(monkeypatch, jwks=_jwks(pub), token={
+        "id_token": token, "token_type": "Bearer", "expires_in": 3600})
 
     monkeypatch.setattr(oidc_mod, "fetch_discovery", AsyncMock(return_value=_disc()))
-    monkeypatch.setattr(oidc_mod.httpx, "AsyncClient", _Client)
 
     result = await exchange_code("code", "st", bound_state="st")
     assert result["user_id"] == "user-1"
     assert result["username"] == "op"
     assert result["role"] == "operator"
     assert result["claims"]["sub"] == "user-1"
+    sent = next(a for a in provider.asked if a[1].endswith("/token"))
+    assert sent[0] == "POST" and sent[2]["data"]["client_secret"] == CLIENT_SECRET
 
 
 async def test_exchange_code_rejects_unverified_id_token(
@@ -313,31 +323,14 @@ async def test_exchange_code_rejects_unverified_id_token(
     _patch_jwks(monkeypatch, pub)
     _install_store(monkeypatch)
 
-    class _Client:
-        def __init__(self, *a, **k):
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *a):
-            return False
-
-        async def post(self, url, data=None):
-            return _Resp(
-                200,
-                {
-                    "id_token": _unsigned_forged(_claims(role="admin", sub="attacker")),
-                    "access_token": "atk",
-                    "token_type": "Bearer",
-                },
-            )
-
-        async def get(self, url, headers=None):
-            raise AssertionError("must not fall through to userinfo after a bad id_token")
+    # No userinfo answer: no falling through to it after a bad id_token.
+    _provider(monkeypatch, jwks=_jwks(pub), token={
+        "id_token": _unsigned_forged(_claims(role="admin", sub="attacker")),
+        "access_token": "atk",
+        "token_type": "Bearer",
+    })
 
     monkeypatch.setattr(oidc_mod, "fetch_discovery", AsyncMock(return_value=_disc()))
-    monkeypatch.setattr(oidc_mod.httpx, "AsyncClient", _Client)
 
     with pytest.raises(PermissionError, match="verification failed"):
         await exchange_code("code", "st", bound_state="st")
@@ -346,56 +339,26 @@ async def test_exchange_code_rejects_unverified_id_token(
 async def test_exchange_code_userinfo_only_without_id_token(oidc_env, monkeypatch) -> None:
     _install_store(monkeypatch)
 
-    class _Client:
-        def __init__(self, *a, **k):
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *a):
-            return False
-
-        async def post(self, url, data=None):
-            return _Resp(200, {"access_token": "atk", "token_type": "Bearer"})
-
-        async def get(self, url, headers=None):
-            assert "userinfo" in url
-            assert headers and headers.get("Authorization") == "Bearer atk"
-            return _Resp(
-                200,
-                {"sub": "ui-9", "email": "ui@example.com", "role": "admin"},
-            )
+    provider = _provider(
+        monkeypatch, token={"access_token": "atk", "token_type": "Bearer"},
+        userinfo={"sub": "ui-9", "email": "ui@example.com", "role": "admin"})
 
     monkeypatch.setattr(oidc_mod, "fetch_discovery", AsyncMock(return_value=_disc()))
-    monkeypatch.setattr(oidc_mod.httpx, "AsyncClient", _Client)
 
     result = await exchange_code("code", "st", bound_state="st")
     assert result["user_id"] == "ui-9"
     assert result["role"] == "admin"
+    asked = next(a for a in provider.asked if a[1].endswith("/userinfo"))
+    assert asked[2]["headers"] == {"Authorization": "Bearer atk"}
 
 
 async def test_exchange_code_userinfo_http_error(oidc_env, monkeypatch) -> None:
     _install_store(monkeypatch)
 
-    class _Client:
-        def __init__(self, *a, **k):
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *a):
-            return False
-
-        async def post(self, url, data=None):
-            return _Resp(200, {"access_token": "atk"})
-
-        async def get(self, url, headers=None):
-            return _Resp(401, {"error": "invalid_token"}, text="invalid_token")
+    _provider(monkeypatch, token={"access_token": "atk"},
+              userinfo=_Resp(401, {"error": "invalid_token"}, text="invalid_token"))
 
     monkeypatch.setattr(oidc_mod, "fetch_discovery", AsyncMock(return_value=_disc()))
-    monkeypatch.setattr(oidc_mod.httpx, "AsyncClient", _Client)
 
     with pytest.raises(PermissionError, match="userinfo failed"):
         await exchange_code("code", "st", bound_state="st")
@@ -404,24 +367,10 @@ async def test_exchange_code_userinfo_http_error(oidc_env, monkeypatch) -> None:
 async def test_exchange_code_no_identity(oidc_env, monkeypatch) -> None:
     _install_store(monkeypatch)
 
-    class _Client:
-        def __init__(self, *a, **k):
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *a):
-            return False
-
-        async def post(self, url, data=None):
-            return _Resp(200, {"token_type": "Bearer"})
-
-        async def get(self, url, headers=None):
-            raise AssertionError("no userinfo without access_token")
+    # No userinfo answer: it is not asked without an access token.
+    _provider(monkeypatch, token={"token_type": "Bearer"})
 
     monkeypatch.setattr(oidc_mod, "fetch_discovery", AsyncMock(return_value=_disc()))
-    monkeypatch.setattr(oidc_mod.httpx, "AsyncClient", _Client)
 
     with pytest.raises(PermissionError, match="no verifiable identity"):
         await exchange_code("code", "st", bound_state="st")
@@ -461,48 +410,29 @@ async def test_the_id_token_is_held_to_the_configured_issuer(oidc_env, rsa_keys,
         await _verify_id_token(token, _disc(issuer=other), oidc_env)
 
 
-async def test_a_discovery_document_naming_another_issuer_is_refused(monkeypatch):
-    import httpx
-
-    async def get(self, url, *a, **k):
-        return httpx.Response(200, json=_disc(issuer="https://elsewhere.example"),
-                              request=httpx.Request("GET", url))
-
-    monkeypatch.setattr(httpx.AsyncClient, "get", get)
+async def test_a_discovery_document_naming_another_issuer_is_refused(oidc_env, monkeypatch):
+    _provider(monkeypatch, **{"openid-configuration": _disc(issuer="https://elsewhere.example")})
     with pytest.raises(PermissionError):
         await oidc_mod.fetch_discovery(ISSUER)
 
-    async def same(self, url, *a, **k):
-        return httpx.Response(200, json=_disc(issuer=ISSUER + "/"),
-                              request=httpx.Request("GET", url))
-
-    monkeypatch.setattr(httpx.AsyncClient, "get", same)
+    _provider(monkeypatch, **{"openid-configuration": _disc(issuer=ISSUER + "/")})
     assert (await oidc_mod.fetch_discovery(ISSUER))["issuer"] == ISSUER + "/"
 
 
-async def test_the_key_set_is_fetched_off_the_event_loop(oidc_env, rsa_keys, monkeypatch):
-    """PyJWT's key client reads the JWKS over urllib: a blocking read, on
-    the event loop until 2026-11-16 (a stall per sign-in)."""
-    import asyncio
-    import threading
+async def test_the_key_set_is_never_read_by_pyjwts_own_fetch(oidc_env, rsa_keys, monkeypatch):
+    """PyJWT's key client reads the address over urllib: a blocking read on
+    the event loop until 2026-11-16, and an address nothing had checked."""
+    import urllib.request
 
+    def refuse(*_a, **_k):
+        raise AssertionError("PyJWT asked the key set's address itself")
+
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", refuse)
     priv, pub = rsa_keys
-    loop_thread = threading.get_ident()
-    seen: list[int] = []
-
-    class _Key:
-        key = pub
-
-    class _Client:
-        def __init__(self, uri, *a, **k):
-            pass
-
-        def get_signing_key_from_jwt(self, token):
-            seen.append(threading.get_ident())
-            return _Key()
-
-    monkeypatch.setattr("jwt.PyJWKClient", _Client)
+    _patch_jwks(monkeypatch, pub)
     claims = await _verify_id_token(_rs_token(priv), _disc(), oidc_env)
     assert claims["sub"] == "user-1"
-    assert seen and seen[0] != loop_thread
-    assert asyncio.get_running_loop()
+    # An unknown key is looked for once more: in the same set, not over urllib.
+    _provider(monkeypatch, jwks={"keys": [{**_jwks(pub)["keys"][0], "kid": "another"}]})
+    with pytest.raises(PermissionError, match="verification failed"):
+        await _verify_id_token(_rs_token(priv), _disc(), oidc_env)

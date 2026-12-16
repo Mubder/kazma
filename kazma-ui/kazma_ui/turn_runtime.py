@@ -114,8 +114,9 @@ def _snapshot_paused(snap: Any) -> bool:
         return False
 
 
-async def close_aborted_turn(thread_id: str) -> bool:
-    """Close the reply turn /abort cancelled. Never raises.
+async def close_aborted_turn(thread_id: str, turn_id: str = "") -> bool:
+    """Close the reply turn /abort cancelled. Never raises. *turn_id* is the
+    turn that was open before the cancel, whose run may have closed it since.
 
     The cancelled run saves its row open (interrupted) and nothing closed it:
     the turn-liveness watchdog reported it stuck ten minutes later and a page
@@ -124,7 +125,7 @@ async def close_aborted_turn(thread_id: str) -> bool:
     from kazma_core.agent.steer import ABORTED_ANSWER
     from kazma_ui.reply_sink import current_reply_turn
 
-    turn_id = current_reply_turn(thread_id)
+    turn_id = turn_id or current_reply_turn(thread_id)
     if not thread_id or not turn_id:
         return False
     return await asyncio.to_thread(_close_aborted, thread_id, turn_id, ABORTED_ANSWER)
@@ -136,8 +137,12 @@ def _close_aborted(thread_id: str, turn_id: str, note: str) -> bool:
     session_id = resolve_session_id(thread_id)
     if not session_id:
         return False
-    return persist_reply(session_id, turn_id, note, interrupted=False,
-                         thread_id=thread_id, parts=[], allow_shrink=False)
+    saved = persist_reply(session_id, turn_id, note, interrupted=False,
+                          thread_id=thread_id, parts=[], allow_shrink=False)
+    from kazma_ui.reply_sink import mark_reply_stopped
+
+    stopped = mark_reply_stopped(session_id, thread_id, turn_id)
+    return saved or stopped  # either write closed the row
 
 
 def persist_reply(
@@ -205,7 +210,8 @@ def persist_reply(
         )
         if not open_turn:
             if ok:
-                close_reply_turn(thread_id)
+                # This turn, never a newer one the thread has opened since.
+                close_reply_turn(thread_id, turn_id=reply_turn_id)
             else:
                 close_reply_turn(thread_id, session_id, reply_turn_id)
         # Say what the store answered (FA-108): "persisted" was logged for a
@@ -375,11 +381,16 @@ async def close_turn(
     streamed_text: str = "",
     activity: list[dict[str, Any]] | None = None,
     interrupted: bool | None = None,
+    cut: bool = False,
 ) -> bool:
     """Project checkpoint + streamed text into SessionStore. Never raises.
 
     Called after every graph settlement (complete, HITL pause, auto-deny
     resume, disconnect). Same ``turn_id`` converges on one row.
+
+    *cut*: somebody ended the run (Stop, an abort, a newer message, its chat
+    going away). With no word said there is nothing to save and nothing
+    failed: the turn is closed, and whoever ended it says why.
     """
     try:
         thread_id = _thread_id_of(config, thread_id)
@@ -509,6 +520,11 @@ async def close_turn(
             # is the answer even when the streamed narration is longer —
             # longer-wins stays only for cancelled turns (2026-08-27).
             text = resolve_reply_text(asst, streamed_text, terminal=not interrupted)
+        if cut and not text:
+            from kazma_ui.reply_sink import close_reply_turn
+
+            await asyncio.to_thread(close_reply_turn, thread_id, session_id, turn_id)
+            return False
         if not text and not interrupted:
             text = (
                 "⚠️ Your previous turn finished without producing a reply "

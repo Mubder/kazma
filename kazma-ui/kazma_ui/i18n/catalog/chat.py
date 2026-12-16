@@ -153,29 +153,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Thoughts",
     },
     # A step's tool, as the chat's steps name it (chat.js _TOOL_FRIENDLY).
-    "chat.tool_search": {"ar": "بحث في الويب", "en": "Searched the web"},
-    "chat.tool_read_page": {"ar": "قرأ صفحة", "en": "Read a page"},
-    "chat.tool_save_page": {"ar": "حفظ صفحة", "en": "Saved a page"},
-    "chat.tool_crawl_site": {"ar": "تصفّح موقع", "en": "Crawled a site"},
-    "chat.tool_crawl_page": {"ar": "تصفّح صفحة", "en": "Crawled a page"},
-    "chat.tool_kb_ingest": {"ar": "أضاف إلى المكتبة", "en": "Added to the library"},
-    "chat.tool_kb_crawl": {"ar": "تصفّح إلى المكتبة", "en": "Crawled into the library"},
-    "chat.tool_kb_search": {"ar": "بحث في المكتبة", "en": "Searched the library"},
-    "chat.tool_kb_create": {"ar": "أنشأ مكتبة", "en": "Created a library"},
-    "chat.tool_kb_list": {"ar": "عرض المكتبات", "en": "Listed libraries"},
-    "chat.tool_read_file": {"ar": "قرأ ملفًا", "en": "Read a file"},
-    "chat.tool_write_file": {"ar": "كتب ملفًا", "en": "Wrote a file"},
-    "chat.tool_delete_file": {"ar": "حذف ملفًا", "en": "Deleted a file"},
-    "chat.tool_list_files": {"ar": "عرض الملفات", "en": "Listed files"},
-    "chat.tool_find_files": {"ar": "بحث عن ملفات", "en": "Found files"},
-    "chat.tool_shell": {"ar": "شغّل أمرًا", "en": "Ran a command"},
-    "chat.tool_code": {"ar": "شغّل شيفرة", "en": "Ran code"},
-    "chat.tool_python": {"ar": "شغّل بايثون", "en": "Ran Python"},
-    "chat.tool_clock": {"ar": "تحقّق من الساعة", "en": "Checked the clock"},
-    "chat.tool_digest": {"ar": "استخلاص", "en": "Digest"},
-    "chat.tool_chunks": {"ar": "المقاطع", "en": "Chunks"},
-    "chat.tool_chunk": {"ar": "مقطع", "en": "Chunk"},
-    "chat.tool_summarize": {"ar": "تلخيص", "en": "Summarize"},
     "chat.waiting_server": {
         "ar": "بانتظار الخادم…",
         "en": "Waiting for the server…",
@@ -301,8 +278,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Characters typed",
     },
     "chat.context_size_hint": {
-        "ar": "تقدير حجم سياق المحادثة",
-        "en": "Conversation context estimate",
+        "ar": "حجم ما أُرسل إلى النموذج في آخر استدعاء",
+        "en": "What the last call to the model was sent",
     },
     "chat.continuing_after_deny": {
         "ar": "جارٍ المتابعة بعد الرفض…",
@@ -990,6 +967,18 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "بعض طلبات هذه المحادثة إلى النموذج ليس لها سعر معروف. حدّده في الإعدادات ← المزودون والموصلات ← النماذج ← تفاصيل النماذج.",
         "en": "Some of this chat’s model calls have no known price. Set it in Settings → Providers & Connectors → Models → Model details.",
     },
+    "chat.ctx_sent": {
+        "ar": "أُرسل إلى النموذج في آخر استدعاء: {tokens} (التعليمات والأدوات والذاكرة وهذه المحادثة)",
+        "en": "Sent to the model in the last call: {tokens} (instructions, tools, memory and this conversation)",
+    },
+    "chat.ctx_estimate": {
+        "ar": "تقدير ~{n}",
+        "en": "~{n} estimated",
+    },
+    "chat.ctx_estimate_title": {
+        "ar": "تقدير من النص الظاهر وحده: {size}. يظهر الحجم الحقيقي لما يُرسل إلى النموذج بعد جوابه التالي.",
+        "en": "Estimated from the visible text only: {size}. What the model is really sent shows after its next answer.",
+    },
     "chat.ctx_unit": {
         "ar": "سياق",
         "en": "ctx",
@@ -1386,8 +1375,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Failed",
     },
     "chat.phase_cancelled": {
-        "ar": "أُلغي",
-        "en": "Cancelled",
+        "ar": "توقف",
+        "en": "Stopped",
     },
     "chat.phase_recovering": {
         "ar": "جارٍ الاستعادة…",

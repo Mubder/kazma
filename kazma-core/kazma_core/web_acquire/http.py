@@ -221,7 +221,7 @@ async def fetch_public(
             get_scraping_client,
             follow_redirects=False, timeout=timeout,
             headers={"Accept-Encoding": "gzip, deflate", **(headers or {})},
-            rotate_ua=True, pin_hosts=pins if not via_proxy else None,
+            rotate_ua=True, pin_hosts=pins,
             trust_env=False, proxy=proxy_url,
         ) as client:
             for hop in range(max_redirects + 1):
@@ -231,13 +231,13 @@ async def fetch_public(
                     raise SSRFError("Redirect cycle detected.")
                 seen.add(current)
                 from kazma_core.web_acquire import dns_worker
+                from kazma_core.web_acquire.endpoint_transport import address_for_proxy
 
                 ips = await dns_worker.validate_public_url(current, validator=validate_url)
                 host = (urlsplit(current).hostname or "").lower()
                 if not ips:
                     raise SSRFError("No validated public address for acquisition.")
-                if not via_proxy:
-                    pins[host] = ips[0]
+                pins[host] = address_for_proxy(ips) if via_proxy else ips[0]
                 response, text, truncated = await read_capped(
                     client, current, max_bytes, validated_ips=ips,
                     via_proxy=via_proxy, require_peer=True,

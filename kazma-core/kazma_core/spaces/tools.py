@@ -169,7 +169,7 @@ SPACE = frozenset({
     "email_analyze", "email_categorize", "email_delete", "email_get", "email_list",
     "email_send", "execute_db_query", "export_session", "file_append",
     "file_apply_patch", "file_apply_patch_set", "file_delete", "file_list", "file_read",
-    "file_search", "file_write", "find_free_slots", "generate_docx",
+    "file_restore", "file_search", "file_write", "find_free_slots", "generate_docx",
     "generate_markdown_doc", "generate_pdf", "generate_pptx", "generate_xlsx",
     "handoff_to_worker", "hijri_convert", "insert_diacritics", "inspect_db_schema",
     "knowledge_create_library", "knowledge_ingest_site", "knowledge_ingest_url",

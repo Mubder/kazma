@@ -42,6 +42,9 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
+#: Whether the agent's commits carry the bot's name. A boolean.
+BOT_ENABLED_KEY = "git.bot_identity.enabled"
+
 _DEFAULT_BOT_NAME = "Kazma Agent"
 _DEFAULT_BOT_EMAIL = "kazma-agent[bot]@users.noreply.github.com"
 
@@ -79,9 +82,13 @@ def _read_config() -> dict[str, Any]:
         if app_key_path:
             merged["app_private_key_path"] = app_key_path
 
-        bot_enabled = store.get("git.bot_identity.enabled")
+        bot_enabled = store.get(BOT_ENABLED_KEY)
         if bot_enabled is not None:
-            merged["enabled"] = bool(bot_enabled)
+            # Installs hold the text "true"/"false" from before the switch
+            # was written as a boolean; the text "false" is off.
+            from kazma_core.settings_validation import switch_is_on
+
+            merged["enabled"] = switch_is_on(bot_enabled)
         bot_name = store.get("git.bot_identity.name")
         if bot_name:
             merged["name"] = bot_name

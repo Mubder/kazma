@@ -992,7 +992,7 @@ function ideApp() {
         var data = await this._post('/api/ide/checkpoints/' + encodeURIComponent(cid) + '/restore', {});
         if (data.ok) {
           this.toast(this._tx('ide.toast_restored_path', 'Restored {path}', { path: cid.slice(0, 8) }), true);
-          this.showResult(this._tx('ide.res_restore', 'Restore'), (data.paths || []).join('\n') || this._tx('ide.ok', 'OK'));
+          this.showResult(this._tx('ide.res_restore', 'Restore'), (data.changes || []).join('\n') || this._tx('ide.ok', 'OK'));
           if (this.currentFile) this.openFile(this.currentFile);
         } else {
           this.toast(this._tx('ide.res_restore_failed', 'Restore failed'), false);

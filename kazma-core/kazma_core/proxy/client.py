@@ -189,9 +189,11 @@ def get_scraping_client(
     When no proxy provider is selected (the default), this returns a plain
     client — identical behavior to before, so non-users see no change.
 
-    ``pin_hosts`` (audit H-7) is a live hostname→IP map used only on the
-    **direct** path. A configured proxy skips the pin transport so CONNECT
-    still targets the proxy. Callers still run ``assert_peer_public``.
+    ``pin_hosts`` (audit H-7) is a live hostname→checked-IP map. Direct, the
+    socket goes to that address; through a proxy, the proxy is asked for that
+    address and never for the name (``web_acquire.endpoint_transport``), and a
+    host the map does not name is checked there. Callers still run
+    ``assert_peer_public``.
     """
     common = _client_common_kwargs(
         follow_redirects=follow_redirects,
@@ -221,7 +223,7 @@ def get_scraping_client(
                 raise AcquisitionError(FetchErrorCode.ROUTING, 'Custom proxy transports/mounts cannot bypass the owned endpoint boundary.')
             # Put the proxy on this transport, rather than a client mount
             # that would bypass its bounded endpoint DNS backend.
-            common['transport'] = EndpointAsyncTransport(proxy=common.pop('proxy'), verify=common['verify'])
+            common['transport'] = EndpointAsyncTransport(proxy=common.pop('proxy'), pins=pin_hosts, verify=common['verify'])
         return httpx.AsyncClient(**common)
     except (ImportError, ValueError, httpx.InvalidURL):
         if not proxy_route:

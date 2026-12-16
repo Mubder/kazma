@@ -218,10 +218,23 @@ function registerAgentStore() {
         if (chat && typeof chat.pauseForApproval === 'function') {
           chat.pauseForApproval(this.pendingApproval);
         }
-        return;
+        return false;
       }
       this._turnActive = false;
       if (chat && typeof chat.endTurn === 'function') chat.endTurn();
+      return true;
+    },
+    /** A turn ends once. Its end arrives as `done` and again as
+     *  `turn_complete`; the second one ended the NEXT turn when a message was
+     *  sent between them: that turn ran on with no Stop (2026-12-16). */
+    _endTurnOnce(turnId) {
+      const id = String(turnId || '');
+      this._endedTurns = this._endedTurns || [];
+      if (id && this._endedTurns.indexOf(id) !== -1) return;
+      if (this._endTurn() && id) {
+        this._endedTurns.push(id);
+        if (this._endedTurns.length > 50) this._endedTurns.shift();
+      }
     },
     _pauseForApproval(approval) {
       this.isThinking = false;
@@ -1038,7 +1051,7 @@ function registerAgentStore() {
             try { window.KazmaChat.applyTurnStats(data || {}); } catch (e) { /* stats must never break the turn */ }
           }
           if (!this.pendingApproval) {
-            this._endTurn();
+            this._endTurnOnce((data && data.interrupted) ? '' : ((data && data.turn_id) || frame.turn_id));
           }
           break;
         }

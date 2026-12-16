@@ -462,6 +462,12 @@ are required in addition to the settings below.
   - **UA rotation** — curated pool in `proxy/client.py::USER_AGENT_POOL`.
   - **429/403 retry with backoff** (1.5 s, 3 s) on the `read_url` httpx path.
 - **Scraping-scoped only.** The proxy never touches LLM API calls.
+- **The proxy gets a page's address, not its name.** Kazma checks that a site's address is
+  public and asks the proxy for a tunnel to exactly that address, with the site's
+  own name inside it (Host, TLS and its certificate). A name that resolves
+  differently inside the proxy's network is never used. The proxy must allow
+  tunnels (`CONNECT`) to port 443, and to port 80 for plain `http` pages. Web search
+  asks its own few services (Bing, Wikipedia, your SearXNG) by name.
 - **Graceful degradation** — unconfigured provider = direct; fetch does not hard-fail only because proxy is off.
 - **Adding future providers** (BrightData, Oxylabs) = one class under `proxy/` +
   one registry line + one Settings dropdown option.

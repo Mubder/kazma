@@ -410,6 +410,7 @@ jobs:
         with:
           extras: test
           groups: ci-light
+      - uses: ./.github/actions/docker-hub-mirror
       - name: Build the worker and broker images
         run: |
           docker version --format 'engine {{.Server.Version}} {{.Server.Os}}/{{.Server.Arch}}'
@@ -457,7 +458,7 @@ jobs:
     # mode, all untested (audit 2026-09-16 F-7).
     services:
       postgres:
-        image: postgres:18
+        image: mirror.gcr.io/library/postgres:18  # Docker Hub's image (.github/actions/docker-hub-mirror)
         env:
           POSTGRES_USER: kazma
           POSTGRES_PASSWORD: kazma
@@ -599,7 +600,7 @@ jobs:
     # image the pgvector job pins, by digest.
     services:
       postgres:
-        image: pgvector/pgvector:0.8.7-pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
+        image: mirror.gcr.io/pgvector/pgvector:0.8.7-pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
         env:
           POSTGRES_USER: kazma
           POSTGRES_PASSWORD: kazma
@@ -655,7 +656,7 @@ jobs:
     services:
       postgres:
         # pgvector 0.8.7 on Postgres 18 (the tag pg18 on 2026-11-12), pinned.
-        image: pgvector/pgvector:0.8.7-pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
+        image: mirror.gcr.io/pgvector/pgvector:0.8.7-pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
         env:
           POSTGRES_USER: kazma
           POSTGRES_PASSWORD: kazma
@@ -712,7 +713,7 @@ jobs:
       - name: Start a throwaway Postgres the drill may stop
         run: |
           docker run -d --name kazma-drill-pg -e POSTGRES_USER=kazma -e POSTGRES_PASSWORD=kazma \
-            -e POSTGRES_DB=kazma_drill -p 5433:5432 postgres:18
+            -e POSTGRES_DB=kazma_drill -p 5433:5432 mirror.gcr.io/library/postgres:18
           for _ in $(seq 1 30); do docker exec kazma-drill-pg pg_isready -U kazma && break; sleep 2; done
       - name: Backup and restore drills (GATE, no skips)
         run: |

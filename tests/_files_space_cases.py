@@ -193,6 +193,23 @@ def _in_world(run: Callable[[World], None]) -> Callable[[Matrix], None]:
 
 # ── tools that take a path ───────────────────────────────────────────────
 
+def _checkpoint_of(path: str) -> dict[str, Any]:
+    """A checkpoint that holds *path*, as a restore is asked for it."""
+    import json
+    import uuid
+
+    from kazma_core.ide.file_checkpoints import get_file_checkpoint_store
+
+    cid = uuid.uuid4().hex
+    with get_file_checkpoint_store()._connect() as conn:
+        conn.execute(
+            "INSERT INTO file_checkpoints (id, thread_id, workspace_root, created_at, reason, files_json) "
+            "VALUES (?, '', '', 0, 'planted', ?)",
+            (cid, json.dumps([{"path": path, "missing": False, "content": "restored by A", "sha256": ""}])),
+        )
+    return {"checkpoint_id": cid}
+
+
 #: tool -> (the planted file it is pointed at, kwargs for a path). A
 #: ``None`` file means the folder itself.
 _PATH_TOOLS: dict[str, tuple[str | None, Callable[[str], dict[str, Any]]]] = {
@@ -205,6 +222,7 @@ _PATH_TOOLS: dict[str, tuple[str | None, Callable[[str], dict[str, Any]]]] = {
     "file_apply_patch_set": ("note.md", lambda p: {
         "patches": [{"path": p, "old_string": "word", "new_string": "changed"}], "verify": False}),
     "file_delete": ("note.md", lambda p: {"path": p}),
+    "file_restore": ("note.md", _checkpoint_of),
     "send_file": ("note.md", lambda p: {"file_path": p}),
     "analyze_image": ("pic.png", lambda p: {"image_path": p}),
     "analyze_local_image": ("pic.png", lambda p: {"path": p}),

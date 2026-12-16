@@ -11,11 +11,22 @@ Configure::
     KAZMA_OIDC_DEFAULT_ROLE=operator
     # optional: the claim naming the user's Kazma tenant (off by default)
     KAZMA_OIDC_TENANT_CLAIM=tenant
+    # optional: other hosts the provider's endpoints may be on
+    KAZMA_OIDC_ENDPOINT_HOSTS=auth.example.com
 
 Flow: browser → /api/auth/oidc/start → IdP → /api/auth/oidc/callback
 → opaque kazma-session with bound username/role.
 
 Does not require a heavy SDK — uses discovery + authorization code + PKCE.
+
+Where the endpoints may be. The provider's own document names them, and the
+token request carries the sign-in code and the client secret, so the document
+does not choose freely (:func:`_endpoint_kind`): an endpoint is on the
+issuer's own host, on a host that provider is known to use, or on one the
+owner named. Each is asked over https at a checked public address the socket
+is pinned to (``security.pinned_request``); only the issuer and a host the
+owner named may be on this computer or the owner's network. No redirect is
+followed.
 """
 
 from __future__ import annotations
@@ -28,7 +39,7 @@ import os
 import secrets
 import time
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 from kazma_core.http_tls import shared_ssl_context
@@ -73,6 +84,8 @@ class OidcConfig:
         self.allowed_emails = _env_set("KAZMA_OIDC_ALLOWED_EMAILS")
         self.allowed_domains = {d.lstrip("@") for d in _env_set("KAZMA_OIDC_ALLOWED_DOMAINS")}
         self.allowed_groups = _env_set("KAZMA_OIDC_ALLOWED_GROUPS")
+        # Hosts beside the issuer's own that its endpoints may be on.
+        self.endpoint_hosts = _env_set("KAZMA_OIDC_ENDPOINT_HOSTS")
         if self.issuer and not self.restricted:
             _warn_open_issuer_once(self.issuer)
 
@@ -160,6 +173,126 @@ def oidc_tenant_from_claims(claims: dict[str, Any], cfg: OidcConfig) -> str | No
     return tenant
 
 
+#: Issuer host -> the other hosts that provider's own document names.
+_PROVIDER_HOSTS: dict[str, frozenset[str]] = {
+    "accounts.google.com": frozenset({
+        "oauth2.googleapis.com", "openidconnect.googleapis.com", "www.googleapis.com"}),
+    "login.microsoftonline.com": frozenset({"graph.microsoft.com"}),
+    "sts.windows.net": frozenset({"login.microsoftonline.com", "graph.microsoft.com"}),
+    "login.microsoftonline.us": frozenset({"graph.microsoft.us", "graph.microsoft.com"}),
+    "login.partner.microsoftonline.cn": frozenset({"microsoftgraph.chinacloudapi.cn"}),
+}
+
+_REQUEST_TIMEOUT_S = 20.0
+#: More than any discovery, key set, token or userinfo answer needs.
+_MAX_ANSWER_BYTES = 1024 * 1024
+
+
+def _place_of(url: str, what: str) -> tuple[str, str, int]:
+    """``(scheme, host, port)`` of *url*; PermissionError unless it is a plain
+    http(s) address with a host and no credentials in it."""
+    try:
+        parts = urlsplit(url)
+        scheme, host = parts.scheme.lower(), (parts.hostname or "").lower().rstrip(".")
+        port = parts.port or {"https": 443, "http": 80}.get(scheme, 0)
+    except ValueError:
+        scheme, host, port = "", "", 0
+    if scheme not in ("http", "https") or not host or not port:
+        raise PermissionError(f"OIDC {what} is not a web address")
+    if parts.username is not None or parts.password is not None:
+        raise PermissionError(f"OIDC {what} holds credentials")
+    return scheme, host, port
+
+
+def _endpoint_kind(url: str, cfg: OidcConfig, what: str) -> str:
+    """Why *url* may be this provider's endpoint: ``issuer`` (its own host),
+    ``named`` (``KAZMA_OIDC_ENDPOINT_HOSTS``) or ``provider`` (a host that
+    provider is known to use). PermissionError for any other, and for an http
+    endpoint of an https issuer."""
+    scheme, host, port = _place_of(url, what)
+    issuer_scheme, issuer_host, issuer_port = _place_of(cfg.issuer, "issuer")
+    if scheme == "http" and issuer_scheme == "https":
+        raise PermissionError(f"OIDC {what} is an http address of an https issuer")
+    if (host, port) == (issuer_host, issuer_port):
+        return "issuer"
+    if host in cfg.endpoint_hosts:
+        return "named"
+    if port == 443 and host in _PROVIDER_HOSTS.get(issuer_host, frozenset()):
+        return "provider"
+    logger.warning(
+        "[oidc] %s names its %s on %r, another host: refused. If that host is "
+        "your identity provider's, name it in KAZMA_OIDC_ENDPOINT_HOSTS.",
+        issuer_host, what, host[:200],
+    )
+    raise PermissionError(f"OIDC {what} is on a host the issuer is not known to use")
+
+
+async def _own_network_request(
+    method: str, url: str, addresses: tuple[str, ...], what: str, *,
+    headers: dict[str, str], data: dict[str, str] | None,
+) -> httpx.Response:
+    """The request to a provider on the owner's own network, sent to one of
+    the *addresses* that were checked. The name is used for the Host header
+    and the certificate; looked up again by the client, it could have
+    answered the cloud metadata address the second time."""
+    from kazma_core.web_acquire.http import read_response_capped
+
+    asked = httpx.URL(url)
+    async with httpx.AsyncClient(
+        timeout=_REQUEST_TIMEOUT_S, follow_redirects=False, trust_env=False,
+        verify=shared_ssl_context(),
+    ) as client:
+        for left, address in zip(range(len(addresses) - 1, -1, -1), addresses, strict=True):
+            try:
+                async with client.stream(
+                    method, asked.copy_with(host=address), data=data,
+                    headers={**headers, "Host": asked.netloc.decode("ascii")},
+                    extensions={"sni_hostname": asked.raw_host.decode("ascii")},
+                ) as raw:
+                    answer, _text, truncated = await read_response_capped(raw, _MAX_ANSWER_BYTES)
+            except httpx.ConnectError:
+                if left:  # nothing was sent; "localhost" is ::1 and 127.0.0.1
+                    continue
+                raise
+            if truncated:
+                raise PermissionError(f"OIDC {what} answered with too much")
+            return answer
+    raise PermissionError(f"OIDC {what} has no address")
+
+
+async def _oidc_request(
+    method: str, url: str, cfg: OidcConfig, what: str, *,
+    headers: dict[str, str] | None = None, data: dict[str, str] | None = None,
+) -> httpx.Response:
+    """One request to the provider at *url*, with its body read (bounded).
+
+    The module docstring has the rule. PermissionError before anything is
+    sent to an address it does not allow.
+    """
+    from kazma_core.security.pinned_request import AnswerTooLarge, pinned_request
+    from kazma_core.security.ssrf import SSRFError, own_network_addresses
+    from kazma_core.web_acquire.result import AcquisitionError
+
+    kind = _endpoint_kind(url, cfg, what)
+    asked = {"Accept": "application/json", **(headers or {})}
+    # The issuer and a named host are the owner's own settings: a provider on
+    # their own network (never a cloud metadata address) is the point there.
+    own = await asyncio.to_thread(own_network_addresses, url) if kind in ("issuer", "named") else ()
+    if own:
+        return await _own_network_request(method, url, own, what, headers=asked, data=data)
+    try:
+        return await pinned_request(
+            method, url, headers=asked, data=data,
+            timeout=_REQUEST_TIMEOUT_S, max_bytes=_MAX_ANSWER_BYTES,
+        )
+    except AnswerTooLarge as exc:
+        raise PermissionError(f"OIDC {what} answered with too much") from exc
+    except (SSRFError, AcquisitionError) as exc:
+        logger.warning("[oidc] the %s is not a public https address Kazma may ask (%s)",
+                       what, type(exc).__name__)
+        raise PermissionError(f"OIDC {what} is not a public https address") from exc
+
+
 async def fetch_discovery(issuer: str) -> dict[str, Any]:
     """The issuer's discovery document, refused unless it names *issuer*.
 
@@ -168,11 +301,13 @@ async def fetch_discovery(issuer: str) -> dict[str, Any]:
     document's own issuer, so a document naming another issuer moved which
     tokens Kazma accepted (SonarCloud review, 2026-11-16).
     """
-    url = f"{issuer.rstrip('/')}/.well-known/openid-configuration"
-    async with httpx.AsyncClient(timeout=15.0, verify=shared_ssl_context()) as client:
-        resp = await client.get(url)
-        resp.raise_for_status()
-        doc = resp.json()
+    cfg = OidcConfig()
+    cfg.issuer = issuer.rstrip("/")
+    resp = await _oidc_request(
+        "GET", f"{cfg.issuer}/.well-known/openid-configuration", cfg, "discovery document")
+    if resp.status_code != 200:
+        raise RuntimeError(f"OIDC discovery failed: {resp.status_code}")
+    doc = resp.json()
     if not isinstance(doc, dict):
         raise PermissionError("OIDC discovery document is not an object")
     named = str(doc.get("issuer") or "").rstrip("/")
@@ -251,9 +386,11 @@ async def build_authorize_url() -> dict[str, str]:
             raise RuntimeError("Set KAZMA_OIDC_REDIRECT_URI or KAZMA_PUBLIC_URL")
 
     disc = await fetch_discovery(cfg.issuer)
-    auth_ep = disc.get("authorization_endpoint")
+    auth_ep = str(disc.get("authorization_endpoint") or "")
     if not auth_ep:
         raise RuntimeError("OIDC discovery missing authorization_endpoint")
+    # The browser is sent there to sign in: the same hosts as the rest.
+    _endpoint_kind(auth_ep, cfg, "authorization endpoint")
 
     state = secrets.token_urlsafe(24)
     # Binds the id_token to this sign-in: a token minted for another one (a
@@ -350,11 +487,12 @@ async def exchange_code(code: str, state: str, *, bound_state: str) -> dict[str,
     if cfg.client_secret:
         data["client_secret"] = cfg.client_secret
 
-    async with httpx.AsyncClient(timeout=20.0, verify=shared_ssl_context()) as client:
-        resp = await client.post(token_ep, data=data)
-        if resp.status_code >= 400:
-            raise RuntimeError(f"OIDC token exchange failed: {resp.status_code} {resp.text[:200]}")
-        tokens = resp.json()
+    resp = await _oidc_request("POST", str(token_ep), cfg, "token endpoint", data=data)
+    if resp.status_code != 200:
+        raise RuntimeError(f"OIDC token exchange failed: {resp.status_code}")
+    tokens = resp.json()
+    if not isinstance(tokens, dict):
+        raise PermissionError("OIDC token response is not an object")
 
     # id_token MUST verify (JWKS or HS* client secret). Never decode
     # unverified. Userinfo is only used when the IdP omitted id_token.
@@ -369,6 +507,7 @@ async def exchange_code(code: str, state: str, *, bound_state: str) -> dict[str,
         claims = await _userinfo_claims(
             str(tokens["access_token"]),
             str(disc["userinfo_endpoint"]),
+            cfg,
         )
     else:
         raise PermissionError("OIDC token response had no verifiable identity")
@@ -434,13 +573,12 @@ _ASYM_ALGS = ("RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "PS256", "PS
 _HS_ALGS = ("HS256", "HS384", "HS512")
 
 
-async def _userinfo_claims(access_token: str, endpoint: str) -> dict[str, Any]:
+async def _userinfo_claims(access_token: str, endpoint: str, cfg: OidcConfig) -> dict[str, Any]:
     """OIDC UserInfo fallback — only when the token response has no id_token."""
-    async with httpx.AsyncClient(timeout=15.0, verify=shared_ssl_context()) as client:
-        ui = await client.get(
-            endpoint,
-            headers={"Authorization": f"Bearer {access_token}"},
-        )
+    ui = await _oidc_request(
+        "GET", endpoint, cfg, "userinfo endpoint",
+        headers={"Authorization": f"Bearer {access_token}"},
+    )
     if ui.status_code != 200:
         raise PermissionError(f"OIDC userinfo failed: {ui.status_code}")
     try:
@@ -466,6 +604,17 @@ async def _verify_id_token(
         from jwt.exceptions import PyJWTError
     except ImportError as exc:
         raise PermissionError("OIDC verification requires PyJWT") from exc
+
+    class _ProviderKeys(PyJWKClient):
+        """PyJWT's choice of key over a key set :func:`_oidc_request` read:
+        its own fetch asks any address the document names, unpinned."""
+
+        def __init__(self, uri: str, keys: Any) -> None:
+            super().__init__(uri, cache_jwk_set=False)
+            self._fetched = keys
+
+        def fetch_data(self) -> Any:
+            return self._fetched
 
     try:
         header = _jwt.get_unverified_header(token)
@@ -499,9 +648,11 @@ async def _verify_id_token(
             jwks_uri = disc.get("jwks_uri")
             if not jwks_uri:
                 raise PermissionError("OIDC discovery missing jwks_uri")
-            jwks_client = PyJWKClient(str(jwks_uri))
-            # The key set is fetched over urllib, blocking: off the loop.
-            signing_key = await asyncio.to_thread(jwks_client.get_signing_key_from_jwt, token)
+            answer = await _oidc_request("GET", str(jwks_uri), cfg, "key set")
+            if answer.status_code != 200:
+                raise PermissionError(f"OIDC key set failed: {answer.status_code}")
+            keys = _ProviderKeys(str(jwks_uri), answer.json())
+            signing_key = await asyncio.to_thread(keys.get_signing_key_from_jwt, token)
             claims = _jwt.decode(
                 token,
                 signing_key.key,

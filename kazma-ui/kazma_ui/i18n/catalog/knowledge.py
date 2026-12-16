@@ -185,8 +185,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Ingest failed: {error}",
     },
     "knowledge.refresh": {
-        "ar": "↻ تحديث",
-        "en": "↻ Refresh",
+        "ar": "تحديث",
+        "en": "Refresh",
     },
     "knowledge.refresh_confirm_msg": {
         "ar": "سيتم إعادة زحف البذرة. فقط الصفحات المتغيرة تُعاد فهرستها (إزالة تكرار بتجزئة المحتوى).",
@@ -197,8 +197,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Re-ingest library?",
     },
     "knowledge.refresh_lib": {
-        "ar": "↻ تحديث",
-        "en": "↻ Refresh",
+        "ar": "تحديث",
+        "en": "Refresh",
     },
     "knowledge.refresh_started": {
         "ar": "بدأ التحديث.",

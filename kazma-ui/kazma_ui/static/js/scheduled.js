@@ -611,6 +611,7 @@ function scheduledPage() {
             const label = task.source === 'x' ? window.t('scheduled.confirm_delete_x') : window.t('scheduled.confirm_delete_task');
             const ok = await window.kazmaConfirm({
                 title: window.t('scheduled.delete'),
+                item: task.summary || task.id,
                 message: label,
                 confirmText: window.t('scheduled.delete'),
                 danger: true,

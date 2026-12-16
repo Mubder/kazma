@@ -379,6 +379,19 @@ def _same(a: Any, b: Any) -> bool:
     return same_value(_decode(a)[0], _decode(b)[0])
 
 
+def _same_setting(key: str, merged: Any, current: Any) -> bool:
+    """Whether *merged* (what the restore would store, in the setting's own
+    form) is what the install already holds. A row written before its setting
+    had a form counts as the value the setting makes of it: the text "true"
+    is the switch on, and the preview listed it as a change every time."""
+    if _same(merged, current):
+        return True
+    try:
+        return _same(merged, validate_setting(key, current)[0])
+    except SettingRejected:
+        return False
+
+
 def _present(value: Any) -> bool:
     return value is not _MISSING and value not in (None, "", [], {})
 
@@ -821,7 +834,7 @@ class _Planner:
         except SettingRejected as exc:
             plan.refused[key] = str(exc)
             return
-        if current is not _MISSING and _same(merged, current):
+        if current is not _MISSING and _same_setting(key, merged, current):
             if len(plan.kept_keys) == kept_before:
                 plan.unchanged += 1
             return

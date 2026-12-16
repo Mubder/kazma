@@ -57,6 +57,7 @@ __all__ = [
     "close_llm_ledger",
     "generation_ms_of",
     "generation_tokens_of",
+    "last_chat_prompt",
     "ledgered_chat",
     "query_recent",
     "record_llm_call",
@@ -100,7 +101,8 @@ CREATE TABLE IF NOT EXISTS llm_calls (
     cached_tokens INTEGER DEFAULT 0,
     own_key INTEGER DEFAULT 0,
     generation_ms REAL DEFAULT 0.0,
-    generation_tokens REAL DEFAULT 0.0
+    generation_tokens REAL DEFAULT 0.0,
+    chat_prompt INTEGER DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_llm_calls_ts ON llm_calls(ts);
 CREATE INDEX IF NOT EXISTS idx_llm_calls_thread ON llm_calls(thread_id);
@@ -149,7 +151,9 @@ def _migrate(conn: sqlite3.Connection) -> None:
     key; a row from before was made with the install's), ``generation_ms``
     and ``generation_tokens`` (2026-12-03: the streamed window of the call's
     output and the output tokens produced in it, :func:`generation_ms_of`;
-    a row from before has neither, and is in no turn's tokens per second).
+    a row from before has neither, and is in no turn's tokens per second),
+    ``chat_prompt`` (2026-12-16: the call carried the chat's whole prompt,
+    :func:`last_chat_prompt`; a row from before is not known to).
 
     Rows written before ``priced`` existed were priced at gpt-4o-mini's
     $0.15 / $0.60 whatever the model (kazma_core.model_prices). Once, as the
@@ -164,7 +168,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
                             ("space", "TEXT DEFAULT ''"), ("asker", "TEXT DEFAULT ''"),
                             ("cached_tokens", "INTEGER DEFAULT 0"), ("own_key", "INTEGER DEFAULT 0"),
                             ("generation_ms", "REAL DEFAULT 0.0"),
-                            ("generation_tokens", "REAL DEFAULT 0.0")),
+                            ("generation_tokens", "REAL DEFAULT 0.0"),
+                            ("chat_prompt", "INTEGER DEFAULT 0")),
     )
     conn.execute("CREATE INDEX IF NOT EXISTS idx_llm_calls_turn ON llm_calls(turn_id)")
     # One person's day (Spaces S2-02): a person's limit is checked when their
@@ -280,8 +285,16 @@ def record_llm_call(
     own_key: bool = False,
     generation_ms: float | None = None,
     generation_tokens: float | None = None,
+    chat_prompt: bool = False,
 ) -> None:
     """Record one LLM call. Best-effort: never raises, never blocks the turn.
+
+    ``chat_prompt``: the call carried the chat's whole prompt (instructions,
+    tools, memory and the conversation), so its prompt tokens are the size of
+    the chat's context (:func:`last_chat_prompt`). Only the supervisor's calls
+    say so: the closing synthesis sends a shortened copy with no tools, and a
+    tool's own call on the same thread (a picture, a lesson) is not the
+    conversation.
 
     ``generation_ms`` / ``generation_tokens``: the window an answered call
     streamed its output in and the output tokens produced inside it
@@ -335,8 +348,8 @@ def record_llm_call(
                         prompt_tokens, completion_tokens, total_tokens,
                         cost_usd, duration_ms, status, error_kind, failover_from,
                         turn_id, priced, space, asker, cached_tokens, own_key, generation_ms,
-                        generation_tokens)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        generation_tokens, chat_prompt)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         datetime.now(UTC).isoformat(),
                         thread_id,
@@ -359,6 +372,7 @@ def record_llm_call(
                         1 if own_key else 0,
                         max(0.0, float(generation_ms or 0.0)),
                         max(0.0, float(generation_tokens or 0.0)),
+                        1 if chat_prompt else 0,
                     ),
                 )
     except Exception as exc:  # noqa: BLE001 — observability must be invisible
@@ -572,6 +586,33 @@ def turn_generation(turn_id: str) -> tuple[float, float]:
         logger.debug("[llm-ledger] turn generation unreadable: %s", exc)
         return 0.0, 0.0
     return float(row[0] or 0.0), float(row[1] or 0.0)
+
+
+def last_chat_prompt(thread_id: str) -> dict[str, Any] | None:
+    """The prompt of the newest answered call that carried *thread_id*'s whole
+    conversation: ``{"prompt_tokens", "cached_tokens", "model", "at"}``, the
+    size the chat's context really has. One call's, never a turn's sum: each
+    call of a turn sends the conversation again.
+
+    None when the chat has made no such call, when its provider counted no
+    prompt tokens, or when the ledger cannot be read: a caller then has an
+    estimate at most, and says so. Never raises. Blocking (SQLite)."""
+    if not thread_id:
+        return None
+    try:
+        with _lock:
+            row = _get_conn().execute(
+                "SELECT prompt_tokens, cached_tokens, model, ts FROM llm_calls"
+                " WHERE thread_id = ? AND chat_prompt = 1 AND status = 'ok' ORDER BY id DESC LIMIT 1",
+                (thread_id,),
+            ).fetchone()
+    except (sqlite3.Error, OSError) as exc:
+        logger.warning("[llm-ledger] a chat's last prompt is unreadable: %s", exc)
+        return None
+    if row is None or int(row[0] or 0) <= 0:
+        return None
+    return {"prompt_tokens": int(row[0]), "cached_tokens": int(row[1] or 0),
+            "model": str(row[2] or ""), "at": str(row[3] or "")}
 
 
 def recorded_usage(

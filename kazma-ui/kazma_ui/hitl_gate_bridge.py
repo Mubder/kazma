@@ -327,21 +327,19 @@ async def gate_resuming(interrupt_id: str, *, strict: bool = False) -> None:
             raise
 
 
-def stamp_waiting_card(thread_id: str, session_id: str, turn_id: str, state: str, *,
-                       without_card: bool = False) -> bool:
+def stamp_waiting_card(thread_id: str, session_id: str, turn_id: str, state: str) -> bool:
     """The chat's waiting approval card stamped *state* in its transcript
     (turn *turn_id* of chat *session_id*), so a reload never shows it live
-    again: ``/abort`` stamps it ``denied``, a chat that goes away and stays
-    (archived) ``settled`` (``chat_runs_end``). With *without_card* (the
-    abort's way since 2026-09-02) a turn with no card on record gets the
-    stamp too. Blocking (the chat store); False when nothing was written."""
+    again: a chat that goes away and stays (archived) stamps it ``settled``
+    (``chat_runs_end``); an abort, :func:`_deny_waiting_cards`. Blocking (the
+    chat store); False when nothing was written."""
     if not (thread_id and session_id and turn_id):
         return False
     from kazma_ui.hitl_status import persisted_hitl_for_thread
     from kazma_ui.turn_runtime import persist_reply
 
     part = persisted_hitl_for_thread(thread_id) or {}
-    if not isinstance(part, dict) or not (part or without_card):
+    if not isinstance(part, dict) or not part:
         return False
     raw_payload = part.get("payload")
     payload = raw_payload if isinstance(raw_payload, dict) else {}
@@ -362,8 +360,30 @@ def stamp_waiting_card(thread_id: str, session_id: str, turn_id: str, state: str
     )
 
 
+def _deny_waiting_cards(thread_id: str, session_id: str) -> None:
+    """Stamp ``denied`` on each card of the chat's last turn that still asks,
+    and close that turn. A card that was answered keeps its answer: stamping
+    the last one whatever it said told a person who pressed Stop after an
+    approved write that the write had been denied. Blocking (the chat store)."""
+    from kazma_ui.hitl_status import last_reply_row
+    from kazma_ui.reply_sink import close_reply_turn
+    from kazma_ui.turn_document import hitl_parts_of
+    from kazma_ui.turn_runtime import persist_reply
+
+    row = last_reply_row(thread_id) or {}
+    turn_id = str(row.get("turn_id") or "")
+    if not turn_id:
+        return
+    asking = [p for p in hitl_parts_of(row.get("parts")) if str(p.get("state") or "pending") == "pending"]
+    if not asking:
+        close_reply_turn(thread_id, session_id, turn_id)
+    elif not persist_reply(session_id, turn_id, "", interrupted=False, thread_id=thread_id,
+                           parts=[{**p, "state": "denied"} for p in asking]):
+        logger.warning("[GateBridge] the waiting card of a stopped turn was not stamped thread=%s", thread_id[:12])
+
+
 async def abort_thread_hitl(thread_id: str, *, session_id: str = "") -> None:
-    """Release a paused HITL turn after ``/abort``. Never raises.
+    """Release a paused HITL turn after ``/abort`` or Stop. Never raises.
 
     ``/abort`` used to write ``task_status=abandoned`` and leave the live
     gate + persisted pending HITL part in place. After a restart the client
@@ -400,11 +420,7 @@ async def abort_thread_hitl(thread_id: str, *, session_id: str = "") -> None:
             logger.warning("[GateBridge] abort settle failed", exc_info=True)
     if session_id:
         try:
-            from kazma_ui.reply_sink import resolve_reply_turn
-
-            turn_id = await asyncio.to_thread(resolve_reply_turn, thread_id, session_id)
-            await asyncio.to_thread(stamp_waiting_card, thread_id, session_id, turn_id, "denied",
-                                    without_card=True)
+            await asyncio.to_thread(_deny_waiting_cards, thread_id, session_id)
         except Exception:
             logger.debug("[GateBridge] abort HITL stamp skipped", exc_info=True)
     try:

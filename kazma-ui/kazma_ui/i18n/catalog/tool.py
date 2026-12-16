@@ -233,6 +233,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "حذف ملف داخل مساحة العمل.",
         "en": "Delete a file inside the workspace.",
     },
+    "tool.desc.file_restore": {
+        "ar": "إرجاع الملفات إلى ما كانت عليه في نقطة حفظ؛ يتطلب موافقتك.",
+        "en": "Put files back as a checkpoint holds them. Asks for your approval.",
+    },
     "tool.desc.file_list": {
         "ar": "سرد الملفات والمجلدات في مسار محدد.",
         "en": "List files and directories at a path.",

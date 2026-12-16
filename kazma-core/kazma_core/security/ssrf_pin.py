@@ -1,8 +1,8 @@
 """Connect-to-IP / Host+SNI-original transport for SSRF pin-IP (audit H-7).
 
-Used only on the **direct** scraping path (no proxy). A proxy CONNECT
-already terminates on the proxy host; pin-IP there would break the proxy
-and is skipped by ``get_scraping_client``.
+Used only on the **direct** scraping path (no proxy): here the socket goes to
+the checked address. Through a proxy the socket goes to the proxy, which is
+asked for the checked address instead (``web_acquire.endpoint_transport``).
 
 The pin map is a live dict so redirect hops can add hosts without
 rebuilding the client.
