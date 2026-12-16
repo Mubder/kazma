@@ -303,6 +303,33 @@ def test_what_a_command_answers_is_in_view(page, command) -> None:
     assert page.evaluate(_SEEN, "document.getElementById('chat-messages').scrollTop") == [300]
 
 
+def test_a_reader_who_scrolls_up_as_the_page_jumps_is_left_there(page) -> None:
+    """The jump's own scroll event comes a frame later. A reader who moves
+    within that frame was compared with where the view was before the jump,
+    read as not having moved up, and pulled back to the end."""
+    _open_chat(page, _long_chat())
+    page.wait_for_function("() => document.querySelectorAll('#chat-messages .message').length >= 48", timeout=30000)
+    page.wait_for_function(f"() => ({_BELOW})() <= 80", timeout=10000)
+    page.evaluate("() => { document.getElementById('chat-messages').scrollTop = 300; }")
+    assert page.evaluate(_SEEN, "document.getElementById('chat-messages').scrollTop") == [300]
+
+    page.evaluate("""() => {
+      const box = document.getElementById('chat-messages');
+      const real = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+      window.__moved = false;
+      Object.defineProperty(box, 'scrollTop', { configurable: true, get() { return real.get.call(box); },
+        set(to) {
+          real.set.call(box, to);
+          if (window.__moved || to < 1000) return;
+          window.__moved = true;
+          queueMicrotask(() => real.set.call(box, 300));  // the reader, in the same frame
+        } });
+    }""")
+    _send(page, "/long on")
+    page.wait_for_function("() => window.__moved", timeout=30000)
+    assert page.evaluate(_SEEN, "document.getElementById('chat-messages').scrollTop") == [300]
+
+
 def test_the_context_number_is_what_the_last_call_was_sent(page) -> None:
     from kazma_ui.i18n import t
 

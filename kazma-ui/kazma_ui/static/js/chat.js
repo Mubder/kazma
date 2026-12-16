@@ -9244,6 +9244,14 @@
   // behaviour: auto-scroll ONLY while the user is pinned near the bottom;
   // scrolling up detaches for the rest of the turn, returning re-pins.
   var _userPinnedToBottom = true;
+  // Where the view was last known to be: after a scroll event, and after the
+  // page's own jump to the end, whose event comes a frame later.
+  var _lastScrollTop = 0;
+
+  function _jumpToEnd() {
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+    _lastScrollTop = messagesEl.scrollTop;
+  }
 
   function _isNearBottom() {
     if (!messagesEl) return true;
@@ -9256,12 +9264,12 @@
     // Only a move UP lets go of the bottom. The scroll event comes after the
     // scroll: an answer drawn in between makes the view look scrolled up by
     // its own height, and an instant reply (/long on) then stayed below.
-    var lastTop = messagesEl.scrollTop;
+    _lastScrollTop = messagesEl.scrollTop;
     messagesEl.addEventListener('scroll', function() {
       var top = messagesEl.scrollTop;
       if (_isNearBottom()) _userPinnedToBottom = true;
-      else if (top < lastTop) _userPinnedToBottom = false;
-      lastTop = top;
+      else if (top < _lastScrollTop) _userPinnedToBottom = false;
+      _lastScrollTop = top;
     }, { passive: true });
   }
 
@@ -9272,9 +9280,7 @@
     _scrollRafPending = true;
     requestAnimationFrame(function() {
       _scrollRafPending = false;
-      if (messagesEl && _userPinnedToBottom) {
-        messagesEl.scrollTop = messagesEl.scrollHeight;
-      }
+      if (messagesEl && _userPinnedToBottom) _jumpToEnd();
     });
   }
 
@@ -9286,7 +9292,7 @@
     _scrollRafPending = true;
     requestAnimationFrame(function() {
       _scrollRafPending = false;
-      if (messagesEl) messagesEl.scrollTop = messagesEl.scrollHeight;
+      if (messagesEl) _jumpToEnd();
     });
   }
 
