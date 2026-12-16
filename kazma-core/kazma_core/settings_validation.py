@@ -350,6 +350,15 @@ def _strict_bool(value: Any) -> Any:
     raise SettingRejected("This setting is on or off (true or false).")
 
 
+def switch_is_on(value: Any) -> bool:
+    """A stored switch as its reader means it: the text ``"false"`` is off
+    (``bool("false")`` is True), and a value that is no switch is off."""
+    try:
+        return bool(_strict_bool(value))
+    except SettingRejected:
+        return False
+
+
 def _tenant_mode(value: Any) -> Any:
     # Retired (Spaces S1-09): memory is kept per space, and a space is how
     # memory is kept apart. An install that stored per_platform or per_user

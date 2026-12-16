@@ -3215,6 +3215,7 @@
         <div class="settings-group mb-6">
             <h3>{{ t('settings.space_data_title') }}</h3>
             <p class="form-hint">{{ t('settings.space_data_help') }}</p>
+            <p class="notice tone-info" id="space-data-installs" role="status" x-show="spaceDataIsTheInstalls" x-cloak>{{ t('settings.space_data_err.owners_space') }}</p>
             <div class="notice tone-danger" x-show="spaceDataError" x-cloak x-text="spaceDataError" translate="no"></div>
             <div class="account-list-table" x-show="spaceDataLoaded" x-cloak>
               <div class="account-list-row"><span class="account-list-name">{{ t('settings.space_data_name') }}</span><span class="account-list-meta"><bdi x-show="spaceData.personal" x-cloak>{{ t('spaces.personal') }}</bdi><bdi translate="no" x-show="!spaceData.personal" x-cloak x-text="spaceData.name"></bdi></span></div>

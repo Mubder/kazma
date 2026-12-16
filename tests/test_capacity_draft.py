@@ -45,7 +45,7 @@ SNAPSHOT_KEYS = frozenset({
     "thread_id", "max_iterations", "recursion_limit", "mode", "mission_hard_rounds",
     "long_active", "preset", "remaining_turns", "remaining_seconds", "yolo_active",
     "yolo_allowed", "yolo_remaining_seconds", "plan_active", "ok", "session_id",
-    "plan_allowed", "long_allowed", "unrestricted_allowed", "voice_allowed",
+    "plan_allowed", "long_allowed", "unrestricted_allowed", "voice_allowed", "context",
 })
 
 

@@ -220,11 +220,19 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "مصادقة آمنة — لا كلمة مرور أو رمز للصق. وصول للقراءة فقط.",
         "en": "Secure OAuth — no password or token to paste. Read-only access.",
     },
-    "workspace.gh_offline": {
-        "ar": "تكامل GitHub غير متصل",
-        "en": "GitHub Integration Offline",
+    "workspace.gh_no_repo": {
+        "ar": "هذا المجلد ليس مستودعًا على GitHub",
+        "en": "This folder is not a GitHub repository",
     },
-    "workspace.gh_offline_body": {
+    "workspace.gh_status_unread": {
+        "ar": "تعذّرت قراءة حالة GitHub",
+        "en": "GitHub's status could not be read",
+    },
+    "workspace.git_status_failed": {
+        "ar": "تعذّرت قراءة حالة Git. تحقق من أن كاظمه يعمل ثم حدّث الصفحة.",
+        "en": "The Git status could not be read. Check that Kazma is running, then refresh.",
+    },
+    "workspace.gh_no_repo_body": {
         "ar": "لم يتم تكوين مستودع GitHub بعيد لهذا الدليل النشط.",
         "en": "No remote GitHub repository has been configured for this active workspace directory.",
     },

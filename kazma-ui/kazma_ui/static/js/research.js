@@ -79,11 +79,13 @@
     if (window.KazmaStream && KazmaStream.toast) KazmaStream.toast(msg, type || 'info', 3000);
   }
   // "Delete this result?" in the page's language, through the Kazma dialog
-  // (it asked in English, through the browser's own confirm()).
-  function confirmDelete() {
+  // (it asked in English, through the browser's own confirm()). *named*: the
+  // result's own title.
+  function confirmDelete(named) {
     var question = i18n('research.ui.delete_confirm', 'Delete this research result?');
     if (typeof window.kazmaConfirm === 'function') {
       return window.kazmaConfirm({
+        item: named,
         message: question,
         confirmText: i18n('research.ui.delete', 'Delete'),
         danger: true,
@@ -146,13 +148,13 @@
         if (tid) window.KazmaResearch.archive(tid);
       } else if (act === 'del') {
         e.stopPropagation();
-        if (tid) window.KazmaResearch.del(tid);
+        if (tid) window.KazmaResearch.del(tid, rowName(actEl));
       } else if (act === 'restore') {
         e.stopPropagation();
         if (tid) window.KazmaResearch.restore(tid);
       } else if (act === 'del-archived') {
         e.stopPropagation();
-        if (tid) window.KazmaResearch.delArchived(tid);
+        if (tid) window.KazmaResearch.delArchived(tid, rowName(actEl));
       } else if (act === 'resume') {
         e.stopPropagation();
         if (tid) window.KazmaResearch.resumeSession(tid);
@@ -705,7 +707,7 @@
 
     delAndBack: async function () {
       if (!currentId) return;
-      if (!await confirmDelete()) return;
+      if (!await confirmDelete($('research-detail-title').textContent)) return;
       var id = currentId;
       fetch(researchDeleteUrl(id), {
         method: 'DELETE',
@@ -723,8 +725,8 @@
         .catch(function () { toast(i18n('research.ui.delete_failed_2', 'Delete failed'), 'error'); });
     },
 
-    del: async function (id) {
-      if (!await confirmDelete()) return;
+    del: async function (id, named) {
+      if (!await confirmDelete(named)) return;
       fetch(researchDeleteUrl(id), {
         method: 'DELETE',
         credentials: 'same-origin',
@@ -738,8 +740,8 @@
         .catch(function () { toast(i18n('research.ui.delete_failed_2', 'Delete failed'), 'error'); });
     },
 
-    delArchived: async function (id) {
-      if (!await confirmDelete()) return;
+    delArchived: async function (id, named) {
+      if (!await confirmDelete(named)) return;
       fetch(researchDeleteUrl(id), {
         method: 'DELETE',
         credentials: 'same-origin',
@@ -1071,14 +1073,21 @@
     return (window.KazmaBidi && KazmaBidi.blockDir && KazmaBidi.blockDir(text)) || 'auto';
   }
 
+  /** The title of the row a button stands in (titleHtml's own words). */
+  function rowName(el) {
+    var row = el.closest('[data-act="view-detail"]');
+    var name = row && row.querySelector('.research-name');
+    return name ? name.textContent : '';
+  }
+
   function titleHtml(t) {
     if (t.topic != null) {
       var tag = String(t.tag || '').trim();
       return (tag ? '<bdi>' + esc(tag) + '</bdi> ' : '') +
-        '<span translate="no">' + esc(t.topic) + '</span>';
+        '<span class="research-name" translate="no">' + esc(t.topic) + '</span>';
     }
     return t.prompt
-      ? '<span translate="no">' + esc(t.prompt) + '</span>'
+      ? '<span class="research-name" translate="no">' + esc(t.prompt) + '</span>'
       : esc(i18n('research.ui.no_prompt', '(no prompt)'));
   }
 

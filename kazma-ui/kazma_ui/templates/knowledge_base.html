@@ -266,7 +266,7 @@
           x-text="S.tab_archived || 'Archived'"
         ></button>
       </div>
-      <button class="btn btn-secondary btn-sm" @click="load()">{{ t('knowledge.refresh') }}</button>
+      <button class="btn btn-secondary btn-sm" @click="load()"><span class="ki" aria-hidden="true" x-html="KazmaIcons.get('refresh')"></span> {{ t('knowledge.refresh') }}</button>
     </div>
 
     <div x-show="loading" style="padding:1rem;text-align:center;color:var(--text-secondary);" x-cloak>

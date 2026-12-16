@@ -452,7 +452,7 @@
       .then(function(data) {
         if (!data) return;
         workers = data.workers || [];
-        updateSwarmControls(data.started, data.count, data.templates);
+        updateSwarmControls(data);
         updateMetrics(data);
         updateBreakerBadges(workers);
         var banner = $('setup-banner');
@@ -468,30 +468,25 @@
       });
   }
 
-  // Nothing running is not "stopped" while templates can spawn a worker for
-  // the next task: the page said "Stopped" over a swarm that answered in
-  // 3 s (2026-09-28).
-  function onDemand(started, count, templates) {
-    return !started && !count && templates > 0;
-  }
-
-  function updateSwarmControls(started, count, templates) {
+  // Nothing running is not "stopped" while a task sent to Auto is served:
+  // the server says which (services.py SwarmService.on_demand).
+  function updateSwarmControls(data) {
     var statusEl = $('swarm-status-text');
     var startBtn = $('swarm-start');
     var stopBtn = $('swarm-stop');
     if (statusEl) {
-      statusEl.innerHTML = started
-        ? '<span style="color:var(--success);">' + esc(window.kazmaCount('swarm.status_running', count || 0)) + '</span>'
-        : onDemand(started, count, templates)
+      statusEl.innerHTML = data.started
+        ? '<span style="color:var(--success);">' + esc(window.kazmaCount('swarm.status_running', data.count || 0)) + '</span>'
+        : data.on_demand
           ? '<span style="color:var(--text-secondary);">' + esc(t('swarm.status_on_demand')) + '</span>'
-          : '<span style="color:var(--text-muted);">' + esc(window.kazmaCount('swarm.status_stopped', count || 0)) + '</span>';
+          : '<span style="color:var(--text-muted);">' + esc(window.kazmaCount('swarm.status_stopped', data.count || 0)) + '</span>';
     }
-    if (startBtn) startBtn.disabled = started;
-    if (stopBtn) stopBtn.disabled = !started;
+    if (startBtn) startBtn.disabled = !!data.started;
+    if (stopBtn) stopBtn.disabled = !data.started;
   }
 
   function updateMetrics(data) {
-    var ready = onDemand(data.started, data.count, data.templates);
+    var ready = !!data.on_demand;
     setText('metric-worker-count', String(data.count || 0));
     setText('metric-swarm-status', data.started ? t('swarm.running') : (ready ? t('swarm.on_demand') : t('swarm.stopped')));
     setText('metric-swarm-status-sub', data.started ? t('swarm.swarm_active') : (ready ? t('swarm.on_demand_sub') : t('swarm.swarm_idle')));
