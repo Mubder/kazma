@@ -55,6 +55,23 @@ def test_relocated_database_and_sidecars(tmp_path, monkeypatch, key):
         assert is_kazma_store(str(path) + suffix)
 
 
+@pytest.mark.parametrize("location", ["relative.db", "~/expanded.db", "nested/../normalized.db"])
+def test_hub_override_and_sidecars_use_the_opened_path(tmp_path, monkeypatch, location):
+    from pathlib import Path
+
+    from kazma_core import paths, store_registry
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("KAZMA_HUB_DB", location)
+    actual = Path(location).expanduser().resolve()
+    assert Path(paths.hub_registry_db()) == actual
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        assert store_registry.is_kazma_store(str(actual) + suffix, write=True)
+    assert not store_registry.is_kazma_store(actual.with_name("neighbor.db"), write=True)
+
+
 def test_unzip_never_checks_just_a_prefix(tmp_path):
     from kazma_core.safety import shell_paths
 
