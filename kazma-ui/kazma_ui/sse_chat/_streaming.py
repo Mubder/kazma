@@ -994,7 +994,7 @@ async def _stream_langgraph_events(
                     })
                     async for frame in _sse_attach_stream(
                         thread_id, session_id or "", 0,
-                        replay_is_history=True,
+                        replay_is_history=True, own_turn=reply_turn_id,
                     ):
                         yield frame
                     return
@@ -2046,7 +2046,7 @@ async def _stream_langgraph_events(
                     # which its own client has not seen -- live.
                     async for frame in _sse_attach_stream(
                         thread_id, session_id or "", max(0, head - 1),
-                        replay_is_history=False,
+                        replay_is_history=False, own_turn=reply_turn_id,
                     ):
                         yield frame
                 return
@@ -2201,6 +2201,13 @@ def _frame_turn(frame: dict[str, Any]) -> str:
     return str((data or {}).get("turn_id") or "") if isinstance(data, dict) else ""
 
 
+def _ends_another_turn(frame: dict[str, Any], own_turn: str) -> bool:
+    """Whether *frame* is the end of a turn that is not *own_turn*. False for
+    a stream that follows the chat, and for an end that names no turn."""
+    named = _frame_turn(frame)
+    return bool(own_turn and named and named != own_turn) and _attach_frame_is_terminal(frame)
+
+
 #: How long an attached tab waits, once Kazma begins to stop, for the turn's
 #: own ``done`` to come through the journal: the producer sends it at its next
 #: event or wake (milliseconds), well inside uvicorn's graceful window (3 s
@@ -2249,8 +2256,15 @@ async def _sse_attach_stream(
     after_seq: int,
     *,
     replay_is_history: bool,
+    own_turn: str = "",
 ) -> AsyncGenerator[str, None]:
     """Reattach a reconnecting SSE client to a live (or finished) turn.
+
+    ``own_turn`` is the turn this stream was opened to read, when it was
+    opened for one. The journal is the chat's, and a turn that a newer message
+    replaced is still saving itself when the new one starts: its ``done``
+    ended the new message's stream, and closed the new reply while it ran
+    (2026-12-16). Another turn's end is not passed on and ends nothing here.
 
     ``replay_is_history`` says what the frames after ``after_seq`` that are
     already in the journal are to THIS client. For a reconnect they are
@@ -2323,7 +2337,7 @@ async def _sse_attach_stream(
         for frame in frames:
             if ended and ended.is_set():
                 return
-            if is_replayable(frame):
+            if is_replayable(frame) and not _ends_another_turn(frame, own_turn):
                 # Already journaled when this client attached: history for a
                 # reconnect, this turn's own opening frames for a sender.
                 yield _frame_from_journaled(frame, replay=replay_is_history)
@@ -2386,6 +2400,8 @@ async def _sse_attach_stream(
             if seq <= last_yielded:
                 continue  # emitted during the replay window — already served
             last_yielded = seq
+            if _ends_another_turn(frame, own_turn):
+                continue
             turn_id = _frame_turn(frame) or turn_id
             # Emitted while this client was attached: live, and a pending
             # approval in it must paint as one.

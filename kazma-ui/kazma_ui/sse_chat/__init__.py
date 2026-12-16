@@ -1675,7 +1675,7 @@ def create_sse_chat_router(
                 # Everything after _journal_head is the turn this request just
                 # started: live to this tab, including a pending approval.
                 async for frame in _sse_attach_stream(
-                    thread_id, session_id, _journal_head, replay_is_history=False,
+                    thread_id, session_id, _journal_head, replay_is_history=False, own_turn=_reply_turn,
                 ):
                     parsed = _parse_sse_frame(frame)
                     if parsed is None:

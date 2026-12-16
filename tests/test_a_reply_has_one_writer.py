@@ -270,6 +270,42 @@ async def test_a_turn_ended_before_its_first_word_says_no_error(chat_of, ended_b
     assert not any(m.get("open") or m.get("pending") for m in rows), rows
 
 
+async def _capital_when_told(model: _Model, say: Any, messages: list, ran: int) -> dict[str, Any]:
+    if "capital" not in str(messages[-1]["content"]):
+        return await _wait_for_ever(model, say, messages, ran)
+    await model.go.wait()
+    await say("Kuwait City.")
+    return _says("Kuwait City.")
+
+
+async def test_a_newer_message_reads_its_own_turn_to_the_end(chat_of):
+    """The replaced turn's ``done`` comes after the new turn has begun. It
+    ended the new message's stream and closed its reply while it ran."""
+    from kazma_ui.delivery import get_turn_broker
+    from kazma_ui.reply_sink import current_reply_turn
+
+    chat, tasks = chat_of(_capital_when_told)
+    chat.model.go = asyncio.Event()
+    tasks.append(chat.ask())
+    await chat.until(lambda: chat.model.thinking, "the first turn's model is asked")
+    first = current_reply_turn(chat.tid)
+    tasks.append(chat.ask("what is the capital"))
+
+    def ended() -> list[str]:
+        frames = get_turn_broker().resume(chat.tid, 0)[0]
+        return [f["data"].get("turn_id") for f in frames if f.get("type") == "done"]
+
+    await chat.until(lambda: first in ended(), "the replaced turn has ended")
+    await asyncio.wait_for(tasks[0], 20)
+    assert not tasks[1].done(), "the new message is still being answered"
+    second = current_reply_turn(chat.tid)
+    assert second and second != first, "and its turn is still open"
+    chat.model.go.set()
+    body = await asyncio.wait_for(tasks[1], 20)
+    assert "Kuwait" in body and body.count("event: done") == 1 and first not in body
+    assert chat.texts() == ["Kuwait City."] and chat.row()["turn_id"] == second and not chat.row().get("open")
+
+
 async def _plain_tool(model: _Model, say: Any, messages: list, ran: int) -> dict[str, Any]:
     if not ran:
         await say("I will look at the folder.\n")
