@@ -24,6 +24,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel
 from kazma_core.errors import described_error, refusal_message, safe_error, validation_error
+from kazma_core.git_identity import BOT_ENABLED_KEY
 from kazma_core.http_tls import shared_ssl_context
 from kazma_core.security.url_credentials import mask_url_userinfo
 
@@ -251,7 +252,7 @@ async def save_app_config(body: AppConfigSaveRequest) -> JSONResponse:
             ("connectors.github.app_slug", body.app_slug.strip(), "connectors"),
             ("connectors.github.app_private_key", body.app_private_key.strip(), "connectors"),
             ("connectors.github.app_private_key_path", body.app_private_key_path.strip(), "connectors"),
-            ("git.bot_identity.enabled", "true", "git"),
+            (BOT_ENABLED_KEY, True, "git"),
         ])
         return JSONResponse({"status": "ok", "message": "GitHub App credentials configured successfully."})
     except Exception as exc:
@@ -765,7 +766,7 @@ async def oauth_revoke() -> JSONResponse:
             # the environment goes back to what Kazma started with, right
             # after the deletes and before any other write that could fail.
             _unbind_github_token_from_process()
-            get_config_store().set("git.bot_identity.enabled", "false", category="git")
+            get_config_store().set(BOT_ENABLED_KEY, False, category="git")
         # Read after the deletes, in this same thread. ``connected`` is false
         # because this runs only when the deletes raised nothing, so the saved
         # sign-in is gone. What can remain is named, never returned.
