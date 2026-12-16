@@ -567,7 +567,7 @@ async def x_reply_save(body: ReplyConfigBody) -> JSONResponse:
             except ValueError as exc:
                 return JSONResponse({"ok": False, "error": validation_error(exc)}, status_code=400)
 
-        from kazma_core.x_api.references import ReferenceUnreadable, load_references, validate_paths
+        from kazma_core.x_api.references import reference_warnings, validate_paths
 
         from kazma_core.x_api.reply_style import POST_LENGTHS
 
@@ -582,13 +582,7 @@ async def x_reply_save(body: ReplyConfigBody) -> JSONResponse:
                 return JSONResponse({"ok": False, "error": validation_error(exc)}, status_code=400)
             # Saved either way (the file may be created next); said now, not
             # at the first Generate.
-            try:
-                await asyncio.to_thread(load_references, tuple(references))
-            except ReferenceUnreadable:
-                from pathlib import Path
-
-                names = ", ".join(Path(path).name for path in references)
-                warnings.append(f"X Studio cannot draft until all reference documents can be read. Check {names}.")
+            warnings.extend(await asyncio.to_thread(reference_warnings, tuple(references)))
 
         items: list[tuple[str, Any, str]] = [
             ("connectors.x.reply.enabled", bool(body.enabled), _CATEGORY),

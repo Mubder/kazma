@@ -149,3 +149,15 @@ def test_incomplete_link_index_refuses_without_logging_a_filename(tmp_path, monk
     assert store_registry._by_another_name(candidate, lambda name: False, lambda: [])
     assert "could not all be found" in caplog.text
     assert candidate.name not in caplog.text
+
+
+def test_provider_rebind_keeps_dynamic_name_out_of_logged_title(monkeypatch):
+    from kazma_core.observability import model_fallback
+
+    events = []
+    monkeypatch.setattr(model_fallback, "_suppressed", lambda: False)
+    monkeypatch.setattr(model_fallback, "_active", {})
+    monkeypatch.setattr(model_fallback, "_announce", lambda *args, **kwargs: events.append(kwargs))
+    model_fallback.report_rebind_failed(provider="planted", error="TimeoutError")
+    assert "planted" not in events[0]["title"]
+    assert "planted" in events[0]["detail"]

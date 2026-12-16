@@ -216,6 +216,14 @@ def test_settings_save_the_list_warn_about_an_unreadable_file_and_refuse_too_man
         client.put("/api/x/reply", json={}, headers=headers)
         assert client.get("/api/x/reply").json()["drafting_references"] == [str(path)]
         missing = str(tmp_path / "missing.md")
+        response = client.put("/api/x/reply", json={"drafting_references": [str(path), missing]}, headers=headers)
+        warning = " ".join(response.json()["warnings"])
+        assert "missing.md" in warning and "ref.md" not in warning and str(tmp_path) not in warning
+        from kazma_core.x_api.references import MAX_CHARS
+
+        large = _write(tmp_path / "large.md", b"a" * MAX_CHARS)
+        response = client.put("/api/x/reply", json={"drafting_references": [str(path), str(large)]}, headers=headers)
+        assert "fewer or shorter" in " ".join(response.json()["warnings"])
         response = client.put("/api/x/reply", json={"drafting_references": [missing]}, headers=headers)
         assert response.status_code == 200 and "missing.md" in " ".join(response.json()["warnings"])
         response = client.put("/api/x/reply", json={"drafting_references": ["a", "b", "c", "d"]}, headers=headers)

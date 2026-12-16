@@ -360,7 +360,7 @@ def report_rebind_failed(*, provider: str, error: str) -> None:
     _announce(
         key, episode,
         subsystem=f"llm-rebind:{name.lower()}",
-        title=f"The new {name} key is saved but not in use yet",
+        title="The new provider key is saved but not in use yet",
         detail=(
             f"Kazma could not rebuild its model client after the {name} key was "
             f"saved ({error}), so it keeps answering with the client it had. "
