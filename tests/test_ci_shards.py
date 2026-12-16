@@ -300,6 +300,25 @@ def _package_step(bash: str, script: str, log: Path, slow: int, installs: str = 
     return out.returncode == 0, log.read_text(encoding="utf-8").split()
 
 
+def _unscoped_downloads(jobs):
+    missing = []
+    for job, spec in jobs.items():
+        scoped = False
+        for step in spec.get("steps", []):
+            script = step.get("run", "")
+            if "ubuntu.sources" in script and "Dir::Etc::sourceparts" in script:
+                scoped = True
+            if not scoped and ("apt-get update" in script or "--with-deps" in script):
+                missing.append(job)
+    return missing
+
+
+def test_package_downloads_do_not_depend_on_unrelated_runner_feeds():
+    assert not _unscoped_downloads(_jobs())
+    for command in ("sudo apt-get update", "python -m playwright install chromium --with-deps"):
+        assert _unscoped_downloads({"unscoped": {"steps": [{"run": command}]}}) == ["unscoped"]
+
+
 def test_a_slow_package_mirror_is_left_and_a_missing_package_still_fails(tmp_path):
     bash = _bash()
     if bash is None:

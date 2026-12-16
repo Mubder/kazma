@@ -192,6 +192,15 @@ jobs:
         with:
           extras: test
           groups: ci-light
+      # These jobs only need Ubuntu packages. Playwright invokes apt via sudo,
+      # so scope the runner's sources for that subprocess as well.
+      - &ubuntu-packages
+        name: Use Ubuntu package sources
+        run: |
+          test -s /etc/apt/sources.list.d/ubuntu.sources
+          sudo install -d /etc/apt/kazma-ubuntu
+          sudo cp /etc/apt/sources.list.d/ubuntu.sources /etc/apt/kazma-ubuntu/
+          printf '%s\n' 'Dir::Etc::sourcelist "/dev/null";' 'Dir::Etc::sourceparts "/etc/apt/kazma-ubuntu";' | sudo tee /etc/apt/apt.conf.d/99kazma-ubuntu
       - name: Install Arabic rendering system deps
         # The visual RTL tests (tests/test_docx_rtl_visual.py) render DOCX
         # through LibreOffice and measure where glyphs land on the page. They
@@ -689,6 +698,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
+      - *ubuntu-packages
       - name: Install restic and Tesseract
         run: |
           sudo apt-get update
@@ -805,6 +815,7 @@ jobs:
         run: python -m pytest tests/e2e/test_unified_turn_app_graph.py -q --timeout=600
         env:
           KAZMA_DB_BACKEND: sqlite
+      - *ubuntu-packages
       - name: Install Chromium for the browser acceptance suite
         run: python -m playwright install chromium --with-deps
       - name: Parse docs diagrams with the site's Mermaid
@@ -914,6 +925,7 @@ jobs:
         uses: ./.github/actions/install-locked
         with:
           extras: test web
+      - *ubuntu-packages
       - name: Install Playwright's Chromium
         if: fromJSON(needs.plan.outputs.selection).e2e_empty == false
         run: python -m playwright install chromium --with-deps

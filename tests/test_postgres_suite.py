@@ -23,7 +23,6 @@ from __future__ import annotations
 import ast
 import importlib.util
 import re
-import shutil
 import subprocess
 import sys
 import textwrap
@@ -31,6 +30,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+
+from tests._bash import find_bash
 
 REPO = Path(__file__).resolve().parents[1]
 CI = REPO / ".github" / "workflows" / "ci.yml"
@@ -243,8 +244,7 @@ _GATE_CASES = [
 
 
 def _gate_outcomes(script: str) -> list[bool]:
-    bash = next((b for b in (shutil.which("bash"), r"C:\Program Files\Git\bin\bash.exe")
-                 if b and "system32" not in b.lower() and "windowsapps" not in b.lower() and Path(b).is_file()), None)
+    bash = find_bash()
     if bash is None:
         pytest.skip("no bash on this machine (CI has one)")
     return [subprocess.run([bash, "-e", "-c", script], capture_output=True, timeout=60,
