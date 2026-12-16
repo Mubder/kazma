@@ -275,6 +275,73 @@ def test_the_aggregates_gate_itself(results, passes):
         assert (out.returncode == 0) is passes, (key, results, out.stdout)
 
 
+# ── the packages each Tests shard downloads ──────────────────────────────
+
+_STUBS = r'''
+sudo() { "$@"; }
+timeout() { shift; "$@"; }
+tee() { cat > /dev/null; echo "mirror" >> "$LOG"; }
+fc-list() { echo "Noto Naskh Arabic"; }
+apt-get() {
+  case "$*" in
+    update) echo update >> "$LOG" ;;
+    *--download-only*) echo download >> "$LOG"; [ "$(grep -c download "$LOG")" -gt "$SLOW" ] ;;
+    *) echo install >> "$LOG"; [ "$INSTALLS" = yes ] ;;
+  esac
+}
+'''
+
+
+def _package_step(bash: str, script: str, log: Path, slow: int, installs: str = "yes") -> tuple[bool, list[str]]:
+    """The step with the first *slow* downloads cut off: whether it passed, and what it asked for."""
+    log.write_text("", encoding="utf-8")
+    out = subprocess.run([bash, "-e", "-c", _STUBS + script], capture_output=True, timeout=60,
+                         env={"LOG": log.as_posix(), "SLOW": str(slow), "INSTALLS": installs, "PATH": "/usr/bin:/bin"})
+    return out.returncode == 0, log.read_text(encoding="utf-8").split()
+
+
+def _unscoped_downloads(jobs):
+    missing = []
+    for job, spec in jobs.items():
+        scoped = False
+        for step in spec.get("steps", []):
+            script = step.get("run", "")
+            if "ubuntu.sources" in script and "Dir::Etc::sourceparts" in script:
+                scoped = True
+            if not scoped and ("apt-get update" in script or "--with-deps" in script):
+                missing.append(job)
+    return missing
+
+
+def test_package_downloads_do_not_depend_on_unrelated_runner_feeds():
+    assert not _unscoped_downloads(_jobs())
+    for command in ("sudo apt-get update", "python -m playwright install chromium --with-deps"):
+        assert _unscoped_downloads({"unscoped": {"steps": [{"run": command}]}}) == ["unscoped"]
+
+
+def test_a_slow_package_mirror_is_left_and_a_missing_package_still_fails(tmp_path):
+    bash = _bash()
+    if bash is None:
+        pytest.skip("no bash on this machine (CI has one)")
+    script = next(s["run"] for s in _jobs()["tests"]["steps"] if s.get("name") == "Install Arabic rendering system deps")
+    log = tmp_path / "asked.txt"
+    other = ["update", "download", "download", "mirror", "update", "download"]
+    assert _package_step(bash, script, log, 0) == (True, ["update", "download", "install"])
+    assert _package_step(bash, script, log, 1) == (True, ["update", "download", "download", "install"])
+    assert _package_step(bash, script, log, 2) == (True, [*other, "install"])
+    assert _package_step(bash, script, log, 3) == (False, other)  # no mirror has them
+    assert _package_step(bash, script, log, 0, installs="no") == (False, ["update", "download", "install"])
+    # Every download is bounded, and what is installed is what was downloaded.
+    asked = re.findall(r"apt-get install .*", script)
+    assert len(asked) == 2 and all('"${packages[@]}"' in line for line in asked)
+    assert 'sudo timeout "$1" apt-get install' in script and re.findall(r"\bdownload (\d+)", script) == ["90", "90", "900"]
+    assert "https://archive.ubuntu.com/ubuntu/" in script and "http://" not in script
+    # Control: a step that forgives its install is found by the same run.
+    forgiving = script.replace('--no-install-recommends "${packages[@]}"\nfonts', '--no-install-recommends "${packages[@]}" || true\nfonts')
+    assert forgiving != script
+    assert _package_step(bash, forgiving, log, 0, installs="no")[0]
+
+
 # ── the table ────────────────────────────────────────────────────────────
 
 def test_update_merges_a_runs_measurements(tmp_path, monkeypatch):

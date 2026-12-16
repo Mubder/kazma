@@ -29,7 +29,7 @@ checks for `.github/workflows/ci.yml`:
 | Check | What it holds |
 |---|---|
 | `Tests` | the plan, all selected test shards and README metrics. Full runs use twelve shards with four chunks each and a 60-file process limit |
-| `Tests (Postgres backend)` | every `@pytest.mark.postgres` test on a real Postgres |
+| `Tests (Postgres backend)` | every `@pytest.mark.postgres` test on a real Postgres, once plain and once with Spaces' second lock armed, each on its own runner |
 | `Tests (pgvector)` | the Postgres-primary memory benchmark on a real pgvector, pgvector's own search beside the exact comparison; its floors report until they are locked from a named run, and a named test that skips fails it |
 | `Tests (second lock on pgvector)` | Spaces' second lock's arming and rules tests on a Postgres that has pgvector, without and with the lock armed; its pgvector case may not skip |
 | `Document worker container profile (real Docker)` | the worker and broker images build, the container policy attests from inside the image, the container-profile qualification suite passes with no skips, and the compose-shaped broker topology leaves no container behind |
@@ -64,6 +64,9 @@ is not a check name GitHub will report. The shards (`Tests, shard 1`,
 `Playwright, shard 1`, ...) and `README metrics` are not required themselves:
 their number may change, and the two aggregate checks above fail when any of
 them failed, was cancelled or was skipped (`tests/test_ci_shards.py`).
+`Postgres, unarmed` and `Postgres, armed` are not required either:
+`Tests (Postgres backend)` fails unless both passed, or the plan left Postgres
+out (`tests/test_postgres_suite.py`).
 
 ### Pull requests, the queue and main
 

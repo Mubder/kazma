@@ -52,7 +52,7 @@ E2E_TEST_TIMEOUT = 600
 #: table stops giving: a unit shard runs four processes, and at 12 shards the
 #: longest takes 358 s while the longest file alone takes 354 (717 s at six);
 #: a browser shard takes 586 s at eight, its longest file 528 (1,169 at four).
-#: CI may run 500 jobs at once (GitHub Enterprise, 2026-12-16).
+#: A full run starts about 50 jobs; GitHub's Team plan runs 60 at once.
 MOST_SHARDS = {"unit": 12, "e2e": 8}
 
 

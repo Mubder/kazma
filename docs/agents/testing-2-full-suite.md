@@ -32,5 +32,5 @@
 - Linux uses only desktop-linux, never kazma-engine. Run `pr_plan` units, --whole for the full suite or --gates-here for additional local gates (`scripts/prepush.py`).
 - Use --only browser for nearby files and --all-browsers for all. Reproduce bandit and readme separately via --only (`scripts/prepush.py`).
 - Run `python scripts/fast_test.py` locally without --chunks or xdist. Bound parallelism, isolate workers, kill timed-out trees, retry crashes and report unmeasured files (`tests/test_fast_test_runner.py`).
-- Partition Tests into six shards with four chunks each and Playwright smoke into four. Assign by committed durations or path hash. Append browser files (`tests/test_ci_shards.py`).
+- Partition Tests into twelve shards with four chunks each and Playwright smoke into eight. Assign by committed durations or path hash. Append browser files (`tests/test_ci_shards.py`).
 - Keep aggregate check names and fail on skipped, cancelled or failed shards. Upload timings. Rebalance via `python scripts/ci_shards.py update <green run id>` (`tests/test_ci_shards.py`).
