@@ -5,7 +5,7 @@
 # Run by hand: Actions -> Reserve PyPI names -> Run workflow. Without
 # "publish" it builds and checks the packages and uploads nothing. With it,
 # each name is uploaded through PyPI Trusted Publishing -- no token, no secret
-# -- and each name needs its pending publisher on pypi.org first (owner Mubder,
+# -- and each name needs its pending publisher on pypi.org first (owner KazmaAI,
 # repository kazma, workflow pypi-reserve.yml, environment pypi-<name>). Each
 # name has its own environment because PyPI holds one configuration pending
 # for one new project at a time. See docs/SUPPLY_CHAIN.md.

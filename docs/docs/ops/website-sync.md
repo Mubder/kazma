@@ -7,7 +7,7 @@ description: The standing procedure for updating kazma.ai — where to start, wh
 
 # Keeping kazma.ai in step with this repository
 
-kazma.ai is built from the private repository `Mubder/KazmaAI` (Astro with
+kazma.ai is built from the private repository `KazmaAI/KazmaAI` (Astro with
 Starlight; Cloudflare Pages deploys it when its `main` changes). Everything it
 says about Kazma comes from **this** repository. This page is the procedure
 for updating it. It is the same every time: an agent or a person working on

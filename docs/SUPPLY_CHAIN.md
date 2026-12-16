@@ -92,7 +92,7 @@ Publishing → Add a new pending publisher → GitHub, register it with:
 | Field | Value |
 |---|---|
 | PyPI Project Name | the name (`kazma`, then `kazma-cli`, …) |
-| Owner | `Mubder` |
+| Owner | `KazmaAI` |
 | Repository name | `kazma` |
 | Workflow name | `pypi-reserve.yml` |
 | Environment name | `pypi-` and the name (`pypi-kazma`, then `pypi-kazma-cli`, …) |
@@ -311,7 +311,7 @@ validation are done:
    (Public Trust), and an **app registration** given the role *Artifact
    Signing Certificate Profile Signer* on that profile.
 2. On the app registration, a **federated credential** for GitHub Actions:
-   organization `Mubder`, repository `kazma`, entity *Branch*, branch `main`
+   organization `KazmaAI`, repository `kazma`, entity *Branch*, branch `main`
    (the release workflow is dispatched from `main`). No client secret.
 3. In the repository's settings, **Secrets**: `AZURE_SIGNING_CLIENT_ID`,
    `AZURE_SIGNING_TENANT_ID`, `AZURE_SIGNING_SUBSCRIPTION_ID`. **Variables**:

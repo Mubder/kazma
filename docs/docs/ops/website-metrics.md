@@ -19,7 +19,7 @@ the site one way:
    `METRICS.md` (for people) and `metrics.json` (for the site's build) for the
    head of `main`.
 2. `scripts/sync_site_metrics.py` copies both into `src/data/` of the website
-   repository (`Mubder/KazmaAI`, private) on the branch
+   repository (`KazmaAI/KazmaAI`, private) on the branch
    `chore/auto-refresh-metrics`, and makes ONE **open** pull request carry that
    commit. It reads the pull request back and fails the run if none does.
 3. Someone merges that pull request, and Cloudflare Pages deploys the site.
@@ -83,7 +83,7 @@ for a current post.
 | Failure | What happens |
 |---|---|
 | pytest cannot collect (project not installed, an import error) | `--require-collected` fails the run with pytest's error. Nothing is sent, so the site never gets "n/a". |
-| `WEBSITE_TOKEN` missing or expired | The sync step fails. The secret is a fine-grained PAT for `Mubder/KazmaAI` with Contents and Pull requests read & write. |
+| `WEBSITE_TOKEN` missing or expired | The sync step fails. The secret is a fine-grained PAT for `KazmaAI/KazmaAI` with Contents and Pull requests read & write. |
 | The push or the pull request did not land | The run fails: "no single open pull request … carries …". |
 | The site's `main` already has these files | An open metrics pull request is closed as stale; the run succeeds. |
 | Nothing changed since the open pull request | Nothing is pushed (a push would only rebuild the site's preview); the run succeeds. |

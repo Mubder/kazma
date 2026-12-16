@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Put the framework's metrics on the website: one open pull request, proven.
 
-The website (``Mubder/KazmaAI``, private) builds its numbers from
+The website (``KazmaAI/KazmaAI``, private) builds its numbers from
 ``src/data/metrics.json`` and keeps ``src/data/METRICS.md`` beside it. This
 script copies both from a directory ``generate_metrics.py --out-dir`` wrote
 onto the branch ``chore/auto-refresh-metrics`` of the website repository, and
@@ -36,7 +36,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-SITE_REPO = "Mubder/KazmaAI"
+SITE_REPO = "KazmaAI/KazmaAI"
 SITE_BRANCH = "chore/auto-refresh-metrics"
 SITE_DATA_DIR = "src/data"
 #: What the website takes, named as ``generate_metrics.py --out-dir`` names it.
