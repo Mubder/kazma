@@ -1801,8 +1801,20 @@ class KnowledgeStore:
         limit: int = 100,
         offset: int = 0,
         include_inactive: bool = False,
+        tenant_id: str | None = None,
+        chunk_id: str | None = None,
     ) -> list[dict[str, Any]]:
         active_clause = "" if include_inactive else " AND active = 1 AND tombstoned = 0"
+        params: list[Any] = [library_id]
+        if tenant_id is not None:
+            if not tenant_id.strip():
+                raise ValueError("tenant_id must not be empty")
+            active_clause += (" AND EXISTS (SELECT 1 FROM knowledge_libraries l "
+                              "WHERE l.id = knowledge_chunks.library_id AND l.tenant_id = ? AND l.archived = 0)")
+            params.append(tenant_id)
+        if chunk_id is not None:
+            active_clause += " AND id = ?"
+            params.append(chunk_id)
         with self._lock:
             conn = self._get_conn()
             rows = conn.execute(
@@ -1815,7 +1827,7 @@ class KnowledgeStore:
                 + """
                    ORDER BY source_url, chunk_index
                    LIMIT ? OFFSET ?""",
-                (library_id, max(1, int(limit)), max(0, int(offset))),
+                (*params, max(1, int(limit)), max(0, int(offset))),
             ).fetchall()
         return [self._chunk_row_to_dict(r) for r in rows]
 

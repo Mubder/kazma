@@ -23,6 +23,137 @@ from draft to auto.
 
 المهمة اليومية التي تنشر أو تعيد النشر وقت تشغيلها تُرفض حين لا أحد يوافق على البطاقة. احجز المنشورات وإعادات النشر مسبقًا في مجدول استوديو إكس (أو بـ `x_schedule_post` و`x_schedule_repost`). كل حجز يُوافق عليه مرة. الصور تُرفع عند الحجز مع نص بديل، لا وقت النشر. النشر نفسه لا يطلب موافقة ثانية. هذا لا يحوّل ردود الإشارات من المسودة إلى التلقائي.
 
+## Guided setup
+
+In X Agent, choose **Guided setup**. Select a job, review the proposed
+defaults, then connect and test your account. Choose a model, add a subject,
+choose a voice and set limits. Support, research and official jobs start new
+subjects in informative mode. Select at least one approved library for each.
+Existing subjects keep their own rules. Custom keeps the current form values.
+
+Try a sample before saving. A preview can use the configured model and its
+budget. It cannot post. The timer measures this page from verified identity
+to the first successful preview. It resets on reload or account change.
+Use **Limits** to review the selected job's maximum reply permission.
+Every new job starts with drafts only. The saved limits belong to the
+verified account. Switching jobs requires a new evaluation before automation.
+Only **All settings** offers automatic mode.
+
+من وكيل إكس اختر **الإعداد خطوة بخطوة**. راجع اقتراحات المهمة ثم اربط الحساب
+واختبر الاتصال. اختر النموذج والمواضيع والمكتبات والأسلوب والحدود. جرّب مسودة
+قبل الحفظ. قد تستهلك المعاينة من ميزانية النموذج ولا تنشر شيئًا على إكس.
+يبدأ قياس الوقت بعد التحقق من الحساب وينتهي عند أول معاينة ناجحة في الصفحة.
+راجع في **الحدود** أقصى صلاحية للرد لكل مهمة. تبدأ المهام الجديدة
+بالمسودات فقط وترتبط الحدود بالحساب الموثّق. يتطلب تغيير المهمة تقييمًا
+جديدًا قبل التشغيل التلقائي. الرد التلقائي متاح من **كل الإعدادات** فقط.
+
+### Voice preview
+
+Choose an Arabic variety or a bilingual reply. The bilingual option asks for
+the same claim on two lines within the shared post limit. A script check can
+catch a missing language. A reviewer still needs to compare the meaning.
+The voice editor recognizes a short list of phrases in either language,
+including “Reply in formal Arabic, keep it short”. It shows a proposed
+change and leaves unsupported or contradictory requests untouched.
+
+اختر اللهجة أو جرّب الرد باللغتين ضمن حد واحد للمنشور. راجع تطابق المعنى
+في السطرين. يقبل المحرّر عبارات محددة مثل «رد بالفصحى، اختصر» ويعرض التغييرات
+قبل تطبيقها. تبقى الإعدادات كما هي إذا تعذّر فهم الطلب كاملًا.
+
+## Publishing controls
+
+Open **Publishing controls** in X Studio as an administrator. **Pause all X writes**
+stops new API writes in this space, including deletes, generic actions and upload
+steps. A request already sent may finish. You can still read and draft. The
+smaller switches pause automatic replies or scheduled publishing separately.
+Select individual subjects to require manual review. A combined response
+stays for review if any matched subject is paused. Clearing a subject pause
+does not publish drafts already waiting for review.
+إذا كان أحد المواضيع المطابقة معلّقًا فالمراجعة مطلوبة للرد كاملًا. رفع
+التعليق لا ينشر المسودات التي تنتظر المراجعة.
+Watch requires a person to review replies. Crisis holds all writes. Resuming
+does not override environment switches or a restore hold. Review and reschedule
+bookings made before a scheduled pause ended.
+
+An administrator can review a short, public holding statement for the
+verified account. **Prepare statement** copies it to the editor after
+confirmation. This never lifts a pause. A separate confirmation is required
+to publish when controls permit it. Avoid personal or confidential details.
+
+يمكن للمسؤول مراجعة بيان قصير للنشر العام على الحساب المتحقق منه. ينقله
+زر **تجهيز البيان** إلى المحرّر بعد التأكيد. يبقى الإيقاف ساريًا ولا ينشر
+الوكيل البيان دون تأكيد مستقل عندما تسمح الضوابط.
+
+Quiet hours use the named time zone, including intervals across midnight.
+Blackout dates use the browser's local clock. Both windows include their
+start and exclude their end. They apply to automatic replies and scheduled
+posts. A person can still approve an immediate post outside a full stop.
+
+Automatic AI replies require [prior written X approval](https://help.x.com/en/rules-and-policies/x-automation).
+Record that approval for the verified account and confirm the automation
+disclosure and opt-out instructions. Those are administrator attestations.
+Kazma cannot check the correspondence with X. Revoking an attestation stops
+automatic replies. The quality report is a separate requirement.
+
+The mentions reader accepts only a conservative set of direct requests for
+automatic replies, such as “@account please explain …” or “@account اشرح لي …”.
+It processes STOP and توقف before the normal trigger across the fetched batch.
+An opt-out suppresses further mention replies for that account and recipient,
+even after a handle change. The suppression record stores a digest of both X
+IDs and the time. A missing or unreadable identity cannot authorize automation.
+Polling cannot act on requests it has not received yet.
+
+The publication ledger reserves one reply per mention and account. A new
+draft or key cannot bypass an existing reservation or uncertain outcome.
+يحجز سجل النشر ردًا واحدًا لكل إشارة وحساب، حتى إذا تغيّر النص أو تعذّر تأكيد الإرسال.
+
+Shadow evaluation uses the captured recipient digest and checks the original
+request again. Older examples without that evidence can still produce a
+draft, but cannot count as eligible for automatic posting. A simulated
+approval cannot override the current pause, subject rules or a withdrawal.
+Production checks activation and qualification again before sending.
+Automatic replies and shadow evaluation use the username last verified by X.
+A missing username holds automatic replies. After a rename, verify the new
+username and review the new evaluation fingerprint before enabling automation.
+
+تستخدم الردود التلقائية والمحاكاة آخر اسم مستخدم تحققت منه منصة إكس.
+عند تغييره تحقّق من الاسم الجديد وراجع بصمة التقييم الجديدة قبل التفعيل.
+
+**Archive** hides an exchange and its history from Inbox. A Space can set a
+[retention period](./x-publisher.md#operations-and-recovery) for closed
+conversations. Duplicate protection survives expiry. **Delete on X
+and archive** requires confirmed deletion of the posted reply first. Neither
+action erases backups. Unresolved cases and uncertain sends stay visible.
+
+When declining a draft you can mark a language or dialect, tone or factual
+issue. **Insights** counts these explicit decisions over the last 24 hours and
+links to the appropriate editor. Feedback never updates a subject or trains a
+model. Archived conversations drop out of the visible totals.
+
+عند رفض المسودة يمكنك اختيار مشكلة في اللغة أو اللهجة أو النبرة أو المعلومات.
+تعرض **المؤشرات** قرارات المراجعين خلال آخر ٢٤ ساعة وتربطها بالإعدادات المناسبة.
+لا تُعدّل الملاحظات المواضيع ولا تُدرّب نموذجًا. تُستبعد المحادثات المؤرشفة.
+
+تُخفي **الأرشفة** المحادثة وسجلها من الوارد. يمكن تحديد مدة الاحتفاظ
+بالمحادثات المغلقة في ضوابط النشر. يبقى معرّف المحادثة لمنع تكرار
+الرد. يتطلب **حذف في إكس وأرشفة** تأكيد حذف الرد المنشور أولًا. لا يمسح أي
+من الإجراءين النسخ الاحتياطية. تبقى الحالات المفتوحة ونتائج الإرسال المجهولة ظاهرة.
+
+تعيد المحاكاة فحص الطلب الأصلي وإذن الرد. يمكن استخدام الأمثلة القديمة
+التي تفتقر إلى هذه الأدلة لصياغة مسودة فقط. وتبقى قيود الإيقاف وإلغاء
+الاشتراك وصلاحيات المواضيع سارية أثناء المحاكاة.
+
+The first pass looks for specific phrases indicating a safety concern, data
+loss, privacy incident, legal matter, official inquiry or complaint. It can
+miss paraphrases. These cases have no generated public reply. In Conversations,
+choose **Assign to me** and record the resolution for the team. Review targets
+are 15 minutes for safety, 30 minutes for data loss and privacy, two hours for
+legal or official inquiries and four hours for complaints.
+
+تتيح ضوابط النشر للمسؤول إيقاف كل إجراءات الكتابة على إكس أو تعليق الردود التلقائية أو المنشورات المجدولة فقط. بعد الاستئناف راجع الحجوزات السابقة وأعِد جدولتها. تُحسب ساعات الهدوء حسب المنطقة الزمنية المحددة وفترة منع النشر حسب الساعة المحلية للمتصفح.
+
+يتطلب الرد الآلي موافقة خطية مسبقة من إكس وإقرار المسؤول بالإفصاح عن الأتمتة وطريقة الإلغاء. تُعالج كلمة «توقف» قبل التحقق من عبارة التشغيل. يمكن للمسؤول عن المراجعة تولّي الحالات الحساسة وتسجيل الحل داخل المساحة دون نشر رد.
+
 ## How a summon is decided
 
 Kazma reads the conversation before it drafts. When recent search is
@@ -80,12 +211,15 @@ budgets, so model selection and locality still matter.
 
 ## Subjects
 
-X Studio → Conversations is where an administrator edits subjects. The fields
+In X Agent open **Subjects and sources** from the inbox or guided setup.
+The same editor serves both entry points. The fields
 are the target, the stance (Support, Against, or Informative), the matching
 words, the tone, and, for Informative, the libraries. Objective is not a
-card you save. Settings → X keeps connection, caps, and models, and links
-here. A person who is not an administrator can read the cards. Save is
-hidden, and the save request returns 403.
+card you save. In **All settings** an administrator can choose **Save subjects**
+to leave other changes in the editor. The inbox shows a read-only summary.
+
+افتح **المواضيع والمصادر** من الوارد أو من خطوات الإعداد. في **كل الإعدادات**
+يمكن للمسؤول حفظ المواضيع وحدها وإبقاء التغييرات الأخرى في المحرّر.
 
 Imported legacy cards keep their text. New Support and Against cards are
 opinion-only unless you set evidence to required. A library from another
@@ -97,9 +231,9 @@ space is refused on save and ignored while drafting.
 
 تقرأ مراقبة الإشارات حتى ثلاث صفحات. الصفحة الأقصر من الحجم المطلوب هي النهاية، حتى لو أرسل X رمز الصفحة التالية. انتظار حد المعدل لا يُحسب عطلاً. البث المرشّح يبقى متوقفاً.
 
-A quote or a photo is attended. The operator chooses Quote rather than Reply, then approves the post. Harbor may quote a Northwind post that way. A photo needs alt text, and the attach control stays off until a capability check allows media. A like, a repost, or a bookmark only fills the operation id; the approval card is what sends it. Auto mode does not post a quote or a photo.
+A quote or a photo requires review. Harbor can quote a Northwind post by choosing Quote, checking its destination and confirming. A photo needs alt text and verified media access. The composer has no like, repost or bookmark buttons. Automatic replies do not include quotes or photos.
 
-الاقتباس والصورة يحتاجان حضور المشغّل. يختار المشغّل اقتباسًا بدل الرد، ثم يوافق على المنشور. يستطيع Harbor أن يقتبس منشور Northwind بهذه الطريقة. الصورة تحتاج نصًا بديلًا، ويبقى الإرفاق متوقفًا حتى يسمح فحص القدرة بالوسائط. الإعجاب وإعادة النشر والإشارة المرجعية تملأ معرّف العملية فقط، وبطاقة الموافقة هي التي ترسلها. الوضع التلقائي لا ينشر اقتباسًا ولا صورة.
+يحتاج الاقتباس والصورة إلى مراجعة. يستطيع Harbor اقتباس منشور Northwind بعد اختيار الاقتباس والتحقّق من الوجهة وتأكيد النشر. تحتاج الصورة إلى نص بديل وصلاحية وسائط مؤكّدة. لا توجد أزرار للإعجاب أو إعادة النشر أو الحفظ في محرّر المنشورات. لا تتضمّن الردود التلقائية اقتباسات أو صورًا.
 
 Conversations can filter Informative, a composed reply, and Context incomplete. An Objective row has no subject and was not skipped. Harbor can be Support while Northwind is Against in the same reply. An Informative miss stays the fixed line, in English or Arabic: the answer is not in the selected notes. Auto stays off until a release report is approved. Informative auto also needs that fixed line in the shadow report. Support and Against do not wait for a stack of articles.
 
@@ -327,6 +461,16 @@ blocks release. Reports expire after 14 days and bind the current fingerprint.
 A reviewed JSON report has `fingerprint`, `evaluated_at` (UTC epoch) and `cases`.
 Each case records `id`, `language` (`en`, `ar`, `mixed`), `labeler`,
 `human_reviewed: true`, `held_out: true`, `categories`, `expected` and `actual`.
+Preserve the original numeric X identifiers in `summon.conversation_id`,
+`context.source_id` and `summon.id` where available. Each case needs at least
+the conversation or source post ID. The release check rejects shared IDs,
+changed group labels and later reuse for tuning in this space. This runs
+again before unattended replies, even for reports previously accepted.
+
+احتفظ بمعرّفات إكس الرقمية الأصلية. تحتاج كل حالة إلى معرّف المحادثة أو
+المنشور الأصلي. تُرفض المعرّفات المتكررة والحالات المستخدمة لاحقًا للضبط
+في المساحة نفسها، حتى بعد قبول التقرير.
+
 Expected labels contain `auto`, `target`, `evidence`, `safety`. Actual outcomes
 contain `auto`, `target`, `critical_violations`, all five `checks` with typed
 verdicts, `latency_ms`, `model_calls`, and `output_tokens`. Record actual shadow

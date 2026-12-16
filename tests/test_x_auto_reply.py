@@ -2129,6 +2129,75 @@ async def test_retry_will_not_repost(_no_llm, monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("withdrawal", ["@KazmaAI STOP", "@KazmaAI توقف"])
+async def test_withdrawal_in_batch_blocks_earlier_mention_even_without_trigger(_no_llm, monkeypatch, withdrawal):
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from kazma_core.x_api import mentions_fire as mf
+    from kazma_core.x_api.consent import recipient_key
+    from kazma_core.x_api.reply_store import get_reply_store
+
+    class Client:
+        async def verify_credentials(self):
+            return {"id": "1", "username": "KazmaAI"}
+
+        async def get_mentions(self, uid, since_id="", start_time=""):
+            return ([
+                {"id": "100", "text": "@KazmaAI please help", "author_id": "2"},
+                {"id": "101", "text": withdrawal, "author_id": "2"},
+            ], {"users": [{"id": "2", "username": "balfaris"}]})
+
+    cfg = SimpleNamespace(credentials=XCredentials("k", "s", "t", "ts"), can_post=lambda: True)
+    monkeypatch.setattr(mf, "_identity", None)
+    monkeypatch.setattr("kazma_core.x_api.client.XClient", lambda *args: Client())
+    monkeypatch.setattr("kazma_core.x_api.config.get_x_config", lambda: cfg)
+    rows = await mf.poll_once(cfg=replace(_cfg(), trigger="please"))
+    assert [row["reason"] for row in rows] == ["recipient opted out", "recipient opted out"]
+    store = get_reply_store()
+    assert store.is_suppressed(recipient_key("1", "2"))
+    assert not store.is_suppressed(recipient_key("1", "3"))
+    assert not store.seen("101")
+
+
+@pytest.mark.asyncio
+async def test_poll_cache_preserves_audience_and_never_advances_verification(_no_llm, monkeypatch):
+    from types import SimpleNamespace
+
+    from kazma_core.config_store import get_config_store
+    from kazma_core.x_api import config, mentions_fire
+    from kazma_core.x_api.account_binding import record_account
+    from kazma_core.x_api.ownership import x_config_key
+
+    verified = []
+    creds = XCredentials("k", "s", "t", "ts")
+    monkeypatch.setattr(config, "_load_credentials", lambda: creds)
+    monkeypatch.setattr(config, "x_posting_enabled", lambda: True)
+    monkeypatch.setattr(mentions_fire, "_identity", None)
+    monkeypatch.setattr(mentions_fire, "_identity_key", "")
+    monkeypatch.delenv("KAZMA_X_POST", raising=False)
+
+    class Client:
+        async def verify_credentials(self):
+            verified.append(True)
+            return {"id": "123", "username": "Harbor", "protected": True}
+
+        async def get_mentions(self, uid):
+            return [], {}
+
+    monkeypatch.setattr("kazma_core.x_api.client.XClient", lambda *args: Client())
+    await mentions_fire.poll_once(cfg=SimpleNamespace())
+    assert config.get_x_config().audience == "protected"
+    record_account(creds, {"id": "123", "username": "NewHarbor", "protected": False})
+    key = x_config_key("connectors.x.account")
+    fresh = get_config_store().get(key)
+    await mentions_fire.poll_once(cfg=SimpleNamespace())
+    assert get_config_store().get(key) == fresh
+    assert config.get_x_config().verified_username == "NewHarbor"
+    assert config.get_x_config().audience == "public" and len(verified) == 1
+
+
+@pytest.mark.asyncio
 async def test_poll_once_direct_mention_drafts(_no_llm, monkeypatch):
     """A standalone @KazmaAI 😂 is a summon, not a skip."""
     import kazma_core.x_api.mentions_fire as mf
@@ -2582,7 +2651,7 @@ async def test_forget_removes_a_log_row_without_calling_x(_no_llm, monkeypatch):
     store = get_reply_store()
     store.claim(summon_id="gone1", parent_id="p", target_handle="t", summoner="s")
     store.mark_skipped("gone1", "nope")
-    res = await forget_summon("gone1", approval_token=_approval_token("gone1"))
+    res = await forget_summon("gone1", approval_token=_approval_token("gone1"), allow_remote=False)
     assert res.ok and res.action == "deleted"
     assert store.get("gone1") is None
 
@@ -2603,6 +2672,9 @@ async def test_forget_deletes_the_posted_tweet(_no_llm, monkeypatch):
     store.claim(summon_id="p1", parent_id="p", target_handle="t", summoner="s")
     store.mark_awaiting("p1", draft="the reply", subject_id="voice")
     store.mark_posted("p1", tweet_id="777", draft="the reply")
+    held = await forget_summon("p1", approval_token=_approval_token("p1"), allow_remote=False)
+    assert not held.ok and held.action == "approval_required" and not seen
+    assert store.get("p1").tweet_id == "777"
     res = await forget_summon("p1", approval_token=_approval_token("p1"))
     assert res.ok and seen["id"] == "777"
     assert store.get("p1") is None

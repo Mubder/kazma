@@ -67,6 +67,14 @@ const found = [];
 })(JS);
 assert.deepStrictEqual(found, [], `ids made from Math.random: ${found.join(", ")}`);
 
+// Subject, case and thread creation also work where only getRandomValues exists.
+const unguardedUuid = line => line.includes("crypto.randomUUID(") && !line.includes("kazmaRandomId");
+assert(unguardedUuid("const id = crypto.randomUUID();"));
+for (const name of ["settings_integrations.js", "x_datasets.js", "x_studio.js"]) {
+  const lines = fs.readFileSync(path.join(JS, name), "utf8").split("\n");
+  assert.deepStrictEqual(lines.filter(unguardedUuid), [], name);
+}
+
 // Control: the chat's old fallback is found.
 assert.ok(MATH_ID.test("return 's-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);"));
 

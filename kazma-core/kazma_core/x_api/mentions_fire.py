@@ -508,35 +508,31 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
         return []
 
     client = XClient(xcfg.credentials)
-    store = get_reply_store()
+    store = await asyncio.to_thread(get_reply_store)
 
     global _identity, _identity_key
-    import hashlib
-
+    from kazma_core.x_api.account_binding import credential_revision, record_account
     from kazma_core.x_api.ownership import x_tenant_id
 
     # With no tenant bound the tenant rule is a settings read (audit 2026-10-26 AUD-111).
-    identity_key = await asyncio.to_thread(x_tenant_id) + ":" + hashlib.sha256(repr(xcfg.credentials).encode("utf-8")).hexdigest()
+    identity_key = await asyncio.to_thread(x_tenant_id) + ":" + credential_revision(xcfg.credentials)
     if _identity is None or _identity_key != identity_key:
-        _identity = None
         try:
             me = await client.verify_credentials()
-            _identity = (
-                str(me.get("id") or ""),
-                str(me.get("username") or "").lower(),
-            )
+            if not me.get("id"):
+                return []
+            # Only a fresh verification owns the audience and its timestamp.
+            uid = await asyncio.to_thread(record_account, xcfg.credentials, me)
+            my_handle = str(me.get("username") or "").lower()
+            _identity = (uid, my_handle)
             _identity_key = identity_key
         except XApiError as exc:
             logger.warning("[x-mentions] identity lookup failed: %s", exc)
             return []
-    uid, my_handle = _identity
-    if not uid:
-        _identity = None
-        return []
-
-    from kazma_core.x_api.account_binding import record_account
-
-    await asyncio.to_thread(record_account, xcfg.credentials, {"id": uid, "username": my_handle})
+    else:
+        uid, my_handle = _identity
+        if getattr(xcfg, "account_id", "") == uid and getattr(xcfg, "verified_username", ""):
+            my_handle = xcfg.verified_username.lower()
 
     stored_since = await asyncio.to_thread(store.get_since_id, account_id=uid)
     since_id = "" if ignore_cursor else stored_since
@@ -586,6 +582,17 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
     results: list[dict[str, Any]] = []
     newest = since_id
 
+    from kazma_core.x_api.consent import mention_facts, opts_out
+
+    # Apply withdrawals for the entire batch before any trigger, classifier,
+    # draft or send. A later STOP must protect even an earlier pending question.
+    facts_by_id = {}
+    for mention in tweets:
+        facts = mention_facts(mention, account_id=uid, handle=my_handle)
+        facts_by_id[str(mention.get("id") or "")] = facts
+        if facts["recipient"] and opts_out(str(mention.get("text") or "")):
+            await asyncio.to_thread(store.suppress, facts["recipient"])
+
     # Oldest first, so a partial failure leaves the cursor at the last
     # mention actually processed rather than skipping the rest of the batch.
     for tweet in sorted(tweets, key=lambda t: str(t.get("id") or "")):
@@ -620,6 +627,10 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
 
         if summoner and summoner == my_handle:
             await _skip("own tweet", persist=False)
+            continue
+        facts = facts_by_id[tid]
+        if opts_out(text) or (facts["recipient"] and await asyncio.to_thread(store.is_suppressed, facts["recipient"])):
+            await _skip("recipient opted out", persist=False)
             continue
         if cfg.trigger and cfg.trigger not in text.lower():
             await _skip("trigger phrase absent")
@@ -768,6 +779,7 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
             summon_text=text,
             conversation_id=conversation_id,
             parent_authorized=trusted_parent,
+            recipient_facts=facts,
             context=context,
         )
         row = result.to_dict()

@@ -40,6 +40,7 @@ def test_composer_survives_reload_and_mobile_bilingual_layout():
                     page.goto(harness.base + "/x", wait_until="domcontentloaded")
                     _settle(page)
                     page.wait_for_function("() => Alpine.$data(document.querySelector('.xs-wrap'))._composerLoaded")
+                    page.locator("#xs-tab-studio").click()
                     for theme in ("dark", "light"):
                         if page.evaluate("() => document.documentElement.dataset.theme") != theme:
                             open_pages(page)
@@ -51,6 +52,9 @@ def test_composer_survives_reload_and_mobile_bilingual_layout():
                         page.wait_for_function("theme => document.documentElement.dataset.theme === theme", arg=theme)
                         for selector in ("#xs-brief", "#xs-draft-count", "#xs-text", "#xs-reply", "#xs-when", "#xs-draft-search", "#xs-operation-search"):
                             assert page.locator(selector).evaluate("e => {const s=getComputedStyle(e); return s.borderTopStyle === 'solid' && parseFloat(s.paddingLeft) >= 10 && parseFloat(s.minHeight) >= 42;}")
+                        page.locator("#xs-tab-activity").click()
+                        page.locator("#xs-operation-search").wait_for()
+                        page.locator("#xs-tab-calendar").click()
                         finished = page.locator("#xs-show-finished")
                         finished.focus()
                         page.keyboard.press("Space")
@@ -87,10 +91,13 @@ def test_composer_survives_reload_and_mobile_bilingual_layout():
                     page.wait_for_function("() => !Alpine.$data(document.querySelector('.xs-wrap')).loadStates.drafts.loading")
                     page.locator("#xs-tab-studio").focus()
                     page.keyboard.press("End")
-                    assert page.locator("#xs-tab-datasets").evaluate("element => element === document.activeElement")
+                    assert page.locator("#xs-tab-activity").evaluate("element => element === document.activeElement")
                     page.keyboard.press("ArrowRight" if language == "ar" else "ArrowLeft")
-                    assert page.locator("#xs-tab-threads").evaluate("element => element === document.activeElement")
-                    assert page.locator("#xs-tab-threads").get_attribute("aria-selected") == "true"
+                    assert page.locator("#xs-tab-insights").evaluate("element => element === document.activeElement")
+                    page.locator("#xs-tab-studio").click()
+                    page.locator("#xs-tab-threads").click()
+                    assert page.locator("#xs-tab-threads").get_attribute("aria-pressed") == "true"
+                    assert page.locator("#xs-tab-studio").get_attribute("aria-selected") == "true"
                     page.locator("#xs-thread-0").fill(text)
                     page.locator("#xs-thread-1").fill(text + " 2")
                     down = "Move down" if language == "en" else "نقل للأسفل"
@@ -101,13 +108,17 @@ def test_composer_survives_reload_and_mobile_bilingual_layout():
                     _settle(page)
                     page.wait_for_function("() => Alpine.$data(document.querySelector('.xs-wrap'))._composerLoaded")
                     assert "{count}" not in page.locator(".xs-meta").first.inner_text()
+                    page.locator("#xs-thread-0").wait_for()
                     page.locator("#xs-tab-studio").focus()
-                    page.keyboard.press("End")
-                    page.keyboard.press("ArrowRight" if language == "ar" else "ArrowLeft")
                     assert page.locator("#xs-thread-0").input_value() == text + " 2"
                     assert page.locator("#xs-thread-1").input_value() == text
                     page.keyboard.press("Home")
+                    assert page.locator("#xs-tab-today").evaluate("element => element === document.activeElement")
+                    page.keyboard.press("ArrowRight" if language == "en" else "ArrowLeft")
+                    assert page.locator("#xs-tab-conversations").evaluate("element => element === document.activeElement")
+                    page.keyboard.press("ArrowRight" if language == "en" else "ArrowLeft")
                     assert page.locator("#xs-tab-studio").evaluate("element => element === document.activeElement")
+                    page.locator("#xs-tab-insights").click()
                     health = "Operations health" if language == "en" else "صحة التشغيل"
                     page.locator("summary").filter(has_text=health).click()
                     page.wait_for_function("() => Alpine.$data(document.querySelector('.xs-wrap')).health !== null")

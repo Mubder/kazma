@@ -27,6 +27,24 @@ def provider(monkeypatch):
     return calls
 
 
+@pytest.mark.parametrize("value,flag,expected", [
+    (None, False, None), (0, True, 0), (1.25, True, 1.25), (3, False, None),
+    (-1, True, None), (float("nan"), True, None), (True, True, None), ("4", True, None),
+])
+def test_only_explicitly_priced_model_results_contribute_to_known_cost(value, flag, expected):
+    from kazma_core.x_api.model_selection import _known_cost
+
+    assert _known_cost(SimpleNamespace(cost_usd=value, cost_known=flag)) == expected
+    assert _known_cost(SimpleNamespace(cost_usd=1.5)) is None
+
+
+async def test_unpriced_response_is_not_counted_as_free(provider):
+    async with x_model_scope():
+        await x_chat("drafting", [{"role": "user", "content": "brief"}], max_tokens=100)
+        usage = current_x_usage()
+        assert usage["unpriced_calls"] == 1 and usage["known_cost_usd"] == 0
+
+
 async def test_decision_limit_and_output_ceiling_are_reserved_before_call(provider):
     get_config_store().set("connectors.x.ai_limits", {"max_calls_per_decision": 1})
     async with x_model_scope():

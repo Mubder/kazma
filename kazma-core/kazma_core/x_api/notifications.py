@@ -9,10 +9,13 @@ remain visible and back off; changing routing does not erase the obligation.
 from __future__ import annotations
 
 import asyncio
+import logging
 import sqlite3
 import time
 import uuid
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS x_notification_outbox (
@@ -72,6 +75,9 @@ def finish(conn: sqlite3.Connection, row: dict[str, Any], *, owner: str, deliver
         why = KEPT_IN_ITS_SPACE
     elif superseded:
         why = "Superseded revision; delivery suppressed."
+    elif not delivered and row["event_key"].startswith("daily:"):
+        delay = 10**12
+        why = "Daily briefing unconfirmed. No repeat delivery."
     else:
         why = "" if delivered else "No acknowledged ops route; will retry."
     conn.execute("UPDATE x_notification_outbox SET delivered_at = ?, next_attempt = ?, "
@@ -111,8 +117,14 @@ async def drain_notifications() -> int:
 
     if shadow_transport_blocked():
         return 0
+    from kazma_core.x_api.briefing import prepare_owner_briefing
     from kazma_core.x_api.publication_store import get_publication_store
     from kazma_core.x_api.reply_store import get_reply_store
+
+    try:
+        await asyncio.to_thread(prepare_owner_briefing)
+    except Exception:
+        logger.warning("Could not prepare the optional X briefing", exc_info=True)
 
     publications = await asyncio.to_thread(get_publication_store)
     replies = await asyncio.to_thread(get_reply_store)

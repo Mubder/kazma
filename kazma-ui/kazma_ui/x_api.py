@@ -15,6 +15,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from kazma_core.errors import described_error, refused_sentence, validation_error
 from kazma_core.settings_validation import SettingRejected
+from kazma_core.x_api.campaign import Campaign
+from kazma_core.x_api.editorial import NoteChoice
+from kazma_core.x_api.governance import Controls, PolicyConflict, load_policy, save_policy
+from kazma_core.x_api.passages import PassageChoice
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
@@ -37,10 +41,13 @@ class XCredentialsBody(BaseModel):
 class XPreviewBody(BaseModel):
     text: str = Field(default="")
     reply_to_id: str = Field(default="")
+    split_numbering: str = Field(default="", max_length=12)
 
 
 class XPostBody(BaseModel):
     text: str = Field(..., min_length=1)
+    expected_audience: str = Field(default="", pattern="^(public|protected|unknown)?$")
+    expected_account_id: str | None = Field(default=None, pattern=r"^[0-9]{1,20}$")
     reply_to_id: str = Field(default="")
     proposal_id: str = Field(default="")
     idempotency_key: str = Field(default="", max_length=200)
@@ -60,6 +67,8 @@ class XDraftDiscardBody(BaseModel):
 
 
 class _XGenerateBody(BaseModel):
+    passages: list[PassageChoice] = Field(default_factory=list, max_length=6)
+    editorial: list[NoteChoice] = Field(default_factory=list, max_length=6)
     brief: str = Field(..., min_length=1, max_length=4000)
     count: int = Field(default=1, ge=1, le=3)
     subject_id: str = Field(default="", max_length=80)
@@ -81,6 +90,7 @@ class _XQueueActionBody(BaseModel):
 
 
 class _XComposerBody(BaseModel):
+    campaign: Campaign | None = None
     expected_revision: int = Field(..., ge=0, strict=True)
     text: str = Field(default="", max_length=32000)
     reply_to_id: str = Field(default="", max_length=200)
@@ -170,6 +180,7 @@ def _placeholder(value: str) -> bool:
 def _status_payload() -> dict[str, Any]:
     import time
 
+    from kazma_core.spaces.scope import OWNER_SPACE_ID
     from kazma_core.x_api.ai_budget import budget_status
     from kazma_core.x_api.config import get_x_config
     from kazma_core.x_api.ledger import get_ledger
@@ -180,6 +191,7 @@ def _status_payload() -> dict[str, Any]:
     day = ledger.count_since(time.time() - 86400)
     month = ledger.count_since(time.time() - 30 * 86400)
     publication = get_publication_store().summary(tenant_id=_tenant_id(), account_id=cfg.account_id)
+    policy = load_policy()
     day = max(day, publication["posts_today"])
     month = max(month, publication["posts_30d"])
     return {
@@ -188,12 +200,15 @@ def _status_payload() -> dict[str, Any]:
         "enabled": cfg.enabled,
         "kill_switch": cfg.kill_switch,
         "handle": cfg.handle,
-        "can_post": cfg.can_post(),
+        "can_post": cfg.can_post() and not policy.pause_all and policy.level != "crisis",
+        "governance": policy.model_dump(),
+        "daily_available": _tenant_id() == OWNER_SPACE_ID,
         "restore_paused": cfg.restore_paused,
         "verified_account_id": cfg.account_id,
+        "audience": cfg.audience,
         "publication": publication,
         "ai_budget": budget_status(),
-        "verified_username": "",
+        "verified_username": cfg.verified_username,
         "caps": {
             "max_posts_per_day": cfg.max_posts_per_day,
             "posts_today": day,
@@ -212,12 +227,89 @@ def _status_payload() -> dict[str, Any]:
     }
 
 
+class _MetricsBody(BaseModel, extra="forbid"):
+    expected_account_id: str = Field(pattern=r"^[0-9]{1,20}$", strict=True)
+
+
+@protected_router.post("/post-metrics", dependencies=[Depends(_verify_same_origin)])
+async def x_post_metrics(body: _MetricsBody) -> JSONResponse:
+    """One explicit read, using only confirmed IDs from this space's publication ledger."""
+    import time
+
+    from kazma_core.x_api.account_binding import credential_revision
+    from kazma_core.x_api.client import XApiError, XClient
+    from kazma_core.x_api.config import get_x_config
+    from kazma_core.x_api.publication_store import get_publication_store
+
+    def binding():
+        cfg = get_x_config()
+        if (cfg.account_id != body.expected_account_id or not cfg.enabled or cfg.restore_paused
+                or not cfg.credentials.complete()):
+            return None
+        return _tenant_id(), cfg.account_id, credential_revision(cfg.credentials), cfg.credentials
+
+    changed = JSONResponse({"ok": False, "code": "account_changed"}, status_code=409)
+    try:
+        original = await asyncio.to_thread(binding)
+        if original is None:
+            return changed
+        tenant, account, _, credentials = original
+        store = await asyncio.to_thread(get_publication_store)
+        ids = await asyncio.to_thread(store.recent_publications, tenant_id=tenant, account_id=account)
+        if await asyncio.to_thread(binding) != original:
+            return changed
+        counts = await XClient(credentials).get_public_metrics(ids, expected_author=account) if ids else {}
+        if await asyncio.to_thread(binding) != original:
+            return changed
+        return JSONResponse({"ok": True, "account": account, "as_of": time.time(), "requested": len(ids),
+                             "rows": [{"id": ident, "counts": counts[ident]} for ident in ids if ident in counts]})
+    except XApiError as exc:
+        code = "denied" if exc.status in (401, 403) else "unavailable"
+        return JSONResponse({"ok": False, "code": code}, status_code=409)
+    except Exception as exc:
+        return _safe_error(exc)
+
+
+@router.get("/briefing")
+def x_briefing() -> JSONResponse:
+    from kazma_core.x_api.briefing import briefing
+
+    try:
+        return JSONResponse({"ok": True, "briefing": briefing()})
+    except Exception as exc:
+        return _safe_error(exc)
+
+
 @router.get("/status")
 def x_status() -> JSONResponse:
     try:
         return JSONResponse(_status_payload())
     except Exception as exc:
         return _safe_error(exc)
+
+
+class _ControlUpdate(BaseModel):
+    confirm_history_days: int | None = Field(default=None, strict=True)
+    expected_revision: int = Field(ge=0, strict=True)
+    controls: Controls
+    permission_account: str | None = Field(default=None, pattern=r"^[0-9]{0,20}$")
+    disclosure_confirmed: bool = Field(default=False, strict=True)
+
+
+@protected_router.put("/governance", dependencies=[Depends(_verify_same_origin)])
+def x_governance(body: _ControlUpdate) -> JSONResponse:
+    try:
+        policy = save_policy(body.controls, expected_revision=body.expected_revision,
+                             confirm_history_days=body.confirm_history_days,
+                             permission_account=body.permission_account,
+                             disclosure_confirmed=body.disclosure_confirmed)
+    except PolicyConflict:
+        return JSONResponse({"ok": False, "code": "conflict", "error": "Refresh X controls before saving."},
+                            status_code=409)
+    except Exception as exc:
+        logger.warning("Could not save X publishing controls", exc_info=True)
+        return _safe_error(exc)
+    return JSONResponse({"ok": True, "governance": policy.model_dump()})
 
 
 @protected_router.post("/resume", dependencies=[Depends(_verify_same_origin)])
@@ -252,6 +344,8 @@ def x_composer_save(request: Request, body: _XComposerBody) -> JSONResponse:
 
     try:
         content = body.model_dump(exclude={"expected_revision"})
+        if "campaign" not in body.model_fields_set:
+            content.pop("campaign", None)
         result = save(actor=_composer_actor(request), expected_revision=body.expected_revision, content=content)
     except PublicationConflictError as exc:
         return JSONResponse({"ok": False, "error": validation_error(exc)}, status_code=409)
@@ -282,6 +376,7 @@ def x_operation(operation_id: str) -> JSONResponse:
 
 
 class _XCheckBody(BaseModel):
+    candidate_id: str = Field(default="", pattern=r"^[0-9]{1,20}$")
     expected_version: int = Field(..., ge=1, strict=True)
 
 
@@ -291,7 +386,7 @@ async def x_operation_check(operation_id: str, body: _XCheckBody) -> JSONRespons
     An unexpected error is the app's catch-all's (logged, a safe 500)."""
     from kazma_core.x_api.publication_service import check_on_x
 
-    result = await check_on_x(operation_id, expected_version=body.expected_version)
+    result = await check_on_x(operation_id, expected_version=body.expected_version, candidate_id=body.candidate_id)
     status = 200 if result.get("ok") else {"not_found": 404, "conflict": 409, "not_unknown": 409,
                                            "x_error": 502}.get(str(result.get("code")), 422)
     return JSONResponse(result, status_code=status)
@@ -306,17 +401,30 @@ async def x_preview(body: XPreviewBody) -> JSONResponse:
 
         cfg = await asyncio.to_thread(get_x_config)
         text = body.text or ""
+        from kazma_core.x_api.capabilities import public_char_cap
+        from kazma_core.x_api.thread_split import split_thread
+
+        cap = await asyncio.to_thread(public_char_cap, cfg.max_chars)
+        if body.split_numbering:
+            try:
+                pieces = await asyncio.to_thread(split_thread, text, maximum=cap, numbering=body.split_numbering)
+            except ValueError as exc:
+                code = str(exc)
+                if code not in {"too_short", "too_many", "unbreakable", "invalid_text"}:
+                    code = "invalid_text"
+                return JSONResponse({"ok": False, "code": code, "error": "Cannot split this text."}, status_code=422)
+            return JSONResponse({"ok": True, "segments": pieces, "max_chars": cap})
         decision = await asyncio.to_thread(evaluate_post, text, cfg=cfg, reply_to_id=body.reply_to_id or "")
         from kazma_core.x_api.text_length import validate_text
 
-        length = await asyncio.to_thread(validate_text, text.strip(), maximum=cfg.max_chars)
+        length = await asyncio.to_thread(validate_text, text.strip(), maximum=cap)
         return JSONResponse(
             {
                 "ok": True,
                 "allow": decision.allow,
                 "reason": decision.reason,
                 "chars": length.weighted,
-                "max_chars": cfg.max_chars,
+                "max_chars": cap,
                 "mentions": list(decision.mentions),
                 "hashtags": list(decision.hashtags),
                 "cashtags": list(decision.cashtags),
@@ -348,6 +456,10 @@ def x_queue_action(operation_id: str, action: str, body: _XQueueActionBody) -> J
     from kazma_core.spaces.identity import IdentityUnavailable
 
     tool = {"reschedule": "x_schedule_post", "cancel": "x_cancel_scheduled_post"}.get(action, "")
+    if action == "reschedule":
+        denied = own_click_denied()
+        if denied is not None:
+            return denied
     try:
         refused = tool_door_refusal(tool) if tool else None
     except IdentityUnavailable:
@@ -369,6 +481,22 @@ def x_queue_action(operation_id: str, action: str, body: _XQueueActionBody) -> J
         return _safe_error(exc)
 
 
+@router.get("/source-passages")
+def x_source_passages(library: str = "", subject_id: str = "", offset: int = 0) -> JSONResponse:
+    """Browse only the local, active library already approved for this subject."""
+    from kazma_core.x_api.passages import browse
+    from kazma_core.x_api.references import ReferenceUnreadable
+    from kazma_core.x_api.stance import get_reply_config
+
+    try:
+        page = browse(get_reply_config(), subject_id, library, offset)
+        return JSONResponse({"ok": True, **page}, headers={"Cache-Control": "no-store"})
+    except ReferenceUnreadable:
+        return JSONResponse({"ok": False, "code": "source_unavailable"}, status_code=404)
+    except Exception as exc:
+        return _safe_error(exc)
+
+
 @protected_router.post("/generate", dependencies=[Depends(_verify_same_origin)])
 async def x_generate(body: _XGenerateBody) -> JSONResponse:
     """Save manual alternatives using the X model; never send to X."""
@@ -379,14 +507,15 @@ async def x_generate(body: _XGenerateBody) -> JSONResponse:
 
     try:
         tenant = await asyncio.to_thread(_tenant_id)  # a settings read (audit 2026-10-26 AUD-111)
-        result = await draft_posts(body.brief, count=body.count, subject_id=body.subject_id)
+        result = await draft_posts(body.brief, count=body.count, subject_id=body.subject_id,
+                                   **({"editorial": tuple(body.editorial)} if body.editorial else {}),
+                                   **({"passages": tuple(body.passages)} if body.passages else {}))
         store = await asyncio.to_thread(get_artifact_store)
         reviews = [{**review, "models": list(result.models)} for review in result.reviews]
-        # The person's own brief and the operator's policy and reference
-        # documents: no outside text, so the drafts' stamp is empty
-        # (memory.outside_source.note_stamp, 2026-12).
+        # Indexed pages and documents retain the outside-memory restriction when
+        # a later agent reads these proposals, even after an operator chose them.
         saved = await asyncio.to_thread(store.save_proposal, tenant, "", "x_posts", list(result.drafts),
-                                        reviews=reviews, outside=[])
+                                        reviews=reviews, outside=["memory"] if body.passages or body.editorial else [])
         return JSONResponse({"ok": True, "proposal": saved, "models": list(result.models),
                              "review_required": True, "subject_id": result.subject_id, "usage": result.usage,
                              "references": list(result.references)})
@@ -460,6 +589,10 @@ def x_audit(limit: int = 50, action: str | None = None) -> JSONResponse:
 
 
 async def _own_click_refused() -> JSONResponse | None:
+    return await asyncio.to_thread(own_click_denied)
+
+
+def own_click_denied() -> JSONResponse | None:
     """A person whose cards go to approvers posts and deletes on X only
     through the chat's card (decision N4, Spaces S2-05 second review): their
     own click in X Studio is refused with a line naming the approvers."""
@@ -470,7 +603,7 @@ async def _own_click_refused() -> JSONResponse | None:
 
     lang = "ar" if current_language() == "ar" else "en"
     try:
-        refused = await asyncio.to_thread(own_click_refusal, lang)
+        refused = own_click_refusal(lang)
     except IdentityUnavailable:
         return JSONResponse({"ok": False, "code": "identity_unavailable",
                              "error": "Accounts cannot be read right now; nothing was sent."}, status_code=503)
@@ -478,6 +611,50 @@ async def _own_click_refused() -> JSONResponse | None:
         return JSONResponse({"ok": False, "posted": False, "code": "approvers_decide", "error": refused},
                             status_code=403)
     return None
+
+
+class _XMediaBody(BaseModel):
+    expected_account_id: str = Field(pattern=r"^[0-9]{1,20}$")
+    encoded: str = Field(min_length=4, max_length=5_592_408)
+    alt_text: str = Field(min_length=1, max_length=1000)
+
+
+def _decode_image(encoded: str) -> tuple[bytes, str]:
+    import base64
+
+    from kazma_core.documents.image_inputs import image_type
+
+    raw = base64.b64decode(encoded, validate=True)
+    mime = {"jpg": "image/jpeg", "png": "image/png"}.get(image_type(raw[:16]) or "")
+    if not mime or len(raw) > 4 * 1024 * 1024:
+        raise ValueError("Invalid image.")
+    return raw, mime
+
+
+@protected_router.post("/media", dependencies=[Depends(_verify_same_origin)])
+async def x_upload_image(body: _XMediaBody) -> JSONResponse:
+    """An attended, separately confirmed transfer. It cannot publish a post."""
+    from kazma_core.x_api.client import XApiError
+    from kazma_core.x_api.config import get_x_config
+    from kazma_core.x_api.media_receipts import upload
+
+    refused = await _own_click_refused()
+    if refused is not None:
+        return refused
+    cfg = await asyncio.to_thread(get_x_config)
+    if cfg.account_id != body.expected_account_id or not cfg.can_post():
+        return JSONResponse({"ok": False, "code": "account_changed"}, status_code=409)
+    try:
+        data, mime = await asyncio.to_thread(_decode_image, body.encoded)
+    except ValueError:
+        return JSONResponse({"ok": False, "code": "invalid_image"}, status_code=400)
+    try:
+        result = await upload(cfg, data, media_type=mime, category="tweet_image", alt_text=body.alt_text)
+    except XApiError as exc:
+        return JSONResponse({"ok": False, "code": exc.outcome, "retry_allowed": False}, status_code=409)
+    except Exception as exc:
+        return _safe_error(exc)
+    return JSONResponse({"ok": True, "media_id": result["media_id"], "expires_at": result["expires_at"]})
 
 
 @protected_router.post("/post", dependencies=[Depends(_verify_same_origin)])
@@ -513,6 +690,10 @@ async def x_post_now(body: XPostBody) -> JSONResponse:
                 status_code=400,
             )
         meta: dict[str, Any] = {"proposal_id": proposal_ref}
+        if body.expected_audience:
+            meta["expected_audience"] = body.expected_audience
+        if body.expected_account_id is not None:
+            meta["studio_review"] = (body.expected_account_id, body.text.strip())
         if media:
             meta["media_ids"] = media
         ok, payload = await publish_x_post(
@@ -620,11 +801,12 @@ async def x_test() -> JSONResponse:
         me = await XClient(cfg.credentials).verify_credentials()
         from kazma_core.x_api.account_binding import record_account
 
-        await asyncio.to_thread(record_account, cfg.credentials, me)
-        username = str(me.get("username") or "")
+        verified = await asyncio.to_thread(record_account, cfg.credentials, me)
         payload = await asyncio.to_thread(_status_payload)
+        if payload["verified_account_id"] != verified:
+            return JSONResponse({"ok": False, "error": "account_changed",
+                                 "detail": "The connected account changed. Test again."}, status_code=409)
         payload["ok"] = True
-        payload["verified_username"] = username
         payload["verified"] = True
         return JSONResponse(payload)
     except XApiError as exc:
@@ -958,6 +1140,10 @@ async def _x_thread_action(ident: str, action: str, body: _XThreadActionBody, re
 
     from kazma_ui.x_reply_api import _actor
 
+    if action == "publish":
+        denied = await _own_click_refused()
+        if denied is not None:
+            return denied
     try:
         # The principal is a session-store read (audit 2026-10-26 AUD-111).
         actor = await asyncio.to_thread(_actor, request)

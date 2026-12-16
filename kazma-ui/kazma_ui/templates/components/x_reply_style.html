@@ -6,6 +6,7 @@
             <option value="source">{{ t('settings.xt.style_source') }}</option>
             <option value="en">{{ t('settings.xt.style_en') }}</option>
             <option value="ar">{{ t('settings.xt.style_ar') }}</option>
+            <option value="bilingual">{{ t('settings.xt.style_bilingual') }}</option>
         </select>
     </div>
     <div class="form-group">
@@ -25,6 +26,7 @@
         <select :id="{{ prefix }} + '-length'" class="form-select" x-model="{{ model }}.length">
             <option value="short">{{ t('settings.xt.style_short') }}</option>
             <option value="standard">{{ t('settings.xt.style_standard') }}</option>
+            <option value="full">{{ t('settings.xt.style_full') }}</option>
         </select>
     </div>
 </div>

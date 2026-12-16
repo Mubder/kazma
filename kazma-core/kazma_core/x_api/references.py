@@ -59,7 +59,8 @@ class ReferenceDocument:
                 "published_at": self.modified_at, "retrieved_at": time.time()}
 
     def summary(self) -> dict[str, Any]:
-        return {"name": self.name, "path": self.path, "chars": len(self.text)}
+        return {"name": self.name, "path": self.path, "chars": len(self.text),
+                "content_hash": self.content_hash, "modified_at": self.modified_at}
 
 
 def normalize_paths(raw: Any) -> tuple[str, ...]:
@@ -158,3 +159,77 @@ def load_references(paths: tuple[str, ...]) -> tuple[ReferenceDocument, ...]:
                 "reads. Name fewer or shorter files.")
         documents.append(ReferenceDocument(str(path), text, stat.st_mtime))
     return tuple(documents)
+
+
+def _manifest(entries: list[dict[str, Any]]) -> str:
+    """Order is meaningful. Persist one digest in the ledger, never file contents or paths."""
+    import json
+
+    ordered = [(item["path"], item["content_hash"], item["modified_at"]) for item in entries]
+    return hashlib.sha256(json.dumps(ordered, ensure_ascii=False).encode()).hexdigest()
+
+
+def proposal_sources(ref: str, text: str) -> dict[str, Any] | None:
+    """Bind only the saved review belonging to this exact artifact in this space."""
+    from kazma_core.agent.artifacts import get_artifact_store
+    from kazma_core.x_api.ownership import x_tenant_id
+
+    if not ref.startswith("prop_"):
+        return None
+    proposal = get_artifact_store().resolve_proposal(ref, tenant_id=x_tenant_id())
+    if not proposal or len(proposal["items"]) != 1:
+        raise ReferenceUnreadable("The reviewed X draft is no longer available.")
+    item = proposal["items"][0]
+    if item.get("used_via") == "discarded" or item["text"].strip() != text:
+        raise ReferenceUnreadable("The reviewed X draft changed or was discarded.")
+    review = item.get("review") or {}
+    refs = review.get("references") or []
+    passages = review.get("passages") or []
+    editorial = review.get("editorial") or []
+    if not refs and not passages and not editorial:
+        return None
+    try:
+        return {"manifest": _manifest(refs), "subject": review.get("subject_id", ""),
+                **({"passages": passages} if passages else {}),
+                **({"editorial": editorial} if editorial else {}),
+                "revision": review.get("subject_revision", 0)}
+    except (KeyError, TypeError) as exc:
+        raise ReferenceUnreadable("The draft lacks a source version. Generate a fresh draft.") from exc
+
+
+def source_review_hold(basis: dict[str, Any] | None, *, due_at: float = 0) -> str:
+    """Read only currently approved paths, through the same workspace checks as drafting."""
+    from kazma_core.x_api.evidence import source_hold
+    from kazma_core.x_api.governance import REASONS
+    from kazma_core.x_api.stance import get_reply_config
+
+    if basis is None:
+        return ""
+    cfg = get_reply_config()
+    subject = cfg.subject_by_id(basis["subject"]) if basis["subject"] else None
+    if basis["subject"] and (not subject or not subject.allow_draft or subject.revision != basis["revision"]):
+        return REASONS["source_policy"]
+    age = subject.evidence_max_age_days if subject else 30
+    try:
+        docs = load_references(cfg.drafting_references)
+        if basis.get("editorial"):
+            from kazma_core.x_api.editorial import NoteChoice, resolve
+
+            resolve(tuple(NoteChoice.model_validate(item) for item in basis["editorial"]), age, due_at=due_at)
+        if basis.get("passages"):
+            from kazma_core.x_api.passages import PassageChoice, read_passages
+
+            choices = [PassageChoice.model_validate(item) for item in basis["passages"]]
+            read_passages(cfg, basis["subject"], choices, due_at=due_at)
+    except (OSError, ValueError, PermissionError):
+        return REASONS["source_access"]
+    if ((not docs and not basis.get("passages") and not basis.get("editorial"))
+            or _manifest([doc.summary() for doc in docs]) != basis["manifest"]):
+        return REASONS["source_changed"]
+    now = time.time()
+    for doc in docs:
+        evidence = doc.evidence()
+        if (source_hold(evidence, max_age_days=age, now=now)
+                or due_at > now and source_hold(evidence, max_age_days=age, now=due_at)):
+            return REASONS["source_stale"]
+    return ""

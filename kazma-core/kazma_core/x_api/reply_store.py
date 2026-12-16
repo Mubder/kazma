@@ -26,12 +26,14 @@ import sqlite3
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, get_args
 
 from kazma_core.config_store import apply_sqlite_pragmas
 from kazma_core.x_api.ownership import x_tenant_id
 
 logger = logging.getLogger(__name__)
+
+ReviewIssue = Literal["", "language", "tone", "facts"]
 
 __all__ = [
     "ReplyRecord",
@@ -79,6 +81,7 @@ CREATE TABLE IF NOT EXISTS x_replies (
     updated_at REAL NOT NULL,
     publish_outcome TEXT NOT NULL DEFAULT '',
     archived_at REAL,
+    retired_at REAL,
     decision_json TEXT NOT NULL DEFAULT '{}',
     attempt_no INTEGER NOT NULL DEFAULT 1,
     revision INTEGER NOT NULL DEFAULT 1,
@@ -108,6 +111,12 @@ CREATE TABLE IF NOT EXISTS x_closed_threads (
     conversation_id TEXT PRIMARY KEY,
     closed_at REAL NOT NULL,
     closed_by TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS x_reply_opt_outs (
+    tenant_id TEXT NOT NULL,
+    recipient TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    PRIMARY KEY (tenant_id, recipient)
 );
 CREATE TABLE IF NOT EXISTS x_thread_permissions (
     tenant_id TEXT NOT NULL,
@@ -173,10 +182,19 @@ class ReplyRecord:
         }
 
     @property
+    def can_archive(self) -> bool:
+        """Keep unfinished work visible to the Inbox operator."""
+        case = self.decision.get("escalation")
+        return (self.status in (STATUS_AWAITING, STATUS_SKIPPED, STATUS_FAILED, STATUS_POSTED)
+                and (not case or case.get("state") == "resolved")
+                and (self.status != STATUS_POSTED or bool(self.tweet_id)))
+
+    @property
     def approval_token(self) -> str:
         """Revision identifier for the exact conversation card an operator saw."""
         payload = [self.tenant_id, self.id, self.attempt_no, self.revision, self.updated_at,
-                   self.summon_id, self.parent_id, self.draft_text, self.subject_id, self.decision]
+                   self.summon_id, self.parent_id, self.draft_text, self.subject_id, self.decision,
+                   self.status, self.tweet_id]
         return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
@@ -220,6 +238,7 @@ class XReplyStore:
                         ('summon_text', "TEXT NOT NULL DEFAULT ''"),
                         ('publish_outcome', "TEXT NOT NULL DEFAULT ''"),
                         ('archived_at', "REAL"),
+                        ('retired_at', "REAL"),
                         ('decision_json', "TEXT NOT NULL DEFAULT '{}'"),
                         ('attempt_no', "INTEGER NOT NULL DEFAULT 1"),
                         ('revision', "INTEGER NOT NULL DEFAULT 1"),
@@ -227,6 +246,9 @@ class XReplyStore:
                 )
                 conn.commit()
                 self._migrate_tenant_uniqueness(conn)
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_x_expired ON x_replies(tenant_id,summon_id) "
+                             "WHERE retired_at IS NOT NULL")
+                conn.commit()
             finally:
                 if conn.in_transaction:
                     conn.rollback()
@@ -411,7 +433,8 @@ class XReplyStore:
             try:
                 conn.execute("BEGIN IMMEDIATE")
                 cur = conn.execute(
-                    f"UPDATE x_replies SET {cols}, revision = revision + 1 WHERE summon_id = ? AND tenant_id = ?{condition}",
+                    f"UPDATE x_replies SET {cols}, revision = revision + 1 WHERE summon_id = ? AND tenant_id = ? "
+                    f"AND retired_at IS NULL{condition}",
                     (*fields.values(), str(summon_id), x_tenant_id(), *allowed_statuses),
                 )
                 if cur.rowcount and fields.get("status") == STATUS_AWAITING:
@@ -420,11 +443,19 @@ class XReplyStore:
 
                     row = conn.execute("SELECT * FROM x_replies WHERE summon_id = ? AND tenant_id = ?", (str(summon_id), x_tenant_id())).fetchone()
                     rec = ReplyRecord(row)
-                    message = format_operator_card(
-                        "X", "info", f"X reply needs review — {rec.subject_id}",
-                        f"Source: https://x.com/i/web/status/{rec.parent_id}\n"
-                        f"{rec.reason}\n\n{rec.draft_text}\n\n"
-                        f"Approve this revision: /x approve {rec.summon_id} {rec.approval_token}")
+                    case = rec.decision.get("escalation")
+                    if case:
+                        message = format_operator_card(
+                            "X", "warning", "X needs a person · إكس يحتاج مراجعة بشرية",
+                            f"{case['priority']} · {case['category']}\n"
+                            f"X Studio → Inbox · {rec.summon_id}")
+                    else:
+                        approval = (f"Approve this revision: /x approve {rec.summon_id} {rec.approval_token}"
+                                    if rec.draft_text else "Review this conversation in X Studio.")
+                        message = format_operator_card(
+                            "X", "info", f"X reply needs review — {rec.subject_id}",
+                            f"Source: https://x.com/i/web/status/{rec.parent_id}\n"
+                            f"{rec.reason}\n\n{rec.draft_text}\n\n{approval}")
                     enqueue(conn, tenant=row["tenant_id"], key=f"reply:{summon_id}:{rec.revision}", message=message)
                 conn.commit()
             finally:
@@ -440,11 +471,15 @@ class XReplyStore:
                      decision_json=json.dumps(decision or {}, ensure_ascii=False), reason=reason)
 
     @staticmethod
-    def _snapshot(conn: sqlite3.Connection, row: sqlite3.Row, event: str, actor: str) -> None:
+    def _snapshot(conn: sqlite3.Connection, row: sqlite3.Row, event: str, actor: str,
+                  *, issue: ReviewIssue = "") -> None:
+        record = {**dict(row), "decision_actor": str(actor)[:200]}
+        if issue:
+            record["review_issue"] = issue
         conn.execute(
             "INSERT INTO x_reply_history (tenant_id, summon_id, attempt_no, event, record_json, created_at) VALUES (?, ?, ?, ?, ?, ?)",
             (row["tenant_id"], row["summon_id"], row["attempt_no"], event,
-             json.dumps({**dict(row), "decision_actor": str(actor)[:200]}, ensure_ascii=False), time.time()),
+             json.dumps(record, ensure_ascii=False), time.time()),
         )
 
     def claim_approval(self, summon_id: str, *, expected_updated_at: float, expected_revision: int, actor: str = "operator") -> bool:
@@ -484,21 +519,57 @@ class XReplyStore:
                      allowed_statuses=(STATUS_DRAFTING,),
                      decision_json=json.dumps(decision or {}, ensure_ascii=False))
 
-    def deny_awaiting(self, summon_id: str, *, expected_updated_at: float, expected_revision: int, actor: str = "operator") -> bool:
+    def handle_escalation(self, summon_id: str, *, token: str, actor: str, resolve: bool, note: str) -> bool:
+        """One owner, an exact revision and a private resolution, never a public send."""
+        from contextlib import closing
+
+        tenant = x_tenant_id()
+        with self._lock, closing(self._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT * FROM x_replies WHERE tenant_id = ? AND summon_id = ? AND status = ? "
+                               "AND archived_at IS NULL", (tenant, summon_id, STATUS_AWAITING)).fetchone()
+            if not row:
+                return False
+            record = ReplyRecord(row)
+            case = record.decision.get("escalation")
+            if not case or not actor or token != record.approval_token:
+                return False
+            if resolve:
+                if case["owner"] != actor or not note.strip():
+                    return False
+                case.update(state="resolved", resolved_at=time.time(), note=note.strip())
+            elif case["owner"]:
+                return False
+            else:
+                case.update(state="assigned", owner=actor)
+            self._snapshot(conn, row, case["state"], actor)
+            conn.execute("UPDATE x_replies SET revision = revision + 1, updated_at = ?, decision_json = ?, "
+                         "status = ?, reason = ? WHERE tenant_id = ? AND summon_id = ?",
+                         (time.time(), json.dumps(record.decision, ensure_ascii=False),
+                          STATUS_SKIPPED if resolve else STATUS_AWAITING,
+                          "Resolved by operator" if resolve else "Assigned for human review", tenant, summon_id))
+            return True
+
+    def deny_awaiting(self, summon_id: str, *, expected_updated_at: float, expected_revision: int,
+                      actor: str = "operator", issue: ReviewIssue = "") -> bool:
         """Deny only an approval that no sender has claimed."""
+        if issue not in get_args(ReviewIssue):
+            raise ValueError("Unknown draft review category.")
         with self._lock:
             conn = self._connect()
             try:
                 conn.execute("BEGIN IMMEDIATE")
                 before = conn.execute("SELECT * FROM x_replies WHERE summon_id = ? AND tenant_id = ? AND revision = ?",
                                       (str(summon_id), x_tenant_id(), expected_revision)).fetchone()
+                if before and ReplyRecord(before).decision.get("escalation"):
+                    return False
                 cur = conn.execute(
                     "UPDATE x_replies SET status = ?, reason = ?, updated_at = ?, revision = revision + 1 "
-                    "WHERE summon_id = ? AND tenant_id = ? AND status = ? AND updated_at = ? AND revision = ?",
+                    "WHERE summon_id = ? AND tenant_id = ? AND status = ? AND updated_at = ? AND revision = ? AND archived_at IS NULL",
                     (STATUS_SKIPPED, "operator denied", time.time(), str(summon_id), x_tenant_id(), STATUS_AWAITING, expected_updated_at, expected_revision),
                 )
                 if cur.rowcount == 1:
-                    self._snapshot(conn, before, "denied", actor)
+                    self._snapshot(conn, before, "denied", actor, issue=issue)
                 conn.commit()
                 return cur.rowcount == 1
             finally:
@@ -541,14 +612,75 @@ class XReplyStore:
                     conn.rollback()
                 conn.close()
 
+    def expired_mentions(self, keys: set[str] | None = None) -> set[str]:
+        """A bounded lookup of expired source identities in the current Space."""
+        from contextlib import closing
+
+        tenant = x_tenant_id()
+        sql = "SELECT summon_id FROM x_replies WHERE tenant_id=? AND retired_at IS NOT NULL"
+        with closing(self._connect()) as conn:
+            if keys is None:
+                return {row[0] for row in conn.execute(sql + " LIMIT 1", (tenant,))}
+            items = list(keys)
+            found = set()
+            for offset in range(0, len(items), 400):
+                batch = items[offset:offset + 400]
+                marks = ",".join("?" for _ in batch)
+                found.update(row[0] for row in conn.execute(sql + f" AND summon_id IN ({marks})", (tenant, *batch)))
+            return found
+
+    def history_tenants(self) -> list[str]:
+        from contextlib import closing
+
+        with closing(self._connect()) as conn:
+            return [row[0] for row in conn.execute("SELECT DISTINCT tenant_id FROM x_replies WHERE tenant_id<>''")]
+
+    @staticmethod
+    def _retire(conn: sqlite3.Connection, tenant: str, ident: str, at: float) -> None:
+        """Drop reply content and approval copies together. The identity still prevents reprocessing."""
+        conn.execute("DELETE FROM x_reply_history WHERE tenant_id=? AND summon_id=?", (tenant, ident))
+        prefix = "reply:" + ident + ":"
+        conn.execute("DELETE FROM x_notification_outbox WHERE tenant_id=? AND event_key>=? AND event_key<? "
+                     "AND substr(event_key,?,1) GLOB '[0-9]' AND substr(event_key,?) NOT GLOB '*[^0-9]*'",
+                     (tenant, prefix, prefix[:-1] + ";", len(prefix) + 1, len(prefix) + 1))
+        conn.execute("UPDATE x_replies SET parent_text='',summon_text='',target_handle='',summoner='',"
+                     "draft_text='',proposal_id='',reason='',decision_json='{}',parent_id='',subject_id='',"
+                     "retired_at=?,archived_at=COALESCE(archived_at,?),revision=revision+1 "
+                     "WHERE tenant_id=? AND summon_id=?", (at, at, tenant, ident))
+
+    def expire_history(self, *, now: float) -> int:
+        """One bounded pass. Pending approvals and unconfirmed outcomes are always protected."""
+        from contextlib import closing
+
+        from kazma_core.x_api.governance import load_policy
+
+        tenant = x_tenant_id()
+        days = load_policy().history_days
+        if not days:
+            return 0
+        cutoff = now - days * 86400
+        with self._lock, closing(self._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            rows = conn.execute(
+                "SELECT summon_id FROM x_replies WHERE tenant_id=? AND retired_at IS NULL AND updated_at<? "
+                "AND COALESCE(archived_at,updated_at)<? AND publish_outcome IN ('','confirmed','rejected','not_sent') "
+                "AND (status='skipped' OR (status='posted' AND tweet_id<>'') OR "
+                "(status IN ('failed','awaiting_approval') AND archived_at IS NOT NULL)) "
+                "AND CASE WHEN json_valid(decision_json) THEN json_type(decision_json,'$.escalation') IS NULL "
+                "OR json_extract(decision_json,'$.escalation.state')='resolved' ELSE 0 END "
+                "ORDER BY updated_at, id LIMIT 500", (tenant, cutoff, cutoff)).fetchall()
+            for row in rows:
+                self._retire(conn, tenant, row["summon_id"], now)
+            return len(rows)
+
     def forget(self, summon_id: str, *, expected_updated_at: float | None = None, expected_revision: int | None = None) -> bool:
-        """Remove a row from the log. Posted tweets must be deleted on X first."""
+        """Archive locally while preserving the original receipt and deduplication record."""
         with self._lock:
             conn = self._connect()
             try:
                 cur = conn.execute(
                     "UPDATE x_replies SET archived_at = ? WHERE summon_id = ? AND tenant_id = ? "
-                    "AND (? IS NULL OR updated_at = ?) AND (? IS NULL OR revision = ?)",
+                    "AND archived_at IS NULL AND (? IS NULL OR updated_at = ?) AND (? IS NULL OR revision = ?)",
                     (time.time(), str(summon_id), x_tenant_id(), expected_updated_at, expected_updated_at, expected_revision, expected_revision),
                 )
                 conn.commit()
@@ -589,7 +721,9 @@ class XReplyStore:
             conn = self._connect()
             try:
                 rows = conn.execute(
-                    "SELECT * FROM x_reply_history WHERE tenant_id = ? AND summon_id = ? ORDER BY id DESC LIMIT ?",
+                    "SELECT h.* FROM x_reply_history h JOIN x_replies r "
+                    "ON r.tenant_id = h.tenant_id AND r.summon_id = h.summon_id "
+                    "WHERE h.tenant_id = ? AND h.summon_id = ? AND r.archived_at IS NULL ORDER BY h.id DESC LIMIT ?",
                     (x_tenant_id(), str(summon_id), max(1, min(200, int(limit)))),
                 ).fetchall()
                 return [{"attempt_no": row["attempt_no"], "event": row["event"],
@@ -665,6 +799,23 @@ class XReplyStore:
 
     def close_conversation(self, conversation_id: str, *, closed_by: str = "") -> None:
         self.set_thread_permission(conversation_id, state="closed", actor=closed_by, reopen=True)
+
+    def suppress(self, recipient: str) -> None:
+        """Persist an account-bound opt-out without retaining the request text."""
+        from contextlib import closing
+
+        if len(recipient) != 64 or any(c not in "0123456789abcdef" for c in recipient):
+            raise ValueError("Missing X recipient identity.")
+        with self._lock, closing(self._connect()) as conn, conn:
+            conn.execute("INSERT INTO x_reply_opt_outs VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+                         (x_tenant_id(), recipient, time.time()))
+
+    def is_suppressed(self, recipient: str) -> bool:
+        from contextlib import closing
+
+        with self._lock, closing(self._connect()) as conn:
+            return conn.execute("SELECT 1 FROM x_reply_opt_outs WHERE tenant_id = ? AND recipient = ?",
+                                (x_tenant_id(), recipient)).fetchone() is not None
         return
 
     def set_thread_permission(self, conversation_id: str, *, state: str, actor: str, reopen: bool = False) -> None:
@@ -846,6 +997,58 @@ def _mention_recency_key(rec: ReplyRecord) -> tuple[int, int]:
 
 _store: XReplyStore | None = None
 _store_lock = threading.Lock()
+
+
+def keep_reply_protections(installed: Path, current: Path) -> int:
+    """Merge opt-outs and expired identities into a staged restore without copying text."""
+    from contextlib import closing
+
+    from kazma_core.db.sqlite_session import NotReadableError, connect_read_only
+
+    try:
+        source = connect_read_only(current)
+    except NotReadableError as exc:
+        raise ValueError("Cannot verify later X opt-outs.") from exc
+    with closing(source):
+        if not source.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='x_reply_opt_outs'").fetchone():
+            return 0
+        columns = {r[1] for r in source.execute("PRAGMA table_info(x_replies)")}
+        expired = "retired_at" in columns and source.execute(
+            "SELECT 1 FROM x_replies WHERE retired_at IS NOT NULL LIMIT 1").fetchone()
+        if not expired and not source.execute("SELECT 1 FROM x_reply_opt_outs LIMIT 1").fetchone():
+            return 0
+        target = XReplyStore(installed)
+        with closing(target._connect()) as conn:
+            with conn:
+                conn.execute("BEGIN IMMEDIATE")
+                for tenant, key, created in source.execute("SELECT tenant_id, recipient, created_at FROM x_reply_opt_outs"):
+                    if (not tenant or not isinstance(key, str) or len(key) != 64
+                            or any(c not in "0123456789abcdef" for c in key)):
+                        raise ValueError("An X suppression record cannot be verified.")
+                    conn.execute("INSERT INTO x_reply_opt_outs(tenant_id,recipient,created_at) VALUES(?,?,?) "
+                                 "ON CONFLICT(tenant_id,recipient) DO NOTHING", (tenant, key, created))
+                count = conn.total_changes
+                if expired:
+                    for tenant, ident, at in source.execute(
+                            "SELECT tenant_id, summon_id, retired_at FROM x_replies WHERE retired_at IS NOT NULL"):
+                        previous = conn.execute("SELECT status, retired_at, publish_outcome FROM x_replies "
+                                                "WHERE tenant_id=? AND summon_id=?", (tenant, ident)).fetchone()
+                        if previous and previous["retired_at"] is not None:
+                            continue
+                        if previous and (previous["status"] in (STATUS_UNKNOWN, STATUS_SENDING)
+                                         or previous["publish_outcome"] == "unknown"):
+                            raise ValueError("An expired conversation conflicts with an unresolved X receipt.")
+                        if previous:
+                            conn.execute("UPDATE x_replies SET status='skipped' WHERE tenant_id=? AND summon_id=? "
+                                         "AND status<>'posted'", (tenant, ident))
+                        else:
+                            conn.execute("INSERT INTO x_replies(tenant_id,summon_id,status,created_at,updated_at) "
+                                         "VALUES(?,?,'skipped',?,?)", (tenant, ident, at, at))
+                        target._retire(conn, tenant, ident, at)
+                        count += 1
+            if conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
+                raise ValueError("Cannot checkpoint the restored X protections.")
+            return count
 
 
 def get_reply_store() -> XReplyStore:

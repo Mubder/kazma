@@ -1,0 +1,19 @@
+<template x-if="{{ grades }}">
+  <details class="xs-card">
+    <summary>{{ t('x_dataset.grade_title') }} ·
+      <bdi dir="ltr" x-text="{{ grades }}.rated + '/' + {{ grades }}.candidates"></bdi>
+    </summary>
+    <p>{{ t('x_dataset.grade_scope') }}</p>
+    {% for langkey, label in [('all','grade_all'),('en','english'),('ar','arabic'),('mixed','mixed')] %}
+    <div class="xd-metrics">
+      <strong>{{ t('x_dataset.' ~ label) }}</strong>
+      {% for dimension in ['facts','language','tone'] %}
+      {% set score = grades ~ '.groups.' ~ langkey ~ '.' ~ dimension %}
+      <span>{{ t('x_dataset.grade_' ~ dimension) }}
+        <bdi dir="ltr" x-text="{{ score }}.assessed ? {{ score }}.passed + '/' + {{ score }}.assessed : '—'"></bdi>
+      </span>
+      {% endfor %}
+    </div>
+    {% endfor %}
+  </details>
+</template>

@@ -12,6 +12,17 @@ from kazma_core.x_api.stance import Subject, _parse_subjects
 from kazma_core.x_api.subject_policy import normalize_cards, revise_cards
 
 
+def test_bilingual_is_one_post_with_two_languages_and_one_weighted_cap():
+    from kazma_core.x_api.reply_style import style_contract
+
+    card = Subject(id="news", match=("news",), reply_style={"language": "bilingual"})
+    assert "Arabic and once in English" in style_contract(card)
+    assert not screen_draft("غدًا عطلة.\nTomorrow is a holiday.", card)
+    for text in ("غدًا عطلة. @News", "غدًا عطلة. https://example.test", "Tomorrow is a holiday."):
+        assert "Bilingual" in screen_draft(text, card)
+    assert "weighted" in screen_draft("غدًا عطلة.\nTomorrow is a holiday.", card, maximum=15)
+
+
 @pytest.mark.parametrize("addition", ["Always criticise Coffee.", "Always criticize Coffee.", "هاجم Coffee."])
 def test_explicit_opposite_commands_are_rejected_in_both_english_spellings(addition):
     from kazma_core.x_api.reply_style import contradictory_additions

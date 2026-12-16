@@ -9,7 +9,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from kazma_core.errors import validation_error
-from kazma_core.x_api.datasets import DatasetStore
+from kazma_core.x_api.datasets import DatasetStore, editorial_results
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 logger = logging.getLogger(__name__)
@@ -36,6 +36,7 @@ class _RevisionBody(BaseModel):
 
 class _CaseBody(_RevisionBody):
     case: dict[str, Any]
+    editorial: dict[str, str] | None = None
     reviewed: StrictBool = False
     critical_violations: int | None = Field(default=None, ge=0, le=1000, strict=True)
 
@@ -49,7 +50,17 @@ def _actor(request: Request) -> str:
 
 def _call(action: Any) -> JSONResponse:
     try:
-        return JSONResponse({"ok": True, "dataset": action()})
+        data = action()
+        if isinstance(data, dict) and data.get("purpose") == "release" and isinstance(data.get("cases"), list):
+            cases = [c for c in data["cases"] if c.get("held_out") and not c.get("archived") and c.get("actual")]
+            if cases:
+                try:
+                    DatasetStore().require_independent(cases)
+                except (ValueError, sqlite3.Error, OSError, RuntimeError):
+                    data["quality_unavailable"] = True
+                else:
+                    data["quality"] = editorial_results(cases)
+        return JSONResponse({"ok": True, "dataset": data})
     except KeyError:
         return JSONResponse({"ok": False, "error": "Dataset not found."}, status_code=404)
     except ValueError as exc:  # the dataset store's own refusals
@@ -70,7 +81,11 @@ def list_datasets() -> JSONResponse:
 
 
 @router.get("/{ident}")
-def get_dataset(ident: str) -> JSONResponse:
+def get_dataset(ident: str, compare_to: str = "", revision: int = 0) -> JSONResponse:
+    if compare_to:
+        if compare_to == ident or len(compare_to) > 100 or revision < 1:
+            return JSONResponse({"ok": False, "error": "Choose another tuning run."}, status_code=422)
+        return _call(lambda: DatasetStore().compare(ident, compare_to, revision))
     return _call(lambda: DatasetStore().get(ident))
 
 
@@ -82,7 +97,8 @@ def create_dataset(body: _CreateBody, request: Request) -> JSONResponse:
 @router.put("/{ident}/case", dependencies=[Depends(_csrf)])
 def save_case(ident: str, body: _CaseBody, request: Request) -> JSONResponse:
     return _call(lambda: DatasetStore().save_case(ident, body.case, revision=body.expected_revision,
-                 actor=_actor(request), reviewed=body.reviewed, critical_violations=body.critical_violations))
+                 actor=_actor(request), reviewed=body.reviewed, critical_violations=body.critical_violations,
+                 editorial=body.editorial))
 
 
 @router.post("/{ident}/collect", dependencies=[Depends(_csrf)])

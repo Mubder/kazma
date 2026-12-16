@@ -51,12 +51,17 @@ def world(tmp_path, monkeypatch):
 
 def _allow_media() -> None:
     from kazma_core.x_api.capabilities import probe_media
+    from kazma_core.x_api.config import get_x_config
+    from kazma_core.x_api.media_receipts import _finish, _start
 
     class Stub:
         def media_capability_probe(self) -> str:
             return "allowed"
 
     probe_media(Stub())
+    cfg = get_x_config()
+    claim = _start(cfg, b"harbor photo", "tweet_image", "The harbor")
+    _finish(cfg, claim, {"media_id": "555", "expires_after_secs": 3600})
 
 
 async def test_an_unknown_quote_post_is_not_retried(world):
@@ -274,15 +279,12 @@ def test_studio_like_repost_and_bookmark_do_not_call_the_write():
     js = (ROOT / "kazma-ui" / "kazma_ui" / "static" / "js" / "x_studio.js").read_text(encoding="utf-8")
     html = (ROOT / "kazma-ui" / "kazma_ui" / "templates" / "x_studio.html").read_text(encoding="utf-8")
     guide = (ROOT / "docs" / "docs" / "guide" / "x-auto-reply.md").read_text(encoding="utf-8")
-    for operation_id in ("likePost", "repostPost", "createUsersBookmark"):
-        assert operation_id in js and operation_id in html
-    start = js.index("fillAttended(")
-    body = js[start:js.index("},", start)]
-    assert "fetch" not in body and "_mutating" not in body
+    for operation_id in ("likePost", "repostPost", "createUsersBookmark", "fillAttended", "x_api_act"):
+        assert operation_id not in js and operation_id not in html
     assert "quote_tweet_id" in js and "composeMode" in js
     for key in (
-        "x_studio.compose_quote", "x_studio.media_pending", "x_studio.like",
-        "x_studio.repost", "x_studio.bookmark", "x_studio.attended_card",
+        "x_studio.compose_quote", "x_studio.media_pending", "x_studio.new_post",
+        "x_studio.continue_thread", "x_studio.posting_as", "x_studio.review_changed",
     ):
         row = TRANSLATIONS[key]
         assert row["en"] and row["ar"] and row["en"] != row["ar"]

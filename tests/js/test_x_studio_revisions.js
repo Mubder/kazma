@@ -16,6 +16,72 @@ const deferred = () => {
 (async () => {
   global.location = { href: "http://localhost/x" };
   global.addEventListener = global.removeEventListener = () => {};
+  const navigation = xStudioPage();
+  global.history = {state: {current: 1}, replaceState(state, _, url) {
+    assert.equal(state.current, 1);
+    global.location.href = url.href;
+  }};
+  global.fetch = async () => response({ok: true, threads: [], items: [], operations: [], entries: []});
+  navigation.selectTab('threads');
+  assert.equal(navigation.activeTab, 'studio');
+  assert.equal(new URL(global.location.href).searchParams.get('tab'), 'threads');
+  navigation.selectTab('agent');
+  assert.equal(navigation.tab, 'datasets');
+  navigation.selectTab('invalid');
+  assert.equal(navigation.tab, 'datasets');
+  assert.equal(navigation.requestedPanel('inbox'), 'conversations');
+  let focus;
+  document.getElementById = name => ({ focus() { focus = name; } });
+  for (const dir of ['rtl', 'ltr']) {
+    document.documentElement.dir = dir;
+    navigation.tabsKeydown({ key: 'End', preventDefault() {} });
+    assert.equal(focus, 'xs-tab-activity');
+    navigation.tabsKeydown({ key: dir === 'rtl' ? 'ArrowRight' : 'ArrowLeft', preventDefault() {} });
+    assert.equal(focus, 'xs-tab-insights');
+    navigation.tabsKeydown({ key: 'Home', preventDefault() {} });
+    assert.equal(focus, 'xs-tab-today');
+  }
+  global.location.href = 'http://localhost/x';
+  const uploader = xStudioPage();
+  const crisis = xStudioPage();
+  crisis._composerLoaded = true;
+  crisis.$nextTick = () => {};
+  crisis.onInput = () => {};
+  crisis.status = {verified_account_id: '47', can_post:false,
+    governance:{level:'crisis',statement_account:'47',statement:'We are investigating.',revision:3}};
+  crisis.replyToId = '99';
+  global.kazmaConfirm = async () => { crisis.text = 'newer edit'; return true; };
+  await crisis.stageStatement();
+  assert.equal(crisis.text, 'newer edit');
+  global.kazmaConfirm = async () => true;
+  await crisis.stageStatement();
+  assert.equal(crisis.text, crisis.status.governance.statement);
+  assert.equal(crisis.replyToId, '');
+  assert.equal(crisis.status.can_post, false);
+  uploader.status = {can_post:true, verified_account_id:"123", handle:"harbor"};
+  uploader.uploadImage = "data:image/png;base64,AAAA";
+  uploader.uploadAlt = "وصف";
+  uploader.$refs = {imageFile:{value:"image.png"}};
+  uploader.loadHealth = async () => {};
+  const transfers = [];
+  uploader._mutating = async (verb, path, body) => {
+    transfers.push({verb,path,body});
+    return response({ok:true, media_id:"55", expires_at:Date.now()/1000 + 1200});
+  };
+  global.kazmaConfirm = async () => false;
+  await uploader.sendImage();
+  global.kazmaConfirm = async () => { uploader.uploadAlt = "new"; return true; };
+  await uploader.sendImage();
+  assert.deepStrictEqual(transfers, []);
+  global.kazmaConfirm = async () => true;
+  await uploader.sendImage();
+  assert.deepStrictEqual(transfers, [{verb:"POST",path:"/api/x/media",body:{
+    expected_account_id:"123",encoded:"AAAA",alt_text:"new"}}]);
+  assert.equal(uploader.mediaIds, "55");
+  assert.equal(uploader.uploadImage, "");
+  uploader.attachReceipt({state:"unconfirmed", media_id:"99", expires_at:Date.now()/1000 + 1200});
+  uploader.attachReceipt({state:"ready", media_id:"98", expires_at:0});
+  assert.equal(uploader.mediaIds, "55");
   // A menu jump can destroy the Alpine scope before the first reads settle.
   for (const leave of [true, false]) {
     const studio = xStudioPage(), pendingRead = deferred();
@@ -68,6 +134,7 @@ const deferred = () => {
 
   page = xStudioPage();
   page.text = "Reviewed post";
+  page.status = { can_post: true, handle: "@demo", verified_account_id: "123" };
   const confirm = deferred();
   let confirmations = 0, sends = 0;
   global.kazmaConfirm = () => { confirmations++; return confirm.promise; };
@@ -81,6 +148,94 @@ const deferred = () => {
   await pending;
   assert.strictEqual(sends, 0);
   assert.strictEqual(page.busy, false);
+
+  function composer() {
+    return Object.assign(xStudioPage(), {
+      status: { can_post: true, handle: "@old", verified_username: "demo", verified_account_id: "123" },
+      text: "مرحبا", when: "2031-06-02T12:00",
+      onInput() {}, loadDrafts() {}, loadQueue() {}, loadStatus() {}, loadAudit() {}
+    });
+  }
+  for (const method of ["postNow", "schedule"]) {
+    page = composer();
+    page.replyTo({ tweet_id: "654" });
+    let prompt, sent;
+    global.kazmaConfirm = async options => { prompt = options; return true; };
+    page._mutating = async (_, url, payload) => {
+      sent = payload;
+      return response({ ok: true, posted: true, scheduled: true, tweet_id: "789" });
+    };
+    await page[method]();
+    assert.strictEqual(page.replyToId, "", "Never continue a thread implicitly");
+    assert.strictEqual(page.text, "");
+    assert.strictEqual(sent.reply_to_id, "654");
+    assert.strictEqual(sent.expected_account_id, "123");
+    assert.equal(sent.expected_audience, "unknown");
+    assert(prompt.message.includes("x_studio.audience_unknown"));
+    for (const part of ["@demo", "123", "654", "مرحبا"]) assert(prompt.message.includes(part));
+    assert(!prompt.message.includes("@old"));
+    if (method === "schedule") assert(prompt.message.includes(sent.when));
+    else {
+      page.continueThread();
+      assert.strictEqual(page.replyToId, "789");
+    }
+    for (const change of [
+      p => { p.status.verified_account_id = "456"; },
+      p => { p.replyToId = "789"; },
+      p => { p.composeMode = "quote"; p.quoteOf = "555"; },
+      p => { p.mediaIds = "456"; },
+      ...(method === "schedule" ? [p => { p.when = "2031-07-02T12:00"; }] : [])
+    ]) {
+      page = composer();
+      let attempted = false;
+      global.kazmaConfirm = async () => { change(page); return true; };
+      page._mutating = async () => { attempted = true; return response({ ok: true }); };
+      await page[method]();
+      assert(!attempted);
+      assert.strictEqual(page.text, "مرحبا");
+    }
+  }
+  page = composer();
+  page.composeMode = "quote";
+  page.quoteOf = "https://x.com/example/status/456";
+  page.health = { capabilities: { media: "allowed" } };
+  page.mediaIds = "777, 888";
+  let shown;
+  global.kazmaConfirm = async options => { shown = options.message; return false; };
+  await page.postNow();
+  for (const value of ["456", "777", "888"]) assert(shown.includes(value));
+  for (const invalid of ["", "bad", "https://unrelated.test/status/777"]) {
+    page.quoteOf = invalid;
+    shown = null;
+    await page.postNow();
+    assert.strictEqual(shown, null);
+  }
+  page = composer();
+  page.replyTo({ tweet_id: "660" });
+  page.useDraft({ id: "a", text: "standalone" });
+  assert.strictEqual(page.replyToId, "");
+  page._mutating = async () => response({});
+  global.kazmaConfirm = async () => true;
+  await page.schedule();
+  assert.strictEqual(page.text, "standalone");
+
+  page = composer();
+  page.health = {capabilities: {media: "allowed"}};
+  page.mediaIds = "1234";
+  const bookings = [];
+  page._mutating = async (_, url, payload) => { bookings.push({url, payload}); return response({ok:true, scheduled:true}); };
+  global.kazmaConfirm = async options => options.message.includes("1234");
+  await page.schedule();
+  assert.deepStrictEqual(bookings[0].payload.media_ids, ["1234"]);
+  const item = {id: "book", version: 2, media_ids: ["1234"], account_id: "123",
+    can_reschedule: true, text: "new date", editWhen: "2031-06-04T15:00"};
+  page.queue = [item];
+  global.kazmaConfirm = async () => { item.editWhen = "2031-06-04T15:30"; return true; };
+  await page.reschedule(item);
+  assert.equal(bookings.length, 1);
+  global.kazmaConfirm = async options => options.message.includes("1234") && options.message.includes("new date");
+  await page.reschedule(item);
+  assert.equal(bookings[1].payload.expected_version, 2);
 
   page = xStudioPage();
   const approveConfirm = deferred();
@@ -97,6 +252,27 @@ const deferred = () => {
   assert.strictEqual(requests.length, 1);
   assert.strictEqual(requests[0].body.approval_token, "old-revision");
   assert.strictEqual(page.convBusy, "");
+
+  const removals = [], results = [];
+  global.kazmaConfirm = async options => { removals.push(options); return true; };
+  global.showToast = (text, type) => results.push(type);
+  page._mutating = async () => response({});
+  await page.convAction("delete", {...row, can_archive:false});
+  assert.strictEqual(removals.length, 0);
+  await page.convAction("delete", {...row, can_archive:true, tweet_id:""});
+  assert.strictEqual(removals[0].confirmText, "x_studio.archive");
+  assert.ok(removals[0].message.includes("x_studio.archive_hint"));
+  assert.strictEqual(results[0], "error");
+  page._mutating = async () => response({ok:true});
+  await page.convAction("delete", {...row, can_archive:true, tweet_id:"99333"});
+  assert.strictEqual(removals[1].confirmText, "x_studio.delete_archive");
+  assert.ok(removals[1].message.includes("99333"));
+  assert.strictEqual(results[1], "success");
+  let denial;
+  page._mutating = async (_, url, body) => { denial = body; return response({ok:true}); };
+  await page.convAction("deny", {...row, issue:"tone"});
+  assert.ok(removals[2].message.includes("x_studio.issue_tone"));
+  assert.strictEqual(denial.issue, "tone");
 
   page = xStudioPage();
   const cancelConfirm = deferred();
@@ -120,6 +296,22 @@ const deferred = () => {
   assert.strictEqual(page.queue[1].state, "outcome_unknown");
   assert.strictEqual(page.queueCount, 2);
   assert.strictEqual(page.queueNext, "next");
+
+  const operation = { id: 'uncertain', version: 2, account_id: '123', text: 'Check me' };
+  const checks = [];
+  page._mutating = async (_, path, body) => {
+    checks.push(body);
+    return response(body.candidate_id ? { ok: true } : { ok: true, code: 'review_match', candidate_id: '789' });
+  };
+  page.loadOperations = async () => {};
+  await page.checkOnX(operation);
+  assert.strictEqual(operation.candidateId, '789');
+  global.kazmaConfirm = async () => false;
+  await page.checkOnX(operation, '789');
+  assert.deepStrictEqual(checks, [{ expected_version: 2 }]);
+  global.kazmaConfirm = async () => true;
+  await page.checkOnX(operation, '789');
+  assert.deepStrictEqual(checks[1], { expected_version: 2, candidate_id: '789' });
 
   page = xStudioPage();
   const threadConfirm = deferred();

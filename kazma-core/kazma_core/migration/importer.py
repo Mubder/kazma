@@ -836,6 +836,8 @@ def _keep_newer_copy(arc_name: str, incoming: Path, dest: Path, report: ImportRe
         message = (f"{kept} entr{'y' if kept == 1 else 'ies'} of this install's {arc_name} newer than the "
                    "bundle kept: the forgets made here since the bundle are applied to its memory when "
                    "Kazma starts")
+        if arc_name == "x_replies.db":
+            message = f"Kept {kept} later X recipient protections from this install."
         report.warn(message)
         log(f"  {message}")
     return True

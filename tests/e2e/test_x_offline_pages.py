@@ -1,0 +1,502 @@
+"""Render the operator panels directly, with Chromium offline and no server."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader
+from kazma_ui.i18n import TRANSLATIONS, t
+from playwright.sync_api import sync_playwright
+
+pytestmark = [pytest.mark.e2e, pytest.mark.slow]
+UI = Path(__file__).resolve().parents[2] / "kazma-ui" / "kazma_ui"
+
+
+def _render(language: str, settings: bool) -> str:
+    base = "{% block head %}{% endblock %}{% block content %}{% endblock %}"
+    env = Environment(loader=ChoiceLoader([DictLoader({"base.html": base}),
+                                           FileSystemLoader(UI / "templates")]), autoescape=True)
+    if settings:
+        source = (UI / "templates/settings.html").read_text(encoding="utf-8")
+        section = source[source.index('    <div class="x-controls"'):].split("    {% endif %}", 1)[0]
+        template = env.from_string("""{% from 'components/x_reply_style.html' import style_controls with context %}
+            <div id="settings-root" class="settings-shell" x-data="settingsStub()">""" + section + "</div>")
+    else:
+        template = env.get_template("x_studio.html")
+    body = template.render(t=lambda key: t(key, language), lang=lambda: language,
+                           request=SimpleNamespace(query_params={"setup": "job"}))
+    direction = "rtl" if language == "ar" else "ltr"
+    return f'<html lang="{language}" dir="{direction}"><body>{body}</body></html>'
+
+
+def _open(browser, language, width, settings, errors):
+    context = browser.new_context(offline=True, viewport={"width": width, "height": 870}, service_workers="block")
+    context.route("**/*", lambda route: route.abort())
+    page = context.new_page()
+    page.set_default_timeout(4500)
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.set_content(_render(language, settings))
+    page.add_style_tag(content=(UI / "static/css/kazma.css").read_text(encoding="utf-8"))
+    page.evaluate("""catalog => {
+        window.t = key => catalog[key] || key;
+        window.tOr = (key, fallback) => catalog[key] || fallback;
+        window.kazmaCount = key => t(key);
+        window.kazmaConfirm = async () => true;
+        window.KazmaIcons = {get: () => ''};
+        window.showToast = () => {};
+        history.replaceState = () => {};
+        window.writes = [];
+        window.fetch = async (url, options) => {
+            if (url === '/api/x/preview') return {ok:true, json:async () => ({ok:true, chars:0})};
+            if (url === '/api/x/reply/preview') {
+                window.previewRequest = JSON.parse(options.body);
+                return {ok:true, json:async () => ({ok:true, draft:'Harbor · الميناء',weighted_chars:16,max_chars:400})};
+            }
+            if (options?.method && options.method !== 'GET') {
+                window.writes.push(url);
+                throw Error('Unexpected write');
+            }
+            if (url.startsWith('/api/x/queue?')) return {ok:true, json:async () => ({
+                ok:true, count:1, items:[{id:'844',version:2,due_at:2200000000,text:'Open until 7 مساءً.',
+                    can_reschedule:true,can_cancel:true,state:'scheduled',media_ids:[]}]
+            })};
+            if (url.startsWith('/api/x/reply/conversations?')) return {ok:true, json:async () => ({
+                ok:true, rows:[{summon_id:'710',target:'Harbor',summoner:'visitor',at:1900000000,
+                    said:'Hours ساعات العمل',summon:'هل الميناء مفتوح؟',reply:'Open until 7 مساءً.',
+                    status:'awaiting_approval',can_approve:true,can_archive:true,checks:[]}]
+            })};
+            return {ok:true, json: async () => ({
+                ok:true, content:{}, subjects:[], libraries:[{id:'approved',name:'Harbor notes'}], rows:[], threads:[], dataset:[],
+                governance:{level:'normal',revision:1,paused_subjects:['archived-topic'],zone:'UTC'},
+                briefing:{gaps:[],next_due:[],editorial:{known_cost_usd:0.25}}, caps:{}, items:[], count:0, drafts:[], entries:[], operations:[],
+                loops:{}, publication:{states:{}}, replies:{}, usage:{}, can_post:false,
+                ai:{selection:'global'}, verified_account_id:'123'
+            })};
+        };
+    }""", {key: value[language] for key, value in TRANSLATIONS.items()
+           if key.startswith(("settings.", "x_studio.", "x_dataset.", "common.")) and language in value})
+    scripts = ["settings_core", "settings_integrations"] if settings else ["x_datasets", "x_studio"]
+    for name in ["auth-guard", *scripts]:
+        page.add_script_tag(content=(UI / f"static/js/{name}.js").read_text(encoding="utf-8"))
+    if settings:
+        page.add_script_tag(content="""function settingsStub() {
+            const m = KazmaSettingsMixins;
+            return Object.assign(m.core(), m.integrations(), {tab:'x', init() {
+                this.xStatus.verified_account_id = '123'; this.xSetupIdentity('123');
+            }, _fetch: async url => (await fetch(url)).json()});
+        }""")
+    page.add_script_tag(content=(UI / "static/js/alpine.min.js").read_text(encoding="utf-8"))
+    return page
+
+
+def test_history_cleanup_has_a_separate_exact_confirmation():
+    with sync_playwright() as playwright, playwright.chromium.launch(
+        headless=True, args=["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]
+    ) as browser:
+        for language, width in (("en", 1280), ("ar", 375)):
+            errors = []
+            page = _open(browser, language, width, False, errors)
+            page.evaluate("""() => {
+                const original = window.fetch;
+                window.review = [];
+                window.kazmaConfirm = async opts => {review.push(opts); return review.length > 1;};
+                window.fetch = async (url, opts) => {
+                    if (url !== '/api/x/governance') return original(url,opts);
+                    writes.push(JSON.parse(opts.body));
+                    return {ok:true,json:async () => ({ok:true,governance:{revision:2,history_days:90}})};
+                };
+            }""")
+            page.get_by_role("button", name=t("x_studio.controls", language), exact=True).click()
+            select = page.locator("#xs-history-days")
+            assert select.input_value() == "0"
+            select.select_option("90")
+            save = page.get_by_role("button", name=t("x_studio.apply_controls", language), exact=True)
+            save.click()
+            assert not page.evaluate("writes")
+            assert page.evaluate("review[0].danger && review[0].message.includes('90')")
+            save.click()
+            page.wait_for_function("writes.length === 1")
+            body = page.evaluate("writes[0]")
+            assert body["confirm_history_days"] == body["controls"]["history_days"] == 90
+            assert not errors
+            page.context.close()
+
+
+def test_metrics_require_a_click_and_distinguish_missing_counts_from_zero():
+    with sync_playwright() as playwright, playwright.chromium.launch(
+        headless=True, args=["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]
+    ) as browser:
+        for language, width in (("en", 1280), ("ar", 375)):
+            errors = []
+            page = _open(browser, language, width, False, errors)
+            page.evaluate("""() => {
+                const original = window.fetch;
+                window.accept = false;
+                window.kazmaConfirm = async () => accept;
+                window.fetch = async (url, opts) => {
+                    if (url !== '/api/x/post-metrics') return original(url,opts);
+                    writes.push(JSON.parse(opts.body));
+                    return {ok:true,json:async () => ({ok:true,account:'123',as_of:1800000000,requested:2,
+                        rows:[{id:'901',counts:{like_count:0,impression_count:102}}]})};
+                };
+            }""")
+            page.locator("#xs-tab-insights").click()
+            panel = page.locator("#xs-post-counts")
+            panel.get_by_role("button").click()
+            assert not page.evaluate("writes")
+            page.evaluate("window.accept = true")
+            panel.get_by_role("button").click()
+            panel.get_by_text("1/2", exact=True).wait_for()
+            assert page.evaluate("writes") == [{"expected_account_id": "123"}]
+            assert panel.locator(".xs-actions bdi").all_text_contents() == ["102", "0", "—", "—", "—", "—"]
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+            assert not errors
+            page.context.close()
+
+
+def test_job_switch_preserves_limits_and_cannot_activate_auto_on_save():
+    with sync_playwright() as playwright, playwright.chromium.launch(
+        headless=True, args=["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]
+    ) as browser:
+        for language, width in (("en", 1280), ("ar", 375)):
+            errors = []
+            page = _open(browser, language, width, True, errors)
+            page.evaluate("""async () => {
+                const original = window.fetch;
+                window.vm = Alpine.$data(document.querySelector('#settings-root'));
+                window.review = [];
+                window.kazmaConfirm = async opts => { review.push(opts.message); return review.length > 1; };
+                const limits = Object.fromEntries(['personal','brand','support','community','research','official','custom']
+                    .map(job => [job,'draft']));
+                let jobs = {account:'123',active:'',limits};
+                window.fetch = async (url, opts) => {
+                    if (url !== '/api/x/reply') return original(url,opts);
+                    if (opts?.body) {
+                        const body = JSON.parse(opts.body);
+                        writes.push(body);
+                        jobs = body.job_review;
+                    }
+                    return {ok:true,json:async () => ({ok:true,subjects:[],settings_revision:3+writes.length,
+                        mode:'draft',jobs,editorial:{account:'123',notes:[]}})};
+                };
+                vm.xSetupStep = '';
+                await vm.loadXReply();
+            }""")
+            active, limit = page.locator("#xr-active-job"), page.locator("#xr-job-limit")
+            active.select_option("support")
+            limit.select_option("qualified")
+            active.select_option("brand")
+            assert limit.input_value() == "draft"
+            active.select_option("support")
+            assert limit.input_value() == "qualified"
+            assert page.locator('#xr-mode option[value="auto"]').is_disabled()
+            save = page.locator('button[\\@click="saveXReply()"]')
+            save.click()
+            page.wait_for_function("review.length === 1 && !vm.xReplySaving")
+            assert not page.evaluate("writes")
+            save.click()
+            page.wait_for_function("writes.length === 1 && !vm.xReplySaving")
+            body = page.evaluate("writes[0]")
+            assert body["mode"] == "draft" and body["job_review"]["active"] == "support"
+            assert body["job_review"]["limits"]["support"] == "qualified"
+            assert body["job_review"]["limits"]["brand"] == "draft"
+            page.evaluate("vm.loadXReply()")
+            assert active.input_value() == "support" and limit.input_value() == "qualified"
+            assert not page.evaluate("vm.xReplyHasChanges()")
+            assert not errors
+            page.context.close()
+
+
+def test_notes_require_an_unchanged_review_before_save():
+    with sync_playwright() as playwright, playwright.chromium.launch(
+        headless=True, args=["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]
+    ) as browser:
+        for language, width in (("en", 1280), ("ar", 375)):
+            errors = []
+            page = _open(browser, language, width, True, errors)
+            page.evaluate("""async () => {
+                const original = window.fetch;
+                window.vm = Alpine.$data(document.querySelector('#settings-root'));
+                window.review = [];
+                window.kazmaConfirm = async opts => {
+                    review.push(opts.message);
+                    if (review.length === 2) vm.xEditorial[0].text = 'Correction 2';
+                    return review.length > 1;
+                };
+                window.fetch = async (url, opts) => {
+                    if (url !== '/api/x/reply') return original(url,opts);
+                    const notes = opts?.body ? JSON.parse(opts.body).editorial_review.notes : [];
+                    if (opts?.body) writes.push(JSON.parse(opts.body));
+                    return {ok:true,json:async () => ({ok:true,subjects:[],settings_revision:3+writes.length,
+                        editorial:{account:'123',notes}})};
+                };
+                vm.xSetupStep = '';
+                await vm.loadXReply();
+            }""")
+            page.locator("#xr-notes summary").click()
+            page.locator("#xr-notes button").last.click()
+            page.locator("#xr-notes select").select_option("correction")
+            page.locator("#xr-notes input:not([type=date])").fill("تعديل")
+            page.locator("#xr-notes textarea").fill("Correction 1")
+            save = page.locator('button[\\@click="saveXReply()"]')
+            for count in range(1, 4):
+                save.click()
+                page.wait_for_function(f"review.length === {count} && !vm.xReplySaving")
+                assert page.evaluate("writes.length") == int(count == 3)
+            assert page.evaluate("review[2].includes('Correction 2') && review[2].includes('123')")
+            review = page.evaluate("writes[0].editorial_review")
+            assert review["approved"] and review["account"] == "123"
+            assert review["notes"][0]["kind"] == "correction"
+            assert review["notes"][0]["text"] == "Correction 2"
+            assert not page.evaluate("vm.xReplyHasChanges()")
+            assert not errors
+            page.context.close()
+
+
+def test_source_picker_reviews_the_exact_order_and_sends_only_identifiers():
+    with sync_playwright() as playwright, playwright.chromium.launch(
+        headless=True, args=["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]
+    ) as browser:
+        for language, width in (("en", 1280), ("ar", 375)):
+            errors = []
+            page = _open(browser, language, width, False, errors)
+            page.locator("#xs-tab-studio").click()
+            page.evaluate("""() => {
+                const original = window.fetch;
+                window.review = [];
+                window.kazmaConfirm = async options => { review.push(options.message); return review.length > 1; };
+                window.fetch = async (url, opts) => {
+                    const answer = data => ({ok:true,json:async () => ({ok:true,...data})});
+                    if (url === '/api/x/reply') return answer({editorial:{account:'123',notes:[
+                        {id:'news',digest:'a'.repeat(64),kind:'release',title:'Release',text:'Approved news',
+                            day:'2026-11-01',through:'2026-12-31'}]},subjects:[
+                        {id:'opening',target:'Harbor الميناء',allow_draft:true,libraries:['hours']}]});
+                    if (url.startsWith('/api/x/source-passages?library=hours')) return answer({
+                        offset:0,more:false,passages:['website','document'].map((kind, i) => ({
+                            kind, library:'hours', chunk:String(i),position:i,digest:String(i).repeat(64),
+                            title:['Page','Guide'][i],text:'Local text '+i,published_at:i ? 1700000000 : null
+                        }))
+                    });
+                    if (url === '/api/x/generate') {
+                        window.generated = JSON.parse(opts.body);
+                        return answer({references:[{name:'Guide'},{name:'Page'}]});
+                    }
+                    return original(url, opts);
+                };
+            }""")
+            page.locator("#xs-brief").fill("Hours ساعات العمل")
+            page.locator("#xs-sources > summary").click()
+            page.locator("#xs-notes input").check()
+            page.locator("#xs-draft-subject").select_option("opening")
+            page.locator("#xs-library").select_option("hours")
+            for index in range(2):
+                item = page.locator("#xs-sources details").nth(index)
+                item.locator("summary").click()
+                assert item.locator(".passage").text_content() == f"Local text {index}"
+                item.get_by_role("button").click()
+            page.locator('#xs-sources input[type="date"]:visible').fill("2030-01-01")
+            page.get_by_role("button", name=t("x_studio.higher_priority", language), exact=True).last.click()
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+            generate = page.locator(".xs-generation-actions button")
+            generate.click()
+            page.wait_for_function("window.review.length === 1")
+            assert not page.evaluate("window.generated")
+            generate.click()
+            page.wait_for_function("!!window.generated")
+            payload = page.evaluate("generated")
+            assert payload["subject_id"] == "opening"
+            assert payload["editorial"] == [{"id": "news", "digest": "a" * 64}]
+            assert "Approved news" in page.evaluate("review[1]") and "Approved news" not in str(payload)
+            assert [p["chunk"] for p in payload["passages"]] == ["1", "0"]
+            assert payload["passages"][1]["publication_date"] == "2030-01-01"
+            assert "Local text" not in str(payload)
+            assert not errors and not page.evaluate("writes")
+            page.context.close()
+
+
+def test_editorial_review_shows_real_denominators_and_no_preselected_scores():
+    with sync_playwright() as playwright, playwright.chromium.launch(
+        headless=True, args=["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]
+    ) as browser:
+        for language, width in (("en", 1280), ("ar", 375)):
+            errors = []
+            page = _open(browser, language, width, False, errors)
+            page.locator("#xs-tab-datasets").click()
+            page.evaluate("""async () => {
+                const ui = Alpine.$data(document.querySelector('.xd-workspace'));
+                const scores = {facts:{passed:0,assessed:0},tone:{passed:0,assessed:1},language:{passed:1,assessed:1}};
+                ui.dataset = {id:'a',revision:3,name:'Test',purpose:'release',cases:[],
+                    quality:{candidates:2,rated:1,groups:{all:scores,ar:scores,en:scores,mixed:scores}}};
+                await ui.edit();
+                Object.assign(ui.form.case,{actual:{auto:false},candidate:'Draft مسودة',held_out:true});
+            }""")
+            page.locator(".xd-workspace summary").filter(has_text=t("x_dataset.grade_title", language)).click()
+            page.locator(".xd-workspace").get_by_text("0/1", exact=True).first.wait_for()
+            assert page.locator("#xd-grade-facts").input_value() == ""
+            page.locator("#xd-grade-facts").select_option("na")
+            page.locator(".xd-editor button[type=submit]").click()
+            page.get_by_text(t("x_dataset.grade_missing", language), exact=True).first.wait_for()
+            assert not errors and not page.evaluate("writes")
+            page.context.close()
+
+
+def test_compare_tuning_runs_without_a_model_or_installation():
+    with sync_playwright() as playwright, playwright.chromium.launch(
+        headless=True, args=["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]
+    ) as browser:
+        for language, width in (("en", 1280), ("ar", 375)):
+            errors = []
+            page = _open(browser, language, width, False, errors)
+            page.locator("#xs-tab-datasets").click()
+            page.evaluate("""() => {
+                const ui = Alpine.$data(document.querySelector('.xd-workspace'));
+                const run = {id:'a',revision:3,name:'Harbor',purpose:'tuning',cases:[],fingerprint:'a'.repeat(64)};
+                ui.rows = [run, {...run,id:'b',name:'الميناء'}, {...run,id:'c',purpose:'release'}];
+                ui.dataset = run;
+                const original = window.fetch;
+                window.fetch = async (url, opts) => {
+                    if (url !== '/api/x/datasets/a?compare_to=b&revision=3' || opts.method !== 'GET') return original(url, opts);
+                    return {ok:true,json:async () => ({ok:true,dataset:{paired:1,
+                      runs:[{...run,eligible:1,calls:3,mean_ms:35},{...ui.rows[1],eligible:0,calls:null,mean_ms:22}],
+                      changes:[{id:'case1',fields:['auto','checks'],before:true,after:false}]}})};
+                };
+            }""")
+            page.locator(".xd-workspace summary").click()
+            assert page.locator("#xd-compare option").count() == 2
+            page.locator("#xd-compare").select_option("b")
+            page.locator("#xd-compare-start").click()
+            page.locator("#xd-change-count").wait_for()
+            assert page.locator("#xd-change-count").text_content() == "1"
+            page.get_by_text(t("x_dataset.compare_new_hold", language), exact=True).wait_for()
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+            assert not errors and not page.evaluate("writes")
+            page.context.close()
+
+
+def test_campaign_confirmation_and_partial_recovery_offline():
+    with sync_playwright() as playwright, playwright.chromium.launch(
+        headless=True, args=["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]
+    ) as browser:
+        for language, width in (("en", 1280), ("ar", 375)):
+            errors = []
+            page = _open(browser, language, width, False, errors)
+            page.locator("#xs-tab-calendar").click()
+            page.evaluate("""() => {
+                const studio = Alpine.$data(document.querySelector('.xs-wrap'));
+                studio.status.can_post = true;
+                studio._composerRevision = 0;
+                const original = window.fetch;
+                window.requests = [];
+                let saved = {}, revision = 0, report = {};
+                window.fetch = async (url, opts) => {
+                    if (url === '/api/x/composer') {
+                        if (opts?.method === 'PUT') {
+                            saved = JSON.parse(opts.body);
+                            revision++;
+                        }
+                        return {ok:true, json:async () => ({ok:true, content:saved, revision, campaign_report:report})};
+                    }
+                    if (url === '/api/scheduled/x') {
+                        const payload = JSON.parse(opts.body);
+                        requests.push(payload);
+                        report[payload.campaign.slot] = {state:'scheduled',booked:saved.campaign};
+                        throw new Error('response lost');
+                    }
+                    return original(url, opts);
+                };
+                window.kazmaConfirm = async options => {window.reviewed = options.message; return false;};
+            }""")
+            page.locator("#xs-new-campaign").click()
+            page.locator("#xs-campaign-objective").fill("Hours ساعات العمل")
+            page.locator("#xs-campaign-occasion").fill("Harbor الميناء")
+            page.locator("#xs-campaign-day").fill("2040-01-01")
+            page.locator("#xs-campaign-unit").fill("35")
+            page.locator(".xs-campaign-slot textarea").fill("Opening الافتتاح")
+            page.locator('.xs-campaign-slot input[type="datetime-local"]').fill("2040-01-01T12:00")
+            page.get_by_role("button", name=t("x_studio.campaign_add", language), exact=True).click()
+            assert not errors
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+            page.locator(".xs-book-slot").first.click()
+            page.wait_for_function("!!window.reviewed")
+            assert all(text in page.evaluate("reviewed") for text in ("123", "2040-01-01", "Opening", "الميناء", "USD 0.70"))
+            assert not page.evaluate("requests")
+            page.evaluate("window.kazmaConfirm = async () => true")
+            page.locator(".xs-book-slot").first.click()
+            page.locator(".xs-campaign-slot .badge").wait_for()
+            assert page.locator(".xs-book-slot").count() == 1
+            assert len(page.evaluate("requests")) == 1
+            assert not errors and not page.evaluate("writes")
+            page.context.close()
+
+
+def test_operator_navigation_and_guided_setup_offline():
+    with sync_playwright() as driver, driver.chromium.launch(
+        headless=True, args=["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]
+    ) as browser:
+        for language, width in (("en", 1280), ("ar", 375), ("ar", 1280), ("en", 375)):
+            errors = []
+            page = _open(browser, language, width, False, errors)
+            page.locator("#xs-tab-today").wait_for()
+            for tab in ("today", "conversations", "studio", "calendar", "datasets", "insights", "activity"):
+                page.locator("#xs-tab-" + tab).click()
+                page.locator("#xs-panel-" + tab).wait_for()
+                assert not errors
+                assert page.locator('[role="tabpanel"]:visible').count() == 1
+                assert page.locator("#xs-panel-" + tab).is_visible()
+                if tab == "conversations":
+                    issue = page.get_by_label(t("x_studio.issue_optional", language))
+                    issue.select_option("language")
+                    approve = page.locator(".xs-conv .btn-primary")
+                    assert approve.is_disabled()
+                    issue.select_option("")
+                    assert approve.is_enabled()
+                    assert page.locator(".xs-conv").get_by_text(t("x_studio.archive", language), exact=True).is_visible()
+                for theme in ("light", "dark"):
+                    page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
+                    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), (language, width, theme, tab)
+            page.keyboard.press("Home")
+            assert page.locator("#xs-tab-today").evaluate("el => el === document.activeElement")
+            page.get_by_role("button", name=t("x_studio.controls", language), exact=True).click()
+            page.get_by_label("archived-topic").uncheck()
+            assert page.evaluate("Alpine.$data(document.querySelector('.xs-wrap')).controls.paused_subjects") == []
+            page.get_by_label("archived-topic").check()
+            assert page.evaluate("Alpine.$data(document.querySelector('.xs-wrap')).status.governance.paused_subjects") == ["archived-topic"]
+            assert not errors
+            assert not page.evaluate("window.writes")
+            page.context.close()
+            page = _open(browser, language, width, True, errors)
+            page.locator("#xr-job-support").click()
+            assert not errors
+            page.locator("#x-account-handle").wait_for()
+            for step, target in (("model", "#xr-model-section"), ("sources", "#xr-refs"),
+                                 ("limits", "#xr-day"), ("voice", "#xr-voice-request"),
+                                 ("preview", "#xr-preview-text")):
+                page.locator("#xr-step-" + step).click()
+                assert not errors
+                page.locator(target).wait_for()
+                if step == "sources":
+                    page.get_by_role("button", name=t("settings.xt.add_subject", language), exact=True).click()
+                    assert not errors
+                    assert page.evaluate("Alpine.$data(document.querySelector('#settings-root')).xReply.subjects.length") == 1
+                    page.locator("#xr-target-0").fill("Harbor")
+                    page.get_by_label("Harbor notes").check()
+                if step == "voice":
+                    page.locator(target).fill("رد بالفصحى، اختصر" if language == "ar" else "Reply in formal Arabic, keep it short")
+                    page.get_by_role("button", name=t("settings.xt.voice_review", language), exact=True).click()
+                    assert page.locator("#xr-style-global-dialect").input_value() == "الفصحى"
+                for theme in ("light", "dark"):
+                    page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
+                    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), (language, width, theme, step)
+            page.locator("#xr-preview-text").fill("When does Harbor open? متى يفتح الميناء؟")
+            page.get_by_role("button", name=t("settings.xt.draft_reply", language), exact=True).click()
+            page.get_by_text("Harbor · الميناء", exact=True).wait_for()
+            page.get_by_text("16/400", exact=True).wait_for()
+            assert page.evaluate("window.previewRequest.subject.libraries") == ["approved"]
+            assert page.evaluate("window.previewRequest.reply_style.length") == "short"
+            elapsed = page.evaluate("Alpine.$data(document.querySelector('#settings-root')).xSetupSeconds")
+            assert elapsed is not None and 0 <= elapsed <= 300
+            assert not page.evaluate("window.writes")
+            assert not errors
+            page.context.close()

@@ -36,6 +36,7 @@ from kazma_core.x_api import model_selection as _models
 from kazma_core.x_api import stance as _stance
 from kazma_core.x_api.context import ContextSnapshot
 from kazma_core.x_api.model_selection import x_chat, x_model_call, x_model_turn
+from kazma_core.x_api.reply_store import ReviewIssue
 from kazma_core.x_api.stance import (
     MODE_AUTO,
     MODE_DRAFT,
@@ -1000,6 +1001,7 @@ async def handle_summon(
     trusted: bool = False,
     conversation_id: str = "",
     parent_authorized: bool = False,
+    recipient_facts: dict[str, Any] | None = None,
     context: ContextSnapshot | None = None,
 ) -> SummonResult:
     """Claim, gate, draft, screen, and publish-or-hold one summon.
@@ -1105,7 +1107,8 @@ async def handle_summon(
             summoner=summoner, target_followers=target_followers,
             summon_text=summon_text, trusted=trusted,
             context=context,
-            summon_context={"conversation_id": conv_id, "target_followers": target_followers},
+            summon_context={"conversation_id": conv_id, "target_followers": target_followers,
+                            "recipient_facts": recipient_facts or {}},
         )
     except asyncio.CancelledError:
         try:
@@ -1196,6 +1199,16 @@ async def _handle_summon_claimed(
         return SummonResult(False, "skipped", reason=rail,
                             parent_id=parent_id, summon_id=summon_id)
 
+    from kazma_core.x_api.escalation import escalation_for
+
+    escalation = escalation_for(summon_text, parent_text)
+    if escalation:
+        reason = "Human review required before drafting."
+        await asyncio.to_thread(store.mark_awaiting, summon_id, draft="", subject_id="",
+                                decision={"escalation": escalation, "summon_context": summon_context or {}},
+                                reason=reason)
+        return SummonResult(False, "needs_review", reason=reason, parent_id=parent_id, summon_id=summon_id)
+
     from kazma_core.x_api.approval import capture_basis
     from kazma_core.x_api.qualification import qualification_hold
 
@@ -1234,7 +1247,17 @@ async def _handle_summon_claimed(
         return SummonResult(False, "skipped", reason="Drafting is disabled for this subject.", summon_id=summon_id, parent_id=parent_id)
     auto_hold = ""
     if mode == MODE_AUTO:
-        auto_hold = await asyncio.to_thread(qualification_hold, cfg) if all(item.allow_auto for item in subjects) else "This subject permits drafts only."
+        from kazma_core.x_api.governance import Action, hold_reason
+
+        auto_hold = await asyncio.to_thread(hold_reason, Action(
+            automatic_reply=True, subjects=tuple(item.id for item in subjects)))
+        if not auto_hold:
+            auto_hold = await asyncio.to_thread(qualification_hold, cfg) if all(item.allow_auto for item in subjects) else "This subject permits drafts only."
+        if not auto_hold:
+            from kazma_core.x_api.consent import reply_hold
+
+            auto_hold = await asyncio.to_thread(reply_hold, (summon_context or {}).get("recipient_facts", {}),
+                                                automatic=True)
         if auto_hold:
             mode = MODE_DRAFT
     context = _aligned_context(context, parent_id, parent_text, parent_handle)
@@ -1598,7 +1621,7 @@ async def approve_summon(summon_id: str, *, approval_token: str = "", actor: str
     )
 
 
-async def forget_summon(summon_id: str, *, approval_token: str = "") -> SummonResult:
+async def forget_summon(summon_id: str, *, approval_token: str = "", allow_remote: bool = True) -> SummonResult:
     """Confirm deletion of the posted reply (if any), then archive the log row.
 
     Operator click on Conversations is the approval, matching X Studio
@@ -1607,15 +1630,21 @@ async def forget_summon(summon_id: str, *, approval_token: str = "") -> SummonRe
     from kazma_core.x_api.booking import delete_x_post
     from kazma_core.x_api.reply_store import get_reply_store
 
-    store = get_reply_store()
+    store = await asyncio.to_thread(get_reply_store)
     rec = await asyncio.to_thread(store.get, summon_id)
     if rec is None:
         return SummonResult(False, "failed", reason="unknown summon id",
                             summon_id=summon_id)
     if not approval_token or approval_token != rec.approval_token:
         return SummonResult(False, "failed", reason="Conversation revision changed. Review the current record before deleting or archiving.", summon_id=summon_id)
+    if not rec.can_archive:
+        return SummonResult(False, "failed", reason="Resolve the active case or pending send before archiving.",
+                            summon_id=summon_id)
     x_err = ""
     if rec.tweet_id:
+        if not allow_remote:
+            return SummonResult(False, "approval_required", reason="An approver must authorize deletion.",
+                                summon_id=summon_id)
         ok, payload = await delete_x_post(tweet_id=rec.tweet_id)
         if not ok:
             x_err = str(payload.get("error") or "delete failed")
@@ -1628,9 +1657,9 @@ async def forget_summon(summon_id: str, *, approval_token: str = "") -> SummonRe
     if not archived:
         return SummonResult(False, "failed", reason="Conversation changed during this action. Refresh to review its current state.", summon_id=summon_id)
     if rec.tweet_id and not x_err:
-        reason = "deleted on X and removed from the log"
+        reason = "Deleted on X and archived locally."
     else:
-        reason = "removed from the log"
+        reason = "Archived locally."
     return SummonResult(
         True, "deleted", reason=reason, draft=rec.draft_text,
         subject_id=rec.subject_id, parent_id=rec.parent_id,
@@ -1638,11 +1667,12 @@ async def forget_summon(summon_id: str, *, approval_token: str = "") -> SummonRe
     )
 
 
-async def deny_summon(summon_id: str, *, approval_token: str = "", actor: str = "operator") -> SummonResult:
+async def deny_summon(summon_id: str, *, approval_token: str = "", actor: str = "operator",
+                      issue: ReviewIssue = "") -> SummonResult:
     """Park a held draft. Nothing posts."""
     from kazma_core.x_api.reply_store import STATUS_AWAITING, get_reply_store
 
-    store = get_reply_store()
+    store = await asyncio.to_thread(get_reply_store)
     rec = await asyncio.to_thread(store.get, summon_id)
     if rec is None:
         return SummonResult(False, "failed", reason="unknown summon id",
@@ -1655,7 +1685,8 @@ async def deny_summon(summon_id: str, *, approval_token: str = "", actor: str = 
         )
     if not approval_token or approval_token != rec.approval_token:
         return SummonResult(False, "failed", reason="Draft revision changed. Open the current draft before denying it.", summon_id=summon_id)
-    if not await asyncio.to_thread(store.deny_awaiting, summon_id, expected_updated_at=rec.updated_at, expected_revision=rec.revision, actor=actor):
+    if not await asyncio.to_thread(store.deny_awaiting, summon_id, expected_updated_at=rec.updated_at,
+                                   expected_revision=rec.revision, actor=actor, issue=issue):
         return SummonResult(False, "skipped", reason="approval already claimed or changed", summon_id=summon_id)
     return SummonResult(
         True, "skipped", reason="operator denied",
@@ -1684,6 +1715,9 @@ async def retry_summon(summon_id: str, *, actor: str = "operator") -> SummonResu
     if rec is None:
         return SummonResult(False, "failed", reason="unknown summon id",
                             summon_id=summon_id)
+    if rec.decision.get("escalation"):
+        return SummonResult(False, "needs_review", reason="This case requires a person in X Studio.",
+                            parent_id=rec.parent_id, summon_id=summon_id)
     if rec.status in (STATUS_POSTED, STATUS_SENDING, STATUS_UNKNOWN):
         return SummonResult(
             False, "skipped", reason="already posted — not retrying" if rec.status == STATUS_POSTED else f"{rec.status} — verify publication before any new send",
@@ -1733,6 +1767,7 @@ async def retry_summon(summon_id: str, *, actor: str = "operator") -> SummonResu
         parent_handle=rec.target_handle,
         summoner=rec.summoner,
         summon_text=rec.summon_text,
+        recipient_facts=rec.decision.get("summon_context", {}).get("recipient_facts", {}),
         trusted=True,
         target_followers=None,
         context=context,

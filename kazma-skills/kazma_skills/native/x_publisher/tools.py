@@ -841,9 +841,9 @@ async def x_upload_media(file_path: str, alt_text: str = "", for_dm: bool = Fals
         raise RefusedBeforeEffect("Alt text is required before an upload.")
     from pathlib import Path as _Path
 
-    from kazma_core.agent.tool_refusal import KnownEffectError
     from kazma_core.agent.tool_scope import resolve_in_scope
-    from kazma_core.x_api.client import XApiError, XClient
+    from kazma_core.x_api.client import XApiError
+    from kazma_core.x_api.media_receipts import upload
 
     path, refusal = await resolve_in_scope(file_path, "reads")
     if refusal:
@@ -869,11 +869,11 @@ async def x_upload_media(file_path: str, alt_text: str = "", for_dm: bool = Fals
     except (OSError, ValueError) as exc:
         raise RefusedBeforeEffect(_json({"ok": False, "error": f"The file could not be read: {exc}"})) from exc
     try:
-        uploaded = await XClient(cfg.credentials).upload_media(
-            data, media_type=media_type, category=category, alt_text=alt_text)
+        uploaded = await upload(cfg, data, media_type=media_type, category=category, alt_text=alt_text)
     except XApiError as exc:
-        # An upload that failed posts nothing; another try uploads afresh.
-        raise KnownEffectError(_json({"ok": False, "error": f"X did not take the upload: {exc}"})) from exc
+        if exc.outcome == "not_sent":
+            raise RefusedBeforeEffect(_json({"ok": False, "error": str(exc)})) from exc
+        raise
     return _json({"ok": True, **uploaded,
                   "next": "Pass media_id in media_ids to x_post or x_schedule_post."})
 

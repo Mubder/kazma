@@ -1091,12 +1091,195 @@
             }
         },
 
+        xSetupStart(requested) {
+            if (this.xSetupSteps.includes(requested)) this.xSetupStep = requested;
+        },
+
+        xSetupVisit(step) {
+            if (step && !this.xSetupSteps.includes(step)) return;
+            this.xSetupStep = step;
+            const url = new URL(root.location.href);
+            url.searchParams.set('tab', 'x');
+            if (step) url.searchParams.set('setup', step);
+            else url.searchParams.delete('setup');
+            url.hash = '';
+            root.history.replaceState(root.history.state, '', url);
+            this.$nextTick(() => document.getElementById('xr-setup-heading')?.focus());
+        },
+
+        xSetupMove(delta) {
+            const next = this.xSetupSteps[this.xSetupSteps.indexOf(this.xSetupStep) + delta];
+            if (next) this.xSetupVisit(next);
+        },
+
+        xJobDefaults(job) {
+            const jobs = {
+                personal: ['short', 'natural', false], brand: ['standard', 'none', false],
+                support: ['short', 'none', true], community: ['standard', 'natural', false],
+                research: ['full', 'none', true], official: ['standard', 'none', true]
+            };
+            if (!Object.hasOwn(jobs, job)) return null;
+            const [length, slang, needsLibrary] = jobs[job];
+            return { length, slang, needsLibrary };
+        },
+
+        xJobSignature() {
+            return JSON.stringify({active:this.xJobActive, limits:this.xJobLimits});
+        },
+
+        xReadJobs(saved, preserve) {
+            const active = saved?.active || '';
+            const limits = saved?.limits || {};
+            this.xJobBaseline = JSON.stringify({active, limits});
+            if (!preserve) {
+                this.xJobActive = active;
+                this.xSetupJob = active || 'custom';
+                this.xJobLimits = {...limits};
+            }
+        },
+
+        xJobChanged() {
+            return !!this.xJobBaseline && this.xJobBaseline !== this.xJobSignature();
+        },
+
+        async xSetupUseJob(job) {
+            if (!this.xReplyLoaded || this.xReplySaving || this.xReplyLoading) return;
+            if (job === 'custom') {
+                this.xSetupJob = job;
+                if (this.xJobLimits?.[job]) this.xJobActive = job;
+                this.xSetupVisit('connection');
+                return;
+            }
+            const preset = this.xJobDefaults(job);
+            if (!preset) return;
+            const before = this.xReplySettingsSnapshot();
+            const message = [root.t('settings.xt.preset_effect'), root.t('settings.xt.style_source'),
+                root.t('settings.xt.style_' + preset.length), root.t('settings.xt.style_' + preset.slang)];
+            if (preset.needsLibrary) message.push(root.t('settings.xt.preset_sources'));
+            if (!await root.kazmaConfirm({ title: root.t('settings.xt.job_' + job),
+                message: message.join('\n'), confirmText: root.t('settings.xt.apply_form') })) return;
+            if (this.xReplySaving || this.xReplyLoading || this.xReplySettingsSnapshot() !== before) {
+                showToast(root.t('settings.xt.preview_changed'), 'warning');
+                return;
+            }
+            this.xSetupJob = job;
+            if (this.xJobLimits?.[job]) this.xJobActive = job;
+            Object.assign(this.xReply, { enabled: false, mode: 'draft', stance_check: true,
+                reply_style: { language: 'source', dialect: '', length: preset.length, slang: preset.slang,
+                    allow_uncensored_language: false, profanity: 'none' } });
+            this.xReplyPreview.result = null;
+            this.xReplyModelResult = null;
+            this.xSetupVisit('connection');
+        },
+
+        xVoiceProposal(voice, request) {
+            const dialects = { msa: 'الفصحى', kw: 'الكويتية', sa: 'السعودية', ae: 'الإماراتية', gulf: 'الخليجية', eg: 'المصرية' };
+            const phrases = new Map([
+                ['reply in kuwaiti arabic', 'kw'], ['رد بالكويتي', 'kw'],
+                ['reply in saudi arabic', 'sa'], ['رد بالسعودي', 'sa'],
+                ['reply in emirati arabic', 'ae'], ['رد بالإماراتي', 'ae'],
+                ['reply in gulf arabic', 'gulf'], ['رد بالخليجي', 'gulf'],
+                ['reply in egyptian arabic', 'eg'], ['رد بالمصري', 'eg'],
+                ['reply in formal arabic', 'msa'], ['رد بالفصحى', 'msa'],
+                ['reply in english', 'en'], ['رد بالإنجليزية', 'en'],
+                ['reply in arabic and english', 'bilingual'], ['رد بالعربية والإنجليزية', 'bilingual'],
+                ['match the original language', 'source'], ['رد بلغة المنشور', 'source'],
+                ['keep it short', 'short'], ['اختصر', 'short'],
+                ['keep it formal', 'formal'], ['خلك رسمي', 'formal']
+            ]);
+            if (!voice && (typeof request !== 'string' || request.length > 300)) return null;
+            const variants = {
+                en:['english','use english','بالإنجليزي','بالانجليزي','بالانجليزية','بالإنجليزية'],
+                msa:['formal arabic','modern standard arabic','الفصحى','بالعربية الفصحى','بالفصحى'],
+                kw:['kuwaiti','kuwaiti arabic','باللهجة الكويتية','بالكويتي'],
+                sa:['saudi','saudi arabic','باللهجة السعودية','بالسعودي'],
+                ae:['emirati','emirati arabic','باللهجة الإماراتية','بالإماراتي','بالاماراتي'],
+                gulf:['gulf arabic','باللهجة الخليجية','بالخليجي'],
+                eg:['egyptian arabic','باللهجة المصرية','بالمصري'],
+                bilingual:['bilingual','in both languages','باللغتين','بالعربي والإنجليزي','بالعربي والانجليزي',
+                    'بالعربية والإنجليزية','بالعربية والانجليزية','arabic and english','english and arabic'],
+                source:['match the post language','same language','بنفس لغة المنشور','بلغة المنشور'],
+                short:['one sentence','in one sentence','keep it brief','make it short','بجملة واحدة','جملة واحدة','خله قصير','خلي الرد قصير'],
+                standard:['up to two sentences','two sentences','في جملتين','بجملتين','جملتين'],
+                full:['as long as needed','full length','بالتفصيل','حسب الحاجة'],
+                formal:['no slang','formal tone','without slang','بدون عامية','بأسلوب رسمي','رسمي'],
+                natural:['conversational tone','keep it conversational','sound natural','بأسلوب طبيعي','خله طبيعي','خلك عفوي']
+            };
+            for (const [key, options] of Object.entries(variants)) {
+                for (const option of options) phrases.set(option, key);
+            }
+            const match = clause => phrases.get(clause) || phrases.get(clause.replace(
+                /^(?:reply in |answer in |write in |respond in |رد |اكتب |جاوب |أجب )/u, ''));
+            const parts = [];
+            if (voice) parts.push(voice);
+            else {
+                // Resolve language pairs before separating adjacent instructions.
+                const text = request.normalize('NFKC').toLowerCase().replace(/[ـ\u064B-\u0652]/gu, '')
+                    .replace(/[ \t]+/gu, ' ').trim().replace(/^(?:please |لو سمحت |من فضلك )/u, '');
+                for (let clause of text.split(/[,،\n;؛]/u)) {
+                    clause = clause.trim().replace(/\.$/u, '');
+                    if (match(clause)) parts.push(match(clause));
+                    else {
+                        clause = clause.replace(/(?:arabic and english|english and arabic)/gu, 'bilingual');
+                        clause = clause.replace(/بالعربي(?:ة)? وال[إا]نجليزي(?:ة)?/gu, 'باللغتين');
+                        parts.push(...clause.split(/ and | و ?/u).map(match));
+                    }
+                }
+            }
+            const changes = {};
+            for (const part of parts) {
+                if (['short','standard','full'].includes(part)) {
+                    if (changes.length) return null;
+                    changes.length = part;
+                } else if (part === 'formal' || part === 'natural') {
+                    if (changes.slang) return null;
+                    changes.slang = part === 'formal' ? 'none' : 'natural';
+                } else if (changes.language || !part) return null;
+                else if (Object.hasOwn(dialects, part)) {
+                    Object.assign(changes, { language: 'ar', dialect: dialects[part] });
+                } else if (['en', 'source', 'bilingual'].includes(part)) {
+                    Object.assign(changes, { language: part, dialect: '' });
+                } else return null;
+            }
+            return changes;
+        },
+
+        async xVoiceReview(voice) {
+            const request = this.xVoiceRequest;
+            const changes = this.xVoiceProposal(voice, request);
+            if (!changes) { showToast(root.t('settings.xt.voice_unknown'), 'warning'); return; }
+            const before = this.xReplySettingsSnapshot();
+            const label = (field, value) => field === 'dialect' ? value || '—' : root.t('settings.xt.style_' + value);
+            const diff = Object.entries(changes).map(([field, value]) => root.t('settings.xt.style_' + field)
+                + ' · ' + label(field, this.xReply.reply_style[field]) + ' → ' + label(field, value));
+            if (!await root.kazmaConfirm({ title: root.t('settings.xt.voice_review'),
+                message: [root.t('settings.xt.voice_review_hint'), ...diff].join('\n'),
+                confirmText: root.t('settings.xt.apply_form') })) return;
+            if (before !== this.xReplySettingsSnapshot() || request !== this.xVoiceRequest || this.xReplySaving || this.xReplyLoading) {
+                showToast(root.t('settings.xt.preview_changed'), 'warning');
+                return;
+            }
+            Object.assign(this.xReply.reply_style, changes);
+            this.xReplyPreview.result = null;
+            this.xReplyModelResult = null;
+        },
+
+        xSetupIdentity(account) {
+            if (!account) {
+                this.xSetupClock = this.xSetupSeconds = null;
+            } else if (this.xSetupClock?.account !== account) {
+                this.xSetupClock = { account, started: performance.now() };
+                this.xSetupSeconds = null;
+            }
+        },
+
         async loadXStatus() {
             this.xLoading = true;
             try {
                 const data = await this._fetch('/api/x/status');
                 if (data && !data.error) {
                     Object.assign(this.xStatus, data);
+                    this.xSetupIdentity(data.verified_account_id);
                     if (data.handle) this.xForm.handle = data.handle;
                     if (data.caps) {
                         if (data.caps.max_posts_per_day) this.xForm.max_posts_per_day = data.caps.max_posts_per_day;
@@ -1244,6 +1427,7 @@
                 this.xForm.access_token = '';
                 this.xForm.access_token_secret = '';
                 Object.assign(this.xStatus, data);
+                this.xSetupIdentity(data.verified_account_id);
                 showToast(_k('settings.int.x_credentials_saved_vaulted_test', 'X credentials saved (vaulted). Test the connection next.'), 'success');
             } catch (e) {
                 showToast(_k('settings.int.save_failed', 'Save failed: ') + e.message, 'error');
@@ -1266,8 +1450,12 @@
                     return;
                 }
                 Object.assign(this.xStatus, data);
+                this.xSetupIdentity(data.verified_account_id);
                 var who = data.verified_username ? (' @' + data.verified_username) : '';
                 showToast(_k('settings.int.x_api_ok', 'X account verified{who}. Confirm Write permission in the X developer console.', { who: who }), 'success');
+                if (this.xReplyLoaded && !this.xEditorialAccount && data.verified_account_id) {
+                    await this.xLoadAccountReviews(data.verified_account_id);
+                }
             } catch (e) {
                 showToast(_k('settings.int.x_test_failed_2', 'X test failed: ') + e.message, 'error');
             } finally {
@@ -1295,6 +1483,7 @@
                     return;
                 }
                 Object.assign(this.xStatus, data);
+                this.xSetupIdentity(null);
                 this.xForm.enabled = false;
                 showToast(_k('settings.int.x_connector_disconnected', 'X connector disconnected.'), 'success');
             } catch (e) {
@@ -1305,6 +1494,49 @@
         },
 
         // ── X auto-reply ─────────────────────────────────────────────
+
+        async xLoadAccountReviews(account) {
+            try {
+                const data = await this._fetch('/api/x/reply');
+                if (this.xReplySaving || this.xReplyLoading || this.xEditorialAccount ||
+                    account !== this.xStatus.verified_account_id || account !== data.jobs?.account ||
+                    account !== data.editorial?.account || data.settings_revision !== this.xReply.settings_revision) {
+                    throw Error();
+                }
+                const chosen = this.xJobActive;
+                this.xReadJobs(data.jobs);
+                if (chosen) this.xSetupJob = this.xJobActive = chosen;
+                this.xReadEditorial(data.editorial);
+                const baseline = JSON.parse(this.xReplySavedSignature);
+                baseline.editorial = this.xEditorial;
+                baseline.jobs = this.xJobBaseline;
+                this.xReplySavedSignature = JSON.stringify(baseline);
+            } catch {
+                showToast(root.t('x_studio.editorial_reload'), 'warning');
+            }
+        },
+
+        xReadEditorial(register, preserve) {
+            const notes = (register?.notes || []).map(({id,kind,title,text,day,through}) =>
+                ({id,kind,title,text,day,through}));
+            if (!preserve) {
+                this.xEditorialAccount = register?.account || '';
+                this.xEditorial = notes;
+            }
+            this.xEditorialBaseline = JSON.stringify(notes);
+        },
+
+        xEditorialReady() {
+            return !!this.xEditorialAccount && this.xEditorialAccount === this.xStatus?.verified_account_id &&
+                Number.isSafeInteger(this.xReply.settings_revision);
+        },
+
+        xAddEditorial() {
+            if (!this.xEditorialReady() || this.xEditorial.length >= 20 || this.xReplySaving) return;
+            const day = new Date().toISOString().slice(0, 10);
+            const through = new Date(Date.now() + 29 * 86400000).toISOString().slice(0, 10);
+            this.xEditorial.push({id:root.kazmaRandomId(),kind:'fact',title:'',text:'',day,through});
+        },
 
         async loadXReply() {
             this.xReplyLoading = true;
@@ -1318,6 +1550,8 @@
                     });
                     this.xReplySummonersText = (data.summoners || []).join(', ');
                     this.xReplyReferencesText = (data.drafting_references || []).join('\n');
+                    this.xReadEditorial(data.editorial);
+                    this.xReadJobs(data.jobs);
                     this.xReplyProblems = [];
                     this.xReplyPolicyBaseline = JSON.parse(JSON.stringify(data.subjects || []));
                     this.xReplyPolicyStaged = false;
@@ -1337,6 +1571,8 @@
         // sentence is what drafts and logs record.
         xReplyHoldText() {
             switch (this.xReply.auto_qualification_hold_code) {
+                case 'job_draft':
+                    return _k('settings.xt.hold.job_draft', 'This job allows drafts only. Review the active job for this account.');
                 case 'stance_check_off':
                     return _k('settings.xt.hold.stance_check_off', 'Unattended posting requires mandatory verification. Enable stance checking and complete release evaluation.');
                 case 'evaluation_missing':
@@ -1345,6 +1581,10 @@
                     return _k('settings.xt.hold.evaluation_stale', 'The X release evaluation is invalid or stale. Draft held for revalidation and approval.');
                 case 'evaluation_unverifiable':
                     return _k('settings.xt.hold.evaluation_unverifiable', 'Release qualification could not be verified. Draft held for approval.');
+                case 'permission_missing':
+                    return _k('settings.xt.hold.permission_missing', 'Confirm written X approval and the opt-out disclosure in Publishing controls.');
+                case 'publishing_paused':
+                    return _k('settings.xt.hold.publishing_paused', 'Publishing controls are holding automatic replies.');
                 case 'informative_miss_unproven':
                     return _k('settings.xt.hold.informative_miss_unproven', 'Informative auto needs a shadow case whose reply is the fixed miss line. Draft held for approval.');
                 default:
@@ -1409,15 +1649,19 @@
         },
 
         xReplyAddSubject() {
+            const needsLibrary = this.xJobDefaults(this.xSetupJob)?.needsLibrary;
             this.xReply.subjects.push({
                 schema_version: 2, revision: 1, target: '', aliases: [], exclusions: [], scope: '',
                 exceptions: [], allowed_moods: [], allow_draft: true, allow_auto: false,
                 evidence_policy: '', evidence_max_age_days: 30, required_checks: ['context', 'target', 'stance', 'evidence', 'safety'],
-                id: 'subject_' + crypto.randomUUID().replace(/-/g, '').slice(0, 20), match: [], view: '', mood: 'professional', side: 'support', register: '',
-                reply_style: {}, _advanced: false, _newCard: true,
+                id: 'subject_' + (root.kazmaRandomId ? root.kazmaRandomId() : crypto.randomUUID()).replace(/-/g, '').slice(0, 20),
+                match: [], view: '', mood: 'professional', side: 'support', register: '',
+                reply_style: {}, libraries: [], _advanced: false, _newCard: true,
                 hard_lines: [], examples: [], _matchText: '', _hardText: '', _exText: '',
             });
             this.xReplyOpen = this.xReply.subjects.length - 1;
+            if (needsLibrary) Object.assign(this.xReply.subjects[this.xReplyOpen],
+                { side: 'informative', evidence_policy: 'required', mood: this.xSetupJob === 'support' ? 'supportive' : 'professional' });
         },
 
         xReplySettingsSnapshot() {
@@ -1428,6 +1672,8 @@
                 'post_length'];
             return JSON.stringify({ values: Object.fromEntries(keys.map(key => [key, this.xReply[key]])),
                 summoners: this.xReplySummonersText, references: this.xReplyReferencesText,
+                editorial: this.xEditorial || [],
+                jobs: this.xJobSignature(),
                 subjects: this.xReplySubjectPayload(), ai: this.xReplyAIConfigPayload() });
         },
 
@@ -1586,16 +1832,83 @@
             });
         },
 
-        async saveXReply() {
-            if (this.xReplySaving || this.xReplyLoading) return;
+        async saveXSubjectsOnly() {
+            if (!this.xReply.can_edit_subjects || !this.xReplyLoaded || this.xReplySaving ||
+                this.xReplyLoading || this.xReplyPolicyStaged) return;
+            if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
+            const subjects = this.xReplySubjectPayload();
+            const revision = this.xReply.settings_revision;
+            const snapshot = JSON.stringify(subjects);
+            const baseline = JSON.parse(this.xReplySavedSignature);
             this.xReplySaving = true;
             this.xReplyProblems = [];
             try {
+                const resp = await fetch('/api/x/reply/subjects', {
+                    method: 'PUT', credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                    body: JSON.stringify({ expected_revision: revision, subjects })
+                });
+                const data = await resp.json().catch(() => ({}));
+                if (!resp.ok || !data.ok || !Array.isArray(data.subjects) || data.settings_revision !== revision + 1) {
+                    this.xReplyProblems = data.problems || [data.error || root.t('common.request_failed')];
+                    showToast(this.xReplyProblems[0], 'error');
+                    return;
+                }
+                if (this.xReply.settings_revision !== revision) {
+                    showToast(root.t('settings.xt.preview_changed'), 'warning');
+                    return;
+                }
+                this.xReply.settings_revision = data.settings_revision;
+                this.xReplyPolicyBaseline = JSON.parse(JSON.stringify(data.subjects));
+                if (snapshot === JSON.stringify(this.xReplySubjectPayload())) {
+                    this.xReply.subjects = data.subjects;
+                    baseline.subjects = this.xReplySubjectPayload();
+                } else baseline.subjects = JSON.parse(snapshot);
+                this.xReplySavedSignature = JSON.stringify(baseline);
+                showToast(root.t('settings.xt.subjects_saved'), 'success');
+            } catch (error) {
+                showToast(root.t('common.request_failed'), 'error');
+            } finally { this.xReplySaving = false; }
+        },
+
+        async saveXReply() {
+            if (this.xReplySaving || this.xReplyLoading || this.xReplyLoaded === false) return;
+            if (this.xSetupStep && this.xReply.mode === 'auto') return;
+            this.xReplySaving = true;
+            this.xReplyProblems = [];
+            try {
+                const before = this.xReplySettingsSnapshot();
+                const version = this.xReply.settings_revision;
+                let jobReview;
+                if (this.xJobChanged()) {
+                    if (!this.xEditorialReady()) throw Error(root.t('settings.xt.job_reload'));
+                    if (this.xReply.mode === 'auto') throw Error(root.t('settings.xt.job_separate'));
+                    jobReview = {account:this.xEditorialAccount,approved:true,...JSON.parse(this.xJobSignature())};
+                    const list = Object.entries(jobReview.limits).map(([job,level]) =>
+                        root.t('settings.xt.job_' + job) + ' · ' + root.t('settings.xt.job_limit_' + level));
+                    const message = [jobReview.account,root.t('settings.xt.job_' + jobReview.active),
+                        root.t('settings.xt.job_help'),...list].join('\n');
+                    if (!await root.kazmaConfirm({title:root.t('settings.xt.job_review'), message, danger:true})) return;
+                }
+                let review;
+                if (JSON.stringify(this.xEditorial || []) !== (this.xEditorialBaseline || '[]')) {
+                    if (!this.xEditorialReady()) throw Error(root.t('x_studio.editorial_reload'));
+                    review = {account:this.xEditorialAccount,approved:true,notes:JSON.parse(JSON.stringify(this.xEditorial))};
+                    const message = [root.t('x_studio.editorial_confirm') + ' ' + review.account,
+                        ...review.notes.map(n => [root.t('x_studio.note_' + n.kind),n.title,n.day,n.through,n.text].join(' · ')),
+                        root.t('x_studio.editorial_withdraw')].join('\n\n');
+                    if (!await root.kazmaConfirm({title:root.t('x_studio.editorial'), message, danger:true})) return;
+                }
                 const subjects = JSON.parse(JSON.stringify(this.xReplySubjectPayload()));
                 if (this.xReplyPolicyStaged && !await window.kazmaConfirm({
                     title: _k('settings.xt.policy_apply', 'Save reviewed policy in draft mode'),
                     message: this.xReplyPolicyChanges().map(change => change.id + ': ' + change.fields + '\n' + change.after).join('\n\n'),
                 })) return;
+                if (before !== this.xReplySettingsSnapshot() || version !== this.xReply.settings_revision ||
+                    (jobReview && (!this.xEditorialReady() || jobReview.account !== this.xEditorialAccount)) ||
+                    (review && (!this.xEditorialReady() || review.account !== this.xEditorialAccount))) {
+                    throw Error(root.t('x_studio.review_changed'));
+                }
                 if (this.xReplyPolicyStaged) this.xReply.mode = 'draft';
                 const requested = this.xReplySettingsSnapshot();
                 const resp = await fetch('/api/x/reply', {
@@ -1624,17 +1937,21 @@
                         open_thread_marker: this.xReply.open_thread_marker || '',
                         close_thread_marker: this.xReply.close_thread_marker || '',
                         drafting_references: this._xSplit(this.xReplyReferencesText, true),
+                        editorial_review: review,
+                        job_review: jobReview,
                         post_length: this.xReply.post_length || 'full',
                         subjects: subjects,
                     }),
                 });
                 const data = await resp.json().catch(function () { return {}; });
-                if (!resp.ok || data.ok === false) {
+                if (!resp.ok || data.ok !== true) {
                     this.xReplyProblems = data.problems || [data.error || data.detail || _k('settings.int.save_failed_2', 'Save failed')];
                     showToast(data.error || data.detail || _k('settings.int.save_failed_2', 'Save failed'), 'error');
                     return;
                 }
                 const editedDuringSave = requested !== this.xReplySettingsSnapshot();
+                this.xReadEditorial(data.editorial, editedDuringSave);
+                this.xReadJobs(data.jobs, editedDuringSave);
                 if (editedDuringSave) {
                     this.xReply.settings_revision = data.settings_revision;
                 } else {
@@ -1723,6 +2040,7 @@
             this.xReplyPreview.busy = true;
             this.xReplyPreview.result = null;
             const requested = JSON.stringify(this.xReplyPreviewPayload(compareSaved));
+            const identity = this.xSetupClock;
             try {
                 const resp = await fetch('/api/x/reply/preview', {
                     method: 'POST',
@@ -1739,6 +2057,10 @@
                     return;
                 }
                 this.xReplyPreview.result = data;
+                if (resp.ok && data.ok && data.draft && identity && identity === this.xSetupClock &&
+                    identity.account === this.xStatus.verified_account_id && this.xSetupSeconds === null) {
+                    this.xSetupSeconds = Math.ceil((performance.now() - identity.started) / 1000);
+                }
                 if (!resp.ok && !data.reason) {
                     showToast(data.error || _k('settings.int.preview_failed', 'Preview failed'), 'error');
                 }
