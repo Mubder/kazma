@@ -87,7 +87,7 @@ def validate_paths(raw: Any) -> tuple[str, ...]:
     return paths
 
 
-class ReferenceLimitExceeded(ReferenceUnreadable):
+class _ReferenceLimitExceeded(ReferenceUnreadable):
     """The combined drafting budget was exceeded."""
 
 
@@ -98,7 +98,7 @@ def reference_warnings(paths: tuple[str, ...]) -> list[str]:
     for raw in validate_paths(paths):
         try:
             document, = load_references((raw,))
-        except ReferenceLimitExceeded:
+        except _ReferenceLimitExceeded:
             total = MAX_CHARS + 1
         except ReferenceUnreadable:
             warnings.append(f"X Studio cannot draft. Check reference document {Path(raw).name}.")
@@ -153,7 +153,7 @@ def load_references(paths: tuple[str, ...]) -> tuple[ReferenceDocument, ...]:
             raise ReferenceUnreadable(f"Reference document {raw} holds no text.")
         total += len(text)
         if total > MAX_CHARS:
-            raise ReferenceLimitExceeded(
+            raise _ReferenceLimitExceeded(
                 f"The reference documents hold more than {MAX_CHARS:,} characters, the most X drafting "
                 "reads. Name fewer or shorter files.")
         documents.append(ReferenceDocument(str(path), text, stat.st_mtime))
