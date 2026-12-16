@@ -460,6 +460,54 @@ def test_the_manager_is_the_same_engine(store) -> None:
     assert sm.restore_backup(backup, dry_run=True)["plan"]["changed"] == ["agent.language"]
 
 
+@pytest.mark.parametrize("undoing", [False, True])
+def test_concurrent_edit_wins_over_restore_and_undo_delete(store, monkeypatch, undoing):
+    _seed(store)
+    backup = sr.backup_text(store)
+    key = "memory.v2.summaries_min_turns"
+    store.delete(key)
+    store.set("agent.language", "fr", category="agent")
+    if undoing:
+        _restore(store, backup)
+    before = _rows(store)
+    batch = store.batch_set
+
+    def racing(items, **kwargs):
+        store.set(key, 9, category="memory")
+        return batch(items, **kwargs)
+
+    monkeypatch.setattr(store, "batch_set", racing)
+    with pytest.raises(sr.PlanChanged):
+        if undoing:
+            sr.undo(store, expect=sr.undo(store, dry_run=True)["plan"]["digest"])
+        else:
+            _restore(store, backup, expect=_restore(store, backup, dry_run=True)["plan"]["digest"])
+    assert _rows(store) == {**before, key: 9}
+
+
+def test_same_restore_target_different_start_requires_preview(store):
+    _seed(store)
+    backup = sr.backup_text(store)
+    store.set("agent.language", "fr", category="agent")
+    digest = _restore(store, backup, dry_run=True)["plan"]["digest"]
+    store.set("agent.language", "es", category="agent")
+    with pytest.raises(sr.PlanChanged):
+        _restore(store, backup, expect=digest)
+    assert store.get("agent.language") == "es"
+
+
+def test_http_apply_and_undo_require_preview_digest(store, client):
+    _seed(store)
+    backup = sr.backup_text(store)
+    store.set("agent.language", "fr", category="agent")
+    url = "/api/settings/system/restore"
+    assert client.post(url, content=backup).status_code == 409
+    assert store.get("agent.language") == "fr"
+    _restore(store, backup)
+    assert client.post(url + "/undo").status_code == 409
+    assert store.get("agent.language") == "ar"
+
+
 def test_undo_record_failure_leaves_settings_intact(store, monkeypatch):
     store.set("agent.language", "ar", category="agent")
     backup = sr.backup_text(store)

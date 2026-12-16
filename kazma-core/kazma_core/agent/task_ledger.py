@@ -1135,9 +1135,10 @@ class TaskLedgerStore:
         *,
         states: tuple[str, ...] = ("running", "waiting"),
         tenant_id: str | None = None,
-        limit: int = 200,
+        limit: int | None = 200,
     ) -> list[TaskLedger]:
-        """List runtime task rows (``task_id != ''``) in the given *states*."""
+        """List runtime task rows (``task_id != ''``) in the given *states*,
+        newest first; every one with *limit* None (a restart drops no task)."""
         if not states:
             return []
         placeholders = ",".join("?" for _ in states)
@@ -1147,7 +1148,7 @@ class TaskLedgerStore:
             sql += " AND tenant_id = ?"
             params.append(tenant_id)
         sql += " ORDER BY updated_at DESC LIMIT ?"
-        params.append(int(limit))
+        params.append(-1 if limit is None else int(limit))  # SQLite: -1 is no limit
         with self._lock:
             conn = self._connect()
             try:
