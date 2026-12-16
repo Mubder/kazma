@@ -510,10 +510,23 @@ def test_search_panel_and_the_kept_features(harness: Harness, lang: str, width: 
             pg.locator("#console").scroll_into_view_if_needed()
             # Drag a dot: it stays there, through a reload of the data.
             if width >= 600:
-                at = pg.evaluate("""() => { const r = document.getElementById('v2g-map').getBoundingClientRect();
-                    const p = window._v2gGetNodePos('coffee').rendered; return { x: r.left + p.x, y: r.top + p.y }; }""")
+                # The double-click opened a panel and started a smooth scroll
+                # to the list. Return to the canvas before measuring the drag.
+                pg.locator(".v2g-inspect-close").click()
+                panel.wait_for(state="hidden")
+                _settle(pg)
+                at = _cy(pg, """(() => {
+                    const map = cy.container(), node = cy.getElementById('coffee');
+                    map.scrollIntoView({behavior: 'instant', block: 'center'});
+                    cy.center(node);
+                    const r = map.getBoundingClientRect(), pos = node.renderedPosition();
+                    const x = r.left + pos.x, y = r.top + pos.y;
+                    return { x, y, visible: map.contains(document.elementFromPoint(x, y)) };
+                })()""")
+                assert at["visible"], at
                 pg.mouse.move(at["x"], at["y"])
                 pg.mouse.down()
+                assert _cy(pg, "cy.getElementById('coffee').grabbed()"), at
                 pg.mouse.move(at["x"] + 60, at["y"] + 40, steps=8)
                 pg.mouse.up()
                 moved = pg.evaluate("() => window._v2gGetNodePos('coffee')")
