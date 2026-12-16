@@ -374,8 +374,7 @@ _SEGMENT_TAIL_WAIT_S = 10.0
 async def _await_segment_tail(thread_id: str, timeout: float = _SEGMENT_TAIL_WAIT_S) -> bool:
     """Wait for the turn segment that showed this gate to end; True when it has.
 
-    A segment journals its approval card first and then finishes: the turn's
-    totals, the reply's save. Until its task ends the thread counts as
+    A segment can still be unwinding after publishing its saved card. Until its task ends the thread counts as
     running, and an Approve sent the moment the card appeared was refused as
     "no longer pending" over a gate that WAS pending: the button did nothing
     and the human had to click again (the lifecycle job caught it on

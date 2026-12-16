@@ -359,6 +359,12 @@ def low_command(argv: Iterable[str | os.PathLike[str]], *, tool: str,
     return [*_launcher_command(temp_path, home_path), *command]
 
 
+_LOCAL_ROOTS = (
+    tuple(letter + ":\\" for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+    if os.name == "nt" else ("/",)
+)
+
+
 def _touches_low(cwd: str | os.PathLike[str] | None, argv: list[str], env: Mapping[str, str]) -> bool:
     """Whether a program's working folder, or a path among its arguments or
     environment values, lies in a folder Low processes may write."""
@@ -370,9 +376,14 @@ def _touches_low(cwd: str | os.PathLike[str] | None, argv: list[str], env: Mappi
         text = os.fspath(raw)
         if remote_path_reason(text):
             return True  # Never probe a network share or allow an unrestricted launch.
-        if not os.path.isabs(text) or len(text) > 1024 or not os.path.exists(text):
+        if not os.path.isabs(text) or len(text) > 1024:
             continue
-        if is_low(text):
+        # Probe only fully qualified local paths, never a device or UNC
+        # namespace after Windows normalizes the spelling.
+        local = os.path.abspath(text)
+        if not local.startswith(_LOCAL_ROOTS):
+            return True
+        if os.path.exists(local) and is_low(local):
             return True
     return False
 

@@ -259,7 +259,16 @@ class IdeService:
             # the workspace root or a path grant.
             target = Path(rel).resolve()
         else:
-            target = (ws_root / norm).resolve()
+            # A drive or rooted segment can discard the join's left side.
+            # Check the lexical path before following any link, then check
+            # the real destination below as well.
+            candidate = os.path.abspath(os.path.join(ws_root, norm))
+            if candidate == str(ws_root):
+                target = ws_root
+            elif candidate.startswith(str(ws_root).rstrip(os.sep) + os.sep):
+                target = Path(candidate).resolve()
+            else:
+                raise ValueError("Path escapes the workspace root.")
 
         # Both paths are canonical. Compare path components, including at a
         # filesystem root, where appending another separator is incorrect.

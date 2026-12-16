@@ -74,8 +74,9 @@ def _report(*, probe: bool) -> int:
     _say(f"  switch security.tool_integrity: {switch}; this machine's marker: {marker}")
     for folder in state.folders:
         _say(f"  {_mark(folder not in state.unmarked):4} labelled Low: {folder}")
-    for secret in state.secrets:
-        _say(f"  {_mark(secret not in state.secrets_open):4} no-read-up: {secret}")
+    if state.secrets:
+        protected = len(state.secrets) - len(state.secrets_open)
+        _say(f"  {_mark(not state.secrets_open):4} no-read-up: {protected}/{len(state.secrets)} protected")
     if result is not None:
         _say(f"  {_mark(result.passed):4} probe: {result.reason() or 'refused up, read refused, Low folder written'}")
     _say(message)

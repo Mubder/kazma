@@ -576,8 +576,8 @@ def web_session(tmp_path, monkeypatch):
     from kazma_ui.active_turns import reset_active_turns
     from kazma_ui.session_manager import get_session_manager, reset_session_manager
 
-    # data_dir takes create=: a turn opens thread_scopes.db through it.
-    monkeypatch.setattr("kazma_core.paths.data_dir", lambda *, create=True: tmp_path)
+    # All stores, including the task ledger, follow the same per-test folder.
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path))
     reset_session_manager()
     reset_active_turns()
     session = get_session_manager().get_or_create("sess-" + uuid.uuid4().hex[:8])
@@ -672,6 +672,36 @@ def test_without_the_budget_the_web_turn_runs_past_the_limit(no_env, monkeypatch
     done = [d for e, d in frames if e == "done"]
     assert elapsed >= 1.5 and done[-1]["content"] == "Answer to q"
     assert script.events == ["thinking", "finished"] and alerts == []
+
+
+def test_pause_is_stored_before_the_approval_is_published(no_env, monkeypatch, alerts, web_session):
+    """At the first observable card the durable row must already include it."""
+    from kazma_ui import turn_runtime
+    from kazma_ui.sse_chat import _streaming
+
+    graph = build_graph(Script())
+    thread = "web-" + uuid.uuid4().hex[:8]
+    order = []
+    save = turn_runtime.persist_reply
+    broker = _streaming.get_turn_broker()
+    emit = broker.emit
+
+    def record_save(*args, **kwargs):
+        saved = save(*args, **kwargs)
+        if saved and kwargs.get("interrupted"):
+            order.extend(("stored", p.get("interrupt_id")) for p in kwargs["parts"] if p["type"] == "hitl")
+        return saved
+
+    async def record_emit(tid, frame, *args, **kwargs):
+        if tid == thread and frame["type"] == "approval_required":
+            order.append(("published", frame["data"]["interrupt_id"]))
+        return await emit(tid, frame, *args, **kwargs)
+
+    monkeypatch.setattr(turn_runtime, "persist_reply", record_save)
+    monkeypatch.setattr(broker, "emit", record_emit)
+    run(_web_segment(graph, thread, web_session, _turn_input(thread, "file_write:notes.md")))
+    assert [event for event, _ in order] == ["stored", "published"]
+    assert order[0][1] and order[0][1] == order[1][1]
 
 
 def test_waiting_for_an_approval_is_not_counted(no_env, monkeypatch, alerts, web_session):
