@@ -623,6 +623,7 @@ ALWAYS_ON: dict[str, AlwaysOn] = {
     "account": AlwaysOn(
         "My account: a person's own sign-in, sessions, appearance, side menu, notifications "
         "and alerts.",
+        background=_loops("kazma-ui/kazma_ui/routes_direct/auth.py::register_auth_routes._checked"),
         routes=("/api/auth/me$", "/api/account", "/api/settings/account", "/api/settings/appearance$",
                 "/api/settings/shortcuts", "/api/nav-menu$", "/api/push",
                 "/api/notifications/turn-complete$", "/api/alerts", "/api/problems",
