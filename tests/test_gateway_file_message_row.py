@@ -62,7 +62,7 @@ def _resolve_after(transcript, monkeypatch) -> str:
     reply_sink.reset_reply_turns()
     monkeypatch.setattr(reply_sink, "_store", lambda: SimpleNamespace(get=lambda _sid: SimpleNamespace(messages=transcript)))
     # The NEW turn's approval card is the live gate on the thread.
-    monkeypatch.setattr(reply_sink, "_thread_has_live_gate", lambda _tid: True)
+    monkeypatch.setattr(reply_sink, "thread_has_live_gate", lambda _tid: True)
     try:
         return reply_sink.resolve_reply_turn("gw-telegram-x", "gw-telegram-x")
     finally:

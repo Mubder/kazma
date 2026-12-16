@@ -264,8 +264,10 @@ def create_sse_router(*, event_bus: SSEEventBus | None = None) -> APIRouter:
                 else:
                     _open_streams.pop(client, None)
 
+        from kazma_ui.live_connections import ends_with_access
+
         return StreamingResponse(
-            _counted(),
+            ends_with_access(_counted(), what="swarm"),
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-cache",

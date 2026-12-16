@@ -85,8 +85,10 @@ def create_telemetry_router(monitor: Any = None) -> APIRouter:
                 error_payload = json.dumps({"error": "Telemetry stream error", "timestamp": 0})
                 yield f"data: {error_payload}\n\n"
 
+        from kazma_ui.live_connections import ends_with_access
+
         return StreamingResponse(
-            _event_generator(),
+            ends_with_access(_event_generator(), what="telemetry"),
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-cache",

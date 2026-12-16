@@ -1176,6 +1176,7 @@ TOOL_WRITES: dict[str, Write] = {
     "file_apply_patch": _WORKSPACE_FILE,
     "file_apply_patch_set": _WORKSPACE_FILE,
     "file_delete": _WORKSPACE_FILE,
+    "file_restore": _WORKSPACE_FILE,
     "format_code": _WORKSPACE_FILE,
     "git_checkout": Write(("workspace",), ("git_status", "file_read")),
     "git_commit": Write(("workspace",), ("git_status",)),

@@ -488,19 +488,24 @@ async def readiness(request: Request):
 _running_checks: dict[str, asyncio.Future[Any]] = {}
 
 
-async def _offloaded_check(check: Any, component: str, timeout_s: float) -> dict[str, Any]:
+async def _offloaded_check(check: Any, component: str, timeout_s: float, *,
+                           key: str = "", awaits: bool = False) -> dict[str, Any]:
     """Run a check that can reach a database or the network off the loop, capped.
 
     The guard probes readiness every 30s, and a probe that blocks the loop
     freezes every stream while it waits -- then fails, and gets Kazma killed.
     Timing out is an answer: the component did not respond in time.
+
+    *key* names the check in :data:`_running_checks` where another probe has a
+    component of the same name; *awaits* is a check that offloads its own work.
     """
     loop = asyncio.get_running_loop()
-    running = _running_checks.get(component)
+    key = key or component
+    running = _running_checks.get(key)
     if running is None or running.done() or running.get_loop() is not loop:
-        running = asyncio.ensure_future(asyncio.to_thread(check))
+        running = asyncio.ensure_future(check() if awaits else asyncio.to_thread(check))
         running.add_done_callback(_retrieve_check)
-        _running_checks[component] = running
+        _running_checks[key] = running
     done, _ = await asyncio.wait({running}, timeout=timeout_s)
     if running in done:
         return running.result()
@@ -855,11 +860,17 @@ def _health_details():
 # NameError swallowed for a day, dead buttons, write-only settings) —
 # "quietly broken" must show up red somewhere.
 #
-# Bounded + TTL-cached (30s): hammering the endpoint replays the cached
-# payload, so it is safe to poll aggressively.
+# Bounded: the endpoint is open before sign-in, so however many ask, one run
+# of the checks is in progress at a time (they all wait for it) and its answer
+# is replayed for 30s. The cache alone did not bound it: it is filled when a
+# run ends, and a burst before that started one run per request.
 
 _DEEP_TTL_S = 30.0
+#: A check past this is answered as failed; it keeps its one thread, and the
+#: next run waits for that one (``_offloaded_check``).
+_DEEP_CHECK_CAP_S = 25.0
 _deep_cache: dict[str, Any] = {"ts": 0.0, "payload": None}
+_deep_running: list[asyncio.Task[dict[str, Any]]] = []
 
 
 _CANARY_KEY = "system.canary.config_roundtrip"
@@ -1060,51 +1071,57 @@ async def deep_canary() -> JSONResponse:
     Checks: config write→read→delete, a real memory recall(), workspace
     binding, research-stack readiness, brain entry-point imports, and the
     DB backend ping. 200 when every check is ok/degraded, 503 when any
-    failed. Results are TTL-cached for 30s so aggressive polling is free.
+    failed -- a replayed answer too. One run at a time, its answer kept 30s.
     """
     now = time.time()
     cached = _deep_cache.get("payload")
-    if cached is not None and now - float(_deep_cache.get("ts") or 0.0) < _DEEP_TTL_S:
-        return JSONResponse(
-            content={
-                **cached,
-                "cached": True,
-                "age_seconds": round(now - float(_deep_cache.get("ts") or 0.0), 1),
-            }
-        )
+    age = now - float(_deep_cache.get("ts") or 0.0)
+    if cached is not None and age < _DEEP_TTL_S:
+        return _deep_answer({**cached, "cached": True, "age_seconds": round(age, 1)})
 
-    # Every check is a blocking (SQLite / subprocess / filesystem) call, so
-    # each runs off the event loop via asyncio.to_thread; the checks are also
-    # independent, so gather() runs them concurrently — wall latency is the
-    # slowest check, not the sum. `recall` stays awaited (it is async).
-    # Overall latency guard: each probe is deliberately local-only
-    # (`probe_search=False`, no network roundtrips), so no outer timeout is
-    # layered on top — a hung check would already be hung before this point.
-    import asyncio
+    loop = asyncio.get_running_loop()
+    running = _deep_running[0] if _deep_running else None
+    if running is None or running.done() or running.get_loop() is not loop:
+        from kazma_core.background import spawn_background
 
-    keys = (
-        "config_roundtrip",
-        "memory_recall",
-        "workspace_binding",
-        "research_stack",
-        "brain_imports",
-        "database",
-    )
-    # Read-only, except the one key whose write->read->delete IS the check.
-    # The scope is a ContextVar, so it follows each to_thread below; without
-    # it the real recall() bumped access counts on every poll.
-    with read_only_diagnostic("/health/deep", allow=(_CANARY_KEY,)):
-        results = await asyncio.gather(
-            asyncio.to_thread(_check_config_roundtrip),
-            _check_memory_recall(),
-            asyncio.to_thread(_check_workspace_binding),
-            asyncio.to_thread(_check_research_stack),
-            asyncio.to_thread(_check_brain_imports),
-            asyncio.to_thread(check_database),
-        )
-    checks: dict[str, Any] = dict(zip(keys, results))
+        # Read-only, except the one key whose write->read->delete IS the check.
+        # The scope is a ContextVar: the task copies it here and each check's
+        # thread from the task; without it the real recall() bumped access
+        # counts on every poll.
+        with read_only_diagnostic("/health/deep", allow=(_CANARY_KEY,)):
+            running = spawn_background(_run_deep_checks(), name="health-deep")
+        _deep_running[:] = [running]
+    # Shielded: a caller that goes away does not end the run the others wait for.
+    return _deep_answer(await asyncio.shield(running))
+
+
+def _deep_answer(payload: dict[str, Any]) -> JSONResponse:
+    return JSONResponse(content=payload, status_code=200 if payload.get("ok") else 503)
+
+
+async def _run_deep_checks() -> dict[str, Any]:
+    """Run every deep check once and keep the answer for :func:`deep_canary`.
+
+    Every check is a blocking (SQLite / filesystem) call, so each runs off the
+    event loop; they are independent, so they run together -- the wait is the
+    slowest check's, up to its cap.
+    """
+    checks_to_run: dict[str, Any] = {
+        "config_roundtrip": _check_config_roundtrip,
+        "memory_recall": _check_memory_recall,
+        "workspace_binding": _check_workspace_binding,
+        "research_stack": _check_research_stack,
+        "brain_imports": _check_brain_imports,
+        "database": check_database,
+    }
+    results = await asyncio.gather(*(
+        _offloaded_check(check, name, _DEEP_CHECK_CAP_S, key=f"deep:{name}", awaits=name == "memory_recall")
+        for name, check in checks_to_run.items()
+    ))
+    checks: dict[str, Any] = dict(zip(checks_to_run, results, strict=True))
 
     failed = [n for n, c in checks.items() if c.get("status") == "failed"]
+    now = time.time()
     payload = {
         "status": "unhealthy" if failed else "healthy",
         "ok": not failed,
@@ -1113,4 +1130,4 @@ async def deep_canary() -> JSONResponse:
         "checks": checks,
     }
     _deep_cache.update(ts=now, payload=payload)
-    return JSONResponse(content=payload, status_code=503 if failed else 200)
+    return payload

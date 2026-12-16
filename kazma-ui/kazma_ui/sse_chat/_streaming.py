@@ -191,7 +191,7 @@ def _hb_quote(text: str, limit: int) -> str:
 
 from kazma_ui.sse_chat._helpers import (
     _extract_hitl_payload,
-    _last_assistant_text,
+    _this_turn_assistant_text,
     _user_facing_reply,
 )
 from kazma_ui.sse_chat._persistence import (
@@ -354,12 +354,12 @@ class DurablePresentation:
         self._thinking: dict[str, Any] | None = None
         self._thinking_at = time.monotonic()
         self._thinking_len = 0
-        # Closed text stretches, in order, and how much of the accumulator
-        # they cover. The open stretch is the suffix. A tool start closes
+        # Closed text stretches, in order, and the text of the accumulator
+        # they cover. The open stretch is what follows it. A tool start closes
         # the stretch so the tool lands after it, not instead of it.
         self._flow: list[dict[str, Any]] = []
         self._pending: list[dict[str, Any]] = []
-        self._closed_len = 0
+        self._closed = ""
         self._arm_close = False
         # The parts last written. A pause merges the gate into these
         # stretches instead of sending the whole accumulator as stretch 0.
@@ -368,6 +368,26 @@ class DurablePresentation:
         # duration once a tool, the answer, or the end of the turn follows it.
         self._think_wall: dict[str, float] = {}
         self._think_secs: dict[str, int] = {}
+        # The number of this run's first text stretch (continue_turn).
+        self._first_stretch = 0
+
+    async def continue_turn(self) -> None:
+        """Number this run's text after what the turn already holds.
+
+        A turn that waited for an approval goes on in a new run, with a new
+        one of these. Counting from 0 again, its first text replaced what the
+        model had said before it asked, and the answer was stored twice
+        (live 2026-12-16). Called before the run starts, while the stored
+        row holds only the runs before it. Never raises.
+        """
+        if not self.enabled:
+            return
+        from kazma_ui.reply_sink import stored_stretches
+
+        self._first_stretch = await asyncio.to_thread(stored_stretches, self.session_id, self.reply_turn_id)
+
+    def _next_stretch(self, parts: list[dict[str, Any]]) -> int:
+        return self._first_stretch + sum(1 for p in parts if p.get("type") == "text")
 
     @property
     def enabled(self) -> bool:
@@ -484,27 +504,29 @@ class DurablePresentation:
             return False
         body = str(text or "")
         flow = [dict(p) for p in self._flow]
-        closed_len = self._closed_len
+        # At the end the accumulator gives way to the answer alone, which does
+        # not start with the closed stretches: it is the open one, whole. Cut
+        # by their length, its first words were lost (2026-12-16).
+        closed = self._closed
+        rest = body[len(closed):] if body.startswith(closed) else body
         if self._arm_close:
-            stretch = body[closed_len:].strip()
+            stretch = rest.strip()
             if stretch:
-                n = sum(1 for p in flow if p.get("type") == "text")
-                flow.append({"type": "text", "text": stretch, "stretch": n})
-            closed_len = len(body)
+                flow.append({"type": "text", "text": stretch, "stretch": self._next_stretch(flow)})
+            closed, rest = (body or closed), ""
         for part in self._pending:
             self._place(flow, part)
         if thinking is not None:
             self._place(flow, thinking)
         open_text = ""
         if wants_text and body:
-            open_text = body[closed_len:].strip()
+            open_text = rest.strip()
         if self._arm_close or force or open_text:
             self._freeze_thinking(time.time())
         self._apply_think_secs(flow)
         parts = [dict(p) for p in flow]
         if open_text:
-            n = sum(1 for p in parts if p.get("type") == "text")
-            parts.append({"type": "text", "text": open_text, "stretch": n})
+            parts.append({"type": "text", "text": open_text, "stretch": self._next_stretch(parts)})
         if not parts:
             return False
         try:
@@ -532,7 +554,7 @@ class DurablePresentation:
             self._flow = flow
             self._written = parts
             self._pending = []
-            self._closed_len = closed_len
+            self._closed = closed
             self._arm_close = False
             if thinking is not None:
                 self._thinking = None
@@ -859,6 +881,7 @@ async def _stream_langgraph_events(
     # partial answer, every tool row and every reasoning note — and tool
     # rows were never persisted at all, at any point in the turn.
     _durable = DurablePresentation(session_id, reply_turn_id, thread_id)
+    await _durable.continue_turn()
     # The model's thinking text: sent to the page and kept with the turn only
     # when the owner asked to see it (agent/show_thinking.py). Each running
     # stretch of the turn is its own segment (a turn that pauses for
@@ -1556,8 +1579,11 @@ async def _stream_langgraph_events(
                                 # CRITICAL: LLMProvider uses custom httpx (not
                                 # BaseChatModel), so on_chat_model_stream never fires.
                                 # Surface final assistant text from graph state.
+                                # This turn's text only: until it has said
+                                # something, the chat's last answer is the
+                                # turn before's (live 2026-12-16).
                                 if not content_acc:
-                                    msg_content = _last_assistant_text(
+                                    msg_content = _this_turn_assistant_text(
                                         output.get("messages") or []
                                     )
                                     if msg_content:
@@ -1647,7 +1673,7 @@ async def _stream_langgraph_events(
                     if isinstance(_lm, str) and _lm.strip():
                         _answered_by = _lm.strip()
                     msgs = vals.get("messages") if isinstance(vals, dict) else None
-                    ckpt_text = _last_assistant_text(msgs or [])
+                    ckpt_text = _this_turn_assistant_text(msgs or [])
                     if ckpt_text and not _snap_next:
                         chosen = _user_facing_reply(ckpt_text)
                     else:

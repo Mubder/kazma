@@ -792,6 +792,12 @@ def _stretch_of(part: dict[str, Any] | None) -> int | None:
         return None
 
 
+def next_stretch(parts: Any) -> int:
+    """The number the next text stretch of a turn that holds *parts* takes."""
+    numbers = [_stretch_of(p) for p in parts] if isinstance(parts, list) else []
+    return max((n + 1 for n in numbers if n is not None), default=0)
+
+
 def _any_stretch(parts: list[dict[str, Any]]) -> bool:
     return any(_stretch_of(p) is not None for p in parts)
 
@@ -843,6 +849,12 @@ def _longer_text(current: str, incoming: str) -> str:
     return current
 
 
+def _same_stretch(a: Any, b: Any) -> bool:
+    """Whether two texts are one stretch, the shorter an earlier state of it."""
+    one, other = str(a or "").strip(), str(b or "").strip()
+    return one.startswith(other) or other.startswith(one)
+
+
 def _merge_ordered(
     existing: list[dict[str, Any]],
     incoming: list[dict[str, Any]],
@@ -853,9 +865,16 @@ def _merge_ordered(
     last stretch instead of becoming a second answer. A reasoning blob
     already present as those stretches is not copied again. Mirrors
     ``turn_document.js:mergeOrdered``.
+
+    A final text that becomes a stretch of its own is ``placed``: its number
+    is the next one free here, not the run's. A resumed run's closer writes
+    the answer before the run's own stretches arrive, so when one comes for
+    that number with other words, it takes the place and the answer goes on
+    to the end (it was kept twice, and those words lost: 2026-12-16).
     """
     out: list[dict[str, Any]] = []
     seen: set[tuple[Any, ...]] = set()
+    moved = ""
 
     def _at(key: tuple[Any, ...]) -> int:
         for i, part in enumerate(out):
@@ -864,6 +883,7 @@ def _merge_ordered(
         return -1
 
     def _add(part: dict[str, Any], *, replace: bool) -> None:
+        nonlocal moved
         if part.get("type") == "text" and _stretch_of(part) is None:
             return
         # A terminal activity row often has no call id. The keyed row from
@@ -885,10 +905,22 @@ def _merge_ordered(
                 return
             kind = part.get("type")
             if kind == "text":
-                merged = dict(out[at])
-                merged["text"] = _longer_text(str(out[at].get("text") or ""), str(part.get("text") or ""))
+                held = out[at]
+                if bool(held.get("placed")) != bool(part.get("placed")) and not _same_stretch(
+                        held.get("text"), part.get("text")):
+                    if part.get("placed"):
+                        moved = str(part.get("text") or "")
+                        return
+                    moved = str(held.get("text") or "")
+                    out.pop(at)
+                    out.append(dict(part))
+                    return
+                merged = dict(held)
+                merged["text"] = _longer_text(str(held.get("text") or ""), str(part.get("text") or ""))
                 merged["type"] = "text"
                 merged["stretch"] = _stretch_of(part)
+                if not part.get("placed"):
+                    merged.pop("placed", None)
                 out[at] = merged
             elif kind == "tool":
                 out[at] = merge_tool_part(out[at], part)
@@ -911,7 +943,7 @@ def _merge_ordered(
     for part in incoming:
         _add(part, replace=True)
 
-    bare = _unkeyed_text(incoming) or _unkeyed_text(existing)
+    bare = _unkeyed_text(incoming) or _unkeyed_text(existing) or moved.strip()
     if not bare:
         return out
     stretches = [i for i, part in enumerate(out) if _stretch_of(part) is not None]
@@ -931,7 +963,7 @@ def _merge_ordered(
     use = bare[len(prefix):].strip() if prefix and bare.startswith(prefix) else bare
     if not use:
         return out
-    current = str(out[last].get("text") or "")
+    current = str(out[last].get("text") or "").strip()
     # A tool already sits after this narration. The checkpoint's answer is
     # the next stretch, after that tool. Writing it into the narration left
     # the tool after the answer on reload (2026-12-09).
@@ -949,12 +981,7 @@ def _merge_ordered(
             use = rest.strip()
         elif current.startswith(use):
             return out
-        nxt_i = 0
-        for part in out:
-            got = _stretch_of(part)
-            if got is not None and got + 1 > nxt_i:
-                nxt_i = got + 1
-        out.append({"type": "text", "text": use, "stretch": nxt_i})
+        out.append({"type": "text", "text": use, "stretch": next_stretch(out), "placed": True})
         return out
     # The stream is the answer twice (a model hop repeated the JSON). The
     # terminal text is the one copy. A longer continuation of the same
@@ -972,12 +999,7 @@ def _merge_ordered(
     elif len(stretches) > 1:
         # A different sentence on a stepped turn is the next stretch.
         # Replacing the last narration with it hid that narration.
-        nxt_i = 0
-        for part in out:
-            got = _stretch_of(part)
-            if got is not None and got + 1 > nxt_i:
-                nxt_i = got + 1
-        out.append({"type": "text", "text": use, "stretch": nxt_i})
+        out.append({"type": "text", "text": use, "stretch": next_stretch(out), "placed": True})
         return out
     else:
         nxt = use

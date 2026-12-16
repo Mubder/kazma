@@ -1618,8 +1618,14 @@ def create_sse_chat_router(
             turn_usage: dict[str, Any] = {}
             # Chars already flushed to the store by _persist_now.
             _flushed_at = [0]
-            _hitl_frame_payload: dict[str, Any] | None = None
             _terminal_received = False
+            # The turn waited for an approval while this request read it. Its
+            # runs save their own text, each stretch in its place
+            # (DurablePresentation); this buffer is all of them run together,
+            # and writing it put the answer where the words before the
+            # question were (live 2026-12-16). From then on this request only
+            # stamps the turn's usage.
+            _paused_here = False
 
             try:
                 # CQRS: the graph runs in a shielded background task that
@@ -1724,14 +1730,14 @@ def create_sse_chat_router(
                         # the running length landed exactly on a multiple of
                         # 50, so a reply delivered as one backfilled chunk
                         # (125 chars → 125 % 50 == 25) never flushed at all.
-                        if len(content_acc) - _flushed_at[0] >= 50:
+                        if not _paused_here and len(content_acc) - _flushed_at[0] >= 50:
                             _flushed_at[0] = len(content_acc)
                             await asyncio.to_thread(_persist_now)
                     elif ev_type in ("tool_call", "tool_result", "status_update"):
                         _record_frame_activity(activity_log, ev_type, data)
                     elif ev_type in ("approval_required", "hitl"):
                         if isinstance(data, dict):
-                            _hitl_frame_payload = data
+                            _paused_here = True
                             if str(data.get("state") or "pending") == "pending":
                                 turn_usage["interrupted"] = True
                     elif ev_type in ("done", "turn_complete"):
@@ -1761,12 +1767,16 @@ def create_sse_chat_router(
                             temp_assistant_msg["content"] = done_text.strip()
                         if not data.get("interrupted"):
                             _terminal_received = True
+                            # An approval answered while this stream read on:
+                            # the turn is over, whatever it waited for before.
+                            turn_usage["interrupted"] = False
                             # A subscriber's final token flush can race the
                             # pump's terminal write. Reassert terminal text
                             # before yielding done; clients may close here.
-                            await asyncio.to_thread(
-                                _persist_now, final=done_text, open_turn=False,
-                            )
+                            if not _paused_here:
+                                await asyncio.to_thread(
+                                    _persist_now, final=done_text, open_turn=False,
+                                )
 
                     yield frame
 
@@ -1775,28 +1785,19 @@ def create_sse_chat_router(
                 # SAME row. Streamed notes stay in ``reasoning``; the hop
                 # in ``text``.
                 done_body = str(temp_assistant_msg.get("content") or "") or content_acc
-                if done_body or activity_log or _hitl_frame_payload:
-                    from kazma_ui.sse_chat._streaming import _hitl_persist_parts
+                if done_body or activity_log or _paused_here:
                     from kazma_ui.turn_document import activity_of, parts_from_stream, text_of
 
-                    parts = (
-                        _hitl_persist_parts(
-                            done_body or content_acc,
-                            bool(turn_usage.get("interrupted")),
-                            _hitl_frame_payload,
-                        )
-                        if _hitl_frame_payload
-                        else parts_from_stream(
-                            streamed=content_acc,
-                            final=done_body,
-                            activity=activity_log or None,
-                        )
+                    parts = [] if _paused_here else parts_from_stream(
+                        streamed=content_acc,
+                        final=done_body,
+                        activity=activity_log or None,
                     )
                     await asyncio.to_thread(
                         _persist_reply,
                         session_id,
                         _reply_turn,
-                        text_of(parts) or done_body,
+                        "" if _paused_here else text_of(parts) or done_body,
                         interrupted=bool(turn_usage.get("interrupted")),
                         activity=activity_of(parts) or activity_log or None,
                         parts=parts,
@@ -1830,13 +1831,14 @@ def create_sse_chat_router(
                 # Once done was observed, the stream buffer is superseded.
                 # A late disconnect flush must not replace the final reply
                 # with narration or two copies emitted by a model recheck.
-                if not _terminal_received:
+                if not _terminal_received and not _paused_here:
                     await asyncio.to_thread(_persist_now, open_turn=True)
                 raise
 
             except Exception as exc:
                 logger.error("SSE generator error: %s", exc, exc_info=True)
-                await asyncio.to_thread(_persist_now, open_turn=False)
+                if not _paused_here:
+                    await asyncio.to_thread(_persist_now, open_turn=False)
                 yield _sse_frame("error", {"content": sanitize_error(exc)})
 
         async def _guarded_events() -> AsyncGenerator[str, None]:
@@ -2628,7 +2630,10 @@ def create_sse_chat_router(
         the LangGraph thread from the session, atomically unregisters and
         cancels the pump task. The pump's done_callback persists whatever
         the checkpointer already wrote — a Stop never corrupts the
-        transcript. Returns ``{"cancelled": bool}``.
+        transcript. Returns ``{"cancelled", "stopped", "turn_id"}``:
+        whether a run was cancelled, whether the turn's reply now says it was
+        stopped (a turn waiting for an approval has no run: its cards are
+        released instead), and which turn that is.
         """
         try:
             payload = await read_json(request, allow_empty=True)
@@ -2645,7 +2650,16 @@ def create_sse_chat_router(
         _stop_refused = await _turn_control(thread_id, _get_graph(), "stop")
         if _stop_refused is not None:
             return {"cancelled": False, "refused": True, **_stop_refused}
+        from kazma_ui.reply_sink import (
+            current_reply_turn,
+            mark_reply_stopped,
+            resolve_reply_turn,
+            thread_has_live_gate,
+        )
+
+        _stopped_turn = current_reply_turn(thread_id)  # before its end clears it
         task = cancel_turn(thread_id) if thread_id else None
+        _stopped = False
         if thread_id:
             from kazma_core.agent.steer import clear_all_steers
             from kazma_core.agent.task_stop import stop_task_and_children
@@ -2658,13 +2672,26 @@ def create_sse_chat_router(
             await stop_task_and_children(thread_id, reason="cancelled")
             # A router serving chat without a graph has no checkpoint to mark.
             graph_inst = _get_graph()
-            if graph_inst is not None and not await mark_turn_abandoned(thread_id, graph_inst, stop=True):
-                return {"cancelled": task is not None, "warning": "stop_not_recorded"}
+            recorded = graph_inst is None or await mark_turn_abandoned(thread_id, graph_inst, stop=True)
+            # A card of a stopped turn asks about nothing any more; left
+            # pending, the page drew it again and its turn as waiting. Before
+            # the mark, while the row is still the open turn's.
+            waiting = await asyncio.to_thread(thread_has_live_gate, thread_id)
+            if waiting and not _stopped_turn:  # a restart since it asked: its row names it
+                _stopped_turn = await asyncio.to_thread(resolve_reply_turn, thread_id, session_id)
+            if task is not None or _stopped_turn:
+                from kazma_ui.hitl_gate_bridge import abort_thread_hitl
+
+                await abort_thread_hitl(thread_id, session_id=session_id)  # never raises
+                _stopped = await asyncio.to_thread(mark_reply_stopped, session_id, thread_id, _stopped_turn)
+            if not recorded:
+                return {"cancelled": task is not None, "stopped": _stopped, "turn_id": _stopped_turn,
+                        "warning": "stop_not_recorded"}
         logger.info(
             "[SSE] Stop requested for thread=%s -> %s",
             thread_id[:12] if thread_id else "?", "cancelled" if task else "no active turn",
         )
-        return {"cancelled": task is not None}
+        return {"cancelled": task is not None, "stopped": _stopped, "turn_id": _stopped_turn}
 
     @r.get("/api/chat/capacity")
     async def chat_capacity(session_id: str = "", thread_id: str = "") -> dict[str, Any]:

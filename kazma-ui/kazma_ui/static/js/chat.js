@@ -1186,6 +1186,7 @@
             model: lastMsg.model || '',
             open: lastMsg.open,
             pending: lastMsg.pending,
+            stopped: lastMsg.stopped,
             // The durable revision this snapshot covers. /status and
             // /messages are fetched in parallel and either can land late;
             // the document refuses a snapshot older than what it already
@@ -1205,6 +1206,10 @@
       // trigger churned connections for no gain. This-turn durable already
       // projected above; this return must not skip that work.
       if (generating || liveHitl) {
+        // The server is running this chat's turn: the composer offers Stop.
+        // After a reload, or an end that was another turn's, it offered an
+        // empty Send that did nothing (2026-12-16).
+        if (generating && !liveHitl && !_isGenerating && !_stopUnanswered) beginTurn({ resume: true });
         if (_streamIsLive()) {
           // A live stream owns this turn — NEVER abort it here. Aborting a
           // healthy stream forced a journal-cursor reopen whose replay
@@ -1271,6 +1276,7 @@
           model: lastMsg.model || '',
           open: lastMsg.open,
           pending: lastMsg.pending,
+          stopped: lastMsg.stopped,
           rev: lastMsg.rev,
           schema: lastMsg.schema,
         });
@@ -1732,6 +1738,8 @@
    *  Produces "Stopping…" and NOTHING else: only the server can say a
    *  cancellation took (plan §7, "do not prematurely mark cancelled"). */
   var _stopRequested = false;
+  /** A Stop the server has not answered yet (`_paintStop`). */
+  var _stopUnanswered = false;
   var _awaitingApproval = false;
   var _serverGenerating = false;
   var _serverPaused = false;
@@ -2440,8 +2448,53 @@
     endTurn();
   }
 
+  /**
+   * The stopped turn's own words. The turn is retired the moment Stop is
+   * pressed, so no frame paints it again: its header read "Kazma is
+   * thinking…" until a reload (live 2026-12-16). "Stopping…" at once, and
+   * "Stopped" when the server says the stop took. Returns the function its
+   * answer is given to (whether it took, and the turn's id).
+   */
+  function _paintStop() {
+    var TD = window.KazmaTurnDocument;
+    var id = String(_liveTurnId || 'live');
+    if (!TD || !_docs[id] || _docs[id].status === 'done') return function () {};
+    var held = null;
+    function paint(which, type) {
+      _docs[which] = TD.applyEvent(_docs[which], { type: type, turn_id: which });
+      if (type === 'stopped') {
+        // The server released this turn's approvals with it. A live view kept
+        // for one drew its card with working buttons under "Stopped".
+        TD.hitlPartsOf(_docs[which].parts || []).forEach(function (part) {
+          var iid = _hitlInterruptIdOf(part);
+          _clearHitlOverlay(iid || '-');
+          _serverGateViews = (_serverGateViews || []).filter(function (v) {
+            return !iid || (String((v || {}).interrupt_id || '') !== iid && String((v || {}).gate_id || '') !== iid);
+          });
+        });
+      }
+      var open = currentMsgEl;
+      renderTurn(_docs[which], { source: 'stop' });
+      currentMsgEl = open;
+    }
+    paint(id, 'stop_requested');
+    held = _docs[id];
+    _stopUnanswered = true;
+    return function (stopped, named) {
+      _stopUnanswered = false;
+      named = String(named || '');
+      // 'live' names whichever turn has no name yet: by now maybe the next one.
+      if (_docs[id] && (id !== 'live' || _docs[id] === held)) paint(id, stopped ? 'stopped' : 'stop_refused');
+      // The same turn under its own name, when a history read named it since.
+      if (stopped && named && named !== id && _docs[named]) paint(named, 'stopped');
+      // What the server holds now: the released approvals, the stored row.
+      _resyncDelivery(stopped ? 'stopped' : 'stop-refused');
+    };
+  }
+
   function abortGeneration(opts) {
     opts = opts || {};
+    var stopAnswered = _paintStop();
     _stopRequested = true;
     // Invalidate in-flight SSE immediately. abortThenSend used to wait up
     // to 1.5s for POST /stop with the old epoch still current, so tokens
@@ -2472,7 +2525,8 @@
           if (body && body.refused && body.message && window.showToast) {
             window.showToast(String(body.message), 'error', 5000);
           }
-        }).catch(function() { /* best-effort */ });
+          stopAnswered(!!(body && body.stopped), body && body.turn_id);
+        }).catch(function() { stopAnswered(false); });
       }
     } catch (e) { /* best-effort */ }
     forceEndTurn();
@@ -3177,6 +3231,7 @@
         // (command audit 2026-08-19).
         appendMessage('user', _cmdLow);
         if (window.showToast) window.showToast(ti('aborting_task', '⛔ Aborting task…'), 'warning', 2500);
+        var abortAnswered = _paintStop();
         _releaseHitlComposer('abort');
         if (activeStream) { try { activeStream.abort(); } catch (_e) {} activeStream = null; }
         fetch('/api/chat/abort', {
@@ -3190,7 +3245,8 @@
           if (body && body.ok === false && body.message && window.showToast) {
             window.showToast(String(body.message), 'error', 5000);
           }
-        }).catch(function() { /* best-effort */ });
+          abortAnswered(!!(body && body.ok));
+        }).catch(function() { abortAnswered(false); });
         forceEndTurn();
         return;
       }
@@ -8634,8 +8690,9 @@
           if (!role) return;
           // Drop blank assistant rows (open-turn placeholders that never
           // got text). They split consecutive identical replies so the
-          // collapse below could not merge them.
-          if (role === 'assistant' && !(content || '').trim() && !msg.pending) return;
+          // collapse below could not merge them. One that was stopped before
+          // it said anything stays: it is what happened to the question.
+          if (role === 'assistant' && !(content || '').trim() && !msg.pending && !msg.stopped) return;
           // Collapse identical consecutive user rows (SSE persist + a
           // retried mobile POST of the same slash command).
           if (role === 'user') {
@@ -9623,7 +9680,7 @@
     completed: ['completed', 'Completed'],
     no_answer: ['no_answer', 'Ended without an answer'],
     failed: ['failed', 'Failed'],
-    cancelled: ['cancelled', 'Cancelled'],
+    cancelled: ['cancelled', 'Stopped'],
     recovering: ['recovering', 'Recovering\u2026'],
     interrupted: ['interrupted', 'Interrupted'],
   };
@@ -11037,6 +11094,20 @@
     return copy;
   }
 
+  /** The id of the turn whose document holds this approval, or ''. */
+  function _turnOfGate(interruptId) {
+    var iid = String(interruptId || '');
+    if (!iid) return '';
+    for (var id in _docs) {
+      if (!Object.prototype.hasOwnProperty.call(_docs, id) || id === 'live') continue;
+      var parts = (_docs[id] && _docs[id].parts) || [];
+      for (var i = 0; i < parts.length; i++) {
+        if (parts[i] && parts[i].type === 'hitl' && String(parts[i].interrupt_id || '') === iid) return id;
+      }
+    }
+    return '';
+  }
+
   function applyTurnEvent(ev) {
     ev = ev || {};
     var TD = window.KazmaTurnDocument;
@@ -11055,6 +11126,10 @@
         return false;
       }
     }
+    // An approval's decision with no turn named belongs to the turn that
+    // asked. Filed under 'live' after a Stop, it drew the stopped turn as
+    // working again (2026-12-16).
+    if (isHitl && !incoming) incoming = _turnOfGate(ev.interrupt_id);
     var turnId = incoming || _liveTurnId || '';
     if (!turnId) turnId = 'live';
     if (_isRetiredTurn(turnId)) return false;

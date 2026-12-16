@@ -64,7 +64,7 @@ class BrowserNetwork:
         self.via_proxy = bool(proxy)
         self.client = await asyncio.to_thread(
             get_scraping_client,
-            proxy=proxy, pin_hosts=self.pins if not proxy else None,
+            proxy=proxy, pin_hosts=self.pins,
             follow_redirects=False, timeout=20.0, trust_env=False,
             headers={"Accept-Encoding": "gzip, deflate"})
         await self.client.__aenter__()
@@ -178,8 +178,9 @@ class BrowserNetwork:
         ips = await dns_worker.validate_public_url(url, validator=validate_url)
         if not ips:
             raise AcquisitionError(FetchErrorCode.SECURITY, "No public address for browser request.")
-        if not self.via_proxy:
-            self.pins[(urlsplit(url).hostname or "").lower()] = ips[0]
+        from kazma_core.web_acquire.endpoint_transport import address_for_proxy
+
+        self.pins[(urlsplit(url).hostname or "").lower()] = address_for_proxy(ips) if self.via_proxy else ips[0]
         # Reserve retained bytes before concurrent streams start. A response
         # may consume a smaller reservation; only its unused part is released.
         cap = min(self.MAX_RESPONSE, self.MAX_BYTES - self.decoded - self.reserved)

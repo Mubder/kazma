@@ -1386,8 +1386,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Failed",
     },
     "chat.phase_cancelled": {
-        "ar": "أُلغي",
-        "en": "Cancelled",
+        "ar": "توقف",
+        "en": "Stopped",
     },
     "chat.phase_recovering": {
         "ar": "جارٍ الاستعادة…",

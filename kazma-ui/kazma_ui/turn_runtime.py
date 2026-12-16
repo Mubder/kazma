@@ -136,8 +136,12 @@ def _close_aborted(thread_id: str, turn_id: str, note: str) -> bool:
     session_id = resolve_session_id(thread_id)
     if not session_id:
         return False
-    return persist_reply(session_id, turn_id, note, interrupted=False,
-                         thread_id=thread_id, parts=[], allow_shrink=False)
+    saved = persist_reply(session_id, turn_id, note, interrupted=False,
+                          thread_id=thread_id, parts=[], allow_shrink=False)
+    from kazma_ui.reply_sink import mark_reply_stopped
+
+    mark_reply_stopped(session_id, thread_id, turn_id)
+    return saved
 
 
 def persist_reply(

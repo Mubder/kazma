@@ -182,9 +182,10 @@
 
     if (facts.recovering) return PHASE.RECOVERING;
     if (status === 'error' || facts.failed) return PHASE.FAILED;
-    if (facts.cancelled) return PHASE.CANCELLED;
+    if (facts.cancelled || (doc && doc.stopped)) return PHASE.CANCELLED;
     if (facts.interrupted) return PHASE.INTERRUPTED;
 
+    if (doc && doc.stopping && status !== 'done') return PHASE.STOPPING;
     var awaiting = pendingGates(doc, facts) > 0;
     if (awaiting) return PHASE.APPROVAL;
 

@@ -131,18 +131,13 @@ def idp(monkeypatch):
     async def _verify(token: str, disc: dict, cfg: OidcConfig) -> dict:
         return dict(state["claims"])
 
-    def _token(request: httpx.Request) -> httpx.Response:
+    async def _request(method, url, cfg, what, *, headers=None, data=None) -> httpx.Response:
+        assert (method, url) == ("POST", f"{ISSUER}/token")
         return httpx.Response(200, json={"id_token": "header.payload.sig", "token_type": "Bearer"})
-
-    real_client = httpx.AsyncClient
-
-    def _client(*args, **kwargs):
-        kwargs.pop("verify", None)
-        return real_client(*args, transport=httpx.MockTransport(_token), **kwargs)
 
     monkeypatch.setattr(oidc_mod, "fetch_discovery", _discovery)
     monkeypatch.setattr(oidc_mod, "_verify_id_token", _verify)
-    monkeypatch.setattr(oidc_mod.httpx, "AsyncClient", _client)
+    monkeypatch.setattr(oidc_mod, "_oidc_request", _request)
     return state
 
 

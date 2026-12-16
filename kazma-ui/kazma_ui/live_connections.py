@@ -19,6 +19,12 @@ A chat that is deleted, or moved into another space (Spaces S2-12; a deleted
 chat in the space it left), has every socket and stream of it closed or ended
 (:func:`chat_gone`, told ``deleted`` or ``moved``): the page does not connect
 to it again, and says so at its next message.
+
+Every other stream that stays open goes through :func:`ends_with_access`,
+which ends it at the same moments: the Research and Swarm progress streams
+asked who was reading only when they opened, and went on sending that
+space's results to a person who had left it or signed out
+(``tests/test_streams_end_with_access.py`` holds every stream to it).
 """
 
 from __future__ import annotations
@@ -27,11 +33,12 @@ import asyncio
 import itertools
 import logging
 import threading
-from collections.abc import Iterator
+import time
+from collections.abc import AsyncGenerator, Iterator
 from contextlib import contextmanager
 from typing import Any
 
-__all__ = ["chat_gone", "is_gone", "socket_watched", "stream_watched"]
+__all__ = ["chat_gone", "ends_with_access", "is_gone", "socket_watched", "stream_watched"]
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +108,62 @@ def stream_watched(asker: str | None, space: str | None, queue: Any, wake: Any, 
         finally:
             with _LOCK:
                 _STREAMS.pop(token, None)
+
+
+async def ends_with_access(frames: AsyncGenerator[str, None], *, what: str) -> AsyncGenerator[str, None]:
+    """Pass *frames* on until the person reading them may not read them.
+
+    The stream ends at once, with nothing more sent, when its reader leaves
+    the space it was opened in, when that sign-in session ends, or when all
+    of their sessions do. The reader is the request's own scope and session,
+    so this is called from the route's response and not from a task. *what*
+    names the stream in the log.
+    """
+    from kazma_core.background import spawn_background
+    from kazma_core.bounded_cancel import cancel_and_wait
+    from kazma_core.spaces import departures
+    from kazma_core.spaces.scope import current_scope, spaces_enforced
+
+    whose = current_scope() if spaces_enforced() else None
+    asker, space = (whose.asker, whose.space_id) if whose is not None else (None, None)
+    opened = time.monotonic()
+    wake, finished = object(), object()
+    queue: asyncio.Queue[Any] = asyncio.Queue()
+    one_ahead = asyncio.Semaphore(1)
+
+    async def read() -> None:
+        # One task for the whole stream, so the generator keeps one context,
+        # and at most one frame waits for a slow reader.
+        try:
+            async for frame in frames:
+                await one_ahead.acquire()
+                queue.put_nowait(frame)
+        finally:
+            await frames.aclose()
+
+    with stream_watched(asker, space, queue, wake) as ended:
+        def over() -> bool:
+            return bool((ended and ended.is_set()) or departures.departed(asker, space)
+                        or departures.signed_out_since(asker, opened))
+
+        if over():
+            return
+        reader = spawn_background(read(), name=f"stream:{what}", never_completes=True)
+        reader.add_done_callback(lambda _task: queue.put_nowait(finished))
+        try:
+            while True:
+                frame = await queue.get()
+                if over():
+                    logger.info("[spaces] a %s stream ended: its reader left or signed out", what)
+                    return
+                if frame is finished:
+                    reader.result()  # the generator's own failure, as without this
+                    return
+                if frame is not wake:
+                    one_ahead.release()
+                    yield frame
+        finally:
+            await cancel_and_wait(reader, what=f"the {what} stream's reader")
 
 
 def _on_departure(account: str, space: str) -> None:

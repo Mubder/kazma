@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 from kazma_ui.sse_chat import _helpers
 from kazma_ui.sse_chat._helpers import (
-    _last_assistant_text,
+    _this_turn_assistant_text,
     _user_facing_reply,
 )
 
@@ -305,7 +305,7 @@ async def _checkpoint_backfill_unanswered(session: Any) -> list[dict]:
             ),
             None,
         )
-        asst = _user_facing_reply(_last_assistant_text(vals.get("messages") or []))
+        asst = _user_facing_reply(_this_turn_assistant_text(vals.get("messages") or []))
         cp_last_role = ""
         if isinstance(cp_last, dict):
             cp_last_role = (cp_last.get("role") or cp_last.get("type") or "").lower()

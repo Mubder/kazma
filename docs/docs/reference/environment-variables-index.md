@@ -11,7 +11,7 @@ description: Every KAZMA_* variable the code reads, where, and its default. Gene
 > `python scripts/generate_env_reference.py` after adding or removing a variable;
 > `tests/test_env_reference.py` fails while this page is stale.
 
-**293** variables are read by the product code; **293** are described on the curated page and **0** are not yet (marked —). New variables must be described there:
+**294** variables are read by the product code; **294** are described on the curated page and **0** are not yet (marked —). New variables must be described there:
 the undocumented count is on a ratchet that may only go down.
 
 | Variable | Default in code | Read in | Described |
@@ -192,6 +192,7 @@ the undocumented count is on a ratchet that may only go down.
 | `KAZMA_OIDC_CLIENT_ID` | (none) | `kazma_core.security.oidc` | yes |
 | `KAZMA_OIDC_CLIENT_SECRET` | (none) | `kazma_core.security.oidc` | yes |
 | `KAZMA_OIDC_DEFAULT_ROLE` | (none) | `kazma_core.security.oidc` | yes |
+| `KAZMA_OIDC_ENDPOINT_HOSTS` | (none) | `kazma_core.security.oidc` | yes |
 | `KAZMA_OIDC_ISSUER` | (none) | `kazma_core.security.oidc` | yes |
 | `KAZMA_OIDC_REDIRECT_URI` | (none) | `kazma_core.security.oidc` | yes |
 | `KAZMA_OIDC_ROLE_CLAIM` | (none) | `kazma_core.security.oidc` | yes |

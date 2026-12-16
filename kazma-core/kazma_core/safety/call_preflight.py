@@ -112,6 +112,12 @@ async def call_refusal(name: str, arguments: Any, *, user_text: Any = _ASKED_BY_
         from kazma_core.safety.github_follow import preflight_refusal
 
         return await preflight_refusal(name, args)
+    if name == "file_restore":
+        # The card lists what the restore changes; a call whose list is
+        # missing or out of date is refused with the right one (tools/file_restore).
+        from kazma_core.tools.file_restore import restore_refusal
+
+        return await asyncio.to_thread(restore_refusal, args)
     if name == "request_path_access":
         # A grant inside Kazma's own folders opens nothing: no card offers
         # one (live 2026-12-06, a card for kazma-data).
@@ -203,4 +209,5 @@ ALWAYS_ASK_TOOLS = frozenset({*ALWAYS_HITL_TOOLS, "request_path_access"}) - OWN_
 PREFLIGHT_TOOLS = frozenset({
     "shell_exec", *BROWSER_TOOLS, *INSTALL_PAID_TOOLS, *OUTBOUND_CHECKED, *X_PUBLISH_TOOLS,
     "github_follow", "github_unfollow", *INSTALL_PREFLIGHT_TOOLS, "request_path_access",
+    "file_restore",
 })
