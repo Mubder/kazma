@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """What kazma.ai must add, update, remove or translate to match this repository.
 
-The website (``Mubder/KazmaAI``) mirrors this repository's documentation.
+The website (``KazmaAI/KazmaAI``) mirrors this repository's documentation.
 ``docs/website-pages.json`` says where each page is published (or why it is
 not); the site records, in ``src/data/docs-sync.json``, the exact content (git
 blob) of each source it last copied. Comparing the two answers "what changed"
