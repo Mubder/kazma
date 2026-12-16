@@ -106,17 +106,25 @@ def own_network_ip(ip: ipaddress._BaseAddress) -> bool:
 
 def resolves_to_own_network(url: str) -> bool:
     """True when the host of *url* is, or resolves only to, addresses on
-    this computer or its own network (:func:`own_network_ip`). False when it
-    cannot be resolved, or any address it resolves to is elsewhere.
+    this computer or its own network (:func:`own_network_addresses`).
+    Blocking (DNS): async callers use ``asyncio.to_thread``."""
+    return bool(own_network_addresses(url))
+
+
+def own_network_addresses(url: str) -> tuple[str, ...]:
+    """The addresses of *url*'s host, IPv4 first, when every one is on this
+    computer or its own network (:func:`own_network_ip`); none when it cannot
+    be resolved, or any is elsewhere. A caller that asks the host connects to
+    one of these: a second lookup may answer differently.
     Blocking (DNS): async callers use ``asyncio.to_thread``."""
     from urllib.parse import urlparse
 
     try:
         host = (urlparse(url).hostname or "").strip("[]")
     except ValueError:
-        return False
+        return ()
     if not host:
-        return False
+        return ()
     try:
         ips = [ipaddress.ip_address(host)]
     except ValueError:
@@ -125,8 +133,10 @@ def resolves_to_own_network(url: str) -> bool:
             try:
                 ips.append(ipaddress.ip_address(raw.split("%", 1)[0]))
             except ValueError:
-                return False
-    return bool(ips) and all(own_network_ip(ip) for ip in ips)
+                return ()
+    if not all(own_network_ip(ip) for ip in ips):
+        return ()
+    return tuple(str(ip) for ip in sorted(dict.fromkeys(ips), key=lambda ip: ip.version))
 
 
 def check_model_server_url(url: str, *, block_unresolved: bool = True) -> None:

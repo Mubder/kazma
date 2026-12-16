@@ -227,6 +227,39 @@ def _endpoint_kind(url: str, cfg: OidcConfig, what: str) -> str:
     raise PermissionError(f"OIDC {what} is on a host the issuer is not known to use")
 
 
+async def _own_network_request(
+    method: str, url: str, addresses: tuple[str, ...], what: str, *,
+    headers: dict[str, str], data: dict[str, str] | None,
+) -> httpx.Response:
+    """The request to a provider on the owner's own network, sent to one of
+    the *addresses* that were checked. The name is used for the Host header
+    and the certificate; looked up again by the client, it could have
+    answered the cloud metadata address the second time."""
+    from kazma_core.web_acquire.http import read_response_capped
+
+    asked = httpx.URL(url)
+    async with httpx.AsyncClient(
+        timeout=_REQUEST_TIMEOUT_S, follow_redirects=False, trust_env=False,
+        verify=shared_ssl_context(),
+    ) as client:
+        for left, address in zip(range(len(addresses) - 1, -1, -1), addresses, strict=True):
+            try:
+                async with client.stream(
+                    method, asked.copy_with(host=address), data=data,
+                    headers={**headers, "Host": asked.netloc.decode("ascii")},
+                    extensions={"sni_hostname": asked.raw_host.decode("ascii")},
+                ) as raw:
+                    answer, _text, truncated = await read_response_capped(raw, _MAX_ANSWER_BYTES)
+            except httpx.ConnectError:
+                if left:  # nothing was sent; "localhost" is ::1 and 127.0.0.1
+                    continue
+                raise
+            if truncated:
+                raise PermissionError(f"OIDC {what} answered with too much")
+            return answer
+    raise PermissionError(f"OIDC {what} has no address")
+
+
 async def _oidc_request(
     method: str, url: str, cfg: OidcConfig, what: str, *,
     headers: dict[str, str] | None = None, data: dict[str, str] | None = None,
@@ -237,24 +270,16 @@ async def _oidc_request(
     sent to an address it does not allow.
     """
     from kazma_core.security.pinned_request import AnswerTooLarge, pinned_request
-    from kazma_core.security.ssrf import SSRFError, resolves_to_own_network
-    from kazma_core.web_acquire.http import read_response_capped
+    from kazma_core.security.ssrf import SSRFError, own_network_addresses
     from kazma_core.web_acquire.result import AcquisitionError
 
     kind = _endpoint_kind(url, cfg, what)
     asked = {"Accept": "application/json", **(headers or {})}
     # The issuer and a named host are the owner's own settings: a provider on
     # their own network (never a cloud metadata address) is the point there.
-    if kind in ("issuer", "named") and await asyncio.to_thread(resolves_to_own_network, url):
-        async with httpx.AsyncClient(
-            timeout=_REQUEST_TIMEOUT_S, follow_redirects=False, trust_env=False,
-            verify=shared_ssl_context(),
-        ) as client:
-            async with client.stream(method, url, headers=asked, data=data) as raw:
-                answer, _text, truncated = await read_response_capped(raw, _MAX_ANSWER_BYTES)
-        if truncated:
-            raise PermissionError(f"OIDC {what} answered with too much")
-        return answer
+    own = await asyncio.to_thread(own_network_addresses, url) if kind in ("issuer", "named") else ()
+    if own:
+        return await _own_network_request(method, url, own, what, headers=asked, data=data)
     try:
         return await pinned_request(
             method, url, headers=asked, data=data,

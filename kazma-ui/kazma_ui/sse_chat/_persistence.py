@@ -78,7 +78,7 @@ def _snapshot_paused(snap: Any) -> bool:
 async def _persist_detached_reply(
     graph: Any, config: dict, session_id: str, thread_id: str,
     streamed_text: str = "", interrupted: bool = False,
-    reply_turn_id: str = "",
+    reply_turn_id: str = "", cut: bool = False,
 ) -> None:
     """Persist a DETACHED turn's reply — the client is gone, the graph ran on.
 
@@ -93,6 +93,8 @@ async def _persist_detached_reply(
     converge on ONE row no matter which of them lands first — the race that
     produced duplicate assistant bubbles (2026-08-28) is gone by
     construction rather than by ordering luck.
+
+    *cut*: the run was ended on purpose (``close_turn``).
     """
     try:
         from kazma_ui.turn_runtime import close_turn
@@ -105,6 +107,7 @@ async def _persist_detached_reply(
             turn_id=reply_turn_id,
             streamed_text=streamed_text,
             interrupted=interrupted,
+            cut=cut,
         )
         return
     except Exception:

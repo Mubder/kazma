@@ -80,15 +80,24 @@ def visible_marks(text: str) -> tuple[str, int]:
     return "".join(out), marked
 
 
+#: Tools whose arguments are the list of what they will do: each line is
+#: something the person agrees to, and a cut list hides some of it.
+_LISTS_ITS_EFFECTS = frozenset({"file_restore"})
+
+
 def deny_only_when_cut(tool: str) -> bool:
     """Whether a card for *tool* cut at its budget may only be denied: a
     tool that runs a command or code (effect EXEC, ``safety.side_effects``),
     where the hidden tail of a chained command is the difference between a
-    copy and a wipe. The text said "Do NOT approve this from chat" and the
-    button approved (2026-12)."""
+    copy and a wipe, and one whose card lists what it changes
+    (``_LISTS_ITS_EFFECTS``), where a hidden line can be a file it deletes.
+    The text said "Do NOT approve this from chat" and the button approved
+    (2026-12)."""
     from kazma_core.safety.side_effects import EffectKind, get_effect_profile
 
-    return get_effect_profile(str(tool or "")).effect is EffectKind.EXEC
+    name = str(tool or "")
+    return name in _LISTS_ITS_EFFECTS or get_effect_profile(name).effect is EffectKind.EXEC
+
 
 #: What a hidden value reads as.
 HIDDEN = "[hidden]"

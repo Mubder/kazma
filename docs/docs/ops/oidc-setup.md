@@ -79,8 +79,9 @@ uses an address only when it is:
 Every address must be `https` on the public internet. The one exception is a
 provider on your own computer or network, at the issuer's host or one you
 named: it may use a private address, and `http` when the issuer itself does.
-Redirects are not followed. When sign-in is refused for this, the log names the
-host and the setting.
+Redirects are not followed, and a proxy from `HTTPS_PROXY` is not used: Kazma
+must be able to reach the provider itself. When sign-in is refused for this,
+the log names the host and the setting.
 
 ## IdP app registration
 

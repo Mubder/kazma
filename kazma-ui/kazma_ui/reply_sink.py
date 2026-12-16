@@ -705,7 +705,9 @@ def upsert_reply(
             # would show a processing spinner on an answered turn.
             if str(row.get("content") or "").strip():
                 row.pop("pending", None)
-            elif pending:
+            elif pending and existing_state != _CLOSED:
+                # A turn that ended without a word (stopped, superseded) has
+                # nothing to wait for: a late writer put the spinner back.
                 row["pending"] = True
 
             # Lifecycle JOINS; it never assigns. A write that says "still in

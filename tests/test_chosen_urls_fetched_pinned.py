@@ -152,7 +152,7 @@ UNFIXED_URLS: dict[str, str] = {
     "kazma-core/kazma_core/observability/outside_watch.py::_post_pairing": "the Kazma Watch observer address the owner gives `kazma observer pair`",
     "kazma-core/kazma_core/observability/outside_watch.py::_signed_post": "the Kazma Watch observer the owner paired (its address is in the pairing file)",
     "kazma-core/kazma_core/observability/watch_setup.py::WatchSetup._probe": "the address the owner types in `kazma observer setup`, no redirect followed",
-    "kazma-core/kazma_core/security/oidc.py::_oidc_request": "only the issuer's own host (KAZMA_OIDC_ISSUER) or one the owner named (KAZMA_OIDC_ENDPOINT_HOSTS), when it is on this machine or their network (_endpoint_kind refuses any other address first, and the rest go through pinned_request); no redirect followed",
+    "kazma-core/kazma_core/security/oidc.py::_own_network_request": "only the issuer's own host (KAZMA_OIDC_ISSUER) or one the owner named (KAZMA_OIDC_ENDPOINT_HOSTS), when it is on this machine or their network (_endpoint_kind refuses any other address first, and the rest go through pinned_request); no redirect followed",
     "kazma-ui/kazma_ui/settings.py::SettingsRouterBuilder._build_models_routes.api_test_model": "the base URL an administrator types in Settings to test a model (an admin route)",
     "kazma-ui/kazma_ui/setup_api.py::_find_local_servers.fetch": "loopback model servers on their usual ports (the setup guide's search)",
     "kazma-ui/kazma_ui/setup_api.py::_network_server.fetch": "a server the owner names in the setup guide, asked only after resolves_to_own_network says it is on their own network",

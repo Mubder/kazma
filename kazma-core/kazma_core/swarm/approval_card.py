@@ -135,9 +135,10 @@ def render_arguments(tool_args: str | None, *, tool: str = "") -> CardArguments:
             if deny_only_when_cut(tool) and any(len(v) > budget for _n, v in pairs):
                 # A command or code cut on the card: the hidden tail of a
                 # chained command is the difference between a copy and a
-                # wipe, so no chat card offers it (2026-12).
+                # wipe, so no chat card offers it (2026-12). The same for a
+                # list of the files a call changes.
                 return CardArguments(
-                    text=f"{tool}: the command is too long to show whole on a chat card",
+                    text=f"{tool}: what it would do is too long to show whole on a chat card",
                     digest=digest, complete=False)
             return CardArguments(text=text, digest=digest, complete=True)
         if budget <= _MIN_VALUE:

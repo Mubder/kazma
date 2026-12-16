@@ -361,6 +361,8 @@ class DurablePresentation:
         self._pending: list[dict[str, Any]] = []
         self._closed = ""
         self._arm_close = False
+        # Whether the model has said something since the last closed stretch.
+        self._speaking = False
         # The parts last written. A pause merges the gate into these
         # stretches instead of sending the whole accumulator as stretch 0.
         self._written: list[dict[str, Any]] = []
@@ -388,6 +390,32 @@ class DurablePresentation:
 
     def _next_stretch(self, parts: list[dict[str, Any]]) -> int:
         return self._first_stretch + sum(1 for p in parts if p.get("type") == "text")
+
+    def _open_text(self, text: str) -> str:
+        """The part of *text* no closed stretch covers: what is being said now.
+
+        *text* is the run's accumulator. At the end it gives way to the answer
+        alone, as the checkpoint holds it, which does not start with the
+        closed stretches. When the model has spoken since the last of them,
+        the answer is the open stretch, whole (cut by their length, its first
+        words were lost: 2026-12-16). When it has not, its last words are
+        already a stretch of their own, and the checkpoint only repeats them:
+        taken for new, the same narration was stored twice.
+        """
+        if text.startswith(self._closed):
+            rest = text[len(self._closed):]
+            self._speaking = bool(rest.strip())
+            return rest
+        said, before = text.strip(), self._closed.strip()
+        last = next((str(p.get("text") or "") for p in reversed(self._flow) if p.get("type") == "text"), "")
+        if not self._speaking and (said in (before, last) or before.endswith("\n" + said)):
+            return ""
+        return text
+
+    @property
+    def holds_text(self) -> bool:
+        """Whether the row holds this run's text, each stretch in its place."""
+        return any(p.get("type") == "text" and p.get("stretch") not in (None, "") for p in self._written)
 
     @property
     def enabled(self) -> bool:
@@ -457,12 +485,7 @@ class DurablePresentation:
         parts = _hitl_persist_parts(
             content, True, hitl_payload, streamed=streamed,
         ) or []
-        if any(
-            isinstance(p, dict)
-            and p.get("type") == "text"
-            and p.get("stretch") not in (None, "")
-            for p in self._written
-        ):
+        if self.holds_text:
             parts = [
                 p for p in parts
                 if not (isinstance(p, dict) and p.get("type") == "text")
@@ -485,6 +508,7 @@ class DurablePresentation:
     def text_is_due(self, text: str, now: float) -> bool:
         if not self.enabled:
             return False
+        self._open_text(text)  # notes that the model is speaking
         if len(text) - self._last_len >= DURABLE_TEXT_CHARS:
             return True
         return bool(text) and (now - self._last_at) >= DURABLE_TEXT_INTERVAL_S
@@ -504,11 +528,7 @@ class DurablePresentation:
             return False
         body = str(text or "")
         flow = [dict(p) for p in self._flow]
-        # At the end the accumulator gives way to the answer alone, which does
-        # not start with the closed stretches: it is the open one, whole. Cut
-        # by their length, its first words were lost (2026-12-16).
-        closed = self._closed
-        rest = body[len(closed):] if body.startswith(closed) else body
+        closed, rest = self._closed, self._open_text(body)
         if self._arm_close:
             stretch = rest.strip()
             if stretch:
@@ -555,6 +575,8 @@ class DurablePresentation:
             self._written = parts
             self._pending = []
             self._closed = closed
+            if self._arm_close:
+                self._speaking = False
             self._arm_close = False
             if thinking is not None:
                 self._thinking = None
@@ -871,6 +893,9 @@ async def _stream_langgraph_events(
     interrupted = False
     # The server began shutting down while this stream ran (FA-262).
     _stopped_for_shutdown = False
+    # Somebody ended this run on purpose: Stop, an abort, its chat going away.
+    # It has nothing to apologise for, and no card that could not be built.
+    _run_cut = False
     thread_id = tid or ""
     _snapshot_info: dict[str, Any] | None = None  # last snapshot_id/iteration from graph state
     # The model that answered, from the turn's checkpoint (``last_model``,
@@ -1143,12 +1168,10 @@ async def _stream_langgraph_events(
                                         })
                         if _resume_task.done():
                             break
-                        try:
-                            await asyncio.wait_for(
-                                asyncio.shield(_resume_task), timeout=0.25
-                            )
-                        except TimeoutError:
-                            pass
+                        # Never raises the run's own end: a run that failed or
+                        # was stopped has its last words in the queue still,
+                        # and the next round reads them before it leaves.
+                        await asyncio.wait({_resume_task}, timeout=0.25)
                         _now = time.monotonic()
                         if _now - _last_hb >= 8.0:
                             _last_hb = _now
@@ -1180,7 +1203,7 @@ async def _stream_langgraph_events(
                 _stream_done = False
                 # T1 watchdog: last-progress clock written by the pump on every
                 # queue put; read by _pump_watchdog to detect a stalled pump.
-                _progress = {"last": time.monotonic()}
+                _progress: dict[str, Any] = {"last": time.monotonic(), "reaped": False}
                 # T5: capture the live loop at registration time — the pump
                 # done_callback may fire from any thread, and
                 # asyncio.get_event_loop() is not safe there.
@@ -1246,6 +1269,7 @@ async def _stream_langgraph_events(
                             "(no events for %.0fs)",
                             thread_id[:12], DETACHED_TTL_S,
                         )
+                        _progress["reaped"] = True
                         pump_task.cancel()
                         return
 
@@ -1277,6 +1301,7 @@ async def _stream_langgraph_events(
                                 streamed_text=content_acc,
                                 interrupted=interrupted,
                                 reply_turn_id=reply_turn_id,
+                                cut=t.cancelled() and not _progress["reaped"],
                             ),
                             name=f"sse-persist:{thread_id[:12]}",
                         )
@@ -1331,6 +1356,8 @@ async def _stream_langgraph_events(
                             continue
                         if event is None:
                             _stream_completed = True
+                            _run_cut = bool(pump_task.cancelling()) and not (
+                                _timed_out_reply or _progress["reaped"])
                             break  # stream finished
                         if isinstance(event, TurnSegment):
                             # The budget cut the run; its reply ends the turn.
@@ -1618,6 +1645,7 @@ async def _stream_langgraph_events(
                 # own ending: no reply is saved from here, nothing is judged.
                 logger.info("[SSE] thread=%s stream closed for shutdown (%d chars streamed); the turn "
                             "ends on its own", thread_id[:12], len(content_acc or ""))
+                await _durable.commit(content_acc, force=True)  # what was said so far; the turn stays open
                 yield await emit_j("done", _shutdown_done_payload())
                 return
 
@@ -1816,7 +1844,7 @@ async def _stream_langgraph_events(
                                     exc_info=True,
                                 )
                         # Paused mid-graph but no parseable HITL payload
-                        if not interrupted and not content_acc:
+                        if not interrupted and not content_acc and not _run_cut:
                             logger.warning(
                                 "[SSE] Graph paused (next=%s) without HITL payload "
                                 "thread=%s — emitting recovery notice",
@@ -1837,7 +1865,7 @@ async def _stream_langgraph_events(
             # (skipped when the stream itself crashed — the error frame above
             # already told the client the turn failed; don't stack a second
             # generic notice on top of it)
-            if not content_acc and not interrupted and not stream_error:
+            if not content_acc and not interrupted and not stream_error and not _run_cut:
                 notice = (
                     "⚠️ No assistant text was returned for this turn "
                     "(model may have failed silently or only planned tools). "
@@ -1941,7 +1969,7 @@ async def _stream_langgraph_events(
                 "duration_ms": duration_ms,
                 "tokens_per_second": _rate,
                 "interrupted": interrupted,
-                "empty": (not content_acc and not interrupted),
+                "empty": (not content_acc and not interrupted and not _run_cut),
                 "content": content_acc or "",
                 "model": _done_model,
                 "turn_id": current_turn_id(),
@@ -1975,21 +2003,28 @@ async def _stream_langgraph_events(
             # not yet contain the reply it had just rendered. Awaited in a
             # thread: the order holds, and the loop serving every other
             # stream does not wait on the store's lock or Postgres.
-            await asyncio.to_thread(
-                _turn_runtime.persist_reply,
-                session_id,
-                reply_turn_id,
-                content_acc,
-                interrupted=interrupted,
-                thread_id=thread_id,
-                model=_done_model,
-                tokens=total_tokens,
-                cost=total_cost,
-                cost_known=_cost_known,
-                duration_ms=duration_ms,
-                tokens_per_second=_rate,
-                parts=pause_parts,
-            )
+            # A run cut before its first word has nothing to save: whoever cut
+            # it says on the row what became of the turn.
+            if _run_cut and not content_acc.strip():
+                from kazma_ui.reply_sink import close_reply_turn
+
+                await asyncio.to_thread(close_reply_turn, thread_id, session_id, reply_turn_id)
+            else:
+                await asyncio.to_thread(
+                    _turn_runtime.persist_reply,
+                    session_id,
+                    reply_turn_id,
+                    content_acc,
+                    interrupted=interrupted,
+                    thread_id=thread_id,
+                    model=_done_model,
+                    tokens=total_tokens,
+                    cost=total_cost,
+                    cost_known=_cost_known,
+                    duration_ms=duration_ms,
+                    tokens_per_second=_rate,
+                    parts=pause_parts,
+                )
             if interrupted:
                 # Pause is not a finished turn. Journal the card; do not
                 # emit terminal done. Attached clients wait; approve JSON
@@ -2053,7 +2088,10 @@ async def _stream_langgraph_events(
                 yield await emit_j("snapshot", _snapshot_info)
 
         except asyncio.CancelledError:
-            logger.info("SSE stream cancelled by client disconnect (thread=%s)", thread_id)
+            # A resumed run that was stopped leaves here. What it said since
+            # the last checkpoint is saved first: nothing else has it.
+            logger.info("SSE stream cancelled (thread=%s)", thread_id)
+            await _durable.commit(content_acc, force=True)
             raise
 
         except ThreadEnded:
@@ -2098,6 +2136,10 @@ async def _stream_langgraph_events(
                 interrupted=interrupted,
                 thread_id=thread_id,
                 allow_shrink=False,
+                # The stretches are in their places already. The whole run as
+                # one text does not start with the turn's earlier ones, and
+                # was kept beside them.
+                parts=[] if _durable.holds_text else None,
             )
             yield await emit_j("error", {"content": sanitize_error(exc)})
     finally:

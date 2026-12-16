@@ -107,6 +107,20 @@ def test_the_swarm_card_is_not_offered_for_a_cut_command() -> None:
     assert advised.complete is True and "chars hidden" in advised.text
 
 
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_a_restore_whose_list_is_cut_is_deny_only(lang) -> None:
+    """Its arguments are the files it changes: a hidden line can be a delete."""
+    from kazma_core.swarm.approval_card import render_arguments
+
+    changes = [f"write src/module_{i:03}/a_file_with_a_long_name.py (120 -> 118 lines)" for i in range(200)]
+    whole = {"checkpoint_id": "c1", "changes": changes[:2]}
+    cut = {"checkpoint_id": "c1", "changes": [*changes, "delete src/the_only_copy.py"]}
+    assert _offers_approve(_prompt(_card("file_restore", whole, lang)))
+    assert not _offers_approve(_prompt(_card("file_restore", cut, lang)))
+    assert render_arguments(json.dumps(whole), tool="file_restore").complete is True
+    assert render_arguments(json.dumps(cut), tool="file_restore").complete is False
+
+
 # ── gate: every tool that runs a command or code ─────────────────────────
 
 

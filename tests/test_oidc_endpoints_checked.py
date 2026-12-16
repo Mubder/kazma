@@ -135,8 +135,8 @@ def _http(status: str, body: bytes = b"{}", *headers: str) -> bytes:
 
 
 def _own_network(monkeypatch, *hosts: str) -> None:
-    monkeypatch.setattr("kazma_core.security.ssrf.resolves_to_own_network",
-                        lambda url: httpx.URL(url).host in hosts)
+    monkeypatch.setattr("kazma_core.security.ssrf.own_network_addresses",
+                        lambda url: ("127.0.0.1",) if httpx.URL(url).host in hosts else ())
 
 
 async def test_a_provider_on_the_owners_network_is_asked_directly(monkeypatch):
@@ -147,6 +147,27 @@ async def test_a_provider_on_the_owners_network_is_asked_directly(monkeypatch):
                                      "token endpoint", data={"code": "c"})
     assert answer.json() == {"ok": 1}
     assert b"code=c" in server.got[0]
+
+
+async def test_it_is_asked_at_the_address_that_was_checked(monkeypatch):
+    """The name is looked up once. It does not resolve here at all: a second
+    lookup, by the client, is the one that could answer a metadata address."""
+    async with _Server(_http("200 OK", json.dumps({"ok": 1}).encode())) as server:
+        issuer = f"http://idp.owner-network.invalid:{server.port}"
+        _own_network(monkeypatch, "idp.owner-network.invalid")
+        answer = await _oidc_request("GET", f"{issuer}/jwks", _cfg(monkeypatch, issuer), "key set")
+    assert answer.json() == {"ok": 1}
+    assert f"host: idp.owner-network.invalid:{server.port}".encode() in server.got[0].lower()
+
+
+async def test_an_address_that_does_not_answer_is_not_the_last_word(monkeypatch):
+    """``localhost`` is ::1 and 127.0.0.1, and a provider may listen on one."""
+    async with _Server(_http("200 OK", json.dumps({"ok": 1}).encode())) as server:
+        issuer = f"http://localhost:{server.port}"
+        monkeypatch.setattr("kazma_core.security.ssrf.own_network_addresses",
+                            lambda _url: ("127.0.0.2", "127.0.0.1"))
+        answer = await _oidc_request("GET", f"{issuer}/jwks", _cfg(monkeypatch, issuer), "key set")
+    assert answer.json() == {"ok": 1}
 
 
 async def test_its_redirect_is_not_followed(monkeypatch):

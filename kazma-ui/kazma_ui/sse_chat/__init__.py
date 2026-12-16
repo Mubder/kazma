@@ -1540,7 +1540,6 @@ def create_sse_chat_router(
 
         # ── Stream the response ────────────────────────────────────
         async def _event_generator() -> AsyncGenerator[str, None]:
-            content_acc = ""
             # Stamp active model on the assistant bubble for reload / meta.
             _turn_model = requested_model
             if not _turn_model:
@@ -1559,75 +1558,43 @@ def create_sse_chat_router(
                     )
                 except Exception:
                     _turn_model = ""
-            # Temporary message dict for incremental persistence. Carries
-            # ``ts`` from creation so every append path (incremental, final,
-            # detached) produces the same row shape — mixed shapes surfaced
-            # as ts-less duplicate rows after restarts (2026-08-26).
-            from datetime import UTC as _UTC_C
-            from datetime import datetime as _dtc
-
-            temp_assistant_msg: dict[str, Any] = {
-                "role": "assistant",
-                "content": "",
-                "ts": _dtc.now(_UTC_C).isoformat(),
-            }
-            if _turn_model:
-                temp_assistant_msg["model"] = _turn_model
             # CoT / activity log for this turn (tools + status), persisted with
             # the assistant message so reloads / session switches restore the
             # workbench panel instead of showing a blank transcript.
             activity_log: list[dict[str, Any]] = []
 
-            def _persist_now(*, final: str | None = None, open_turn: bool = True) -> None:
-                """Flush in-progress text into this turn's reply row.
+            def _stamp_row(*, open_turn: bool) -> None:
+                """Put what this request knows of the turn on its reply row:
+                the model it ran with, its usage, its activity. Never its text.
 
-                Turn-keyed upsert: repeated calls update the same row, so it
-                no longer matters whether this ran before the detached
-                callback did. The old version appended on first call and
-                overwrote ``messages[-1]`` after — and since it only fired
-                on ``len(content_acc) % 50 == 0``, a single 125-char
-                backfilled chunk skipped it entirely and let two other
-                writers each append their own row (2026-08-28 duplicates).
+                The run saves its own words, each stretch in its place
+                (``DurablePresentation``), before it journals them as final.
+                This request reads them from the journal, run after run
+                together, and it saved that buffer too until 2026-12-16: the
+                answer landed where the words before an approval were, and a
+                steered answer was stored three times.
                 """
-                if _paused_here:
-                    return  # its runs save the text (see _paused_here)
-                from kazma_ui.turn_document import activity_of, parts_from_stream, text_of
-
-                streamed = str(content_acc or "")
-                hop = final if final is not None else ""
-                parts = parts_from_stream(
-                    streamed=streamed,
-                    final=hop or streamed,
-                    activity=activity_log or None,
-                )
-                body = text_of(parts) or hop or streamed
                 _persist_reply(
                     session_id,
                     _reply_turn,
-                    body,
+                    "",
                     interrupted=open_turn,
-                    pending=not str(body or "").strip(),
-                    activity=activity_of(parts) or activity_log or None,
-                    parts=parts,
-                    streamed_text=streamed,
+                    pending=open_turn,
+                    activity=activity_log or None,
+                    parts=[],
                     model=turn_usage.get("model") or _turn_model or None,
                     run_model=_turn_model or None,
+                    tokens=turn_usage.get("tokens"),
+                    cost=turn_usage.get("cost"),
+                    cost_known=turn_usage.get("cost_known"),
+                    tokens_per_second=turn_usage.get("tokens_per_second"),
                     thread_id=thread_id,
                 )
 
             # Per-turn usage captured from the done/turn_complete frame so the
             # final persist can stamp it on the assistant message (reload stats).
             turn_usage: dict[str, Any] = {}
-            # Chars already flushed to the store by _persist_now.
-            _flushed_at = [0]
-            _terminal_received = False
-            # The turn waited for an approval while this request read it. Its
-            # runs save their own text, each stretch in its place
-            # (DurablePresentation); this buffer is all of them run together,
-            # and writing it put the answer where the words before the
-            # question were (live 2026-12-16). From then on this request only
-            # stamps the turn's usage.
-            _paused_here = False
+            _drive: asyncio.Task | None = None
 
             try:
                 # CQRS: the graph runs in a shielded background task that
@@ -1721,27 +1688,11 @@ def create_sse_chat_router(
                         yield frame
                         return
 
-                    # Accumulate content + record CoT activity
-                    if ev_type == "token":
-                        token_text = str(data.get("content", "") or "")
-                        content_acc += token_text
-                        temp_assistant_msg["content"] += token_text
-
-                        # Flush every ~50 chars of GROWTH. The old
-                        # ``len(content_acc) % 50 == 0`` test only fired when
-                        # the running length landed exactly on a multiple of
-                        # 50, so a reply delivered as one backfilled chunk
-                        # (125 chars → 125 % 50 == 25) never flushed at all.
-                        if len(content_acc) - _flushed_at[0] >= 50:
-                            _flushed_at[0] = len(content_acc)
-                            await asyncio.to_thread(_persist_now)
-                    elif ev_type in ("tool_call", "tool_result", "status_update"):
+                    if ev_type in ("tool_call", "tool_result", "status_update"):
                         _record_frame_activity(activity_log, ev_type, data)
                     elif ev_type in ("approval_required", "hitl"):
-                        if isinstance(data, dict):
-                            _paused_here = True
-                            if str(data.get("state") or "pending") == "pending":
-                                turn_usage["interrupted"] = True
+                        if isinstance(data, dict) and str(data.get("state") or "pending") == "pending":
+                            turn_usage["interrupted"] = True
                     elif ev_type in ("done", "turn_complete"):
                         if data.get("tokens") is not None:
                             turn_usage["tokens"] = data.get("tokens")
@@ -1756,61 +1707,18 @@ def create_sse_chat_router(
                         # requested: live said "harness", reload "harness-model".
                         if data.get("model"):
                             turn_usage["model"] = str(data.get("model"))
-                        # A turn that paused for approval is NOT finished —
+                        # A turn that paused for approval is NOT finished --
                         # its row must stay open so the approve request can
-                        # find it after a restart.
-                        if data.get("interrupted"):
-                            turn_usage["interrupted"] = True
-                        # Terminal frame is SoT for the *text* part. Keep the
-                        # token buffer as streamed working notes so a shorter
-                        # final hop cannot erase them.
-                        done_text = str(data.get("content") or "")
-                        if done_text.strip():
-                            temp_assistant_msg["content"] = done_text.strip()
-                        if not data.get("interrupted"):
-                            _terminal_received = True
-                            # An approval answered while this stream read on:
-                            # the turn is over, whatever it waited for before.
-                            turn_usage["interrupted"] = False
-                            # A subscriber's final token flush can race the
-                            # pump's terminal write. Reassert terminal text
-                            # before yielding done; clients may close here.
-                            await asyncio.to_thread(
-                                _persist_now, final=done_text, open_turn=False,
-                            )
+                        # find it after a restart -- and neither is one Kazma
+                        # restarts under. Any other end is the turn's, whatever
+                        # it waited for before.
+                        turn_usage["interrupted"] = bool(
+                            data.get("interrupted") or data.get("stopped_for_shutdown"))
 
                     yield frame
 
-                # The streamer already wrote the reply before emitting `done`.
-                # This upsert stamps parts + CoT activity + usage onto the
-                # SAME row. Streamed notes stay in ``reasoning``; the hop
-                # in ``text``.
-                done_body = str(temp_assistant_msg.get("content") or "") or content_acc
-                if done_body or activity_log or _paused_here:
-                    from kazma_ui.turn_document import activity_of, parts_from_stream, text_of
-
-                    parts = [] if _paused_here else parts_from_stream(
-                        streamed=content_acc,
-                        final=done_body,
-                        activity=activity_log or None,
-                    )
-                    await asyncio.to_thread(
-                        _persist_reply,
-                        session_id,
-                        _reply_turn,
-                        "" if _paused_here else text_of(parts) or done_body,
-                        interrupted=bool(turn_usage.get("interrupted")),
-                        activity=activity_of(parts) or activity_log or None,
-                        parts=parts,
-                        streamed_text=content_acc,
-                        model=turn_usage.get("model") or _turn_model or None,
-                        run_model=_turn_model or None,
-                        tokens=turn_usage.get("tokens"),
-                        cost=turn_usage.get("cost"),
-                        cost_known=turn_usage.get("cost_known"),
-                        tokens_per_second=turn_usage.get("tokens_per_second"),
-                        thread_id=thread_id,
-                    )
+                # The run wrote the reply before it journaled `done`.
+                await asyncio.to_thread(_stamp_row, open_turn=bool(turn_usage.get("interrupted")))
 
             except asyncio.CancelledError:
                 # The client went away: a reload, a tab switch, or the approval
@@ -1819,26 +1727,18 @@ def create_sse_chat_router(
                 logger.info(
                     "SSE client left session=%s; the turn keeps running detached", session_id
                 )
-                # Flush whatever partial content we have so the user's question
-                # isn't left without an answer on reload. The turn stays OPEN:
-                # the pump is detached and still running, and its callback
-                # writes the real final answer into this same row.
-                #
-                # The previous version walked backwards for "the last
-                # assistant message anywhere" and overwrote it — on a turn
-                # that had not yet written a row of its own, that target was
-                # the PREVIOUS turn's answer, silently replacing good history
-                # with a fragment.
-                # Once done was observed, the stream buffer is superseded.
-                # A late disconnect flush must not replace the final reply
-                # with narration or two copies emitted by a model recheck.
-                if not _terminal_received:
-                    await asyncio.to_thread(_persist_now, open_turn=True)
+                # The run is detached and saves its own reply: what is missing
+                # on the row is the model it runs with. The turn stays open,
+                # unless it has ended (or been stopped) already.
+                await asyncio.to_thread(
+                    _stamp_row, open_turn=_reply_sink.current_reply_turn(thread_id) == _reply_turn)
                 raise
 
             except Exception as exc:
                 logger.error("SSE generator error: %s", exc, exc_info=True)
-                await asyncio.to_thread(_persist_now, open_turn=False)
+                if _drive is None:  # nothing runs that would close it
+                    await asyncio.to_thread(
+                        _reply_sink.close_reply_turn, thread_id, session_id, _reply_turn)
                 yield _sse_frame("error", {"content": sanitize_error(exc)})
 
         async def _guarded_events() -> AsyncGenerator[str, None]:
@@ -2682,7 +2582,9 @@ def create_sse_chat_router(
             waiting = await asyncio.to_thread(thread_has_live_gate, thread_id)
             if waiting and not _stopped_turn:  # a restart since it asked: its row names it
                 _stopped_turn = await asyncio.to_thread(resolve_reply_turn, thread_id, session_id)
-            if task is not None or _stopped_turn:
+            # A turn with no run, no question and no pause has finished: its
+            # answer is being saved right now, and nothing was stopped.
+            if _stopped_turn and (task is not None or waiting or is_thread_paused(thread_id)):
                 from kazma_ui.hitl_gate_bridge import abort_thread_hitl
 
                 await abort_thread_hitl(thread_id, session_id=session_id)  # never raises
