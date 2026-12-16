@@ -79,7 +79,7 @@ NOT_REPOSITORY_FILES = {
     "manifest.yml": "a skill manifest's accepted name",
     "ar.json": "named to say there are no such files",
     "en.json": "named to say there are no such files",
-    # the website's repository (Mubder/KazmaAI)
+    # the website's repository (KazmaAI/KazmaAI)
     "src/data/metrics.json": "kazma.ai's file",
     "src/data/docs-sync.json": "kazma.ai's file",
     "src/plugins/check-internal-links.mjs": "kazma.ai's file",
