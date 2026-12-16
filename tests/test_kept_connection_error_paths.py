@@ -202,6 +202,44 @@ async def test_write_transaction_commits_the_group_or_none_of_it(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_cancellation_on_begin_releases_the_connection(tmp_path, monkeypatch):
+    """The SQLite worker can finish BEGIN after the caller lost its wait."""
+    import asyncio
+
+    import aiosqlite
+
+    from kazma_core.db.sqlite_session import write_transaction
+
+    path = tmp_path / "cancelled.db"
+    db = await aiosqlite.connect(path, isolation_level=None)
+    try:
+        execute = db.execute
+
+        async def lost_acknowledgement(sql):
+            await execute(sql)
+            raise asyncio.CancelledError
+
+        with monkeypatch.context() as patch:
+            patch.setattr(db, "execute", lost_acknowledgement)
+            with pytest.raises(asyncio.CancelledError):
+                async with write_transaction(db):
+                    pytest.fail("the cancelled caller must not start its work")
+        assert not db.in_transaction and _write_lock_free(path)
+        async with write_transaction(db):
+            await db.execute("CREATE TABLE next_group (a)")
+
+        # A rejected nested BEGIN must not roll back someone else's work.
+        await db.execute("BEGIN IMMEDIATE")
+        with pytest.raises(sqlite3.OperationalError):
+            async with write_transaction(db):
+                pytest.fail("unexpected nested write")
+        assert db.in_transaction
+        await db.rollback()
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
 async def test_two_groups_on_one_connection_wait_for_each_other(tmp_path):
     """In autocommit mode a second BEGIN on a connection whose first group is
     still open fails; write_transaction makes the second group wait."""
