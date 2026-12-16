@@ -8935,6 +8935,7 @@
   }
 
   var capacityVersion = 0;
+  var contextVersion = 0;
   function showCapacityFailure(status, failed) {
     var notice = document.getElementById('capacity-notice');
     if (notice) notice.hidden = !failed;
@@ -8968,6 +8969,7 @@
     var sid = chatSessionId;
     if (!sid || !status) return;
     var version = ++capacityVersion;
+    var context = contextVersion;
     function unavailable() {
       if (status.isConnected && version === capacityVersion && sid === chatSessionId) {
         showCapacityFailure(status, true);
@@ -8979,8 +8981,10 @@
       // read says nothing about whether this page created the chat.
       if (!snap || !snap.ok) return unavailable();
       showCapacityFailure(status, false);
-      _contextRead = snap.context || null;
-      updateContextBadge();
+      if (context === contextVersion) {  // no newer read of the number alone
+        _contextRead = snap.context || null;
+        updateContextBadge();
+      }
       if (status) {
         var bits = [];
         if (snap.plan_active) bits.push(ti('plan', 'Plan'));
@@ -9168,8 +9172,22 @@
     if (_contextReadTimer) clearTimeout(_contextReadTimer);
     _contextReadTimer = setTimeout(function() {
       _contextReadTimer = null;
-      refreshCapacity();
+      _readContext();
     }, 350);
+  }
+
+  /** The number alone. A read of the whole bar holds its mode buttons until it
+   *  answers (chat_slash.js): after every reply they went dead once more, and
+   *  a click in that moment did nothing. No mode changes because a turn ended. */
+  function _readContext() {
+    var sid = chatSessionId;
+    if (!sid) return;
+    var version = ++contextVersion;
+    window.kazmaGetJson('/api/chat/capacity?session_id=' + encodeURIComponent(sid), { unwatched: true }).then(function(snap) {
+      if (version !== contextVersion || sid !== chatSessionId) return;
+      _contextRead = (snap && snap.ok && snap.context) || null;
+      updateContextBadge();
+    });
   }
 
   /**

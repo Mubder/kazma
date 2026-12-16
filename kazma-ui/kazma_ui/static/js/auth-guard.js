@@ -146,10 +146,11 @@
 
     // Consumers of the same read (for example a command menu and its
     // toolbar) share the request, including its start and failure. A page
-    // registers only its own endpoint and releases it on navigation.
+    // registers only its own endpoint and releases it on navigation. A read
+    // with {unwatched: true} is nobody's but its caller's.
     var readers = new Map();
     window.kazmaGetJson = async function (url, init) {
-        var start = readers.get(String(url).split("?")[0]);
+        var start = init && init.unwatched ? null : readers.get(String(url).split("?")[0]);
         var finish;
         // A page leaving during a read cannot change the fetch result.
         try { if (start) finish = start(); } catch (e) { /* observer detached */ }
