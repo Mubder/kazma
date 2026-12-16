@@ -363,10 +363,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "متوقف — أُنفق ${amount}، وتجاوز صمت المستخدم الحد",
         "en": "Halted — ${amount} spent, user silence exceeded",
     },
-    "dashboard.headroom": {
-        "ar": "هامش متاح",
-        "en": "headroom",
-    },
     "dashboard.headroom_remaining": {
         "ar": "${amount} متبقية من الميزانية",
         "en": "${amount} headroom remaining",
@@ -718,10 +714,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "dashboard.no_sessions": {
         "ar": "لا توجد جلسات",
         "en": "No sessions",
-    },
-    "dashboard.no_cost_threshold": {
-        "ar": "لم يبلغ أي حد للتكلفة",
-        "en": "No cost threshold reached",
     },
     "dashboard.no_traces": {
         "ar": "لا توجد تتبعات بعد",

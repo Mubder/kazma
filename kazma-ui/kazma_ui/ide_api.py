@@ -137,10 +137,10 @@ def create_ide_router() -> APIRouter:
             logger.warning("[ide_api] apply_patch_set failed: %s", exc)
             return {"ok": False, "error": safe_error(exc)}
 
-    # The checkpoint routes read and write files and the checkpoint store:
-    # plain defs, in FastAPI's threadpool (AGENTS §35). A restore writes only
-    # a file the checkpoint holds, through the store (check_path_access, the
-    # file's own line endings).
+    # The two reads are plain defs, in FastAPI's threadpool (AGENTS §35): they
+    # read files and the checkpoint store. A restore is a change like a save:
+    # IdeService asks the file_restore tool, which asks for an approval (they
+    # wrote straight to the store, with none, until 2026-12-16).
     @router.get("/checkpoints")
     def list_checkpoints() -> dict[str, Any]:
         from kazma_core.ide.file_checkpoints import get_file_checkpoint_store
@@ -162,14 +162,18 @@ def create_ide_router() -> APIRouter:
             return {"ok": False, "error": "unknown checkpoint"}
         return {"ok": True, **review}
 
+    async def _restored(checkpoint_id: str, path: str = "", hunk_index: int = -1) -> dict[str, Any]:
+        try:
+            return await (await _service()).restore_file_checkpoint(checkpoint_id, path, hunk_index)
+        except Exception as exc:
+            return _restore_failure(exc)
+
     @router.post("/checkpoints/{checkpoint_id}/restore-hunk")
-    def restore_hunk(checkpoint_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    async def restore_hunk(checkpoint_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
         """Undo one hunk of a file the checkpoint holds.
 
         It wrote any path the request named, in text mode, until 2026-10-01.
         """
-        from kazma_core.ide.file_checkpoints import get_file_checkpoint_store
-
         path = str(payload.get("path") or "").strip()
         try:
             idx = int(payload.get("hunk_index"))
@@ -177,32 +181,20 @@ def create_ide_router() -> APIRouter:
             return {"ok": False, "error": "Missing hunk_index"}
         if not path:
             return {"ok": False, "error": "Missing 'path'"}
-        try:
-            restored = get_file_checkpoint_store().restore_hunk(checkpoint_id, path, idx)
-        except (OSError, UnicodeDecodeError, ValueError) as exc:
-            return _restore_failure(exc)
-        return {"ok": True, "path": restored, "hunk_index": idx}
+        if idx < 0:
+            return {"ok": False, "error": "hunk_index out of range"}
+        return {**await _restored(checkpoint_id, path, idx), "path": path, "hunk_index": idx}
 
     @router.post("/checkpoints/{checkpoint_id}/restore-path")
-    def restore_one_path(checkpoint_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
-        from kazma_core.ide.file_checkpoints import get_file_checkpoint_store
-
+    async def restore_one_path(checkpoint_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
         path = str(payload.get("path") or "").strip()
         if not path:
             return {"ok": False, "error": "Missing 'path'"}
-        try:
-            restored = get_file_checkpoint_store().restore_one(checkpoint_id, path)
-            return {"ok": True, "path": restored, "checkpoint_id": checkpoint_id}
-        except Exception as exc:
-            return _restore_failure(exc)
+        return {**await _restored(checkpoint_id, path), "path": path}
 
     @router.post("/checkpoints/{checkpoint_id}/restore")
     async def restore_checkpoint_route(checkpoint_id: str) -> dict[str, Any]:
-        try:
-            return await (await _service()).restore_file_checkpoint(checkpoint_id)
-        except Exception as exc:
-            logger.warning("[ide_api] restore checkpoint failed: %s", exc)
-            return {"ok": False, "error": safe_error(exc)}
+        return await _restored(checkpoint_id)
 
     # ── POST /api/ide/delete ───────────────────────────────────────────
     @router.post("/delete")

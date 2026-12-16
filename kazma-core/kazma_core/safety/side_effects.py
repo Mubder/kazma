@@ -188,6 +188,8 @@ _PROF: dict[str, tuple[EffectKind, SemanticTier, str | None, tuple[str, ...]]] =
                     ("path",)),
     "file_delete": (EffectKind.WRITE_FS, SemanticTier.CRITICAL, "mutate_fs",
                     ("path", "op")),
+    "file_restore": (EffectKind.WRITE_FS, SemanticTier.CRITICAL, "mutate_fs",
+                     ("checkpoint_id", "path", "op")),
     "file_read": (EffectKind.READ, SemanticTier.NONE, None, ()),
     "mcp_list_resources": (EffectKind.READ, SemanticTier.NONE, None, ()),
     "mcp_read_resource": (EffectKind.READ, SemanticTier.NONE, None, ()),

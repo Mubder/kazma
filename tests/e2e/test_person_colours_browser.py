@@ -114,7 +114,7 @@ def _check_shared_page(pg, lang: str, *, mine: str, theirs_text: str, mine_text:
         assert own["right"] < other["left"] + 1, rows
     else:
         assert own["left"] > other["right"] - 1, rows
-    assert pg.evaluate(KAZMA_TAG) == '"Kazma"'
+    assert pg.evaluate(KAZMA_TAG) == f'"{_t("chat.welcome_title", lang)}"'
 
 
 @pytest.mark.parametrize("lang", ["en", "ar"])

@@ -374,3 +374,12 @@ def test_planted_remount_fails_the_mount_count(harness: Harness) -> None:
             assert not (set(seen_ids) <= last_ids), (seen_ids, last_ids)
         finally:
             browser.close()
+
+
+# ── A later turn's own words (2026-12-16) ────────────────────────────
+
+from tests.e2e._later_turn_browser_cases import LaterTurnCases  # noqa: E402
+
+
+class TestLaterTurn(LaterTurnCases):
+    """A second turn that pauses, is approved or is stopped."""

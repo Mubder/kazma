@@ -281,7 +281,33 @@ def snapshot_capacity(thread_id: str) -> dict[str, Any]:
         plan_active = is_plan_mode(thread_id)
     except Exception:
         plan_active = False
-    return _capacity_fields(thread_id, budgets, preset, yolo_st, plan_active=plan_active, draft=False)
+    fields = _capacity_fields(thread_id, budgets, preset, yolo_st, plan_active=plan_active, draft=False)
+    fields["context"] = _context_size(thread_id)
+    return fields
+
+
+def _context_size(thread_id: str) -> dict[str, int] | None:
+    """What the chat's last model call was sent: ``{"prompt_tokens",
+    "cached_tokens"}`` as its provider counted them, the instructions, the
+    tools and the memory included. The bar counted the visible text alone:
+    760 for a chat whose calls sent 13,500 (2026-12-16).
+
+    None when no call is known to be this conversation's: none was answered,
+    the provider counted nothing, or the conversation was cleared since (its
+    first message is newer than the call). Blocking: the ledger and the chat
+    store."""
+    from kazma_core.observability.llm_ledger import last_chat_prompt
+
+    call = last_chat_prompt(thread_id)
+    if call is None:
+        return None
+    from kazma_core.memory.chat_history import epoch_of
+    from kazma_core.sessions.directory import chat_began
+
+    began = chat_began(thread_id)
+    if began is None or began > (epoch_of(call["at"]) or 0.0):
+        return None
+    return {"prompt_tokens": call["prompt_tokens"], "cached_tokens": call["cached_tokens"]}
 
 
 def draft_capacity() -> dict[str, Any]:
@@ -347,6 +373,7 @@ def _capacity_fields(
         "yolo_allowed": can_grant,
         "yolo_remaining_seconds": yolo_st.get("remaining_seconds") if active else None,
         "plan_active": bool(plan_active),
+        "context": None,
         "draft": draft,
     }
 

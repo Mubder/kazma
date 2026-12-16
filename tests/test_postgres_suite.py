@@ -302,8 +302,8 @@ def test_a_second_job_runs_the_pgvector_tests():
     postgres:18 live runs."""
     ci = CI.read_text(encoding="utf-8")
     plain, vector = _job(ci, "postgres"), _job(ci, "pgvector")
-    assert "image: postgres:18" in plain and "pgvector" not in plain.split("steps:")[0]
-    assert re.search(r"image: pgvector/pgvector:[\w.-]+@sha256:[0-9a-f]{64}\n", vector), "pin it by digest"
+    assert re.search(r"image: mirror\.gcr\.io/library/postgres:18\s", plain) and "pgvector" not in plain.split("steps:")[0]
+    assert re.search(r"image: mirror\.gcr\.io/pgvector/pgvector:[\w.-]+@sha256:[0-9a-f]{64}\n", vector), "pin it by digest"
     # -rP: the benchmark's measurement (both search modes) is printed in the log.
     assert "run: python scripts/postgres_suite.py --marker pgvector -rP" in vector
     assert 'KAZMA_TEST_ALLOW_REAL_DB: "1"' in vector
@@ -599,7 +599,7 @@ def test_a_job_runs_the_second_lock_on_pgvector():
     not skip there."""
     ci = CI.read_text(encoding="utf-8")
     job, vector = _job(ci, "second-lock-pgvector"), _job(ci, "pgvector")
-    image = re.search(r"image: (pgvector/pgvector:[\w.-]+@sha256:[0-9a-f]{64})\n", job)
+    image = re.search(r"image: (mirror\.gcr\.io/pgvector/pgvector:[\w.-]+@sha256:[0-9a-f]{64})\n", job)
     assert image and image.group(1) in vector, "the pgvector job's image, pinned by digest"
     assert job.count("run: python scripts/postgres_suite.py --set second_lock") == 2
     assert "KAZMA_TEST_SECOND_LOCK: armed" in job and 'KAZMA_TEST_ALLOW_REAL_DB: "1"' in job

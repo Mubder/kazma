@@ -2343,6 +2343,7 @@ async def supervisor_node(
                 # one is the supervisor's clock (retries and their waits too).
                 generation_ms=generation_ms_of(reply),
                 generation_tokens=generation_tokens_of(reply),
+                chat_prompt=True,
             )
         except Exception:
             logger.warning("[Supervisor] Could not record model usage", exc_info=True)

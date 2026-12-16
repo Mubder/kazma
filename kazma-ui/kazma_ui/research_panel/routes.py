@@ -669,8 +669,10 @@ def create_research_router() -> APIRouter:
             finally:
                 unsubscribe_progress(session_id, q)
 
+        from kazma_ui.live_connections import ends_with_access
+
         return StreamingResponse(
-            event_gen(),
+            ends_with_access(event_gen(), what="research"),
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-cache",

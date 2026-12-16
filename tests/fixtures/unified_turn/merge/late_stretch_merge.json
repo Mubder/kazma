@@ -1,0 +1,299 @@
+{
+ "_doc": "A turn's parts written in the order they really arrive, merged one write after another, in BOTH languages (turn_document.py:merge_parts and turn_document.js:mergeParts). Live 2026-12-16: a run resumed after an approval saves the finished answer before its own steps arrive; the answer took the next step's number, that step's words were lost and the answer was printed twice. `texts` is every text part in order; `order` is every part's type in order.",
+ "cases": [
+  {
+   "name": "the answer written before the run's own steps goes on to the end",
+   "writes": [
+    [
+     {
+      "type": "text",
+      "text": "I will write it.",
+      "stretch": 0
+     },
+     {
+      "type": "hitl",
+      "tool": "file_write",
+      "interrupt_id": "g1",
+      "state": "approved"
+     }
+    ],
+    [
+     {
+      "type": "text",
+      "text": "The note is written. Nothing else was changed."
+     }
+    ],
+    [
+     {
+      "type": "tool",
+      "name": "file_list",
+      "call_id": "a",
+      "state": "done"
+     }
+    ],
+    [
+     {
+      "type": "tool",
+      "name": "file_list",
+      "call_id": "a",
+      "state": "done"
+     },
+     {
+      "type": "text",
+      "text": "Now the folder.",
+      "stretch": 1
+     },
+     {
+      "type": "tool",
+      "name": "file_list",
+      "call_id": "b",
+      "state": "running"
+     }
+    ],
+    [
+     {
+      "type": "tool",
+      "name": "file_list",
+      "call_id": "a",
+      "state": "done"
+     },
+     {
+      "type": "text",
+      "text": "Now the folder.",
+      "stretch": 1
+     },
+     {
+      "type": "tool",
+      "name": "file_list",
+      "call_id": "b",
+      "state": "done"
+     },
+     {
+      "type": "text",
+      "text": "The note is written. Nothing else was changed.",
+      "stretch": 2
+     }
+    ]
+   ],
+   "texts": [
+    "I will write it.",
+    "Now the folder.",
+    "The note is written. Nothing else was changed."
+   ],
+   "order": [
+    "text",
+    "hitl",
+    "tool",
+    "text",
+    "tool",
+    "text"
+   ]
+  },
+  {
+   "name": "the run's own stretch with the same words keeps the place",
+   "writes": [
+    [
+     {
+      "type": "text",
+      "text": "I will write it.",
+      "stretch": 0
+     },
+     {
+      "type": "hitl",
+      "tool": "file_write",
+      "interrupt_id": "g1",
+      "state": "approved"
+     }
+    ],
+    [
+     {
+      "type": "text",
+      "text": "The note is written. Nothing else was changed."
+     }
+    ],
+    [
+     {
+      "type": "tool",
+      "name": "file_list",
+      "call_id": "a",
+      "state": "done"
+     },
+     {
+      "type": "text",
+      "text": "The note is written. Nothing else was changed.",
+      "stretch": 1
+     }
+    ]
+   ],
+   "texts": [
+    "I will write it.",
+    "The note is written. Nothing else was changed."
+   ],
+   "order": [
+    "text",
+    "hitl",
+    "text",
+    "tool"
+   ]
+  },
+  {
+   "name": "an answer that arrives last does not push a step out",
+   "writes": [
+    [
+     {
+      "type": "text",
+      "text": "I will write it.",
+      "stretch": 0
+     },
+     {
+      "type": "hitl",
+      "tool": "file_write",
+      "interrupt_id": "g1",
+      "state": "approved"
+     },
+     {
+      "type": "tool",
+      "name": "file_list",
+      "call_id": "a",
+      "state": "done"
+     },
+     {
+      "type": "text",
+      "text": "Now the folder.",
+      "stretch": 1
+     },
+     {
+      "type": "tool",
+      "name": "file_list",
+      "call_id": "b",
+      "state": "done"
+     }
+    ],
+    [
+     {
+      "type": "text",
+      "text": "The note is written. Nothing else was changed."
+     }
+    ]
+   ],
+   "texts": [
+    "I will write it.",
+    "Now the folder.",
+    "The note is written. Nothing else was changed."
+   ],
+   "order": [
+    "text",
+    "hitl",
+    "tool",
+    "text",
+    "tool",
+    "text"
+   ]
+  },
+  {
+   "name": "a snapshot's placed answer does not replace a step already shown",
+   "writes": [
+    [
+     {
+      "type": "text",
+      "text": "I will write it.",
+      "stretch": 0
+     },
+     {
+      "type": "hitl",
+      "tool": "file_write",
+      "interrupt_id": "g1",
+      "state": "approved"
+     },
+     {
+      "type": "tool",
+      "name": "file_list",
+      "call_id": "a",
+      "state": "done"
+     },
+     {
+      "type": "text",
+      "text": "Now the folder.",
+      "stretch": 1
+     },
+     {
+      "type": "tool",
+      "name": "file_list",
+      "call_id": "b",
+      "state": "done"
+     }
+    ],
+    [
+     {
+      "type": "text",
+      "text": "I will write it.",
+      "stretch": 0
+     },
+     {
+      "type": "hitl",
+      "tool": "file_write",
+      "interrupt_id": "g1",
+      "state": "approved"
+     },
+     {
+      "type": "text",
+      "text": "The note is written. Nothing else was changed.",
+      "stretch": 1,
+      "placed": true
+     }
+    ]
+   ],
+   "texts": [
+    "I will write it.",
+    "Now the folder.",
+    "The note is written. Nothing else was changed."
+   ],
+   "order": [
+    "text",
+    "hitl",
+    "tool",
+    "text",
+    "tool",
+    "text"
+   ]
+  },
+  {
+   "name": "the answer with its file receipt is the same answer",
+   "writes": [
+    [
+     {
+      "type": "text",
+      "text": "Looking.",
+      "stretch": 0
+     },
+     {
+      "type": "tool",
+      "name": "file_list",
+      "call_id": "a",
+      "state": "done"
+     },
+     {
+      "type": "text",
+      "text": "\n\nThe note is written. Nothing else was changed.",
+      "stretch": 1
+     }
+    ],
+    [
+     {
+      "type": "text",
+      "text": "The note is written. Nothing else was changed.\n\nFiles written this turn: note.md."
+     }
+    ]
+   ],
+   "texts": [
+    "Looking.",
+    "The note is written. Nothing else was changed.\n\nFiles written this turn: note.md."
+   ],
+   "order": [
+    "text",
+    "tool",
+    "text"
+   ]
+  }
+ ]
+}

@@ -406,6 +406,9 @@ TOOL_ROUTE_DOORS: dict[tuple[str, str], tuple[str, ...]] = {
     ("POST", "/api/ide/apply_patch$"): ("file_apply_patch",),
     ("POST", "/api/ide/apply_patch_set$"): ("file_apply_patch_set",),
     ("POST", "/api/ide/delete$"): ("file_delete",),
+    ("POST", "/api/ide/checkpoints/{checkpoint_id}/restore$"): ("file_restore",),
+    ("POST", "/api/ide/checkpoints/{checkpoint_id}/restore-path$"): ("file_restore",),
+    ("POST", "/api/ide/checkpoints/{checkpoint_id}/restore-hunk$"): ("file_restore",),
     ("POST", "/api/ide/swarm$"): ("dispatch_swarm",),
 }
 
@@ -571,7 +574,7 @@ ALWAYS_ON: dict[str, AlwaysOn] = {
             "arabic_translate", "task_plan", "wait_for_child_run", "update_scratchpad", "list_runs", "run_status",
             "send_file",
             "file_append", "file_apply_patch", "file_apply_patch_set", "file_delete", "file_list",
-            "file_read", "file_search", "file_write", "execute_db_query", "inspect_db_schema",
+            "file_read", "file_restore", "file_search", "file_write", "execute_db_query", "inspect_db_schema",
             "sqlite_query",
         }),
         commands=frozenset({

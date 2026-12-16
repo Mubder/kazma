@@ -1220,6 +1220,9 @@ _LOOP_STALL_HELPERS = frozenset({
     # ... and the capacity bar's draft (2026-12): the install's budgets,
     # read for a chat with nothing saved yet.
     "draft_capacity",
+    # ... and the size of the chat's last prompt it shows (2026-12-16): the
+    # call ledger and the chat store.
+    "last_chat_prompt", "chat_began",
     # ... and the gate registry's sync API (kazma_core.safety.hitl_gates,
     # SQLite, several BEGIN IMMEDIATE): async code awaits its *_async twins.
     # The journal stamped every HITL and done frame through it on the loop

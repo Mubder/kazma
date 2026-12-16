@@ -77,7 +77,7 @@ jobs:
       id-token: write
     services:
       postgres:
-        image: postgres:18
+        image: mirror.gcr.io/library/postgres:18  # Docker Hub's image (.github/actions/docker-hub-mirror)
         env:
           POSTGRES_USER: kazma
           POSTGRES_PASSWORD: kazma
@@ -167,7 +167,7 @@ jobs:
       - name: Start a throwaway Postgres the drill may stop
         run: |
           docker run -d --name kazma-drill-pg -e POSTGRES_USER=kazma -e POSTGRES_PASSWORD=kazma \
-            -e POSTGRES_DB=kazma_drill -p 5433:5432 postgres:18
+            -e POSTGRES_DB=kazma_drill -p 5433:5432 mirror.gcr.io/library/postgres:18
           for _ in $(seq 1 30); do docker exec kazma-drill-pg pg_isready -U kazma && break; sleep 2; done
       - name: Backup and restore drills
         continue-on-error: true
@@ -223,6 +223,7 @@ jobs:
           extras: test
           groups: ci-light
       - uses: ./.github/actions/coverage-setup
+      - uses: ./.github/actions/docker-hub-mirror
       - name: Build the worker image
         run: docker build -f deploy/document-worker/Dockerfile -t kazma-document-worker:ci .
       - name: Run the container-profile suite under coverage

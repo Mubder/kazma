@@ -33,7 +33,8 @@ box (`templates/components/header.html`, `sidebar.html`, `shell_menus.html`).
 | **Side menu** | **Pages** and **Chats** are two views of one column with one width: the pages in their groups (with **Find a page** and **Arrange menu**), or your chats. Drag the column's edge to resize it; Ctrl+B folds it to icons. Kazma's version shows beside its name; hover it for the build. |
 | **Account menu** | The account button at the bottom of the side menu: **My account**, **Language** (English or العربية), **Theme** (Light, Dark, System), **Keyboard Shortcuts**, **Report a problem**, **About Kazma** (the version, the build and since when Kazma has been up) and **Sign out**. The old header buttons for language, theme and help, and the old card at the foot of the side menu, are gone. |
 | **Model** | One picker, in the message box, on a desktop and on a phone: it sets the model of this chat only. The install's default model is set in Settings → Providers & Connectors → Models. The side menu has no model list. |
-| **Chat details** | Opened from the chat's title: the chat's space, model, memory, modes, budget and usage. A side panel on a desktop, a sheet on a phone. |
+| **Chat details** | Opened from the chat's title: the chat's space, model, memory, modes, budget and usage. A side panel on a desktop, a sheet on a phone. A new chat is named by its first message; a slash command never names it. |
+| **Context** | Under the message box and in **Chat details**: how many tokens the chat's last call to the model was sent, as its provider counted them (the instructions, the tools, memory and the conversation). Before the first answer, or with a provider that counts nothing, it is an estimate from the visible text and says so. |
 | **Chat bar** | Under the message box: **Memory** (in a new chat, before its first message: whether Kazma remembers it), **Read-only**, **Plan**, **Long**, **Mission** and **Reset**. Each mode turns off again with one click. A mode the server does not allow is not offered (**YOLO** and **Unrestricted** appear only where it allows them). On a phone the modes sit behind the **Modes** button. |
 
 ## Main pages
@@ -86,7 +87,7 @@ Cards are fed by the in-memory **`TraceStore`** (LLM/tool traces) plus the **cos
 
 | Card | Source | Notes |
 |------|--------|--------|
-| Total Cost | TraceStore total + cost breaker | API returns **numbers**; UI formats `$…`. Resets on process restart. |
+| Total Cost | TraceStore total + cost breaker | API returns **numbers**; UI formats `$…`. Resets on process restart. The line under it says what is left of the budget, or that it is over or halted; with no budget it is empty. |
 | Total Tokens | TraceStore | Same process lifetime as traces. |
 | Tool Calls | TraceStore (`trace_type=tool`) | Supervisor tool worker traces. |
 | Circuit Breaker | **Cost** breaker (OK / WARNING / HALTED) | Not swarm worker breakers. |

@@ -1,0 +1,15 @@
+{
+  "about": "What a new chat is called after each message sent in it. Both sides that name a chat read it: ChatSession.auto_title (tests/test_chat_titles.py) and the chat page's side list (tests/js/test_chat_titles.js). An empty title is a chat with no name yet.",
+  "cases": [
+    {"sent": ["/long on"], "title": ""},
+    {"sent": ["/long on", "Plan a trip to Failaka"], "title": "Plan a trip to Failaka"},
+    {"sent": ["/unrestricted", "/plan on", "خطط لرحلة إلى فيلكا"], "title": "خطط لرحلة إلى فيلكا"},
+    {"sent": ["/Yolo", "hello"], "title": "hello"},
+    {"sent": ["/help", "/steer! use the other file", "Fix the failing test"], "title": "Fix the failing test"},
+    {"sent": ["/notacommand at all", "hello"], "title": "hello"},
+    {"sent": ["hello", "/long on", "something else"], "title": "hello"},
+    {"sent": ["/etc/hosts has a wrong line"], "title": "/etc/hosts has a wrong line"},
+    {"sent": ["/ is the root folder, right?"], "title": "/ is the root folder, right?"},
+    {"sent": ["  What is a\nmonsoon?  "], "title": "What is a monsoon?"}
+  ]
+}

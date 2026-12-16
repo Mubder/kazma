@@ -70,7 +70,7 @@
       <div class="stat-tile-icon"><span class="ki" data-icon="dollar-sign" aria-hidden="true"></span></div>
       <div class="stat-tile-label">{{ t('dashboard.total_cost') }}</div>
       <div class="stat-tile-value" id="metric-cost">{{ cost_text }}</div>
-      <div class="dash-tile-sub" id="metric-headroom">${{ "%.4f"|format(cost_headroom) }} {{ t('dashboard.headroom') }}</div>
+      <div class="dash-tile-sub" id="metric-headroom">{{ budget_line }}</div>
     </div>
     {# The install's spend, its charts and its answer quality are the admin's
        (their handlers ask): hidden on a member's page, whose script asks
@@ -106,7 +106,6 @@
       <div class="stat-tile-icon" x-html="KazmaIcons.clock()"></div>
       <div class="stat-tile-label">{{ t('dashboard.uptime') }}</div>
       <div class="stat-tile-value" id="metric-uptime">{{ metrics.uptime }}</div>
-      <div class="dash-tile-sub" id="silence-info">{{ silence_info }}</div>
     </div>
     <div class="stat-tile tone-neutral" title="{{ t('dashboard.active_model') }}">
       <div class="stat-tile-icon"><span class="ki" data-icon="cpu" aria-hidden="true"></span></div>

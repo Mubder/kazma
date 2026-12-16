@@ -56,6 +56,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from kazma_core.chaos import InjectionTarget, chaos_injection
+from kazma_core.db.pg_helpers import store_errors
 
 from kazma_ui.session_manager import ChatDeleted
 
@@ -123,6 +124,8 @@ CLIENT_ROW_FIELDS: tuple[str, ...] = (
     "run_model",
     # The account that wrote a user row (Spaces S1-08, :func:`authored`).
     "author",
+    # True: a person stopped the turn (:func:`mark_reply_stopped`).
+    "stopped",
 )
 
 #: Row fields kept for the server alone, and why.
@@ -405,7 +408,43 @@ def close_reply_turn(thread_id: str, session_id: str = "", turn_id: str = "") ->
         logger.debug("[reply_sink] close_reply_turn failed", exc_info=True)
 
 
-def _thread_has_live_gate(thread_id: str) -> bool:
+def mark_reply_stopped(session_id: str, thread_id: str, turn_id: str) -> bool:
+    """Close the turn a person stopped, and say so on its row.
+
+    A stopped turn was closed like any other: a reload called it "Completed"
+    (live 2026-12-16). *turn_id* is the turn that was open when Stop was
+    pressed; its run's own ending may have closed the row since. A turn cut
+    before its first word has no row yet and gets one. True when the row
+    says stopped. Blocking; never raises.
+    """
+    if not session_id or not turn_id:
+        return False
+    try:
+        with _store().transact(session_id) as sess:
+            rows = sess.messages if isinstance(sess.messages, list) else []
+            row = next((m for m in reversed(rows) if isinstance(m, dict) and m.get("turn_id") == turn_id), None)
+            if row is None:
+                row = {"role": "assistant", "content": "", "ts": _now(), "turn_id": turn_id}
+                rows.append(row)
+                sess.messages = rows
+            row["stopped"] = True
+            row.pop("pending", None)
+            _write_lifecycle(row, _CLOSED)
+            try:
+                row["rev"] = int(row.get("rev") or 0) + 1
+            except (TypeError, ValueError):
+                row["rev"] = 1
+    except ChatDeleted:
+        return False
+    except store_errors():
+        logger.warning("[reply_sink] the stop was not written on the reply session=%s turn=%s",
+                       str(session_id)[:12], str(turn_id)[:12], exc_info=True)
+        return False
+    close_reply_turn(thread_id, turn_id=turn_id)
+    return True
+
+
+def thread_has_live_gate(thread_id: str) -> bool:
     """True when the gate registry still has an unanswered question here.
 
     The registry is the decision authority (AGENTS.md §30); ``LIVE_STATES``
@@ -473,7 +512,7 @@ def resolve_reply_turn(thread_id: str, session_id: str = "") -> str:
                 # gate decided under the old one was orphaned on screen
                 # (2026-09-20).
                 if m.get("turn_id") and (
-                    m.get(_OPEN) or _thread_has_live_gate(thread_id)
+                    m.get(_OPEN) or thread_has_live_gate(thread_id)
                 ):
                     adopted = str(m["turn_id"])
                     why = "open flag" if m.get(_OPEN) else "live gate"
@@ -666,7 +705,9 @@ def upsert_reply(
             # would show a processing spinner on an answered turn.
             if str(row.get("content") or "").strip():
                 row.pop("pending", None)
-            elif pending:
+            elif pending and existing_state != _CLOSED:
+                # A turn that ended without a word (stopped, superseded) has
+                # nothing to wait for: a late writer put the spinner back.
                 row["pending"] = True
 
             # Lifecycle JOINS; it never assigns. A write that says "still in
@@ -749,6 +790,25 @@ def upsert_reply(
         except Exception:
             pass
         return False
+
+
+def stored_stretches(session_id: str, turn_id: str) -> int:
+    """How many text stretches the turn's stored row already numbers: the
+    number the next run of the turn gives its first one
+    (``DurablePresentation.continue_turn``). 0 for a turn with no row, or
+    one that cannot be read. Blocking."""
+    from kazma_ui.turn_document import next_stretch
+
+    try:
+        session = _store().get(session_id)
+    except store_errors():
+        logger.warning("[reply_sink] the turn's stored text could not be read session=%s turn=%s",
+                       str(session_id)[:12], str(turn_id)[:12], exc_info=True)
+        return 0
+    for row in reversed(getattr(session, "messages", None) or []):
+        if isinstance(row, dict) and row.get("turn_id") == turn_id:
+            return next_stretch(row.get("parts"))
+    return 0
 
 
 def record_instant_turn(

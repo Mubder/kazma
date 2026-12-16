@@ -15,6 +15,7 @@ import threading
 import time
 import uuid
 from contextlib import AbstractContextManager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +28,8 @@ __all__ = [
     "MAX_FILE_BYTES",
     "MAX_FILES",
     "FileCheckpointStore",
+    "RestoreStep",
+    "StaleRestore",
     "create_checkpoint",
     "get_file_checkpoint_store",
     "reset_file_checkpoint_store",
@@ -60,6 +63,50 @@ def _db_path() -> Path:
     from kazma_core.paths import data_dir
 
     return data_dir() / "file_checkpoints.db"
+
+
+class StaleRestore(ValueError):
+    """A file is not as it was when the restore was planned; nothing was written."""
+
+
+def _digest(path: Path) -> str:
+    """The file's SHA-256, ``""`` when there is no file."""
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else ""
+
+
+@dataclass(frozen=True)
+class RestoreStep:
+    """What a restore does to one file."""
+
+    path: Path
+    #: The path as a person reads it: from the workspace folder.
+    name: str
+    #: The file as it is now (its SHA-256, ``""`` when there is none).
+    now: str
+    #: What it becomes; None: no file.
+    data: bytes | None
+    #: The one change undone, when it is not the whole file.
+    hunk: str = ""
+
+    @property
+    def then(self) -> str:
+        return "" if self.data is None else hashlib.sha256(self.data).hexdigest()
+
+    @property
+    def changes(self) -> bool:
+        return self.now != self.then
+
+    def said(self) -> str:
+        """The step as an approval card shows it and an approval is held to:
+        the file, what happens to it, and which content (the start of each
+        SHA-256) it goes from and to."""
+        if self.data is None:
+            return f"delete {self.name} (now {self.now[:12]})"
+        if self.hunk:
+            return f"undo one change in {self.name}, {self.hunk} (now {self.now[:12]}, then {self.then[:12]})"
+        if not self.now:
+            return f"bring back {self.name} (then {self.then[:12]})"
+        return f"put back {self.name} (now {self.now[:12]}, then {self.then[:12]})"
 
 
 class FileCheckpointStore:
@@ -211,89 +258,97 @@ class FileCheckpointStore:
         return {"id": rec["id"], "reason": rec.get("reason") or "", "files": files,
                 "not_shown": not_shown}
 
-    def restore(self, checkpoint_id: str) -> list[str]:
-        """Write stored bytes back (containment-checked). Used as in-tool rollback."""
-        rec = self.get(checkpoint_id)
-        if rec is None:
-            raise ValueError(f"unknown checkpoint {checkpoint_id}")
-        restored: list[str] = []
-        for item in rec["files"]:
-            raw = str(item.get("path") or "")
-            access = check_path_access(raw, "write")
-            if not access.allowed:
-                continue
-            p = Path(access.resolved)
-            if item.get("missing"):
-                if p.is_file():
-                    p.unlink()
-                restored.append(str(p))
-                continue
-            p.parent.mkdir(parents=True, exist_ok=True)
-            # The stored text is the file's exact bytes; text mode would
-            # write a CRLF file back with a doubled carriage return.
-            p.write_text(str(item.get("content") or ""), encoding="utf-8", newline="")
-            restored.append(str(p))
-        return restored
+    def plan(self, checkpoint_id: str, path: str = "", hunk_index: int | None = None) -> list[RestoreStep]:
+        """What a restore would do to each file, with nothing done yet.
 
-    def _held_file(self, checkpoint_id: str, path: str) -> tuple[dict[str, Any], Path]:
-        """The checkpoint's record of *path*, and the file it may write.
-
-        *path* must be a file the checkpoint holds, and writable now
-        (``check_path_access``); anything else raises ValueError.
+        Every file the checkpoint holds, or with *path* that one, or with
+        *hunk_index* too only that change of it (:func:`hunks.file_diff`'s
+        numbering, as the review lists them). Each file must be one the
+        checkpoint holds and writable now (``check_path_access``): a whole
+        restore leaves out a file that is not, and naming one is a
+        ValueError. Blocking.
         """
         rec = self.get(checkpoint_id)
         if rec is None:
             raise ValueError(f"unknown checkpoint {checkpoint_id}")
-        want = resolve_tool_path(path)
+        if hunk_index is not None and not path:
+            raise ValueError("a change to undo needs its file's path")
+        want = resolve_tool_path(path) if path else None
+        steps: list[RestoreStep] = []
+        refused = ""
         for item in rec["files"]:
             raw = str(item.get("path") or "")
             access = check_path_access(raw, "write")
             if not access.allowed:
+                if want is not None and resolve_tool_path(raw) == want:
+                    from kazma_core.workspace.path_policy import denied_message
+
+                    refused = denied_message(raw, "write", result=access)
                 continue
-            p = Path(access.resolved)
-            if p.resolve() == want:
-                return item, p
-        raise ValueError(f"path not in checkpoint: {path}")
+            held = Path(access.resolved)
+            if want is not None and held.resolve() != want:
+                continue
+            steps.append(self._step(item, held, str(rec["workspace_root"]), hunk_index))
+        if want is not None and not steps:
+            raise ValueError(refused or f"path not in checkpoint: {path}")
+        return steps
 
-    def restore_one(self, checkpoint_id: str, path: str) -> str:
-        item, p = self._held_file(checkpoint_id, path)
-        if item.get("missing"):
-            if p.is_file():
-                p.unlink()
-            return str(p)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(str(item.get("content") or ""), encoding="utf-8", newline="")
-        return str(p)
+    @staticmethod
+    def _step(item: dict[str, Any], p: Path, root: str, hunk_index: int | None) -> RestoreStep:
+        try:
+            name = p.relative_to(root).as_posix()
+        except ValueError:
+            name = str(p)
+        now = _digest(p)
+        # The stored text is the file's exact text, its own line endings
+        # included: it goes back as bytes, never through text mode.
+        held = str(item.get("content") or "")
+        if hunk_index is None:
+            return RestoreStep(p, name, now, None if item.get("missing") else held.encode("utf-8"))
 
-    def restore_hunk(self, checkpoint_id: str, path: str, hunk_index: int) -> str:
-        """Undo one change (one diff hunk) of a file the checkpoint holds.
-
-        Same rules as :meth:`restore_one`, and the file keeps its own line
-        endings. The route did this itself until 2026-10-01, on any path the
-        request named and in text mode (an LF file came back CRLF on Windows).
-        """
         from kazma_core.ide.hunks import apply_reverse_hunk, file_diff, split_hunks
-        from kazma_core.tools.text_newlines import (
-            existing_newline,
-            in_newline_style,
-            newline_of,
-            read_exact,
-        )
+        from kazma_core.tools.text_newlines import existing_newline, in_newline_style, newline_of, read_exact
 
-        item, p = self._held_file(checkpoint_id, path)
-        before = str(item.get("content") or "")
         after = read_exact(p) if p.is_file() else ""
-        hunks = split_hunks(file_diff(before, after, p.name))
+        hunks = split_hunks(file_diff(held, after, p.name))
         if not 0 <= hunk_index < len(hunks):
             raise ValueError("hunk_index out of range")
         header = str(hunks[hunk_index].get("header") or "")
         body = str(hunks[hunk_index].get("diff") or "").splitlines()[1:]
         rewritten = apply_reverse_hunk(after, header, body)
-        newline = existing_newline(p) or newline_of(before)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        with open(p, "w", encoding="utf-8", newline="") as fh:
-            fh.write(in_newline_style(rewritten, newline))
-        return str(p)
+        newline = existing_newline(p) or newline_of(held)
+        return RestoreStep(p, name, now, in_newline_style(rewritten, newline).encode("utf-8"), header)
+
+    def apply(self, steps: list[RestoreStep]) -> list[str]:
+        """Do what :meth:`plan` said, or nothing: a file that is no longer as
+        the plan found it raises :class:`StaleRestore` before any is written.
+        Returns every planned path. Blocking."""
+        for step in steps:
+            if _digest(step.path) != step.now:
+                raise StaleRestore(f"{step.name} changed since this restore was asked for")
+        for step in steps:
+            if not step.changes:
+                continue
+            if step.data is None:
+                step.path.unlink(missing_ok=True)
+                continue
+            step.path.parent.mkdir(parents=True, exist_ok=True)
+            step.path.write_bytes(step.data)
+        return [str(step.path) for step in steps]
+
+    def restore(self, checkpoint_id: str) -> list[str]:
+        """Every held file as it was. For a tool undoing its own change
+        (``file_apply_patch_set``): a person's restore asks first, through
+        the ``file_restore`` tool."""
+        return self.apply(self.plan(checkpoint_id))
+
+    def restore_one(self, checkpoint_id: str, path: str) -> str:
+        return self.apply(self.plan(checkpoint_id, path))[0]
+
+    def restore_hunk(self, checkpoint_id: str, path: str, hunk_index: int) -> str:
+        """Undo one change (one diff hunk) of a file the checkpoint holds; the
+        file keeps its own line endings."""
+        return self.apply(self.plan(checkpoint_id, path, hunk_index))[0]
 
     def list_for_workspace(self, root: Path | None = None) -> list[dict[str, Any]]:
         ws = str(root or resolve_active_root())

@@ -69,8 +69,10 @@ IDE_READS: dict[str, str] = {
         "pathspecs, every section kazma_paths_among accepts dropped; anything else the card",
     "kazma-core/kazma_core/ide/file_checkpoints.py::FileCheckpointStore.review":
         "check_path_access(read) on each held path again, before it is read",
-    "kazma-core/kazma_core/ide/file_checkpoints.py::FileCheckpointStore.restore_hunk":
-        "_held_file: check_path_access(write) on the held path before it is read",
+    "kazma-core/kazma_core/ide/file_checkpoints.py::FileCheckpointStore._step":
+        "plan: check_path_access(write) on the held path before it is read",
+    "kazma-core/kazma_core/ide/file_checkpoints.py::_digest":
+        "a SHA-256 of a path plan allowed for writing, or one its step holds; no content leaves it",
     "kazma-core/kazma_core/ide/lsp.py::_local_symbols":
         "extract_symbols is handed the buffer handle_lsp read from a resolved path",
     "kazma-core/kazma_core/ide/lsp.py::_index_symbols":
@@ -99,7 +101,8 @@ NOT_A_DOOR: dict[str, str] = {
     "run": "shell_exec through LocalToolRegistry.execute: an approval card, and the shell's own "
            "refusal of Kazma's files (tests/test_shell_exec_kazma_files.py)",
     "send_to_swarm": "a task for the swarm; each tool its workers call asks the predicate itself",
-    "restore_file_checkpoint": "FileCheckpointStore.restore writes only a held path "
+    "restore_file_checkpoint": "the file_restore tool through LocalToolRegistry.execute: an approval "
+                               "card, and FileCheckpointStore.plan takes only a held path "
                                "check_path_access allows for writing (Kazma's files never)",
 }
 
@@ -609,7 +612,8 @@ PROBES: dict[str, Callable[[Path, list], str]] = {
     "kazma-core/kazma_core/ide/lsp.py::_local_symbols": _probe_lsp,
     "kazma-core/kazma_core/ide/lsp.py::_index_symbols": _probe_lsp_index,
     "kazma-core/kazma_core/ide/file_checkpoints.py::FileCheckpointStore.review": _probe_checkpoint_review,
-    "kazma-core/kazma_core/ide/file_checkpoints.py::FileCheckpointStore.restore_hunk": _probe_restore_hunk,
+    "kazma-core/kazma_core/ide/file_checkpoints.py::FileCheckpointStore._step": _probe_restore_hunk,
+    "kazma-core/kazma_core/ide/file_checkpoints.py::_digest": _probe_restore_hunk,
     "kazma-core/kazma_core/ide/service.py::IdeService.run_file": _probe_run_file,
     "kazma-core/kazma_core/ide/lsp.py::_buffer": _probe_lsp,
     "kazma-core/kazma_core/ide/file_checkpoints.py::FileCheckpointStore.create": _probe_checkpoint,

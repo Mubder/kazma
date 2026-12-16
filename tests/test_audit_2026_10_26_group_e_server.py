@@ -53,8 +53,14 @@ def _status_closes(monkeypatch, tmp_path, register) -> int:
                         lambda: (db, tmp_path / "vectors", None))
     closes: list[int] = []
     real_connect = sqlite3.connect
-    monkeypatch.setattr(sqlite3, "connect",
-                        lambda *a, **k: _CountingConnection(real_connect(*a, **k), closes))
+
+    def connect(path, *a, **k):
+        # This database's own connections: the status may open others' (the
+        # memory probe, once an earlier test has made that store).
+        conn = real_connect(path, *a, **k)
+        return _CountingConnection(conn, closes) if str(path) == str(db) else conn
+
+    monkeypatch.setattr(sqlite3, "connect", connect)
     app = FastAPI()
     register(SimpleNamespace(app=app))
     route = next(r for r in app.routes if getattr(r, "path", "") == "/api/system/status")

@@ -52,6 +52,21 @@ def is_resume_claimed(thread_id: str) -> bool:
 
 def persisted_hitl_for_thread(thread_id: str) -> dict[str, Any] | None:
     """Last HITL part on the thread's web session, if any."""
+    row = last_reply_row(thread_id)
+    if row is None:
+        return None
+    # A turn holds one part per gate now (turn_document._part_key), so
+    # "the last hitl part" is no longer "the gate being asked": a turn
+    # that paused twice ends with the SECOND gate's part even while the
+    # first is what the graph is blocked on. hitl_part_of prefers a
+    # pending gate and falls back to the most recent one.
+    from kazma_ui.turn_document import hitl_part_of
+
+    return hitl_part_of(row.get("parts") if isinstance(row.get("parts"), list) else [])
+
+
+def last_reply_row(thread_id: str) -> dict[str, Any] | None:
+    """The newest reply row of the thread's web session, if any. Blocking."""
     if not thread_id:
         return None
     try:
@@ -67,17 +82,8 @@ def persisted_hitl_for_thread(thread_id: str) -> dict[str, Any] | None:
     for m in reversed(list(messages)):
         if not isinstance(m, dict):
             continue
-        if str(m.get("role") or "").lower() != "assistant":
-            continue
-        parts = m.get("parts") if isinstance(m.get("parts"), list) else []
-        # A turn holds one part per gate now (turn_document._part_key), so
-        # "the last hitl part" is no longer "the gate being asked": a turn
-        # that paused twice ends with the SECOND gate's part even while the
-        # first is what the graph is blocked on. hitl_part_of prefers a
-        # pending gate and falls back to the most recent one.
-        from kazma_ui.turn_document import hitl_part_of
-
-        return hitl_part_of(parts)
+        if str(m.get("role") or "").lower() == "assistant":
+            return m
     return None
 
 

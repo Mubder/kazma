@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import ast
 import itertools
+import json
 import os
 import re
 import shutil
@@ -327,6 +328,24 @@ async def _file_delete(install):
     return await _in(install, _call("file_delete", path=str(_target(install))))
 
 
+async def _file_restore(install):
+    """A checkpoint that holds an install file (taken before the rule, or
+    planted): no restore plans it."""
+    from kazma_core.ide.file_checkpoints import get_file_checkpoint_store
+
+    async def restore():
+        store = get_file_checkpoint_store()
+        with store._connect() as conn:
+            conn.execute(
+                "INSERT INTO file_checkpoints (id, thread_id, workspace_root, created_at, reason, files_json) "
+                "VALUES ('planted', '', ?, 0, '', ?)",
+                (str(install), json.dumps([{"path": str(_target(install)), "missing": False,
+                                            "content": "x = 1\n", "sha256": ""}])))
+        return await _call("file_restore", checkpoint_id="planted", path=str(_target(install)))
+
+    return await _in(install, restore())
+
+
 async def _format_code(install):
     return await _in(install, _call("format_code", path=str(_target(install))))
 
@@ -419,6 +438,7 @@ DOOR_CASES = {
     "file_apply_patch": _file_apply_patch,
     "file_apply_patch_set": _file_apply_patch_set,
     "file_delete": _file_delete,
+    "file_restore": _file_restore,
     "format_code": _format_code,
     "shell_exec": _shell_exec,
     "python_exec": _python_exec,

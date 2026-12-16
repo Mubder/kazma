@@ -29,6 +29,7 @@ KAZMA_OIDC_SCOPES=openid profile email
 KAZMA_OIDC_ROLE_CLAIM=role          # or groups / custom claim
 KAZMA_OIDC_DEFAULT_ROLE=operator    # viewer | operator | admin
 KAZMA_OIDC_TENANT_CLAIM=org         # optional: claim naming the user's Kazma tenant
+KAZMA_OIDC_ENDPOINT_HOSTS=          # optional: other hosts your provider uses; see below
 # who may sign in (set at least one; see below)
 KAZMA_OIDC_ALLOWED_EMAILS=owner@example.com
 KAZMA_OIDC_ALLOWED_DOMAINS=example.com
@@ -63,6 +64,24 @@ Every sign-in also sends a `nonce`, and the `id_token` must carry it back.
 request runs under that tenant: its secrets, memory, sessions and threads. A
 malformed value is ignored and logged. Local users get the same binding from
 `tenant_id` on `POST /api/saas/users`.
+
+## Where the provider's addresses may be
+
+The provider's own document names its sign-in, token, userinfo and key-set
+addresses. Kazma sends the sign-in code and the client secret there, so it
+uses an address only when it is:
+
+- on the issuer's own host (Okta, Auth0, Keycloak, Authentik and most others);
+- on a host Google or Microsoft is known to use; or
+- on a host you name in `KAZMA_OIDC_ENDPOINT_HOSTS` (Amazon Cognito, for one,
+  signs in on a host that is not its issuer's).
+
+Every address must be `https` on the public internet. The one exception is a
+provider on your own computer or network, at the issuer's host or one you
+named: it may use a private address, and `http` when the issuer itself does.
+Redirects are not followed, and a proxy from `HTTPS_PROXY` is not used: Kazma
+must be able to reach the provider itself. When sign-in is refused for this,
+the log names the host and the setting.
 
 ## IdP app registration
 

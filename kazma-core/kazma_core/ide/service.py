@@ -480,16 +480,28 @@ class IdeService:
             resolved.append(row)
         return await self._call_tool("file_apply_patch_set", {"patches": resolved})
 
-    async def restore_file_checkpoint(self, checkpoint_id: str) -> dict[str, Any]:
-        """Restore a workspace checkpoint (in-tool rollback uses the store directly)."""
-        from kazma_core.ide.file_checkpoints import restore_checkpoint
+    async def restore_file_checkpoint(
+        self, checkpoint_id: str, path: str = "", hunk_index: int = -1,
+    ) -> dict[str, Any]:
+        """Put a checkpoint's files back: all of them, one (*path*), or one
+        change of it (*hunk_index*).
 
-        try:
-            # File writes and a store read: in a thread.
-            paths = await asyncio.to_thread(restore_checkpoint, checkpoint_id)
-        except Exception as exc:
-            return {"ok": False, "error": str(exc), "effect_uncertain": not isinstance(exc, ValueError)}
-        return {"ok": True, "paths": paths, "checkpoint_id": checkpoint_id}
+        Delegates to the ``file_restore`` tool, so one approval is asked for
+        the whole restore, held to exactly what it changes. ``changes`` in the
+        answer is that list; empty, with nothing asked, when every file is
+        already as the checkpoint holds it. Raises ValueError (the checkpoint
+        store's own words) for a checkpoint, file or change that is not there.
+        """
+        from kazma_core.tools.file_restore import planned_changes
+
+        changes = await asyncio.to_thread(planned_changes, checkpoint_id, path, hunk_index)
+        answer = {"checkpoint_id": checkpoint_id, "changes": changes}
+        if not changes:
+            return {"ok": True, "effect_uncertain": False, **answer}
+        res = await self._call_tool("file_restore", {
+            "checkpoint_id": checkpoint_id, "path": path, "hunk_index": hunk_index, "changes": changes,
+        })
+        return {**res, **answer}
 
     async def delete_file(self, rel_path: str) -> dict[str, Any]:
         """Delete a file or directory from the workspace.

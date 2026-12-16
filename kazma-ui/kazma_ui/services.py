@@ -298,6 +298,22 @@ class SwarmService:
         scaler = self.get_autoscaler()
         return len(scaler.list_templates()) if scaler is not None else 0
 
+    def on_demand(self, workers: list[dict[str, Any]]) -> bool:
+        """Whether a task sent to Auto is served although nothing runs: a
+        template spawns its worker, and the operator has registered none of
+        their own. *workers* is :meth:`list_workers`' answer.
+
+        A worker the last such task spawned is not a registration. It waits
+        for the next task until it is reaped, and the page said "Stopped,
+        swarm idle" over it once the task had finished. The operator's own
+        stopped worker is a stopped swarm, and a spawned one whose breaker is
+        open takes no task: neither is ready."""
+        if any(w.get("status") in ("online", "busy") for w in workers):
+            return False
+        ready = all(w.get("auto_spawned") and (w.get("circuit_breaker") or {}).get("state") != "open"
+                    for w in workers)
+        return ready and self.template_count() > 0
+
     def get_circuit_breaker_status(self, name: str) -> dict[str, Any]:
         """Return circuit breaker status for a worker."""
         engine = self._get_engine()
@@ -339,6 +355,8 @@ class SwarmService:
             "last_task": getattr(worker, "last_task", None),
             "last_heartbeat": getattr(worker, "last_heartbeat", None),
             "logs": list(getattr(worker, "logs", [])),
+            # Made by the autoscaler for a task, not registered by the operator.
+            "auto_spawned": getattr(worker, "auto_spawned", False) is True,
         }
         
         capabilities = getattr(worker, "capabilities", None)

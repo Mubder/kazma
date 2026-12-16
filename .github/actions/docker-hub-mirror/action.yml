@@ -1,0 +1,26 @@
+# Docker Hub's images through Google's mirror, for a job that builds an image.
+#
+# GitHub's runners sign in to Docker Hub with an account of GitHub's. On
+# 2026-12-16 Docker Hub refused it for over half an hour ("429 Too Many
+# Requests: too many failed login attempts"), and no pull request could merge:
+# every job that needs an image failed before its first test. mirror.gcr.io
+# holds the same images under the same digests and asks for no sign-in. The
+# engine asks it first and Docker Hub only for what it does not hold.
+#
+# A job's `services:` start before any step, so they name the mirror
+# themselves, and so does a `docker run` (tests/test_ci_images_from_a_mirror.py).
+name: Docker Hub through a mirror
+description: Let the runner's Docker engine ask mirror.gcr.io before Docker Hub.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set -euo pipefail
+        config=/etc/docker/daemon.json
+        sudo mkdir -p /etc/docker
+        if [ ! -s "$config" ]; then echo '{}' | sudo tee "$config" > /dev/null; fi
+        jq '. + {"registry-mirrors": ["https://mirror.gcr.io"]}' "$config" > "$RUNNER_TEMP/daemon.json"
+        sudo cp "$RUNNER_TEMP/daemon.json" "$config"
+        sudo systemctl restart docker
+        docker info --format 'engine {{.ServerVersion}}, mirrors {{.RegistryConfig.Mirrors}}'

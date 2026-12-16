@@ -25,8 +25,16 @@ from starlette.requests import Request
 @pytest.mark.asyncio
 @pytest.mark.parametrize("after_done", [False, True])
 async def test_disconnect_flush_cannot_overwrite_observed_terminal_reply(monkeypatch, after_done):
-    """Exercise the HTTP subscriber's cancellation, not just the graph pump."""
+    """Exercise the HTTP subscriber's cancellation, not just the graph pump.
+
+    The subscriber saves no text of its own (2026-12-16): a page that leaves
+    early leaves the row open and waiting for the run, which saves what it
+    says (tests/test_turn_durable_presentation.py,
+    tests/test_a_reply_has_one_writer.py). It flushed its buffer here, and on
+    a turn of several runs that buffer is all of them joined together.
+    """
     from kazma_ui import sse_chat
+    from kazma_ui.reply_sink import current_reply_turn
     from kazma_ui.session_manager import get_session_manager
     from kazma_ui.turn_document import parts_from_stream
     from kazma_ui.turn_runtime import persist_reply
@@ -45,8 +53,7 @@ async def test_disconnect_flush_cannot_overwrite_observed_terminal_reply(monkeyp
         if not after_done:
             waiting.set()
             await never.wait()
-        row = get_session_manager().get(session_id).messages[-1]
-        assert persist_reply(session_id, row["turn_id"], final, thread_id=thread_id,
+        assert persist_reply(session_id, current_reply_turn(thread_id), final, thread_id=thread_id,
                              parts=parts_from_stream(final=final))
         yield _sse_frame("done", {"content": final, "interrupted": False})
         waiting.set()
@@ -78,7 +85,8 @@ async def test_disconnect_flush_cannot_overwrite_observed_terminal_reply(monkeyp
         await reader
     rows = get_session_manager().get(sid).messages
     answer = [r for r in rows if r["role"] == "assistant"][-1]
-    assert answer["content"] == (final if after_done else streamed)
+    assert answer["content"] == (final if after_done else "")
+    assert bool(answer.get("open")) is bool(answer.get("pending")) is (not after_done), answer
 
 
 @pytest.fixture(autouse=True)
