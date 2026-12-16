@@ -261,11 +261,9 @@ class IdeService:
         else:
             target = (ws_root / norm).resolve()
 
-        # Backstop containment check via pure string normalization (no
-        # symlink resolution), so symlinked temp dirs can't mask an escape.
-        root_norm = os.path.normpath(str(ws_root))
-        target_norm = os.path.normpath(str(target))
-        if target_norm != root_norm and not target_norm.startswith(root_norm + os.path.sep):
+        # Both paths are canonical. Compare path components, including at a
+        # filesystem root, where appending another separator is incorrect.
+        if not target.is_relative_to(ws_root):
             # Path grants / durable extra roots / allow_absolute (shared policy)
             try:
                 from kazma_core.workspace.path_policy import check_path_access

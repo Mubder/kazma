@@ -2864,7 +2864,11 @@ def _what_kazmas_file_holds(path_or_name: str | Path) -> str | None:
     data dir it is in (:data:`DATA_DIR_ENTRIES`); "" for another file in the
     data dir or Kazma's home; None when it is neither (a database's
     refusal)."""
+    from kazma_core.workspace.remote_paths import remote_path_reason
+
     raw = str(path_or_name or "")
+    if remote_path_reason(raw):
+        return None
     name = Path(raw).name.lower()
     if _is_archive_name(name):
         return next(held for pattern, held in STORE_ARCHIVES.items()

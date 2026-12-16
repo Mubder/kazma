@@ -46,7 +46,9 @@ def add_integrity_parser(sub) -> None:
 
 
 def _say(text: str = "") -> None:
-    print(text, flush=True)
+    from kazma_core.errors import redact_secrets
+
+    print(redact_secrets(text), flush=True)
 
 
 def _mark(ok: bool | None) -> str:

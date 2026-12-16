@@ -309,8 +309,8 @@ def mail_host_refusal(host: str, port: Any) -> str | None:
     connection asks :func:`checked_mail_address` itself."""
     try:
         checked_mail_address(host, port)
-    except MailHostRefused as exc:
-        return str(exc)
+    except MailHostRefused:
+        return MAIL_HOST_REFUSED
     return None
 
 

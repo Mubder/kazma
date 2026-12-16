@@ -362,10 +362,14 @@ def low_command(argv: Iterable[str | os.PathLike[str]], *, tool: str,
 def _touches_low(cwd: str | os.PathLike[str] | None, argv: list[str], env: Mapping[str, str]) -> bool:
     """Whether a program's working folder, or a path among its arguments or
     environment values, lies in a folder Low processes may write."""
+    from kazma_core.workspace.remote_paths import remote_path_reason
+
     for raw in [cwd, *argv, *env.values()]:
         if not raw:
             continue
         text = os.fspath(raw)
+        if remote_path_reason(text):
+            return True  # Never probe a network share or allow an unrestricted launch.
         if not os.path.isabs(text) or len(text) > 1024 or not os.path.exists(text):
             continue
         if is_low(text):
@@ -499,7 +503,7 @@ def probe(secrets: Iterable[str] = (), timeout: float = 30.0) -> ProbeResult:
     with _probe_lock:
         _last_probe.update(result=result, at=time.time())
     if not result.passed:
-        logger.warning("[low_integrity] the probe failed: %s", result.reason())
+        logger.warning("[low_integrity] the probe failed; check integrity setup")
     return result
 
 

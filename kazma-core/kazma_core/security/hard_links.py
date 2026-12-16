@@ -163,8 +163,8 @@ def _index(roots: Iterable[LinkRoot]) -> tuple[dict[tuple[int, int], list[Path]]
         if not finished:
             complete = False
             logger.warning(
-                "[hard_links] stopped indexing %s after %d entries: a multiply-linked file on its "
-                "device is judged as Kazma's own", root, seen,
+                "[hard_links] stopped indexing after %d entries: a multiply-linked file on its "
+                "device is judged as Kazma's own", seen,
             )
             break
     with _lock:

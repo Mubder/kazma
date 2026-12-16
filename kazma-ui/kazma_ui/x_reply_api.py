@@ -584,8 +584,8 @@ async def x_reply_save(body: ReplyConfigBody) -> JSONResponse:
             # at the first Generate.
             try:
                 await asyncio.to_thread(load_references, tuple(references))
-            except ReferenceUnreadable as exc:
-                warnings.append(f"{exc} X Studio cannot draft until it can be read.")
+            except ReferenceUnreadable:
+                warnings.append("X Studio cannot draft until all reference documents can be read.")
 
         items: list[tuple[str, Any, str]] = [
             ("connectors.x.reply.enabled", bool(body.enabled), _CATEGORY),
@@ -674,8 +674,8 @@ async def x_reply_save(body: ReplyConfigBody) -> JSONResponse:
             keyed = await asyncio.to_thread(_tenant_keyed, items)
             await asyncio.to_thread(get_config_store().batch_set, keyed,
                                     expected=(revision_key, revision))
-        except ConfigRevisionConflict as exc:
-            return JSONResponse({"ok": False, "error": validation_error(exc)}, status_code=409)
+        except ConfigRevisionConflict:
+            return JSONResponse({"ok": False, "error": "Settings changed. Reload and review before saving."}, status_code=409)
 
         # Start/stop the poller now so Save is the action, not a restart.
         try:
@@ -707,8 +707,8 @@ async def _library_space_refusal(subjects: list) -> JSONResponse | None:
         return None
     try:
         refused = await asyncio.to_thread(_libraries_outside_space, library_ids)
-    except (PermissionError, ValueError) as exc:
-        return JSONResponse({"ok": False, "error": validation_error(exc)}, status_code=400)
+    except (PermissionError, ValueError):
+        return JSONResponse({"ok": False, "error": "Cannot verify library access in this space."}, status_code=400)
     if refused:
         return JSONResponse(
             {"ok": False, "error": "One or more libraries are not in this space."},
@@ -763,21 +763,9 @@ async def x_reply_save_subjects(request: Request, body: _SubjectsBody) -> JSONRe
         [subject.model_dump(by_alias=True) for subject in body.subjects],
         reject_catchall=True,
     )
-    library_ids: list[str] = []
-    for card in subjects:
-        for library_id in card.get("libraries") or []:
-            if library_id not in library_ids:
-                library_ids.append(library_id)
-    if library_ids:
-        try:
-            refused = await asyncio.to_thread(_libraries_outside_space, library_ids)
-        except (PermissionError, ValueError) as exc:
-            return JSONResponse({"ok": False, "error": validation_error(exc)}, status_code=400)
-        if refused:
-            return JSONResponse(
-                {"ok": False, "error": "One or more libraries are not in this space."},
-                status_code=400,
-            )
+    refusal = await _library_space_refusal(subjects)
+    if refusal is not None:
+        return refusal
     previous = await asyncio.to_thread(
         lambda: get_config_store().get(x_config_key("connectors.x.reply.subjects"), [])
     )
@@ -791,8 +779,8 @@ async def x_reply_save_subjects(request: Request, body: _SubjectsBody) -> JSONRe
         await asyncio.to_thread(
             get_config_store().batch_set, keyed, expected=(revision_key, revision),
         )
-    except ConfigRevisionConflict as exc:
-        return JSONResponse({"ok": False, "error": validation_error(exc)}, status_code=409)
+    except ConfigRevisionConflict:
+        return JSONResponse({"ok": False, "error": "Settings changed. Reload and review before saving."}, status_code=409)
     payload = await asyncio.to_thread(_payload)
     payload["saved"] = True
     payload["can_edit_subjects"] = True

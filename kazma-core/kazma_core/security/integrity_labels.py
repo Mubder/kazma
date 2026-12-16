@@ -152,6 +152,10 @@ def is_low(path: str | os.PathLike[str]) -> bool:
     label on to new folders. False when a label cannot be read."""
     if not _supported():
         return False
+    from kazma_core.workspace.remote_paths import remote_path_reason
+
+    if remote_path_reason(path):
+        return False
     place = Path(os.path.realpath(os.path.abspath(path)))
     try:
         if place.exists():
@@ -162,7 +166,7 @@ def is_low(path: str | os.PathLike[str]) -> bool:
                 rid, inherits, _policy = _label_of(above)
                 return rid is not None and rid <= LOW_RID and inherits
     except OSError:
-        logger.warning("[integrity-labels] could not read the label of %s", place, exc_info=True)
+        logger.warning("[integrity-labels] could not read the integrity label")
     return False
 
 
@@ -174,7 +178,7 @@ def reads_up_refused(path: str | os.PathLike[str]) -> bool:
     try:
         rid, _inherits, policy = _label_of(path)
     except OSError:
-        logger.warning("[integrity-labels] could not read the label of %s", path, exc_info=True)
+        logger.warning("[integrity-labels] could not read the integrity label")
         return False
     return rid is not None and rid > LOW_RID and bool(policy & _NO_READ_UP)
 

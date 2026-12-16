@@ -1,0 +1,83 @@
+"""Boundary checks for the December code scanning findings."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+
+@pytest.mark.parametrize(("phrase", "outside"), [
+    ("do not write", "files outside the project"),
+    ("لا تغير أي شيء", "خارج المشروع"),
+])
+def test_scope_requires_a_separate_word(phrase, outside):
+    from kazma_core.agent.turn_input import _has_global_audit_instruction as audit
+
+    gap = " " * 100_000
+    assert not audit(phrase + gap + outside)
+    assert audit(phrase + gap + "x")
+    assert audit(phrase + gap + outside + ". " + phrase)
+
+
+def test_remote_integrity_checks_never_stat_a_share(monkeypatch):
+    from kazma_core.security import integrity_labels, low_integrity
+
+    share = r"\\server\share\file"
+    monkeypatch.setattr(integrity_labels, "_supported", lambda: True)
+    original = integrity_labels.os.path.realpath
+    exists = integrity_labels.os.path.exists
+
+    def guarded(fn):
+        def check(path, *args, **kwargs):
+            assert str(path) != share
+            return fn(path, *args, **kwargs)
+        return check
+
+    monkeypatch.setattr(integrity_labels.os.path, "realpath", guarded(original))
+    monkeypatch.setattr(integrity_labels.os.path, "exists", guarded(exists))
+    assert not integrity_labels.is_low(share)
+    assert low_integrity._touches_low(None, [share], {})
+    assert not low_integrity._touches_low(None, ["plain"], {})
+
+
+def test_receipt_labels_use_only_catalog_words():
+    from kazma_core.observability.ops_alerts import _receipt_label
+
+    assert _receipt_label("database.away") == "database.away"
+    assert "planted" not in _receipt_label("llm.provider_unreachable.planted")
+    assert "planted" not in _receipt_label("planted")
+
+
+def test_project_name_is_not_a_git_argument(tmp_path, monkeypatch):
+    from kazma_core.security import low_integrity
+    from kazma_core.workspace import projects_folder, root_policy
+
+    folder = tmp_path / "-example"
+    folder.mkdir()
+    calls = []
+    monkeypatch.setattr(root_policy, "validate_root", lambda path: path)
+    monkeypatch.setattr(low_integrity, "low_command", lambda argv, **kw: argv)
+    monkeypatch.setattr(projects_folder.subprocess, "run", lambda argv, **kw: calls.append((argv, kw["cwd"])))
+    projects_folder.init_repository(folder)
+    assert calls == [(["git", "init", "--quiet", "--template=", "."], str(folder))]
+
+    monkeypatch.setattr(root_policy, "validate_root", lambda path: tmp_path)
+    with pytest.raises(PermissionError):
+        projects_folder.init_repository(folder)
+    assert len(calls) == 1
+
+
+def test_ide_checks_component_boundaries(tmp_path, monkeypatch):
+    from kazma_core.ide import service
+    from kazma_core.workspace import path_policy
+
+    root = tmp_path.resolve() / "project"
+    root.mkdir()
+    monkeypatch.setattr(service, "_resolve_workspace_root", lambda: root)
+    monkeypatch.setattr(path_policy, "check_path_access", lambda *args: pytest.fail("unexpected grant check"))
+    ide = service.IdeService()
+    assert ide.resolve("readme.md") == root / "readme.md"
+    monkeypatch.setattr(path_policy, "check_path_access", lambda *args: SimpleNamespace(allowed=False))
+    with pytest.raises(ValueError, match="outside"):
+        ide.resolve(str(root.parent / "project-other" / "readme.md"))

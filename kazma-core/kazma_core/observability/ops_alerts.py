@@ -140,6 +140,14 @@ RECEIPT_KEPT = "kept off the chats"
 UNDELIVERED_PREFIX = "undelivered:"
 
 
+def _receipt_label(key: str) -> str:
+    """Only static catalog names belong in logs, never caller-supplied suffixes."""
+    from kazma_core.observability.alert_catalog import entry_for
+
+    entry = entry_for(key)
+    return entry.key if entry else "uncatalogued"
+
+
 def _say_lost(key: str, card: tuple[str, str, str] | None, result: bool | None) -> None:
     """Post an alert no route took (*result* False) to the bell, titled from
     the catalog's entry when it has one; clear it once the alert is
@@ -164,7 +172,7 @@ def _say_lost(key: str, card: tuple[str, str, str] | None, result: bool | None) 
             reason=detail[:MAX_DETAIL_CHARS], severity="ERROR" if severity in ("error", "critical") else "WARNING",
             link=(entry.page if entry is not None and entry.page else "/settings?tab=alerts"))
     except (*store_errors(), ImportError, KeyError) as exc:  # the bell is best effort; the log line stands
-        logger.warning("[ops_alerts] the lost alert %s could not reach the bell: %s", key, type(exc).__name__)
+        logger.warning("[ops_alerts] the lost alert %s could not reach the bell: %s", _receipt_label(key), type(exc).__name__)
 
 
 class _Receipt:
@@ -193,7 +201,7 @@ class _Receipt:
         self.card = card
 
     def __call__(self, result: bool | None) -> None:
-        logger.info("%s%s: %s", RECEIPT_MARKER, self.key, RECEIPT_OUTCOMES.get(result, "uncertain"))
+        logger.info("%s%s: %s", RECEIPT_MARKER, _receipt_label(self.key), RECEIPT_OUTCOMES.get(result, "uncertain"))
         _say_lost(self.key, self.card, result)
         _delivery_receipt(self.page, result)
         _delivery_receipt(self.then, result)
@@ -201,7 +209,7 @@ class _Receipt:
     def kept(self) -> None:
         """A notice the owner keeps off the chat apps: the bell and the daily
         digest have it, which is where it was meant to go."""
-        logger.info("%s%s: %s", RECEIPT_MARKER, self.key, RECEIPT_KEPT)
+        logger.info("%s%s: %s", RECEIPT_MARKER, _receipt_label(self.key), RECEIPT_KEPT)
         _delivery_receipt(self.page, True)
         _delivery_receipt(self.then, True)
 

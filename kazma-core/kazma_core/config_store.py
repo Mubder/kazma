@@ -1941,15 +1941,14 @@ class ConfigStore(_ChangeNotices):
             name = str(val)[len(_VAULT_REF_PREFIX):]
             if not (_pointer_at_its_own_path(name, key) or _pointer_belongs_to(name, root)):
                 logger.warning(
-                    "[ConfigStore] %s holds a vault pointer that is not one of its own "
-                    "secrets; it is read as nothing", key,
+                    "[ConfigStore] A setting holds a vault pointer that is not one of its own "
+                    "secrets; it is read as nothing",
                 )
                 return None
             vault = _try_get_vault()
             if vault is None:
                 logger.warning(
-                    "[ConfigStore] Vault ref for %s but vault disabled — secret unavailable",
-                    key,
+                    "[ConfigStore] Vault ref but vault disabled — secret unavailable",
                 )
                 return None
             # Scoped resolve, not a bare retrieve. This used to be
@@ -2337,9 +2336,8 @@ class ConfigStore(_ChangeNotices):
                 and self._has_stored_secret(existing)
             ):
                 logger.warning(
-                    "[ConfigStore] refused to blank the stored secret at %s -- "
+                    "[ConfigStore] refused to blank the stored secret -- "
                     "the incoming value was empty.",
-                    path,
                 )
                 return existing
             return value
@@ -2381,7 +2379,7 @@ class ConfigStore(_ChangeNotices):
             return value
         if _pointer_made_here(value[len(_VAULT_REF_PREFIX):], path):
             return value
-        logger.warning("[ConfigStore] refused a vault pointer at %r that this store did not write there", path)
+        logger.warning("[ConfigStore] refused a vault pointer that this store did not write")
         raise ForeignVaultPointer()
 
     @staticmethod
@@ -2530,10 +2528,9 @@ class ConfigStore(_ChangeNotices):
             existing = self._stored_raw(key)
             if self._has_stored_secret(existing):
                 logger.warning(
-                    "[ConfigStore] refused to blank the stored secret %s -- the "
+                    "[ConfigStore] refused to blank the stored secret -- the "
                     "incoming value was empty, which is what an undecryptable "
                     "vault read looks like. Use delete() to clear it.",
-                    key,
                 )
                 return _VETO_BLANKING
             return value
@@ -2830,10 +2827,7 @@ class ConfigStore(_ChangeNotices):
                     logger.debug("set() write failed, rolling back for key=%s", key)
                     conn.execute("ROLLBACK")
                     raise
-        logger.info(
-            "Setting updated: %s = %s (category=%s)",
-            key, _redact_for_log(key, to_store), category,
-        )
+        logger.info("Setting updated")
 
     @_ONE_KEY_IF_WRITTEN
     @_secrets_with_the_row(kept_if=bool)

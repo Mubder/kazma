@@ -1635,15 +1635,14 @@ def _role_refusal(principal: dict[str, Any] | None, path: str, method: str, *,
     if principal_allows(who, path, method):
         return None
     if token_acts_for_the_owner(who, path, method):
-        logger.warning("[RBAC] an API token (role=%s) was refused on a person's own or a space's "
-                       "route %s %s", who.get("role") or "viewer", method, path)
+        logger.warning("[RBAC] refused API token on a personal or space route")
         return Response(
             content=('{"ok":false,"error":"own_sign_in_only","message":"This answers a person\'s '
                      'own sign-in, never an API token below admin."}'),
             status_code=403,
             media_type="application/json",
         )
-    logger.warning("[RBAC] denied role=%s %s %s", who.get("role") or "viewer", method, path)
+    logger.warning("[RBAC] denied route access for this role")
     if page:
         # A page navigation is answered with a page in the reader's language,
         # never the API's JSON (refusal_page, 2026-12-05).
