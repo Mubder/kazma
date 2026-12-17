@@ -289,7 +289,7 @@ only, never anything else, but a live graph is not the place to try.
 
 ## Web search, scrape & research
 
-See [Web research](../guide/web-research) for playbooks. Tools are used from **chat** (no `/research` slash command).
+See [Web research](../guide/web-research) for playbooks. Tools are used from **chat**, `/research deep <topic>` (a chat turn to the same agent) and the Research page.
 
 | Variable | Default | Purpose |
 |----------|---------|---------|

@@ -73,8 +73,6 @@ NOT_REPOSITORY_FILES = {
     "claude_desktop_config.json": "Claude Desktop's settings file",
     "ruleset.json": "a GitHub ruleset export",
     # examples
-    "my_skill.py": "an example skill",
-    "kazma-skills/manifests/my-skill/skill_manifest.yaml": "an example skill's manifest",
     "manifest.yaml": "a skill manifest's accepted name",
     "manifest.yml": "a skill manifest's accepted name",
     "ar.json": "named to say there are no such files",

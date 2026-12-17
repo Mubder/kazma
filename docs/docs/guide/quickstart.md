@@ -100,7 +100,7 @@ prints the same list):
 | Metrics for Prometheus | yes | yes | no Prometheus metrics (the Dashboard still shows Kazma's state) |
 | OCR with Arabic and English (Tesseract) | yes | yes | a scanned PDF or a photo of a page gives no text |
 | Neural OCR for Arabic (its models) | yes | yes | OCR reads with Tesseract only (weaker Arabic, no Arabic-Indic digits) |
-| Office documents (LibreOffice) | yes | yes | Office files cannot be read or converted |
+| Office documents (LibreOffice) | yes | yes | old .doc, .xls and .ppt files cannot be read, Office files become PDFs as plain text or not at all, and Arabic PDFs are drawn by a weaker engine (.docx, .xlsx and .pptx are still read) |
 | Malware scan (ClamAV, refreshed daily) | yes | yes | documents are not scanned for malware |
 | Arabic fonts | yes | yes | Office's Protected View shows Kazma's Word and PowerPoint files in another face; on Linux Arabic may be drawn as boxes |
 | Node.js | yes | yes | MCP servers that need npx cannot start (health reads degraded) |
@@ -111,7 +111,7 @@ prints the same list):
 | Locked document worker (a container per document) |  | yes | documents are read in a limited process on this machine (not qualified for hostile files) |
 | Private web search (SearXNG) | Windows, Linux | yes | web search uses public engines' pages directly (or Tavily with your key) |
 | E2B cloud sandbox |  | yes | no E2B sandbox for python_exec |
-| Temporal (durable swarm steps) |  | yes | swarm runs are not resumed through Temporal |
+| Temporal (durable swarm steps) |  | yes | swarm runs have no Temporal history (a crashed run is still held at the next start, never run again) |
 | Neo4j memory graph | Windows, Linux | yes | the memory graph stays in SQLite only |
 | Kazma as a service (its guard) | yes | yes | you start Kazma yourself (kazma serve), and nothing restarts it |
 

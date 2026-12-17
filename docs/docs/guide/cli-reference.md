@@ -94,12 +94,12 @@ with 1 on unavailable status or failed readiness and 0 when ready.
 
 ### 2.3 `kazma serve [port]`
 
-Launches the Web UI via `uvicorn kazma_ui.app:create_app --factory`. Default port `8000`. Binds `127.0.0.1` normally; switches to `0.0.0.0` **only** when `KAZMA_SECRET` is set (`main.py:97-114, 110`).
+Launches the Web UI (`kazma_ui.app:create_app` under uvicorn). The port is the argument, else Kazma's own: `KAZMA_PORT` from the shell or the install's `.env`, else `9090` (`kazma_core/server_port.py`; `kazma setup port` shows and changes it). It binds `KAZMA_HOST`, `127.0.0.1` when unset, and refuses an address other than loopback without `KAZMA_SECRET` (`kazma_cli/main.py`, `_run_serve`).
 
 ```bash
-kazma serve            # 127.0.0.1:8000
-kazma serve 9090       # 127.0.0.1:9090
-KAZMA_SECRET=xxx kazma serve   # 0.0.0.0:8000 (approval endpoints protected)
+kazma serve            # 127.0.0.1:9090 (or the install's KAZMA_PORT)
+kazma serve 8080       # 127.0.0.1:8080
+KAZMA_HOST=0.0.0.0 KAZMA_SECRET=xxx kazma serve   # 0.0.0.0:9090 (approval endpoints protected)
 ```
 
 > **Security:** Never run `kazma serve` on `0.0.0.0` without `KAZMA_SECRET`. The HITL approval endpoint would otherwise be unauthenticated.
@@ -553,17 +553,20 @@ generated `rules.yaml` said its rules were "applied to every agent session".)
 
 ## 5. `kazma gateway`
 
-Omnichannel gateway control via REST. All subcommands accept `--port N` and talk to `http://localhost:\{port\}` (`gateway.py`).
+Omnichannel gateway control via REST. All subcommands accept `--port N` and talk to `http://127.0.0.1:\{port\}` (`gateway.py`).
 
 ### 5.0 The `--port` flag (swarm / gateway)
 
-Swarm and gateway commands target the server at `http://localhost:8000` by default. The port resolves with this precedence:
+Swarm and gateway commands target the server at `http://127.0.0.1:9090` by default. The port resolves with this precedence (`kazma_cli/gateway.py`, `resolve_port`; `kazma_core/server_port.py`):
 
 | Source | Priority |
 |---|---|
 | `--port N` (per command) | highest |
-| `KAZMA_PORT` env var | middle |
-| `8000` (default) | lowest |
+| `KAZMA_PORT` in the shell | second |
+| `KAZMA_PORT` in the install's `.env` | third |
+| `9090` (default) | lowest |
+
+`--port` only chooses which server the command talks to; it never moves Kazma. To change Kazma's own port, run `kazma setup port N`.
 
 If the server is unreachable, the CLI prints `Server not running. Start with: kazma serve` and exits `1` (see [exit codes](#exit-codes)).
 
@@ -752,7 +755,7 @@ kazma-tui
 
 ## 11. `kazma-web`
 
-Alias for launching the FastAPI Web UI server directly (`kazma_ui.app:main`). Defaults `127.0.0.1:8000`; warns if binding `0.0.0.0` without `KAZMA_SECRET` (`app.py:900-906`).
+Alias for launching the FastAPI Web UI server directly (`kazma_ui.app:main`). The port is `--port`/`-p`, else Kazma's own (`KAZMA_PORT`, else `9090`); it binds `KAZMA_HOST`, `127.0.0.1` when unset, and refuses an address other than loopback without `KAZMA_SECRET` (`kazma_ui/app.py`, `main`).
 
 ```bash
 kazma-web
