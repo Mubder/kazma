@@ -106,6 +106,87 @@ def test_a_seat_with_no_key_is_refused_and_never_answered_by_another(monkeypatch
     assert substitute.provider_name != "prov1"
 
 
+def _agent_platform_seat(world, location: str) -> list[dict[str, str]]:
+    """Three seats, B on a Google Agent Platform row at *location* with
+    ``gemini-3.8-flash``, a model only ``global`` serves
+    (``providers.row_serves``)."""
+    world.rows["prov1"].update(preset="vertex_key", location=location, models=["gemini-3.8-flash"])
+    return [{"provider": "prov0", "model": "model-0"}, {"provider": "prov1", "model": "gemini-3.8-flash"},
+            {"provider": "prov2", "model": "model-2"}]
+
+
+def test_a_seat_its_providers_location_does_not_serve_is_refused(monkeypatch):
+    """The model every picker marks "not served at this provider's location"
+    (models/options.py ``served``) is never bound to a seat: its calls are
+    answered 404."""
+    world = make_world(monkeypatch, 3)
+    seats = _agent_platform_seat(world, "us-central1")
+
+    async def go():
+        with pytest.raises(engine.CouncilRefused) as refused:
+            await engine.start(subject=SUBJECT, seats=seats, max_rounds=3)
+        return refused.value
+
+    refused = _run(go())
+    assert refused.code == "seat_refused" and refused.detail["seat"] == "B"
+    assert refused.detail["why"] == "not_served"
+    assert world.calls == [] and world.built == [] and world.get_client_calls == []
+
+
+def test_control_the_same_model_at_global_sits(monkeypatch):
+    world = make_world(monkeypatch, 3)
+    seats = _agent_platform_seat(world, "global")
+
+    async def go():
+        cid = await engine.start(subject=SUBJECT, seats=seats, max_rounds=3)
+        return await wait_for(cid, ("done",))
+
+    state = _run(go())
+    assert any(m["seat"] == "B" and m["state"] == "done" and m["model_asked"] == "gemini-3.8-flash"
+               for m in state["messages"])
+
+
+def test_a_row_moved_to_a_region_mid_council_takes_the_seat_out(monkeypatch):
+    world = make_world(monkeypatch, 3)
+    seats = _agent_platform_seat(world, "global")
+
+    async def go():
+        cid = await engine.start(subject=SUBJECT, seats=seats, max_rounds=3)
+
+        async def move_region(client, kind, round_no):
+            if kind == "full":
+                world.rows["prov1"]["location"] = "us-central1"
+
+        world.before_answer = move_region
+        return await wait_for(cid, ("done", "paused"))
+
+    state = _run(go())
+    b_rows = [m for m in state["messages"] if m["seat"] == "B"]
+    assert any(m["state"] == "refused" and m["error"] == "not_served" for m in b_rows)
+    b = next(s for s in state["seats"] if s["letter"] == "B")
+    assert b["status"] == "out" and b["out_reason"] == "not_served"
+    assert not world.get_client_calls
+
+
+def test_every_seat_refusal_has_its_words_in_both_languages():
+    """A seat refused at the start names why (``council.why.<code>``), and
+    one taken out mid-council says why (``council.out.<code>``), in English
+    and Arabic: a code without words read as "other"."""
+    from kazma_ui.i18n import t
+
+    source = (ROOT / "kazma-core/kazma_core/council/seat.py").read_text(encoding="utf-8")
+    codes = {node.args[0].value for node in ast.walk(ast.parse(source))
+             if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "SeatRefused"
+             and node.args and isinstance(node.args[0], ast.Constant)}
+    assert {"not_served", "no_key", "provider_ambiguous"} <= codes, codes
+    missing = [f"council.{part}.{code}" for code in sorted(codes) for part in ("why", "out")
+               if t(f"council.{part}.{code}", "en") in ("", f"council.{part}.{code}")
+               or t(f"council.{part}.{code}", "ar") == t(f"council.{part}.{code}", "en")]
+    assert missing == []
+    # Control: a code with no words is found.
+    assert t("council.why.planted_code", "en") == "council.why.planted_code"
+
+
 def test_a_key_removed_mid_council_takes_the_seat_out_never_replaced(monkeypatch):
     world = make_world(monkeypatch, 3)
 

@@ -394,6 +394,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "council.out.model_not_allowed": {"en": "This model is not allowed for you now.", "ar": "هذا النموذج غير مسموح لك الآن."},
     "council.out.provider_missing": {"en": "Its provider is gone from Settings.", "ar": "اختفى مزوّده من الإعدادات."},
     "council.out.provider_off": {"en": "Its provider is switched off.", "ar": "مزوّده مغلق."},
+    "council.out.provider_ambiguous": {
+        "en": "Its provider's name no longer matches one provider exactly. No other model takes its seat.",
+        "ar": "لم يعد اسم مزوّده يطابق مزوّدًا واحدًا تمامًا، ولا يأخذ نموذج آخر مقعده.",
+    },
+    "council.out.not_served": {
+        "en": "Its provider's location does not serve this model now. No other model takes its seat.",
+        "ar": "لا يُقدَّم هذا النموذج في موقع مزوّده الآن، ولا يأخذ نموذج آخر مقعده.",
+    },
     "council.out.other": {"en": "It left the council. No other model takes its seat.",
                           "ar": "خرج من المجلس، ولا يأخذ نموذج آخر مقعده."},
 
@@ -480,6 +488,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "council.why.no_key": {"en": "its provider has no key", "ar": "لا مفتاح لمزوّده"},
     "council.why.provider_missing": {"en": "its provider is not in Settings", "ar": "مزوّده ليس في الإعدادات"},
     "council.why.provider_off": {"en": "its provider is switched off", "ar": "مزوّده مغلق"},
+    "council.why.not_served": {"en": "its provider's location does not serve it",
+                               "ar": "لا يُقدَّم في موقع مزوّده"},
     "council.why.not_allowed": {"en": "it is not allowed for you", "ar": "غير مسموح لك"},
     "council.why.provider_ambiguous": {"en": "its provider's name is not exact", "ar": "اسم مزوّده غير مطابق"},
     "council.why.other": {"en": "it cannot be reached as chosen", "ar": "لا يمكن الوصول إليه كما اختير"},

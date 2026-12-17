@@ -105,6 +105,9 @@
       suggested: data.suggested || [], limits: data.limits || {}, unavailable: !!data.unavailable,
     };
     if (S.form.cap === 2 && S.list.limits.cap_usd) S.form.cap = Number(S.list.limits.cap_usd) || 2;
+    /* A model its provider's location does not serve cannot sit
+       (council/seat.py check_seat): a pick of one is let go. */
+    S.form.picks = S.form.picks.filter(function (r) { var o = optionOf(r); return !o || o.served !== false; });
     paint();
     if (S.view === 'new') estimateSoon();
   }
@@ -788,11 +791,17 @@
     var twins = Object.keys(byProvider).filter(function (p) { return byProvider[p].length > 1; });
     var unpriced = picks.map(optionOf).filter(function (o) { return o && !o.price; });
     var least = unpriced.length > 0;
+    /* The list every picker reads (models/options.py): the default a
+       provider's location does not serve (`served` false) is listed, marked
+       as the other pickers mark it, and cannot be chosen: its seat would be
+       refused (council/seat.py check_seat). */
     function option(o) {
       var on = picks.indexOf(o.ref) >= 0;
-      var off = full && !on;
+      var unserved = o.served === false;
+      var off = (full || unserved) && !on;
       var add = S.est && S.est.adds ? S.est.adds[o.ref] : undefined;
-      var price = !o.price ? '<span class="warn">' + esc(W('council.cost_unknown')) + '</span>'
+      var price = unserved ? '<span class="warn">' + esc(W('common.ui.model_not_served_here')) + '</span>'
+        : !o.price ? '<span class="warn">' + esc(W('council.cost_unknown')) + '</span>'
         : (Number(o.price.input) === 0 && Number(o.price.output) === 0) ? esc(W('council.free'))
           : add != null ? '<bdi dir="ltr" class="num">' + (on ? '' : '+') + '$' + Number(add).toFixed(2) + '</bdi>' : '';
       var letter = on ? LETTERS[picks.indexOf(o.ref)] : '';

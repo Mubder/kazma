@@ -41,6 +41,8 @@ function mark() { return ''; }
 function writingSeat() { return ''; }
 function seats() { return S.c.seats; }
 function ended() { return ['done', 'cancelled', 'failed'].indexOf(S.c.council.status) >= 0; }
+var LETTERS = 'ABCDEFGHI';
+function isAr() { return false; }
 """
 
 

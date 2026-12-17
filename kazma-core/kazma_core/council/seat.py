@@ -4,7 +4,9 @@ another (COUNCIL_PLAN.md 5.2).
 1. The provider row is found by its exact name (``provider_check.exact_row``);
    ``get_provider`` matches loosely, so its answer must be that same row.
 2. The row is enabled, its credentials are there (``credentials_problem``),
-   and the person may use the model (``person_models.refusal``).
+   its location serves the model (``providers.row_serves``, the rule the
+   pickers' ``served`` mark reads), and the person may use the model
+   (``person_models.refusal``).
 3. The client is built for that provider and model
    (``get_client_by_provider``), never by ``get_client``, which puts
    another provider in when a key is missing; and it carries no fallback
@@ -39,7 +41,7 @@ logger = logging.getLogger(__name__)
 class SeatRefused(Exception):
     """The seat cannot be used as it was chosen; it is never replaced.
     ``code``: ``provider_missing``, ``provider_off``, ``no_key``,
-    ``not_allowed`` or ``provider_ambiguous``."""
+    ``not_served``, ``not_allowed`` or ``provider_ambiguous``."""
 
     def __init__(self, code: str, detail: str = "") -> None:
         super().__init__(detail or code)
@@ -68,6 +70,7 @@ def check_seat(provider: str, model: str) -> None:
     from kazma_core.model_refs import format_ref
     from kazma_core.model_registry import get_model_registry
     from kazma_core.provider_check import credentials_problem, exact_row
+    from kazma_core.providers import row_serves
     from kazma_core.spaces import person_models
 
     registry = get_model_registry()
@@ -78,6 +81,11 @@ def check_seat(provider: str, model: str) -> None:
         raise SeatRefused("provider_off")
     if credentials_problem(registry, row) is not None:
         raise SeatRefused("no_key")
+    # The model a picker marks "not served at this provider's location"
+    # (models/options.py ``served``): a call to it is answered 404, so the
+    # seat is refused before anything is reserved or sent.
+    if not row_serves(row, model):
+        raise SeatRefused("not_served")
     if person_models.refusal(format_ref(provider, model)):
         raise SeatRefused("not_allowed")
     loose = registry.get_provider(provider) or {}

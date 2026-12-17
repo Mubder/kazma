@@ -45,7 +45,12 @@ def _price(registry: Any, provider: str, model: str) -> spend.Price | None:
 
 
 def options(account: str | None) -> dict[str, Any]:
-    """The models this person may seat, grouped by provider in the page."""
+    """The models this person may seat, grouped by provider in the page.
+
+    Each keeps the list's ``served``: the active model a provider's location
+    does not serve is listed so the page can say why it cannot sit (marked
+    and not choosable); ``seat.check_seat`` refuses it, and it is never
+    suggested."""
     from kazma_core.model_registry import get_model_registry
     from kazma_core.models.options import model_options
     from kazma_core.provider_check import credentials_problem
@@ -62,7 +67,7 @@ def options(account: str | None) -> dict[str, Any]:
         price = _price(registry, str(o["provider"]), str(o["model"]))
         rows.append({
             "ref": o["ref"], "provider": o["provider"], "provider_label": o.get("provider_label") or o["provider"],
-            "model": o["model"], "local": bool(o.get("local")),
+            "model": o["model"], "local": bool(o.get("local")), "served": o.get("served") is not False,
             "price": None if price is None else {"input": price.input_per_1m, "output": price.output_per_1m},
         })
     offered_providers = {r["provider"] for r in rows}
@@ -79,10 +84,12 @@ def options(account: str | None) -> dict[str, Any]:
 
 def _suggest(rows: list[dict[str, Any]], default: Any) -> list[str]:
     """Three seats from three providers where it can: the person's default
-    model first, then priced models of other providers, then any."""
+    model first, then priced models of other providers, then any. Never a
+    model its provider's location does not serve: the seat would be refused."""
     chosen: list[str] = []
     providers: set[str] = set()
-    ordered = sorted(rows, key=lambda r: (r["ref"] != default, r["price"] is None, r["local"]))
+    ordered = sorted((r for r in rows if r.get("served", True)),
+                     key=lambda r: (r["ref"] != default, r["price"] is None, r["local"]))
     for r in ordered:
         if r["provider"] not in providers:
             chosen.append(r["ref"])
