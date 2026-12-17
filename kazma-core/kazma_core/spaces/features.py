@@ -356,7 +356,13 @@ ADMISSIONS: dict[str, tuple[str, ...]] = {
     "research": ("kazma-core/kazma_core/web_acquire/research_runtime.py::_frozen",),
     "swarm": ("kazma-core/kazma_core/swarm/worker_dispatch.py::_worker_scope",),
     "scheduled": ("kazma-core/kazma_core/cron/scheduler.py::_fire_binding",),
-    "images_voice": ("kazma-ui/kazma_ui/space_binding.py::_socket_feature_refusal",),
+    "images_voice": (
+        "kazma-ui/kazma_ui/space_binding.py::_socket_feature_refusal",
+        # A chat app's voice note, before it is downloaded or transcribed,
+        # and a reply spoken back (2026-12-17: both ignored the switch).
+        "kazma-gateway/kazma_gateway/adapters/voice_helpers.py::voice_refusal",
+        "kazma-gateway/kazma_gateway/adapters/voice_helpers.py::voice_reply_refused",
+    ),
 }
 
 #: The features with no work admitted outside a tool call or a request,

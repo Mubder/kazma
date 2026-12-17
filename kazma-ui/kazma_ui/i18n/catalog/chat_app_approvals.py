@@ -221,6 +221,20 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Chat apps is off for you. The admin turns it on in Settings → People.",
         "ar": "ميزة «تطبيقات المحادثة» غير مفعّلة لك. يفعّلها المسؤول من الإعدادات ← الأشخاص.",
     },
+    # A voice note not listened to (adapters/voice_helpers.voice_refusal):
+    # the sender's "Images and voice" is off in People, or could not be read.
+    "gateway.voice.off": {
+        "en": "I did not listen to your voice note: Images and voice is off for you on this Kazma. "
+              "Type your message instead, or ask the admin to turn it on in Settings → People.",
+        "ar": "لم أستمع إلى رسالتك الصوتية: ميزة «الصور والصوت» غير مفعّلة لك في كاظمه. "
+              "اكتب رسالتك بدلًا منها، أو اطلب من المسؤول تفعيلها من الإعدادات ← الأشخاص.",
+    },
+    "gateway.voice.unchecked": {
+        "en": "I could not check just now whether voice notes are on for you, so I did not listen to "
+              "this one. Send it again in a moment.",
+        "ar": "تعذّر عليّ الآن التحقق من أن الرسائل الصوتية مفعّلة لك، فلم أستمع إلى هذه الرسالة. "
+              "أرسلها مرة أخرى بعد قليل.",
+    },
     "gateway.press.needs_admin": {
         "en": "Not authorized: approving a danger tool requires admin. {hint}",
         "ar": "غير مصرّح: الموافقة على أداة خطرة تتطلب صلاحية المسؤول. {hint}",

@@ -912,6 +912,17 @@ class TelegramAdapter(SenderGate, BaseAdapter):
             return None
         caption = (message.get("caption") or "").strip()
         if self.detect_voice_message(message):
+            # The sender's "Images and voice" first (People): with it off
+            # nothing is downloaded or transcribed, they are told once, and
+            # the note is not handed on (voice_helpers.voice_refusal).
+            from kazma_gateway.adapters.voice_helpers import VOICE_OFF, tell_voice_off, voice_refused
+
+            words = await voice_refused("telegram", (message.get("from") or {}).get("id"), caption)
+            if words:
+                self._note_drop(VOICE_OFF, message)
+                await tell_voice_off(self, f"telegram:{(message.get('chat') or {}).get('id')}",
+                                     {**message_metadata(update, message), "parse_mode": ""}, words)
+                return None
             transcript = await self._handle_voice_message(message)
             if transcript is not None:
                 meta = message_metadata(update, message)
