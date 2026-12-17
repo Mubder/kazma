@@ -577,6 +577,8 @@ def test_card_fields_carry_only_what_a_card_shows():
                         "forget_fp": {"c1": "fp:x"}, "tool": "t"}) == {
         "card_notes": [{"code": "outside_memory"}], "card_lang": "ar", "jail_note": "j"}
     assert card_fields(None) == {} and card_fields({"tool": "t"}) == {}
+    # "" is said too: the message holds nothing beyond the call.
+    assert card_fields({"message_note": ""}) == {"message_note": ""} and card_fields({"message_note": None}) == {}
 
 
 def _builders_without_notes(source: str) -> list[str]:

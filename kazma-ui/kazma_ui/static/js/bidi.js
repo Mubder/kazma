@@ -379,7 +379,58 @@
     return [marked, count];
   }
 
+  // JSON already escaped for HTML, each text value that holds Arabic set
+  // apart in the direction of its own words. The box reads left to right,
+  // so the parts of "ملاحظات إصدار tasks-api v0.4" stood in the wrong order.
+  // A name (followed by a colon) and a value with no Arabic are as they were.
+  var JSON_TEXT_RE = /&quot;((?:\\&quot;|\\[^&\n]|(?!&quot;)[^\\\n])*)&quot;(:)?/g;
+  function jsonValues(escaped) {
+    return String(escaped == null ? '' : escaped).replace(JSON_TEXT_RE, function (whole, value, name) {
+      if (name || !hasArabic(value)) return whole;
+      var dir = isArabicDominant(value.replace(/&[#a-z0-9]+;/g, ' ')) ? 'rtl' : 'ltr';
+      return '&quot;<bdi dir="' + dir + '">' + value + '</bdi>&quot;';
+    });
+  }
+
+  // Whether an approval card's details box draws every argument of the call:
+  // a patch's box draws chosen fields, and the chat's box stops at
+  // DETAILS_MAX characters.
+  var DETAILS_MAX = 20000;
+  var PATCH_FIELDS = ['path', 'patch', 'old_string', 'new_string'];
+  function drawsPatch(item) {
+    return !!item && typeof item === 'object' && !(item.patch && (item.old_string || item.new_string)) &&
+      Object.keys(item).every(function (key) { return PATCH_FIELDS.indexOf(key) !== -1; });
+  }
+  function drawsEvery(tool, args) {
+    if (!args || typeof args !== 'object' || Array.isArray(args) || !Object.keys(args).length) return false;
+    if (tool === 'file_apply_patch') return drawsPatch(args);
+    if (tool === 'file_apply_patch_set') {
+      return Object.keys(args).join() === 'patches' && Array.isArray(args.patches) &&
+        args.patches.length > 0 && args.patches.length <= 20 && args.patches.every(drawsPatch);
+    }
+    try {
+      return JSON.stringify(args, null, 2).length <= DETAILS_MAX;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // What an approval card says beside its details. "Agent wants to run:
+  // tool(...)" only repeats them, so it is left out, and what Kazma adds
+  // stays -- by the server's word for what that is (message_note), never by
+  // reading the line: it holds the model's own text, and a command of two
+  // lines left its second line standing as if Kazma had said it. With no
+  // such word (a card from before it, several calls), or a box that does not
+  // draw every argument, the whole message is shown.
+  function cardText(card, tool, args) {
+    var message = card && card.message != null ? String(card.message) : '';
+    if (!card || typeof card.message_note !== 'string' || !drawsEvery(tool, args)) return message;
+    return card.message_note;
+  }
+
   window.KazmaBidi = {
+    cardText: cardText,
+    jsonValues: jsonValues,
     markHidden: markHidden,
     hasArabic: hasArabic,
     isArabicDominant: isArabicDominant,

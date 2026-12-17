@@ -150,6 +150,23 @@ Every line below describes that setup.
 | Skills from the open agentskills.io ecosystem: search, install from GitHub, signed and verified | Shipped | `/skills` |
 | MCP tools from any MCP server (stdio, SSE, streamable HTTP) | Shipped | `/mcp` |
 
+## Shared with people you know: Spaces
+
+Off until the owner of an install switches it on (`kazma spaces migrate --switch-on`). It keeps the people who
+use an install apart from each other, never from the person who runs the machine, and it has not been reviewed
+independently ([Spaces](docs/guide/spaces.md#what-spaces-does-not-promise)).
+
+| Feature | Status | Where |
+|---|---|---|
+| A private space for each person: their own chats, memory, documents, files and connected accounts, which no other person on the install can open, the admin included | Opt-in — switch Spaces on; whoever runs the machine can still read its disk | [Spaces](docs/guide/spaces.md#what-a-space-keeps-apart) |
+| Shared spaces, where several people talk with Kazma in the same chats; a colour and a name on each person's messages; what you say about yourself is kept as yours | Opt-in — the admin makes a shared space and adds its people | Settings → People → Shared spaces |
+| Move your own chat, document or file into a shared space and back out; Kazma never moves one by itself | Opt-in — a chat someone else wrote in, or a file someone changed, stays | [Moving](docs/guide/spaces.md#moving-a-chat-a-document-or-a-file) |
+| Features, tools, models and a daily spending limit per person; the admin sees what each person spent, never what they asked | Opt-in | Settings → People |
+| Invitation links that make one account, work once and end within 72 hours | Opt-in | Settings → People |
+| Each person links their own Telegram, Discord, Slack or WhatsApp; a group works in one shared space | Opt-in — the admin sets up the bots | [Chat apps](docs/guide/spaces.md#chat-apps) |
+| A person's own model key, used for their work only and shown to nobody | Opt-in | Settings → My account |
+| Export a space sealed with your own password, delete a shared space, or move one to another Kazma | Opt-in — moving is not done yet on a Postgres install | [Taking your space with you](docs/guide/spaces.md#taking-your-space-with-you-and-deleting-it) |
+
 ## Running it
 
 | Feature | Status | Where |

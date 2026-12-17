@@ -65,6 +65,10 @@ async function pressCard(code, item, answer, { semantic = false } = {}) {
   const toasts = [];
   const window = { addEventListener() {}, t: (k) => k, showToast: (text, kind) => toasts.push([text, kind]) };
   installLeaveHooks(window);
+  const bidi = { document: { readyState: "loading", addEventListener() {} } };
+  bidi.window = bidi;
+  vm.runInNewContext(read("bidi.js"), bidi);
+  window.KazmaBidi = bidi.KazmaBidi;
   const sandbox = {
     window, console,
     document: {
@@ -167,6 +171,25 @@ test("negative control: read as chat_gone alone, the departed card's words were 
   const seen = await pressCard(old, SECURITY, asker(LEFT_EN));
   assert.equal(seen.status.innerHTML.indexOf("can no longer act"), -1);
   assert.deepEqual(seen.toasts, []);
+});
+
+test("the panel leaves out the line its details repeat, and keeps Kazma's warnings", async () => {
+  const message = "Agent wants to run: file_write(path=a.txt)";
+  const src = read("hitl_approval.js");
+  const plain = await pressCard(src, { ...SECURITY, message, message_note: "" }, CHAT_GONE);
+  assert.match(plain.painted, /a\.txt/);
+  assert.doesNotMatch(plain.painted, /hitl-approval-message|Agent wants to run/);
+  const warned = await pressCard(src, { ...SECURITY, message: message + "\nOn the HOST.", message_note: "On the HOST.",
+    jail_note: "On the HOST.\nNames Kazma's own store." }, CHAT_GONE);
+  assert.doesNotMatch(warned.painted, /Agent wants to run/);
+  assert.equal(warned.painted.split("On the HOST.").length, 2, "said once");
+  assert.match(warned.painted, /Names Kazma&#39;s own store\./);
+  const bare = await pressCard(src, { ...SECURITY, message, message_note: "", arguments: {} }, CHAT_GONE);
+  assert.match(bare.painted, /Agent wants to run/);
+  const several = await pressCard(src, { ...SECURITY, message: "Agent wants to run 2 danger tools: a, shell_exec",
+    jail_note: "On the HOST." }, CHAT_GONE);
+  assert.match(several.painted, /2 danger tools/);
+  assert.match(several.painted, /On the HOST\./);
 });
 
 test("a card's message in two languages draws each line in its own direction", async () => {

@@ -124,6 +124,7 @@ def _person(name: str) -> tuple[str, str]:
 
 def _linked_person(name: str, uid: str) -> tuple[str, str]:
     person, space = _person(name)
+    people.set_features(person, {"chat_apps": True}, by=OWNER_ACCOUNT_ID)
     code = chat_links.issue_code(person, "telegram")
     assert chat_links.redeem("telegram", uid, code["code"], direct=True, target=f"telegram:{uid}").outcome == "linked"
     return person, space

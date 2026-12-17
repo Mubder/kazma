@@ -6991,7 +6991,7 @@
           var marked = listed ? null : cardMarks(truncateStr(JSON.stringify((t && t.args) || {}), 120));
           var shown = listed
             ? '<pre>' + escapeHtml(listed) + '</pre>'
-            : hiddenMarksNote(marked[1]) + '<span style="color:var(--text-muted);">' + escapeHtml(marked[0]) + '</span>';
+            : hiddenMarksNote(marked[1]) + '<span style="color:var(--text-muted);">' + jsonValues(escapeHtml(marked[0])) + '</span>';
           return '<li><code>' + escapeHtml((t && t.name) || '') + '</code> ' + shown + '</li>';
         }).join('') + '</ul>';
     }
@@ -7045,6 +7045,12 @@
     if (cardTool) {
       try { card.setAttribute('data-tool', cardTool); } catch (eTool) { /* ignore */ }
     }
+    // What is left to say beside the details (KazmaBidi.cardText); a note
+    // the card already draws as its jail note is not drawn twice.
+    var said = window.KazmaBidi && window.KazmaBidi.cardText
+      ? window.KazmaBidi.cardText(data, data.tool, data.args) : String(data.message || '');
+    if (said && String(data.jail_note || '').split('\n').indexOf(said) !== -1) said = '';
+    var messageHtml = _hitlMessageHtml(truncateStr(said, 400));
     // Server marks always-HITL batches (X ToU fail-safes) yolo_allowed=false —
     // offering a YOLO button there reads as "approve once" when it re-prompts.
     var yoloOk = data.yolo_allowed !== false;
@@ -7080,7 +7086,7 @@
         '<div class="hitl-card-notes">' +
           (Array.isArray(data.card_notes) ? data.card_notes.map(_hitlCardNoteHtml).join('') : '') +
         '</div>' +
-        '<p class="hitl-message" dir="auto">' + _hitlMessageHtml(truncateStr(data.message || '', 400)) + '</p>' +
+        (messageHtml ? '<p class="hitl-message" dir="auto">' + messageHtml + '</p>' : '') +
         '<p class="hitl-scope-hint" style="font-size:0.72rem;color:var(--text-muted);margin-top:6px;">' +
           (publicAction
             ? escapeHtml(ti('hitl_public_note', 'This is a public action and asks you every time. Read the text above before you answer.'))
@@ -9372,13 +9378,19 @@
       'The arguments hold invisible characters that can change how the text reads; each is shown as ⟨U+…⟩.')) + '</p>';
   }
 
+  // Each Arabic value of a card's details in its own direction.
+  function jsonValues(html) {
+    var kb = window.KazmaBidi;
+    return (kb && typeof kb.jsonValues === 'function') ? kb.jsonValues(html) : html;
+  }
+
   function renderApprovalArgsHtml(tool, args, loginLines) {
     var listed = receivedLoginLines(loginLines);
     if (listed != null) return '<pre>' + escapeHtml(listed) + '</pre>';
     var preview = formatPatchPreview(tool, args);
     if (preview == null) {
       var shown = cardMarks(formatApprovalArgs(tool, args));
-      return hiddenMarksNote(shown[1]) + '<pre>' + escapeHtml(shown[0]) + '</pre>';
+      return hiddenMarksNote(shown[1]) + '<pre>' + jsonValues(escapeHtml(shown[0])) + '</pre>';
     }
     var marked = cardMarks(preview);
     var lines = marked[0].split('\n').map(function (ln) {

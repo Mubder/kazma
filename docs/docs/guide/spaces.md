@@ -16,28 +16,36 @@ cannot see.
 
 ## Where it stands
 
-**Spaces is not switched on in any release yet.** An install has one
-account, and everything works exactly as it always has. What is built is
-the foundation: every part of Kazma keeps a space's data apart once Spaces
-is on, and each part has a test that runs one space against another.
+**Spaces is part of Kazma, and off until the owner of an install switches it
+on.** No release switches it on by itself. Until then an install has one
+account, and everything works exactly as it always has. Every part of Kazma
+keeps a space's data apart once Spaces is on, and each part has a test that
+runs one space against another.
 
-Before a second account can be switched on, these must hold: work that
-names no space is refused everywhere, every secret has one value, each
-person has a daily spending limit and a list of features they may use, no
-plain copy of the backup leaves the machine, the deploy check signs in with
-the owner's own API token, and every space has its key. Kazma checks them
-itself:
+Before Spaces can be switched on, these must hold: work that names no space
+is refused everywhere, every secret has one value, each person has a daily
+spending limit and a list of features they may use, no plain copy of the
+backup leaves the machine, the deploy check signs in with the owner's own
+API token, and every space has its key. Kazma checks them itself:
 
 ```bash
 kazma spaces migrate --check
 ```
 
 It changes nothing and lists each one as holding or missing, with what
-closes it. While one is missing, adding a second person is refused and the
-refusal names it. The plan, with every step and its state, is
-`docs/plans/SPACES_PLAN.md`.
+closes it. When they all hold, this turns Spaces on:
 
-This page describes what Spaces does once it is on.
+```bash
+kazma spaces migrate --switch-on
+```
+
+Then reload Kazma when it is idle. The same list is asked again for every
+new person: while something on it is missing, adding them is refused and the
+refusal names it. When Kazma's database is Postgres, a second person also
+waits for [the second lock](#the-second-lock-on-postgres). The plan, with
+every step and its state, is `docs/plans/SPACES_PLAN.md`.
+
+The rest of this page describes what Spaces does once it is on.
 
 ## What a space is
 
@@ -47,12 +55,29 @@ This page describes what Spaces does once it is on.
 - **The admin's personal space** holds the install's own data -- everything
   made before Spaces -- and the tools that act on the machine (the shell,
   git, the IDE, the workspace, MCP servers).
-- **Shared spaces**, which several people use together, come in a later
-  stage.
+- **Shared spaces** are for several people together: a family, a team, a
+  trip. The admin makes one in **Settings → People → Shared spaces** and adds
+  people to it. A plain one has none of the tools that act on the machine,
+  for anyone. One with a project folder works in that folder, for the people
+  the admin gives Development to.
 
 Which space a page is in is shown on the page, and a request always names
 its space: the server checks on every request, and every socket, that the
 person is a member of it. Being an admin does not make anyone a member.
+
+## Adding a person
+
+The admin adds people in **Settings → People**, in one of two ways:
+
+- **An account**, with a name and a first password the admin chooses.
+- **An invitation link.** It makes one account, works once, and ends after
+  the hours the admin chooses, 72 at most. The admin sends it, and the person
+  chooses their own name and password. Kazma keeps only a fingerprint of the
+  link.
+
+Either way the person gets a personal space of their own. Anyone can add a
+second sign-in step, a code from an authenticator app, in **Settings → My
+account**.
 
 ## Each person's colour
 
@@ -294,11 +319,12 @@ own key. Use the install's key, beside it, forgets their key.
 
 What each person may use is a switch per feature, on Settings → People:
 X Studio, email and calendar, documents, knowledge, research, the swarm,
-scheduled tasks, code, the web, the browser, images and voice, and
-Development. A new person starts with chat and its memory, documents,
+scheduled tasks, code, the web, the browser, images and voice, chat apps,
+and Development. A new person starts with chat and its memory, documents,
 knowledge, the web, research, and images and voice; the rest is off until
 you turn it on. Grants are per person, in a shared space too, and only you
-make them.
+make them. What switching [chat apps](#chat-apps) off does is in its own
+section.
 
 Each person also keeps their own side menu: what they move, rename or
 hide with **Arrange menu** changes their menu only
@@ -330,6 +356,40 @@ own limits beside the install's:
 Settings → People shows each space's usage beside its limits (counts and
 sizes, never what it holds), and sets the limits for spaces and, for any
 space, limits of its own. Each change is recorded.
+
+## Chat apps
+
+The bots are the install's: the admin sets them up. Each person links their
+own Telegram, Discord, Slack or WhatsApp account to their Kazma account, in
+**Settings → My account → Chat apps**. Kazma shows a code; they send it to the
+bot in a direct message. The code works once, for ten minutes.
+
+You choose who may: **Chat apps** on Settings → People, off for a new person
+until you turn it on. You always have it yourself.
+
+- **Off, they get no code**, and My account says it is off for them. Kazma
+  does not answer a chat app they linked earlier: a message or a button press
+  is refused with the reason, and a group ignores them.
+- **Nothing is sent to their chats.** A reply still waiting is dropped, and
+  their scheduled jobs wait.
+- **Their links are kept.** Turn it on again and their chats are answered at
+  once.
+
+Once someone is linked:
+
+- **What they send runs as them**, in their own space. An account nobody
+  linked is refused.
+- **A direct chat** starts in the person's own space.
+  [`/space`](../reference/slash-commands.md#space) moves it to another space
+  they are in.
+- **A group** works in the one shared space a member binds it to. Members of
+  that space are answered there, and nobody else is.
+- **An approval card** is answered by the person it waits for. Anyone else's
+  press changes nothing.
+- **Reminders and scheduled answers** go to the person's own linked chat. A
+  person with none is told how to link one.
+- **Unlinking**, or disabling or deleting the person's account, stops the
+  chat at once. A reply still waiting for it is dropped.
 
 ## Activity
 
@@ -392,8 +452,9 @@ holds. Its owner can:
   personal space is erased when its person is deleted: the admin erases it
   from People, without seeing what it holds.
 
-Not yet on an install whose data is in Postgres: there, export, move and
-delete are refused rather than done halfway.
+Exporting and deleting a space work the same when Kazma's data is in
+Postgres. Moving one does not yet: there, sending a space to another Kazma
+and bringing one in are refused rather than done halfway.
 
 ## Backups
 
@@ -526,8 +587,7 @@ before.
 ## The soak {#the-soak}
 
 `scripts/spaces_soak.py` is the harness for a long run with many spaces.
-It is the harness, and the long run has not been run. It builds a
-throwaway install, never one you use, with Spaces on, its owner, several
+It builds a throwaway install, never one you use, with Spaces on, its owner, several
 people and shared spaces. Each cycle does work through Kazma's own routes:
 a chat turn that stores and recalls, a reminder, a swarm task, a library
 page and a document. Each cycle is a real restart. After every cycle it
@@ -536,8 +596,9 @@ space shows in another, that a row never loses its space, and that nothing
 written is missing. The model is a stub. Nothing is fetched. It never
 calls a real provider or the real embedder.
 
-Spaces is still not switched on in any release. The report of the long
-run is what an outside review would read.
+The long runs of December 4, 2026, on SQLite and on Postgres, restarted it
+705 times and found nothing of one space in another. They were Kazma's own
+test, not an independent review.
 
 ```bash
 python scripts/spaces_soak.py --cycles 6 --people 4 --shared 2 --report spaces-soak.json
@@ -562,11 +623,6 @@ own checks that a bad run fails. A run with either of those must fail.
   The person who runs the machine holds the key that wraps every space's,
   so this keeps spaces apart from each other, not from them.
 - **It has not been reviewed independently yet.**
-- **Chat apps belong to the admin until a later stage.** Telegram, Discord,
-  Slack and WhatsApp answer the admin's own accounts and work in the admin's
-  own space; a chat that belongs to another space is refused there. Other
-  people use the web. Until they link their own chat apps, only the admin
-  books scheduled jobs, because a job is delivered to a chat.
 - **A backup taken before an erase** still holds the erased space until it
   ages out.
 

@@ -52,6 +52,13 @@ owner (:func:`adopt_owner_ids`, from ``preconditions.apply`` and
 ``preconditions.switch_on``); a sender who was only on an allowlist links
 their own account with a code.
 
+**The "Chat apps" switch.** The admin gives a person Kazma from a chat app in
+Settings -> People (``features.chat_apps_on``; the admin always has it). Off,
+they get no code and a code they hold links nothing; what they send from an
+account linked earlier is refused as :data:`CHAT_APPS_OFF` and told so; and
+nothing is sent to their chats (:func:`address_revoked`). Their links are
+kept: switched on again, their chats are answered at once.
+
 Every function here that reads or writes the settings store blocks: call it
 off the event loop. :func:`code_in` and :func:`take_attempt` touch memory
 only.
@@ -75,6 +82,7 @@ from kazma_core.spaces.scope import spaces_enforced
 __all__ = [
     "ACCOUNT_OFF",
     "ATTEMPT_WINDOW_S",
+    "CHAT_APPS_OFF",
     "CODES_KEY",
     "GATEWAY_ADMINS_ENV",
     "LINKS_TTL_S",
@@ -95,6 +103,7 @@ __all__ = [
     "unlink",
     "CODE_TTL_S",
     "LINK_OUTCOMES",
+    "language_of_sender",
     "LinkRefused",
     "MAX_ATTEMPTS",
     "PLATFORMS",
@@ -150,6 +159,7 @@ LINK_OUTCOMES = (
     "wrong_platform",    # the code was made for another chat app: burned
     "not_direct",        # a live code typed in a group: burned
     "account_gone",      # the code's account was disabled or deleted
+    "chat_apps_off",     # the admin switched Chat apps off for that account
     "unavailable",       # the store could not answer: nothing changed
 )
 #: Outcomes a group is told (the rest are said in a direct chat only).
@@ -416,7 +426,8 @@ def issue_code(account_id: str, platform: str, *, language: str = "") -> dict[st
     Returns ``{"code", "platform", "expires_at" (epoch), "ttl_s", "send"}``;
     the code is never stored, only its hash. Replaces the account's earlier
     code for that chat app. Refused (:class:`LinkRefused`): Spaces off, an
-    unknown chat app, an account that is not there or not enabled. Blocking.
+    unknown chat app, an account that is not there or not enabled, or whose
+    Chat apps is off. Blocking.
     """
     if not linking_on():
         raise LinkRefused("spaces_off", 409, "Chat apps are linked once Spaces is on for this install.")
@@ -427,6 +438,10 @@ def issue_code(account_id: str, platform: str, *, language: str = "") -> dict[st
     account = (reg.get("accounts") or {}).get(account_id)
     if not account or not account.get("enabled", True):
         raise LinkRefused("no_account", 403, "This account cannot link a chat app.")
+    from kazma_core.spaces import features
+
+    if not features.chat_apps_on(reg, account_id):
+        raise LinkRefused(CHAT_APPS_OFF, 403, features.chat_apps_refusal("en"))
     code = "".join(secrets.choice(_ALPHABET) for _ in range(_CODE_LEN))
     now = _now()
     entry = {
@@ -507,9 +522,9 @@ def _take(code: str, platform: str, user_id: str, *, direct: bool) -> Redemption
 def _link(platform: str, user_id: str, account_id: str, target: str = "") -> tuple[str, str]:
     """Write the link, with *target* -- the direct chat the code came from,
     where the person's own notices go (S3-05). Returns the outcome --
-    ``linked``, ``already_linked``, ``linked_elsewhere`` or ``account_gone``
-    -- and the account's name."""
-    from kazma_core.spaces import people
+    ``linked``, ``already_linked``, ``linked_elsewhere``, ``account_gone`` or
+    ``chat_apps_off`` -- and the account's name."""
+    from kazma_core.spaces import features, people
 
     said: list[str] = []
     name: list[str] = []
@@ -518,6 +533,8 @@ def _link(platform: str, user_id: str, account_id: str, target: str = "") -> tup
         account = (reg.get("accounts") or {}).get(account_id)
         if not account or not account.get("enabled", True):
             raise identity.IdentityError("account_gone", "the code's account is not enabled")
+        if not features.chat_apps_on(reg, account_id):
+            raise identity.IdentityError(CHAT_APPS_OFF, "Chat apps is off for the code's account")
         name[:] = [str(account.get("name") or "")]
         for link in reg["links"]:
             if link.get("platform") == platform and str(link.get("user_id")) == user_id:
@@ -545,7 +562,7 @@ def _link(platform: str, user_id: str, account_id: str, target: str = "") -> tup
     try:
         identity.update_registry(change)
     except identity.IdentityError as exc:
-        if exc.code in ("already_linked", "linked_elsewhere", "account_gone"):
+        if exc.code in ("already_linked", "linked_elsewhere", "account_gone", CHAT_APPS_OFF):
             return exc.code, (name[-1] if name else "")
         raise
     return (said[-1] if said else "linked"), (name[-1] if name else "")
@@ -622,6 +639,17 @@ def links_of(account_id: str) -> list[dict[str, Any]]:
             if isinstance(link, dict) and link.get("account") == account_id]
 
 
+def _links_in_use(account_id: str) -> list[dict[str, Any]]:
+    """*account_id*'s links while their Chat apps is on, oldest first; none
+    while it is off: no chat is theirs to be reached at then. Blocking."""
+    from kazma_core.spaces import features
+
+    reg = identity.read_registry()
+    if not account_id or not features.chat_apps_on(reg, account_id):
+        return []
+    return [dict(link) for link in reg["links"] if isinstance(link, dict) and link.get("account") == account_id]
+
+
 def _link_of(platform: str, user_id: Any) -> str | None:
     """The Kazma account a chat-app account is linked to, or None. Blocking."""
     plat = (platform or "").strip().lower()
@@ -661,8 +689,9 @@ def _address(link: dict[str, Any]) -> str:
 def address_of(account_id: str) -> str:
     """The chat-app address *account_id*'s own notices go to -- a reminder
     booked on the web, a web turn's notice (S3-05) -- or "" when they have
-    linked none it can reach: never anyone else's. Blocking."""
-    links = links_of(account_id) if account_id else []
+    linked none it can reach, or their Chat apps is off: never anyone else's.
+    Blocking."""
+    links = _links_in_use(account_id)
     for plat in _ADDRESS_ORDER:
         for link in links:
             if link.get("platform") == plat:
@@ -674,12 +703,12 @@ def address_of(account_id: str) -> str:
 
 def is_own_chat(account_id: str, target: Any) -> bool:
     """Whether *target* is one of *account_id*'s own links' direct chats
-    (a link's recorded chat, or the chat its Telegram or WhatsApp id is).
-    Blocking (the identity store)."""
+    (a link's recorded chat, or the chat its Telegram or WhatsApp id is),
+    while their Chat apps is on. Blocking (the identity store)."""
     text = str(target or "").strip()
     if not account_id or ":" not in text:
         return False
-    return any(text in _chats_of(link) or _address(link) == text for link in links_of(account_id))
+    return any(text in _chats_of(link) or _address(link) == text for link in _links_in_use(account_id))
 
 
 def is_their_address(account_id: str, target: Any, space_id: str = "") -> bool:
@@ -737,6 +766,11 @@ def reply_text(redemption: Redemption, user_text: str | None = None) -> str:
     elif outcome == "account_gone":
         en = "That code's Kazma account is disabled or no longer exists. Nothing was linked."
         ar = "حساب كاظمه صاحب ذلك الرمز معطّل أو لم يعد موجودًا. لم يُربط شيء."
+    elif outcome == CHAT_APPS_OFF:
+        en = ("Nothing was linked: Chat apps is off for that code's Kazma account. The admin turns it on "
+              "in Settings → People.")
+        ar = ("لم يُربط شيء: ميزة «تطبيقات المحادثة» غير مفعّلة لحساب كاظمه صاحب ذلك الرمز. يفعّلها المسؤول "
+              "من الإعدادات ← الأشخاص.")
     elif outcome == "unavailable":
         en = "Kazma could not link right now. Get a new code and try again in a minute."
         ar = "تعذّر على كاظمه الربط الآن. احصل على رمز جديد وحاول بعد دقيقة."
@@ -758,6 +792,7 @@ def reply_text(redemption: Redemption, user_text: str | None = None) -> str:
 #: Why a sender is refused once Spaces is enforced.
 NOT_LINKED = "not_linked"          # no Kazma account linked to this chat-app account
 ACCOUNT_OFF = "account_disabled"   # linked to an account that is disabled
+CHAT_APPS_OFF = "chat_apps_off"    # linked to an account whose Chat apps the admin switched off
 LINKS_UNKNOWN = "links_unknown"    # the links were not read yet (a retry works)
 #: How old the links in memory may be before they are read again (another
 #: process -- ``kazma spaces migrate``, a second worker -- may have changed
@@ -773,6 +808,11 @@ class _Links:
         self.read_at = 0.0
         self.links: dict[tuple[str, str], str] = {}
         self.enabled: frozenset[str] = frozenset()
+        #: The enabled accounts with a link whose Chat apps is off.
+        self.switched_off: frozenset[str] = frozenset()
+        #: The language each linked person chose (``account_language``), for
+        #: an answer to a press: a press has no words of its own.
+        self.languages: dict[str, str] = {}
         #: The chats replies may no longer go to (S3-07).
         self.revoked: frozenset[str] = frozenset()
         #: The enabled accounts whose install role is admin (S3-08).
@@ -786,6 +826,8 @@ _watch_lock = threading.Lock()
 
 
 def _remember(reg: dict[str, Any]) -> None:
+    from kazma_core.spaces import features
+
     links: dict[tuple[str, str], str] = {}
     for link in reg.get("links") or ():
         if isinstance(link, dict):
@@ -795,11 +837,16 @@ def _remember(reg: dict[str, Any]) -> None:
         str(account_id) for account_id, account in (reg.get("accounts") or {}).items()
         if isinstance(account, dict) and account.get("enabled", True)
     )
-    revoked = _revoked_chats(reg, enabled)
+    linked = enabled & set(links.values())
+    switched_off = frozenset(a for a in linked if not features.chat_apps_on(reg, a))
+    languages = {a: str((reg["accounts"].get(a) or {}).get("language") or "") for a in set(links.values())}
+    revoked = _revoked_chats(reg, enabled - switched_off)
     admins = identity.admin_accounts(reg)
     with _snapshot.lock:
         _snapshot.links = links
         _snapshot.enabled = enabled
+        _snapshot.switched_off = switched_off
+        _snapshot.languages = languages
         _snapshot.revoked = revoked
         _snapshot.admins = admins
         _snapshot.read_at = _now()
@@ -826,11 +873,11 @@ def chats_of_link(link: dict[str, Any]) -> set[str]:
     return _chats_of(link)
 
 
-def _revoked_chats(reg: dict[str, Any], enabled: frozenset[str]) -> frozenset[str]:
+def _revoked_chats(reg: dict[str, Any], answered: frozenset[str]) -> frozenset[str]:
     """The chats no reply may go to any more (S3-07): those of a chat-app
     account unlinked (or whose account was deleted), and those of a link
-    whose account is disabled -- never a chat still linked to an enabled
-    account. Pure."""
+    whose account is disabled or has Chat apps off -- never a chat still
+    linked to an account the chat apps answer (*answered*). Pure."""
     gone: set[str] = set()
     live: set[str] = set()
     for item in reg.get("unlinked") or ():
@@ -838,7 +885,7 @@ def _revoked_chats(reg: dict[str, Any], enabled: frozenset[str]) -> frozenset[st
             gone |= _chats_of(item)
     for link in reg.get("links") or ():
         if isinstance(link, dict):
-            (live if str(link.get("account") or "") in enabled else gone).update(_chats_of(link))
+            (live if str(link.get("account") or "") in answered else gone).update(_chats_of(link))
     return frozenset(gone - live)
 
 
@@ -856,7 +903,7 @@ def links_known() -> bool:
 def address_revoked(target: Any) -> bool:
     """Whether a reply to *target* (``<platform>:<chat>``) is to be dropped:
     once Spaces is enforced, its chat-app account was unlinked, its account
-    deleted or disabled (S3-07). Memory only, any thread or loop; False
+    deleted or disabled (S3-07), or its Chat apps switched off. Memory only, any thread or loop; False
     while the links were never read: the caller asks :func:`links_known`
     first and waits then."""
     from kazma_core.spaces.scope import spaces_enforced
@@ -892,6 +939,8 @@ def _forget_snapshot() -> None:
     with _snapshot.lock:
         _snapshot.links = {}
         _snapshot.enabled = frozenset()
+        _snapshot.switched_off = frozenset()
+        _snapshot.languages = {}
         _snapshot.revoked = frozenset()
         _snapshot.admins = frozenset()
         _snapshot.read_at = 0.0
@@ -965,12 +1014,23 @@ def account_linked(platform: str, user_id: Any) -> bool:
 
 def _linked_account(platform: str, user_id: Any) -> str | None:
     """The enabled account a chat-app account is linked to, from memory, or
-    None. Asked on the adapter's loop."""
+    None, whatever its Chat apps switch says (:func:`link_refusal` reads
+    it). Asked on the adapter's loop."""
     plat = (platform or "").strip().lower()
     uid = platform_user_id(plat, user_id)
     with _snapshot.lock:
         account = _snapshot.links.get((plat, uid))
         return account if account and account in _snapshot.enabled else None
+
+
+def language_of_sender(platform: str, user_id: Any) -> str:
+    """The language the person a chat-app account is linked to chose for
+    Kazma ("en", "ar"), or "" (none chosen, or not linked). Memory only (the
+    adapter's loop)."""
+    plat = (platform or "").strip().lower()
+    uid = platform_user_id(plat, user_id)
+    with _snapshot.lock:
+        return _snapshot.languages.get(_snapshot.links.get((plat, uid), ""), "")
 
 
 def linked_admin(platform: str, user_id: Any) -> bool:
@@ -995,17 +1055,18 @@ def linked_admin(platform: str, user_id: Any) -> bool:
 
 def linked_count(platform: str) -> int:
     """How many chat-app accounts of *platform* are linked to an enabled
-    account, from memory (an adapter's diagnostics)."""
+    account whose Chat apps is on -- the senders its bot answers -- from
+    memory (an adapter's diagnostics)."""
     plat = (platform or "").strip().lower()
     with _snapshot.lock:
         return sum(1 for (p, _uid), account in _snapshot.links.items()
-                   if p == plat and account in _snapshot.enabled)
+                   if p == plat and account in _snapshot.enabled and account not in _snapshot.switched_off)
 
 
 def link_refusal(platform: str, user_id: Any) -> str:
     """Why this sender may not message Kazma once Spaces is enforced, or
-    "": a linked, enabled account (S3-02). Memory only (the adapter's
-    loop); the links are read again in a thread when they are older than
+    "": a linked, enabled account (S3-02) whose Chat apps is on. Memory only
+    (the adapter's loop); the links are read again in a thread when they are older than
     :data:`LINKS_TTL_S`, and every write of the registry in this process
     updates them at once."""
     plat = (platform or "").strip().lower()
@@ -1014,6 +1075,7 @@ def link_refusal(platform: str, user_id: Any) -> str:
         read_at = _snapshot.read_at
         account = _snapshot.links.get((plat, uid)) if uid else None
         enabled = bool(account) and account in _snapshot.enabled
+        switched_off = bool(account) and account in _snapshot.switched_off
     if not read_at:
         _refresh_soon()
         return LINKS_UNKNOWN
@@ -1021,18 +1083,15 @@ def link_refusal(platform: str, user_id: Any) -> str:
         _refresh_soon()
     if not account:
         return NOT_LINKED
-    return "" if enabled else ACCOUNT_OFF
+    if not enabled:
+        return ACCOUNT_OFF
+    return CHAT_APPS_OFF if switched_off else ""
 
 
 def _forget_links_for_tests() -> None:
     with _live.lock:
         _live.expires = {}
-    with _snapshot.lock:
-        _snapshot.links = {}
-        _snapshot.enabled = frozenset()
-        _snapshot.revoked = frozenset()
-        _snapshot.admins = frozenset()
-        _snapshot.read_at = 0.0
+    _forget_snapshot()
 
 
 # ── The owner's known ids (S3-02) ───────────────────────────────────────

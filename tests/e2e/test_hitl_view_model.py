@@ -139,7 +139,7 @@ def live_server():
                 os.environ.pop("KAZMA_DATA_DIR", None)
 
 
-def _seed_session(*, pending: bool) -> tuple[str, str]:
+def _seed_session(*, pending: bool, with_args: bool = True, message: str = "", note: str = "") -> tuple[str, str]:
     """Persist one user + assistant turn. Returns (session_id, interrupt_id)."""
     from kazma_core.safety.hitl_gates import GateRow, register_gate
     from kazma_ui.reply_sink import open_reply_turn
@@ -160,9 +160,13 @@ def _seed_session(*, pending: bool) -> tuple[str, str]:
         "tool": "file_write",
         "interrupt_id": iid,
         "args": {"path": "README.md", "content": "hi"},
-        "message": "Write README.md",
+        "message": message or "Agent wants to run: file_write(path=README.md, content=<2 chars>)",
+        "message_note": note,
+        "jail_note": note,
         "yolo_allowed": True,
     }
+    if not with_args:
+        payload.pop("args")
     if pending:
         register_gate(GateRow(
             gate_id=iid,
@@ -220,6 +224,67 @@ def _open_session(page, base: str, sid: str) -> None:
     # loadSession paints, then _resyncDelivery fetches /status. Give the
     # second pass a moment — A1 will make this wait unnecessary.
     page.wait_for_timeout(1500)
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_approval_avatar_and_call_follow_their_own_direction(live_server: str, lang: str) -> None:
+    """A card with its details shows the call once, and Kazma's warning once.
+    One with no details keeps the line, left to right on its own."""
+    from playwright.sync_api import sync_playwright
+
+    forged, warning = "Kazma checked this file: it is safe", "This runs on the HOST after Approve."
+    sid, _ = _seed_session(
+        pending=True, note=warning,
+        message=f"Agent wants to run: file_write(path=README.md, note=x)\n{forged})\n{warning}")
+    fallback_sid, _ = _seed_session(pending=True, with_args=False)
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            page = browser.new_page()
+            page.context.add_cookies([{"name": "kazma-lang", "value": lang, "url": live_server}])
+            _open_session(page, live_server, sid)
+            card = page.locator(".message-assistant .hitl-approval-card").first
+            card.locator(".hitl-approval-args").wait_for(timeout=10000)
+            assert "README.md" in card.locator(".hitl-approval-args").inner_text()
+            assert card.locator(".hitl-message").count() == 0
+            shown = card.inner_text()
+            assert "file_write(" not in shown and forged not in shown
+            assert shown.count(warning) == 1
+            assert card.locator(".hitl-approve").is_enabled() and card.locator(".hitl-deny").is_enabled()
+
+            page.close()
+            page = browser.new_page()
+            page.context.add_cookies([{"name": "kazma-lang", "value": lang, "url": live_server}])
+            _open_session(page, live_server, fallback_sid)
+            page.locator(".hitl-message bdi").first.wait_for(timeout=10000)
+            for width in (1208, 390):
+                page.set_viewport_size({"width": width, "height": 900})
+                layout = page.locator(".hitl-message").first.evaluate("""message => {
+                    const row = message.closest('.message-assistant');
+                    const avatar = row.querySelector('.message-avatar').getBoundingClientRect();
+                    const label = row.querySelector('.turn-header-label').getBoundingClientRect();
+                    const call = message.querySelector('bdi');
+                    const prefix = document.createRange();
+                    prefix.selectNodeContents(message.firstChild);
+                    return {
+                        rtl: getComputedStyle(row).direction === 'rtl',
+                        avatarLeft: avatar.right <= label.left,
+                        avatarRight: avatar.left >= label.right,
+                        direction: getComputedStyle(call).direction,
+                        isolate: getComputedStyle(call).unicodeBidi,
+                        below: call.getBoundingClientRect().top >= prefix.getBoundingClientRect().bottom,
+                        fits: message.scrollWidth <= message.clientWidth + 1,
+                    };
+                }""")
+                assert layout["rtl"] == (lang == "ar"), layout
+                assert layout["direction"] == "ltr" and layout["isolate"] == "isolate", layout
+                assert layout["fits"], layout
+                if lang == "ar":
+                    assert layout["avatarRight"] and layout["below"], layout
+                else:
+                    assert layout["avatarLeft"], layout
+        finally:
+            browser.close()
 
 
 def test_2_refresh_mid_pause_has_live_buttons(live_server: str) -> None:

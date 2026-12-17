@@ -16,7 +16,8 @@
 /**
  * What every page site that builds an approval card carries of it beside its
  * tool and arguments: its notes (a forget by text's forms above all), their
- * language and the jail note -- the page's one copy of kazma_core
+ * language, the jail note and what its message says beyond the call
+ * (message_note) -- the page's one copy of kazma_core
  * safety/card_notes.py ``card_fields``. *sources*, best first (a frame, then
  * its data). The socket's two pause frames and the chat's recovered card
  * built the card from a fixed list without them: a forget card drew no
@@ -34,6 +35,8 @@ function kazmaCardFields() {
     }
     if (!out.card_lang && card.card_lang) out.card_lang = String(card.card_lang);
     if (!out.jail_note && typeof card.jail_note === 'string' && card.jail_note) out.jail_note = card.jail_note;
+    // "" counts: the message says nothing beyond the call.
+    if (out.message_note === undefined && typeof card.message_note === 'string') out.message_note = card.message_note;
   }
   return out;
 }

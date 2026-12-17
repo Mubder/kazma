@@ -20,11 +20,11 @@ Everything on this page protects the operator from the **agent** -- from its
 mistakes, and from the untrusted web pages, documents and messages it reads.
 Nothing on it protects an install from its own operator.
 
-**Spaces** (being built; [the guide](docs/guide/spaces.md)) will let the
-operator share an install with a few people they know, each in a space of
-their own. It is **not switched on in any release yet**: an install has one
-account, and the identity store and its switch are written only by Kazma's
-own code, never as a setting. Once it is on, it is a boundary **between the
+**Spaces** ([the guide](docs/guide/spaces.md)) lets the operator share an
+install with a few people they know, each in a space of their own. It is
+**off until the operator switches it on**: until then an install has one
+account. The identity store and its switch are written only by Kazma's own
+code, never as a setting. Once it is on, it is a boundary **between the
 people who use Kazma**: a request names its space and the server checks
 membership on every request and socket, the operator included; every store
 keeps a space's rows apart, and one space is tested against another for

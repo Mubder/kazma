@@ -1026,7 +1026,11 @@ class SlackAdapter(SenderGate, BaseAdapter):
                                             "[Slack] Ignoring interaction (allowlist fail-closed) user=%s action=%s",
                                             _ia_user_id, action.kind,
                                         )
-                                        continue
+                                        from kazma_gateway.adapters.slack_commands import tell_refused_press
+
+                                        spawn_background(tell_refused_press(self, payload, _ia_user_id),
+                                                         name="slack-press-refused")
+                                        break  # one press, one answer
                                     from kazma_gateway.allowlists import press_needs_admin
 
                                     if action.kind in ("hitl", "swarm", "run") and press_needs_admin(action.kind):

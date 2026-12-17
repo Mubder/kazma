@@ -1446,7 +1446,8 @@ class TelegramAdapter(SenderGate, BaseAdapter):
                 "[telegram] Callback rejected (allowlist fail-closed) user=%s",
                 from_user.get("id", 0),
             )
-            self._spawn(self._answer_callback_query(cb_id, _press_refused()))
+            why = self.press_refusal_text(from_user.get("id", 0))
+            self._spawn(self._answer_callback_query(cb_id, why or _press_refused()))
             return
 
         from kazma_gateway.adapters.callback_store import decode_callback_data

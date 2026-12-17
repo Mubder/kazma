@@ -31,6 +31,7 @@ COMMON_REASONS: dict[str, str] = {
     # account (kazma_core.spaces.chat_links.link_refusal).
     "not_linked": "was refused: its author has not linked this chat-app account to a Kazma account",
     "account_disabled": "was refused: its author's Kazma account is disabled",
+    "chat_apps_off": "was refused: Chat apps is off for its author (Settings → People)",
     "links_unknown": "was refused: Kazma had not read the chat-app links yet (it reads them again)",
     # A code to link a chat-app account to a Kazma account (Spaces S3-01):
     # answered by the link flow, never handed to the agent.
