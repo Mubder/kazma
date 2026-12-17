@@ -117,6 +117,9 @@ KEYS: dict[tuple[str, str], tuple[str, str | None, str]] = {
         "not_a_place", None,
         "the sign-in form's typed fields across one language reload, read once and removed; never the password"),
     ("static/js/voice.js", "'kazma_tts_unavailable'"): ("not_a_place", None, "the server has no speech"),
+    ("static/js/voice.js", "said"): (
+        "not_a_place", None,
+        "a notice flag: this browser was already told once that replies are read by another speech provider"),
     ("static/js/voice.js", "STT_PROVIDER_KEY"): ("not_a_place", None, "a preference"),
     ("static/js/voice.js", "TTS_ENABLED_KEY"): ("not_a_place", None, "a preference"),
     ("static/js/voice.js", "TTS_PROVIDER_KEY"): ("not_a_place", None, "a preference"),
