@@ -13,10 +13,14 @@ logger = logging.getLogger(__name__)
 _WORDS = re.compile(r"@[a-z0-9_]{1,15}|[\w]+", re.IGNORECASE)
 _FOLD = str.maketrans("أإآى", "اااي")
 _STOP = frozenset(("stop", "unsubscribe"))
-#: A request to stop only when it is the whole message. Arabic puts the verb
-#: first, so before another word these say something else: "توقف التطبيق" is
-#: "the app stopped", "الغ الطلب" is "cancel the order".
-_STOP_ALONE = frozenset(("cancel", "توقف", "توقفوا", "وقف", "اوقف", "الغاء", "الغ"))
+#: First in the message, these ask to stop when they stand alone or one of
+#: ``_STOP_GOES_ON`` follows. Arabic puts the verb first, so before a noun they
+#: say something else: "توقف التطبيق" is "the app stopped", "الغ الطلب" is
+#: "cancel the order", "توقف عن العمل" is "it stopped working".
+_STOP_ALONE = frozenset(("cancel", "توقف", "توقفوا", "وقف", "وقفوا", "اوقف", "اوقفوا", "الغاء", "الغ"))
+_STOP_GOES_ON = frozenset(("لا", "ما", "الان", "فورا", "حالا", "خلاص", "بس", "كفاية", "هذا", "ارسال", "مراسلتي", "ازعاجي",
+                           "عن الرد", "عن الردود", "عن ارسال", "عن الارسال", "عن مراسلتي", "عن التواصل",
+                           "عن ازعاجي", "عن الكتابة"))
 _COURTESY = re.compile(r" (?:please|kindly|رجاء|فضلا|ارجوك|من فضلك|لو سمحت)(?= )")
 #: "Why don't you reply?" asks for an answer. English puts "you" between the
 #: words of "don't reply"; Arabic keeps "لا ترد" together.
@@ -28,7 +32,7 @@ _REFUSALS = (
     "leave me alone", "do not respond", "don t respond", "dont respond", "no automated replies",
     "لا ترد", "لا تردوا", "لا تردون", "لا تراسلني", "لا تراسلوني", "لا تتواصل", "لا تتواصلوا",
     "وقف الردود", "اوقف الردود", "اوقفوا الردود", "توقف عن الرد", "توقفوا عن الرد", "توقف عن مراسلتي",
-    "توقف عن التواصل", "الغاء الاشتراك", "الغ الاشتراك", "الغاء اشتراكي", "الغ اشتراكي",
+    "توقفوا عن مراسلتي", "توقف عن التواصل", "الغاء الاشتراك", "الغ الاشتراك", "الغاء اشتراكي", "الغ اشتراكي",
     "ما ابي ردود", "لا اريد ردود", "لا اريد ردودا", "لا مزيد من الردود", "بدون ردود تلقائية", "لا ردود تلقائية",
     "اتركني وشاني", "اتركوني وشاني", "خلني بحالي", "خلوني بحالي",
 )
@@ -52,8 +56,10 @@ def opts_out(text: str) -> bool:
     message = " " + " ".join(word for word in _words(text) if not word.startswith("@")) + " "
     message = _WHY_NOT.sub("", message)
     words = _COURTESY.sub("", message).split()
-    return (bool(words and words[0] in _STOP) or (len(words) == 1 and words[0] in _STOP_ALONE)
-            or any(" " + phrase + " " in message for phrase in _REFUSALS))
+    if words and words[0] in _STOP_ALONE and (
+            len(words) == 1 or words[1] in _STOP_GOES_ON or " ".join(words[1:3]) in _STOP_GOES_ON):
+        return True
+    return bool(words and words[0] in _STOP) or any(" " + phrase + " " in message for phrase in _REFUSALS)
 
 
 def _asks_for_reply(text: str, handle: str) -> bool:
