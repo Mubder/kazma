@@ -33,6 +33,7 @@ import shutil
 import sqlite3
 import time
 import uuid
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 from kazma_core.atomic_files import atomic_write_text
@@ -43,8 +44,10 @@ __all__ = [
     "copy_object",
     "damaged_entries",
     "installed_document_backends",
+    "is_recorded_digest",
     "perform_document_backup",
     "promoted_versions_from_postgres",
+    "prune_backups",
     "verify_document_backup",
 ]
 
@@ -287,11 +290,24 @@ def _inventory_of(rows: Any) -> ReadyVersions:
     return ready
 
 
-def _queue_inventory_digest(stored: dict[str, Any]) -> str:
+def is_recorded_digest(value: object) -> bool:
+    """Whether *value* is a recorded publication digest (the SHA-256 of a
+    published manifest's bytes, ``PublishedParse``): '' -- a ready job an
+    older build made, not recorded yet -- or anything else proves nothing."""
+    return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+
+
+#: The four fields that bind a backup's ready inventory to its snapshot
+#: (recheck 3 and 4, D5). A backup with none of them is an older build's.
+INVENTORY_FIELDS = ("jobs_backend", "ready_versions", "ready_count", "queue_inventory_sha256")
+
+
+def _queue_inventory_digest(stored: dict[str, Any], *, snapshot_entry: str = "documents.db") -> str:
     """The digest that binds a backup's queue inventory to its snapshot
     (recheck 3, D5): over the backend marker, both lists, the count of ready
-    versions and the snapshot's own recorded digest. An inventory emptied,
-    or a marker lost, after the backup was written no longer matches it."""
+    versions and the snapshot's own recorded digest (*snapshot_entry*: the
+    SQLite snapshot, or a Postgres backup's dump). An inventory emptied, or
+    a marker lost, after the backup was written no longer matches it."""
     promoted = stored.get("promoted_versions")
     ready = stored.get("ready_versions")
     body = {
@@ -299,31 +315,36 @@ def _queue_inventory_digest(stored: dict[str, Any]) -> str:
         "promoted_versions": sorted(map(str, promoted)) if isinstance(promoted, list) else promoted,
         "ready_versions": _inventory_rows(_inventory_of(ready)) if isinstance(ready, list) else ready,
         "ready_count": stored.get("ready_count"),
-        "snapshot_sha256": (stored.get("checksums") or {}).get("documents.db")
+        "snapshot_sha256": (stored.get("checksums") or {}).get(snapshot_entry)
         if isinstance(stored.get("checksums"), dict) else None,
     }
     return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
-def _inventory_problems(stored: dict[str, Any]) -> list[str]:
+def _inventory_problems(
+    stored: dict[str, Any], *, snapshot_entry: str = "documents.db", backend_required: str | None = None,
+) -> list[str]:
     """What is wrong with the queue inventory a backup recorded: the backend
     marker and the ready inventory are required, the Postgres queue's
-    promotions too, the count must be the inventory's and the binding
-    (:func:`_queue_inventory_digest`) must hold. Fails closed: a backup an
-    older build wrote, with none of these, does not verify."""
+    promotions too (beside a SQLite catalog), the count must be the
+    inventory's and the binding (:func:`_queue_inventory_digest`) must hold.
+    Fails closed: a backup an older build wrote, with none of these, does not
+    verify. *backend_required*: the one backend a format holds (a Postgres
+    backup's queue is in its own dump, with no promotions recorded)."""
     problems: list[str] = []
     backend = stored.get("jobs_backend")
-    if backend not in ("sqlite", "postgres"):
+    if backend not in ("sqlite", "postgres") or (backend_required and backend != backend_required):
         problems.append("backend_marker_missing")
     ready = stored.get("ready_versions")
-    if not isinstance(ready, list) or (backend == "postgres" and not isinstance(stored.get("promoted_versions"), list)):
+    promotions_needed = backend == "postgres" and backend_required is None
+    if not isinstance(ready, list) or (promotions_needed and not isinstance(stored.get("promoted_versions"), list)):
         problems.append("queue_inventory_missing")
     elif stored.get("ready_count") != len(ready):
         problems.append("queue_inventory_mismatch")
     bound = stored.get("queue_inventory_sha256")
     if not isinstance(bound, str):
         problems.append("queue_inventory_missing")
-    elif bound != _queue_inventory_digest(stored):
+    elif bound != _queue_inventory_digest(stored, snapshot_entry=snapshot_entry):
         problems.append("queue_inventory_mismatch")
     return list(dict.fromkeys(problems))
 
@@ -332,7 +353,7 @@ def _perform_installed_pg_backup(dest_dir: str | Path | None, *, retention: int)
     """The installed Postgres store, through the coordinated backup (F06)."""
     from kazma_core.db.backend import get_database_url
 
-    from .backup_pg import perform_pg_document_backup, verify_pg_document_backup
+    from . import backup_pg
     from .config import get_document_storage_root
 
     dsn = get_database_url()
@@ -342,16 +363,13 @@ def _perform_installed_pg_backup(dest_dir: str | Path | None, *, retention: int)
         from kazma_core.paths import backups_dir
 
         dest_dir = backups_dir()
-    report = perform_pg_document_backup(dsn=dsn, storage_root=get_document_storage_root(), dest_dir=dest_dir)
-    if report.get("ok"):
-        verified = sorted(
-            (p for p in Path(dest_dir).glob("document-pg-*")
-             if p.is_dir() and verify_pg_document_backup(p)["ok"]),
-            key=lambda p: p.stat().st_mtime,
-            reverse=True,
-        )
-        for stale in verified[max(1, int(retention)):]:
-            shutil.rmtree(stale, ignore_errors=True)
+    report = backup_pg.perform_pg_document_backup(
+        dsn=dsn, storage_root=get_document_storage_root(), dest_dir=dest_dir)
+    if report.get("path"):
+        # After every run that left a folder, verified or not: the failures
+        # are bounded too (recheck 4, Z1), and never displace a verified one.
+        prune_backups(Path(dest_dir), Path(dest_dir).glob("document-pg-*"), retention=retention,
+                      verified=lambda folder: bool(backup_pg.verify_pg_document_backup(folder)["ok"]))
     return report
 
 
@@ -513,9 +531,14 @@ def perform_document_backup(
         final = out.with_name(name)
         out.rename(final)
         out = final
-        # Never prune a known-good recovery point to retain a failed backup.
-        if verification["ok"]:
-            _prune_old(Path(dest_dir), retention=retention)
+        if verification.get("unrecorded"):
+            logger.warning(
+                "[documents.backup] %d ready version(s) have no record of their published parse (an older "
+                "build made them ready and the upgrade has not recorded them yet); this backup cannot prove "
+                "it is complete, is not verified, and older backups are kept", len(verification["unrecorded"]))
+        # After every run, verified or not: only a verified backup counts,
+        # and the ones that are not are bounded (recheck 4, Z1).
+        _prune_old(Path(dest_dir), retention=retention)
         logger.info(
             "[documents.backup] backed up documents.db + %d blob(s) → %s (verified=%s)",
             copied,
@@ -649,6 +672,36 @@ def _ready_in_snapshot(conn: sqlite3.Connection, ready_versions: ReadyVersions |
     return ready
 
 
+def _recorded_inventory(out: Path) -> dict[str, Any]:
+    """What a backup recorded in its ``manifest.json``: its checksums, the
+    problems of its queue inventory (:func:`_inventory_problems`), the
+    queue's backend, the promotions and ready versions it held, and the
+    files that did not match their digest when copied. The queue was
+    elsewhere, or in the snapshot: which, and what it held, is known only
+    from what the backup recorded, bound to its snapshot. Without that the
+    snapshot cannot say what is required: unverifiable (recheck 2 and 3,
+    D5)."""
+    found: dict[str, Any] = {"checksums": {}, "problems": [], "jobs_backend": None,
+                             "promoted_versions": None, "ready_versions": None, "damaged_at_backup": []}
+    manifest_path = out / "manifest.json"
+    if not manifest_path.is_file():
+        found["problems"].append("missing_backup_manifest")
+        return found
+    try:
+        stored = json.loads(manifest_path.read_text(encoding="utf-8"))
+        found["checksums"] = stored["checksums"]
+        found["problems"] += _inventory_problems(stored)
+        found["jobs_backend"] = stored.get("jobs_backend")
+        if isinstance(stored.get("promoted_versions"), list):
+            found["promoted_versions"] = {str(v) for v in stored["promoted_versions"]}
+        if isinstance(stored.get("ready_versions"), list):
+            found["ready_versions"] = _inventory_of(stored["ready_versions"])
+        found["damaged_at_backup"] = [str(rel) for rel in stored.get("damaged_at_backup") or []]
+    except (ValueError, OSError, KeyError, TypeError, AttributeError):
+        found.update(checksums={}, problems=["invalid_backup_manifest"])
+    return found
+
+
 def verify_document_backup(
     *, backup_dir: str | Path, checksums: dict[str, str] | None = None,
     promoted_versions: set[str] | None = None,
@@ -678,34 +731,22 @@ def verify_document_backup(
         invalid_inventory += _inventory_problems(inventory)
         jobs_backend = inventory.get("jobs_backend")
     if checksums is None:
-        manifest_path = out / "manifest.json"
-        if manifest_path.is_file():
-            try:
-                stored = json.loads(manifest_path.read_text(encoding="utf-8"))
-                checksums = stored["checksums"]
-                # The queue was elsewhere, or in the snapshot: which, and what
-                # it held, is known only from what the backup recorded, bound
-                # to its snapshot. Without that the snapshot cannot say what
-                # is required: unverifiable (recheck 2 and 3, D5).
-                invalid_inventory += _inventory_problems(stored)
-                jobs_backend = stored.get("jobs_backend")
-                if promoted_versions is None and isinstance(stored.get("promoted_versions"), list):
-                    promoted_versions = {str(v) for v in stored["promoted_versions"]}
-                if ready_versions is None and isinstance(stored.get("ready_versions"), list):
-                    ready_versions = _inventory_of(stored["ready_versions"])
-                if damaged_at_backup is None:
-                    damaged_at_backup = [str(rel) for rel in stored.get("damaged_at_backup") or []]
-            except (ValueError, OSError, KeyError, TypeError):
-                checksums = {}
-                invalid_inventory.append("invalid_backup_manifest")
-        else:
-            checksums = {}
-            invalid_inventory.append("missing_backup_manifest")
+        recorded_here = _recorded_inventory(out)
+        checksums = recorded_here["checksums"]
+        invalid_inventory += recorded_here["problems"]
+        jobs_backend = recorded_here["jobs_backend"]
+        if promoted_versions is None:
+            promoted_versions = recorded_here["promoted_versions"]
+        if ready_versions is None:
+            ready_versions = recorded_here["ready_versions"]
+        if damaged_at_backup is None:
+            damaged_at_backup = recorded_here["damaged_at_backup"]
     if not isinstance(checksums, dict) or not checksums:
         checksums = {}
         invalid_inventory.append("empty_backup_inventory")
     missing: list[str] = []
     corrupt: list[str] = []
+    unrecorded: list[str] = []
     if "documents.db" not in checksums:
         invalid_inventory.append("metadata_not_checksummed")
     # Independently derive required objects from the DB snapshot. An omitted
@@ -738,8 +779,15 @@ def verify_document_backup(
                     places = object_places(manifest_rels, tenant, doc, ver)
                     if places is not None:
                         required.add(places)
-                        if sha:
+                        if is_recorded_digest(sha):
                             recorded[places] = sha
+                        else:
+                            # Ready with no record of its published parse (an
+                            # older build's job): whatever manifest is held
+                            # cannot be proved the published one, so this
+                            # backup proves nothing complete and never counts
+                            # as verified (recheck 4, Z1).
+                            unrecorded.append(f"{doc}/{ver}")
             finally:
                 conn.close()
             for candidates in sorted(required):
@@ -769,6 +817,8 @@ def verify_document_backup(
         elif damage is not None and rel not in corrupt:
             corrupt.append(rel)
     corrupt += [rel for rel in [*damaged_entries(checksums), *(damaged_at_backup or [])] if rel not in corrupt]
+    if unrecorded:
+        invalid_inventory.append("unrecorded_publication")
     invalid_inventory = list(dict.fromkeys(invalid_inventory))
     return {
         "ok": not missing and not corrupt and not invalid_inventory,
@@ -776,37 +826,92 @@ def verify_document_backup(
         "missing": sorted(set(missing))[:50],
         "corrupt": corrupt[:50],
         "invalid_inventory": invalid_inventory[:50],
+        "unrecorded": sorted(set(unrecorded))[:50],
     }
 
 
-def _prune_old(dest_dir: Path, *, retention: int) -> int:
-    """Retain verified recovery points; failed directories never displace them.
+#: Failed backups kept beside the verified ones, for the operator to look
+#: into: at most this many, the newest, and none older than
+#: :data:`FAILED_BACKUP_MAX_AGE_S` (recheck 4: a store whose backups kept
+#: failing grew a folder per run, without bound).
+FAILED_BACKUPS_KEPT = 2
+FAILED_BACKUP_MAX_AGE_S = 14 * 24 * 3600
 
-    A folder that does not verify (an older build's format, a failed run) is
-    not counted against the retention, but one OLDER than the oldest
-    verified backup kept is removed with the rest (2026-11, FA-204): it can
-    be no better recovery point than the backups kept, and nothing ever
-    removed it -- once the retention's count of verified backups is kept.
-    Before (an upgrade whose rule an older build's backups no longer meet,
-    recheck 3), they stay: the first backup of a new rule never removes
-    every older recovery point at once. With no verified backup at all,
-    nothing is removed.
+
+def _written_verified(folder: Path) -> bool:
+    """Whether the build that wrote *folder* verified it (its own
+    ``manifest.json`` says ``verification.ok``): an earlier recovery point,
+    though the rules of this build no longer prove it complete (an older
+    format, recheck 3). Read only to decide how long it is kept."""
+    try:
+        stored = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    verification = stored.get("verification") if isinstance(stored, dict) else None
+    return isinstance(verification, dict) and verification.get("ok") is True
+
+
+def prune_backups(
+    dest_dir: Path, folders: Iterable[Path], *, retention: int, verified: Callable[[Path], bool],
+    now: float | None = None,
+) -> int:
+    """Remove the backup *folders* of *dest_dir* (one format's) the
+    retention no longer keeps; the one rule of both formats (recheck 4, Z1).
+    Returns how many were removed.
+
+    * **Verified** (*verified*: under this build's rules, which require each
+      ready version's recorded publication): only these count. The newest
+      *retention* are always kept; older ones are removed.
+    * **Earlier recovery points** (verified by the build that wrote them,
+      :func:`_written_verified`, but not under these rules -- an older
+      format, or a ready version with no recorded publication): never
+      counted, so they never displace a verified backup, and kept until
+      *retention* newer verified ones exist; at most *retention* of them.
+      Backups that could not prove they were complete once removed the last
+      good copies (Z1).
+    * **Failed** (never verified): never counted; at most
+      :data:`FAILED_BACKUPS_KEPT`, none older than
+      :data:`FAILED_BACKUP_MAX_AGE_S`, none older than a full window of
+      verified ones.
+
+    A folder whose age cannot be read is left alone.
     """
     parent = dest_dir.resolve()
-    folders = [p for p in dest_dir.glob("document-store-*")
-               if p.is_dir() and p.resolve().parent == parent]
-    verified = {p for p in folders if verify_document_backup(backup_dir=p)["ok"]}
-    dirs = sorted(verified, key=lambda p: p.stat().st_mtime, reverse=True)
-    keep = dirs[:max(1, int(retention))]
-    stale_dirs = dirs[len(keep):]
-    if keep and len(keep) >= max(1, int(retention)):
-        oldest_kept = min(p.stat().st_mtime for p in keep)
-        stale_dirs += [p for p in folders if p not in verified and p.stat().st_mtime < oldest_kept]
-    deleted = 0
-    for stale in stale_dirs:
+    moment = time.time() if now is None else now
+    ages: dict[Path, float] = {}
+    for path in folders:
         try:
-            shutil.rmtree(stale)
+            if path.is_dir() and path.resolve().parent == parent:
+                ages[path] = path.stat().st_mtime
+        except OSError:
+            continue
+
+    def newest_first(paths: Any) -> list[Path]:
+        return sorted(paths, key=lambda p: ages[p], reverse=True)
+
+    window = max(1, int(retention))
+    good = newest_first(p for p in ages if verified(p))
+    keep, stale = good[:window], good[window:]
+    full_since = min(ages[p] for p in keep) if len(keep) >= window else None
+    rest = set(ages) - set(good)
+    earlier = newest_first(p for p in rest if _written_verified(p))
+    failed = newest_first(rest - set(earlier))
+    stale += [p for n, p in enumerate(earlier)
+              if n >= window or (full_since is not None and ages[p] < full_since)]
+    stale += [p for n, p in enumerate(failed)
+              if n >= FAILED_BACKUPS_KEPT or moment - ages[p] > FAILED_BACKUP_MAX_AGE_S
+              or (full_since is not None and ages[p] < full_since)]
+    deleted = 0
+    for folder in stale:
+        try:
+            shutil.rmtree(folder)
             deleted += 1
         except OSError:
-            logger.warning("[documents.backup] could not prune %s", stale.name, exc_info=True)
+            logger.warning("[documents.backup] could not prune %s", folder.name, exc_info=True)
     return deleted
+
+
+def _prune_old(dest_dir: Path, *, retention: int) -> int:
+    """The SQLite store's backups by :func:`prune_backups`."""
+    return prune_backups(dest_dir, dest_dir.glob("document-store-*"), retention=retention,
+                         verified=lambda folder: bool(verify_document_backup(backup_dir=folder)["ok"]))

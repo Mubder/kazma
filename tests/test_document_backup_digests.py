@@ -248,7 +248,11 @@ def pg_store(tmp_path, monkeypatch):
     refs = {
         "promoted": [{"tenant": TENANT, "sha": sha}],
         "blobs": [{"tenant": TENANT, "sha": sha, "kind": "quarantine", "origin": "source"}],
-        "manifests": [{"tenant": TENANT, "doc": DOC, "ver": VER}],
+        # The version's ready row carries the record its ready transition
+        # made of the published manifest (recheck 3; without one a backup
+        # cannot prove it is complete and is not verified: recheck 4, Z1).
+        "manifests": [{"tenant": TENANT, "doc": DOC, "ver": VER,
+                       "sha": hashlib.sha256(manifest.read_bytes()).hexdigest()}],
     }
     monkeypatch.setattr(psycopg, "connect", lambda *a, **k: _Connection(refs))
     monkeypatch.setattr(backup_pg, "perform_pg_document_backup",

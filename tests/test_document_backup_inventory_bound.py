@@ -175,6 +175,8 @@ def test_older_backups_an_upgrade_no_longer_verifies_stay_until_the_window_is_fu
         for name, age in names_ages:
             folder = tmp_path / f"document-store-{name}"
             folder.mkdir()
+            # Verified by the build that wrote it: an earlier recovery point.
+            (folder / "manifest.json").write_text(json.dumps({"verification": {"ok": True}}), encoding="utf-8")
             os.utime(folder, (now - age, now - age))
 
     monkeypatch.setattr(backup, "verify_document_backup", lambda *, backup_dir: {"ok": "new" in backup_dir.name})

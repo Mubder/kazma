@@ -311,3 +311,38 @@ def test_a_restore_never_merges_into_a_store_that_has_data(tmp_path, databases):
     (occupied / "something").write_text("x", encoding="utf-8")
     with pytest.raises(RuntimeError, match="not empty"):
         restore_pg_document_backup(report["path"], target_dsn=databases["target"], storage_root=occupied)
+
+
+def test_a_ready_manifest_removed_with_its_entries_fails_verification(tmp_path, databases):
+    """Recheck 4, D5: a backup made with real ``pg_dump`` records the ready
+    inventory bound to its dump, and verification requires each ready
+    version's manifest -- the backup's own list of required objects is not
+    trusted alone. Removing a ready manifest with its required and checksum
+    entries made such a backup verify."""
+    import hashlib
+
+    from kazma_core.documents.backup import _queue_inventory_digest
+    from kazma_core.documents.backup_pg import verify_pg_document_backup
+
+    tenant, source_root, ids = _prepare(tmp_path, databases)
+    report = _run("_backup", databases["source"], str(source_root), str(tmp_path / "backups"),
+                  tenant, ids["ready"][0], True)
+    assert report["ok"], report
+    folder = Path(report["path"])
+    path = folder / "manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    assert manifest["jobs_backend"] == "postgres"
+    assert manifest["ready_count"] == len(manifest["ready_versions"]) >= 1
+    assert manifest["queue_inventory_sha256"] == _queue_inventory_digest(manifest, snapshot_entry="documents.pgdump")
+    rel = next(r for r in manifest["required"] if "manifests/" in r and ids["ready"][0] in r)
+    ready_row = next(row for row in manifest["ready_versions"] if row[1] == ids["ready"][0])
+    assert ready_row[3] == manifest["checksums"][rel] == hashlib.sha256((folder / rel).read_bytes()).hexdigest()
+    (folder / rel).unlink()
+    manifest["required"].remove(rel)
+    del manifest["checksums"][rel]
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    checked = verify_pg_document_backup(folder)
+    # Said missing at the place the version's manifest is looked for first.
+    assert checked["ok"] is False and any(rel.endswith(m.split("manifests/", 1)[1]) for m in checked["missing"]
+                                          if "manifests/" in m), checked
+

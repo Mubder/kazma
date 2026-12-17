@@ -52,8 +52,19 @@ from pathlib import Path
 from typing import Any
 from kazma_core.atomic_files import atomic_write_text
 
-from .backup import copy_object, damaged_entries, held_object_damage
-from .storage import blob_digest
+from .backup import (
+    INVENTORY_FIELDS,
+    _inventory_of,
+    _inventory_problems,
+    _inventory_rows,
+    _queue_inventory_digest,
+    copy_object,
+    damaged_entries,
+    held_object_damage,
+    is_recorded_digest,
+    object_places,
+)
+from .storage import blob_digest, manifest_rels
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +92,12 @@ DOCUMENT_PG_TABLES = (
     "document_intake_reservations",
     "document_intake_mutex",
 )
+#: The dump's name in a backup, and its checksum's entry.
+_DUMP = "documents.pgdump"
+#: What a backup an older build wrote (or one with a ready version no record
+#: names) fails by, and only by when its files all verify: what
+#: ``restore(accept_unproven_inventory=True)`` may restore.
+_UNPROVEN = frozenset({"backend_marker_missing", "queue_inventory_missing", "unrecorded_publication"})
 _PIN_DIR = ".backup-pins"
 #: A pin older than this was left by a backup that died; it protects nothing.
 _PIN_MAX_AGE_SECONDS = 24 * 3600
@@ -208,6 +225,9 @@ def _snapshot_references(cur: Any) -> dict[str, Any]:
     # ready job recorded (recheck 3): a recorded job first, then the newest.
     required_manifests: set[tuple[str, ...]] = set()
     recorded: dict[tuple[str, ...], str] = {}
+    # The ready inventory the backup records (recheck 4, D5): per version,
+    # the digest its ready job recorded ('' for one an older build made).
+    ready: dict[tuple[str, str, str], str] = {}
     rows = sorted(cur.fetchall(), reverse=True,
                   key=lambda row: (bool(row.get("sha")), str(row.get("updated_at") or "")))
     for row in rows:
@@ -215,10 +235,11 @@ def _snapshot_references(cur: Any) -> dict[str, Any]:
         if places is None or places in required_manifests:
             continue
         required_manifests.add(places)
+        ready[(str(row["tenant"]), str(row["doc"]), str(row["ver"]))] = str(row.get("sha") or "")
         if row.get("sha"):
             recorded[places] = str(row["sha"])
     return {"blobs": blobs, "manifests": manifests, "required_manifests": required_manifests,
-            "recorded": recorded}
+            "recorded": recorded, "ready": ready}
 
 
 def _table_counts(cur: Any) -> dict[str, int]:
@@ -275,10 +296,10 @@ def perform_pg_document_backup(
             pin = _write_pin(root, backup_id, sorted({rel for places in needed for rel in places}))
             # The exporting transaction stays open while pg_dump imports it.
             dump_path = dump(
-                dsn, out / "documents.pgdump", tables=list(counts), snapshot=str(snapshot["id"])
+                dsn, out / _DUMP, tables=list(counts), snapshot=str(snapshot["id"])
             )
             conn.rollback()
-        checksums: dict[str, str] = {"documents.pgdump": _sha256_file(dump_path)}
+        checksums: dict[str, str] = {_DUMP: _sha256_file(dump_path)}
         missing: list[str] = []
         damaged: list[str] = []
         held = held_paths(root, refs)
@@ -315,13 +336,26 @@ def perform_pg_document_backup(
             "checksums": checksums,
             "missing_at_backup": missing,
             "damaged_at_backup": damaged,
+            # The snapshot's ready versions and their recorded digests, bound
+            # to the dump (recheck 4, D5): verification requires each one's
+            # manifest, so a ready manifest dropped from the backup together
+            # with its entries is found missing.
+            "jobs_backend": "postgres",
+            "ready_versions": _inventory_rows(refs["ready"]),
+            "ready_count": len(refs["ready"]),
         }
+        manifest["queue_inventory_sha256"] = _queue_inventory_digest(manifest, snapshot_entry=_DUMP)
         atomic_write_text(out / "manifest.json", json.dumps(manifest, indent=2, sort_keys=True))
         verification = verify_pg_document_backup(out)
         manifest["verification"] = verification
         atomic_write_text(out / "manifest.json", json.dumps(manifest, indent=2, sort_keys=True))
         out.rename(final)
         out = final
+        if verification.get("unrecorded"):
+            logger.warning(
+                "[documents.backup_pg] %d ready version(s) have no record of their published parse (an older "
+                "build made them ready and the upgrade has not recorded them yet); this backup cannot prove "
+                "it is complete, is not verified, and older backups are kept", len(verification["unrecorded"]))
         logger.info(
             "[documents.backup_pg] %s: %d table(s), %d object(s), verified=%s",
             backup_id, len(counts), len(checksums) - 1, verification["ok"],
@@ -337,18 +371,55 @@ def perform_pg_document_backup(
             pin.unlink(missing_ok=True)
 
 
+def _ready_problems(manifest: dict[str, Any], checksums: dict[str, Any]) -> tuple[list[str], list[str], list[str]]:
+    """``(missing, corrupt, unrecorded)`` of the ready inventory a backup
+    recorded (recheck 4, D5): each ready version's manifest must be required
+    and checksummed in one of its places, by the digest its ready job
+    recorded; a ready version with no record proves nothing complete. The
+    list the backup kept of required objects is no longer trusted alone: a
+    ready manifest removed with its required and checksum entries is found
+    missing here."""
+    ready = manifest.get("ready_versions")
+    if not isinstance(ready, list):
+        return [], [], []
+    required = {str(rel) for rel in manifest.get("required") or []}
+    missing: list[str] = []
+    corrupt: list[str] = []
+    unrecorded: list[str] = []
+    for (tenant, doc, ver), sha in _inventory_of(ready).items():
+        places = object_places(manifest_rels, tenant, doc, ver)
+        if places is None:
+            continue
+        rel = next((place for place in places if place in required and place in checksums), None)
+        if rel is None:
+            missing.append(places[0])
+        elif not is_recorded_digest(sha):
+            unrecorded.append(f"{doc}/{ver}")
+        elif checksums[rel] != sha:
+            corrupt.append(rel)
+    return missing, corrupt, unrecorded
+
+
 def verify_pg_document_backup(backup_dir: str | Path) -> dict[str, Any]:
-    """Every required object present, every checksum matching, a real dump."""
+    """Every required object present, every checksum matching, a real dump,
+    and the ready inventory bound to the dump with each ready version's
+    recorded manifest held (recheck 4, D5). A backup an older build wrote,
+    without the inventory, fails closed (``older_format``)."""
     out = Path(backup_dir).resolve()
     problems: list[str] = []
     try:
         manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+        if not isinstance(manifest, dict):
+            raise ValueError("not an object")
     except (OSError, ValueError):
         return {"ok": False, "problems": ["manifest_unreadable"], "missing": [], "corrupt": []}
     if manifest.get("format") != FORMAT:
         problems.append("unknown_format")
     checksums = manifest.get("checksums") or {}
-    if "documents.pgdump" not in checksums:
+    if not isinstance(checksums, dict):
+        checksums = {}
+        problems.append("invalid_checksum_inventory")
+    if _DUMP not in checksums:
         problems.append("dump_not_checksummed")
     missing = [rel for rel in manifest.get("required", []) if rel not in checksums]
     missing += list(manifest.get("missing_at_backup") or [])
@@ -356,6 +427,17 @@ def verify_pg_document_backup(backup_dir: str | Path) -> dict[str, Any]:
     # (an older build hashed its copy of a damaged original): never verified.
     corrupt: list[str] = list(dict.fromkeys(
         [*map(str, manifest.get("damaged_at_backup") or []), *damaged_entries(checksums)]))
+    unrecorded: list[str] = []
+    try:
+        problems += _inventory_problems(manifest, snapshot_entry=_DUMP, backend_required="postgres")
+        lost, wrong, unrecorded = _ready_problems(manifest, checksums)
+    except (TypeError, ValueError):
+        problems.append("queue_inventory_mismatch")
+    else:
+        missing += lost
+        corrupt += [rel for rel in wrong if rel not in corrupt]
+    if unrecorded:
+        problems.append("unrecorded_publication")
     for rel, expected in checksums.items():
         if not (out / rel).resolve().is_relative_to(out):
             problems.append("unsafe_inventory_path")
@@ -367,17 +449,31 @@ def verify_pg_document_backup(backup_dir: str | Path) -> dict[str, Any]:
             missing.append(rel)
         elif damage is not None and rel not in corrupt:
             corrupt.append(rel)
-    dump = out / "documents.pgdump"
+    dump = out / _DUMP
     if dump.is_file():
         with dump.open("rb") as handle:
             if handle.read(5) != b"PGDMP":
                 problems.append("dump_not_custom_format")
+    problems = list(dict.fromkeys(problems))
     return {
         "ok": not problems and not missing and not corrupt,
         "problems": problems,
         "missing": sorted(set(missing))[:50],
         "corrupt": corrupt[:50],
+        "unrecorded": sorted(set(unrecorded))[:50],
+        # Written by a build before the ready inventory (none of its fields).
+        "older_format": not any(field in manifest for field in INVENTORY_FIELDS),
     }
+
+
+def _unproven_only(verification: dict[str, Any]) -> bool:
+    """Whether a backup fails only because it cannot prove it is complete
+    (an older build's, without the ready inventory, or a ready version with
+    no recorded publication): every file it holds verified, nothing is
+    missing or damaged."""
+    problems = set(verification.get("problems") or [])
+    return (not verification.get("missing") and not verification.get("corrupt")
+            and bool(problems) and problems <= _UNPROVEN)
 
 
 # ── restore ────────────────────────────────────────────────────────────────
@@ -390,10 +486,17 @@ def restore_pg_document_backup(
     storage_root: str | Path,
     restore: Callable[..., int] | None = None,
     replace_document_tables: bool = False,
+    accept_unproven_inventory: bool = False,
 ) -> dict[str, Any]:
     """Restore into an EMPTY database and storage root; raise on any failure.
 
     Refuses a non-empty target: a restore never merges into live data.
+
+    ``accept_unproven_inventory``: the operator's choice to restore a backup
+    whose files all verify but which cannot prove it holds every ready
+    version (an older build's, without the ready inventory, or one with a
+    ready version no publication record names; recheck 4). Never a backup
+    with a missing or damaged file.
 
     ``replace_document_tables`` (DOC-A10, 2026-10-13) is the drilled order for
     restoring BOTH Postgres backups into one database: the whole-database dump
@@ -412,7 +515,10 @@ def restore_pg_document_backup(
     source = Path(backup_dir)
     verification = verify_pg_document_backup(source)
     if not verification["ok"]:
-        raise RuntimeError(f"document backup failed verification: {verification}")
+        if not (accept_unproven_inventory and _unproven_only(verification)):
+            raise RuntimeError(f"document backup failed verification: {verification}")
+        logger.warning("[documents.backup_pg] restoring a backup that cannot prove it holds every ready "
+                       "version (%s), as asked", ", ".join(verification["problems"]))
     manifest = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
     root = Path(storage_root)
     if root.exists() and any(root.iterdir()):
@@ -440,12 +546,12 @@ def restore_pg_document_backup(
             raise RuntimeError("restore target database already has document tables")
     timings: dict[str, float] = {}
     started = time.monotonic()
-    restore(source / "documents.pgdump", target_dsn, strict=True)
+    restore(source / _DUMP, target_dsn, strict=True)
     timings["database_seconds"] = round(time.monotonic() - started, 3)
     files_started = time.monotonic()
     root.mkdir(parents=True, exist_ok=True)
     for rel, expected in manifest["checksums"].items():
-        if rel == "documents.pgdump":
+        if rel == _DUMP:
             continue
         # Checked as it is put back, against the digest the backup verified
         # and by the stored-object rule (``backup._object_damage``).

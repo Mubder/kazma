@@ -17,6 +17,11 @@ Commands:
            pass --replace-document-tables: that dump's document tables are
            older than this backup's files and are dropped first (the drilled
            order, tests/test_document_pg_restore_order.py).
+           A backup that cannot prove it holds every ready document (one an
+           older Kazma wrote, without its ready inventory, or one with a
+           ready document no publication record names) is refused; pass
+           --accept-unproven-inventory to restore it anyway when every file
+           it holds verifies (never one with a missing or damaged file).
            Afterwards point the install at the restored store and restart;
            the service resumes queued work and rolls back intakes that had
            not finished at the backup's snapshot, and re-publishes to the
@@ -33,7 +38,7 @@ Commands:
 Usage:
   python scripts/document_pg_backup.py backup --dest <dir>
   python scripts/document_pg_backup.py verify <backup dir>
-  python scripts/document_pg_backup.py restore <backup dir> --target-url <url> --storage-root <dir> [--replace-document-tables]
+  python scripts/document_pg_backup.py restore <backup dir> --target-url <url> --storage-root <dir> [--replace-document-tables] [--accept-unproven-inventory]
   python scripts/document_pg_backup.py index [--tenant <id>] [--apply [--prune]]
 
 Prerequisites: pip install -e ".[postgres]"; pg_dump/pg_restore on PATH or in
@@ -64,6 +69,11 @@ def main(argv: list[str] | None = None) -> int:
         "--replace-document-tables", action="store_true",
         help="after restoring the whole-database dump (scripts/pg_backup.py restore) into the same "
              "database: drop its older document tables, then restore this backup's",
+    )
+    p_restore.add_argument(
+        "--accept-unproven-inventory", action="store_true",
+        help="restore a backup whose files all verify but which cannot prove it holds every ready "
+             "document (an older Kazma's, or one with an unrecorded ready document)",
     )
     p_index = sub.add_parser("index", help="compare the knowledge index with the document store")
     p_index.add_argument("--apply", action="store_true", help="re-publish what is missing (Kazma stopped)")
@@ -111,6 +121,7 @@ def main(argv: list[str] | None = None) -> int:
     report = restore_pg_document_backup(
         args.backup, target_dsn=args.target_url, storage_root=args.storage_root,
         replace_document_tables=args.replace_document_tables,
+        accept_unproven_inventory=args.accept_unproven_inventory,
     )
     print(json.dumps(report, indent=2, sort_keys=True, default=str))
     return 0
