@@ -33,7 +33,7 @@ def _render(language: str, settings: bool) -> str:
     return f'<html lang="{language}" dir="{direction}"><body>{body}</body></html>'
 
 
-def _open(browser, language, width, settings, errors):
+def _open(browser, language, width, settings, errors, before=None):
     context = browser.new_context(offline=True, viewport={"width": width, "height": 870}, service_workers="block")
     context.route("**/*", lambda route: route.abort())
     page = context.new_page()
@@ -89,8 +89,122 @@ def _open(browser, language, width, settings, errors):
                 this.xStatus.verified_account_id = '123'; this.xSetupIdentity('123');
             }, _fetch: async url => (await fetch(url)).json()});
         }""")
+    if before:
+        page.evaluate(before)  # the page's first reads already meet it
     page.add_script_tag(content=(UI / "static/js/alpine.min.js").read_text(encoding="utf-8"))
     return page
+
+
+#: Reads wait, then fail, then answer, as ``window.reads`` says.
+_READS = """() => {
+    const original = window.fetch;
+    window.reads = 'waiting';
+    window.fetch = async (url, options) => {
+        if (options?.method === 'PUT' && url === '/api/x/composer') return {ok:false, status:503, json:async () => ({ok:false,error:'Store busy'})};
+        while (window.reads === 'waiting') await new Promise(done => setTimeout(done, 20));
+        if (window.reads === 'failing' && url !== '/api/x/composer' && url !== '/api/x/preview') {
+            return {ok:false, status:503, json:async () => ({ok:false, error:'Store busy'})};
+        }
+        if (url.startsWith('/api/x/queue?')) return {ok:true, json:async () => ({ok:true, count:0, items:[]})};
+        if (url === '/api/x/reply/qualification') return {ok:true, json:async () => ({ok:true, qualified:false, reason:'none'})};
+        const answer = await original(url, options);
+        if (url !== '/api/x/status') return answer;
+        return {ok:true, json:async () => ({...await answer.json(), verified_account_id:''})};
+    };
+}"""
+
+
+def test_nothing_is_called_empty_before_its_read_or_after_a_failed_one():
+    with sync_playwright() as playwright, playwright.chromium.launch(
+        headless=True, args=["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]
+    ) as browser:
+        for language, width in (("en", 1280), ("ar", 375)):
+            errors = []
+            page = _open(browser, language, width, False, errors, _READS)
+            claims = {
+                "today": page.get_by_text(t("x_studio.connector_off", language)),
+                "calendar": page.locator("#xs-panel-calendar").get_by_text("x_studio.queue_count", exact=True),
+                "insights": page.get_by_text(t("x_dataset.grade_absent", language), exact=True),
+                "conversations": page.locator("#xs-subjects > summary").get_by_text("0", exact=True),
+                "datasets": page.get_by_text(t("x_dataset.empty", language), exact=True),
+            }
+            account = page.locator("#xs-post-counts").get_by_text(t("x_studio.verify_account", language), exact=True)
+
+            def seen():
+                found = []
+                for tab, claim in claims.items():
+                    page.locator("#xs-tab-" + tab).click()
+                    page.locator("#xs-panel-" + tab).wait_for()
+                    page.wait_for_timeout(60)  # a shown line is drawn a frame later
+                    found += [tab] if claim.is_visible() else []
+                    found += ["account"] if tab == "insights" and account.is_visible() else []
+                return found
+
+            assert seen() == [], language
+            page.evaluate("window.reads = 'failing'")
+            page.locator("#xs-panel-insights [role=alert]").filter(has_text="Store busy").first.wait_for(state="attached")
+            assert seen() == [], language
+            # Each failed read is named in words.
+            page.wait_for_function("Alpine.$data(document.querySelector('.xs-wrap')).loadStates.queue.error")
+            page.locator("#xs-tab-studio").click()
+            page.locator("#xs-tab-threads").click()
+            page.get_by_text(t("x_studio.load_failed", language).replace(
+                "{section}", t("x_studio.section_threads", language)), exact=True).wait_for()
+            page.evaluate("""async () => {
+                window.reads = 'answering';
+                await Alpine.$data(document.querySelector('.xs-wrap')).init();
+                await Alpine.$data(document.querySelector('.xd-workspace')).load();
+            }""")
+            assert seen() == ["today", "calendar", "insights", "account", "conversations", "datasets"], language
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+            assert not errors and not page.evaluate("writes")
+            page.context.close()
+
+            page = _open(browser, language, width, True, errors, _READS)
+            vm = "Alpine.$data(document.querySelector('#settings-root'))"
+            page.evaluate(f"{vm}.xSetupStep = ''")
+            page.evaluate(f"() => {{ window.reading = {vm}.loadXStatus(); }}")
+            none = [page.get_by_text(t("settings.x_not_configured", language), exact=True),
+                    page.locator("#xr-api-section").get_by_text("0 / 0", exact=True)]
+            assert not any(claim.is_visible() for claim in none)
+            page.evaluate("window.reads = 'failing'; reading")
+            failed = page.get_by_role("alert").filter(has_text=t("settings.xt.status_error", language))
+            failed.nth(1).wait_for()
+            assert not any(claim.is_visible() for claim in none)
+            page.evaluate("window.reads = 'answering'")
+            failed.first.get_by_role("button").click()
+            for claim in none:
+                claim.wait_for()
+            assert not failed.first.is_visible()
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+            assert not errors and not page.evaluate("writes")
+            page.context.close()
+
+
+def test_the_threads_view_says_a_failed_save_as_studio_does():
+    with sync_playwright() as playwright, playwright.chromium.launch(
+        headless=True, args=["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]
+    ) as browser:
+        for language, width in (("en", 1280), ("ar", 375)):
+            errors = []
+            page = _open(browser, language, width, False, errors, _READS)
+            page.evaluate("window.reads = 'answering'")
+            page.wait_for_function("Alpine.$data(document.querySelector('.xs-wrap'))._composerLoaded")
+            page.locator("#xs-tab-studio").click()
+            page.locator("#xs-tab-threads").click()
+            panel = page.locator("#xs-panel-threads")
+            assert not panel.get_by_role("alert").count() or not panel.get_by_role("alert").first.is_visible()
+            page.locator("#xs-thread-0").fill("First منشور")
+            panel.get_by_text(t("x_studio.composer_not_saved", language), exact=True).wait_for()
+            refused = panel.get_by_role("alert").filter(has_text="Store busy")
+            refused.wait_for()
+            assert page.locator("#xs-thread-0").input_value() == "First منشور"
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+            refused.get_by_role("button", name=t("x_studio.reload_saved_composer", language), exact=True).click()
+            refused.wait_for(state="hidden")
+            assert page.locator("#xs-thread-0").input_value() == ""
+            assert not errors
+            page.context.close()
 
 
 def test_history_cleanup_has_a_separate_exact_confirmation():

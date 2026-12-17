@@ -659,7 +659,7 @@ function xStudioPage() {
     composerNotice() {
       if (!this._composerLoaded) return { says: '' };
       const { content, left } = this._composerKept();
-      if (this.composerError) return { says: this.composerIsSaved() ? '' : this.t('x_studio.composer_not_saved'), problem: true };
+      if (this.composerError) return this.composerIsSaved() ? { says: '' } : { says: this.t('x_studio.composer_not_saved'), problem: true };
       if (JSON.stringify(content) !== this._composerSaved) return { says: this.t('common.saving') };
       if (left.length) {
         const fields = left.join(document.documentElement.lang === 'ar' ? '، ' : ', ');
@@ -901,7 +901,9 @@ function xStudioPage() {
         const request = {brief, count:Number(this.draftCount) || 1, subject_id:this.draftSubject, passages:this.passagePayload()};
         if (request.passages.length || this.chosenNotes.length) {
           const notes = this.selectedNotes();
-          if (notes.length !== this.chosenNotes.length) throw new Error(this.t('x_studio.editorial_changed'));
+          if (notes.length !== this.chosenNotes.length) {
+            throw new Error(this.subjectsLoaded ? this.t('x_studio.editorial_changed') : this.subjectsError);
+          }
           const chosen = JSON.stringify(this.chosenNotes);
           if (notes.length) request.editorial = notes.map(({id,digest}) => ({id,digest}));
           if (this.selectedPassages.some(p => !this.draftLibraries.includes(p.library) || (!p.published_at && !p.publication_date))) {

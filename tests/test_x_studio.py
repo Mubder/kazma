@@ -416,3 +416,17 @@ def test_studio_revision_and_loading_behavior() -> None:
     script = Path(__file__).resolve().parents[1] / "tests" / "js" / "test_x_studio_revisions.js"
     out = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=20)
     assert out.returncode == 0, out.stdout + out.stderr
+
+
+def test_every_section_a_failed_read_names_is_worded():
+    """The notice fills "Could not refresh {section}" from the section's key."""
+    import re
+
+    from kazma_ui.i18n import TRANSLATIONS
+
+    page = Path(__file__).resolve().parents[1] / "kazma-ui/kazma_ui/static/js/x_studio.js"
+    sections = {*re.findall(r"_readSection\('(\w+)'", page.read_text(encoding="utf-8")), "preview"}
+    assert {"status", "queue", "threads"} <= sections
+    unnamed = [s for s in sorted(sections) for lang in ("en", "ar")
+               if not TRANSLATIONS.get(f"x_studio.section_{s}", {}).get(lang)]
+    assert not unnamed

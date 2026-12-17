@@ -33,6 +33,7 @@ function ok(name, cond, detail) {
 
 function load() {
   const sandbox = { console, setTimeout, clearTimeout, setInterval, clearInterval };
+  sandbox.kazmaGetJson = async () => null;  // base.html's read that answers null when it fails
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
   for (const f of MIXINS.concat(["settings.js"])) {

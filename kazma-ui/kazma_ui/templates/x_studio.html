@@ -97,6 +97,14 @@
 {% endblock %}
 
 {% block content %}
+{# The draft's post and its thread are saved together, so both views say a failed save. #}
+{% macro draft_refused() %}
+      <div class="notice tone-warning xs-warn" x-show="composerError" role="alert" x-cloak>
+        <span class="ki" aria-hidden="true" x-html="KazmaIcons.get('alert')"></span>
+        <span translate="no" :dir="textDir(composerError)" x-text="composerError"></span>
+        <button class="btn btn-secondary btn-sm" @click="loadComposer()">{{ t('x_studio.reload_saved_composer') }}</button>
+      </div>
+{% endmacro %}
 <div data-tab="{{ request.query_params.get('tab', '') | e }}" class="xs-wrap x-controls" x-data="xStudioPage()" role="main" aria-label="{{ t('x_studio.title') }}"
      @input="noteUnreadable($event.target)" @focusout="noteUnreadable($event.target)">
 
@@ -155,7 +163,7 @@
     </div>
   </template>
   {% if (install_settings_here is not defined or install_settings_here()) %}
-  <p role="alert" class="notice tone-warning" x-show="controlsError" x-text="controlsError" x-cloak></p>
+  <p role="alert" class="notice tone-warning" x-show="controlsError" translate="no" :dir="textDir(controlsError)" x-text="controlsError" x-cloak></p>
   <template x-if="controls">
     <section class="card xs-card">
       <h2>{{ t('x_studio.controls') }}</h2>
@@ -206,7 +214,7 @@
         <p class="xs-meta">{{ t('x_studio.history_notice') }}</p>
         <fieldset x-show="subjectCards.length || savedSubjectPauses.length || subjectsError" x-cloak>
           <legend>{{ t('x_studio.subject_pauses') }}</legend>
-          <p role="alert" x-show="subjectsError" x-text="subjectsError"></p>
+          <p role="alert" x-show="subjectsError" translate="no" :dir="textDir(subjectsError)" x-text="subjectsError"></p>
           <template x-for="card in subjectCards" :key="card.id">
             <label class="checkbox-label">
               <input type="checkbox" :value="card.id" x-model="controls.paused_subjects">
@@ -229,7 +237,7 @@
   </template>
   {% endif %}
 
-  <div class="notice tone-warning xs-warn" x-show="!status.can_post && !(status.governance && (status.governance.pause_all || status.governance.level === 'crisis'))" x-cloak>
+  <div class="notice tone-warning xs-warn" x-show="loadStates.status?.at && !status.can_post && !(status.governance && (status.governance.pause_all || status.governance.level === 'crisis'))" x-cloak>
     <span class="ki" aria-hidden="true" x-html="KazmaIcons.get('alert')"></span>
     {{ t('x_studio.connector_off') }}
     <a href="/settings?tab=x" style="color:var(--accent-light);margin-inline-start:.5rem;">{{ t('x_studio.open_settings') }}</a>
@@ -255,6 +263,8 @@
     <div class="card xs-card">
       <h2>{{ t('x_studio.threads') }}</h2>
       <p>{{ t('x_studio.thread_description') }}</p>
+      <p class="xs-reason" aria-live="polite" x-show="composerNotice().problem" x-text="composerNotice().says" x-cloak></p>
+      {{ draft_refused() }}
       <fieldset :disabled="threadBusy" style="border:0;padding:0;min-width:0;">
         <template x-for="(segment, index) in threadSegments" :key="index">
           <div style="margin-bottom:12px;">
@@ -304,11 +314,7 @@
       <h2>{{ t('x_studio.composer') }}</h2>
       <p aria-live="polite" :class="composerNotice().problem ? 'xs-reason' : 'xs-meta'"
          x-show="composerNotice().says" x-text="composerNotice().says" x-cloak></p>
-      <div class="notice tone-warning xs-warn" x-show="composerError" role="alert" x-cloak>
-        <span class="ki" aria-hidden="true" x-html="KazmaIcons.get('alert')"></span>
-        <span translate="no" :dir="textDir(composerError)" x-text="composerError"></span>
-        <button class="btn btn-secondary btn-sm" @click="loadComposer()">{{ t('x_studio.reload_saved_composer') }}</button>
-      </div>
+      {{ draft_refused() }}
       <label for="xs-brief">{{ t('x_studio.draft_brief') }}</label>
       <textarea id="xs-brief" class="form-input" x-model="draftBrief" maxlength="4000" :dir="textDir(draftBrief)"
                 placeholder="{{ t('x_studio.brief_placeholder') }}"></textarea>
@@ -316,7 +322,7 @@
         <summary>{{ t('x_studio.choose_passages') }} · <span x-text="selectedPassages.length"></span>/6 · {{ t('x_studio.editorial') }} · <span x-text="chosenNotes.length"></span>/6</summary>
         <div id="xs-notes" x-show="editorialNotes.length || chosenNotes.length">
           <p>{{ t('x_studio.editorial_choose') }}</p>
-          <p role="alert" x-show="chosenNotes.length !== selectedNotes().length">{{ t('x_studio.editorial_changed') }}</p>
+          <p role="alert" x-show="subjectsLoaded && chosenNotes.length !== selectedNotes().length">{{ t('x_studio.editorial_changed') }}</p>
           <template x-for="n in editorialNotes" :key="n.digest">
             <label class="xs-source" style="display:block;">
               <input type="checkbox" :value="n.digest" x-model="chosenNotes"
@@ -340,7 +346,7 @@
           </template>
         </select>
         <div x-show="subjectsError" role="alert">
-          <bdi x-text="subjectsError"></bdi>
+          <bdi translate="no" x-text="subjectsError"></bdi>
           <button type="button" class="btn btn-secondary btn-sm" @click="loadSubjects()">{{ t('common.retry') }}</button>
         </div>
         <a class="btn btn-secondary btn-sm" href="/settings?tab=x&amp;setup=sources" x-show="subjectsLoaded && !draftLibraries.length" x-cloak>{{ t('x_studio.approve_library') }}</a>
@@ -354,7 +360,7 @@
           </select>
         </div>
         <div x-show="sourceError" role="alert">
-          <span x-text="sourceError"></span>
+          <span translate="no" :dir="textDir(sourceError)" x-text="sourceError"></span>
           <button type="button" class="btn btn-secondary btn-sm" @click="readSourcePage(sourceLibrary)">{{ t('common.retry') }}</button>
         </div>
         <p role="status" x-show="sourceBusy">{{ t('common.loading') }}</p>
@@ -432,7 +438,7 @@
           <button type="button" class="btn btn-secondary" :disabled="splitBusy || threadBusy || !text.trim()"
                   @click="splitThread()">{{ t('x_studio.split') }}</button>
         </div>
-        <p role="alert" class="xs-reason" x-show="splitError" x-text="splitError" x-cloak></p>
+        <p role="alert" class="xs-reason" x-show="splitError" translate="no" :dir="textDir(splitError)" x-text="splitError" x-cloak></p>
       </details>
       <div class="xs-thread">
         <button type="button" class="btn btn-secondary btn-sm" x-show="lastPostId && !replyToId && composeMode !== 'quote'" x-cloak
@@ -475,7 +481,7 @@
                     :disabled="busy || uploadBusy || !uploadAlt.trim() || _mediaList().length >= 4">{{ t('x_studio.upload_image') }}</button>
           </div>
         </template>
-        <p x-show="uploadMessage" role="status" x-text="uploadMessage"></p>
+        <p x-show="uploadMessage" role="status" translate="no" :dir="textDir(uploadMessage)" x-text="uploadMessage"></p>
         <template x-for="row in (health?.uploads || [])" :key="row.id">
           <div class="xs-row">
             <bdi translate="no" x-text="row.fingerprint"></bdi>
@@ -561,7 +567,7 @@
       <div class="card xs-card">
         <div class="xs-actions">
           <h2>{{ t('x_studio.campaign_title') }}</h2>
-          <span class="xs-meta" x-text="campaign.account + ' · ' + campaign.zone"></span>
+          <span class="xs-meta" translate="no" x-text="campaign.account + ' · ' + campaign.zone"></span>
           <span class="xs-meta" x-show="!composerError && composerIsSaved()">{{ t('x_studio.campaign_revision') }} <span x-text="_composerRevision"></span></span>
         </div>
         <p class="xs-meta">{{ t('x_studio.campaign_hint') }}</p>
@@ -608,11 +614,11 @@
                 <span class="badge badge-neutral" x-text="t('x_studio.status_' + campaignReport[slot.id].state)"></span>
                 <bdi class="xs-meta" x-text="campaignReport[slot.id].due_at ? fmtWhen(new Date(campaignReport[slot.id].due_at * 1000).toISOString()) : ''"></bdi>
                 <p translate="no" dir="auto" x-text="slot.text"></p>
-                <bdi class="xs-meta" x-text="campaignReport[slot.id].booked?.occasion"></bdi>
+                <bdi class="xs-meta" translate="no" x-text="campaignReport[slot.id].booked?.occasion"></bdi>
                 <bdi class="xs-meta" x-text="campaignReport[slot.id].booked?.day"></bdi>
-                <bdi class="xs-meta" x-text="campaignReport[slot.id].booked?.objective"></bdi>
+                <bdi class="xs-meta" translate="no" x-text="campaignReport[slot.id].booked?.objective"></bdi>
                 <span class="xs-meta" x-show="campaignReport[slot.id].booked">{{ t('x_studio.campaign_revision') }} <span x-text="campaignReport[slot.id].booked?.revision"></span></span>
-                <p class="xs-reason" dir="auto" x-text="campaignReport[slot.id].reason"></p>
+                <p class="xs-reason" translate="no" dir="auto" x-text="campaignReport[slot.id].reason"></p>
               </div>
             </template>
           </div>
@@ -629,7 +635,7 @@
         <a class="btn btn-secondary btn-sm" href="/scheduled">{{ t('x_studio.all_clocks') }}</a>
       </div>
       <p class="xs-meta">{{ t('x_studio.calendar_scope') }} <bdi translate="no" x-text="calendarZone"></bdi></p>
-      <span class="xs-meta" x-text="kazmaCount('x_studio.queue_count', queueCount, {count: queueCount})"></span>
+      <span class="xs-meta" x-show="loadStates.queue?.at && (queueCount || !loadStates.queue.error)" x-cloak x-text="kazmaCount('x_studio.queue_count', queueCount, {count: queueCount})"></span>
       <label class="xs-checkbox-filter"><input id="xs-show-finished" type="checkbox" x-model="includeFinished" @change="loadQueue()"> {{ t('x_studio.show_finished') }}</label>
       <div class="xs-week">
         <template x-for="d in week" :key="d.key">
@@ -704,7 +710,8 @@
     </div>
     <section class="card xs-card" id="xs-grades">
       <p>{{ t('x_dataset.grade_release') }}</p>
-      <p x-show="qualificationError || !qualification?.qualified">{{ t('x_dataset.grade_absent') }}</p>
+      <p x-show="qualification && !qualification.qualified" x-cloak>{{ t('x_dataset.grade_absent') }}</p>
+      <p x-show="qualificationError" role="alert" x-cloak translate="no" :dir="textDir(qualificationError)" x-text="qualificationError"></p>
       {% with grades='qualification?.metrics?.editorial' %}{% include 'partials/x_editorial_scores.html' %}{% endwith %}
     </section>
     <section class="card xs-card" id="xs-post-counts" aria-labelledby="xs-counts-heading">
@@ -712,9 +719,9 @@
       <p class="xs-meta">{{ t('x_studio.counts_hint') }}</p>
       <button type="button" class="btn btn-secondary btn-sm" @click="readPostCounts()"
               :disabled="postCountsBusy || !status.verified_account_id">{{ t('x_studio.counts_fetch') }}</button>
-      <p x-show="!status.verified_account_id">{{ t('x_studio.verify_account') }}</p>
+      <p x-show="loadStates.status?.at && !status.verified_account_id" x-cloak>{{ t('x_studio.verify_account') }}</p>
       <p x-show="postCountsBusy" role="status">{{ t('common.loading') }}</p>
-      <p x-show="postCountsError" role="alert" x-text="postCountsError"></p>
+      <p x-show="postCountsError" role="alert" translate="no" :dir="textDir(postCountsError)" x-text="postCountsError"></p>
       <template x-if="postCounts && postCounts.account === status.verified_account_id">
         <div>
           <p x-show="!postCounts.requested">{{ t('x_studio.counts_empty') }}</p>
@@ -869,7 +876,7 @@
       {{ t('x_studio.conv_refresh_hint') }}
     </p>
     <details id="xs-subjects" class="card-nested" style="margin-block:1rem;padding:.75rem;">
-      <summary>{{ t('x_studio.subjects_title') }} <span x-text="subjectCards.length"></span></summary>
+      <summary>{{ t('x_studio.subjects_title') }} <span x-text="subjectsLoaded ? subjectCards.length : ''"></span></summary>
       <p x-show="subjectsError" x-cloak role="alert">
         <bdi translate="no" x-text="subjectsError"></bdi>
         <button type="button" class="btn btn-secondary btn-sm" @click="loadSubjects()">{{ t('common.retry') }}</button>
@@ -1003,7 +1010,7 @@
           </span>
         </div>
         <div x-show="c.historyOpen" x-cloak>
-          <p class="xs-reason" x-show="c.historyError" x-text="c.historyError" role="alert" x-cloak></p>
+          <p class="xs-reason" x-show="c.historyError" translate="no" :dir="textDir(c.historyError)" x-text="c.historyError" role="alert" x-cloak></p>
           <p x-show="c.historyLoading" x-cloak>{{ t('x_studio.loading') }}</p>
           <p class="xs-meta" x-show="!c.historyLoading && !c.historyError && !(c.history || []).length" x-cloak>{{ t('x_studio.no_history') }}</p>
           <template x-for="(entry, index) in (c.history || [])" :key="index">

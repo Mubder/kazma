@@ -42,7 +42,7 @@
       <aside data-col-panel="xstudio-collections" class="card xs-card"><h3>{{ t('x_dataset.collections') }}</h3>
         <button class="btn btn-secondary btn-sm" @click="load()" :disabled="busy">{{ t('common.refresh') }}</button>
         <p x-show="loading" role="status">{{ t('common.loading') }}</p>
-        <p x-show="!loading && !error && !rows.length">{{ t('x_dataset.empty') }}</p>
+        <p x-show="!loading && rowsLoaded && !rows.length">{{ t('x_dataset.empty') }}</p>
         <template x-for="row in rows" :key="row.id"><button class="xd-collection" @click="open(row.id)" :disabled="busy" :aria-pressed="selectedId === row.id">
           <strong translate="no" x-text="row.name"></strong><span x-text="t(row.purpose)"></span>
           <span x-text="row.reviewed + ' / ' + row.cases"></span>

@@ -538,6 +538,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "x_studio.split_many": {"en": "Shorten the thread to fit 25 posts.", "ar": "اختصر السلسلة لتتسع في 25 منشورًا."},
     "x_studio.split_long": {"en": "Check for invalid text or a word too long for one post.", "ar": "تحقّق من النص أو وجود كلمة أطول من منشور واحد."},
     "x_studio.briefing": {"en": "Daily briefing", "ar": "الموجز اليومي"},
+    "x_studio.section_threads": {"en": "threads", "ar": "سلاسل المنشورات"},
     "x_studio.section_briefing": {"en": "Daily briefing", "ar": "الموجز اليومي"},
     "x_studio.day_scope": {
         "en": "Local activity in this space over the last 24 hours and current work as of",
