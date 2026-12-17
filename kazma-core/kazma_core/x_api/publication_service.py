@@ -15,9 +15,10 @@ from typing import Any
 from kazma_core.x_api.account_binding import credential_revision, record_account
 from kazma_core.x_api.client import XApiError, XWriteHeld
 from kazma_core.x_api.config import XConfig
-from kazma_core.x_api.governance import REASONS, record_hold, unreadable_errors
+from kazma_core.x_api.governance import REASONS, audience_changed, record_hold, source_notice, unreadable_errors
 from kazma_core.x_api.ownership import x_tenant_id
 from kazma_core.x_api.publication_store import (
+    ENDED_STATES,
     PublicationConflictError,
     PublicationPolicyError,
     get_publication_store,
@@ -100,14 +101,14 @@ def update_schedule(ident: str, *, expected_version: int, action: str, due_at: f
             raise PublicationPolicyError(record_hold(REASONS["identity_changed"], "reschedule", ident))
         if due_at is None:
             raise ValueError("A future publication time is required.")
-        from kazma_core.x_api.references import source_review_hold
+        from kazma_core.x_api.references import attended_review_hold
 
         metadata = json.loads(row["metadata"])
-        stale = source_review_hold(metadata.get("source_review"), due_at=due_at)
+        sources = metadata.get("source_review")
+        stale = attended_review_hold(sources, due_at=due_at) if sources else ""
         if stale:
             raise PublicationPolicyError(record_hold(stale, "reschedule", ident))
-        expected = metadata.get("expected_audience")
-        if expected and expected != cfg.audience:
+        if audience_changed(metadata, cfg.audience):
             raise PublicationPolicyError(record_hold(REASONS["audience"], "reschedule", ident))
         if _media_ids(row):
             from kazma_core.x_api.media_receipts import attachment_hold
@@ -120,8 +121,9 @@ def update_schedule(ident: str, *, expected_version: int, action: str, due_at: f
         if hold:
             raise PublicationPolicyError(hold)
         try:
-            changed = store.reschedule(ident, tenant_id=tenant, expected_version=expected_version,
-                                       due_at=due_at, max_day=cfg.max_posts_per_day, max_month=cfg.max_posts_per_month)
+            changed = store.reschedule(ident, tenant_id=tenant, expected_version=expected_version, due_at=due_at,
+                                       max_day=cfg.max_posts_per_day, max_month=cfg.max_posts_per_month,
+                                       source_review=sources)
         except PublicationPolicyError:
             record_hold(REASONS["reservation"], "reschedule", ident)
             raise
@@ -130,6 +132,20 @@ def update_schedule(ident: str, *, expected_version: int, action: str, due_at: f
     if changed:
         _project_pending()
     return changed
+
+
+def _told_of_sources(row: dict[str, Any] | None) -> dict[str, Any]:
+    """``{"notice": {"en", "ar"}}`` when the person who sent, booked or moved
+    this post is to be told its sources' age, or that their version was never
+    recorded; empty otherwise."""
+    metadata = json.loads(row["metadata"]) if row else {}
+    said = source_notice((metadata.get("source_review") or {}).get("told"))
+    return {"notice": said} if said else {}
+
+
+def schedule_notice(ident: str) -> dict[str, Any]:
+    """:func:`_told_of_sources` for a stored booking."""
+    return _told_of_sources(get_publication_store().get(ident, tenant_id=x_tenant_id()))
 
 
 def _config() -> XConfig:
@@ -194,13 +210,24 @@ async def _verified_config(cfg: XConfig) -> XConfig:
 
 def _reserve(cfg: XConfig, *, text: str, reply_to_id: str, due_at: float,
              idempotency_key: str, origin: str, origin_ref: str = "", kind: str = "post",
-             metadata: dict[str, Any] | None = None) -> dict[str, Any]:
+             metadata: dict[str, Any] | None = None, attended: bool = False) -> dict[str, Any]:
+    """Check one post and write it down. *attended*: a person is asking for it
+    now, and is told the age of its sources instead of being stopped by it."""
     from kazma_core.x_api.governance import Action, hold_reason
 
     metadata = dict(metadata or {})
     metadata.pop("source_review", None)
+    if metadata.get("expected_audience") == "unknown":
+        # Nobody reviewed an audience: bound, it held the booking for good
+        # once the account was verified.
+        del metadata["expected_audience"]
     if metadata.get("proposal_id"):
-        from kazma_core.x_api.references import ReferenceUnreadable, proposal_sources, source_review_hold
+        from kazma_core.x_api.references import (
+            ReferenceUnreadable,
+            attended_review_hold,
+            proposal_sources,
+            source_review_hold,
+        )
 
         try:
             basis = proposal_sources(metadata["proposal_id"], text)
@@ -208,7 +235,7 @@ def _reserve(cfg: XConfig, *, text: str, reply_to_id: str, due_at: float,
             record_hold(REASONS["source_access"], "reserve")
             raise PublicationPolicyError(str(exc)) from exc
         if basis:
-            stale = source_review_hold(basis, due_at=due_at)
+            stale = (attended_review_hold if attended else source_review_hold)(basis, due_at=due_at)
             if stale:
                 raise PublicationPolicyError(record_hold(stale, "reserve"))
             metadata["source_review"] = basis
@@ -262,6 +289,24 @@ def _reserve(cfg: XConfig, *, text: str, reply_to_id: str, due_at: float,
     except (PublicationConflictError, PublicationPolicyError):
         record_hold(REASONS["reservation"], "reserve")
         raise
+
+
+def _reserve_again(cfg: XConfig, *, idempotency_key: str, **post: Any) -> dict[str, Any]:
+    """Reserve under the key, or under its next revision (``<key>:r<n>``) while
+    the operation it names has ended (:data:`ENDED_STATES`).
+
+    For a key that names a draft or a target and not one request: a person
+    asking again after a refusal or a cancellation means a new post. One still
+    booked, being sent, published or unknown is answered as it stands
+    (``_replayed``), and so is the last of too many ended ones.
+    """
+    key, row = idempotency_key, {}
+    for revision in range(2, 12):
+        row = _reserve(cfg, idempotency_key=key, **post)
+        if not row.get("_replayed") or row["state"] not in ENDED_STATES:
+            break
+        key = f"{idempotency_key}:r{revision}"
+    return row
 
 
 def _project_pending() -> dict[str, Any]:
@@ -719,8 +764,7 @@ async def _check_before_send(store: Any, row: dict[str, Any], tenant: str, owner
     stale = await asyncio.to_thread(source_review_hold, metadata.get("source_review"))
     if stale:
         raise XWriteHeld(await asyncio.to_thread(record_hold, stale, "dispatch", ident))
-    expected_audience = metadata.get("expected_audience")
-    if expected_audience and expected_audience != live.audience:
+    if audience_changed(metadata, live.audience):
         raise XWriteHeld(await asyncio.to_thread(record_hold, REASONS["audience"], "dispatch", ident))
     if not live.can_post() or (live.account_id and live.account_id != cfg.account_id) or credential_revision(live.credentials) != credential_revision(cfg.credentials):
         reason = await asyncio.to_thread(record_hold, REASONS["identity_changed"], "dispatch", ident)
@@ -872,14 +916,21 @@ async def publish(*, text: str, reply_to_id: str = "", idempotency_key: str = ""
     quote = _quote_id(meta)
     if quote:
         meta["quote_tweet_id"] = quote
+    # A saved draft's key names the draft, so a person posting it again after
+    # X refused it, or after cancelling its booking, starts a new operation.
+    # Any other key names one request and answers what became of it.
+    reserve = _reserve_again if meta.get("proposal_id") else _reserve
     try:
         cfg = await _verified_config(cfg)
-        row = await asyncio.to_thread(_reserve, cfg, text=body, reply_to_id=reply_to_id, due_at=time.time(),
+        # Everything but an automatic reply is a person's click or their
+        # answer to an approval card (the tools always ask).
+        row = await asyncio.to_thread(reserve, cfg, text=body, reply_to_id=reply_to_id, due_at=time.time(),
             idempotency_key=idempotency_key or uuid.uuid4().hex, origin=origin, origin_ref=origin_ref,
-            metadata=meta)
+            metadata=meta, attended=origin != "reply")
     except (PublicationPolicyError, PublicationConflictError, XApiError, ValueError) as exc:
         return False, {"posted": False, "outcome": "not_sent", "error": str(exc)}
-    return await _dispatch_operation(row["id"], cfg=cfg)
+    ok, result = await _dispatch_operation(row["id"], cfg=cfg)
+    return ok, {**result, **_told_of_sources(row)}
 
 
 async def delete(*, tweet_id: str, idempotency_key: str = "") -> tuple[bool, dict[str, Any]]:
@@ -893,27 +944,19 @@ async def delete(*, tweet_id: str, idempotency_key: str = "") -> tuple[bool, dic
     if not decision.allow:
         await asyncio.to_thread(record_hold, REASONS["identity_changed"], "review")
         return False, {"deleted": False, "outcome": "not_sent", "error": decision.reason}
+    # A delete that ended unsent (refused, or checked on X and still there) is
+    # asked again under a new key revision, as a booking is: the fixed key
+    # replayed the ended one for good.
+    reserve = _reserve if idempotency_key else _reserve_again
     try:
         cfg = await _verified_config(cfg)
-        key = idempotency_key or "delete:" + tid
-        for revision in range(2, 12):
-            row = await asyncio.to_thread(_reserve, cfg, text="", reply_to_id=tid, due_at=time.time(),
-                idempotency_key=key, kind="delete", origin="delete")
-            # A delete that ended unsent (refused, or checked on X and still
-            # there) is asked again under a new key revision, as a booking
-            # is: the fixed key replayed the ended one for good.
-            if idempotency_key or not row.get("_replayed") or row["state"] not in _REBOOKABLE_STATES:
-                break
-            key = f"delete:{tid}:r{revision}"
+        row = await asyncio.to_thread(reserve, cfg, text="", reply_to_id=tid, due_at=time.time(),
+            idempotency_key=idempotency_key or "delete:" + tid, kind="delete", origin="delete")
     except (PublicationPolicyError, PublicationConflictError, XApiError, ValueError) as exc:
         return False, {"deleted": False, "outcome": "not_sent", "error": str(exc)}
     return await _dispatch_operation(row["id"], cfg=cfg)
 
 
-#: A booking key whose operation ended this way may be booked again, under a
-#: new key revision (``<key>:r<n>``): a draft cancelled or refused can be
-#: scheduled anew. A published one cannot (the duplicate rule holds it too).
-_REBOOKABLE_STATES = frozenset({"cancelled", "failed_permanent", "expired"})
 _LIVE_SCHEDULE_STATES = frozenset({"scheduled", "deferred", "awaiting_approval"})
 
 
@@ -926,7 +969,7 @@ def schedule(*, text: str, fire_at: float, reply_to_id: str = "", idempotency_ke
     draft again replayed the first operation whatever had become of it, and
     answered ``scheduled: True`` with the newly requested time over a
     cancelled row that would never fire (Scheduled audit SCH-E08). Now a key
-    whose booking ended (:data:`_REBOOKABLE_STATES`) books a new revision; one
+    whose operation ended books a new revision (:func:`_reserve_again`); one
     still booked at another time is a conflict naming that time; one already
     published is a conflict.
     """
@@ -963,40 +1006,32 @@ def schedule(*, text: str, fire_at: float, reply_to_id: str = "", idempotency_ke
         # was used here (SCH-E13).
         return datetime.fromtimestamp(float(epoch), tz=zone).isoformat(timespec="seconds")
 
-    base_key = idempotency_key or uuid.uuid4().hex
-    key = base_key
-    row: dict[str, Any] = {}
     try:
-        for revision in range(2, 12):
-            row = _reserve(cfg, text=body, reply_to_id=reply_to_id, due_at=fire_at,
-                           idempotency_key=key, origin="schedule", metadata=metadata)
-            if not row.get("_replayed"):
-                break
-            if row["state"] in _REBOOKABLE_STATES:
-                key = f"{base_key}:r{revision}"
-                continue
-            if row["state"] in _LIVE_SCHEDULE_STATES and abs(float(row["due_at"]) - fire_at) <= 1.0:
-                break  # the same booking asked again: report it
-            return False, {
-                "code": "booking_conflict",
-                "error": (f"This draft is already booked ({row['state']}) for {_when(row['due_at'])} {zone_name}. "
-                          "Reschedule or cancel that booking in X Studio instead of booking it again."
-                          if row["state"] in _LIVE_SCHEDULE_STATES else
-                          f"This draft's booking is {row['state']}; it cannot be booked again."),
-                "operation_id": row["id"], "state": row["state"], "fire_at": _when(row["due_at"]),
-                "tz": zone_name,
-            }
-        else:
-            return False, {"code": "booking_conflict", "error": "This draft was booked too many times."}
+        row = _reserve_again(cfg, text=body, reply_to_id=reply_to_id, due_at=fire_at,
+                             idempotency_key=idempotency_key or uuid.uuid4().hex, origin="schedule",
+                             metadata=metadata, attended=True)
     except (PublicationPolicyError, PublicationConflictError) as exc:
         return False, {"error": ("An identical tweet is already scheduled or held. " if "Duplicate" in str(exc) else "") + str(exc)}
+    if row.get("_replayed") and row["state"] in ENDED_STATES:
+        return False, {"code": "booking_conflict", "error": "This draft was booked too many times."}
+    # The same booking asked again is reported as it is; any other is a conflict.
+    if row.get("_replayed") and not (row["state"] in _LIVE_SCHEDULE_STATES and abs(float(row["due_at"]) - fire_at) <= 1.0):
+        return False, {
+            "code": "booking_conflict",
+            "error": (f"This draft is already booked ({row['state']}) for {_when(row['due_at'])} {zone_name}. "
+                      "Reschedule or cancel that booking in X Studio instead of booking it again."
+                      if row["state"] in _LIVE_SCHEDULE_STATES else
+                      f"This draft's booking is {row['state']}; it cannot be booked again."),
+            "operation_id": row["id"], "state": row["state"], "fire_at": _when(row["due_at"]),
+            "tz": zone_name,
+        }
     repair = _project_pending()
     legacy = get_x_scheduled_store().by_operation(row["id"], tenant_id=x_tenant_id())
     scheduled = row["state"] == "scheduled"
     payload = {"scheduled": scheduled, "id": legacy.id if legacy else None, "operation_id": row["id"],
                "version": row["version"], "state": row["state"], "text": body,
                "fire_at": _when(row["due_at"]), "tz": zone_name, "reply_to_id": reply_to_id,
-               "repair_needed": bool(repair["failed"])}
+               "repair_needed": bool(repair["failed"]), **_told_of_sources(row)}
     if not scheduled:
         payload["code"] = "booking_held"
         payload["error"] = f"The booking is {row['state']}: {row.get('reason') or 'review it in X Studio'}."
@@ -1030,9 +1065,9 @@ def schedule_repost(*, tweet_id: str, fire_at: float, idempotency_key: str = "",
     meta["repost_of"] = tid
     label = f"Repost of {tid}"
     try:
-        row = _reserve(cfg, text=label, reply_to_id=tid, due_at=fire_at,
-                       idempotency_key=idempotency_key or f"repost:{tid}:{int(fire_at)}",
-                       origin="schedule", kind="repost", metadata=meta)
+        row = _reserve_again(cfg, text=label, reply_to_id=tid, due_at=fire_at,
+                             idempotency_key=idempotency_key or f"repost:{tid}:{int(fire_at)}",
+                             origin="schedule", kind="repost", metadata=meta)
     except (PublicationPolicyError, PublicationConflictError) as exc:
         return False, {"error": str(exc)}
     from kazma_core.x_api.schedule import get_x_scheduled_store

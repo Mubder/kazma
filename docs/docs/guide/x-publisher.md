@@ -180,8 +180,17 @@ Other spaces keep their briefings on Today.
 - **Audience** is the account visibility last returned by X. It can change on
   X without Kazma knowing. Treat unknown visibility as public. If the recorded
   audience changes before dispatch, cancel the old booking and review a new one.
+  A post booked while the audience was unknown still goes out once you verify
+  the account.
   يعتمد الجمهور على آخر حالة أعادها إكس. قد تتغيّر هناك دون علم الوكيل،
-  لذا تعامل مع الحالة المجهولة على أن المنشور علني.
+  لذا تعامل مع الحالة المجهولة على أن المنشور علني. يبقى الحجز الذي أُنشئ
+  والجمهور مجهول ساريًا بعد التحقق من الحساب.
+- **A draft that did not go out** can be posted or scheduled again: after X
+  refused it, after a request that never left, or after you cancelled its
+  booking, with another picture if you like. A draft that is still booked, was
+  published, or whose result is unknown is never sent again.
+  يمكن نشر المسودة أو جدولتها مجددًا إذا رفضها إكس أو لم يصل الطلب أو ألغيت
+  حجزها، ولو بصورة أخرى. لا تُعاد مسودة محجوزة أو منشورة أو نتيجتها مجهولة.
 - **Use** on a saved `save_proposal` draft stamps `proposal_id`. On post or schedule the **stored** text wins over whatever is in the box; then **that draft** is marked used (posted or scheduled, with the tweet or booking id). Its siblings in the same set stay in **Drafts** — until 2026-09-25 posting one draft hid the whole set, and a partly posted set aged out on the 14-day clock meant for spent ones. Editing the box after Use clears the id on the client so a later type-in is not rewritten. An id that does not name exactly one saved draft (unknown, or a bare id of a multi-draft set) returns **400** — one post, one draft, the same rule the chat gate applies.
 
 **Planner (X-only)**
@@ -251,14 +260,26 @@ Declining a draft never creates an approved note.
 التفضيلات للصياغة فقط ولا تصل إلى المدقّق كدليل. رفض مسودة لا يعتمد أي ملاحظة.
 
 For a generated post with selected passages, notes or reference files, booking binds the
-ordered sources and their versions. If a source changes, loses permission
-or ages out before publication, Kazma holds the post. Check the references
-and generate a new draft. The first version of a draft without file hashes
-needs a fresh review. Manually rewritten posts have no saved source binding.
+ordered sources and their versions. If a source changes or loses permission
+before publication, Kazma holds the post for everyone. Check the references
+and generate a new draft. Manually rewritten posts have no saved source binding.
 
-تُحجز المسودة المستندة إلى ملفات إذا تغيّر مصدر أو انتهت صلاحيته أو تعذّر
-الوصول إليه. راجع المراجع وأنشئ مسودة جديدة. لا ترث المنشورات المعاد تحريرها
-يدويًا إثبات مصادر المسودة الأصلية.
+A source past its age limit (the subject's evidence age, 30 days without a
+subject) does not stop you. Studio tells you its age before you post, schedule
+or reschedule, and the booking then goes out at its time. If a source passes
+the limit after you booked and you were not told, the post is held. Reschedule
+it to confirm. Drafts saved before 2026-12 kept no version of their reference
+files. You can still post them, and Studio says the version was not recorded.
+
+تُعلّق المسودة المستندة إلى مصادر إذا تغيّر أحدها أو تعذّر الوصول إليه. راجع
+المراجع وأنشئ مسودة جديدة. لا ترث المنشورات المعاد تحريرها يدويًا إثبات مصادر
+المسودة الأصلية.
+
+لا يمنعك مصدر تجاوز حد عمره (عمر الأدلة في الموضوع، أو ٣٠ يومًا دون موضوع).
+يذكر الاستوديو عمره قبل النشر أو الجدولة أو تغيير الموعد، ثم يُرسل المنشور في
+موعده. إذا تجاوز المصدر الحد بعد الحجز ولم تُبلّغ بذلك عُلّق المنشور، فأعد
+جدولته لتأكيده. لم تحفظ مسودات ما قبل ديسمبر ٢٠٢٦ إصدار ملفاتها المرجعية.
+يمكنك نشرها، ويذكر الاستوديو أن الإصدار غير مسجّل.
 
 يتطلب الرفع حسابًا موثّقًا ووصفًا من حرف إلى ألف حرف ومدة صلاحية مؤكدة من
 إكس. الإيصال خاص بالملف والوصف والحساب ومفاتيحه والمساحة. إذا انقطع التأكيد

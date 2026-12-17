@@ -9,7 +9,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from kazma_core.x_api.evidence import _publication_time, source_hold
+from kazma_core.x_api.evidence import _publication_time, source_age, source_hold
 from kazma_core.x_api.ownership import x_tenant_id
 from kazma_core.x_api.references import ReferenceUnreadable
 
@@ -86,8 +86,13 @@ def browse(cfg: Any, subject_id: str, library: str, offset: int) -> dict[str, An
             "more": len(rows) > _PAGE, "offset": offset, "page_size": _PAGE}
 
 
-def read_passages(cfg: Any, subject_id: str, choices: list[PassageChoice], *, due_at: float = 0) -> list[dict[str, Any]]:
-    """Re-resolve every ID in the bound space. Never accept a browser-supplied passage or URL."""
+def read_passages(cfg: Any, subject_id: str, choices: list[PassageChoice], *, due_at: float = 0,
+                  aged: list[int] | None = None) -> list[dict[str, Any]]:
+    """Re-resolve every ID in the bound space. Never accept a browser-supplied passage or URL.
+
+    A passage past its age is refused, unless the caller passes *aged*: its
+    days are added there, to be told to the person sending the post.
+    """
     from kazma_core.spaces.features import feature_refusal
 
     if len(choices) > 6 or len({s.chunk for s in choices}) != len(choices):
@@ -113,7 +118,11 @@ def read_passages(cfg: Any, subject_id: str, choices: list[PassageChoice], *, du
                   "content_hash": hashlib.sha256(entry["text"].encode()).hexdigest(), "truncated": False,
                   "published_at": stamp, "date_origin": "operator" if choice.publication_date else "index",
                   "retrieved_at": time.time()}
-        if source_hold(source, max_age_days=age) or (due_at and source_hold(source, max_age_days=age, now=due_at)):
+        days = 0 if aged is None else source_age(source, max_age_days=age, now=max(time.time(), due_at))
+        if aged is not None and days:
+            aged.append(days)
+        limit = None if days else age
+        if source_hold(source, max_age_days=limit) or (due_at and source_hold(source, max_age_days=limit, now=due_at)):
             raise ReferenceUnreadable("Check the original publication date and evidence age before drafting.")
         sources.append(source)
     return sources
