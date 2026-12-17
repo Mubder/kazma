@@ -29,6 +29,7 @@ from kazma_core.agent.task_ledger import TaskLedger, get_ledger_store
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "effect_answer",
     "notices_reach_person",
     "notify_approval_parked",
     "notify_origin",
@@ -63,6 +64,23 @@ _DONE_PHRASES = frozenset({
 _SKIP_PHRASES = frozenset({
     "skip", "ignore", "block", "تخطى", "تجاوز", "تجاهل", "اتركها",
 })
+
+
+def effect_answer(user_text: str) -> str | None:
+    """``"retry"``, ``"done"`` or ``"skip"`` when *user_text* is one of the
+    answers to an unknown outcome (EN and AR), else None. The one reading of
+    those answers: the parked question takes it, and the effect receipts let
+    a "retry" run a call whose outcome was unknown (``effect_journal.Fence``)."""
+    phrase = _answer_phrase(str(user_text or "").strip())
+    if not phrase:
+        return None
+    if phrase in _RETRY_PHRASES:
+        return "retry"
+    if phrase in _DONE_PHRASES:
+        return "done"
+    if phrase in _SKIP_PHRASES:
+        return "skip"
+    return None
 
 
 def _register_parking_notifier(notifier: _Notifier | None) -> None:
@@ -393,17 +411,7 @@ def _apply_effect_uncertain_answer(ledger: TaskLedger, user_text: str, *,
 
     if another_persons_task(ledger, caller):
         return None
-    text = str(user_text or "").strip()
-    if not text:
-        return None
-    decision: str | None = None
-    phrase = _answer_phrase(text)
-    if phrase in _RETRY_PHRASES:
-        decision = "retry"
-    elif phrase in _DONE_PHRASES:
-        decision = "done"
-    elif phrase in _SKIP_PHRASES:
-        decision = "skip"
+    decision = effect_answer(user_text)
     if decision is None:
         return None
 

@@ -32,10 +32,10 @@ from enum import Enum
 from kazma_core.safety.hitl import CANONICAL_DANGER_TOOLS, TOOL_TIERS
 
 __all__ = [
-    "CARDED_EFFECTS", "EffectKind", "OUTBOUND_TARGET_FIELDS", "READ_ONLY_ARGUMENTS", "SecurityTier",
+    "CARDED_EFFECTS", "EffectKind", "OUTBOUND_TARGET_FIELDS", "READ_ONLY_ARGUMENTS", "Reach", "SecurityTier",
     "SemanticTier", "UNCARDED_EFFECTS",
     "ToolEffectProfile", "get_effect_profile", "classify_mcp_tool_effect",
-    "is_read_only", "read_only_arguments", "requires_semantic_check", "requires_security_approval",
+    "is_read_only", "reach", "read_only_arguments", "requires_semantic_check", "requires_security_approval",
 ]
 
 
@@ -465,6 +465,58 @@ def is_read_only(tool_name: str) -> bool:
     p = get_effect_profile(tool_name)
     return p.effect in (EffectKind.READ, EffectKind.NONE) and p.security_tier in (
         SecurityTier.SAFE, SecurityTier.WRITE)
+
+
+class Reach(Enum):
+    """How far a call's effect may go (:func:`reach`)."""
+
+    READ = "read"          # it only looks
+    LOCAL = "local"        # it changes this machine or Kazma's own records
+    MAYBE = "maybe"        # it drives a page or a desktop: it may act outside, or not
+    OUTSIDE = "outside"    # it acts outside, or cannot be told apart from a tool that does
+
+
+#: Tools with no durable effect that only look, or keep Kazma's own notes.
+_LOOKS_ONLY = frozenset({"browser_navigate", "task_plan", "update_scratchpad"})
+#: Local by their profile, but they reach another machine.
+_REACHES_OUT = frozenset({"git_push", "git_push_pull"})
+#: Commands: an external step's command is how that step acts outside
+#: (``curl -X POST``, ``git push``); any other command is local.
+_COMMANDS = frozenset({"shell_exec", "code_exec", "python_exec"})
+#: They drive a page or a desktop, and a click may send or submit.
+_DRIVES = frozenset({"browser_click", "browser_fill_form", "browser_eval_js", "computer_use"})
+_LOCAL_EFFECTS = frozenset({
+    EffectKind.WRITE_FS, EffectKind.WRITE_MEMORY, EffectKind.CONFIG, EffectKind.SCHEDULE, EffectKind.EXEC,
+})
+
+
+def reach(tool_name: str, *, step_kind: str = "") -> Reach:
+    """How far a call of *tool_name* may reach, for a plan step of *step_kind*.
+
+    The one answer to "may this call have acted outside this machine": the
+    effect receipts never repeat an :attr:`Reach.OUTSIDE` call by themselves
+    after a restart, a "continue" or a scheduled retry
+    (``agent.effect_journal``), and a plan step names the calls that can
+    prove it by it (``agent.task_check``). A tool with no profile of its
+    own -- an MCP write, a plugin, a tool known only by its tier -- is
+    ``OUTSIDE``: nothing says it stays here.
+    """
+    name = tool_name or ""
+    profile = get_effect_profile(name)
+    effect = profile.effect
+    if name in _LOOKS_ONLY or effect == EffectKind.READ or (
+        effect == EffectKind.NONE and profile.security_tier == SecurityTier.SAFE
+    ):
+        return Reach.READ
+    if name in _REACHES_OUT or effect in (EffectKind.OUTBOUND, EffectKind.IDENTITY, EffectKind.DELEGATE):
+        return Reach.OUTSIDE
+    if name in _COMMANDS:
+        return Reach.OUTSIDE if str(step_kind or "").strip().lower() == "external" else Reach.LOCAL
+    if name in _DRIVES:
+        return Reach.MAYBE
+    if effect in _LOCAL_EFFECTS or (effect == EffectKind.NONE and name in _PROF):
+        return Reach.LOCAL
+    return Reach.OUTSIDE
 
 
 def requires_semantic_check(tool_name: str, *, enabled: bool = True) -> bool:
