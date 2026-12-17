@@ -29,6 +29,8 @@ __all__ = [
     "QueueStats",
     "StaleJobUpdateError",
     "TenantLoad",
+    "retried_clause",
+    "retry_key",
 ]
 
 # States considered "claimable / pending" for queue-depth reporting: not yet
@@ -54,6 +56,28 @@ _TERMINAL_STATE_VALUES = ("rejected", "ready", "cancelled", "dead_letter")
 #: How many candidates one SQLite claim reads (it used to read the whole
 #: backlog, under the write lock, on every poll of every worker loop).
 _CLAIM_WINDOW = 64
+
+
+def retry_key(job_id: object) -> str:
+    """The idempotency key of the one job that retries *job_id*: a failed
+    job has at most one successor, and a repeated Retry returns it (the
+    store's unique key). Builds before 2026-12 made ``retry:<id>:<n>``, a
+    new one at every press, so one version was parsed twice."""
+    return f"retry:{job_id}"
+
+
+def retried_clause(alias: str, *, percent: str = "%") -> str:
+    """SQL true when the job *alias* has been retried: another job of its
+    tenant carries its :func:`retry_key` (or an older build's
+    ``retry:<id>:<n>``). One rule for both stores: a dead letter that was
+    retried no longer stands (the successor stands for it, and counts if it
+    fails too), and Retry finds the successor by it. *percent* is ``%%`` in
+    a Postgres statement with parameters."""
+    return (
+        f"EXISTS (SELECT 1 FROM document_jobs rs WHERE rs.tenant_id = {alias}.tenant_id"
+        f" AND (rs.idempotency_key = 'retry:' || {alias}.id"
+        f" OR rs.idempotency_key LIKE 'retry:' || {alias}.id || ':{percent}'))"
+    )
 
 
 def fair_claim_order() -> tuple[str, str]:
@@ -679,11 +703,23 @@ class DocumentJobRepository:
         params: tuple[object, ...] = (tenant,) if tenant is not None else ()
         with self._lock:
             rows = self._conn.execute(
-                f"SELECT * FROM document_jobs WHERE state = 'dead_letter'{clause} "
-                "ORDER BY updated_at DESC LIMIT ?",
+                f"SELECT * FROM document_jobs j WHERE j.state = 'dead_letter' AND NOT {retried_clause('j')}"
+                f"{clause.replace('tenant_id', 'j.tenant_id')} ORDER BY j.updated_at DESC LIMIT ?",
                 (*params, max(1, min(int(limit), 500))),
             ).fetchall()
         return [_job(row) for row in rows]
+
+    def retry_successor(self, *, tenant_id: str, job_id: JobId) -> DocumentJobRecord | None:
+        """The job that retries *job_id* (:func:`retry_key`), or None."""
+        tenant = _required(tenant_id, "tenant_id")
+        identifier = str(JobId(job_id))
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM document_jobs WHERE tenant_id = ? AND (idempotency_key = ? "
+                "OR idempotency_key LIKE ?) ORDER BY created_at DESC, id LIMIT 1",
+                (tenant, retry_key(identifier), retry_key(identifier) + ":%"),
+            ).fetchone()
+        return _job(row) if row is not None else None
 
     def interrupted_intake_jobs(
         self, *, tenant_id: str | None = None
@@ -746,10 +782,11 @@ class DocumentJobRepository:
                   SUM(CASE WHEN state IN ({active}) AND lease_owner IS NOT NULL
                            THEN 1 ELSE 0 END) AS active_leases,
                   SUM(CASE WHEN state = 'retry_wait' THEN 1 ELSE 0 END) AS retry_waiting,
-                  SUM(CASE WHEN state = 'dead_letter' THEN 1 ELSE 0 END) AS dead_letter,
+                  SUM(CASE WHEN state = 'dead_letter' AND NOT {retried_clause('j')}
+                           THEN 1 ELSE 0 END) AS dead_letter,
                   SUM(CASE WHEN state NOT IN ({terminal}) THEN 1 ELSE 0 END) AS non_terminal
-                FROM document_jobs
-                WHERE 1=1{tenant_clause}
+                FROM document_jobs j
+                WHERE 1=1{tenant_clause.replace('tenant_id', 'j.tenant_id')}
                 """,
                 params,
             ).fetchone()

@@ -12,8 +12,14 @@ Operations card's count (``capacity.snapshot``'s ``dead_letter``) and the
 Dashboard's problem (:func:`open_dead_letters`, read by
 ``observability.open_problems``) are the same jobs, by
 :func:`standing_dead_letters`. A job leaves when it is retried (the
-Documents page's Retry, or the incident's), when its document is deleted (or
-moved to another space), or when the retention sweep removes it.
+Documents page's Retry, or the incident's: its one successor stands for it,
+``jobs.retried_clause``, and counts if it fails too), when its document is
+deleted (or moved to another space), or when the retention sweep removes it.
+
+The count is of every one that stands; only the jobs a problem names are
+limited. Until 2026-12 the Dashboard counted the newest 50 it listed, after
+taking out those a live incident already said: 51 failures read as 50, and
+with incidents on the newest 50 the older one was not said at all.
 
 A dead letter stands only while its document is in the library. Until
 2026-12 a deleted document's failed job went on counting: the page said
@@ -92,37 +98,43 @@ def _in_library(library: Any, job: Any, seen: dict[tuple[str, str], bool]) -> bo
 
 def standing_dead_letters(
     jobs: Any, library: Any, *, tenant_id: str | None = None, limit: int = _LIMIT, total: int | None = None,
+    exclude: frozenset[str] = frozenset(),
 ) -> tuple[list[Any], int]:
     """The dead-lettered jobs (of *tenant_id* when given) whose document is
     still in *library*, newest first (at most *limit*), and how many there
-    are. *total*: the queue's count of dead letters there, when the caller
-    has it. With no *library* every dead letter stands. Past :data:`_SCAN`
-    dead letters the count may be high, never low."""
+    are in all. *total*: the queue's count of dead letters there, when the
+    caller has it. With no *library* every dead letter stands. *exclude*:
+    job ids said elsewhere (a live run incident), neither listed nor
+    counted. Past :data:`_SCAN` dead letters the count may be high, never
+    low."""
     if total is None:
         total = int(jobs.queue_stats(tenant_id=tenant_id).dead_letter)
     if total <= 0:
         return [], 0
     listed = list(jobs.dead_letter_jobs(tenant_id=tenant_id, limit=max(limit, _SCAN)))
-    if library is None:
-        return listed[:limit], total
     seen: dict[tuple[str, str], bool] = {}
-    standing = [job for job in listed if _in_library(library, job, seen)]
-    return standing[:limit], max(0, total - (len(listed) - len(standing)))
+    standing = listed if library is None else [job for job in listed if _in_library(library, job, seen)]
+    shown = [job for job in standing if str(job.id) not in exclude]
+    return shown[:limit], max(0, total - (len(listed) - len(shown)))
 
 
-def open_dead_letters(*, tenant_id: str | None = None, service: Any = None) -> list[dict[str, Any]]:
+def open_dead_letters(
+    *, tenant_id: str | None = None, service: Any = None, exclude: frozenset[str] = frozenset(),
+) -> tuple[list[dict[str, Any]], int]:
     """The dead-lettered document jobs (of *tenant_id* when given) that
-    still stand (:func:`standing_dead_letters`), newest first: ``job_id``,
-    ``tenant_id``, ``document_id``, ``error_code``, ``at`` (epoch: when it
-    was dead-lettered). Empty when this process runs no document service
-    (nothing is created to answer)."""
+    still stand (:func:`standing_dead_letters`, without *exclude*), newest
+    first and at most :data:`_LIMIT` of them, and how many stand in all:
+    ``job_id``, ``tenant_id``, ``document_id``, ``error_code``, ``at``
+    (epoch: when it was dead-lettered). Nothing when this process runs no
+    document service (nothing is created to answer)."""
     if service is None:
         from kazma_core.documents.ingestion import peek_ingestion_service
 
         service = peek_ingestion_service()
     if service is None:
-        return []
-    jobs, _count = standing_dead_letters(service.jobs, getattr(service, "repository", None), tenant_id=tenant_id)
+        return [], 0
+    jobs, count = standing_dead_letters(service.jobs, getattr(service, "repository", None), tenant_id=tenant_id,
+                                        exclude=exclude)
     return [
         {
             "job_id": str(job.id),
@@ -132,4 +144,4 @@ def open_dead_letters(*, tenant_id: str | None = None, service: Any = None) -> l
             "at": _epoch(job.updated_at),
         }
         for job in jobs
-    ]
+    ], count

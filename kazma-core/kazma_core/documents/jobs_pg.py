@@ -48,6 +48,8 @@ from .jobs import (
     QueueStats,
     StaleJobUpdateError,
     TenantLoad,
+    retried_clause,
+    retry_key,
 )
 from .models import DocumentId, DocumentJobState, JobId, VersionId, new_job_id
 
@@ -361,13 +363,29 @@ class PostgresDocumentJobRepository:
               else nullcontext()), self._pool.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    f"SELECT * FROM document_jobs WHERE state = 'dead_letter'{clause} "
-                    "ORDER BY updated_at DESC LIMIT %s",
+                    f"SELECT * FROM document_jobs j WHERE j.state = 'dead_letter' "
+                    f"AND NOT {retried_clause('j', percent='%%')}"
+                    f"{clause.replace('tenant_id', 'j.tenant_id')} ORDER BY j.updated_at DESC LIMIT %s",
                     (*params, max(1, min(int(limit), 500))),
                 )
                 rows = cur.fetchall()
             conn.commit()
         return [_row_to_record(row) for row in rows]
+
+    def retry_successor(self, *, tenant_id: str, job_id: JobId) -> DocumentJobRecord | None:
+        """The job that retries *job_id* (``jobs.retry_key``), or None."""
+        tenant = _required(tenant_id, "tenant_id")
+        identifier = str(JobId(job_id))
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT * FROM document_jobs WHERE tenant_id = %s AND (idempotency_key = %s "
+                    "OR idempotency_key LIKE %s) ORDER BY created_at DESC, id LIMIT 1",
+                    (tenant, retry_key(identifier), retry_key(identifier) + ":%"),
+                )
+                row = cur.fetchone()
+            conn.commit()
+        return _row_to_record(row) if row is not None else None
 
     def get_by_idempotency_key(self, *, tenant_id: str, idempotency_key: str) -> DocumentJobRecord | None:
         tenant = _required(tenant_id, "tenant_id")
@@ -912,9 +930,10 @@ class PostgresDocumentJobRepository:
                       COALESCE(SUM(CASE WHEN state IN ({queueable}) THEN 1 ELSE 0 END),0) AS depth,
                       COALESCE(SUM(CASE WHEN state IN ({active}) AND lease_owner IS NOT NULL THEN 1 ELSE 0 END),0) AS active_leases,
                       COALESCE(SUM(CASE WHEN state = 'retry_wait' THEN 1 ELSE 0 END),0) AS retry_waiting,
-                      COALESCE(SUM(CASE WHEN state = 'dead_letter' THEN 1 ELSE 0 END),0) AS dead_letter,
+                      COALESCE(SUM(CASE WHEN state = 'dead_letter' AND NOT {retried_clause('j', percent='%%')}
+                                        THEN 1 ELSE 0 END),0) AS dead_letter,
                       COALESCE(SUM(CASE WHEN state NOT IN ({terminal}) THEN 1 ELSE 0 END),0) AS non_terminal
-                    FROM document_jobs WHERE TRUE{tenant_clause}
+                    FROM document_jobs j WHERE TRUE{tenant_clause.replace('tenant_id', 'j.tenant_id')}
                     """,
                     params,
                 )

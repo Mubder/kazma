@@ -256,20 +256,21 @@ def _document_dead_letters(language: str) -> list[Problem]:
     shown, tenant = problem_tenant()
     if not shown:
         return []
-    letters = open_dead_letters(tenant_id=tenant)
-    if not letters:
-        return []
-    live = {str(row.get("run_id") or "") for row in get_incident_store().live(space=tenant)}
-    letters = [row for row in letters if f"document_job:{row['job_id']}" not in live]
-    if not letters:
+    # Those a live incident says are taken out BEFORE counting; the count is
+    # of every one left, and only the jobs named are limited.
+    prefix = "document_job:"
+    live = frozenset(run[len(prefix):] for row in get_incident_store().live(space=tenant)
+                     if (run := str(row.get("run_id") or "")).startswith(prefix))
+    letters, count = open_dead_letters(tenant_id=tenant, exclude=live)
+    if not letters or count <= 0:
         return []
     ids = sorted(row["job_id"] for row in letters)
     since = min((row["at"] for row in letters if row["at"]), default=None)
     detail = "; ".join(f"job {row['job_id'][:8]}: {row['error_code'] or 'failed'}" for row in letters[:5])
     newest = letters[0]["job_id"]
-    return [Problem(_pid("documents", *ids), "documents",
-                    f"{len(letters)} document job(s) failed after every retry", detail, since,
-                    f"/documents?job={newest}", "warn", reason="dead_letter", count=len(letters))]
+    return [Problem(_pid("documents", *ids, str(count)), "documents",
+                    f"{count} document job(s) failed after every retry", detail, since,
+                    f"/documents?job={newest}", "warn", reason="dead_letter", count=count)]
 
 
 _SOURCES = (_alerts, _incidents, _acquisition, _requirements, _advisories, _observer, _second_lock,

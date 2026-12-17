@@ -69,6 +69,7 @@ from .jobs import (
     InvalidJobTransitionError,
     JobConflictError,
     JobNotFoundError,
+    retry_key,
 )
 from .jobs_pg import (
     document_storage_readiness,
@@ -1963,7 +1964,13 @@ class DocumentIngestionService:
     def retry_job(
         self, *, tenant_id: str, job_id: JobId | str, actor_id: str | _SystemActor
     ) -> dict[str, Any]:
-        """Re-enqueue a dead-lettered/rejected job as a fresh version job."""
+        """Re-enqueue a dead-lettered/rejected job as a fresh version job.
+
+        A failed job has at most one successor (``jobs.retry_key``, the
+        store's unique key, made in the enqueue transaction): Retry pressed
+        again returns it, and on a successor that failed too it retries
+        that one. A new job at every press parsed one version twice.
+        """
         self._require_writes_enabled()
         tenant = _clean(tenant_id, "tenant_id")
         if self._readable_job(tenant, job_id, actor_id) is None:
@@ -1971,7 +1978,16 @@ class DocumentIngestionService:
         job = self.jobs.get(tenant_id=tenant, job_id=JobId(job_id))
         if job is None:
             raise JobNotFoundError("job is unavailable in this tenant")
-        if job.state not in {DocumentJobState.DEAD_LETTER, DocumentJobState.REJECTED}:
+        failed = {DocumentJobState.DEAD_LETTER, DocumentJobState.REJECTED}
+        seen = {str(job.id)}
+        while (successor := self.jobs.retry_successor(tenant_id=tenant, job_id=job.id)) is not None:
+            if str(successor.id) in seen:
+                break
+            seen.add(str(successor.id))
+            job = successor
+        if len(seen) > 1 and job.state not in failed:
+            return self._job_dict(job)  # already retried: the one successor
+        if job.state not in failed:
             raise InvalidJobTransitionError(
                 "only dead-lettered or rejected jobs can be retried"
             )
@@ -1990,7 +2006,7 @@ class DocumentIngestionService:
         owner = owner_record.owner_id
         force = job.force_ocr if job.request_digest else bool(version.metadata.get("force_ocr"))
         identifier = JobId(uuid.uuid4())
-        key = f"retry:{job.id}:{identifier}"
+        key = retry_key(job.id)
         digest = hashlib.sha256(json.dumps({
             "retry_of": str(job.id), "actor_id": actor_text, "force_ocr": force,
             "workspace_id": job.workspace_id, "source_sha256": version.source_sha256,
@@ -2009,8 +2025,15 @@ class DocumentIngestionService:
                 actor_id=actor_text, request_digest=digest, force_ocr=force,
                 intake_fence=(reservation, current_owner()),
             )
+        except JobConflictError:
+            # Another person's Retry made the successor in between.
+            fresh = self.jobs.get_by_idempotency_key(tenant_id=tenant, idempotency_key=key)
+            if fresh is None:
+                raise
         finally:
             self.admissions.finish(reservation)
+        if str(fresh.id) != str(identifier):
+            return self._job_dict(fresh)  # made by a Retry in between; it advances it
         fresh = self._advance_intake(
             fresh, tenant=tenant, actor=owner, force_ocr=force
         )
