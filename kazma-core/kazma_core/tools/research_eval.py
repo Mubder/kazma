@@ -68,22 +68,30 @@ _SUBSTANTIVE_CHARS = 120
 
 def _split_sources(text: str) -> tuple[str, str]:
     """``(body, sources section)``: the body is everything before the last
-    ``## Sources`` heading (in either language), the section what follows."""
-    found = list(re.finditer(r"^##\s+(sources|\u0627\u0644\u0645\u0635\u0627\u062f\u0631)\b.*$",
-                             text, re.I | re.M))
-    if not found:
-        return text, ""
-    cut = found[-1]
-    return text[: cut.start()], text[cut.end():]
+    ``## Sources`` heading (in either language), the section that heading's
+    own lines -- up to the next section, never the claims or the pipeline log
+    after it, whose discovery and failure lines named pages never read
+    (``research_citations.split_sources``)."""
+    from kazma_core.tools.research_citations import split_sources
+
+    body, section, _rest = split_sources(text)
+    return body, section
+
+
+#: A line that labels a value (``**Question:** ...``, ``**Sources loaded:**``):
+#: the report's own fields, never its analysis.
+_FIELD_LINE = re.compile(r"^\*\*[^*\n]{1,40}:\*\*")
 
 
 def _paragraphs(body: str) -> list[str]:
-    """The body's paragraphs of prose: no heading, code, table or short line."""
+    """The body's paragraphs of prose: no heading, field, code, table or
+    short line."""
     body = re.sub(r"```.*?```", "", body, flags=re.S)
     out: list[str] = []
     for block in re.split(r"\n\s*\n", body):
         lines = [line for line in block.strip().splitlines()
-                 if line.strip() and not line.lstrip().startswith(("#", "|", "---"))]
+                 if line.strip() and not line.lstrip().startswith(("#", "|", "---"))
+                 and not _FIELD_LINE.match(line.strip())]
         para = " ".join(line.strip() for line in lines)
         if len(para) >= _SUBSTANTIVE_CHARS:
             out.append(para)
@@ -95,7 +103,27 @@ def _normal(text: str) -> str:
 
 
 def _url_key(url: str) -> str:
-    return url.rstrip(".,;:").rstrip("/").lower()
+    from kazma_core.tools.research_citations import page_identity
+
+    return page_identity(url)
+
+
+def _urls(text: str) -> list[str]:
+    from kazma_core.tools.research_citations import urls_in_text
+
+    return urls_in_text(text)
+
+
+def _has_body(text: str) -> bool:
+    """Whether the report has the analysis its outline asks for: one of its
+    sections, in English or Arabic (an Arabic report's headings lost these
+    points)."""
+    from kazma_core.tools.research_synthesize import REPORT_WORDS, outline_sections
+
+    lowered = text.lower()
+    names = {name.lower() for language in REPORT_WORDS for name in outline_sections(language)}
+    names |= {"key findings", "executive", "conclusion", "background"}
+    return len(text) > 800 and any(name in lowered for name in names)
 
 
 @dataclass
@@ -138,8 +166,7 @@ def score_report_markdown(
     checks["min_length"] = len(text) >= min_chars
     # Either language's heading (the Arabic report's "المصادر" failed the English-only check).
     checks["has_sources_section"] = bool(_split_sources(text)[1].strip())
-    urls = re.findall(r"https?://[^\s\)\]\>\"']+", text)
-    unique_urls = sorted(set(urls))
+    unique_urls = sorted(set(_urls(text)))
     checks["min_urls"] = len(unique_urls) >= max(1, min_sources // 2)
     domains = set()
     for u in unique_urls:
@@ -150,20 +177,15 @@ def score_report_markdown(
     checks["has_headings"] = len(re.findall(r"^##\s+", text, re.M)) >= 3
     checks["not_error_only"] = not text.strip().lower().startswith("error:")
     # Pipeline log is fine but report should not be ONLY the log
-    checks["has_body"] = len(text) > 800 and (
-        "key findings" in text.lower()
-        or "executive" in text.lower()
-        or "conclusion" in text.lower()
-        or "background" in text.lower()
-    )
+    checks["has_body"] = _has_body(text)
 
     # ── content (FA-235) ─────────────────────────────────────────────
     body, sources_section = _split_sources(text)
     paragraphs = _paragraphs(body)
     cited = [p for p in paragraphs if _URL.search(p) or _FILE_REF.search(p)]
     checks["cited_paragraphs"] = bool(paragraphs) and len(cited) >= 0.5 * len(paragraphs)
-    listed = {_url_key(u) for u in _URL.findall(sources_section)}
-    in_body = {_url_key(u) for u in _URL.findall(body)}
+    listed = {_url_key(u) for u in _urls(sources_section)}
+    in_body = {_url_key(u) for u in _urls(body)}
     checks["sources_used"] = bool(listed) and len(listed & in_body) >= 0.5 * len(listed)
     checks["citations_resolve"] = bool(in_body) and bool(listed) and in_body <= listed
     normal = [_normal(p) for p in paragraphs]
@@ -173,8 +195,12 @@ def score_report_markdown(
     if topic.strip():
         from kazma_core.memory.query_terms import content_terms, coverage
 
+        # The analysis itself answers the topic: its prose paragraphs, never
+        # the title or the question field, which repeat the topic in every
+        # report whatever its body says.
         terms = content_terms(topic)
-        checks["answers_topic"] = not terms or coverage(terms, body, asked=topic) >= 0.5
+        analysis = "\n\n".join(paragraphs)
+        checks["answers_topic"] = not terms or coverage(terms, analysis, asked=topic) >= 0.5
     else:
         checks["answers_topic"] = True  # nothing to compare: not held against the report
 

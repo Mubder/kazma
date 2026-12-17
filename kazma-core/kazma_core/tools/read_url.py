@@ -1472,6 +1472,10 @@ async def _save_url_extract(url, path, *, allow_partial, root, receipt_cb=None):
         await receipt_cb(result)  # durable evidence must commit before publication
     if not result.ok:
         return ExtractSaveResult(result, error=result.error, error_code=result.error_code)
+    refusal = result.not_a_source()
+    if refusal:
+        # An error page is kept in the receipt above, never saved as a source.
+        return ExtractSaveResult(result, error=refusal, error_code=FetchErrorCode.HTTP)
     if result.truncated and not allow_partial:
         return ExtractSaveResult(result, error="Partial acquisition was not saved as a complete research source.",
                                  error_code=FetchErrorCode.LIMIT)
@@ -1486,6 +1490,7 @@ async def _save_url_extract(url, path, *, allow_partial, root, receipt_cb=None):
         header = (
             f"# Source: {result.final_url or url}\n"
             f"# Requested source: {url}\n"
+            f"# HTTP status: {result.http_status if result.http_status is not None else 'unknown'}\n"
             f"# Backend: {result.backend or 'unknown'}\n"
             f"# Partial: {result.truncated}\n"
             f"# Limits: {', '.join(result.truncation_reasons) or 'none observed'}\n"
@@ -1558,7 +1563,7 @@ def _load_research_body(path: str) -> tuple[str, Path] | str:
     lines = text.splitlines()
     body_start = 0
     for i, line in enumerate(lines):
-        if line.startswith(("# Source:", "# Requested source:", "# Backend:", "# Partial:",
+        if line.startswith(("# Source:", "# Requested source:", "# HTTP status:", "# Backend:", "# Partial:",
                             "# Limits:", "# Crawl seed:", "# Depth:", "# Saved:", "# Chars:")):
             body_start = i + 1
             continue
@@ -1717,16 +1722,49 @@ async def summarize_research_file(
     )
 
 
+#: A digest block's length beyond its chunk budget: its ``- **[i]**`` mark
+#: and the clip allowance.
+_DIGEST_BLOCK_EXTRA = 96
+
+
+def _spread_chunks(n: int, room: int) -> list[int]:
+    """Which of *n* chunks a digest with *room* blocks visits: all when they
+    fit, else *room* of them spaced evenly from the first to the last."""
+    if room >= n:
+        return list(range(n))
+    if room <= 1:
+        return [0]
+    return sorted({round(k * (n - 1) / (room - 1)) for k in range(room)})
+
+
+def _chunk_ranges(indices: list[int]) -> str:
+    """``0-2, 5, 9-10``: the chunk numbers read, as runs."""
+    runs: list[str] = []
+    start = prev = None
+    for index in indices:
+        if prev is not None and index == prev + 1:
+            prev = index
+            continue
+        if start is not None:
+            runs.append(str(start) if start == prev else f"{start}-{prev}")
+        start = prev = index
+    if start is not None:
+        runs.append(str(start) if start == prev else f"{start}-{prev}")
+    text = ", ".join(runs)
+    return text if len(text) <= 600 else text[:597] + "…"
+
+
 async def digest_research_file(
     path: str,
     chunk_size: int = DEFAULT_CHUNK_SIZE,
     max_output_chars: int = 12_000,
 ) -> str:
-    """Process **all** chunks in-tool and return one bounded digest.
+    """Digest a saved research file in-tool into one bounded digest.
 
-    Avoids loading the whole file into the model context: walks every chunk
-    internally, keeps headings + densest sentences, hard-caps output size
-    (default 12k; env ``KAZMA_RESEARCH_DIGEST_MAX``).
+    Avoids loading the whole file into the model context: keeps headings +
+    densest sentences of every chunk when they fit the output cap (default
+    12k; env ``KAZMA_RESEARCH_DIGEST_MAX``), else of chunks spread evenly
+    from the first to the last, and its header says which were read.
 
     This is extractive (no nested LLM). For deeper synthesis the agent still
     reasons over the digest + selective ``read_research_chunk`` calls.
@@ -1751,13 +1789,6 @@ async def digest_research_file(
         return "Error: file is empty."
 
     n = max(1, (total + size - 1) // size)
-    header: list[str] = [
-        f"# Research digest of `{path}`",
-        f"Source chars: {total} · chunks processed: {n} · output cap: {out_cap}",
-        "",
-        "## Key points (extractive)",
-        "",
-    ]
     # Everything appended to `parts` below is verbatim remote-authored text
     # and is fenced before it is returned (audit 2026-09-16 F-2). Keep the
     # trusted scaffolding in `header`/`footer`, never in here.
@@ -1765,11 +1796,15 @@ async def digest_research_file(
 
     # Budget per chunk for the digest body
     per = max(80, min(400, out_cap // max(n, 1)))
-    used = sum(len(p) for p in header)
-
-    for i in range(n):
+    used = 200  # the header's share, measured below
+    # Chunks that fit the cap are visited across the WHOLE file, its first
+    # and last included: walked from the front, a long file's digest ended
+    # at the cap a few dozen chunks in and still said every chunk was
+    # processed, so a correction near its end never reached the report.
+    visited: list[int] = []
+    for i in _spread_chunks(n, max(1, (out_cap - 400) // (per + _DIGEST_BLOCK_EXTRA))):
         if used >= out_cap - 200:
-            parts.append(f"\n… digest truncated after chunk {i - 1}/{n - 1} (output cap).")
+            parts.append(f"\n… digest stopped before chunk {i}/{n - 1} (output cap).")
             break
         start = i * size
         end = min(total, start + size)
@@ -1804,7 +1839,19 @@ async def digest_research_file(
             block = block[: per + 80] + "…"
         parts.append(block)
         used += len(block) + 1
+        visited.append(i)
 
+    # The header says what was read: how many chunks, and which when not all.
+    coverage_note = (f"chunks processed: {len(visited)} of {n}" if len(visited) == n else
+                     f"chunks processed: {len(visited)} of {n}, spread across the whole file "
+                     f"({_chunk_ranges(visited)}); the rest were not read into this digest")
+    header: list[str] = [
+        f"# Research digest of `{path}`",
+        f"Source chars: {total} · {coverage_note} · output cap: {out_cap}",
+        "",
+        "## Key points (extractive)",
+        "",
+    ]
     footer = (
         "\nDigest is extractive only. For quotes/details: "
         f"read_research_chunk(path='{path}', chunk_index=N)."

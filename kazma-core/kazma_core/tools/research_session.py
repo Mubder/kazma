@@ -966,7 +966,10 @@ async def start_deep_research(
                 report_path = cur.report_path
             if not sources and cur and cur.sources:
                 sources = cur.sources
-            # Parse rubric from summary line: **Rubric:** 85/100 (pass)
+            # The run's own rubric, from its summary: **Rubric:** 85/100 (pass).
+            # The session never scores the report again: rescored without
+            # the topic or the run's minimum, it gave the topic check full
+            # credit and could disagree with the run's own verdict.
             rubric_score: float | None = None
             rubric_ok: bool | None = None
             m3 = re.search(
@@ -978,25 +981,6 @@ async def start_deep_research(
                 except ValueError:
                     rubric_score = None
                 rubric_ok = "pass" in (m3.group(2) or "").lower()
-            # Prefer scoring the report file when available
-            if report_path:
-                try:
-                    from kazma_core.tools.research_eval import score_report_file
-                    from kazma_core.tools.research_pipeline import resolve_report_file
-
-                    scored = None
-                    target = await call(
-                        resolve_report_file, report_path, stored=True
-                    )
-                    if target is not None:
-                        scored = await call(score_report_file, target)
-                    if scored is not None:
-                        rubric_score = float(scored.score)
-                        rubric_ok = bool(scored.ok)
-                except Exception:
-                    logger.debug(
-                        "[research_session] rubric file score skipped", exc_info=True
-                    )
             if (result or "").startswith("Error:"):
                 log = list(cur.log) if cur else []
                 log.append(result[:500])

@@ -45,17 +45,22 @@ _TRIED_RE = re.compile(r"^\*\*Backends tried:\*\*\s*(.+)$", re.M)
 _CLOSERS = {")": "(", "]": "["}
 
 
+#: What may end a sentence, a quotation or Markdown emphasis right after a
+#: URL, in English and Arabic (the Arabic comma, semicolon and question mark).
+_SENTENCE_END = ".,;:!?'\"*`،؛؟»"
+
+
 def trim_prose_url(raw: str) -> str:
     """A URL found in running text, without the punctuation that ends its
-    sentence: a trailing ``.``/``,``/``;``/``:``/``!``/``?``/quote, and a
-    closing bracket only when it closes nothing inside the URL
-    (``(see https://x.org/a)`` loses its ``)``; ``.../Mercury_(planet)``
+    sentence: a trailing ``.``/``,``/``;``/``:``/``!``/``?``/quote (Arabic
+    ones too), and a closing bracket only when it closes nothing inside the
+    URL (``(see https://x.org/a)`` loses its ``)``; ``.../Mercury_(planet)``
     keeps it). Never for a result's own ``**URL:**`` line: that address is
     exact."""
     url = (raw or "").strip()
     while url:
         last = url[-1]
-        if last in ".,;:!?'\"":
+        if last in _SENTENCE_END:
             url = url[:-1]
         elif last in _CLOSERS and url.count(last) > url.count(_CLOSERS[last]):
             url = url[:-1]
