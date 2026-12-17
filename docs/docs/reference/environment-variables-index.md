@@ -11,7 +11,7 @@ description: Every KAZMA_* variable the code reads, where, and its default. Gene
 > `python scripts/generate_env_reference.py` after adding or removing a variable;
 > `tests/test_env_reference.py` fails while this page is stale.
 
-**294** variables are read by the product code; **294** are described on the curated page and **0** are not yet (marked —). New variables must be described there:
+**296** variables are read by the product code; **296** are described on the curated page and **0** are not yet (marked —). New variables must be described there:
 the undocumented count is on a ratchet that may only go down.
 
 | Variable | Default in code | Read in | Described |
@@ -230,6 +230,8 @@ the undocumented count is on a ratchet that may only go down.
 | `KAZMA_REMOTE_DAY_REQUESTS` | `"1024"` | `kazma_core.web_acquire.accounting` | yes |
 | `KAZMA_REMOTE_JOB_REQUESTS` | `"256"` | `kazma_core.web_acquire.accounting` | yes |
 | `KAZMA_REMOTE_PARSE` | (none) | `kazma_core.documents.extract_salvage` | yes |
+| `KAZMA_REMOTE_PROVIDER_DAY_REQUESTS` | (none) | `kazma_core.web_acquire.accounting` | yes |
+| `KAZMA_REMOTE_SPACE_DAY_REQUESTS` | (none) | `kazma_core.web_acquire.accounting` | yes |
 | `KAZMA_REPLICA_AFFINITY` | (none) | `kazma_ui.replica_affinity` | yes |
 | `KAZMA_REPLICA_ID` | (none) | `kazma_ui.replica_affinity` | yes |
 | `KAZMA_RESEARCH_ALLOW_THIN` | (none) | `kazma_core.tools.research_pipeline`, `kazma_core.web_acquire.research_pipeline_job` | yes |

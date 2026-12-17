@@ -402,7 +402,11 @@ in the same explicit allowlist and configured proxy settings; when permitted,
 they route HTTP/browser requests. Ambient `HTTP_PROXY`/`HTTPS_PROXY` are ignored.
 Remote effects reserve requests durably before dispatch: `KAZMA_REMOTE_JOB_REQUESTS`
 defaults to 256 (0–1024), `KAZMA_REMOTE_DAY_REQUESTS` to 1024 (0–4096, UTC day).
-Zero denies dispatch. Redirects/retries/failures and uncertain effects consume
+Each request also counts against its provider's and its space's UTC day:
+`KAZMA_REMOTE_PROVIDER_DAY_REQUESTS` and `KAZMA_REMOTE_SPACE_DAY_REQUESTS` (0–4096)
+default to the install's day and only narrow it, so one provider or one space
+spending its day leaves the others theirs. A refusal names the allowance that ran
+out; local acquisition continues. Zero denies dispatch. Redirects/retries/failures and uncertain effects consume
 allowance; reservations are never refunds or observed provider charges. Active
 limits can narrow but cannot widen mid-allowance. Storage failure refuses dispatch.
 The ledger uses the existing SQLite/PostgreSQL settings backend with conditional
