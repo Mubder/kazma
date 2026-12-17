@@ -117,9 +117,9 @@ def test_bare_help_in_the_persons_language(chat, monkeypatch) -> None:
 
     monkeypatch.setattr(scope, "bound_asker", lambda: "acct-ar")
     monkeypatch.setattr(account_language, "language_of", lambda account: "ar" if account == "acct-ar" else "")
-    assert guide_command.person_language() == "ar", "the linked account's choice wins"
+    assert guide_command._person_language() == "ar", "the linked account's choice wins"
     monkeypatch.setattr(account_language, "language_of", lambda account: "")
-    assert guide_command.person_language() == "en", "no choice: the install's"
+    assert guide_command._person_language() == "en", "no choice: the install's"
 
 
 @pytest.mark.parametrize("question, lang, title", [
@@ -147,7 +147,7 @@ def test_checks_are_the_gateway_admins(chat) -> None:
 
 
 def test_the_numbered_menu_and_a_topic_by_number(chat) -> None:
-    numbers = guide_command.numbered_topics()
+    numbers = guide_command._numbered_topics()
     menu = chat.say("/help topics")
     assert "1. " in menu and f"{len(numbers)}. " in menu and "Reply `/help <number>`" in menu
     assert chat.say("/help مواضيع") == menu, "the Arabic word lists them too"
@@ -160,11 +160,11 @@ def test_the_numbered_menu_and_a_topic_by_number(chat) -> None:
 
 
 def test_every_menu_topic_opens_in_both_languages() -> None:
-    numbers = {tid: n for n, tid in enumerate(guide_command.numbered_topics(), 1)}
+    numbers = {tid: n for n, tid in enumerate(guide_command._numbered_topics(), 1)}
     assert len(numbers) == len([t for t in guide.TOPICS if t.in_menu])
     for lang in ("en", "ar"):
         for tid, n in numbers.items():
-            text = asyncio.run(guide_command.guide_reply(str(n), language=lang, admin=False))
+            text = asyncio.run(guide_command._guide_reply(str(n), language=lang, admin=False))
             assert not text.startswith("guide.") and "{" not in text.split("\n", 1)[0], (tid, lang, text[:80])
 
 
@@ -184,7 +184,7 @@ def test_render_marks_outside_words_and_never_offers_a_web_button() -> None:
              "actions": [{"kind": "run_test", "target": "/api/connectors/telegram/test", "label": "Test"},
                          {"kind": "open_page", "target": "/settings?tab=memory", "label": "Memory"},
                          {"kind": "show_command", "target": "kazma update", "label": "Run this command"}]}
-    text = guide_command.render(reply, {})
+    text = guide_command._render(reply, {})
     assert "In the check's own words: `a 'tick' here`" in text
     assert "/api/connectors" not in text, "a Test is the web page's button"
     assert "• Memory — on Kazma's web page `/settings?tab=memory`" in text

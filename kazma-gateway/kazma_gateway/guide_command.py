@@ -27,7 +27,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["TOPIC_WORDS", "guide_reply", "numbered_topics", "person_language", "render", "try_help_command"]
+__all__ = ["TOPIC_WORDS", "try_help_command"]
 
 #: What ``/help`` takes to list the topics (any other words are a question).
 TOPIC_WORDS = frozenset({"topics", "topic", "menu", "list", "مواضيع", "المواضيع", "الموضوعات", "قائمة", "القائمة"})
@@ -42,14 +42,14 @@ def _t(key: str, lang: str, **values: Any) -> str:
     return t(key, lang, **values)
 
 
-def numbered_topics() -> list[str]:
+def _numbered_topics() -> list[str]:
     """The menu's topic ids in menu order: ``/help <n>`` opens the n-th. Pure."""
     from kazma_core.guide import menu
 
     return [topic["id"] for area in menu("en").menu for topic in area.get("topics") or []]
 
 
-def person_language(msg: Any = None) -> str:
+def _person_language(msg: Any = None) -> str:
     """``ar`` or ``en``: the language the linked account chose, else the
     install's. Blocking (the identity registry)."""
     from kazma_core.spaces.scope import bound_asker
@@ -75,11 +75,11 @@ def _code(text: str) -> str:
     return "`" + str(text).replace("`", "'") + "`"
 
 
-def render(reply: Mapping[str, Any], numbers: Mapping[str, int] | None = None) -> str:
+def _render(reply: Mapping[str, Any], numbers: Mapping[str, int] | None = None) -> str:
     """A Guide reply (``Reply.as_dict()``) as one chat message, in its own
     language. Topics carry their menu number, so ``/help <n>`` opens one."""
     lang = "ar" if reply.get("language") == "ar" else "en"
-    numbers = numbers if numbers is not None else {tid: n for n, tid in enumerate(numbered_topics(), 1)}
+    numbers = numbers if numbers is not None else {tid: n for n, tid in enumerate(_numbered_topics(), 1)}
     out: list[str] = []
     if reply.get("title"):
         out.append(f"*{reply['title']}*")
@@ -138,17 +138,17 @@ def _steps(actions: list[Mapping[str, Any]], lang: str) -> list[str]:
     return steps
 
 
-async def guide_reply(rest: str, *, language: str, admin: bool, gateway: Any = None) -> str:
+async def _guide_reply(rest: str, *, language: str, admin: bool, gateway: Any = None) -> str:
     """What ``/help <rest>`` answers (*rest* not empty): the numbered topics,
     one topic, or the answer to a question. *language*: the person's."""
     from kazma_core import guide
 
     lang = "ar" if language == "ar" else "en"
-    numbers = {tid: n for n, tid in enumerate(numbered_topics(), 1)}
+    numbers = {tid: n for n, tid in enumerate(_numbered_topics(), 1)}
     word = rest.strip().lower()
     if word in TOPIC_WORDS:
         reply = guide.menu(lang, await guide.menu_reason())
-        return render(reply.as_dict(), numbers)
+        return _render(reply.as_dict(), numbers)
     context = guide.CheckContext(language=lang, gateway=gateway)
     if word.isdecimal():
         number = int(word)  # Arabic-Indic digits read as their number too
@@ -156,9 +156,9 @@ async def guide_reply(rest: str, *, language: str, admin: bool, gateway: Any = N
         if not 1 <= number <= len(ids):
             return _t("guide.chat.no_such_number", lang, number=number)
         reply = await guide.open_topic(ids[number - 1], language=lang, admin=admin, context=context)
-        return render(reply.as_dict(), numbers)
+        return _render(reply.as_dict(), numbers)
     reply = await guide.ask(rest, page_language=lang, admin=admin, context=context)
-    return render(reply.as_dict(), numbers)
+    return _render(reply.as_dict(), numbers)
 
 
 def _is_admin(msg: Any) -> bool:
@@ -178,10 +178,10 @@ async def try_help_command(msg: Any, send: Callable[[str], Awaitable[None]], *, 
     if head != "/help":
         return False
     rest = parts[1].strip() if len(parts) > 1 else ""
-    language = await asyncio.to_thread(person_language, msg)
+    language = await asyncio.to_thread(_person_language, msg)
     if not rest:
         await send(help_text(language))
         return True
     admin = await asyncio.to_thread(_is_admin, msg)  # a settings read (AUD-111)
-    await send(await guide_reply(rest, language=language, admin=admin, gateway=gateway))
+    await send(await _guide_reply(rest, language=language, admin=admin, gateway=gateway))
     return True

@@ -150,7 +150,9 @@ STRUCTURAL_BASELINE = {
     # 486 since 2026-12-17: Telegram's unused transcription calls are gone.
     # 485 since 2026-12-18: the Kazma Guide's core (lane A) adds none, and its
     # move of the shared cosine helpers left one more name with a caller.
-    "module_local_public_symbols": 485,
+    # 484 since 2026-12-18: the Guide's Help (lane B) adds none, and its web
+    # routes and /help give guide.menu_reason its callers.
+    "module_local_public_symbols": 484,
     "patched_value_imports": 71,
     "sleep_then_assert": 50,
     "bare_module_attr_assignments": 0,

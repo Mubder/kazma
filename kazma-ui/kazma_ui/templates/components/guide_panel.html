@@ -17,7 +17,7 @@
             <div class="modal-body">
                 <form class="guide-ask" x-show="$store.guide.understands()" x-cloak @submit.prevent="$store.guide.ask()">
                     <label class="form-label" for="guide-question">{{ t('guide.panel.question_label') }}</label>
-                    <textarea id="guide-question" class="form-input" rows="2" maxlength="1000" dir="auto"
+                    <textarea id="guide-question" class="form-input" rows="2" maxlength="1000"
                               placeholder="{{ t('guide.panel.question_hint') }}"
                               x-model="$store.guide.question"
                               @keydown.enter="if (!$event.shiftKey) { $event.preventDefault(); $store.guide.ask(); }"></textarea>

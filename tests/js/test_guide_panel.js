@@ -186,7 +186,10 @@ async function main() {
   ok("results and actions take the reply's direction",
      /class="guide-results" translate="no"[^>]*:dir=/.test(tpl) && /class="guide-actions" translate="no"[^>]*:dir=/.test(tpl));
   ok("the question has a label and a cap", tpl.includes('<label class="form-label" for="guide-question">')
-     && tpl.includes('maxlength="1000"') && tpl.includes('dir="auto"'));
+     && tpl.includes('maxlength="1000"'));
+// Typed words take each paragraph's direction from the page's plaintext rule
+// for textareas; a forced dir="auto" turned the empty box's hint left to right.
+ok("the question box keeps the page's direction until typed in", !/id="guide-question"[^>]*\bdir=/.test(tpl));
   ok("the dialog is named and closable", tpl.includes('aria-labelledby="guide-title"') && /class="modal-close"[^>]*aria-label=/.test(tpl));
   ok("the question box only when understood", tpl.includes('x-show="$store.guide.understands()"'));
   ok("a typed dialog asks before a click outside closes it", tpl.includes("KazmaDialogGuard.close($el"));
