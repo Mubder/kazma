@@ -9,7 +9,12 @@ from dataclasses import dataclass
 from typing import Any
 
 from kazma_core.safety.prompt_fence import format_untrusted_block
-from kazma_core.stores.knowledge import KnowledgeLibraryGone, KnowledgeStorageFull, KnowledgeStore
+from kazma_core.stores.knowledge import (
+    KnowledgeLibraryClosing,
+    KnowledgeLibraryGone,
+    KnowledgeStorageFull,
+    KnowledgeStore,
+)
 from kazma_core.stores.knowledge_index import (
     KnowledgeHit,
     KnowledgeIndex,
@@ -327,6 +332,13 @@ class DocumentKnowledgeAdapter:
                 document_id=document.document_id,
                 version_id=document.version_id,
             )
+        except KnowledgeLibraryClosing:
+            # A delete of the library has read the documents it takes out:
+            # refused before anything was written, as the library about to
+            # be gone (KnowledgeStore.closed_to_documents).
+            logger.info("[documents.knowledge] document %s not indexed into %s: the library is being "
+                        "deleted", document.document_id, library_id)
+            return _library_not_found(document.document_id, document.version_id)
         except KnowledgeStorageFull as exc:
             # The Knowledge Library's own admission (its quota, or the
             # space's share): refused before anything was written, in

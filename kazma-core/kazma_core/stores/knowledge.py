@@ -70,6 +70,7 @@ __all__ = [
     "CopiesMoved",
     "HeldPage",
     "KnowledgeKeywordSearchFailed",
+    "KnowledgeLibraryClosing",
     "KnowledgeLibraryGone",
     "KnowledgeLibraryLimit",
     "KnowledgeStorageFull",
@@ -112,6 +113,13 @@ class KnowledgeUrlRefused(ValueError):
 
 class KnowledgeLibraryGone(LookupError):
     """The library a write names does not exist (deleted while a crawl ran)."""
+
+
+class KnowledgeLibraryClosing(KnowledgeLibraryGone):
+    """A delete is taking the library's documents out: a document published
+    into it now would be missed by what the delete read, its chunks removed
+    with the library and its Documents record left behind. Refused before
+    anything is written (:meth:`KnowledgeStore.closed_to_documents`)."""
 
 
 class CopiesMoved(RuntimeError):
@@ -500,6 +508,13 @@ def copies_lock(library_id: str) -> Any:
     return _COPIES_LOCKS[digest % len(_COPIES_LOCKS)]
 
 
+#: Library generations a delete in this process has closed to new documents
+#: (:meth:`KnowledgeStore.closed_to_documents`): (database, library,
+#: generation) -> how many deletes hold the closure.
+_CLOSED_TO_DOCUMENTS: dict[tuple[str, str, str], int] = {}
+_CLOSED_TO_DOCUMENTS_LOCK = threading.Lock()
+
+
 #: The holds of the copies locks this thread has open, innermost last
 #: (:class:`CopiesHeld`): the lock is reentrant, so only this thread can
 #: write a library's copies, or make the library again, inside one.
@@ -732,6 +747,8 @@ class KnowledgeStore:
         self._default = db_path is None
         self._db_path = Path(db_path or _default_db())
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
+        #: This database, as a delete's closure to new documents names it.
+        self._closure_db = str(self._db_path.resolve())
         self._conn: sqlite3.Connection | None = None
         self._lock = threading.Lock()
         #: The last FTS storage failure (a missing, locked or corrupt index),
@@ -1957,6 +1974,44 @@ class KnowledgeStore:
             for r in rows
         ]
 
+    @contextmanager
+    def closed_to_documents(self, library_id: str, generation: str) -> Iterator[None]:
+        """Close the library made at *generation* to new documents for the
+        block: a delete takes this before it reads the documents it tells
+        the Documents platform about (:meth:`library_document_ids`), so each
+        document publication either committed before and is in what it
+        reads, or comes after and is refused (:class:`KnowledgeLibraryClosing`,
+        nothing written; :meth:`publish_document_version`). A document
+        published between the read and the rows' removal had its chunks
+        removed with the library and its Documents record left behind --
+        listed in a library that no longer exists, its own delete refused,
+        put back by the restore reconcile into a library made again under
+        the id. Taken under the write lock, so no publication is between
+        the check and the closure; raises :class:`KnowledgeLibraryGone`
+        (nothing closed) when it is no longer that library. Held by this
+        process: one that dies leaves nothing closed."""
+        key = (self._closure_db, library_id, generation)
+        with self._lock:
+            conn = self._get_conn()
+            conn.execute("BEGIN IMMEDIATE")  # after every publication in flight, before any to come
+            try:
+                self._still_generation(conn, library_id, generation)
+                with _CLOSED_TO_DOCUMENTS_LOCK:
+                    _CLOSED_TO_DOCUMENTS[key] = _CLOSED_TO_DOCUMENTS.get(key, 0) + 1
+            finally:
+                conn.execute("ROLLBACK")  # nothing written
+        try:
+            yield
+        finally:
+            with _CLOSED_TO_DOCUMENTS_LOCK:
+                held = _CLOSED_TO_DOCUMENTS.pop(key, 1) - 1
+                if held > 0:
+                    _CLOSED_TO_DOCUMENTS[key] = held
+
+    def _closed_to_documents(self, library_id: str, generation: str) -> bool:
+        with _CLOSED_TO_DOCUMENTS_LOCK:
+            return (self._closure_db, library_id, generation) in _CLOSED_TO_DOCUMENTS
+
     def library_document_ids(self, library_id: str, *,
                              generation: str | None = None) -> list[tuple[str, str]]:
         """``(tenant, document)`` for every document with searchable chunks in
@@ -2174,6 +2229,8 @@ class KnowledgeStore:
         kept adding passages. A replay of the version held is never asked;
         nor is *admit* False -- the publication that puts back the version a
         failed one replaced (``documents.knowledge``), which adds nothing.
+        A library a delete has closed to new documents refuses every one
+        (:class:`KnowledgeLibraryClosing`, :meth:`closed_to_documents`).
         """
         tenant = str(tenant_id).strip()
         document = str(document_id).strip()
@@ -2210,6 +2267,9 @@ class KnowledgeStore:
                 if library is None:
                     raise PermissionError("knowledge library is unavailable in this tenant")
                 made = str(library[0])
+                if self._closed_to_documents(library_id, made):
+                    raise KnowledgeLibraryClosing(
+                        f"knowledge library {library_id!r} is being deleted")
                 existing = conn.execute(
                     """SELECT id, content_hash FROM knowledge_chunks
                        WHERE library_id = ? AND document_id = ? AND version_id = ?

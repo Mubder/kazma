@@ -144,6 +144,12 @@ class _Store:
         self.seen("store.library_exists")
         return lib_id in self.libs
 
+    def closed_to_documents(self, lib_id, generation):
+        from contextlib import nullcontext
+
+        self.seen("store.closed_to_documents")
+        return nullcontext()
+
     def library_document_ids(self, lib_id, *, generation=None):
         self.seen("store.library_document_ids")
         return []

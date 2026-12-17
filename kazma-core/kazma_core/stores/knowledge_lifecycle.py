@@ -38,7 +38,9 @@ a library (the Web API, the agent's tool):
   meanwhile, removed the new library by its id. The documents store's
   record of an unindexed document goes with its chunks: never for a
   publication the library holds searchable when the record is written
-  (recheck 4, X1).
+  (recheck 4, X1). The delete closes the library to new documents before
+  it reads them, until its rows are gone: a document published after the
+  read was removed with the library and its Documents record left behind.
 
 The Knowledge Library works on a single-operator install (decision D1,
 KB-S04): libraries, chunks and crawl jobs are not separated per user, so an
@@ -50,6 +52,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from contextlib import ExitStack
 from typing import Any
 
 __all__ = [
@@ -135,21 +138,26 @@ def delete_library(library_id: str) -> dict[str, Any]:
     running = active_for_library(library_id)
     if running:
         raise KnowledgeLibraryBusy(library_id, running)
-    try:
-        documents = store.library_document_ids(library_id, generation=generation)
-    except KnowledgeLibraryGone:
-        return _NOT_THIS_LIBRARY | {"documents": 0}
-    if documents:
-        told, still = _unindex_documents(store, library_id, generation, documents)
-        if not still:  # another library of this id now: none of this delete's to touch
-            logger.info("[knowledge] library %s was deleted (or made again) while its delete told the "
-                        "Documents platform; this delete stops", library_id)
-            return _NOT_THIS_LIBRARY | {"documents": told}
-    # Owed before anything goes: a process that dies part way leaves the
-    # rest to the repair pass, never to no one.
-    store.owe_removal(library_id, "fetched_pages", generation)
-    # Rows, then vectors (owed there), only while this is still the library read.
-    deleted = get_knowledge_index().delete_library(library_id, generation=generation)
+    with ExitStack() as closed:
+        try:
+            # Closed to new documents first, then read: every document this
+            # delete must tell the Documents platform about is in what it
+            # reads, until the rows are gone (KnowledgeStore.closed_to_documents).
+            closed.enter_context(store.closed_to_documents(library_id, generation))
+            documents = store.library_document_ids(library_id, generation=generation)
+        except KnowledgeLibraryGone:
+            return _NOT_THIS_LIBRARY | {"documents": 0}
+        if documents:
+            told, still = _unindex_documents(store, library_id, generation, documents)
+            if not still:  # another library of this id now: none of this delete's to touch
+                logger.info("[knowledge] library %s was deleted (or made again) while its delete told "
+                            "the Documents platform; this delete stops", library_id)
+                return _NOT_THIS_LIBRARY | {"documents": told}
+        # Owed before anything goes: a process that dies part way leaves the
+        # rest to the repair pass, never to no one.
+        store.owe_removal(library_id, "fetched_pages", generation)
+        # Rows, then vectors (owed there), only while this is still the library read.
+        deleted = get_knowledge_index().delete_library(library_id, generation=generation)
     removed = clear_fetched_pages(store, library_id)
     if removed:
         store.removal_done(library_id, "fetched_pages", generation)
