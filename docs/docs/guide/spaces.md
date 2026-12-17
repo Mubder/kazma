@@ -319,11 +319,12 @@ own key. Use the install's key, beside it, forgets their key.
 
 What each person may use is a switch per feature, on Settings → People:
 X Studio, email and calendar, documents, knowledge, research, the swarm,
-scheduled tasks, code, the web, the browser, images and voice, and
-Development. A new person starts with chat and its memory, documents,
+scheduled tasks, code, the web, the browser, images and voice, chat apps,
+and Development. A new person starts with chat and its memory, documents,
 knowledge, the web, research, and images and voice; the rest is off until
 you turn it on. Grants are per person, in a shared space too, and only you
-make them.
+make them. What switching [chat apps](#chat-apps) off does is in its own
+section.
 
 Each person also keeps their own side menu: what they move, rename or
 hide with **Arrange menu** changes their menu only
@@ -362,6 +363,19 @@ The bots are the install's: the admin sets them up. Each person links their
 own Telegram, Discord, Slack or WhatsApp account to their Kazma account, in
 **Settings → My account → Chat apps**. Kazma shows a code; they send it to the
 bot in a direct message. The code works once, for ten minutes.
+
+You choose who may: **Chat apps** on Settings → People, off for a new person
+until you turn it on. You always have it yourself.
+
+- **Off, they get no code**, and My account says it is off for them. Kazma
+  does not answer a chat app they linked earlier: a message or a button press
+  is refused with the reason, and a group ignores them.
+- **Nothing is sent to their chats.** A reply still waiting is dropped, and
+  their scheduled jobs wait.
+- **Their links are kept.** Turn it on again and their chats are answered at
+  once.
+
+Once someone is linked:
 
 - **What they send runs as them**, in their own space. An account nobody
   linked is refused.
