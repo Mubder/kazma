@@ -82,11 +82,15 @@ from .models import (
     DocumentIR,
     DocumentJobState,
     JobId,
+    ManifestDamaged,
     VersionId,
+    ir_digest,
+    manifest_ir,
     new_document_id,
     new_version_id,
 )
 from .policy import DocumentPolicy, policy_operation
+from .read_gaps import read_gaps, unreadable_scan
 from .repository import DocumentAccessError, DocumentRepository
 from .retention import DocumentGarbageCollector
 from .service import DocumentService
@@ -323,6 +327,10 @@ class DocumentIngestionService:
             poll_interval=0.25,
             lease_seconds=float(self.config.worker_lease_seconds),
             heartbeat_interval=float(self.config.worker_heartbeat_seconds),
+            # A stage makes progress at least once per isolated run (each
+            # bounded by worker_timeout_seconds); the host-side steps around
+            # it (a copy, a scan, a promotion) get as long again.
+            stall_seconds=2.0 * float(self.config.worker_timeout_seconds) + float(self.config.worker_lease_seconds),
         )
         self._manager = DocumentWorkerManager(worker)
         from kazma_core.background import spawn_background
@@ -549,9 +557,7 @@ class DocumentIngestionService:
                     {**item, "current_version_id": str(record.current_version_id)}
                 )
                 return
-            manifest = self.storage.for_space(tenant).read_manifest(
-                document_id=record.id, version_id=record.current_version_id
-            )
+            manifest = self._published_manifest(tenant, record.id, record.current_version_id)
             if manifest is None or "ir" not in manifest:
                 report["unavailable"].append({**item, "reason": "manifest_missing"})
                 return
@@ -1449,7 +1455,7 @@ class DocumentIngestionService:
         self, job: DocumentJobRecord, context: StageContext
     ) -> StageResult:
         context.raise_if_cancelled()
-        if self._read_manifest(job) is None:
+        if self._read_manifest(job)[1] is None:
             raise TransientDocumentError(
                 "manifest_missing", "Normalized document IR is missing"
             )
@@ -1467,25 +1473,22 @@ class DocumentIngestionService:
         self, job: DocumentJobRecord, context: StageContext
     ) -> StageResult:
         context.raise_if_cancelled()
-        manifest = self._read_manifest(job)
+        staged, manifest = self._read_manifest(job)
         if manifest is None:
             raise TransientDocumentError(
                 "manifest_missing", "Verification could not load the document IR"
             )
-        ir_value = manifest.get("ir")
-        expected = manifest.get("ir_sha256")
         try:
-            ir = DocumentIR.from_dict(ir_value)
-        except Exception as exc:
-            raise PermanentDocumentError(
-                "ir_invalid", f"Document IR failed verification ({type(exc).__name__})"
-            ) from exc
-        actual = hashlib.sha256(ir.to_json().encode("utf-8")).hexdigest()
-        if expected != actual:
-            raise PermanentDocumentError(
-                "ir_hash_mismatch", "Document IR hash failed verification"
-            )
-        return StageResult(DocumentJobState.READY, stage="ready")
+            manifest_ir(manifest)
+        except ManifestDamaged as exc:
+            message = ("Document IR hash failed verification" if exc.code == "ir_hash_mismatch"
+                       else "Document IR failed verification")
+            raise PermanentDocumentError(exc.code, message) from exc
+        # Readers see this parse once the job is ready, never before: a parse
+        # cancelled, failed or still unverified was read and indexed when it
+        # was written where the version's manifest is (2026-12).
+        return StageResult(DocumentJobState.READY, stage="ready",
+                           after_commit=(lambda: self._publish_manifest(job)) if staged else None)
 
     def _parse_to_manifest(
         self, job: DocumentJobRecord, *, force_ocr: bool, context: StageContext | None = None,
@@ -1569,7 +1572,7 @@ class DocumentIngestionService:
             # how far it has got, and a cancel stops it between runs.
             parsed = self.service.parse_ingested_blob(
                 staged, force_ocr=force,
-                on_progress=lambda done, total: ocr_progress.record(str(job.id), done, total),
+                on_progress=lambda done, total: self._progressed(job, context, done, total),
                 check_cancelled=context.raise_if_cancelled if context is not None else None,
             )
         # Bind the parsed IR to the durable document/version identity.
@@ -1581,6 +1584,15 @@ class DocumentIngestionService:
             schema_version=parsed.schema_version,
             metadata=parsed.metadata,
         )
+        unreadable = unreadable_scan(ir)
+        if unreadable is not None:
+            # Never "ready" with nothing in it: an outage, retried here (the
+            # parse runs again), then a failure the Dashboard says, with Retry.
+            raise TransientDocumentError(
+                "ocr_unavailable",
+                f"This document is a scan and none of its text could be read: {unreadable}. "
+                "Turn on OCR or install its engine, then press Retry.",
+            )
         self._write_manifest(job, ir)
 
     # ── Content + inspection ────────────────────────────────────────────
@@ -1617,9 +1629,7 @@ class DocumentIngestionService:
             raise DocumentIngestionError(
                 "document_access_denied", "Document version is unavailable"
             )
-        manifest = self.storage.for_space(tenant).read_manifest(
-            document_id=doc_id, version_id=version.id
-        )
+        manifest = self._published_manifest(tenant, doc_id, version.id)
         if manifest is None or "ir" not in manifest:
             raise DocumentIngestionError(
                 "not_ready", "Document has not finished processing"
@@ -1653,6 +1663,8 @@ class DocumentIngestionService:
             "text": read.text,
             "fenced": read.fenced,
             "continuation": read.continuation,
+            # What the read left out (pages OCR did not read, a truncated sheet).
+            "read": read_gaps(ir),
         }
 
     #: How often a member's share of a space is looked over again in this
@@ -1872,7 +1884,20 @@ class DocumentIngestionService:
         progress = ocr_progress.get(str(job.id))
         if progress is not None:
             status["progress"] = progress
+        if job.state is DocumentJobState.READY:
+            status["read"] = self._read_gaps_of(job)
         return status
+
+    def _read_gaps_of(self, job: DocumentJobRecord) -> dict[str, Any] | None:
+        """What a ready job's read left out (``read_gaps``), or None when its
+        manifest cannot be read."""
+        try:
+            manifest = self._published_manifest(job.tenant_id, job.document_id, job.version_id)
+            return read_gaps(DocumentIR.from_dict(manifest["ir"])) if manifest and "ir" in manifest else None
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            logger.warning("[documents.ingestion] a ready job's read could not be described (%s)",
+                           type(exc).__name__)
+            return None
 
     def job_events(
         self, *, tenant_id: str, job_id: JobId | str,
@@ -2071,9 +2096,7 @@ class DocumentIngestionService:
             raise DocumentIngestionError(
                 "document_access_denied", "Document is unavailable"
             )
-        manifest = self.storage.for_space(tenant).read_manifest(
-            document_id=doc_id, version_id=record.current_version_id
-        )
+        manifest = self._published_manifest(tenant, doc_id, record.current_version_id)
         if manifest is None or "ir" not in manifest:
             raise DocumentIngestionError(
                 "not_ready", "Document has not finished processing"
@@ -2083,6 +2106,8 @@ class DocumentIngestionService:
             ir, tenant_id=tenant, actor_id=actor, library_id=_clean(library_id, "library_id")
         )
         payload = self._result_payload(result)
+        if isinstance(payload, dict):
+            payload["read"] = read_gaps(ir)  # what the index could not hold
         chunk_count = int(payload.get("chunk_count") or payload.get("chunks") or 0)
         telemetry.record_indexing(chunks=chunk_count)
         self.audit.record(
@@ -2469,9 +2494,7 @@ class DocumentIngestionService:
         generated = self._OCR_TEXT_FORMATS.get(fmt)
         if generated is None:
             return None
-        manifest = self.storage.for_space(version.tenant_id).read_manifest(
-            document_id=doc_id, version_id=version.id
-        )
+        manifest = self._published_manifest(version.tenant_id, doc_id, version.id)
         if not manifest or "ir" not in manifest:
             return None
         ir = DocumentIR.from_dict(manifest["ir"])
@@ -3484,22 +3507,73 @@ class DocumentIngestionService:
         # by garbage collection if a crash leaves it behind.
         return self._Materialized(blob_path, filename, self.config.storage_root / ".stage")
 
+    @staticmethod
+    def _progressed(job: DocumentJobRecord, context: StageContext | None, done: int, total: int) -> None:
+        """A run of a long OCR moved on: its status says so, and so does its
+        stage (the worker renews the lease while a stage makes progress)."""
+        ocr_progress.record(str(job.id), done, total)
+        if context is not None and hasattr(context, "note_progress"):
+            context.note_progress()
+
     def _write_manifest(self, job: DocumentJobRecord, ir: DocumentIR) -> None:
+        """The parse's manifest, staged for this attempt of this job: no
+        reader of the document sees it until the job is ready
+        (:meth:`_publish_manifest`), and a writer that lost its lease never
+        overwrites a later attempt's."""
         payload = {
             "policy_revision": self._policy.revision,
             "ir": ir.to_dict(),
-            "ir_sha256": hashlib.sha256(ir.to_json().encode("utf-8")).hexdigest(),
+            "ir_sha256": ir_digest(ir),
         }
         self.storage.for_space(job.tenant_id).write_manifest(
             document_id=job.document_id,
             version_id=job.version_id,
             manifest=payload,
+            attempt=(str(job.id), int(job.attempt)),
         )
 
-    def _read_manifest(self, job: DocumentJobRecord) -> dict[str, Any] | None:
-        return self.storage.for_space(job.tenant_id).read_manifest(
-            document_id=job.document_id, version_id=job.version_id
+    def _read_manifest(self, job: DocumentJobRecord) -> tuple[bool, dict[str, Any] | None]:
+        """``(staged, manifest)`` a stage of *job* works on: the one its
+        attempt staged (or an earlier attempt's, when a later stage is
+        retried), else the version's own (a parse an earlier build wrote in
+        place)."""
+        space = self.storage.for_space(job.tenant_id)
+        staged = space.read_staged_manifest(document_id=job.document_id, version_id=job.version_id,
+                                            job_id=str(job.id), attempt=int(job.attempt))
+        if staged is not None:
+            return True, staged
+        return False, space.read_manifest(document_id=job.document_id, version_id=job.version_id)
+
+    def _publish_manifest(self, job: DocumentJobRecord) -> bool:
+        """Make *job*'s verified parse the version's manifest (once it is
+        ready). Blocking."""
+        return self.storage.for_space(job.tenant_id).publish_staged_manifest(
+            document_id=job.document_id, version_id=job.version_id,
+            job_id=str(job.id), attempt=int(job.attempt),
         )
+
+    def _published_manifest(
+        self, tenant: str, document_id: DocumentId, version_id: VersionId,
+    ) -> dict[str, Any] | None:
+        """The manifest every reader of a document reads (content, index,
+        conversion, the index's repair): the version's published one. A
+        ready job whose publication a crash interrupted (between the ready
+        transition and the rename) is published here; a staged parse of a
+        job that is not ready is never read."""
+        space = self.storage.for_space(tenant)
+        manifest = space.read_manifest(document_id=document_id, version_id=version_id)
+        if manifest is not None:
+            return manifest
+        for job_id, _attempt, _path in space.staged_manifests(document_id=document_id, version_id=version_id):
+            try:
+                job = self.jobs.get(tenant_id=tenant, job_id=JobId(job_id))
+            except ValueError:
+                continue
+            if (job is not None and job.state is DocumentJobState.READY
+                    and str(job.version_id) == str(version_id) and self._publish_manifest(job)):
+                logger.info("[documents.ingestion] a ready version's manifest was published at its first read")
+                return space.read_manifest(document_id=document_id, version_id=version_id)
+        return None
 
     def _transition(
         self,

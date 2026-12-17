@@ -54,6 +54,7 @@ from kazma_core.spaces.row_work import install_statements
 from . import live_scratch
 from .config import DocumentConfig, get_document_config
 from .policy import DocumentPolicy, policy_operation
+from .storage import parse_staged_manifest_name
 
 logger = logging.getLogger(__name__)
 
@@ -551,6 +552,13 @@ class DocumentGarbageCollector:
                     continue
                 version_id = entry.name[:-5]
                 if (doc_id, version_id) in keep_versions:
+                    continue
+                staged = parse_staged_manifest_name(entry.name)
+                if (staged is not None and (doc_id, staged[0]) in keep_versions
+                        and not (base / doc_id / f"{staged[0]}.json").is_file()):
+                    # A live version's parse not published yet (its job may
+                    # be ready, its publication cut short): kept until the
+                    # version has its manifest.
                     continue
                 path = Path(entry.path)
                 try:

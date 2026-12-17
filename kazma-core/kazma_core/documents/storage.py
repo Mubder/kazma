@@ -63,6 +63,8 @@ __all__ = [
     "first_present",
     "manifest_rel",
     "manifest_rels",
+    "parse_staged_manifest_name",
+    "staged_manifest_name",
     "space_folder",
     "writes_folder",
     "StorageQuotaExceeded",
@@ -479,8 +481,16 @@ class SpaceStorage:
         document_id: DocumentId,
         version_id: VersionId,
         manifest: Mapping[str, Any],
+        attempt: tuple[str, int] | None = None,
     ) -> Path:
-        """Atomically write deterministic JSON for one document version."""
+        """Atomically write deterministic JSON for one document version.
+
+        *attempt* ``(job id, attempt)``: written STAGED for that attempt of
+        that job (:func:`staged_manifest_name`), where no reader of the
+        document looks; :meth:`publish_staged_manifest` makes it the
+        version's manifest once the job is ready. Without, the version's
+        manifest itself.
+        """
         doc_id = DocumentId(document_id)
         ver_id = VersionId(version_id)
         try:
@@ -496,7 +506,8 @@ class SpaceStorage:
 
         manifest_dir = self.root / "manifests" / str(doc_id)
         manifest_dir.mkdir(parents=True, exist_ok=True)
-        target = manifest_dir / f"{ver_id}.json"
+        name = f"{ver_id}.json" if attempt is None else staged_manifest_name(ver_id, *attempt)
+        target = manifest_dir / name
         temp_path: Path | None = None
         try:
             descriptor, temp_name = tempfile.mkstemp(prefix=".manifest-", dir=manifest_dir)
@@ -524,10 +535,92 @@ class SpaceStorage:
         target = self.locate_manifest(document_id=document_id, version_id=version_id)
         if not target.is_file():
             return None
-        value = json.loads(target.read_text(encoding="utf-8"))
-        if not isinstance(value, dict):
-            raise ValueError("stored manifest is not a JSON object")
-        return value
+        return _manifest_object(target)
+
+    def staged_manifests(
+        self, *, document_id: DocumentId, version_id: VersionId,
+    ) -> list[tuple[str, int, Path]]:
+        """``(job id, attempt, path)`` of every staged manifest of a version,
+        in each place its manifest can be."""
+        prefix = f"{VersionId(version_id)}."
+        found: list[tuple[str, int, Path]] = []
+        for rel in manifest_rels(self.tenant_id, str(DocumentId(document_id)), str(VersionId(version_id))):
+            folder = (self.install.root / rel).parent
+            try:
+                entries = list(folder.iterdir()) if folder.is_dir() else []
+            except OSError:
+                continue
+            for path in entries:
+                parsed = parse_staged_manifest_name(path.name)
+                if parsed is not None and path.name.startswith(prefix) and path.is_file():
+                    found.append((parsed[1], parsed[2], path))
+        return found
+
+    def _staged_for(
+        self, *, document_id: DocumentId, version_id: VersionId, job_id: str, attempt: int,
+    ) -> Path | None:
+        """The staged manifest of *job_id* a stage of its *attempt* reads:
+        its own, or an earlier attempt's when a later stage is retried. A
+        later attempt's is never read (a writer that lost its lease)."""
+        mine = [(n, path) for job, n, path in self.staged_manifests(document_id=document_id, version_id=version_id)
+                if job == str(job_id) and n <= int(attempt)]
+        return max(mine, key=lambda item: item[0])[1] if mine else None
+
+    def read_staged_manifest(
+        self, *, document_id: DocumentId, version_id: VersionId, job_id: str, attempt: int,
+    ) -> dict[str, Any] | None:
+        """What :meth:`_staged_for` names, or None."""
+        path = self._staged_for(document_id=document_id, version_id=version_id, job_id=job_id, attempt=attempt)
+        return _manifest_object(path) if path is not None else None
+
+    def publish_staged_manifest(
+        self, *, document_id: DocumentId, version_id: VersionId, job_id: str, attempt: int,
+    ) -> bool:
+        """Make the staged manifest of *job_id* (:meth:`_staged_for`) the
+        version's manifest, atomically, and drop the version's other staged
+        ones. False when there is none to publish. Called once the job is
+        ready: no reader sees a parse before it was verified, and a parse
+        that was cancelled or failed is never seen."""
+        doc_id, ver_id = DocumentId(document_id), VersionId(version_id)
+        source = self._staged_for(document_id=doc_id, version_id=ver_id, job_id=job_id, attempt=attempt)
+        if source is None:
+            return False
+        target = source.parent / f"{ver_id}.json"
+        with self._lock:
+            os.replace(source, target)
+            _sync_directory(target.parent)
+        for _job, _n, leftover in self.staged_manifests(document_id=doc_id, version_id=ver_id):
+            try:
+                leftover.unlink()
+            except OSError:
+                logger.debug("[documents.storage] a staged manifest was left for garbage collection")
+        return True
+
+
+#: How a staged manifest is named: ``<version>.<job>.<attempt>.staged.json``.
+_STAGED_SUFFIX = ".staged.json"
+
+
+def staged_manifest_name(version_id: Any, job_id: Any, attempt: int) -> str:
+    """The file name of one attempt's staged manifest (beside the version's)."""
+    return f"{_path_part(version_id)}.{_path_part(job_id)}.{int(attempt)}{_STAGED_SUFFIX}"
+
+
+def parse_staged_manifest_name(name: str) -> tuple[str, str, int] | None:
+    """``(version, job, attempt)`` of a staged manifest's file name, or None."""
+    if not name.endswith(_STAGED_SUFFIX):
+        return None
+    parts = name[: -len(_STAGED_SUFFIX)].split(".")
+    if len(parts) != 3 or not parts[2].isdigit():
+        return None
+    return parts[0], parts[1], int(parts[2])
+
+
+def _manifest_object(path: Path) -> dict[str, Any]:
+    value = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(value, dict):
+        raise ValueError("stored manifest is not a JSON object")
+    return value
 
 
 class ContentAddressedStorage:

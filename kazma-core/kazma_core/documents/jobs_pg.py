@@ -48,6 +48,7 @@ from .jobs import (
     QueueStats,
     StaleJobUpdateError,
     TenantLoad,
+    no_attempt_left,
     retried_clause,
     retry_key,
 )
@@ -476,7 +477,7 @@ class PostgresDocumentJobRepository:
                     if row is None:
                         conn.commit()
                         return None
-                    if int(row["attempt"]) >= int(row["max_attempts"]):
+                    if no_attempt_left(row["state"], row["attempt"], row["max_attempts"]):
                         self._apply_transition(
                             cur, row, target="dead_letter", stage=row["stage"],
                             event_type="attempts_exhausted", error_code="max_attempts",

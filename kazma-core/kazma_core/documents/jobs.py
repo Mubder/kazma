@@ -29,6 +29,7 @@ __all__ = [
     "QueueStats",
     "StaleJobUpdateError",
     "TenantLoad",
+    "no_attempt_left",
     "retried_clause",
     "retry_key",
 ]
@@ -56,6 +57,16 @@ _TERMINAL_STATE_VALUES = ("rejected", "ready", "cancelled", "dead_letter")
 #: How many candidates one SQLite claim reads (it used to read the whole
 #: backlog, under the write lock, on every poll of every worker loop).
 _CLAIM_WINDOW = 64
+
+
+def no_attempt_left(state: object, attempt: int, max_attempts: int) -> bool:
+    """Whether a job about to be claimed has spent its attempts, by one rule
+    for both stores. Only a retry is refused: a job its validation just
+    moved forward (``ready_to_parse`` / ``ocr_required``) goes on to its
+    parse. Validation and parse each spend an attempt, so a last validation
+    that succeeded was dead-lettered before the document was parsed once."""
+    value = state.value if isinstance(state, DocumentJobState) else str(state)
+    return value == DocumentJobState.RETRY_WAIT.value and int(attempt) >= int(max_attempts)
 
 
 def retry_key(job_id: object) -> str:
@@ -965,7 +976,7 @@ class DocumentJobRepository:
                 ).fetchall()
                 claimed: sqlite3.Row | None = None
                 for row in rows:
-                    if int(row["attempt"]) >= int(row["max_attempts"]):
+                    if no_attempt_left(row["state"], row["attempt"], row["max_attempts"]):
                         self._transition_locked(
                             row,
                             target=DocumentJobState.DEAD_LETTER,
