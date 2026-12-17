@@ -443,17 +443,17 @@ def _known_tools() -> set[str]:
 
 
 def test_every_known_tool_s_reach_is_declared():
-    from kazma_core.safety.side_effects import reach_declared
+    from kazma_core.safety.side_effects import _reach_declared
 
-    assert sorted(n for n in _known_tools() if not reach_declared(n)) == []
+    assert sorted(n for n in _known_tools() if not _reach_declared(n)) == []
 
 
 def test_control_an_undeclared_tool_fails_the_gate(monkeypatch):
     from kazma_core.safety import hitl
-    from kazma_core.safety.side_effects import Reach, reach, reach_declared
+    from kazma_core.safety.side_effects import Reach, _reach_declared, reach
 
     monkeypatch.setitem(hitl.TOOL_TIERS, "post_to_partner", "danger")
-    assert not reach_declared("post_to_partner") and "post_to_partner" in _known_tools()
+    assert not _reach_declared("post_to_partner") and "post_to_partner" in _known_tools()
     assert reach("post_to_partner") == Reach.MAYBE  # never guessed outside
 
 

@@ -36,7 +36,7 @@ __all__ = [
     "CARDED_EFFECTS", "EffectKind", "OUTBOUND_TARGET_FIELDS", "READ_ONLY_ARGUMENTS", "Reach", "SecurityTier",
     "SemanticTier", "UNCARDED_EFFECTS",
     "ToolEffectProfile", "get_effect_profile", "classify_mcp_tool_effect",
-    "REACH", "command_reaches_out", "is_read_only", "reach", "reach_declared", "read_only_arguments",
+    "REACH", "is_read_only", "reach", "read_only_arguments",
     "requires_semantic_check", "requires_security_approval",
 ]
 
@@ -482,7 +482,7 @@ class Reach(Enum):
 _LOOKS_ONLY = frozenset({"browser_navigate", "task_plan", "update_scratchpad"})
 #: Local by their profile, but they reach another machine.
 _REACHES_OUT = frozenset({"git_push", "git_push_pull"})
-#: Commands: what a command reaches is its own (:func:`command_reaches_out`),
+#: Commands: what a command reaches is its own (:func:`_command_reaches_out`),
 #: or an external step's: that step acts outside through it.
 _COMMANDS = frozenset({"shell_exec", "code_exec", "python_exec"})
 #: They drive a page or a desktop, and a click may send or submit.
@@ -494,7 +494,7 @@ _LOCAL_EFFECTS = frozenset({
 #: How far each tool that writes or acts with no effect of its own in the
 #: profiles above reaches (known by its tier alone). Every such tool is
 #: declared here: ``tests/test_outside_actions_run_once.py`` fails on one
-#: that is not (:func:`reach_declared`).
+#: that is not (:func:`_reach_declared`).
 REACH: dict[str, Reach] = {
     # documents, exports and research: files on this machine
     "activate_skill": Reach.LOCAL, "convert_document": Reach.LOCAL, "digest_research_file": Reach.LOCAL,
@@ -544,7 +544,7 @@ def _segments(command: str) -> list[list[str]]:
     return [seg for seg in out if seg]
 
 
-def command_reaches_out(command: str) -> bool:
+def _command_reaches_out(command: str) -> bool:
     """Whether a shell command sends, pushes or publishes outside this
     machine (module table above). Unknown words are local."""
     for seg in _segments(command):
@@ -576,7 +576,7 @@ def command_reaches_out(command: str) -> bool:
     return False
 
 
-def reach_declared(tool_name: str) -> bool:
+def _reach_declared(tool_name: str) -> bool:
     """Whether *tool_name*'s reach comes from a declaration: a profile with an
     effect of its own, the tables above, or the MCP rule -- never a guess."""
     name = tool_name or ""
@@ -596,7 +596,7 @@ def reach(tool_name: str, *, step_kind: str = "", arguments: Any = None) -> Reac
     effect receipts never repeat an :attr:`Reach.OUTSIDE` call by themselves
     (``agent.effect_journal``), and a plan step names the calls that can
     prove it by it (``agent.step_proof``). Each tool's reach is declared
-    (:func:`reach_declared`); an MCP server's write reaches outside (another
+    (:func:`_reach_declared`); an MCP server's write reaches outside (another
     program, often another service). A tool nothing declares -- a plugin
     registered at run time -- is :attr:`Reach.MAYBE`: never held back as an
     outside action, never refused as a local one.
@@ -614,7 +614,7 @@ def reach(tool_name: str, *, step_kind: str = "", arguments: Any = None) -> Reac
         return Reach.OUTSIDE
     if name in _COMMANDS:
         command = arguments.get("command") or arguments.get("code") if isinstance(arguments, dict) else ""
-        sends = command_reaches_out(str(command or ""))
+        sends = _command_reaches_out(str(command or ""))
         return Reach.OUTSIDE if sends or str(step_kind or "").strip().lower() == "external" else Reach.LOCAL
     if name in _DRIVES:
         return Reach.MAYBE

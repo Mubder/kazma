@@ -28,7 +28,7 @@ from urllib.parse import urlsplit
 logger = logging.getLogger(__name__)
 
 __all__ = ["ADDRESS_KEYS", "CHAT_KEYS", "FILE_ENDINGS", "PAGE_KEYS", "address", "destination_key", "destinations",
-           "file_name", "is_file_key", "page", "request_key", "words"]
+           "file_name", "page", "request_key", "words"]
 
 #: Argument names whose values are a message's recipients.
 ADDRESS_KEYS = frozenset({"to", "cc", "bcc", "recipient", "recipients", "email", "emails", "address",
@@ -56,7 +56,7 @@ MAX_DEPTH = 6
 MAX_VALUES = 2000
 
 
-def is_file_key(key: str) -> bool:
+def _is_file_key(key: str) -> bool:
     key = str(key or "").lower()
     return "path" in key or "file" in key or key in _FILE_KEYS
 
@@ -146,7 +146,7 @@ class _Reading:
                 self.named["page"].add(p)
             elif key in CHAT_KEYS and text:
                 self.named["chat"].add(text.casefold())
-            elif is_file_key(key) and (name := file_name(text)):
+            elif _is_file_key(key) and (name := file_name(text)):
                 self.named["file"].add(name)
             return text
         return value

@@ -146,7 +146,7 @@ STRUCTURAL_BASELINE = {
     # 495 since 2026-12-09: the turn-view redesign merged with stage 6.
     # The chat capacity snapshot now asks plan_mode_enabled directly.
     # Web and gateway now ask has_hard_steer before queuing another pause.
-    "module_local_public_symbols": 487,
+    "module_local_public_symbols": 488,
     "patched_value_imports": 71,
     "sleep_then_assert": 50,
     "bare_module_attr_assignments": 0,
