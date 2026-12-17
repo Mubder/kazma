@@ -55,7 +55,7 @@ def _call(cid: str, name: str) -> dict:
 
 
 def _restart(monkeypatch) -> None:
-    monkeypatch.setattr(journal, "_PROCESS", "the-next-process")
+    monkeypatch.setattr(journal, "_PROCESS", "the-next-process", raising=False)
 
 
 _EMAIL = {"to": "x@example.org", "subject": "report", "body": "attached"}

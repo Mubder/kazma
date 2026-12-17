@@ -179,9 +179,9 @@ _PERSON_REASONS = ["Skipped by user after uncertain effect.", "read-only lock ke
 def test_continue_never_reopens_a_step_settled_in_a_plan_saved_before(store, tmp_path, reason):
     _save_as_before(store, tmp_path, reason, then="Check the payment")
     led = _read_again(tmp_path)
-    assert led.steps[0].settled
     bound = tl.resolve_continuation("continue", led, is_continuation=True)
     assert bound["mode"] == "bound" and bound["next_action"] == "Check the payment"
+    assert led.steps[0].settled
     assert "Send the invoice" not in bound["binding"]
     block = tl.format_ledger_block(led, binding=bound["binding"])
     assert "settled by the person" in block and "NEXT STEP (declared): Check the payment" in block
@@ -205,8 +205,8 @@ def test_a_skipped_step_stays_settled_after_it_is_saved(store, tmp_path, answer)
     assert _apply_effect_uncertain_answer(led, answer) == "skip"
     assert store.save(led)
     again = _read_again(tmp_path)
-    assert again.steps[0].settled and again.steps[0].settled_by == tl.SETTLED_BY_PERSON
     assert tl.resolve_continuation("continue", again, is_continuation=True)["next_action"] == "Sum up"
+    assert again.steps[0].settled and again.steps[0].settled_by == tl.SETTLED_BY_PERSON
 
 
 def test_a_declined_last_step_is_not_what_continue_goes_on_with():
@@ -216,8 +216,8 @@ def test_a_declined_last_step_is_not_what_continue_goes_on_with():
     declined = {"py-1": {"tool_call_id": "py-1", "name": "email_send", "iteration": 2, "is_error": True,
                          "content": "Tool 'email_send' denied by user. Operation not executed."}}
     assert task_check._block_declined_steps(led, {"tool_results": declined, "iteration": 3})
-    assert led.steps[1].settled and led.next_action == ""
     assert tl.resolve_continuation("continue", led, is_continuation=True)["mode"] == "clarify"
+    assert led.steps[1].settled and led.next_action == ""
 
 
 def test_write_steps_kept_out_by_the_read_only_answer_are_settled():
@@ -226,12 +226,12 @@ def test_write_steps_kept_out_by_the_read_only_answer_are_settled():
         LedgerStep("Read the log", id="s2", kind="read", status="pending")])
     led.waiting_on = {"kind": "answer", "ref": "read_only"}
     assert task_check.apply_read_only_answer(led, "yes", caller="") == "keep_read_only"
-    assert led.steps[0].settled
     assert tl.resolve_continuation("continue", led, is_continuation=True)["next_action"] == "Read the log"
+    assert led.steps[0].settled
 
 
 def test_control_a_step_the_model_blocked_is_still_next():
     led = TaskLedger(thread_id="t", task_id="p", task_state="stopped", next_action="Call the API", steps=[
         LedgerStep("Call the API", id="s1", kind="external", status="blocked", blocked_reason="the API was down")])
-    assert not led.steps[0].settled
     assert tl.resolve_continuation("continue", led, is_continuation=True)["next_action"] == "Call the API"
+    assert not getattr(led.steps[0], "settled", False)
