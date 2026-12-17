@@ -424,7 +424,11 @@
         }
         var older = page.sessions.map(sessionTask);
         if (list === 'search') searchTasks = searchTasks.concat(older);
-        else allTasks = allTasks.concat(older);
+        else {
+          // Newest first among everything listed, papers and tasks included.
+          allTasks = allTasks.concat(older);
+          allTasks.sort(function (a, b) { return startedAt(b) - startedAt(a); });
+        }
         renderList(allTasks, searchTasks);
       });
     },
