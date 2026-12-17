@@ -313,17 +313,6 @@ class KnowledgeHit:
     strength: str = ""
 
 
-def _drop_vectors(vs, ids: list[str], what: str) -> None:
-    """Remove *ids* from a library's vector collection. A collection that
-    refuses (Chroma raises its own error types) leaves them to the repair
-    sweep, which removes vectors whose chunk is gone: a WARNING, never a
-    failed publication."""
-    try:
-        vs.delete_many(ids)
-    except Exception as exc:
-        logger.warning("[KnowledgeIndex] the vectors of %s stay until the repair sweep: %s", what, exc)
-
-
 class KnowledgeIndex:
     """Per-library vector + lexical retrieval with RRF blending.
 
@@ -386,15 +375,7 @@ class KnowledgeIndex:
         old_ids = self._store.list_chunk_ids_for_source(library_id, source_url)
         n = self._store.delete_chunks_for_source(library_id, source_url)
         if old_ids:
-            vs = self._vector_store_for(library_id)
-            if vs.available:
-                for oid in old_ids:
-                    try:
-                        vs.delete(oid)
-                    except Exception as exc:
-                        logger.debug(
-                            "[KnowledgeIndex] chroma delete %s failed: %s", oid, exc
-                        )
+            self._retire_vectors(library_id, old_ids, f"purged page {source_url[:120]}")
         if n:
             logger.info(
                 "[KnowledgeIndex] Purged %d chunks for library=%s url=%s",
@@ -404,31 +385,62 @@ class KnowledgeIndex:
             )
         return n
 
-    def page_gone(self, library_id: str, source_url: str, http_status: int | None) -> dict[str, Any]:
+    def page_gone(self, library_id: str, source_url: str, http_status: int | None, *,
+                  generation: str | None = None) -> dict[str, Any]:
         """A crawl found a page missing: :meth:`KnowledgeStore.page_gone`
-        records it or takes it out of the library in one transaction; a page
-        taken out loses its meaning vectors here. A vector this cannot drop
-        is a WARNING; the repair sweep removes vectors whose chunk is gone."""
-        result = self._store.page_gone(library_id, source_url, http_status)
-        retired = result["retired_ids"]
-        if retired:
-            vs = self._vector_store_for(library_id)
-            if vs.available:
-                _drop_vectors(vs, retired, f"removed page {source_url[:120]}")
+        records it or takes it out of the library in one transaction
+        (refused when the library is no longer *generation*, when given); a
+        page taken out loses its meaning vectors here. A vector this cannot
+        drop is a WARNING; the repair sweep removes vectors whose chunk is
+        gone."""
+        result = self._store.page_gone(library_id, source_url, http_status, generation=generation)
+        self._retire_vectors(library_id, result["retired_ids"], f"removed page {source_url[:120]}")
         return result
 
-    def retire_page(self, library_id: str, source_url: str) -> dict[str, Any]:
-        """A page whose text the library now holds under another address:
-        :meth:`KnowledgeStore.retire_page` takes it out in one transaction,
-        and its meaning vectors go here (a vector this cannot drop is a
-        WARNING; the repair sweep removes vectors whose chunk is gone)."""
-        result = self._store.retire_page(library_id, source_url)
-        retired = result["retired_ids"]
-        if retired:
-            vs = self._vector_store_for(library_id)
-            if vs.available:
-                _drop_vectors(vs, retired, f"retired page {source_url[:120]}")
+    def retire_page(self, library_id: str, source_url: str, *, keeper: str,
+                    generation: str | None = None) -> dict[str, Any]:
+        """A page whose text the library now holds under *keeper*:
+        :meth:`KnowledgeStore.retire_page` takes it out in one transaction
+        (left when the library does not hold *keeper*; refused when the
+        library is no longer *generation*, when given), and its meaning
+        vectors go here (a vector this cannot drop is a WARNING; the repair
+        sweep removes vectors whose chunk is gone)."""
+        result = self._store.retire_page(library_id, source_url, keeper=keeper, generation=generation)
+        self._retire_vectors(library_id, result["retired_ids"], f"retired page {source_url[:120]}")
         return result
+
+    def _remove_unheld_vectors(self, library_id: str, ids: Any) -> int:
+        """Remove the vectors of *ids* that no searchable chunk of the
+        library existing now stands behind; returns how many were asked to
+        go. The one rule for removing a library's vectors, read under its
+        copies lock (``KnowledgeStore.copies``) at the moment they go: a
+        library made again under the id keeps every vector it holds (a late
+        cleanup took the new library's vectors of the same page), and with no
+        library at all nothing is touched -- its delete removes the whole
+        collection (:meth:`clear_vectors`). A failing collection raises."""
+        ids = [str(i) for i in ids if i]
+        if not ids:
+            return 0
+        with self._store.copies(library_id) as current:
+            if current is None:
+                return 0
+            gone = sorted(set(ids) - self._store.held_chunk_ids(library_id, ids))
+            if not gone:
+                return 0
+            vs = self._vector_store_for(library_id)
+            if not vs.available:
+                return 0
+            return vs.delete_many(gone)
+
+    def _retire_vectors(self, library_id: str, ids: Any, what: str) -> None:
+        """:meth:`_remove_unheld_vectors`, best effort: a collection that
+        refuses (Chroma raises its own error types) leaves them to the
+        repair sweep, which removes vectors whose chunk is gone -- a
+        WARNING, never a failed publication."""
+        try:
+            self._remove_unheld_vectors(library_id, ids)
+        except Exception as exc:
+            logger.warning("[KnowledgeIndex] the vectors of %s stay until the repair sweep: %s", what, exc)
 
     def index(
         self,
@@ -488,6 +500,8 @@ class KnowledgeIndex:
                 )
                 failures.append((url, exc))
                 continue
+            # Every page of the call goes into the library the first one did.
+            generation = generation or result.get("generation")
             if result["outcome"] == "unchanged":
                 unchanged += len(url_chunks)
                 pages_unchanged += 1
@@ -496,16 +510,10 @@ class KnowledgeIndex:
             published.append(result)
 
         if published:
-            # The library the pages went into (publish_page's answer), still
-            # here: a deleted one's crawl must not re-create its collection.
-            made = published[0].get("generation")
-            current = self._store.library_generation(library_id)
-            if current is None or made not in (None, current):
-                # Deleted (or deleted and made again) since the pages went
-                # in: they went with it, and nothing is said stored.
-                raise KnowledgeLibraryGone(f"knowledge library {library_id!r} was deleted while the page was stored")
-            written = self._write_vectors(library_id, published, on_vectors)
-            self._unless_gone(library_id, current, written)
+            # Written only while the library is still the one the pages went
+            # into: a deleted one's crawl must not re-create its collection,
+            # and one made again keeps its own (raises KnowledgeLibraryGone).
+            self._write_vectors(library_id, published, on_vectors, generation=generation)
 
         logger.info(
             "[KnowledgeIndex] Indexed library=%s: %d new chunks, %d unchanged "
@@ -523,61 +531,58 @@ class KnowledgeIndex:
     _VECTOR_BATCH = 64
 
     def _write_vectors(self, library_id: str, published: list[dict[str, Any]],
-                       on_vectors: Any = None) -> list[str]:
-        """Retire the replaced pages' vectors and embed the new chunks;
-        returns the ids it wrote, or tried to.
+                       on_vectors: Any = None, *, generation: str | None) -> None:
+        """Retire the replaced pages' vectors and embed the new chunks, every
+        batch with the one embedder pinned for the publication (a model
+        saved meanwhile leaves them tagged with the model that made them;
+        the repair sweep makes them again with the new one).
 
-        Best effort: a chunk the vector store did not take is embedded by
-        the repair sweep; keyword search reaches it meanwhile.
+        Each batch is written under the library's copies lock while the
+        library is still *generation* (``KnowledgeStore.writing_copies``):
+        a delete drops the collection under the same lock after the
+        library's rows are gone, so a write never lands after it, and a
+        library made again under the id is never written into by the old
+        one's publisher (raises :class:`KnowledgeLibraryGone`).
+
+        Best effort otherwise: a chunk the vector store did not take is
+        embedded by the repair sweep; keyword search reaches it meanwhile.
         """
-        vs = self._vector_store_for(library_id)
-        if not vs.available:
-            logger.info("[KnowledgeIndex] meaning search unavailable — chunks stored for keyword "
-                        "search only until the repair sweep embeds them")
-            return []
-        identity = vs.identity
         retired = [i for page in published for i in page["retired_ids"]]
-        if retired:
-            _drop_vectors(vs, retired, f"the replaced pages of {library_id}")
-        docs = [
-            (chunk["id"], chunk["content"], self._chunk_vector_metadata(library_id, chunk, identity))
-            for page in published for chunk in page.get("chunks", []) if chunk.get("content")
-        ]
-        if not docs:
-            return []
+        self._retire_vectors(library_id, retired, f"the replaced pages of {library_id}")
+        chunks = [chunk for page in published for chunk in page.get("chunks", []) if chunk.get("content")]
+        if not chunks:
+            return
+        if generation is None:
+            raise KnowledgeLibraryGone(f"knowledge library {library_id!r} no longer exists")
         step = self._VECTOR_BATCH
         made = 0
-        for start in range(0, len(docs), step):
+        pin = None  # one embedder for the whole publication (VectorStore.pin)
+        for start in range(0, len(chunks), step):
             try:
-                made += vs.index_many(docs[start:start + step])
+                with self._store.writing_copies(library_id, generation):
+                    vs = self._vector_store_for(library_id)
+                    pin = pin or (vs.pin() if vs.available else None)
+                    if pin is None:
+                        logger.info("[KnowledgeIndex] meaning search unavailable — chunks stored for keyword "
+                                    "search only until the repair sweep embeds them")
+                        return
+                    made += vs.index_many([
+                        (chunk["id"], chunk["content"], self._chunk_vector_metadata(library_id, chunk, pin.identity))
+                        for chunk in chunks[start:start + step]], pin=pin)
+            except KnowledgeLibraryGone:
+                raise
             except Exception as exc:
                 logger.warning("[KnowledgeIndex] ChromaDB index failed for library %s: %s; the repair "
                                "sweep embeds them", library_id, exc)
-                return [d[0] for d in docs[:start + step]]
+                return
             if on_vectors is not None:  # how far through the page: the crawl is seen moving
-                on_vectors(min(start + step, len(docs)), len(docs))
-        if made < len(docs):
+                on_vectors(min(start + step, len(chunks)), len(chunks))
+        if made < len(chunks):
             # The embedder answered with nothing for some: said, never a
             # page counted as embedded (the repair sweep retries them, and
             # fails the library when it makes none).
             logger.warning("[KnowledgeIndex] the embedder made %d of %d vector(s) for library %s; the "
-                           "repair sweep embeds the rest", made, len(docs), library_id)
-        return [d[0] for d in docs]
-
-    def _unless_gone(self, library_id: str, generation: str | None, written: list[str]) -> None:
-        """After vectors were written for the library made at *generation*:
-        when it was deleted (or deleted and made again) meanwhile, they are
-        a stale publisher's -- taken out, the removal owed until it is
-        confirmed, and :class:`KnowledgeLibraryGone` raised. A delete takes
-        the catalog first and the vectors after (:meth:`delete_library`), so
-        a write that lands after its drop is seen here."""
-        if generation is None or self._store.library_generation(library_id) == generation:
-            return
-        self._store.owe_removal(library_id, "vectors", generation)
-        if written:
-            _drop_vectors(self._vector_store_for(library_id), written,
-                          f"a page published while library {library_id} was deleted")
-        raise KnowledgeLibraryGone(f"knowledge library {library_id!r} was deleted while the page was stored")
+                           "repair sweep embeds the rest", made, len(chunks), library_id)
 
     def publish_document_version(
         self,
@@ -603,34 +608,11 @@ class KnowledgeIndex:
             chunks=chunks,
             admit=admit,
         )
-        made = self._store.library_generation(library_id)
-        vector = self._vector_store_for(library_id)
-        if made is not None and vector.available:
-            identity = vector.identity
-            for identifier in result["retired_ids"]:
-                try:
-                    vector.delete(identifier)
-                except Exception as exc:
-                    logger.debug("[KnowledgeIndex] vector retire failed: %s", exc)
-            if result["published"]:
-                for chunk in chunks:
-                    try:
-                        vector.index(
-                            doc_id=chunk["id"],
-                            text=chunk["content"],
-                            metadata=self._chunk_vector_metadata(
-                                library_id,
-                                {**chunk, "document_id": document_id, "version_id": version_id},
-                                identity,
-                            ),
-                        )
-                    except Exception as exc:
-                        logger.warning(
-                            "[KnowledgeIndex] document vector index failed for %s: %s",
-                            chunk.get("id"),
-                            exc,
-                        )
-                self._unless_gone(library_id, made, [str(chunk["id"]) for chunk in chunks])
+        self._retire_vectors(library_id, result["retired_ids"], f"a replaced version of document {document_id}")
+        if result["published"]:
+            page = {"retired_ids": [], "chunks": [
+                {**chunk, "document_id": document_id, "version_id": version_id} for chunk in chunks]}
+            self._write_vectors(library_id, [page], generation=result["generation"])
         return result
 
     def unindex_document(
@@ -642,13 +624,7 @@ class KnowledgeIndex:
             library_id=library_id,
             document_id=document_id,
         )
-        vector = self._vector_store_for(library_id)
-        if vector.available:
-            for identifier in identifiers:
-                try:
-                    vector.delete(identifier)
-                except Exception as exc:
-                    logger.debug("[KnowledgeIndex] vector unindex failed: %s", exc)
+        self._retire_vectors(library_id, identifiers, f"unindexed document {document_id}")
         return len(identifiers)
 
     def prune_sources_not_in(
@@ -709,9 +685,12 @@ class KnowledgeIndex:
         anything goes and cleared only once the collection is confirmed
         gone: a collection that could not be dropped used to be logged and
         forgotten, and nothing visited it again (the repair sweep walks the
-        libraries that exist). The catalog goes first, so a page published
-        under the delete is refused, or its vectors seen and taken out
-        (:meth:`_unless_gone`). Callers that answer an operator go through
+        libraries that exist). The catalog goes first, then the collection
+        under the library's copies lock (:meth:`clear_vectors`), so a page
+        published under the delete is refused or dropped with it. A removal
+        that fails is owed again: a repair pass that ran meanwhile, finding
+        the library whole, may have cleared the debt. Callers that answer an
+        operator go through
         :func:`kazma_core.stores.knowledge_lifecycle.delete_library`, which
         also stops at a running crawl, tells the Documents platform and
         removes the fetched pages.
@@ -720,12 +699,41 @@ class KnowledgeIndex:
         if generation is not None:
             self._store.owe_removal(library_id, "vectors", generation)
         deleted = self._store.delete_library(library_id)
-        if self.drop_vectors(library_id) and generation is not None:
-            self._store.removal_done(library_id, "vectors")
+        cleared = self.clear_vectors(library_id)
+        if generation is not None:
+            if cleared:
+                self._store.removal_done(library_id, "vectors", generation)
+            else:
+                self._store.owe_removal(library_id, "vectors", generation)
         return deleted
 
-    def drop_vectors(self, library_id: str) -> bool:
-        """Drop the library's collection; True only when it is confirmed gone.
+    def clear_vectors(self, library_id: str) -> bool:
+        """Remove what the library existing now does not hold from its
+        collection: the whole collection when no library of this id exists,
+        else every vector no searchable chunk of it stands behind (a
+        library made again under the id keeps its own). Decided and done
+        under the library's copies lock (``KnowledgeStore.copies``), so a
+        library made again while it runs is never erased. True only when
+        confirmed; a failure is a WARNING and False (the removal stays
+        owed)."""
+        with self._store.copies(library_id) as current:
+            if current is None:
+                return self._drop_collection(library_id)
+            try:
+                vs = self._vector_store_for(library_id)
+                if not vs.available:
+                    return chroma_local.collection_on_disk(self._persist_dir,
+                                                           self._collection_name(library_id)) is False
+                self._remove_unheld_vectors(library_id, list(vs.models()))
+                return True
+            except Exception as exc:  # Chroma raises its own types
+                logger.warning("[KnowledgeIndex] the stale vectors of library %s were not removed (%s: %s); "
+                               "the removal stays owed", library_id, type(exc).__name__, exc)
+                return False
+
+    def _drop_collection(self, library_id: str) -> bool:
+        """Drop the collection of a library that no longer exists; True only
+        when it is confirmed gone. Under its copies lock (:meth:`clear_vectors`).
 
         The collection is opened when this process never used it: dropping
         only a cached one left every library deleted after a restart, before
@@ -1552,7 +1560,7 @@ def run_repair_sweep(*, time_budget_s: float = 300.0) -> dict[str, Any]:
     from kazma_core.stores.knowledge_lifecycle import finish_owed_removals
 
     try:
-        report["removals"] = finish_owed_removals(index, report)
+        report["removals"] = finish_owed_removals(index)
     except sqlite3.Error as exc:
         logger.warning("[knowledge] the removals deletes still owe could not be read (%s); the next pass "
                        "tries again", exc)

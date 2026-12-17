@@ -182,23 +182,6 @@ def test_a_library_made_again_keeps_its_own_pages_while_the_old_ones_go(kb, monk
     assert kb.index.search_sync("token hour", "docs")
 
 
-def test_a_library_still_there_is_left_whole_and_a_dead_deletes_debt_cleared(kb, monkeypatch):
-    """A removal owed for a library that still exists is a delete in flight
-    (left alone), or one whose process died before the rows went (cleared
-    once old): never a reason to remove a live library's copies."""
-    _add_page(kb)
-    made = kb.store.library_generation("docs")
-    kb.store.owe_removal("docs", "fetched_pages", made)  # a delete stopped right after this
-    kb.store.owe_removal("docs", "vectors", made)
-    assert knowledge_lifecycle.finish_owed_removals(kb.index, {}) == {"finished": 0, "owed": []}
-    assert len(kb.store.removals_owed("docs")) == 2
-    monkeypatch.setattr(knowledge_lifecycle, "_IN_FLIGHT_S", 0.0)
-    assert knowledge_lifecycle.finish_owed_removals(kb.index, {})["finished"] == 2
-    assert kb.store.removals_owed() == []
-    assert any(_folder(kb).iterdir()) and "kazma_kb_docs" in _client().collections
-    assert kb.index.search_sync("zephyrine gateway", "docs")
-
-
 def test_the_page_answers_an_incomplete_delete(kb, monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
@@ -241,20 +224,23 @@ def test_a_page_stored_while_its_library_is_deleted_keeps_no_copy(kb, monkeypatc
     assert kb.store.removals_owed() == []
 
 
-def test_vectors_written_after_the_delete_dropped_the_collection_are_taken_out(kb, monkeypatch):
+def test_vectors_of_a_page_whose_library_was_deleted_first_are_never_written(kb, monkeypatch):
+    """A write that comes after the delete dropped the collection is
+    refused under the library's copies lock: the collection is not made
+    again, and nothing is left to owe."""
     kb.store.create_library("docs", "Docs")
     real = kb.index._write_vectors
 
-    def delete_then_write(library_id, published, on_vectors=None):
+    def delete_then_write(library_id, published, on_vectors=None, **kw):
         knowledge_lifecycle.delete_library(library_id)  # rows and collection gone first
-        return real(library_id, published, on_vectors)  # the late write makes the collection again
+        return real(library_id, published, on_vectors, **kw)  # the late write
 
     monkeypatch.setattr(kb.index, "_write_vectors", delete_then_write)
     with pytest.raises(KnowledgeLibraryGone):
         knowledge_ingest._store_page(kb.index, "docs", URL, PAGE)
     collection = _client().collections.get("kazma_kb_docs")
-    assert collection is None or not collection.rows  # the late vectors were taken out
-    assert [r["copy"] for r in kb.store.removals_owed("docs")] == ["vectors"]
+    assert collection is None or not collection.rows  # never written
+    assert kb.store.removals_owed() == []
     ki.run_repair_sweep(time_budget_s=30)
     assert "kazma_kb_docs" not in _client().collections and kb.store.removals_owed() == []
 

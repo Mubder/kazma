@@ -52,7 +52,6 @@ import asyncio
 import logging
 import os
 import re
-import threading
 import xml.etree.ElementTree as ET
 from collections import deque
 from contextvars import ContextVar
@@ -1376,39 +1375,27 @@ def _provenance_file(library_id: str, url: str) -> Path:
     return _provenance_dir(library_id) / f"{slug}-{digest}.md"
 
 
-#: Locks a library's fetched pages are written and removed under, one per
-#: folder name (striped: bounded whatever the number of libraries). A page's
-#: copy is written only while its library still exists as the generation it
-#: was published into, and a delete removes the folder only after the
-#: library's rows are gone (``knowledge_lifecycle``): a page stored while
-#: its library was deleted used to write the folder back, the page's whole
-#: text in it, after the delete had answered.
-_PROVENANCE_LOCKS = tuple(threading.Lock() for _ in range(64))
-
-
-def _provenance_lock(library_id: str) -> threading.Lock:
-    import zlib
-
-    from kazma_core.stores.knowledge import library_name_part
-
-    return _PROVENANCE_LOCKS[zlib.crc32(library_name_part(library_id).encode("utf-8")) % len(_PROVENANCE_LOCKS)]
-
-
 def _drop_provenance(library_id: str, url: str, store: Any = None) -> None:
-    """A page the site removed leaves the library with its fetched copy. A
-    copy that cannot be deleted is a WARNING and owed: the repair sweep
-    removes every copy whose page the library no longer holds
-    (:func:`reconcile_provenance`)."""
+    """A page that left the library leaves with its fetched copy -- unless
+    the library existing now holds that page (made again under the id and
+    the page stored again), and never when no library exists (its delete
+    removes the whole folder). Decided and done under the library's copies
+    lock (``KnowledgeStore.copies``). A copy that cannot be deleted is a
+    WARNING and owed: the repair pass removes every copy whose page the
+    library does not hold (:func:`clear_fetched_pages`), and clears the
+    debt only once it did."""
+    import sqlite3
+
+    store = store or _knowledge_store()
     try:
-        with _provenance_lock(library_id):
+        with store.copies(library_id) as current:
+            if current is None or store.holds_page(library_id, url):
+                return
             _provenance_file(library_id, url).unlink(missing_ok=True)
     except OSError as exc:
         logger.warning("[kb_ingest] the fetched copy of removed page %s was not deleted (%s); the repair "
                        "sweep removes it", url[:120], exc)
-        import sqlite3
-
         try:
-            store = store or _knowledge_store()
             made = store.library_generation(library_id)
             if made is not None:
                 store.owe_removal(library_id, "fetched_pages", made)
@@ -1423,19 +1410,18 @@ def _save_provenance(library_id: str, url: str, text: str, store: Any = None,
     ``<data dir>/knowledge_provenance/<library>/<slug>-<digest>.md``: the
     original page text, inspectable later (the chunker is lossy at the
     boundaries). Bounded at :data:`_PROVENANCE_MAX_FILES` per library and
-    removed with the library (:func:`delete_provenance`). Written under the
-    library's lock, and only while the library is still the *generation*
-    the page was published into: one deleted meanwhile (or deleted and made
-    again) raises :class:`~kazma_core.stores.knowledge.KnowledgeLibraryGone`
-    and nothing is written. Any other failure is a WARNING; the page is
-    stored either way.
+    removed with the library (:func:`clear_fetched_pages`). Written under
+    the library's copies lock (``KnowledgeStore.writing_copies``), and only
+    while the library is still the *generation* the page was published
+    into: one deleted meanwhile (or deleted and made again) raises
+    :class:`~kazma_core.stores.knowledge.KnowledgeLibraryGone` and nothing
+    is written. Any other failure is a WARNING; the page is stored either
+    way.
     """
-    from kazma_core.stores.knowledge import KnowledgeLibraryGone
+    from kazma_core.stores.knowledge import copies_lock
 
-    with _provenance_lock(library_id):
-        if generation is not None and (store or _knowledge_store()).library_generation(library_id) != generation:
-            raise KnowledgeLibraryGone(
-                f"knowledge library {library_id!r} was deleted while the page was stored")
+    store = store or _knowledge_store()
+    with store.writing_copies(library_id, generation) if generation is not None else copies_lock(library_id):
         try:
             target = _provenance_file(library_id, url)
             folder = target.parent
@@ -1471,82 +1457,83 @@ def _note_checked(store: Any, library_id: str, url: str) -> None:
                        type(exc).__name__)
 
 
+def _remove_unheld_copies(store: Any, library_id: str, *, before: float | None = None) -> tuple[int, bool]:
+    """Remove each fetched copy in the library's folder whose page the
+    library existing now does not hold (written before *before*, when
+    given); returns how many went and whether none is left. Under the
+    library's copies lock, read at that moment: a page is held before its
+    copy is written (:func:`_store_page`), so a copy being written now is
+    never taken, and with no library at all nothing is touched -- its
+    delete removes the folder (:func:`clear_fetched_pages`). Raises what
+    the store or the folder raises."""
+    from kazma_core.workspace.real_paths import own_files
+
+    folder = _provenance_dir(library_id)
+    with store.copies(library_id) as current:
+        if current is None or not folder.is_dir():
+            return 0, True
+        held = {_provenance_file(library_id, url).name for url in store.web_page_urls(library_id)}
+        unreadable: list[Path] = []
+        gone, clean = 0, True
+        for path in list(own_files(folder, unreadable=unreadable, keep=Path.is_file)):
+            if path.name in held:
+                continue
+            try:
+                if before is not None and path.stat().st_mtime >= before:
+                    continue
+                path.unlink()
+                gone += 1
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                logger.info("[kb_ingest] stale fetched copy %s not removed yet: %s", path.name, exc)
+                clean = False
+        return gone, clean and not unreadable
+
+
 def _sweep_orphan_copies(store: Any, library_id: str, before: float) -> int:
     """Remove fetched copies of pages the library no longer holds -- a page
     removed or held elsewhere whose copy could not be deleted then -- that
-    were written before *before* (a copy written since belongs to a page
-    being stored now). Without asking the site again. A failure is a
-    WARNING; returns how many went. Blocking."""
+    were written before *before* (:func:`_remove_unheld_copies`). Without
+    asking the site again. A failure is a WARNING; returns how many went.
+    Blocking."""
     import sqlite3
 
-    folder = _provenance_dir(library_id)
-    if not folder.is_dir():
-        return 0
     try:
-        held = {_provenance_file(library_id, url).name for url in store.web_page_urls(library_id)}
+        gone, clean = _remove_unheld_copies(store, library_id, before=before)
     except (sqlite3.Error, OSError) as exc:
         logger.warning("[kb_ingest] the fetched copies of library %s were not swept: %s", library_id,
                        type(exc).__name__)
         return 0
-    gone = 0
-    try:
-        entries = [entry for entry in os.scandir(folder) if entry.is_file() and entry.name not in held]
-    except OSError as exc:
-        logger.warning("[kb_ingest] the fetched copies of library %s could not be listed: %s", library_id, exc)
-        return 0
-    for entry in entries:
-        try:
-            if entry.stat().st_mtime >= before:
-                continue
-            os.unlink(entry.path)
-            gone += 1
-        except FileNotFoundError:
-            continue
-        except OSError as exc:
-            logger.warning("[kb_ingest] a fetched copy of a page library %s no longer holds was not deleted: %s",
-                           library_id, exc)
+    if not clean:
+        logger.warning("[kb_ingest] a fetched copy of a page library %s no longer holds was not deleted",
+                       library_id)
     return gone
 
 
-def delete_provenance(library_id: str) -> bool:
-    """Remove a library's fetched pages (its delete, KB-E08), under the
-    library's lock. True when nothing is left; a failure is a WARNING and
-    False (the removal stays owed)."""
+def clear_fetched_pages(store: Any, library_id: str) -> bool:
+    """Remove what the library existing now does not hold from its fetched
+    pages (its delete and every owed removal, KB-E08): the whole folder
+    when no library of this id exists, else each copy of a page it does not
+    hold (:func:`_remove_unheld_copies`) -- a library made again under the
+    id keeps its own. Decided and done under the library's copies lock
+    (``KnowledgeStore.copies``). True when nothing stale is left; a failure
+    is a WARNING and False (the removal stays owed)."""
     import shutil
 
     folder = _provenance_dir(library_id)
-    with _provenance_lock(library_id):
+    with store.copies(library_id) as current:
         if not folder.exists():
             return True
         try:
-            shutil.rmtree(folder)
-            return True
+            if current is None:
+                shutil.rmtree(folder)
+                return True
+            return _remove_unheld_copies(store, library_id)[1]
         except OSError as exc:
             logger.warning("[kb_ingest] the fetched pages of library %s were not removed: %s",
                            library_id, exc)
             return False
-
-
-def reconcile_provenance(store: Any, library_id: str) -> bool:
-    """Remove every fetched copy in the library's folder whose page the
-    library does not hold (a deleted library's, made again under its id;
-    a removed page whose copy could not be deleted). True when nothing
-    stale is left. Under the library's lock: a page stored meanwhile is
-    held before its copy is written (:func:`_store_page`)."""
-    folder = _provenance_dir(library_id)
-    with _provenance_lock(library_id):
-        if not folder.exists():
-            return True
-        held = {_provenance_file(library_id, url).name for url in store.web_page_urls(library_id)}
-        clean = True
-        for entry in os.scandir(folder):
-            if entry.is_file() and entry.name not in held:
-                try:
-                    os.unlink(entry.path)
-                except OSError as exc:
-                    logger.info("[kb_ingest] stale fetched copy %s not removed yet: %s", entry.name, exc)
-                    clean = False
-        return clean
 
 
 #: The page a fetch landed on, when the acquisition observed it (set by
@@ -1579,9 +1566,17 @@ async def ingest_url(
     refused or failed first fetch left an empty library behind, with the
     refused URL as its seed). A URL that is not http(s), or a store at its
     quota, is refused before anything is fetched.
+
+    The page is for the library that existed when the add was admitted
+    (its generation, read before the fetch): deleted while the page was
+    fetched, it is neither made again nor replaced by one made again under
+    its id -- the page is not stored and the answer says so. Every write
+    and every removal of the add (the old address's text, when the page
+    redirected) is for that generation alone.
     """
     from kazma_core.errors import validation_error
     from kazma_core.stores.knowledge import (
+        KnowledgeLibraryGone,
         KnowledgeStorageFull,
         KnowledgeUrlRefused,
         validate_web_url,
@@ -1605,6 +1600,8 @@ async def ingest_url(
         result.pages_failed = 1
         result.refused = True
         return result
+    # The library the add is for, as it is now (None: the add makes it).
+    admitted = await asyncio.to_thread(store.library_generation, library_id)
     index = await asyncio.to_thread(_knowledge_index)
     try:
         from kazma_core.security.ssrf import validate_url
@@ -1644,8 +1641,13 @@ async def ingest_url(
 
     def _ensure_library() -> tuple[bool, str | None]:
         """Whether the library was made here, and the generation the page
-        is admitted for (a library deleted and made again meanwhile refuses
-        it: ``KnowledgeStore.library_generation``)."""
+        is for: the one admitted, which must still exist; or, when the add
+        was admitted with none, the one there now or made here."""
+        if admitted is not None:
+            if store.library_generation(library_id) != admitted:
+                raise KnowledgeLibraryGone(
+                    f"knowledge library {library_id!r} was deleted while the page was fetched")
+            return False, admitted
         created = False
         if store.get_library(library_id) is None:
             store.create_library(library_id, (name or "").strip() or library_id,
@@ -1666,16 +1668,25 @@ async def ingest_url(
         result.refused = True
         result.capacity_refusal = exc
         return result
+    except KnowledgeLibraryGone as exc:
+        result.pages_failed = 1
+        result.failed_urls.append(url)
+        result.errors.append(f"not stored: {url} — {_not_stored_reason(exc, url)}")
+        return result
     try:
         new, unchanged, _ = await asyncio.to_thread(
             _store_page, index, library_id, page_url, text, document_title, generation=generation
         )
+        # The old address's text goes from the library the page went into,
+        # never from one made again since (raises KnowledgeLibraryGone).
+        clean = page_url == url or await asyncio.to_thread(
+            _retire_superseded, index, library_id, [url], generation, keeper=page_url)
     except Exception as exc:
         result.pages_failed = 1
         result.failed_urls.append(url)
         result.errors.append(f"not stored: {url} — {_not_stored_reason(exc, url)}")
         return result
-    if page_url != url and not await asyncio.to_thread(_retire_superseded, index, library_id, [url]):
+    if not clean:
         # Stored where it landed, but the address asked for still holds its
         # old text: said, never a clean add.
         result.errors.append(f"{url}: {_REMOVAL_FAILED}")
@@ -2062,15 +2073,17 @@ def _with_store_retries(action: Any, what: str, library_id: str, url: str) -> An
     return None
 
 
-def _settle_gone_page(index: Any, library_id: str, url: str, fetch: Any) -> str:
+def _settle_gone_page(index: Any, library_id: str, url: str, fetch: Any, generation: str | None = None) -> str:
     """A page the site answered 404 or 410 for: ``removed`` when the library
     held it and the site's answer takes it out (its fetched copy goes too),
     ``pending`` when a 404 waits for a later crawl to confirm it, else
     ``not_held``. ``failed`` when the store would not take it out, even
     tried again: the page is still in the library and the crawl says so
-    (a failed page), never a page kept out by a rule. Blocking."""
+    (a failed page), never a page kept out by a rule. With *generation*
+    (the library the crawl is for), a library deleted since raises
+    ``KnowledgeLibraryGone`` and nothing is touched. Blocking."""
     status = getattr(fetch, "http_status", None)
-    answer = _with_store_retries(lambda: index.page_gone(library_id, url, status),
+    answer = _with_store_retries(lambda: index.page_gone(library_id, url, status, generation=generation),
                                  "taking out a page the site no longer has", library_id, url)
     if answer is None:
         return "failed"
@@ -2079,17 +2092,27 @@ def _settle_gone_page(index: Any, library_id: str, url: str, fetch: Any) -> str:
     return answer["outcome"]
 
 
-def _retire_superseded(index: Any, library_id: str, urls: Any) -> bool:
+def _retire_superseded(index: Any, library_id: str, urls: Any, generation: str | None = None, *,
+                       keeper: str) -> bool:
     """The library's old text under *urls*, whose page it now holds under
-    another address (a redirect, or the same text as another page), leaves
-    the library with its vectors and its fetched copy. True when none of it
-    is left; False when the store would not take one out, even tried again
-    (its old text is still searchable, and the crawl says so). Blocking."""
+    *keeper* (a redirect, or the same text as another page), leaves the
+    library with its vectors and its fetched copy. True when none of it is
+    left; False when the store would not take one out, even tried again,
+    or the library no longer holds *keeper* (its old text is still
+    searchable, and the crawl says so). With *generation* (the library the
+    page went into), a library deleted since -- or deleted and made again
+    -- raises ``KnowledgeLibraryGone`` and nothing of the new one is
+    touched. Blocking."""
     clean = True
     for url in urls:
-        answer = _with_store_retries(lambda url=url: index.retire_page(library_id, url),
-                                     "taking out the old text of a page held elsewhere now", library_id, url)
+        answer = _with_store_retries(
+            lambda url=url: index.retire_page(library_id, url, keeper=keeper, generation=generation),
+            "taking out the old text of a page held elsewhere now", library_id, url)
         if answer is None:
+            clean = False
+        elif answer["outcome"] == "keeper_missing":
+            logger.warning("[kb_ingest] the old text of %s stays: library %s does not hold %s, which should "
+                           "hold it now", url[:200], library_id, keeper[:200])
             clean = False
         elif answer["outcome"] == "retired":
             _drop_provenance(library_id, url, getattr(index, "store", None))
@@ -2335,13 +2358,13 @@ async def _record_removal_failed(checkpoint, result: IngestResult, url: str, str
 
 
 async def _obsolete_taken_out(checkpoint, result: IngestResult, index: Any, library_id: str, url: str,
-                              obsolete: list[str], streak: Any) -> bool:
-    """Take *obsolete* addresses' old text out of the library; True when
-    none is left. When the store would not, the page is recorded failed
-    (:func:`_record_removal_failed`) and False."""
+                              obsolete: list[str], streak: Any, *, keeper: str) -> bool:
+    """Take *obsolete* addresses' old text out of the library, *keeper*
+    holding it now; True when none is left. When the store would not, the
+    page is recorded failed (:func:`_record_removal_failed`) and False."""
     from kazma_core.web_acquire.crawl_jobs import call
 
-    if not obsolete or await call(_retire_superseded, index, library_id, obsolete):
+    if not obsolete or await call(_retire_superseded, index, library_id, obsolete, keeper=keeper):
         return True
     await _record_removal_failed(checkpoint, result, url, streak)
     return False
@@ -2624,7 +2647,8 @@ async def _ingest_site_impl(
                     # The site served a page this crawl holds: it is not
                     # refusing (a duplicate's text is no such proof).
                     streak.stored()
-                    if not await _obsolete_taken_out(checkpoint, result, index, library_id, url, obsolete, streak):
+                    if not await _obsolete_taken_out(checkpoint, result, index, library_id, url, obsolete, streak,
+                                                     keeper=identity):
                         failed += 1
                         continue
                     fetched += 1
@@ -2632,7 +2656,8 @@ async def _ingest_site_impl(
                     await call(checkpoint.end_page, url, unchanged=True, streak=streak.counts)
                     continue
                 if seen == "duplicate":
-                    if not await _obsolete_taken_out(checkpoint, result, index, library_id, url, obsolete, None):
+                    if not await _obsolete_taken_out(checkpoint, result, index, library_id, url, obsolete, None,
+                                                     keeper=first):
                         failed += 1
                         continue
                     excluded += 1
@@ -2653,7 +2678,8 @@ async def _ingest_site_impl(
                 unchanged = _page_unchanged(n_chunks, new, unchanged_chunks)
                 pages_unchanged += int(unchanged)
                 streak.stored()  # a stored page, the site's recovery confirmed
-                if not await _obsolete_taken_out(checkpoint, result, index, library_id, url, obsolete, streak):
+                if not await _obsolete_taken_out(checkpoint, result, index, library_id, url, obsolete, streak,
+                                                 keeper=identity):
                     failed += 1
                     continue
                 fetched += 1

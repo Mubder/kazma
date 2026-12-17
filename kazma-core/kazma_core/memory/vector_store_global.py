@@ -23,6 +23,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -562,6 +563,25 @@ class VectorSearchFailed(RuntimeError):
     "no match" from "could not search"."""
 
 
+@dataclass(frozen=True, slots=True)
+class EmbedderPin:
+    """One embedder held for one search or one publication
+    (:meth:`VectorStore.pin`): the model that encodes, the identity its
+    vectors are tagged and filtered by (:func:`embedder_identity`, read off
+    that very model), and the shared embedder's generation when it was
+    taken. A model saved meanwhile changes nothing the pin encodes or names;
+    :meth:`outdated` says one was."""
+
+    model: Any
+    identity: str
+    generation: int
+
+    def outdated(self) -> bool:
+        """Whether a model was saved since the pin was taken: vectors of the
+        new one may be in a collection now."""
+        return embedder_generation() != self.generation
+
+
 # ── VectorStore ────────────────────────────────────────────────────────────
 
 
@@ -699,6 +719,20 @@ class VectorStore:
         """:func:`embedder_identity` of the embedder this store writes and
         queries with ("" while it is unavailable)."""
         return embedder_identity(self._model) if self.available else ""
+
+    def pin(self) -> EmbedderPin | None:
+        """The embedder this store writes and searches with now, held for
+        one search or one publication (None while it is unavailable). The
+        identity is read off the model held, never off the store later: a
+        model saved between naming the model and using it made a question
+        with the new model filtered by the old one's tag, and a batch the
+        new model embedded carried the old one's tag."""
+        if not self.available:
+            return None
+        generation, model = self._model_generation, self._model
+        if model is None:
+            return None
+        return EmbedderPin(model, embedder_identity(model), int(generation or 0))
 
     @property
     def store_id(self) -> str:
@@ -887,13 +921,15 @@ class VectorStore:
 
     # ── CRUD ───────────────────────────────────────────────────────────
 
-    def _encode(self, text: str) -> list[float] | None:
-        """Embed a single text string.  Returns None on failure."""
-        if self._model is None:
+    def _encode(self, text: str, model: Any = None) -> list[float] | None:
+        """Embed a single text string with *model* (the store's own when not
+        given).  Returns None on failure."""
+        model = model if model is not None else self._model
+        if model is None:
             return None
         try:
-            # _model is an Embedder (via get_encoder → get_embedder).
-            return self._model.encode(text[:_EMBED_MAX_CHARS])
+            # model is an Embedder (via get_encoder → get_embedder).
+            return model.encode(text[:_EMBED_MAX_CHARS])
         except Exception as exc:
             logger.warning("[VectorStore] Encode failed: %s", exc)
             return None
@@ -907,19 +943,19 @@ class VectorStore:
         """Embed *text* and store its vector under *doc_id*.
 
         Returns True on success. Only the vector and the metadata in
-        :data:`KEPT_METADATA` are stored, never the text. The text is
-        embedded before the client's gate is taken: a model call never
-        holds up a close.
+        :data:`KEPT_METADATA` are stored, never the text; its ``model`` is
+        the model that made it. The text is embedded before the client's
+        gate is taken: a model call never holds up a close.
         """
-        if not self.available:
+        pin = self.pin()
+        if pin is None:
             return False
         # encode() returns [] on failure (not None) — treat empty as miss.
-        embedding = _unit(self._encode(text))
+        embedding = _unit(self._encode(text, pin.model))
         if not embedding:
             logger.warning("[VectorStore] Index skipped — empty embedding for %s", doc_id)
             return False
-        # ChromaDB rejects empty metadata dicts — always pass at least one key.
-        meta = _kept(metadata) or {"source": "memory"}
+        meta = {**(_kept(metadata) or {}), "model": pin.identity}
         with _gate(self._key).shared():
             if not self._ensure_client():
                 return False
@@ -936,13 +972,16 @@ class VectorStore:
                     return False
         return False
 
-    def encode_query(self, text: str) -> list[float] | None:
-        """*text*'s unit vector from this store's embedder (None when the
-        store is unavailable or the model gives nothing), so one question is
-        embedded once however many collections it searches."""
-        if not self.available:
+    def encode_query(self, text: str, *, pin: EmbedderPin | None = None) -> list[float] | None:
+        """*text*'s unit vector from the *pin*'s model (this store's
+        embedder when not given; None when the store is unavailable or the
+        model gives nothing), so one question is embedded once however many
+        collections it searches, by the model its filter names."""
+        if pin is None:
+            pin = self.pin()
+        if pin is None:
             return None
-        return _unit(self._encode(text))
+        return _unit(self._encode(text, pin.model))
 
     def similarities(self, embedding: list[float], ids: list[str], *, model: str) -> dict[str, float]:
         """Cosine of *embedding* (a unit vector) with each stored vector of
@@ -1248,21 +1287,28 @@ class VectorStore:
                     self._collection_name, _HNSW["max_neighbors"], copied)
         return copied
 
-    def index_many(self, docs: list[tuple[str, str, dict[str, Any]]]) -> int:
+    def index_many(self, docs: list[tuple[str, str, dict[str, Any]]], *,
+                   pin: EmbedderPin | None = None) -> int:
         """Embed and store ``(doc_id, text, metadata)`` in one batch; returns how many.
 
         One model call for the batch: the Knowledge Library backfill embeds
         thousands of chunks, and ``index`` encodes one at a time. As there,
-        only the vectors and their :data:`KEPT_METADATA` are stored. A text
-        the embedder returns nothing for is left out; a failing model or
+        only the vectors and their :data:`KEPT_METADATA` are stored, each
+        tagged (``model``) with the model that made it: the *pin*'s, held
+        for a whole publication, else the store's embedder now. A text the
+        embedder returns nothing for is left out; a failing model or
         collection raises to the caller.
         """
         docs = [(i, t, m) for i, t, m in docs if i and t]
-        if not docs or not self.available:
+        if not docs:
+            return 0
+        if pin is None:
+            pin = self.pin()
+        if pin is None or not self.available:
             return 0
         texts = [t[:_EMBED_MAX_CHARS] for _i, t, _m in docs]
-        encode_batch = getattr(self._model, "encode_batch", None)
-        vectors = encode_batch(texts) if callable(encode_batch) else [self._model.encode(t) for t in texts]
+        encode_batch = getattr(pin.model, "encode_batch", None)
+        vectors = encode_batch(texts) if callable(encode_batch) else [pin.model.encode(t) for t in texts]
         keep = [(d, u) for d, u in ((d, _unit(v)) for d, v in zip(docs, vectors)) if u]
         if not keep:
             return 0
@@ -1271,7 +1317,7 @@ class VectorStore:
         with _gate(self._key).shared():
             if not self._ensure_client():
                 return 0
-            metadatas = [_kept(d[2]) or {"source": "memory"} for d, _v in keep]
+            metadatas = [{**(_kept(d[2]) or {}), "model": pin.identity} for d, _v in keep]
             for attempt in (0, 1):
                 try:
                     self._fit(len(keep[0][1]))
