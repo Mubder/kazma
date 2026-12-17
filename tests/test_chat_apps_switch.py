@@ -470,8 +470,8 @@ def test_the_diagnostics_have_words_for_it_and_count_who_is_answered(dana) -> No
     assert chat_links.linked_count("telegram") == 0, "the Test counts the accounts the bot answers"
     from kazma_gateway.connector_test import allowlist_check
 
-    ok, said = allowlist_check([], platform="Telegram", find_id="")
-    assert ok is False and _is_the_reason(said)
+    ok, said, reason = allowlist_check([], platform="Telegram", find_id="")
+    assert ok is False and _is_the_reason(said) and reason == "no_linked_accounts"
 
 
 # ── nothing is sent to her chat ─────────────────────────────────────────

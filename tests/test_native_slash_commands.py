@@ -25,8 +25,8 @@ def test_registration_diagnostics_show_readback_failures_without_scope_ids(platf
     from kazma_gateway.connector_test import command_registration
 
     assert command_registration({key: {"private-id": "verified"}}, platform)[0] is True
-    ok, detail = command_registration({key: {"private-id": "mismatch"}}, platform)
-    assert ok is False
+    ok, detail, reason = command_registration({key: {"private-id": "mismatch"}}, platform)
+    assert ok is False and reason == "commands_not_registered"
     assert "mismatch" in detail and "private-id" not in detail
     assert command_registration({}, platform)[0] is None
 
@@ -34,7 +34,7 @@ def test_registration_diagnostics_show_readback_failures_without_scope_ids(platf
 def test_slack_registration_diagnostics_do_not_claim_manifest_verified():
     from kazma_gateway.connector_test import command_registration
 
-    ok, detail = command_registration({"native_commands": "Receiver enabled"}, "Slack")
+    ok, detail, _reason = command_registration({"native_commands": "Receiver enabled"}, "Slack")
     assert ok is None
     assert "cannot verify or edit" in detail
 

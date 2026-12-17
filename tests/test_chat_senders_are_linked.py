@@ -352,10 +352,10 @@ def test_the_check_names_a_listed_sender_who_is_not_linked(dana, enforced) -> No
 def test_the_test_says_the_allowlist_is_not_read(dana) -> None:
     from kazma_gateway.connector_test import allowlist_check
 
-    ok, said = allowlist_check([str(STRANGER_TG)], platform="Telegram", find_id="x")
+    ok, said, _reason = allowlist_check([str(STRANGER_TG)], platform="Telegram", find_id="x")
     assert ok is True and "Spaces is on" in said and "1 Telegram" in said
-    ok, said = allowlist_check([], platform="Discord", find_id="x")
-    assert ok is False and "Link Discord" in said
+    ok, said, reason = allowlist_check([], platform="Discord", find_id="x")
+    assert ok is False and "Link Discord" in said and reason == "no_linked_accounts"
 
 
 def test_people_lists_each_person_s_links(dana) -> None:
