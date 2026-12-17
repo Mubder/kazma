@@ -35,13 +35,20 @@ __all__ = [
     "CARDED_EFFECTS", "EffectKind", "OUTBOUND_TARGET_FIELDS", "READ_ONLY_ARGUMENTS", "SecurityTier",
     "SemanticTier", "UNCARDED_EFFECTS",
     "ToolEffectProfile", "get_effect_profile", "classify_mcp_tool_effect",
-    "is_read_only", "read_only_arguments", "requires_semantic_check", "requires_security_approval",
+    "is_plain_read", "is_read_only", "read_only_arguments", "requires_semantic_check",
+    "requires_security_approval", "writes_only_working_state",
 ]
 
 
 class EffectKind(Enum):
     NONE = "none"
     READ = "read"
+    #: Writes only the turn's own working state -- the scratchpad, the long
+    #: task's plan -- which nothing but the agent's own context reads back
+    #: (``store_registry.TOOL_WRITES`` readers all ``context:``), each note
+    #: stamped with what its turn had read. Asks nothing after outside-sourced
+    #: memory (:func:`writes_only_working_state`, 2026-12-17).
+    WORKING_STATE = "working_state"
     WRITE_MEMORY = "write_memory"
     WRITE_FS = "write_fs"
     EXEC = "exec"
@@ -298,7 +305,8 @@ _PROF: dict[str, tuple[EffectKind, SemanticTier, str | None, tuple[str, ...]]] =
                               ("recipient_id",)),
     "context_info": (EffectKind.READ, SemanticTier.NONE, None, ()),
     "read_my_chats": (EffectKind.READ, SemanticTier.NONE, None, ()),
-    "update_scratchpad": (EffectKind.NONE, SemanticTier.NONE, None, ()),
+    # A finding fed back into this chat's own working memory, stamped.
+    "update_scratchpad": (EffectKind.WORKING_STATE, SemanticTier.NONE, None, ()),
     # Durable draft persistence (context-integrity S1-3) — effect-free from
     # the commitment layer's view: it only WRITES an artifact row. Its whole
     # purpose is to make the outbound act VERIFIABLE, not to act.
@@ -311,8 +319,8 @@ _PROF: dict[str, tuple[EffectKind, SemanticTier, str | None, tuple[str, ...]]] =
     # Internal task-state bookkeeping (mutates only the ledger DB, never the
     # world) — unregistered, the commitment layer denied it as a fail-closed
     # unregistered mutator (2026-08-27 live: the model's add_finding was
-    # rejected mid-turn).
-    "task_plan": (EffectKind.NONE, SemanticTier.NONE, None, ()),
+    # rejected mid-turn). The plan is fed back into the chat's context only.
+    "task_plan": (EffectKind.WORKING_STATE, SemanticTier.NONE, None, ()),
     "wait_for_child_run": (EffectKind.READ, SemanticTier.NONE, None, ()),
     "mcp_test_server": (EffectKind.READ, SemanticTier.NONE, None, ()),
     # knowledge library
@@ -461,10 +469,30 @@ def get_effect_profile(tool_name: str) -> ToolEffectProfile:
 
 
 def is_read_only(tool_name: str) -> bool:
-    """True if the tool has no durable side effect (read / none)."""
+    """True if the tool has no durable side effect (read / none / the turn's
+    own working state)."""
     p = get_effect_profile(tool_name)
-    return p.effect in (EffectKind.READ, EffectKind.NONE) and p.security_tier in (
+    return p.effect in (EffectKind.READ, EffectKind.NONE, EffectKind.WORKING_STATE) and p.security_tier in (
         SecurityTier.SAFE, SecurityTier.WRITE)
+
+
+def is_plain_read(tool_name: str) -> bool:
+    """True if the tool only reads: its effect is a read (or none) and its
+    tier is a read tier (``TOOL_TIERS`` ``read`` or ``safe``). A write-tier
+    tool profiled with no effect still saves a file, a draft, a document or a
+    skill, so it is not one."""
+    p = get_effect_profile(tool_name)
+    return p.effect in (EffectKind.READ, EffectKind.NONE) and p.security_tier is SecurityTier.SAFE
+
+
+def writes_only_working_state(tool_name: str) -> bool:
+    """True if the tool writes only the turn's own working state
+    (:attr:`EffectKind.WORKING_STATE`, declared by name in this registry) at
+    the write tier. ``tests/test_outside_memory_working_state.py`` holds each
+    such declaration to the tool's other declarations: what it writes, who
+    reads it back, and the stamp on its words."""
+    p = get_effect_profile(tool_name)
+    return p.registered and p.effect is EffectKind.WORKING_STATE and p.security_tier is SecurityTier.WRITE
 
 
 def requires_semantic_check(tool_name: str, *, enabled: bool = True) -> bool:

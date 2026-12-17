@@ -56,11 +56,11 @@
 - Under Spaces, count other members' messages as outside reads. Exclude their hosts and latest-request eligibility. Fence with attribution only at the model boundary (`agent/message_authors.py`).
 - Remove author keys before provider submission (`without_authors`).
 - Set `OutsideText.memory` and read state for tagged external recall, excerpts, memory results or Knowledge. Preserve through pauses and delegation (`outside_text_fetch.memory_taint_asks`).
-- Require human one-time approval for effects, nonread tiers and carded fetches regardless of grants. Allow clean reads. Refuse if no gate exists (`outside_text_fetch.memory_taint_asks`).
+- Ask one-time, regardless of grants, before every call but plain reads, `WORKING_STATE` writes and uncarded fetches. Refuse without a gate (`tests/test_outside_memory_working_state.py`).
 - Enforce in graph and registry with `always_ask=True` and bilingual `outside_memory` notes (`tests/test_memory_outside_route.py`).
 - Trust provenance tags only on complete record fences from their own `outside_source.PROVENANCE_CARRIED` tool. Treat truncated, foreign and unknown fences as external (`tests/test_outside_notes.py`).
 - Declare every note writer. Use `outside_source.note_stamp` and `note_tag`. Treat unstamped legacy drafts as stamped (`outside_source.NOTE_WRITERS`).
-- Propagate memory restrictions through unasked notes including exempt `task_plan`. Approved or other external notes trigger fetch checks without propagating memory taint (`outside_source.note_stamp`).
+- Propagate memory restrictions through unasked working-state notes (scratchpad, `task_plan`). Approved or other external notes trigger fetch checks without propagating memory taint (`outside_source.note_stamp`).
 
 **Public actions and X**
 

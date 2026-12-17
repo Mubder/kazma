@@ -246,7 +246,10 @@ def test_every_cause_and_every_check_is_worded_in_both_languages():
         for lang in ("en", "ar"):
             key = f"task.unknown_outcome.check.{check}"
             assert t(key, lang) != key, (key, lang)
-    assert {e.value for e in EffectKind} - set(CHECKS) <= {"none", "read"}, "every effect that changes something checks"
+    # The turn's own working state (the scratchpad, the plan) changes nothing
+    # outside the chat for the person to check: as a read, it says "other".
+    assert {e.value for e in EffectKind} - set(CHECKS) <= {"none", "read", "working_state"}, (
+        "every effect that changes something checks")
 
 
 def test_the_target_is_shown_as_a_card_shows_it():
