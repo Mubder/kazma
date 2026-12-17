@@ -164,6 +164,18 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "لم يُنفَّذ: تعذّر الآن التحقق من الإجابة عن البطاقة الخاصة بـ {tool} أو حفظها. لم يُنفَّذ شيء، "
               "وإن طُلب مرة أخرى فستسأل البطاقة من جديد.",
     },
+    # What Continue answers for a turn a restart cut whose chat or turn was
+    # forgotten since (kazma_ui.turn_resume; the review-6 finding L1), in the
+    # language of the cut turn's message.
+    "task.cut_turn_forgotten": {
+        "en": "This chat was forgotten after a restart cut its turn off, so the turn was closed: nothing of it "
+              "runs again.",
+        "ar": "نُسيت هذه المحادثة بعد أن قطعت إعادة التشغيل دورها، فأُغلق الدور: لن يُعاد تشغيل شيء منه.",
+    },
+    "task.cut_turn_forget_unread": {
+        "en": "Whether this chat was forgotten could not be read right now; try again.",
+        "ar": "تعذّرت الآن قراءة ما إذا كانت هذه المحادثة قد نُسيت؛ حاول مرة أخرى.",
+    },
     "task.repeat_answer.forgotten": {
         "en": "Not run: the person chose on its card not to run {tool}. What the card asked about was forgotten "
               "while it waited, so the answer is kept for this request alone. Nothing was done.",

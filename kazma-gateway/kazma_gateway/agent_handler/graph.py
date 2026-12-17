@@ -2838,13 +2838,19 @@ def create_graph_handler(
                          "can restore it, fork it or delete its steps.",
         "identity_unavailable": "⚠️ Whose chat this is could not be read right now, so nothing "
                                 "was changed. Try again in a moment.",
-        "effect_unknown": "⏸️ Something this chat sent outside Kazma may or may not have happened, and "
-                          "nobody has answered its card yet (or that could not be read just now), so nothing "
-                          "was forked. Check whether it happened, ask for it again here and answer its card "
-                          "first.",
     }
 
-    def _refusal_text(refused: Any) -> str:
+    def _refusal_text(refused: Any, msg: Any = None) -> str:
+        if refused.code == "effect_unknown":
+            # In the language of what the message says beyond `/fork <step>`
+            # -- both, Arabic first, when it says nothing more (the command
+            # and a step id are no language); its settle card is on the chat
+            # and Time Travel pages (review 7, R7-2).
+            from kazma_ui.i18n import t
+
+            said = " ".join(str(getattr(msg, "text", "") or "").split()[2:])
+            return language_lock.in_their_language(said, t("chat.fork_app_effect_unknown", "en"),
+                                                   t("chat.fork_app_effect_unknown", "ar"))
         if refused.code == "approval_pending":
             tools = ", ".join(sorted({g.get("tool") or "a tool" for g in refused.gates})) or "a tool"
             return (
@@ -2921,7 +2927,7 @@ def create_graph_handler(
                 new_thread_id=new_thread_id, owner=sender,
             )
         except RewindRefused as refused:
-            return _refusal_text(refused)
+            return _refusal_text(refused, msg)
         except SnapshotStoreError:
             return _REFUSAL_TEXT["store_unavailable"]
         except Exception as exc:

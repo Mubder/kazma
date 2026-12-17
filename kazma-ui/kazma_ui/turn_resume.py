@@ -27,9 +27,13 @@ written over its interrupt, 2026-11-27), and never one of an archived chat
 (nobody is looking at it; ``chat_runs_end``), and never one whose chat or turn
 was forgotten since it started (``forget_journal.forgotten_since``): the
 forget took the receipts that answer a replay of what the turn sent, so it
-is closed as Stop closes it, at the start pass and on Continue, whichever
-came first (the review-6 finding L1). An archived chat's cut turn is
-ended instead -- its checkpoint marked abandoned, Running work listing it
+is closed as Stop closes it, at the start pass (a runtime task's too) and on
+Continue, whichever came first (the review-6 finding L1). A forget that lands
+after Continue's check is caught where the replay would send: each call the
+continued turn admits asks again under the receipts' write lock, the lock the
+forget takes them under (``effect_journal.resumed_cut_turn``; review 7). Its
+words are the catalog's, in the language of the cut turn's message. An
+archived chat's cut turn is ended instead -- its checkpoint marked abandoned, Running work listing it
 "The chat was archived", and the chat saying why in the reader's language
 (``chat_runs_end._say_cut_turn_ended``) -- as archiving a chat ends the cut
 turn it has: un-archived, the chat says why its turn is not offered (the
@@ -83,10 +87,21 @@ class CutTurn:
         return not self.unknown
 
 
-#: What Continue answers for a cut turn whose chat or turn was forgotten.
-_FORGOTTEN_WORDS = ("This chat was forgotten after a restart cut its turn off, so the turn was closed: "
-                    "nothing of it runs again.")
-_FORGET_UNREAD_WORDS = "Whether this chat was forgotten could not be read right now; try again."
+#: Why a cut turn does not go on after a forget (:func:`_closed_if_forgotten`),
+#: and the catalog words Continue answers it with (:func:`_forget_words`).
+_FORGOTTEN = "forgotten"
+_FORGET_UNREAD = "unread"
+_FORGET_WORDS = {_FORGOTTEN: "task.cut_turn_forgotten", _FORGET_UNREAD: "task.cut_turn_forget_unread"}
+
+
+def _forget_words(why: str, turn: CutTurn) -> str:
+    """What Continue answers for *turn* not going on because of a forget, in
+    the language of the turn's message (both when it says none)."""
+    from kazma_core.language_lock import in_their_language
+    from kazma_ui.i18n import t
+
+    key = _FORGET_WORDS[why]
+    return in_their_language(turn.user_text, t(key, "en"), t(key, "ar"))
 
 
 def _forgotten_since_cut(turn: CutTurn) -> bool:
@@ -102,8 +117,9 @@ async def _closed_if_forgotten(graph: Any, turn: CutTurn) -> str:
     """Close *turn* when its chat or the turn was forgotten since it started
     -- no longer offered, ended in its checkpoint as Stop ends it
     (``turn_abort.mark_turn_abandoned``), its reply row closed -- and say
-    why; "" when it was not (it may go on). A journal that cannot be read
-    leaves it as it is and says so: it does not go on on a guess."""
+    why (:data:`_FORGOTTEN`); "" when it was not (it may go on). A journal
+    that cannot be read leaves it as it is (:data:`_FORGET_UNREAD`): it does
+    not go on on a guess."""
     from kazma_core.db.pg_helpers import store_errors
 
     try:
@@ -111,7 +127,7 @@ async def _closed_if_forgotten(graph: Any, turn: CutTurn) -> str:
     except (*store_errors(), LookupError):
         logger.warning("[turn_resume] whether thread=%s's chat was forgotten cannot be read; its cut turn does "
                        "not go on", turn.thread_id[:12], exc_info=True)
-        return _FORGET_UNREAD_WORDS
+        return _FORGET_UNREAD
     if not forgotten:
         return ""
     from kazma_ui.hitl_answerers import as_the_asker
@@ -125,7 +141,7 @@ async def _closed_if_forgotten(graph: Any, turn: CutTurn) -> str:
     await asyncio.to_thread(close_reply_turn, turn.thread_id)
     logger.warning("[turn_resume] thread=%s: its chat or turn was forgotten after a restart cut it off; the "
                    "turn is closed, never continued", turn.thread_id[:12])
-    return _FORGOTTEN_WORDS
+    return _FORGOTTEN
 
 
 def register_chat_app_continuer(continuer: Any) -> None:
@@ -427,14 +443,20 @@ async def _stop_task_of_one_who_left(thread_id: str, whose: Any, led: Any) -> No
 async def continue_turn(graph: Any, turn: CutTurn, *, drive: Any = None) -> tuple[bool, str]:
     """Continue *turn* from its checkpoint. ``(started, words)``. *drive* runs
     a web turn into its journal (``_drive_graph_to_journal`` by default)."""
+    from kazma_core.agent.effect_journal import resumed_cut_turn
+
     from kazma_ui.active_turns import register_turn, running_turns
 
     if turn.thread_id in running_turns():
         return False, "The turn is already running."
     closed = await _closed_if_forgotten(graph, turn)
     if closed:
-        return False, closed
+        return False, _forget_words(closed, turn)
     config = {"configurable": {"thread_id": turn.thread_id, "checkpoint_ns": ""}}
+    # Its calls ask again, under the receipts' write lock, whether the chat
+    # was forgotten since: a forget after the check above never lets a replay
+    # send again (the review-7 finding L1).
+    resumed = resumed_cut_turn(turn.thread_id, since=turn.started or turn.at, turn_uid=turn.turn_uid)
     if turn.platform in _CHAT_APPS:
         if _continuer is None or not turn.target.startswith(f"{turn.platform}:"):
             return False, "The chat app this turn belongs to is not connected."
@@ -445,7 +467,7 @@ async def continue_turn(graph: Any, turn: CutTurn, *, drive: Any = None) -> tupl
             return False, refusal
         from kazma_ui.hitl_answerers import as_the_asker
 
-        with as_the_asker(whose):
+        with as_the_asker(whose), resumed:
             task = asyncio.create_task(_continuer(thread_id=turn.thread_id, resume_config=config,
                                                   platform=turn.platform, target_id=turn.target,
                                                   user_text=turn.user_text))
@@ -469,8 +491,9 @@ async def continue_turn(graph: Any, turn: CutTurn, *, drive: Any = None) -> tupl
             session = await asyncio.to_thread(lambda: get_session_manager().get_by_thread_id(turn.thread_id))
             session_id = getattr(session, "session_id", "") or ""
             reply_turn = await asyncio.to_thread(resolve_reply_turn, turn.thread_id, session_id)
-            task = asyncio.create_task(drive(graph, None, config, thread_id=turn.thread_id,
-                                             session_id=session_id, reply_turn_id=reply_turn))
+            with resumed:
+                task = asyncio.create_task(drive(graph, None, config, thread_id=turn.thread_id,
+                                                 session_id=session_id, reply_turn_id=reply_turn))
     register_turn(turn.thread_id, task)
     _left.pop(turn.thread_id, None)
     logger.warning("[turn_resume] continuing thread=%s (%s) cut off by a restart", turn.thread_id[:12],
@@ -591,6 +614,15 @@ async def _continue_running_task(
     # write. A turn that starts meanwhile is not parked on its own call's
     # receipt, and one that started before is left.
     since = float(led.task_created_at or 0.0) or _created_epoch(values.get("created_at"))
+    # A task whose chat or turn was forgotten since it started is closed --
+    # never parked, asked about in its chat, re-attached or continued: the
+    # forget took the receipts that answer a replay of what it sent (the
+    # review-7 finding L1, as the legacy pass and Continue close a cut turn).
+    # One that cannot be read is left as it is, never continued on a guess.
+    probe = CutTurn(thread_id=tid, at=float(led.updated_at or time.time()), next=(),
+                    turn_uid=str(values.get("turn_uid") or ""), started=since)
+    if await _closed_if_forgotten(graph, probe):
+        return 0
 
     asker = whose if not identity_unread else None
 
@@ -809,10 +841,10 @@ async def _resume_pass(graph: Any, checkpointer: Any, only: set[str] | None, def
             if not started:
                 logger.info("[turn_resume] thread=%s, cut off by a restart, is not continued: %s",
                             turn.thread_id[:12], words)
-                if words == _FORGET_UNREAD_WORDS:
+                if words == _forget_words(_FORGET_UNREAD, turn):
                     _left[turn.thread_id] = turn  # the person's Continue asks again
         else:
-            if await _closed_if_forgotten(graph, turn) == _FORGOTTEN_WORDS:
+            if await _closed_if_forgotten(graph, turn) == _FORGOTTEN:
                 continue  # forgotten since: closed, never offered
             _left[turn.thread_id] = turn
             logger.warning("[turn_resume] thread=%s was cut off by a restart while %s ran; its effect is "

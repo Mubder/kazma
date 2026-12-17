@@ -51,8 +51,8 @@ import sqlite3
 import threading
 import time
 import uuid
-from collections.abc import Awaitable, Callable
-from contextlib import closing
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
@@ -142,6 +142,10 @@ EFFECT_JOB_KEY = "effect_job"
 
 #: The dispatch a delegation call now running is keyed by (:func:`delegation_scope`).
 _DELEGATION_SCOPE: ContextVar[str] = ContextVar("kazma_delegation_scope", default="")
+
+#: A turn a restart cut, now continued (:func:`resumed_cut_turn`): ``(thread,
+#: since, turn uid)``.
+_RESUMED: ContextVar[tuple[str, float, str] | None] = ContextVar("kazma_resumed_cut_turn", default=None)
 
 #: What a person answers on a repeat card (``graph_tool_worker``): about an
 #: earlier action whose outcome is unknown, "again" (run this call once),
@@ -654,6 +658,9 @@ class _EffectJournal:
                 # this call's own receipt are one step for every process.
                 conn.execute("BEGIN IMMEDIATE")
                 own = conn.execute("SELECT 1 FROM tool_effects WHERE effect_id = ?", (effect_id,)).fetchone()
+                if own is None and _forgotten_while_resumed(thread_id):
+                    raise EffectUncertain("The chat was forgotten while its cut turn was continued; dispatch was "
+                                          "withheld.", kind="withheld")
                 now = time.time()
                 context = (fence.turn_at, fence.process, fence.occurrence, fence.destination,
                            fence.turn_uid, fence.task, fence.step, fence.job, fence.person) if fence else (
@@ -1392,6 +1399,42 @@ def _job_states(path: Path, thread_id: str, tool: str, space: str) -> dict[str, 
         if isinstance(result, dict) and not result.get("effect_uncertain") and not result.get("not_run"):
             out[str(effect_id)] = _job_stands(tool, result) or "stands"
     return out
+
+
+@contextmanager
+def resumed_cut_turn(thread_id: str, *, since: float, turn_uid: str = "") -> Iterator[None]:
+    """The block continues a turn of *thread_id* a restart cut
+    (``kazma_ui.turn_resume``); a task started in it carries it. Each new
+    receipt it admits asks first, inside the receipts' write lock -- the lock
+    a forget takes the chat's receipts under -- whether the chat or the turn
+    *turn_uid* was forgotten since *since* (``forget_journal.forgotten_since``):
+    a forget that lands after Continue's own check and before a replay never
+    lets the replay send again, its receipt gone (the review-7 finding L1).
+    A replay its receipt answers is not asked."""
+    token = _RESUMED.set((str(thread_id or ""), float(since or 0.0), str(turn_uid or "")))
+    try:
+        yield
+    finally:
+        _RESUMED.reset(token)
+
+
+def _forgotten_while_resumed(thread_id: str) -> bool:
+    """Whether a call of a continued cut turn (:func:`resumed_cut_turn`) of
+    *thread_id* comes after its chat or turn was forgotten -- also when that
+    cannot be read: never admitted on a guess. Blocking (the forget
+    journal)."""
+    resumed = _RESUMED.get()
+    if resumed is None or resumed[0] != thread_id:
+        return False
+    from kazma_core.db.pg_helpers import store_errors
+    from kazma_core.memory.forget_journal import forgotten_since
+
+    try:
+        return forgotten_since(thread_id, since=resumed[1], turn_uid=resumed[2])
+    except (*store_errors(), LookupError):
+        logger.warning("[effects] whether thread=%s's chat was forgotten cannot be read; its continued turn's "
+                       "call is withheld", thread_id[:12], exc_info=True)
+        return True
 
 
 def delegation_scope() -> str:

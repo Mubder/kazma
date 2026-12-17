@@ -2191,6 +2191,18 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "لم يُحسم: تعذّرت قراءته الآن. حاول مرة أخرى بعد قليل.",
         "en": "Not settled: it could not be read just now. Try again in a moment.",
     },
+    # A chat app's /fork refused the same way: the settle card is on the chat
+    # page and the Time Travel page (the gateway's /fork, review 7).
+    "chat.fork_app_effect_unknown": {
+        "ar": "⏸️ شيء أرسلته هذه المحادثة خارج كاظمه ربما تم وربما لم يتم، ولم يحسمه أحد بعد "
+              "(أو تعذّرت قراءة ذلك الآن)، فلم يُنشأ فرع. احسمه في صفحة المحادثة أو صفحة السفر عبر الزمن: "
+              "«تم إرساله» أو «تخطَّ» يحسمه، وكذلك «أرسله مرة أخرى» في بطاقته حين يُطلب مرة أخرى هنا. "
+              "ثم أنشئ الفرع.",
+        "en": "⏸️ Something this chat sent outside Kazma may or may not have happened, and nobody has settled it "
+              "yet (or that could not be read just now), so nothing was forked. Settle it on the chat page or the "
+              "Time Travel page: “It went out” or “Skip” settles it, and so does “Send it again” on its card "
+              "when it is asked for again here. Then fork.",
+    },
     "chat.move_take_out_ok": {
         "ar": 'انقلها',
         "en": 'Take out',

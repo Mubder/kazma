@@ -10,6 +10,9 @@
 * "Skip" on a card clears the chat's move / fork guard for those receipts
   (R7-2b), and the guard has its own settle card, answered by the person
   whose call it was or the space's owner (R7-2).
+* A forget that lands after Continue's own check never lets the continued
+  turn's replay send again; a runtime task of a forgotten chat is closed,
+  never parked; Continue says so in the catalog's words (L1).
 """
 
 from __future__ import annotations
@@ -23,18 +26,22 @@ import pytest
 from kazma_core.agent import effect_journal as journal
 from kazma_core.agent import task_ledger as tl
 
-from tests.test_repeat_card_asks_for_the_same_work import (  # noqa: F401 - plan, swarm and the hold are fixtures
+from tests.test_outside_actions_run_once import start_pass  # noqa: F401 - a fixture
+from tests.test_repeat_card_asks_for_the_same_work import (  # noqa: F401 - plan, swarm, the hold, cut_turn are fixtures
     _BRIEF,
     _EMAIL,
     _call,
     _cut,
+    _forget_the_chat,
     _receipt,
     _remotes,
     _restart,
     _run,
+    _settle as _turn_ended,
     _steps_hold_their_calls,
     _turn,
     _worker_state,
+    cut_turn,
     plan,
     swarm,
 )
@@ -471,3 +478,113 @@ async def test_r7_2_control_the_asker_settles_their_own_and_with_spaces_off_anyo
     gone = journal.settle_unknown("t", space="", receipts=[item["receipt"]], answer="skip", by="")
     assert not gone and gone.why == journal.ANSWER_GONE
 
+
+# ── L1: a forget that lands after Continue's own check ─────────────────────
+
+
+@pytest.mark.parametrize("forget", [True, False], ids=["forgotten-after-the-check", "control-not-forgotten"])
+async def test_l1_a_forget_after_continue_s_check_never_lets_the_replay_send_again(cut_turn, monkeypatch, forget):
+    """Continue checked the forget journal, found nothing, and started the
+    turn; the person forgot the chat before the replay reached the tool --
+    its receipts gone, the done send to Bob went a second time. Each call the
+    continued turn admits asks again, under the receipts' write lock (the
+    lock the forget takes them under). Control: not forgotten, the replay is
+    answered by its receipts and a new send of the turn runs."""
+    from kazma_ui import turn_resume
+
+    world = cut_turn
+    turn = await world.setup()
+    replay = turn_resume._continuer
+
+    async def forgotten_meanwhile(**kwargs: Any) -> None:
+        if forget:
+            _forget_the_chat()
+        await replay(**kwargs)
+        fresh = {**_turn("one"), "tool_calls_pending": world.pending}
+        world.new = await _run(world.executor, fresh, "c", {**_EMAIL, "to": "zed@example.org"}, "email_send")
+
+    monkeypatch.setattr(turn_resume, "_continuer", forgotten_meanwhile)
+    started, _words = await turn_resume.continue_turn(world.graph, turn)
+    assert started
+    await _turn_ended()
+    if forget:
+        assert world.executor.execute.await_count == 2, "the cut step's done send to Bob went again"
+        assert world.new == "HELD"
+    else:
+        assert world.executor.execute.await_count == 3 and world.new == {"content": "sent"}
+
+
+async def test_l1_a_forget_journal_that_cannot_be_read_withholds_the_continued_turn_s_send(cut_turn, monkeypatch):
+    from kazma_core.memory import forget_journal
+    from kazma_ui import turn_resume
+
+    world = cut_turn
+    turn = await world.setup()
+    replay = turn_resume._continuer
+
+    async def unread_meanwhile(**kwargs: Any) -> None:
+        journal.forget_thread_receipts("t")  # a forget's receipts went, and its journal cannot be read now
+        monkeypatch.setattr(forget_journal, "forgotten_since", Mock(side_effect=sqlite3.OperationalError("locked")))
+        await replay(**kwargs)
+
+    monkeypatch.setattr(turn_resume, "_continuer", unread_meanwhile)
+    assert (await turn_resume.continue_turn(world.graph, turn))[0]
+    await _turn_ended()
+    assert world.executor.execute.await_count == 2
+
+
+@pytest.mark.parametrize("forgotten", [True, False], ids=["forgotten", "control-not-forgotten"])
+async def test_l1_a_runtime_task_of_a_forgotten_chat_is_closed_never_parked_or_asked(start_pass, monkeypatch,
+                                                                                    forgotten):
+    """The runtime-task path parked a cut send of a chat forgotten since the
+    task started, asked about it in the chat, and offered Continue. It is
+    closed now, as the legacy pass and Continue close a cut turn."""
+    import asyncio
+
+    from kazma_core.agent import task_parking
+    from kazma_ui import reply_sink, turn_abort, turn_resume
+
+    abandoned = AsyncMock()
+    monkeypatch.setattr(turn_abort, "mark_turn_abandoned", abandoned)
+    monkeypatch.setattr(reply_sink, "close_reply_turn", Mock())
+    asked = AsyncMock()
+    monkeypatch.setattr(task_parking, "notify_origin", asked)
+    gate, started = asyncio.Event(), asyncio.Event()
+
+    async def cut(*args: Any) -> None:
+        started.set()
+        await gate.wait()
+
+    call = asyncio.ensure_future(journal.execute_effect(Mock(execute=cut), _turn("one"), _call("a", "email_send"),
+                                                        _EMAIL))
+    await started.wait()
+    if forgotten:
+        _forget_the_chat()
+    now = await start_pass.run()
+    call.cancel()
+    with pytest.raises((asyncio.CancelledError, journal.EffectUncertain)):
+        await call
+    if forgotten:
+        assert now.task_state == "running" and not now.waiting_on, now.waiting_on
+        assert abandoned.await_count == 1 and "t" not in turn_resume.cut_turns() and asked.await_count == 0
+    else:
+        assert now.task_state == "waiting" and now.waiting_on["kind"] == "effect_uncertain"
+        assert abandoned.await_count == 0 and "t" in turn_resume.cut_turns()
+    turn_resume._left.pop("t", None)
+
+
+@pytest.mark.parametrize(("said", "lang"), [("Email Bob the invoice", "en"), ("أرسل الفاتورة لبوب", "ar"),
+                                            ("", "both")])
+async def test_l1_continue_s_forget_words_are_the_catalog_s_in_the_turn_s_language(cut_turn, monkeypatch, said,
+                                                                                  lang):
+    from kazma_ui import turn_resume
+    from kazma_ui.i18n import t
+
+    world = cut_turn
+    turn = await world.setup()
+    turn.user_text = said
+    _forget_the_chat()
+    started, words = await turn_resume.continue_turn(world.graph, turn)
+    en, ar = t("task.cut_turn_forgotten", "en"), t("task.cut_turn_forgotten", "ar")
+    assert not started and en != ar
+    assert words == {"en": en, "ar": ar, "both": f"{ar}\n{en}"}[lang]
