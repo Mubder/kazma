@@ -504,6 +504,7 @@ class SettingsRouterBuilder:
                 CATALOG_AS_OF,
                 OVERRIDES_KEY,
                 PRICE_FIELDS,
+                catalog_preset,
                 details_for,
                 owner_details,
                 parse_overrides,
@@ -521,8 +522,7 @@ class SettingsRouterBuilder:
             listed = model_options(registry, details=False)
             for o in listed["options"]:
                 row = registry.get_provider(o["provider"]) or {}
-                known = details_for(o["provider"], o["model"], preset=str(row.get("preset") or ""),
-                                    store=config_store)
+                known = details_for(o["provider"], o["model"], preset=catalog_preset(row), store=config_store)
                 # The address the client is built with (the registry's own
                 # resolution), never the row's stored one: they differ for a
                 # row the registry resolves (2026-12-05 review).

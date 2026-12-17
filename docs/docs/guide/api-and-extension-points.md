@@ -225,7 +225,7 @@ approval for this thread (already resumed or expired)."}`. The frontend
 const resp = await fetch('/api/chat/stream', {
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ message: 'Hello', session_id: sess, model: 'gpt-4o-mini' }),
+  body: JSON.stringify({ message: 'Hello', session_id: sess, model: 'gpt-6.1-terra' }),
 });
 
 const reader = resp.body.getReader();
@@ -354,7 +354,7 @@ See [Skills, MCP & Tools → Configuring an MCP server](skills-mcp-and-tools#53-
 ### 4.6 Add a swarm worker
 
 ```bash
-kazma swarm worker add researcher --model deepseek-chat --provider deepseek --type in_process --role researcher
+kazma swarm worker add researcher --model deepseek-flash --provider deepseek --type in_process --role researcher
 ```
 
 Or via the API:
@@ -363,7 +363,7 @@ Or via the API:
 import httpx
 httpx.post("http://127.0.0.1:8000/api/swarm/workers", json={
     "name": "researcher",
-    "model": "deepseek-chat",
+    "model": "deepseek-flash",
     "provider": "deepseek",
     "worker_type": "in_process",
     "roles": ["researcher"],

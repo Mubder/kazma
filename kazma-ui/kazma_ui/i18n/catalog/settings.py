@@ -8397,8 +8397,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "AWS session token (optional)",
     },
     "settings.hub.bedrock_hint": {
-        "ar": "إذا تُركت فارغة يستخدم كاظمه بيانات اعتماد AWS على هذا الجهاز (متغيرات البيئة أو ملف بيانات الاعتماد المشترك أو دور IAM). ومعرّفات النماذج هي معرّفات Bedrock، مثل anthropic.claude-3-5-sonnet-20241022-v2:0.",
-        "en": "Left empty, Kazma uses the AWS credentials on this computer (environment, shared credentials file or an IAM role). Model ids are Bedrock's, such as anthropic.claude-3-5-sonnet-20241022-v2:0.",
+        "ar": "إذا تُركت فارغة يستخدم كاظمه بيانات اعتماد AWS على هذا الجهاز (متغيرات البيئة أو ملف بيانات الاعتماد المشترك أو دور IAM). ومعرّفات النماذج هي معرّفات Bedrock، مثل anthropic.claude-sonnet-5-5.",
+        "en": "Left empty, Kazma uses the AWS credentials on this computer (environment, shared credentials file or an IAM role). Model ids are Bedrock's, such as anthropic.claude-sonnet-5-5.",
     },
     "settings.hub.azure_endpoint": {
         "ar": "عنوان Azure",
@@ -8695,6 +8695,26 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.model_details_price_source_catalog": {
         "ar": "كتالوج كاظمه، بتاريخ {date}",
         "en": "Kazma's catalog, as of {date}",
+    },
+    "settings.model_details_price_source_catalog_ended": {
+        "ar": "كتالوج كاظمه، بتاريخ {date}؛ انتهى هذا السعر في {ended}",
+        "en": "Kazma's catalog, as of {date}; this price ended on {ended}",
+    },
+    "settings.model_details_stops_on": {
+        "ar": "يتوقّف المزوّد عن تقديمه في {date}",
+        "en": "Its provider stops serving it on {date}",
+    },
+    "settings.model_details_stopped_on": {
+        "ar": "لم يعد المزوّد يقدّمه منذ {date}",
+        "en": "No longer served since {date}",
+    },
+    "settings.model_details_stopped": {
+        "ar": "لم يعد المزوّد يقدّمه",
+        "en": "No longer served",
+    },
+    "settings.hub.models_stopped": {
+        "ar": "لم يعد هذا المزوّد يقدّم النماذج التالية، فاختر غيرها:",
+        "en": "This provider no longer serves these models. Choose others:",
     },
     "settings.model_details_price_unknown_note": {
         "ar": "لا تستطيع حدود الإنفاق اليومية بالدولار حساب تكلفة هذا النموذج، فلا تسري عليه إلا حدود الرموز.",

@@ -125,14 +125,18 @@ def _split_workers(raw: str) -> list[str]:
 # ---------------------------------------------------------------------------
 
 def _default_model() -> str:
-    """Return the active model from ModelRegistry, or a hardcoded fallback."""
+    """Return the active model from ModelRegistry, or the default of
+    :func:`_default_provider`'s fallback."""
+    from kazma_core.providers import default_model_for
+
+    fallback = default_model_for("deepseek")
     try:
         from kazma_core.model_registry import get_model_registry
 
         profile = get_model_registry().get_active_profile()
-        return profile.get("model", "deepseek-chat")
+        return profile.get("model") or fallback
     except (RuntimeError, ImportError):
-        return "deepseek-chat"
+        return fallback
 
 
 def _default_provider() -> str:

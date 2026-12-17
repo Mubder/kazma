@@ -127,6 +127,7 @@
     {"source": "docs/docs/reference/environment-variables-index.md", "site": null, "why": "a generated inventory of every KAZMA_* name and where the code reads it; the published environment-variables page is the readable one, and links here"},
     {"source": "docs/docs/ops/branch-protection.md", "site": null, "why": "maintainer-only: the GitHub ruleset of this repository"},
     {"source": "docs/docs/ops/website-metrics.md", "site": null, "why": "maintainer-only: how this repository sends kazma.ai its numbers"},
+    {"source": "docs/docs/ops/model-prices.md", "site": null, "why": "maintainer-only: how the model prices Kazma ships are read again each month"},
     {"source": "docs/docs/ops/website-sync.md", "site": null, "why": "maintainer-only: how kazma.ai is kept in step with this repository"},
     {"source": "docs/README.md", "site": null, "why": "the docs folder's own readme, for people browsing this repository"},
     {"source": "docs/FEATURES.md", "site": null, "watch": "claims", "why": "not a page: every claim on the site's own pages (both languages) must match it"},

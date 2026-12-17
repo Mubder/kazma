@@ -204,10 +204,15 @@ A call's cost is the model's own price, or it is shown as **unknown**:
    after the update moves your prices into Model details, and restoring an
    older settings backup puts its prices there too.);
 2. free, for a server on this computer or your network;
-3. the price table of the Anthropic and Bedrock clients, for the models they
-   name (a dated id such as `claude-sonnet-4-20250514` matches
-   `claude-sonnet-4`; a newer version never does);
-4. otherwise unknown: shown as "price unknown" in the chat, `$ —` on the
+3. the provider's own model list, when it states prices (OpenRouter);
+4. Kazma's own price list, for the models it names on the API the price was
+   read for (a dated id such as `claude-sonnet-4-20250514` matches
+   `claude-sonnet-4`; a newer version never does). Each price has the day it
+   was read from the maker's page, and Model details says it. A price whose
+   maker announced a change becomes the new one on its day, in UTC, without an
+   update. The list comes with each release and is read again every month:
+   [Model prices](../ops/model-prices.md);
+5. otherwise unknown: shown as "price unknown" in the chat, `$ —` on the
    chat's cost badge, a count of unpriced calls on the Dashboard and in
    `/cost`, and left out of the daily cost limit.
 
@@ -277,15 +282,16 @@ export AWS_SECRET_ACCESS_KEY=...
 # optional: AWS_SESSION_TOKEN for temporary credentials
 ```
 
-Model id examples: `anthropic.claude-3-5-sonnet-20241022-v2:0`,
+Model id examples: `anthropic.claude-sonnet-5-5`,
 `meta.llama3-1-70b-instruct-v1:0`.
 
 ### Google Gemini — `GeminiProvider`
 
 Vertex AI via Application Default Credentials (ADC). `base_url` is computed
-per project/location. Hardcoded model list: `gemini-2.5-flash`,
-`gemini-2.5-pro`, `gemini-2.0-flash`, `gemini-2.0-flash-lite`. See
-[quickstart](../guide/quickstart) for ADC setup.
+per project/location. Hardcoded model list, the ones Google serves in one
+region: `gemini-2.5-flash`, `gemini-2.5-pro`, `gemini-2.5-flash-lite`. With an
+AI Studio key the list is the key's own, and the default is
+`gemini-3.8-flash`. See [quickstart](../guide/quickstart) for ADC setup.
 
 An API key billed to Google Cloud credits is a different preset. The steps
 are in [Use your Google Cloud credits (Agent Platform)](../guide/google-cloud-credits.md).
@@ -316,7 +322,8 @@ come from:
    context length, output limit, input kinds, tool support and price; Groq,
    Mistral, vLLM and Gemini state context windows and limits;
 3. **Kazma's catalog**: whether well-known models see images and use tools,
-   and the vendor's own list price, on its own API only (dated).
+   and the vendor's own list price, on its own API only, with the day it was
+   read.
 
 A context window is the provider's own or yours, never a guess: the catalog
 holds no sizes. When a window is known, Kazma sends no more than it, and no
@@ -324,8 +331,8 @@ more than a known output limit.
 
 ## Choosing a model
 
-Models are named with their provider, `provider:model` (`openrouter:google/gemini-2.5-flash`,
-`groq:llama-3.3-70b-versatile`), so the same model name from two providers is
+Models are named with their provider, `provider:model` (`openrouter:google/gemini-3.8-flash`,
+`groq:openai/gpt-oss-120b`), so the same model name from two providers is
 two choices. A name alone still works: it goes to the provider in use when
 that one lists it.
 

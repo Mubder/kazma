@@ -52,7 +52,7 @@ mcp_servers:
 
 # Skill-specific config
 config:
-  default_model: openai/gpt-4o-mini
+  default_model: openai/gpt-6.1-terra
   max_retries: 3
   timeout_seconds: 30
 ```

@@ -257,8 +257,8 @@ Branch a saved step into a **new chat**; the original stays intact.
 🕰️ *Saved steps* (restore with `/replay <id>`, branch with `/fork <id>`):
 
 *turn 1*
-• `3f2a91bc` step 1 — 2026-10-14 09:30 — deepseek-chat
-• `8c41d0e7` step 2 — 2026-10-14 09:31 — deepseek-chat
+• `3f2a91bc` step 1 — 2026-10-14 09:30 — deepseek-flash
+• `8c41d0e7` step 2 — 2026-10-14 09:31 — deepseek-flash
 ```
 
 **Response (no steps):**
@@ -535,7 +535,7 @@ message role. It is the same report as the agent's `context_info` tool.
 Tokens: 9,214 / 1,000,000 (1%)
 Summarization threshold: 950,000 tokens (1% utilized)
 Workspace: /home/you/kazma/kazma-data/workspace
-Model: deepseek-chat  Provider: deepseek
+Model: deepseek-flash  Provider: deepseek
 ```
 
 **Response (`/context detailed`)** adds a line after the token count:
@@ -740,9 +740,9 @@ model. Elsewhere it lists every model, numbered.
 ```
 /model                       this chat's model, and the list
 /model 3                     this chat uses the third model of the list
-/model groq:llama-3.3-70b    this chat uses that model
+/model groq:openai/gpt-oss-120b  this chat uses that model
 /model reset                 this chat follows the default again
-/model default openrouter:google/gemini-2.5-flash
+/model default openrouter:google/gemini-3.8-flash
                              the install's default (admin)
 ```
 
@@ -751,13 +751,13 @@ asks you to name one.
 
 **Response (outside Telegram):**
 ```
-This chat uses the default, `deepseek:deepseek-chat`.
+This chat uses the default, `deepseek:deepseek-flash`.
 
 DeepSeek:
-  1. deepseek:deepseek-chat (this chat)
-  2. deepseek:deepseek-reasoner
+  1. deepseek:deepseek-flash (this chat)
+  2. deepseek:deepseek-v4-pro
 Groq:
-  3. groq:llama-3.3-70b-versatile
+  3. groq:openai/gpt-oss-120b
 
 `/model <number>` sets this chat's model; `/model reset` follows the default.
 ```

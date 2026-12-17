@@ -889,12 +889,12 @@ class ModelRegistry:
             # so the old `self._active_model or ...` sent whatever model was
             # active -- deepseek-chat to Anthropic for an Anthropic-pinned
             # swarm worker, a 404 classed permanent (audit 2026-10-26 AUD-015).
-            from kazma_core.providers import default_model_for
+            from kazma_core.providers import default_model_for_row
 
             effective_model = (
                 self._active_model_if_owned_by(provider_name)
                 or self.probe_model_for(provider_name)
-                or default_model_for(provider_name)
+                or default_model_for_row(entry, provider_name)
             )
         base_url, api_key = self.resolve_provider_credentials(provider_name)
         config = self._client_config(provider_name, base_url, api_key, effective_model, entry)
@@ -914,14 +914,13 @@ class ModelRegistry:
 
         fields: dict[str, Any] = {"base_url": base_url, "api_key": api_key, "model": model}
         row = entry if entry is not None else (self.get_provider(provider_name) or {})
-        from kazma_core.model_details import details_for
+        from kazma_core.model_details import catalog_preset, details_for
 
         if row.get("api_keys"):
             # A key that fails for its key gives way to the next (stage 4).
             fields["key_switch"] = lambda failed, exc, _p=provider_name: self.switch_provider_key(_p, failed, exc)
 
-        preset_id = str(row.get("preset") or "").strip().lower()
-        known = details_for(provider_name, str(model or ""), preset=preset_id, store=self._config_store)
+        known = details_for(provider_name, str(model or ""), preset=catalog_preset(row), store=self._config_store)
         # A model that writes less than the default limit is asked for no
         # more (a provider refuses a request over its model's limit).
         if known.max_output and known.max_output < LLMConfig.max_tokens:
@@ -935,6 +934,7 @@ class ModelRegistry:
             fields["input_cost_per_1m"] = price.input_per_1m
             fields["output_cost_per_1m"] = price.output_per_1m
             fields["cached_input_cost_per_1m"] = price.cached_input_per_1m
+            fields["next_price"] = price.then
         return LLMConfig.from_dict(fields)
 
     def _active_model_if_owned_by(self, provider_name: str) -> str:
@@ -1247,10 +1247,10 @@ class ModelRegistry:
                     problem = f"Google could not be reached ({type(exc).__name__})."
                 # A key that was refused, or no answer: never the built-in
                 # list in its place, named as found (FA-107).
-                from kazma_core.providers import GEMINI_MODELS
+                from kazma_core.providers import AI_STUDIO_MODELS
 
                 return DiscoveryResult.failed(
-                    "unreachable", problem, cached=cached or list(GEMINI_MODELS))
+                    "unreachable", problem, cached=cached or list(AI_STUDIO_MODELS))
 
             # Vertex AI has no /models endpoint: the built-in list is the answer.
             from kazma_core.providers import GEMINI_MODELS
@@ -1319,7 +1319,7 @@ class ModelRegistry:
         """What is known about *model* (a bare name or ``provider:model``):
         its provider's row decides whose list and catalog apply
         (kazma_core.model_details). Blocking: off the loop."""
-        from kazma_core.model_details import ModelDetails, details_for
+        from kazma_core.model_details import ModelDetails, catalog_preset, details_for
 
         named, bare = self.split_model_ref(model)
         row = self.get_provider(named) if named else self.find_provider_for_model(bare)
@@ -1328,8 +1328,7 @@ class ModelRegistry:
         if not bare:
             return ModelDetails()
         name = str((row or {}).get("name") or named or "")
-        preset = str((row or {}).get("preset") or "").strip().lower()
-        return details_for(name, bare, preset=preset, store=self._config_store)
+        return details_for(name, bare, preset=catalog_preset(row), store=self._config_store)
 
     def _prune_stale_selected_models(self, provider_name: str, discovered_ids: list[str]) -> None:
         """Prune any models in selected_models that are no longer discovered or manual."""

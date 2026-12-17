@@ -41,16 +41,21 @@ class TestBannerRenders:
 class TestStatusDisplay:
     """Status overview tests."""
 
-    def test_status_shows_model(self) -> None:
-        """Model name appears in status output."""
+    def test_status_shows_model(self, monkeypatch) -> None:
+        """Model name appears in status output: the configuration's, when no
+        model registry is running. (It passed against the registry's model
+        while kazma.yaml shipped gpt-4o-mini, which holds "gpt-4o".)"""
+        def no_registry():
+            raise RuntimeError("not initialised")
+
+        monkeypatch.setattr("kazma_core.model_registry.get_model_registry", no_registry)
         config = {
             "llm": {"model": "gpt-4o", "api_key": "sk-test"},
             "models": {"default": "gpt-4o", "router": "openai"},
             "connectors": {},
         }
         output = show_status(config=config)
-        assert "gpt-4o" in output
-        assert "Model:" in output
+        assert "Model:     gpt-4o\n" in output
 
     def test_status_shows_tools(self) -> None:
         """Tool count appears in status output."""
