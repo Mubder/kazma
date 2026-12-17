@@ -567,3 +567,37 @@ def test_a_reload_whose_saved_cursor_lagged_draws_each_reply_as_it_ended(
         finally:
             context.close()
             browser.close()
+
+
+def test_an_arabic_value_in_an_approvals_details_reads_in_its_own_order() -> None:
+    """The details box reads left to right, so "ملاحظات إصدار tasks-api v0.4"
+    stood with its last words on the right, where an Arabic reader starts."""
+    import html
+    import json
+    from pathlib import Path
+
+    from playwright.sync_api import sync_playwright
+
+    script = (Path(__file__).resolve().parents[2] / "kazma-ui/kazma_ui/static/js/bidi.js").read_text(encoding="utf-8")
+    shown = html.escape(json.dumps({"subject": "ملاحظات إصدار tasks-api v0.4"}, ensure_ascii=False, indent=2))
+    where = """() => {
+      const walk = document.createTreeWalker(document.querySelector('pre'), NodeFilter.SHOW_TEXT);
+      const at = {};
+      for (let n; (n = walk.nextNode());) for (const word of ['ملاحظات', 'tasks']) {
+        const i = n.data.indexOf(word); if (i < 0) continue;
+        const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + word.length);
+        at[word] = r.getBoundingClientRect().left;
+      }
+      return at['ملاحظات'] > at['tasks'];
+    }"""
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            pg = browser.new_page()
+            pg.set_content(f'<html dir="rtl" lang="ar"><body><pre dir="ltr">{shown}</pre></body></html>')
+            pg.add_script_tag(content=script)
+            assert not pg.evaluate(where), "the control: as it was, the first words are on the left"
+            pg.evaluate("() => { const b = document.querySelector('pre'); b.innerHTML = KazmaBidi.jsonValues(b.innerHTML.replace(/\"/g, '&quot;')); }")
+            assert pg.evaluate(where)
+        finally:
+            browser.close()

@@ -13,7 +13,7 @@ from typing import Any
 from kazma_core.agent.effect_journal import EffectUncertain, execute_effect
 from kazma_core.agent.raw_document_guard import raw_document_refusal
 from kazma_core.agent.graph_helpers import (
-    _format_hitl_message,
+    _hitl_message_parts,
     _resolve_tool_timeout,
     _summarize_args_for_hitl,
     truncate_tool_result,
@@ -1627,6 +1627,7 @@ async def tool_worker_node(
             from kazma_core.safety.github_follow import approval_text
 
             tools_payload = []
+            _message_note: str | None = None
             for tc in danger_tools:
                 _args = tc.get("arguments") or {}
                 item = {"id": tc.get("id"), "name": tc["name"], "args": _args}
@@ -1644,11 +1645,16 @@ async def tool_worker_node(
                 tools_payload.append(item)
             if len(danger_tools) == 1:
                 tc0 = danger_tools[0]
-                message = await asyncio.to_thread(  # the card's notes read settings (audit 2026-10-26 AUD-111)
-                    _format_hitl_message, tc0["name"], tc0.get("arguments") or {}
+                _call_line, _call_note = await asyncio.to_thread(  # the card's notes read settings (audit 2026-10-26 AUD-111)
+                    _hitl_message_parts, tc0["name"], tc0.get("arguments") or {}
                 )
+                message = f"{_call_line}\n{_call_note}" if _call_note else _call_line
                 primary_tool = tc0["name"]
                 primary_args = tc0.get("arguments") or {}
+                # Beside the arguments the line only repeats them: what is
+                # left of the message without it (card_notes.card_fields).
+                if isinstance(primary_args, dict) and primary_args and not tools_payload[0].get("login_lines"):
+                    _message_note = _call_note
             else:
                 names = ", ".join(tc["name"] for tc in danger_tools)
                 message = (
@@ -1828,6 +1834,7 @@ async def tool_worker_node(
                 "args": primary_args,
                 "tools": tools_payload,
                 "message": message,
+                **({"message_note": _message_note} if _message_note is not None else {}),
                 "jail_note": _jail,
                 "card_notes": _card_notes,
                 "card_lang": card_language(_user_text),

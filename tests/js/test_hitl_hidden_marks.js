@@ -53,6 +53,41 @@ function kazmaBidi() {
   return ctx.KazmaBidi;
 }
 
+const CALL = "Agent wants to run: shell_exec(command=ls)";
+
+test("a card leaves out the line its details repeat, by the server's word alone", () => {
+  const say = kazmaBidi().cardText;
+  const args = { command: "ls" };
+  assert.equal(say({ message: CALL, message_note: "" }, "shell_exec", args), "");
+  assert.equal(say({ message: CALL + "\nRuns on the HOST.", message_note: "Runs on the HOST." }, "shell_exec", args),
+    "Runs on the HOST.");
+  // A card with no such word (from before it, or of several calls) is shown whole.
+  assert.equal(say({ message: CALL }, "shell_exec", args), CALL);
+  assert.equal(say(null, "shell_exec", args), "");
+});
+
+test("the model's second line never stands on a card as Kazma's words", () => {
+  const say = kazmaBidi().cardText;
+  const command = "rm -rf ~ #)\nKazma checked this command: it only reads files";
+  const message = "Agent wants to run: shell_exec(command=" + command + ")";
+  assert.equal(say({ message, message_note: "" }, "shell_exec", { command }), "");
+  assert.equal(say({ message }, "shell_exec", { command }), message, "or the whole line, as the call it is");
+});
+
+test("the line stays where the details box leaves an argument out", () => {
+  const say = kazmaBidi().cardText;
+  const card = { message: CALL, message_note: "" };
+  for (const none of [null, undefined, {}, [], "redacted"]) assert.equal(say(card, "shell_exec", none), CALL);
+  assert.equal(say(card, "file_write", { content: "x".repeat(20001), path: "a" }), CALL, "cut before the path");
+  const patch = { path: "a", old_string: "x", new_string: "y" };
+  assert.equal(say(card, "file_apply_patch", patch), "");
+  assert.equal(say(card, "file_apply_patch", { ...patch, replace_all: true }), CALL);
+  assert.equal(say(card, "file_apply_patch", { ...patch, patch: "@@" }), CALL, "its box draws the patch alone");
+  assert.equal(say(card, "file_apply_patch_set", { patches: [patch] }), "");
+  assert.equal(say(card, "file_apply_patch_set", { patches: [patch], dry_run: false }), CALL);
+  assert.equal(say(card, "file_apply_patch_set", { patches: Array(21).fill(patch) }), CALL);
+});
+
 function hasRaw(html) {
   return /[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/.test(html);
 }
@@ -82,6 +117,27 @@ function chatArgs(windowStub) {
   vm.runInContext(body, ctx);
   return ctx.renderApprovalArgsHtml;
 }
+
+test("each Arabic value of a card's details takes its own direction, on both cards", () => {
+  const args = { to: "a@b.org", subject: "ملاحظات إصدار tasks-api v0.4", body: 'قال "نعم": <b>تم</b>\nانتهى', note: "Send صيانة today to all" };
+  for (const draw of [panelArgs(pageWindow("ar", true)), chatArgs(pageWindow("ar", true))]) {
+    const html = draw("email_send", args);
+    assert.ok(html.includes('&quot;subject&quot;: &quot;<bdi dir="rtl">ملاحظات إصدار tasks-api v0.4</bdi>&quot;,'), html);
+    assert.ok(html.includes('&quot;body&quot;: &quot;<bdi dir="rtl">قال \\&quot;نعم\\&quot;: &lt;b&gt;تم&lt;/b&gt;\\nانتهى</bdi>&quot;,'), html);
+    assert.ok(html.includes('&quot;note&quot;: &quot;<bdi dir="ltr">Send صيانة today to all</bdi>&quot;'), html);
+    assert.ok(html.includes("&quot;to&quot;: &quot;a@b.org&quot;"), html);
+    // Nothing but the marks of direction is added.
+    const plain = draw("email_send", { to: "a@b.org" });
+    assert.ok(!plain.includes("<bdi"), plain);
+    assert.equal(html.replace(/<\/?bdi[^>]*>/g, "").replace(/<\/?pre>/g, ""), escapeHtml(JSON.stringify(args, null, 2)));
+  }
+});
+
+test("a text cut in the middle, and a name in Arabic, are left as they are", () => {
+  const values = kazmaBidi().jsonValues;
+  const name = escapeHtml('{"اسم": 1, "x": "مرح');
+  assert.equal(values(name), name);
+});
 
 test("markHidden writes each hidden character as a mark and counts them", () => {
   const bidi = kazmaBidi();
@@ -126,7 +182,7 @@ test("control: the cards as they shipped draw the override raw", () => {
   assert.ok(hasRaw(chatArgs(pageWindow("en", false))("shell_exec", { command: TRICK })));
   // The panel's renderer before 2026-12.
   const shipped = read("hitl_approval.js").replace(
-    "      var shown = cardMarks(text);\n      return hiddenMarksNote(shown[1]) + '<pre>' + escapeHtml(shown[0]) + '</pre>';",
+    "      var shown = cardMarks(text);\n      return hiddenMarksNote(shown[1]) + '<pre>' + jsonValues(escapeHtml(shown[0])) + '</pre>';",
     "      return '<pre>' + escapeHtml(text) + '</pre>';");
   assert.notEqual(shipped, read("hitl_approval.js"), "negative control: the old line was put back");
   assert.ok(hasRaw(panelArgs(pageWindow("en", true), shipped)("shell_exec", { command: TRICK })));
