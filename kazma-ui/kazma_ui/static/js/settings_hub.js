@@ -837,16 +837,40 @@
             return s ? _k('settings.model_details_source_' + s, s) : '';
         },
 
+        /** A day Kazma's price list states (YYYY-MM-DD), the page's way: as
+         *  the list writes it, an Arabic line turns it round. */
+        modelPriceDay(day) {
+            const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(day || ''));
+            return d && window.KazmaFormat
+                ? window.KazmaFormat.date(new Date(Number(d[1]), Number(d[2]) - 1, Number(d[3]))) : String(day || '');
+        },
+
         /** Where the price a call is charged at came from: your price, the
-         *  provider's list, Kazma's catalog (dated), or nothing (free on
-         *  your network says so itself; not known has its own note). */
+         *  provider's list, Kazma's catalog (with the day this price was
+         *  read, and that it ended when its maker named a last day and no
+         *  next price), or nothing (free on your network says so itself;
+         *  not known has its own note). */
         modelPriceSource(m) {
             const p = m && m.price;
             if (!p || p.source === 'local') return '';
             if (p.source === 'owner') return _k('settings.model_details_price_source_owner', 'your price');
             if (p.source === 'provider') return _k('settings.model_details_price_source_provider', "the provider's list");
-            return _k('settings.model_details_price_source_catalog', "Kazma's catalog, as of {date}",
-                { date: this.modelDetailsCatalogAsOf });
+            const date = this.modelPriceDay(m.price_read_on || this.modelDetailsCatalogAsOf);
+            return m.price_ended
+                ? _k('settings.model_details_price_source_catalog_ended',
+                    "Kazma's catalog, as of {date}; this price ended on {ended}",
+                    { date: date, ended: this.modelPriceDay(m.price_ended) })
+                : _k('settings.model_details_price_source_catalog', "Kazma's catalog, as of {date}", { date: date });
+        },
+
+        /** That a model's provider stopped serving it, or the day it will
+         *  (Kazma's list, kazma_core.model_prices.has_stopped), or nothing. */
+        modelEndLine(m) {
+            if (!m || (!m.stopped && !m.stops_on)) return '';
+            const date = this.modelPriceDay(m.stops_on);
+            if (!m.stopped) return _k('settings.model_details_stops_on', 'Its provider stops serving it on {date}', { date: date });
+            return date ? _k('settings.model_details_stopped_on', 'No longer served since {date}', { date: date })
+                : _k('settings.model_details_stopped', 'No longer served');
         },
 
         modelDetailFlag(v) {

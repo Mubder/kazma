@@ -639,3 +639,32 @@ def test_an_arabic_value_in_an_approvals_details_reads_in_its_own_order() -> Non
             assert pg.evaluate(where)
         finally:
             browser.close()
+
+
+def test_a_name_in_the_other_language_stands_on_the_pages_side() -> None:
+    """Chrome knows ``match-parent`` only as ``-webkit-match-parent``. Alone,
+    the line was dropped, and an English chat name in the Arabic page stood
+    on the left of its button, its own start, not the page's."""
+    import re
+    from pathlib import Path
+
+    from playwright.sync_api import sync_playwright
+
+    css = (Path(__file__).resolve().parents[2] / "kazma-ui/kazma_ui/static/css/kazma.css").read_text(encoding="utf-8")
+    rules = re.findall(r"[^;{}]*text-align:\s*match-parent", css)
+    assert rules and css.count("text-align:-webkit-match-parent;") == len(rules), "each one needs the form Chrome reads"
+    alone, both = "text-align:match-parent", "text-align:-webkit-match-parent;text-align:match-parent"
+    page_html = ('<html dir="rtl"><body><div style="width:400px;text-align:start">'
+                 '<bdi dir="ltr" style="display:block;{}">Release notes</bdi></div></body></html>')
+    right = """() => { const r = document.createRange(); r.selectNodeContents(document.querySelector('bdi'));
+      const box = document.querySelector('div').getBoundingClientRect(); return box.right - r.getBoundingClientRect().right; }"""
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            pg = browser.new_page()
+            pg.set_content(page_html.format(alone))
+            assert pg.evaluate(right) > 100, "the control: the name stood on the left"
+            pg.set_content(page_html.format(both))
+            assert pg.evaluate(right) < 2
+        finally:
+            browser.close()

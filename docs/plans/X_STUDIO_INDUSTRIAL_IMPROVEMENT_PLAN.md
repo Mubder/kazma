@@ -1,5 +1,209 @@
 # X Studio — accuracy, safety, reliability, and operator workflow
 
+## X Agent delivery plan (2026-12-15)
+
+Build on the existing X Studio, approval registry, Spaces, official X client,
+shadow evaluator and publication ledger. Keep the work local on
+`codex/x-agent` for Claude to review and land. The sections below this plan
+record the previous rollout.
+An unchecked item here needs implementation or verification.
+
+### 1. Safe publication
+
+- [x] Confirm the exact account, audience, action, target, attachments, text
+  and schedule. Continue a thread only by explicit choice. Reject stale edits
+  and account changes. Remove misleading engagement actions.
+- [x] Keep inconclusive remote outcomes uncertain. Test a lost response,
+  conflicting targets, media, reposts, partial threads, restarts and restores.
+- [x] Apply the same ordered controls across Studio, chat, scheduled work,
+  threads, automatic replies and generic writes. Recheck before dispatch,
+  including after authentication. Keep hard stops and one-time approvals.
+- [x] Store bilingual publishing holds with stable codes in Activity. Unavailable
+  audit storage logs a warning. The refusal still stands.
+- [x] Keep a separate receipt during audit-store outages. Group legacy
+  account, scheduling, approval, source, quota and policy holds under
+  bilingual codes. Simulate lost confirmation and unavailable stores.
+- [x] Add scoped pauses, normal/watch/crisis policies, quiet hours, blackouts,
+  reviewed holding statements and a resume flow that never drains stale work.
+- [x] Gate automated AI replies on account-specific X permission, disclosure,
+  recipient intent, immediate bilingual opt-outs by X user ID, one reply per
+  interaction, allowed subject and current qualification. Keep automated likes off.
+
+### 2. Operator experience
+
+- [x] Today, Inbox, Studio, Calendar, Agent, Insights, Activity and Settings
+  share one account context. Preserve existing deep links. Keep evaluation in
+  Agent testing. Show errors and remediation separately from empty results.
+- [x] Guided setup offers personal, brand, support, community, research,
+  official and custom jobs. Choose knowledge, language, voice, model and
+  limits, and run examples without sending. Keep advanced settings and
+  one subject editor.
+- [x] Persist independent reply ceilings for all seven jobs. Require review
+  for the connected account and a separate evaluation and activation.
+- [ ] Verify each production capability for the actual account.
+- [x] Track time to first draft after connection. Exercise keyboard navigation,
+  mobile, both themes, English and Arabic including mixed text offline.
+- [ ] Measure the five-minute target with human operators and a connected model.
+
+### 3. Agent behavior
+
+- [x] Route by intent and context. Escalate recognized sensitive cases before drafting
+  with priority, owner, deadline, notification, notes and resolution history.
+- [x] Group unanswered questions by subject. Let operators mark language,
+  tone and factual issues when declining a draft. Link to the relevant editor.
+- [x] Turn supported bilingual voice instructions into reviewable changes.
+  Preview source language, English, bilingual, formal Arabic, Kuwaiti, Saudi,
+  Emirati, Gulf and Egyptian voices.
+- [x] Combine language, length and formality requests in English, Arabic and
+  mixed scripts. Reject unsupported or conflicting clauses as a whole.
+- [ ] Measure sarcasm, negation and mixed-script behavior with real
+  human-reviewed cases.
+- [x] Check library evidence on replies and the ordered workspace reference
+  list on linked proposals. Hold affected bookings when source versions,
+  access, subject policy or freshness no longer match.
+- [x] Select passages from indexed documents and saved websites. Review,
+  correct and withdraw dated facts, releases and writing preferences for a
+  verified account. Keep preferences out of verification evidence.
+
+### 4. Publishing
+
+- [x] Verify media capabilities per account, preview uploads and alt text,
+  bind immutable attachments, handle expiry and recover interrupted uploads.
+- [x] Split threads using weighted limits and optional Arabic numbering.
+  Review ordered content and resume safely. Support a timezone-aware calendar,
+  confirmed occasions and campaign plans with objectives, budget estimates,
+  revisions, partial recovery, cancellation and reports.
+
+### 5. Operations
+
+- [x] Provide a daily briefing in Today and optional approved delivery to chat.
+  Measure review decisions, response times, language issues, source gaps,
+  usage, known cost, reliability and holds from local records.
+- [x] Offer an explicit budgeted read of public post metrics and verify
+  authorship, Space and account continuity. Preserve missing counts.
+- [x] Measure explicit human ratings for factual support, language and tone
+  on held-out candidates. Show coverage separately from engagement and approvals.
+- [x] Enforce opt-in Space retention for closed conversation content,
+  feedback, notices and linked evaluation cases. Keep later expiry and
+  opt-outs across restore over this installation. Exercise fault injection
+  with isolated X and model transports.
+- [ ] Verify external backup expiry, independent audit retention and
+  recovery without the original installation against the operator's policy.
+
+### 6. Controlled autonomy
+
+- [x] Compare recorded configurations and replay cases in shadow. Separate tuning
+  and held-out conversations. Keep human attestation, 200 cases, 40 per
+  language, five per required category, 50 eligible predictions, 98% precision,
+  zero critical errors and 14-day expiry. Keep activation separate.
+- [x] Record focused tests, affected browser tests, handoff and outstanding
+  operator evidence and rollback instructions. No live
+  deployment, publishing, generated human labels or automatic activation.
+
+### Local review record
+
+The owner requires local commits with hooks enabled. Claude handles landing.
+The current verification scope excludes the network, providers, running
+servers, publishing, deployment and CI. The original Linux and full browser
+checks remain outstanding. No one should infer readiness to enable automation
+from these local results.
+
+- Setup has seven starting choices. Their saved limits can narrow subject
+  authority. A preset never enables automation. A voice request
+  recognizes a limited bilingual vocabulary. Unsupported input makes no change.
+- Audience means the last account visibility returned by X. An unknown
+  audience is labelled as such. Changes on X without re-verification remain
+  outside local detection.
+- The offline browser test loads local templates and Alpine with no server.
+  It checks the tabs and guided flow in English and Arabic at 375 and 1280
+  pixels, both themes, from a simulated verified account through a simulated
+  first preview. The five-minute threshold in that fixture is a regression
+  check. Human setup time remains unmeasured.
+- Campaigns support one working plan per operator and space, up to 12 text
+  posts and an optional planning rate. Booking and cancellation apply to
+  individual posts. Closing a plan keeps its existing reservations active.
+- Daily delivery is off by default. It uses only counts in the owner's space
+  and a 15-minute local delivery window. An ambiguous result ends that day's
+  attempt. No message was sent to a real channel during verification.
+- Archive hides local history. An optional, separately confirmed Space
+  setting expires closed conversations after 30, 90, 180 or 365 days.
+  Deduplication, suppression keys and uncertain sends remain protected.
+  Older backup files, exported reports, published content and the separate
+  API audit are outside this deletion. Restoring over an existing installation
+  reapplies the later protections available there.
+- The media receipt tests exercise isolated fake transfers, known expiry,
+  missing lifetime, credentials, Space changes, cancellation and response loss.
+  A successful upload proves only that transfer. The browser accepts JPEG and
+  PNG. Interrupted uploads stay held. No production capability is attested.
+- Today and Insights use local records until an operator requests public
+  counts in Insights. Model costs exclude unpriced calls,
+  earlier attempts and separate previews. Review counts describe operator
+  decisions. They cannot establish the correctness of an answer.
+- Scope and role checks cover the element that authorizes each action. Review
+  the shared pause, consent, reply ledger, shadow and delegated-approval changes
+  together. Existing release reports require a new fingerprint. Original
+  conversation IDs are checked against this space's tuning history again at
+  qualification. Independent review is still needed for any external corpus.
+- The additional random-ID regression and its negative control took 0.09 s
+  under Node in the Tier 2 JS suite. No hook was added.
+
+### Local checks for Claude
+
+Review local `codex/x-agent` against `main` at `c4a516806`. The combined
+checks started at `812e0ad38`. Two additional checks found a missing Space
+transfer rule for governance and a request limit below the shared middleware
+minimum. Commits `c40633999` and `84cf3e5ec` corrected those declarations.
+The integration checks below were rerun after both fixes. Later changes are
+documentation only. All commits used the repository hooks.
+
+| Local check | What passed |
+|---|---|
+| Focused offline pytest | 1,232 tests in 333.92 s across 67 top-level X test files, nine offline browser scenarios, Scheduled API, approvals, translations, settings restore, store rules, restore protection, X feature grants and twelve Space route cases |
+| Static checks | 87 tests in 159.14 s in `tests/test_static_gates.py` |
+| Integration checks after the fixes | 34 tests in 29.66 s covering route roles, request limits, settings scopes, Space transfers, store registration and retention |
+| JavaScript | All seven `tests/js/test_x*.js` scripts and `tests/js/test_random_ids.js` under Node |
+
+The single pytest warning concerns Starlette's deprecated AnyIO alias.
+The offline suite uses in-process requests, simulated X and model responses
+and local templates. It does not establish production performance, platform
+permissions, account access or real-world accuracy. The full prepush suite,
+the server-backed browser tests, Linux checks and CI remain outstanding.
+
+Review the following failure paths together before landing.
+
+| Review area | Evidence to inspect |
+|---|---|
+| Publication | In `tests/test_x_publication_service.py`, the signer changes after authentication. No simulated request leaves. An uncertain outcome keeps its reservation. |
+| Campaign | `tests/test_x_studio.py` checks slot ownership and revisions. `tests/e2e/test_x_offline_pages.py` simulates a lost booking response and resumes from the report. |
+| Audience | `tests/test_x_auto_reply.py` covers cached verification and a withdrawal in the same batch. `tests/test_x_consent.py` covers the verified username and subject permissions. |
+| Evaluation | `tests/test_x_qualification.py` checks tuning after export, duplicate identities, accuracy thresholds and expiry. `tests/test_x_datasets.py` rejects comparisons with mismatched inputs. |
+| Human review | `tests/test_x_briefing.py` separates explicit feedback from generated content. `tests/test_x_reply_history.py` keeps unresolved work visible. |
+| Sources and job authority | `tests/test_x_drafting_references.py` checks changed passages, expired notes and revoked approvals. `tests/test_x_consent.py` checks account switches, job ceilings and stale revisions. |
+| Audit outage | `tests/test_x_governance.py` simulates failure before and after commit, then reopens both stores. A double outage preserves the refusal and records an error in the log. |
+| Retention | `tests/test_x_reply_history.py` restores a pre-expiry copy. `tests/test_x_datasets.py` simulates interrupted cleanup, prevents reimport and preserves the other Space's case. |
+| Insights | `tests/test_x_publication_service.py` exercises wrong authors, duplicate IDs, access denial and changed credentials. `tests/e2e/test_x_offline_pages.py` distinguishes missing values from zeroes. |
+
+### Evidence still needed before production use
+
+Keep the production hold in place. Record the following separately from the
+local code review. No production measurements are supplied by these tests.
+
+| Decision | Evidence to collect under separate authorization |
+|---|---|
+| Account capabilities | Verified account, Space, verification date, visibility, allowed reads and denials, posting and media evidence. Record each capability separately. |
+| Operator setup | English and Arabic runs from verified connection to the first usable draft. Capture elapsed seconds, assistance, keyboard and screen reader issues, and failures against the five-minute target. |
+| Automatic replies | Administrator confirmation of written permission and disclosure. Independent human labels and actual shadow outcomes for the current fingerprint. Inspect sarcasm, negation, mixed scripts, unsupported facts and opt-outs before deciding on a limited rollout. |
+| Recovery | Isolated restore against a known backup, evidence of later suppressions and expiry, reconciliation of unknown sends, and the agreed retention of independent logs and exported copies. |
+| Landing | Complete the full project checks, server-backed UI coverage, Linux and CI in an authorized environment. Review and landing belong to Claude. |
+
+For rollback, keep writes and the mentions poller off. Preserve publication
+receipts, unknown outcomes and opt-out records. Reverting application code to
+a version that ignores opt-outs or pauses cannot safely restore automation.
+Reconcile outstanding operations and review the account, policy and fresh
+human release evidence before explicitly re-enabling anything.
+
+## Previous X Studio rollout
+
 **Status:** Core text Studio engineering delivered; see the
 [execution record](X_STUDIO_EXECUTION.md) for verified behavior and remaining
 engineering/rollout gates. Automatic replies remain unqualified without real

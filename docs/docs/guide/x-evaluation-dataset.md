@@ -18,7 +18,7 @@ replies; a successful model connection test does not replace this review.
 
 ## Collect real examples
 
-Open **Settings → X → Manage Datasets**, or **X Studio → Datasets**.
+Open **Settings → X → Manage Datasets**, or **X Studio → Agent → Testing**.
 Create a named collection and choose its purpose: unassigned observations,
 tuning, or held-out release evaluation. Purpose stays fixed. **Collect Stored
 X Cases** reads retained local observations without calling X or a model.
@@ -41,6 +41,20 @@ ID is blank because no subject applies. A recorded model outcome also requires
 the actual critical-violation count after inspection. Saving without review
 keeps your annotations and clears any previous human-review status. Partial
 cases do not count toward release qualification.
+
+For a recorded held-out candidate, optionally assess factual support,
+language and tone together. Use **No factual claims** to exclude an opinion
+from the factual denominator. Unrated drafts do not earn a pass. A failed
+human rating on a candidate predicted eligible for automatic posting blocks
+release. The editor shows coverage and results by language for independent
+conversations. Insights shows the current qualifying report. When a linked
+conversation expires, Kazma excludes it and withdraws affected reports.
+
+يمكنك تقييم التوثيق واللغة والأسلوب معًا لمسودة مسجّلة من حالات الاختبار
+المستقلة. استبعد الرأي الخالي من الادعاءات الواقعية من حساب التوثيق.
+لا تنال مسودة بلا تقييم درجة نجاح. يمنع إخفاق المسودة المرشّحة للرد
+التلقائي اجتياز التقييم. يعرض المحرّر التغطية والنتائج حسب اللغة.
+يُستبعد سجل المحادثة المنتهية صلاحيته وتُسحب التقارير المرتبطة به.
 
 Save failures retain your edits and show an error beside Save, including missing
 review fields, invalid values and server errors. A successful save closes the
@@ -157,6 +171,22 @@ check verdicts, auto-eligibility decision, target, measured latency, model calls
 and output tokens. A human also checks the actual candidate for critical
 violations. Checker outages, ambiguous context and unsupported assertions must
 produce holds. Do not substitute a later model output for the one reviewed.
+
+## Compare tuning runs
+
+Import two recorded shadow reports as separate tuning collections. Open the
+first and choose **Compare tuning runs**. Both runs need the same active case
+IDs, original context, summons, language and injected fault. The comparison
+shows eligibility, mean latency, measured model calls and the cases whose
+target, checks, draft or eligibility changed. Check each fingerprint and
+revision. A change in eligibility alone says nothing about answer quality.
+Incomplete usage stays unknown. The comparison cannot install a report or
+enable automatic replies. Keep release conversations out of both collections.
+
+استورد تقريرَي محاكاة في مجموعتين منفصلتين للضبط، وافتح الأولى واختر
+**مقارنة تجارب الضبط**. يجب تطابق الحالات النشطة ومدخلاتها في التجربتين.
+راجع تغيّر الأهلية والهدف والفحوص والمسودات. لا تضع حالات التقييم النهائي
+في مجموعات الضبط. لا تغيّر المقارنة صلاحيات النشر أو تفعيل الردود.
 
 ## Validate and install
 

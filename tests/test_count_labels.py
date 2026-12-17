@@ -193,6 +193,8 @@ _NOT_A_COUNT = frozenset({
     "check",
     # Why an email was not sent, a whole sentence ("{why} انسخ ...", sign_in.mail_not_sent_now): never a count.
     "why",
+    # An X handle or a person's name ("@{who} asked for replies to stop", x_studio.opt_out_*): never a count.
+    "who",
 })
 
 

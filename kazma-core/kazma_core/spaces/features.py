@@ -403,6 +403,7 @@ SWITCH_DOORS: dict[str, tuple[str, ...]] = {
 #: and the tools whose work it does; the tenant middleware refuses it (403
 #: ``tool_off``) when any of them is off for the person.
 TOOL_ROUTE_DOORS: dict[tuple[str, str], tuple[str, ...]] = {
+    ("POST", "/api/x/media$"): ("x_upload_media",),
     ("POST", "/api/documents$"): ("document_import",),
     ("POST", "/api/documents/import$"): ("document_import",),
     ("POST", "/api/documents/jobs/{job_id}/retry$"): ("document_import",),
@@ -430,6 +431,7 @@ TOOL_ROUTE_DOORS: dict[tuple[str, str], tuple[str, ...]] = {
     ("POST", "/api/swarm/dispatch$"): ("dispatch_swarm",),
     ("POST", "/api/swarm/tasks/{task_id}/retry$"): ("dispatch_swarm",),
     ("POST", "/api/x/generate$"): ("x_draft_posts",),
+    ("POST", "/api/x/post-metrics$"): ("x_status",),
     ("POST", "/api/x/drafts/discard$"): ("discard_proposal",),
     ("POST", "/api/ide/write$"): ("file_write",),
     ("POST", "/api/ide/apply_patch$"): ("file_apply_patch",),
@@ -543,7 +545,10 @@ NOT_A_TOOL_DOOR: dict[tuple[str | None, str], str] = {
     ("POST", "/api/x/preview$"): "a preview: nothing is sent",
     ("POST", "/api/x/reply/preview$"): "a preview: nothing is sent",
     ("POST", "/api/x/reply/deny$"): "declining a reply",
+    ("POST", "/api/x/reply/handoff$"): "taking or resolving a private X case",
     ("POST", "/api/x/reply/poll$"): "reading new mentions now",
+    ("POST", "/api/x/reply/read-rest$"): "reading the mentions earlier polls left unread",
+    ("POST", "/api/x/reply/opt-out/lift$"): "undoing an opt-out read by mistake; no tool does it",
     ("POST", "/api/x/reply/model-test$"): "testing the reply model",
     ("POST", "/api/x/reply/policy/validate$"): "checking a reply policy",
     ("PUT", "/api/x/reply$"): "the reply bot's settings",
@@ -560,6 +565,7 @@ NOT_A_TOOL_DOOR: dict[tuple[str | None, str], str] = {
     ("POST", "/api/x/oauth2/start$"): "connecting the X account",
     ("POST", "/api/x/oauth2/sign-out$"): "disconnecting the X account",
     ("POST", "/api/x/resume$"): "the admin's resume of X after a stop",
+    ("PUT", "/api/x/governance$"): "the administrator's X publishing controls",
     ("POST", "/api/x/test$"): "testing the X connection",
     ("POST", "/api/x/entitlements$"): "probing what this X account may call",
 }

@@ -104,6 +104,11 @@ async def _audit(**fields: Any) -> None:
     from kazma_core.x_api.operation_context import current_operation_id
 
     fields["operation_id"] = current_operation_id()
+    if fields.get("action") in ("media_append", "media_alt_text"):
+        # Neither image bytes nor accessibility text belong in audit or backups.
+        body = fields.get("request_body") or {}
+        fields["request_body"] = {"segment_index": body.get("segment_index")} if "segment_index" in body else {}
+        fields["response_body"] = {}
     await asyncio.to_thread(log_x_event, **fields)
 
 
@@ -139,6 +144,18 @@ class XApiError(Exception):
         self.retry_after_seconds = retry_after_seconds
         self.rate_limit_reset = rate_limit_reset
         self.outcome = outcome or ("rejected" if 400 <= status < 500 else "unknown")
+
+
+class XWriteHeld(XApiError):
+    """A policy decision before HTTP dispatch must never become a network retry."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, outcome="not_sent")
+
+
+class XNothingUploaded(XApiError):
+    """The first request of an upload never left, or X refused it: X holds
+    nothing of the file, so the same file may be sent again."""
 
 
 #: An answer from X's OAuth 2.0 token endpoint is a few hundred bytes.
@@ -272,6 +289,14 @@ class XClient:
             async with httpx.AsyncClient(
                 timeout=timeout, follow_redirects=False, verify=await _shared_ssl_context()
             ) as client:
+                if method.upper() not in ("GET", "HEAD", "OPTIONS"):
+                    from kazma_core.x_api.account_binding import credential_revision
+                    from kazma_core.x_api.governance import transport_hold
+
+                    signed = credential_revision(self._creds) if auth == "user" else ""
+                    hold = await asyncio.to_thread(transport_hold, signed_revision=signed)
+                    if hold:
+                        raise XWriteHeld(hold)
                 resp = await client.request(method, url, headers=headers, json=json_body)
         except httpx.TimeoutException as exc:
             await _audit(
@@ -402,7 +427,7 @@ class XClient:
     async def verify_credentials(self) -> dict[str, Any]:
         data = await self._request(
             "GET",
-            "/2/users/me?user.fields=username,name,id",
+            "/2/users/me?user.fields=username,name,id,protected",
             audit_action="verify_credentials",
         )
         return data.get("data") or data
@@ -479,16 +504,25 @@ class XClient:
         attaches. Each step is one write, never retried."""
         if not str(alt_text or "").strip():
             raise XApiError("Alt text is required before an upload.", outcome="not_sent")
+        if len(alt_text.strip()) > 1000:
+            raise XApiError("Shorten alt text to 1,000 characters before uploading.", outcome="not_sent")
         if not data:
             raise XApiError("The file is empty.", outcome="not_sent")
-        started = await self._request(
-            "POST", "/2/media/upload/initialize",
-            json_body={"media_type": media_type, "total_bytes": len(data), "media_category": category},
-            audit_action="media_initialize", max_response=_MAX_READ_RESPONSE_BYTES,
-        )
+        try:
+            started = await self._request(
+                "POST", "/2/media/upload/initialize",
+                json_body={"media_type": media_type, "total_bytes": len(data), "media_category": category},
+                audit_action="media_initialize", max_response=_MAX_READ_RESPONSE_BYTES,
+            )
+        except XApiError as exc:
+            if exc.outcome not in ("not_sent", "rejected"):
+                raise
+            raise XNothingUploaded(str(exc), status=exc.status, transient=exc.transient, outcome=exc.outcome,
+                                   retry_after_seconds=exc.retry_after_seconds,
+                                   rate_limit_reset=exc.rate_limit_reset) from exc
         media = started.get("data") or {}
         media_id = str(media.get("id") or "")
-        if not media_id.isascii() or not media_id.isdigit():
+        if not media_id.isascii() or not media_id.isdigit() or len(media_id) > 20:
             raise XApiError("X did not give the upload an id.", outcome="unknown")
         import base64
 
@@ -515,16 +549,24 @@ class XClient:
                 audit_action="media_status",
             )
             info = (status.get("data") or {}).get("processing_info") or {}
+        if info and info.get("state") not in ("succeeded", "failed"):
+            raise XApiError("X returned an unrecognized upload state. Check before continuing.", outcome="unknown")
         if info.get("state") == "failed":
             error = (info.get("error") or {}).get("message") or "X could not process the file."
             raise XApiError(f"X could not process the upload: {error}", outcome="rejected")
-        if alt_text.strip():
-            await self._request(
-                "POST", "/2/media/metadata",
-                json_body={"id": media_id, "metadata": {"alt_text": {"text": alt_text.strip()[:1000]}}},
-                audit_action="media_alt_text", max_response=_MAX_READ_RESPONSE_BYTES,
-            )
-        return {"media_id": media_id, "media_key": media.get("media_key"), "category": category}
+        await self.describe_media(media_id, alt_text)
+        expiry = (done.get("data") or {}).get("expires_after_secs", media.get("expires_after_secs"))
+        return {"media_id": media_id, "media_key": media.get("media_key"), "category": category,
+                "expires_after_secs": expiry if type(expiry) is int and expiry > 0 else None}
+
+    async def describe_media(self, media_id: str, alt_text: str) -> None:
+        """Set the description of an uploaded file. Nothing is transferred or
+        posted, and setting the same words again changes nothing."""
+        await self._request(
+            "POST", "/2/media/metadata",
+            json_body={"id": media_id, "metadata": {"alt_text": {"text": alt_text.strip()}}},
+            audit_action="media_alt_text", max_response=_MAX_READ_RESPONSE_BYTES,
+        )
 
     async def get_account(self, *, auth: str = "user") -> dict[str, Any]:
         """``GET /2/users/me`` with ``public_metrics``: the account's id,
@@ -584,6 +626,7 @@ class XClient:
         *,
         since_id: str = "",
         start_time: str = "",
+        end_time: str = "",
         max_results: int = 25,
         pagination_token: str = "",
     ) -> str:
@@ -596,11 +639,12 @@ class XClient:
         sid = str(since_id or "").strip()
         if sid:
             params.append(f"since_id={sid}")
-        start = str(start_time or "").strip()
-        if start:
-            from urllib.parse import quote
+        for name, moment in (("start_time", start_time), ("end_time", end_time)):
+            moment = str(moment or "").strip()
+            if moment:
+                from urllib.parse import quote
 
-            params.append(f"start_time={quote(start, safe='')}")
+                params.append(f"{name}={quote(moment, safe='')}")
         token = str(pagination_token or "").strip()
         if token:
             from urllib.parse import quote
@@ -647,15 +691,23 @@ class XClient:
         user_id: str,
         *,
         start_time: str = "",
+        end_time: str = "",
         max_results: int = 100,
+        max_pages: int = 3,
+        to_the_end: bool = False,
     ) -> tuple[list[dict[str, Any]], dict[str, Any], int]:
-        """Up to three pages of mentions. One read each.
+        """Up to *max_pages* pages of mentions, newest first. One read each.
 
         Asks for 100 posts. If X refuses that page size, the first page is
         read once more at 25. A later refusal is not retried here.
 
         A next token is followed only when ``result_count`` equals the size
-        asked for. A short page is the end, even when X sends a token.
+        asked for. A short page ends the read, even when X sends a token.
+        *to_the_end* follows every token until a page is empty: for going on
+        where an earlier read stopped, not for the quiet poll.
+
+        A read that ends with a token and a page that held something sets
+        ``includes["_kazma_more"]``: older mentions may be left unread.
         """
         size = max(5, min(100, int(max_results)))
         tweets: list[dict[str, Any]] = []
@@ -663,9 +715,10 @@ class XClient:
         includes: dict[str, Any] = {}
         token = ""
         pages = 0
-        while pages < 3:
+        more = False
+        while pages < max_pages:
             path = self._mentions_path(
-                user_id, start_time=start_time, max_results=size, pagination_token=token,
+                user_id, start_time=start_time, end_time=end_time, max_results=size, pagination_token=token,
             )
             try:
                 data = await self._read_context(path, action="read_mentions")
@@ -698,8 +751,11 @@ class XClient:
             count = meta.get("result_count")
             # A short page is the end. Live 2026-12-07: one old post, a token,
             # then an empty second read every poll.
-            if not token or type(count) is not int or count != size:
+            more = bool(token and page)
+            if not more or (not to_the_end and (type(count) is not int or count != size)):
                 break
+        if more:
+            includes["_kazma_more"] = True
         return tweets, includes, pages
 
     async def get_tweet(self, tweet_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -725,21 +781,42 @@ class XClient:
             self._canonical_includes(includes),
         )
 
-    async def get_public_metrics(self, tweet_ids: list[str]) -> dict[str, dict[str, Any]]:
+    async def get_public_metrics(self, tweet_ids: list[str], *, expected_author: str = "") -> dict[str, dict[str, Any]]:
         """``GET /2/tweets?ids=`` -- each post's public counts, ONE read for
         up to 100 posts (``public_metrics``: likes, reposts, replies, quotes,
         bookmarks, impressions). A post X no longer returns (deleted, not
         visible) is left out. Live 2026-10-20: asked for the last five posts'
         likes, the agent had no read for them and fetched each post's public
         page, which shows views only."""
-        ids = [str(t).strip() for t in tweet_ids if str(t).strip().isdigit()][:100]
+        ids = [str(t).strip() for t in tweet_ids if str(t).strip().isascii() and str(t).strip().isdigit()][:100]
         if not ids:
             return {}
+        fields = "public_metrics,author_id" if expected_author else "public_metrics"
         data = await self._request(
-            "GET", f"/2/tweets?ids={','.join(ids)}&tweet.fields=public_metrics",
+            "GET", f"/2/tweets?ids={','.join(ids)}&tweet.fields={fields}",
             audit_action="read_metrics",
         )
         posts = data.get("data") or []
+        if expected_author:
+            seen: set[str] = set()
+            result = {}
+            for post in posts if isinstance(posts, list) else [posts]:
+                if not isinstance(post, dict) or post.get("id") not in ids:
+                    continue
+                ident = post["id"]
+                if ident in seen:
+                    result.pop(ident, None)
+                    continue
+                seen.add(ident)
+                counts = post.get("public_metrics")
+                if post.get("author_id") != expected_author or not isinstance(counts, dict):
+                    continue
+                clean = {key: counts[key] for key in ("like_count", "retweet_count", "reply_count",
+                                                      "quote_count", "bookmark_count", "impression_count")
+                         if type(counts.get(key)) is int and 0 <= counts[key] < 2 ** 53}
+                if clean:
+                    result[ident] = clean
+            return result
         return {
             str(post.get("id")): dict(post.get("public_metrics") or {})
             for post in (posts if isinstance(posts, list) else [posts])
@@ -782,13 +859,17 @@ class XClient:
         end = min(end, time.time() - 15)
         base = (f"/2/users/{str(user_id).strip()}/tweets?max_results=100"
                 f"&start_time={quote(_rfc3339(start), safe='')}&end_time={quote(_rfc3339(end), safe='')}"
-                "&tweet.fields=created_at,text,note_tweet,entities,referenced_tweets")
+                "&tweet.fields=created_at,text,note_tweet,entities,referenced_tweets,attachments")
         posts: list[dict[str, Any]] = []
         token = ""
         for _ in range(3):
             path = base + (f"&pagination_token={quote(token, safe='')}" if token else "")
             data = await self._read_context(path, action="check_own_posts")
             page = data.get("data")
+            if data.get("errors") or not isinstance(data.get("meta"), dict) or (
+                page is not None and (not isinstance(page, list) or any(not isinstance(p, dict) for p in page))
+            ):
+                raise XApiError("X returned an incomplete timeline.", outcome="unknown")
             posts.extend(self._canonical_post(p) for p in (page if isinstance(page, list) else []))
             token = str((data.get("meta") or {}).get("next_token") or "")
             if not token:

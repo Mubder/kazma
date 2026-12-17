@@ -301,9 +301,13 @@ MOVE_RULES: dict[tuple[str, str], MoveRule] = {
     ("x_replies.db", "x_mentions_cursor"): _out("the reply bot answers the owner's account only"),
     ("x_replies.db", "x_closed_threads"): _out("the reply bot answers the owner's account only"),
     ("x_replies.db", "x_thread_permissions"): _out("the reply bot answers the owner's account only"),
+    ("x_replies.db", "x_reply_opt_outs"): _out("suppression belongs to the original X account"),
+    ("x_replies.db", "x_reply_opt_out_events"): _out("suppression belongs to the original X account"),
     ("x_replies.db", "x_notification_outbox"): _out("the old install's outbox of X notices"),
     ("x_publications.db", "x_operations"): _stopped(work="metadata:$.booker"),
     ("x_publications.db", "x_operation_events"): _out(_LEDGER),
+    ("x_publications.db", "x_hold_receipts"): _out(_LEDGER),
+    ("x_publications.db", "x_media_receipts"): _out(_LEDGER),
     ("x_publications.db", "x_projection_outbox"): _out("the old install's outbox of X projections"),
     ("x_publications.db", "x_decisions"): _out("the old install's pending decisions"),
     ("x_publications.db", "x_notification_outbox"): _out("the old install's outbox of X notices"),
@@ -608,6 +612,9 @@ _MOVED_SETTINGS: dict[str, str] = {
 #: code names is here or above.
 _STAYING_SETTINGS: dict[str, str] = {
     "connectors.x.drafting.reference_files": "paths of files of the old machine, read whole by X drafting",
+    "connectors.x.drafting.editorial": "an administrator approves public sources for the verified account here",
+    "connectors.x.jobs": "job limits need review for the verified X account in this space",
+    "connectors.x.governance": "an administrator reviews pauses, history expiry and publishing authority in the destination Space",
     "connectors.x.reply.": "the reply bot answers the owner's account only",
     "connectors.x.ai": "the X model: a provider of the old install",
     "connectors.x.ai_limits": "what the X model may spend, decided on each install",

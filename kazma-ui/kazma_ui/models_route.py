@@ -94,7 +94,7 @@ def create_models_router(config_store: Any = None) -> APIRouter:
         auto-resolve their default base_url from PROVIDER_PRESETS.
 
         Returns:
-            {"models": ["gpt-4o-mini", ...], "provider": "openai", "online": true}
+            {"models": ["gpt-6.1-terra", ...], "provider": "openai", "online": true}
         """
         from kazma_core.models.discovery import discover_models
 
@@ -196,8 +196,8 @@ def create_models_router(config_store: Any = None) -> APIRouter:
         """Save a named model profile.
 
         Request body:
-            {"name": "my-gpt4", "base_url": "...", "api_key": "...",
-             "model": "gpt-4o", "provider": "openai"}
+            {"name": "my-gpt", "base_url": "...", "api_key": "...",
+             "model": "gpt-6.1-terra", "provider": "openai"}
         """
         sm = _get_sm()
         if sm is None:

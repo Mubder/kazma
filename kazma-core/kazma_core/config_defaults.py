@@ -757,7 +757,13 @@ RETIRED_DEFAULTS: tuple[RetiredDefault, ...] = (
 
 #: Settings keys whose new shipped value applies to new installs only: key
 #: -> why a stored copy of the old value must stay.
-NEW_INSTALLS_ONLY: dict[str, str] = {}
+NEW_INSTALLS_ONLY: dict[str, str] = {
+    "llm.model": (
+        "the shipped gpt-4o-mini, which OpenAI stops on 2027-01-14, gave way to gpt-6.1-terra on "
+        "2026-12-17. A stored model is the owner's choice and may cost less: Model details says "
+        "when its provider stops serving it"
+    ),
+}
 
 
 def entry_id(entry: RetiredDefault) -> str:

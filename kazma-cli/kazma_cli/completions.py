@@ -138,9 +138,17 @@ def list_available_models() -> list[str]:
         logger.debug("Config model list parse failed: %s", exc)
 
     if not models:
-        models = ["deepseek-chat", "gpt-4o-mini", "claude-sonnet-4"]
+        models = _well_known_models()
 
     return sorted(set(models))
+
+
+def _well_known_models() -> list[str]:
+    """What is completed when no model list can be read: the default model of
+    three providers (``kazma_core.providers``)."""
+    from kazma_core.providers import default_model_for
+
+    return sorted(default_model_for(provider) for provider in ("openai", "anthropic", "deepseek"))
 
 
 def list_available_providers() -> list[str]:
@@ -270,7 +278,7 @@ _kazma() {{
     case $state in
         models)
             local -a model_list
-            model_list=($(kazma completion --list-models 2>/dev/null || echo "gpt-4o gpt-4o-mini claude-sonnet-4 deepseek-chat"))
+            model_list=($(kazma completion --list-models 2>/dev/null || echo "{" ".join(_well_known_models())}"))
             # _describe reads "name:description": a provider:model offered
             # only its provider until each colon is escaped.
             model_list=(${{model_list//:/\\\\:}})
@@ -361,7 +369,7 @@ Register-ArgumentCompleter -Native -CommandName kazma -ScriptBlock {{
     if ($prev -eq '--model') {{
         $models = (kazma completion --list-models 2>$null) -split "`n"
         if (-not $models) {{
-            $models = @('gpt-4o', 'gpt-4o-mini', 'claude-sonnet-4', 'deepseek-chat')
+            $models = @({", ".join(f"'{m}'" for m in _well_known_models())})
         }}
         $models | Where-Object {{ $_ -like "$wordToComplete*" }} |
             ForEach-Object {{

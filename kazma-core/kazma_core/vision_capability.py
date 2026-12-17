@@ -39,7 +39,7 @@ logger = logging.getLogger(__name__)
 # Matched against the lowercased model id with fnmatch (wildcard glob).
 # These are *definitely* text-only — downgrading them is always safe.
 TEXT_ONLY_PATTERNS: tuple[str, ...] = (
-    "deepseek*",          # deepseek-chat, deepseek-v3, deepseek-v4-pro, -reasoner, ...
+    "deepseek*",          # deepseek-v3, deepseek-v4-pro, ... (V4.1 Flash sees: below)
     "deepseek-r1",        # explicit (also caught by deepseek*)
     "*-reasoner",         # o1/o3-mini, deepseek-reasoner, etc. (reasoning text models)
     "o1-mini",            # no vision
@@ -60,8 +60,13 @@ TEXT_ONLY_GUESSES: tuple[str, ...] = (
 
 # ── A name that says it sees: wins over every deny ───────────────────
 # deepseek-vl2 and deepseek-v4-flash-vision-exp (113 calls on the live
-# install) matched "deepseek*" and had their images replaced by a note.
+# install) matched "deepseek*" and had their images replaced by a note. So
+# would DeepSeek V4.1 Flash, which sees images: "deepseek-flash" at DeepSeek,
+# "deepseek-v4p1-flash" at Fireworks.
 VISION_MARKERS: tuple[str, ...] = (
+    "deepseek-flash*",
+    "deepseek-v4.1-flash*",
+    "deepseek-v4p1-flash*",
     "*vision*",
     "*-vl",
     "*-vl-*",
@@ -82,6 +87,7 @@ VISION_PATTERNS: tuple[str, ...] = (
     "gpt-4-vision*",
     "gpt-4.5*",
     "gpt-5*",
+    "gpt-6*",
     "o1",
     "o1-20*",
     "o3",
@@ -99,19 +105,37 @@ VISION_PATTERNS: tuple[str, ...] = (
     "qwen*-vl*",
     "qwen2-vl*",
     "qwen2.5-vl*",
+    "qwen*-omni*",
+    "qwen3.5-*",
+    "qwen4*",
     # Open vision models
     "llava*",
     "llama-3.2-*-vision*",
     "llama-4-*",
-    "mistral-small-3.1*",
+    "mistral-small-3.*",
+    "mistral-small-4*",
+    "mistral-large-4*",
+    "ministral-3*",
     "gemma-3*",
+    "gemma-4*",
+    "inkling-2*",
+    "muse-*",
     # Grok vision
     "grok-vision*",
     "grok-2-vision*",
     "grok-4*",
-    # Zhipu GLM vision (GLM-4V, GLM-4.5V)
+    # Zhipu GLM vision (GLM-4V, GLM-4.5V, GLM-5V; GLM-5.3 Flash, not GLM-5.3)
     "glm-4v*",
+    "glm-5v*",
     "glm-*v",
+    "glm-5.3-flash*",
+    "glm-5p3-flash*",
+    # Moonshot Kimi, MiniMax
+    "kimi-k2.[5-9]*",
+    "kimi-k3*",
+    "minimax-m3.1*",
+    "minimax-m3p1*",
+    "minimax-m4*",
     "minicpm-v*",
 )
 

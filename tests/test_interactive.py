@@ -214,7 +214,9 @@ class TestSwarmInteractive:
         resp = client.post("/api/swarm/workers", json={"name": "min-worker"})
         assert resp.status_code == 201
         worker = resp.json()["worker"]
-        assert worker["model"] == "deepseek-chat"
+        from kazma_core.providers import default_model_for
+
+        assert worker["model"] == default_model_for("deepseek")
         assert worker["provider"] == "deepseek"
 
     def test_swarm_dispatch_reports_missing_workers(self):

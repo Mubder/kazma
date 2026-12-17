@@ -237,7 +237,7 @@
             <!-- 4: one message -->
             <div x-show="setup.step === 4" class="ps-part" x-cloak>
                 <p class="ps-found" x-show="(setup.found || []).length" x-cloak x-text="setupFoundLabel()"></p>
-                <p class="notice tone-warning" x-show="setup.findError" x-cloak x-text="setup.findError"></p>
+                <p class="notice tone-warning" x-show="setup.findError" x-cloak translate="no" x-text="setup.findError"></p>
                 <div class="form-group">
                     <label class="form-label" :for="setupTyping('model', setup.model) ? 'setup-model' : 'setup-model-pick'">{{ t('settings.setup.try_with') }}</label>
                     {#- The models found are shown, never hidden in a <datalist>

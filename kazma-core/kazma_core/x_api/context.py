@@ -52,4 +52,5 @@ class ContextSnapshot:
 
 def source_text(post: dict[str, Any]) -> str:
     """Accept current and legacy long-form response names, preserving exact text."""
-    return str((post.get("note_tweet") or post.get("note_post") or {}).get("text") or post.get("text") or "")
+    note = post.get("note_tweet") or post.get("note_post")
+    return str((note.get("text") if isinstance(note, dict) else "") or post.get("text") or "")

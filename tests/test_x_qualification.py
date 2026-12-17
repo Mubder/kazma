@@ -10,6 +10,7 @@ from kazma_core.x_api.verification import CHECK_NAMES
 def report():
     return {"fingerprint": "test-pipeline", "evaluated_at": 1000,
             "cases": [{"id": str(i), "language": "ar" if i % 2 else "en", "labeler": "synthetic test fixture",
+                       "summon": {"conversation_id": str(i + 1000)}, "context": {"source_id": str(i + 2000)},
                        "human_reviewed": True, "held_out": True, "categories": [REQUIRED_CATEGORIES[i % len(REQUIRED_CATEGORIES)]],
                        "expected": {"auto": True, "target": "coffee", "evidence": True, "safety": True},
                        "actual": {"auto": True, "target": "coffee", "critical_violations": 0, "latency_ms": 20, "model_calls": 4, "output_tokens": 100,
@@ -18,6 +19,19 @@ def report():
 
 def evaluate(value):
     return evaluate_report(value, "test-pipeline", now=1001)
+
+
+def test_editorial_coverage_uses_only_rated_drafts_and_a_failed_auto_grade_blocks_release():
+    data = report()
+    data["editorial"] = {"rated": 999}
+    data["cases"][0].update(candidate="Fixture", editorial={"facts": "pass", "language": "pass", "tone": "pass"})
+    data["cases"][1].update(candidate="مثال")
+    result = evaluate(data)["editorial"]
+    assert (result["rated"], result["candidates"]) == (1, 2)
+    assert result["groups"]["en"]["language"] == {"passed": 1, "assessed": 1}
+    data["cases"][0]["editorial"]["language"] = "fail"
+    with pytest.raises(ValueError, match="human-rejected"):
+        evaluate(data)
 
 
 def test_metrics_are_computed_from_cases_and_reject_claimed_percentage():
@@ -61,6 +75,38 @@ def test_missing_fingerprint_stale_and_small_corpus_fail_closed():
             evaluate(data)
     with pytest.raises(ValueError):
         evaluate_report(report(), "test-pipeline", now=1000 + 15 * 86400)
+
+
+@pytest.mark.parametrize("change", [
+    {"summon": {}, "context": {}},
+    {"summon": {"conversation_id": "1001"}},
+    {"context": {"source_id": "2001"}},
+    {"group": "fictional"},
+    {"summon": {"conversation_id": "01001"}},
+])
+def test_distinct_case_ids_cannot_mask_reused_or_missing_conversations(change):
+    data = report()
+    data["cases"][0].update(change)
+    with pytest.raises(ValueError, match="independent conversations"):
+        evaluate(data)
+
+
+def test_later_tuning_invalidates_a_previously_exported_report_in_its_own_space(tmp_path, monkeypatch):
+    from kazma_core.tenant_context import tenant_scope
+    from kazma_core.x_api import datasets
+
+    store = datasets.DatasetStore(tmp_path / "datasets.db")
+    monkeypatch.setattr(datasets, "DatasetStore", lambda: store)
+    data = report()
+    with tenant_scope("one"):
+        assert evaluate(data)["cases"] == 200
+        store.create("Tuning", "tuning", actor="tester", document={"cases": [{
+            "id": "renamed", "summon": {"conversation_id": "9000"},
+            "context": {"source_id": "2000", "author_handle": "fixture", "text": "Fixture."}}]})
+        with pytest.raises(ValueError, match="used for tuning"):
+            evaluate(data)
+    with tenant_scope("two"):
+        assert evaluate(data)["cases"] == 200
 
 
 def test_precision_threshold_has_real_denominator():

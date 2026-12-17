@@ -83,7 +83,7 @@ class ModelSpec:
     """Specification for a model provider."""
 
     provider: str  # openai, deepseek, anthropic, openrouter, etc.
-    model: str  # deepseek-v4-pro, claude-sonnet-4, etc.
+    model: str  # deepseek-flash, claude-sonnet-5-5, etc.
     profiles: list[TaskProfile]  # What this model specializes in
     max_tokens: int = 8192
     cost_per_1k_tokens: float = 0.0

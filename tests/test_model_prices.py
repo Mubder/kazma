@@ -110,13 +110,14 @@ def test_a_table_names_a_dated_id_and_never_a_newer_version():
 def test_anthropic_prices_an_unlisted_model_as_unknown_not_sonnet():
     from kazma_core.anthropic_llm import AnthropicProvider
 
-    client = AnthropicProvider(LLMConfig(api_key="k", model="claude-opus-5-5"))
-    cost, known = client._anthropic_cost("claude-opus-5-5", {"input_tokens": 1_000_000, "output_tokens": 0})
+    # A name no maker sells: the price list is read again every month.
+    client = AnthropicProvider(LLMConfig(api_key="k", model="claude-unlisted-0"))
+    cost, known = client._anthropic_cost("claude-unlisted-0", {"input_tokens": 1_000_000, "output_tokens": 0})
     assert (cost, known) == (0.0, False)
     dated = client._anthropic_cost("claude-sonnet-4-20250514", {"input_tokens": 1_000_000, "output_tokens": 0})
     assert dated == (pytest.approx(3.0), True)
     owner = AnthropicProvider(LLMConfig(api_key="k", input_cost_per_1m=5.0, output_cost_per_1m=25.0))
-    assert owner._anthropic_cost("claude-opus-5-5", {"input_tokens": 1_000_000, "output_tokens": 0}) == (
+    assert owner._anthropic_cost("claude-unlisted-0", {"input_tokens": 1_000_000, "output_tokens": 0}) == (
         pytest.approx(5.0), True)
 
 

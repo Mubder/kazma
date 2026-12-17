@@ -14,7 +14,7 @@ Configuration keys (provider entry or env):
   * Standard boto3 creds: ``AWS_ACCESS_KEY_ID``, ``AWS_SECRET_ACCESS_KEY``,
     ``AWS_SESSION_TOKEN``.
   * ``model`` — a Bedrock model id, e.g.
-    ``anthropic.claude-3-5-sonnet-20241022-v2:0`` or ``meta.llama3-1-70b-instruct-v1:0``.
+    ``anthropic.claude-sonnet-5-5`` or ``meta.llama3-1-70b-instruct-v1:0``.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ import json
 import logging
 import os
 import time
+from collections.abc import Mapping
 from typing import Any
 
 from kazma_core.llm_provider import (
@@ -58,7 +59,7 @@ _CACHE_COUNTS = (
 
 #: The price this client charges a model at when none is configured: the
 #: one table Model details reads too (kazma_core.model_prices.VENDOR_TABLES).
-_MODEL_COSTS: dict[str, tuple[float, float]] = VENDOR_TABLES["bedrock"]
+_MODEL_COSTS: Mapping[str, tuple[float, float]] = VENDOR_TABLES["bedrock"]
 
 
 class BedrockProvider(LLMProvider):
@@ -364,13 +365,13 @@ class BedrockProvider(LLMProvider):
         # model was priced as Sonnet ($3 / $15).
         from kazma_core.model_prices import table_price
 
-        in_cost, out_cost = self.config.input_cost_per_1m, self.config.output_cost_per_1m
+        in_cost, out_cost, cached_cost = self.config.call_price()
         if in_cost is None or out_cost is None:
             in_cost, out_cost = table_price(_MODEL_COSTS, model_id) or (None, None)
         cost_known = in_cost is not None and out_cost is not None
         cost = cost_from_usage(
             usage_blob, input_cost_per_1m=in_cost, output_cost_per_1m=out_cost,
-            cached_input_cost_per_1m=self.config.cached_input_cost_per_1m) if cost_known else 0.0
+            cached_input_cost_per_1m=cached_cost) if cost_known else 0.0
 
         content, hidden = split_reasoning("".join(text_parts), cut=stop_reason == "max_tokens")
         refused = refused_by_finish("Bedrock", stop_reason, content, tool_calls)

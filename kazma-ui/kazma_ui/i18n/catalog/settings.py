@@ -8,6 +8,72 @@ One slice of the translation catalog, extracted from the former
 from __future__ import annotations
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
+    "settings.xt.job_active": {"en": "Active reply job", "ar": "مهمة الردّ النشطة"},
+    "settings.xt.job_legacy": {"en": "Use existing subject settings", "ar": "استخدام إعدادات المواضيع الحالية"},
+    "settings.xt.job_limit": {"en": "Maximum reply permission", "ar": "الحد الأقصى لصلاحية الردّ"},
+    "settings.xt.job_limit_draft": {"en": "Drafts only", "ar": "مسودات فقط"},
+    "settings.xt.job_limit_qualified": {"en": "Allow qualified automatic replies", "ar": "السماح بالردود التلقائية المؤهّلة"},
+    "settings.xt.job_review": {"en": "Review job permissions", "ar": "مراجعة صلاحيات المهام"},
+    "settings.xt.job_help": {"en": "Each job remembers its own limit. Only the active job applies. Automatic replies still require a separate activation, approved subjects, X permission and a current evaluation.", "ar": "لكل مهمة حدّ محفوظ، ولا يسري إلا حدّ المهمة النشطة. تظل الردود التلقائية بحاجة إلى تفعيل مستقل ومواضيع معتمدة وإذن إكس وتقييم سارٍ."},
+    "settings.xt.job_reload": {"en": "Verify the connected account and reload settings to review job permissions.", "ar": "تحقّق من الحساب المتصل وأعد تحميل الإعدادات لمراجعة صلاحيات المهام."},
+    "settings.xt.job_separate": {"en": "Save job changes in draft or off mode first. Review the new evaluation before enabling automatic replies.", "ar": "احفظ تغييرات المهمة أولًا في وضع المسودات أو الإيقاف. راجع التقييم الجديد قبل تفعيل الردود التلقائية."},
+    "settings.xt.hold.job_draft": {"en": "This job allows drafts only. Review the active job for this account.", "ar": "تسمح هذه المهمة بالمسودات فقط. راجع المهمة النشطة لهذا الحساب."},
+    "settings.xt.subjects_saved": {"en": "Subjects saved. Other changes remain in the editor.", "ar": "حُفظت المواضيع. بقيت التغييرات الأخرى في المحرّر."},
+    "settings.xt.voice_request": {"en": "Describe the change", "ar": "صِف التغيير"},
+    "settings.xt.voice_examples": {"en": "Try “Please reply in Kuwaiti Arabic and keep it short” or “Arabic and English, up to two sentences, no slang”. Review the proposed changes before applying.", "ar": "جرّب «لو سمحت رد باللهجة الكويتية واختصر» أو «بالعربية والإنجليزية، بجملتين، بدون عامية». راجع التغييرات المقترحة قبل تطبيقها."},
+    "settings.xt.voice_unknown": {"en": "I couldn’t match the whole request to voice settings. Choose a voice or try one of the examples.", "ar": "لم أتمكن من مطابقة الطلب كاملًا بإعدادات الأسلوب. اختر أسلوبًا أو جرّب أحد الأمثلة."},
+    "settings.xt.voice_review": {"en": "Review voice changes", "ar": "مراجعة تغييرات الأسلوب"},
+    "settings.xt.voice_review_hint": {"en": "This changes the default voice in the editor. Check the preview before saving. Subject overrides stay in effect.", "ar": "يعدّل هذا الأسلوب الافتراضي في المحرّر. راجع المعاينة قبل الحفظ. تبقى إعدادات المواضيع الخاصة سارية."},
+    "settings.xt.guided": {"en": "Guided setup", "ar": "الإعداد خطوة بخطوة"},
+    "settings.xt.advanced_form": {"en": "All settings", "ar": "كل الإعدادات"},
+    "settings.xt.setup_job": {"en": "Choose a job", "ar": "اختر مهمة"},
+    "settings.xt.setup_connection": {"en": "Connect X", "ar": "ربط X"},
+    "settings.xt.setup_model": {"en": "Model", "ar": "النموذج"},
+    "settings.xt.setup_sources": {"en": "Subjects and sources", "ar": "المواضيع والمصادر"},
+    "settings.xt.setup_voice": {"en": "Voice", "ar": "أسلوب الكتابة"},
+    "settings.xt.setup_limits": {"en": "Permissions and limits", "ar": "الصلاحيات والحدود"},
+    "settings.xt.setup_preview": {"en": "Try a draft", "ar": "جرّب مسودة"},
+    "settings.xt.setup_next": {"en": "Next", "ar": "التالي"},
+    "settings.xt.setup_prev": {"en": "Back", "ar": "السابق"},
+    "settings.xt.setup_intro": {"en": "Start with a job or keep your current settings. Changes stay in this form until you save. Connecting an account is a separate step.", "ar": "ابدأ بمهمة أو احتفظ بإعداداتك الحالية. تبقى التغييرات في النموذج حتى تحفظها. ربط الحساب خطوة مستقلة."},
+    "settings.xt.job_personal": {"en": "Personal", "ar": "شخصي"},
+    "settings.xt.job_brand": {"en": "Brand", "ar": "علامة تجارية"},
+    "settings.xt.job_support": {"en": "Customer support", "ar": "دعم العملاء"},
+    "settings.xt.job_community": {"en": "Community", "ar": "مجتمع"},
+    "settings.xt.job_research": {"en": "Research", "ar": "بحث"},
+    "settings.xt.job_official": {"en": "Official account", "ar": "حساب رسمي"},
+    "settings.xt.job_custom": {"en": "Custom", "ar": "مخصص"},
+    "settings.xt.job_personal_hint": {"en": "Short replies in the author’s language.", "ar": "ردود قصيرة بلغة الكاتب."},
+    "settings.xt.job_brand_hint": {"en": "Consistent public voice with clean language.", "ar": "أسلوب موحّد للجمهور بألفاظ مهذّبة."},
+    "settings.xt.job_support_hint": {"en": "Concise answers from approved libraries.", "ar": "إجابات موجزة من مكتبات معتمدة."},
+    "settings.xt.job_community_hint": {"en": "Conversational replies with natural expressions.", "ar": "ردود حوارية بتعابير طبيعية."},
+    "settings.xt.job_research_hint": {"en": "Detailed drafts backed by approved notes.", "ar": "مسودات مفصّلة تستند إلى ملاحظات معتمدة."},
+    "settings.xt.job_official_hint": {"en": "Formal drafts with factual support and human review.", "ar": "مسودات رسمية موثّقة يراجعها شخص."},
+    "settings.xt.job_custom_hint": {"en": "Keep current values and choose each setting.", "ar": "احتفظ بالقيم الحالية واختر كل إعداد بنفسك."},
+    "settings.xt.preset_effect": {"en": "Applies to this form only. Turns off the mentions poller and automatic replies, enables verification and sets a clean default voice. Existing subject rules stay unchanged.", "ar": "يعدّل النموذج فقط. يوقف متابعة الإشارات والرد التلقائي ويفعّل التحقق ويحدد أسلوبًا مهذّبًا. تبقى قواعد المواضيع الحالية كما هي."},
+    "settings.xt.preset_sources": {"en": "New topics will require a library. Choose one under Subjects and sources.", "ar": "تحتاج المواضيع الجديدة إلى مكتبة. اخترها في المواضيع والمصادر."},
+    "settings.xt.apply_form": {"en": "Apply to form", "ar": "تطبيق على النموذج"},
+    "settings.xt.setup_review": {"en": "Review the settings below. Saving credentials is separate. Automatic replies can only be enabled in All settings.", "ar": "راجع الإعدادات أدناه. حفظ بيانات الربط منفصل. لا يمكن تفعيل الردود التلقائية إلا من كل الإعدادات."},
+    "settings.xt.setup_verified": {"en": "Verified account", "ar": "الحساب الذي تم التحقق منه"},
+    "settings.xt.setup_verify": {"en": "Save credentials, then test the connection to verify the account.", "ar": "احفظ بيانات الربط ثم اختبر الاتصال للتحقق من الحساب."},
+    "settings.xt.setup_latency.zero": {"en": "First preview after connection in less than a second", "ar": "ظهرت أول معاينة بعد الربط خلال أقل من ثانية"},
+    "settings.xt.setup_latency.one": {"en": "First preview after connection in {n} second", "ar": "ظهرت أول معاينة بعد الربط خلال ثانية واحدة"},
+    "settings.xt.setup_latency.two": {"en": "First preview after connection in {n} seconds", "ar": "ظهرت أول معاينة بعد الربط خلال ثانيتين"},
+    "settings.xt.setup_latency.few": {"en": "First preview after connection in {n} seconds", "ar": "ظهرت أول معاينة بعد الربط خلال {n} ثوانٍ"},
+    "settings.xt.setup_latency.many": {"en": "First preview after connection in {n} seconds", "ar": "ظهرت أول معاينة بعد الربط خلال {n} ثانية"},
+    "settings.xt.setup_latency.other": {"en": "First preview after connection in {n} seconds", "ar": "ظهرت أول معاينة بعد الربط خلال {n} ثانية"},
+    "settings.xt.status_error": {"en": "Could not read the connection to X.", "ar": "تعذّرت قراءة حالة الربط مع إكس."},
+    "settings.xt.style_bilingual": {"en": "Arabic and English", "ar": "العربية والإنجليزية"},
+    "settings.xt.voice_msa": {"en": "Formal Arabic", "ar": "العربية الفصحى"},
+    "settings.xt.voice_kw": {"en": "Kuwaiti", "ar": "الكويتية"},
+    "settings.xt.voice_sa": {"en": "Saudi", "ar": "السعودية"},
+    "settings.xt.voice_ae": {"en": "Emirati", "ar": "الإماراتية"},
+    "settings.xt.voice_gulf": {"en": "Gulf Arabic", "ar": "الخليجية"},
+    "settings.xt.voice_eg": {"en": "Egyptian", "ar": "المصرية"},
+    "settings.xt.quick_voice": {"en": "Choose a starting voice", "ar": "اختر أسلوبًا مبدئيًا"},
+    "settings.xt.libraries_error": {"en": "Could not load libraries. Your selections are unchanged.", "ar": "تعذّر تحميل المكتبات. بقيت اختياراتك كما هي."},
+    "settings.xt.side_value_informative": {"en": "Informative", "ar": "معلومات"},
+    "settings.xt.particular_sources": {"en": "Answer only from the selected libraries. Missing evidence stops a factual answer.", "ar": "أجب من المكتبات المحددة فقط. عند نقص الأدلة يُحجب الجواب المبني على الحقائق."},
     "settings.about_me_too_long": {
         "ar": "نص «عني» أطول من الحد المسموح ({n} / {max}).",
         "en": "About me is longer than the limit ({n} / {max}).",
@@ -33,6 +99,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.xt.hold.evaluation_missing": {"en": "Unattended posting needs a current human-reviewed bilingual evaluation. Draft held for approval.", "ar": "النشر دون إشراف يحتاج تقييمًا حديثًا ثنائي اللغة راجعه إنسان. حُجزت المسودة للموافقة."},
     "settings.xt.hold.evaluation_stale": {"en": "The X release evaluation is invalid or stale. Draft held for revalidation and approval.", "ar": "تقييم إصدار X غير صالح أو قديم. حُجزت المسودة لإعادة التحقق والموافقة."},
     "settings.xt.hold.evaluation_unverifiable": {"en": "Release qualification could not be verified. Draft held for approval.", "ar": "تعذّر التحقق من تأهيل الإصدار. حُجزت المسودة للموافقة."},
+    "settings.xt.hold.permission_missing": {"en": "Confirm written X approval and the opt-out disclosure in Publishing controls.", "ar": "أكّد موافقة إكس الخطية والإفصاح عن طريقة الإلغاء في ضوابط النشر."},
+    "settings.xt.hold.publishing_paused": {"en": "Publishing controls are holding automatic replies.", "ar": "عُلّقت الردود التلقائية وفقًا لضوابط النشر."},
     "settings.xt.hold.informative_miss_unproven": {"en": "Informative auto needs a shadow case whose reply is the fixed miss line. Draft held for approval.", "ar": "النشر التلقائي للمعلومات يحتاج حالة تقييم ردها السطر الثابت. حُجزت المسودة للموافقة."},
     "settings.xt.mode_name.draft": {"en": "draft", "ar": "المسودة"},
     "settings.xt.mode_name.auto": {"en": "auto", "ar": "النشر التلقائي"},
@@ -665,6 +733,25 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.migrate.missing_copy": {
         "ar": "نسخة الاسترجاع مفقودة في {path}",
         "en": "Missing recovery copy at {path}",
+    },
+    "settings.migrate.damaged": {
+        "ar": "الملف {path} تالف ولا يمكن قراءته، ولم يتغير شيء. انقل الملف إلى مكان آخر ثم أعد المحاولة.",
+        "en": "{path} is damaged and cannot be read. Nothing was changed. Move that file aside and run this again.",
+    },
+    "settings.migrate.damaged_opt_outs": {
+        "ar": "الملف {path} تالف ولا يمكن قراءته، ولم يتغير شيء. انقل الملف إلى مكان آخر ثم أعد المحاولة. "
+              "نقله يُفقد ما يحفظه وحده: من طلبوا إيقاف ردود إكس، والمحادثات التي انتهت مدة حفظها. "
+              "وقد يرد كاظمه عليهم من جديد.",
+        "en": "{path} is damaged and cannot be read. Nothing was changed. Move that file aside and run this again. "
+              "Moving it aside loses what only that file holds: who asked for X replies to stop, and which "
+              "conversations expired. Kazma could then reply to them again.",
+    },
+    "settings.migrate.damaged_forgets": {
+        "ar": "الملف {path} تالف ولا يمكن قراءته، ولم يتغير شيء. انقل الملف إلى مكان آخر ثم أعد المحاولة. "
+              "نقله يُفقد سجل ما طلبت نسيانه هنا بعد تلك النسخة، وقد يعود ما نُسي مع الذاكرة المستعادة.",
+        "en": "{path} is damaged and cannot be read. Nothing was changed. Move that file aside and run this again. "
+              "Moving it aside loses the forgets made here since that copy, so what was forgotten could come "
+              "back with the restored memory.",
     },
     "settings.migrate.remove_failed": {
         "ar": "تعذّر حذف {path}",
@@ -6469,6 +6556,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "فاصل الاستطلاع (ث)",
         "en": "Poll interval (s)",
     },
+    "settings.xt.first_read_hint": {
+        "ar": "في المرة الأولى يقرأ كاظمه ما يصل إلى 800 إشارة سابقة، وتُحسب من حصة القراءة في إكس. يلتزم بطلبات إيقاف الردود فيها، ولا يكتب مسودات إلا لإشارات آخر 24 ساعة.",
+        "en": "The first time, Kazma reads up to 800 earlier mentions, which count against your X read quota. It respects requests to stop in them and drafts replies only to mentions from the last 24 hours.",
+    },
     "settings.xt.floor_hint": {
         "ar": "حد المتابعين الأدنى يمنع الردود غير المطلوبة على الحسابات الصغيرة. استطلاع الإشارات يتطلب خطة X مدفوعة ويستهلك حصة القراءة الشهرية.",
         "en": "The follower floor stops unsolicited replies at small accounts. Polling mentions needs a paid X plan and spends monthly read quota.",
@@ -8397,8 +8488,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "AWS session token (optional)",
     },
     "settings.hub.bedrock_hint": {
-        "ar": "إذا تُركت فارغة يستخدم كاظمه بيانات اعتماد AWS على هذا الجهاز (متغيرات البيئة أو ملف بيانات الاعتماد المشترك أو دور IAM). ومعرّفات النماذج هي معرّفات Bedrock، مثل anthropic.claude-3-5-sonnet-20241022-v2:0.",
-        "en": "Left empty, Kazma uses the AWS credentials on this computer (environment, shared credentials file or an IAM role). Model ids are Bedrock's, such as anthropic.claude-3-5-sonnet-20241022-v2:0.",
+        "ar": "إذا تُركت فارغة يستخدم كاظمه بيانات اعتماد AWS على هذا الجهاز (متغيرات البيئة أو ملف بيانات الاعتماد المشترك أو دور IAM). ومعرّفات النماذج هي معرّفات Bedrock، مثل anthropic.claude-sonnet-5-5.",
+        "en": "Left empty, Kazma uses the AWS credentials on this computer (environment, shared credentials file or an IAM role). Model ids are Bedrock's, such as anthropic.claude-sonnet-5-5.",
     },
     "settings.hub.azure_endpoint": {
         "ar": "عنوان Azure",
@@ -8695,6 +8786,26 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.model_details_price_source_catalog": {
         "ar": "كتالوج كاظمه، بتاريخ {date}",
         "en": "Kazma's catalog, as of {date}",
+    },
+    "settings.model_details_price_source_catalog_ended": {
+        "ar": "كتالوج كاظمه، بتاريخ {date}؛ انتهى هذا السعر في {ended}",
+        "en": "Kazma's catalog, as of {date}; this price ended on {ended}",
+    },
+    "settings.model_details_stops_on": {
+        "ar": "يتوقّف المزوّد عن تقديمه في {date}",
+        "en": "Its provider stops serving it on {date}",
+    },
+    "settings.model_details_stopped_on": {
+        "ar": "لم يعد المزوّد يقدّمه منذ {date}",
+        "en": "No longer served since {date}",
+    },
+    "settings.model_details_stopped": {
+        "ar": "لم يعد المزوّد يقدّمه",
+        "en": "No longer served",
+    },
+    "settings.hub.models_stopped": {
+        "ar": "لم يعد هذا المزوّد يقدّم النماذج التالية، فاختر غيرها:",
+        "en": "This provider no longer serves these models. Choose others:",
     },
     "settings.model_details_price_unknown_note": {
         "ar": "لا تستطيع حدود الإنفاق اليومية بالدولار حساب تكلفة هذا النموذج، فلا تسري عليه إلا حدود الرموز.",

@@ -7978,6 +7978,16 @@ html.kazma-soft-nav #main-content {
 .x-control-hero h2 { margin:0 0 8px;text-wrap:balance; }
 .x-control-hero p { max-width:65ch;margin:0;color:var(--text-secondary); }
 .x-control-hero nav { display:flex;gap:10px;flex-wrap:wrap; }
+.xr-guide { padding-block:1rem; }
+.xr-guide h3 { margin:0; }
+.xr-guide-row { display:flex; flex-wrap:wrap; gap:.6rem; align-items:center; margin-block:.75rem; }
+.xr-guide-row:first-child { justify-content:space-between; }
+.xr-job-grid { display:grid; gap:.75rem; grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr)); }
+.xr-job { display:grid; gap:.4rem; align-content:start; padding:1.1rem; border-radius:12px; font:inherit; text-align:start; color:inherit; background:var(--bg-card); border:1px solid var(--border); cursor:pointer; }
+.xr-job span { color:var(--text-secondary); font-size:.87rem; }
+.xr-job:enabled:hover, .xr-job:focus-visible { border-color:var(--accent); }
+.xr-job:disabled { cursor:wait; opacity:.65; }
+.xr-guide-row .btn { white-space:normal; }
 .x-policy-heading { border-top:1px solid var(--border);padding-top:18px;margin-top:24px; }
 .x-policy-contract { margin:20px 0;padding:18px;border:1px solid var(--accent);border-radius:12px;background:var(--bg-elevated); }
 .x-policy-contract h4 { margin:0 0 8px; }
@@ -9561,7 +9571,7 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
 #chat-details-trigger { display:flex; flex-wrap:nowrap; justify-content:flex-start; gap:6px;
   width:100%; padding:4px 6px; font:inherit; text-align:start; }
 .shell-header #chat-details-trigger .mobile-thread-name {
-  display:block; position:static; font:inherit; text-align:match-parent; min-width:0; white-space:nowrap;
+  display:block; position:static; font:inherit; text-align:-webkit-match-parent; text-align:match-parent; min-width:0; white-space:nowrap;
   text-overflow:ellipsis; overflow:hidden;
 }
 #chat-details-trigger .ki { font-size:15px; flex:none; color:var(--text-muted); }
@@ -9585,7 +9595,7 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
 .sidebar .shell-spaces .shell-identity { border:1px solid var(--border); }
 .identity-label { flex:1; min-width:0; }
 .identity-label bdi, .identity-label small {
-  display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:match-parent;
+  display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:-webkit-match-parent; text-align:match-parent;
 }
 .identity-label bdi { font-weight:600; }
 .identity-label small { font-size:.8rem; color:var(--text-secondary); }

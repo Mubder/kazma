@@ -717,13 +717,13 @@ def known_price(entry: dict[str, Any], model: str, listed: dict[str, Any] | None
     (dollars per million tokens, and where the price is from), or None: the
     owner's price, free on this network, what its own list said (*listed*),
     Kazma's dated catalog. Reads the settings store: off the event loop."""
-    from kazma_core.model_details import ModelDetails, details_for
+    from kazma_core.model_details import ModelDetails, catalog_preset, details_for
     from kazma_core.model_prices import price_for
 
     name = str(entry.get("name") or "")
     details = ModelDetails()
     details.fill(listed or {}, "provider")
-    known = details_for(name, model, preset=str(entry.get("preset") or ""))
+    known = details_for(name, model, preset=catalog_preset(entry))
     details.fill(known.as_dict(), "catalog")
     details.sources = {**known.sources, **{k: "provider" for k in (listed or {})}}
     price = price_for(name, str(entry.get("base_url") or ""), model, details=details)

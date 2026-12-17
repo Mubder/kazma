@@ -40,7 +40,7 @@ An AI Studio key from aistudio.google.com is billed as prepaid. It belongs in th
 
 Kazma sends one short message. When it works, the check says the model answered. When it does not, the check says the next step: a new key, the API turned on for your project, location `global`, a Cloud Console key instead of an AI Studio key, a wait for quota, or that Google could not be reached. The key is never shown in that sentence.
 
-A new provider starts with three models chosen: `google/gemini-3.1-flash-lite`, `google/gemini-3.8-flash` and `google/gemini-2.5-flash-lite`. `gemini-2.0-flash` is not listed: Google answers 404 for it at global and in us-central1.
+A new provider starts with three models chosen: `google/gemini-3.8-flash`, `google/gemini-3.1-flash-lite` and `google/gemini-2.5-flash-lite`. `gemini-2.0-flash` is not listed: Google answers 404 for it at global and in us-central1.
 
 The check tries the model the provider will be called with: the one in use, even when its location does not serve it, else the first chosen model its location serves. A model in use that the location does not serve stays in the model lists, marked "not served at this provider's location". When Google answers that a model is not there (HTTP 404), the check names that model. In one region it tries the same model once at global, and says whether it answered there. It changes neither the location nor the model.
 

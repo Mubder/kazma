@@ -761,6 +761,7 @@ async def x_draft_posts(brief: str, count: int = 1) -> str:
     from kazma_core.safety.commitment.proposals import current_turn
     from kazma_core.safety.hitl import get_current_thread_id
     from kazma_core.x_api.post_drafting import draft_posts
+    from kazma_core.x_api.references import draft_notice
     from kazma_core.x_api.reply import DraftFailed
     from kazma_core.x_api.text_length import validate_text
 
@@ -804,6 +805,11 @@ async def x_draft_posts(brief: str, count: int = 1) -> str:
         lines.append(f"  {item['text']}")
         lines.extend(f"  {check['check']}: {check['reason']}" for check in review["checks"]
                      if check["verdict"] != "pass" and check["check"] != "context")
+    # The drafts share their sources: said once, before anyone approves a post.
+    first = payload["items"][0]
+    notice = await asyncio.to_thread(draft_notice, str(first["id"]), str(first["text"]))
+    if notice:
+        lines.append(f"Tell the user before posting: {notice['en']} · {notice['ar']}")
     lines.append("The user has not seen these drafts yet: show them the full text and the checks, and ask "
                  "before posting. A draft is never published in the turn that wrote it; post one with "
                  "x_post(proposal_id=<item id>) after the user answers.")
@@ -841,9 +847,9 @@ async def x_upload_media(file_path: str, alt_text: str = "", for_dm: bool = Fals
         raise RefusedBeforeEffect("Alt text is required before an upload.")
     from pathlib import Path as _Path
 
-    from kazma_core.agent.tool_refusal import KnownEffectError
     from kazma_core.agent.tool_scope import resolve_in_scope
-    from kazma_core.x_api.client import XApiError, XClient
+    from kazma_core.x_api.client import XApiError
+    from kazma_core.x_api.media_receipts import upload
 
     path, refusal = await resolve_in_scope(file_path, "reads")
     if refusal:
@@ -869,11 +875,13 @@ async def x_upload_media(file_path: str, alt_text: str = "", for_dm: bool = Fals
     except (OSError, ValueError) as exc:
         raise RefusedBeforeEffect(_json({"ok": False, "error": f"The file could not be read: {exc}"})) from exc
     try:
-        uploaded = await XClient(cfg.credentials).upload_media(
-            data, media_type=media_type, category=category, alt_text=alt_text)
+        uploaded = await upload(cfg, data, media_type=media_type, category=category, alt_text=alt_text)
     except XApiError as exc:
-        # An upload that failed posts nothing; another try uploads afresh.
-        raise KnownEffectError(_json({"ok": False, "error": f"X did not take the upload: {exc}"})) from exc
+        # An upload that began and stopped comes back "unknown"; these two
+        # mean X holds nothing new, and the same file may be sent again.
+        if exc.outcome in _NOTHING_HAPPENED:
+            raise RefusedBeforeEffect(_json({"ok": False, "error": str(exc)})) from exc
+        raise
     return _json({"ok": True, **uploaded,
                   "next": "Pass media_id in media_ids to x_post or x_schedule_post."})
 

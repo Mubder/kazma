@@ -69,6 +69,11 @@ async def publish_thread(ident: str, *, revision: int, token: str, actor: str) -
         raise ValueError("Accounts cannot be read right now; nothing was sent.") from exc
     if refused:
         raise ValueError(refused)
+    from kazma_core.x_api.governance import Action, hold_reason
+
+    held = await asyncio.to_thread(hold_reason, Action(), stage="thread")
+    if held:
+        raise ValueError(held)
     cfg = await asyncio.to_thread(publications._config)
     if not cfg.can_post():
         raise ValueError("X publishing is disabled or paused. Review the connector before sending.")

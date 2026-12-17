@@ -2,7 +2,8 @@
 function xDatasetPage() {
   return {
     rows: [], dataset: null, form: null, selectedId: '', name: '', purpose: 'collection',
-    query: '', page: 0, busy: false, loading: true, error: '', notice: '', reviewed: false, critical: '',
+    compareTo: '', comparison: null, comparisonPage: 0, comparisonError: '',
+    query: '', page: 0, busy: false, loading: true, rowsLoaded: false, error: '', notice: '', reviewed: false, critical: '',
     categories: ['gulf_arabic', 'mixed_scripts', 'sarcasm', 'negation', 'quotation', 'multiple_entities', 'injection', 'source_contradiction', 'checker_outage'],
     _saved: '', _sequence: 0, _unload: null,
     t(key) { return window.t('x_dataset.' + key); },
@@ -38,6 +39,7 @@ function xDatasetPage() {
       this._unload = e => { if (this.dirty) { e.preventDefault(); e.returnValue = ''; } };
       window.addEventListener('beforeunload', this._unload);
       this.$watch('query', () => { this.page = 0; });
+      this.$watch('dataset', () => { this.compareTo = ''; this.clearComparison(); });
       await this.load();
     },
     destroy() { window.removeEventListener('beforeunload', this._unload); },
@@ -61,8 +63,28 @@ function xDatasetPage() {
     async load() {
       if (this._listing) return;
       this._listing = true; this.loading = true;
-      try { this.rows = await this.request('/api/x/datasets'); } catch (e) { this.error = String(e.message || e); }
+      try { this.rows = await this.request('/api/x/datasets'); this.rowsLoaded = true; }
+      catch (e) { this.rowsLoaded = false; this.error = String(e.message || e); }
       finally { this._listing = false; this.loading = false; }
+    },
+    clearComparison() {
+      this.comparison = null;
+      this.comparisonError = '';
+      this.comparisonPage = 0;
+    },
+    async compareRuns() {
+      if (this.busy || this.dirty || !this.compareTo || this.dataset?.purpose !== 'tuning') return;
+      const id = this.dataset.id, revision = this.dataset.revision, second = this.compareTo;
+      this.clearComparison();
+      this.busy = true;
+      try {
+        const result = await this.request('/api/x/datasets/' + encodeURIComponent(id) +
+          '?compare_to=' + encodeURIComponent(second) + '&revision=' + revision);
+        if (id !== this.dataset?.id || revision !== this.dataset.revision || second !== this.compareTo) return;
+        this.comparison = result;
+      } catch (error) {
+        this.comparisonError = this.t('compare_error') + ' ' + error.message;
+      } finally { this.busy = false; }
     },
     async leaveEditor() {
       if (!this.dirty) return true;
@@ -111,13 +133,14 @@ function xDatasetPage() {
     },
     async edit(caseData) {
       if (this.busy || !await this.leaveEditor()) return;
-      const c = JSON.parse(JSON.stringify(caseData || { id: 'case:' + crypto.randomUUID(), language: '', categories: [],
+      const c = JSON.parse(JSON.stringify(caseData || { id: 'case:' + (window.kazmaRandomId ? window.kazmaRandomId() : crypto.randomUUID()), language: '', categories: [],
         held_out: false, expected: { target: null, auto: null, evidence: null, safety: null },
         context: { source_id: '', author_handle: '', text: '', verified_source: false, author_resolved: false,
           truncated: false, missing_quote: false, media_present: false, fallback_text: false, quotes: [] },
         summon: { id: '', author: '', text: '', conversation_id: '', target_followers: null }, rationale: '', review_notes: '' }));
       c.fault = c.fault || '';
-      this.form = { case: c, targetLabeled: c.expected.target !== null, target: c.expected.target || '',
+      this.form = { case: c, grades:{facts:'',language:'',tone:''},
+        targetLabeled: c.expected.target !== null, target: c.expected.target || '',
         auto: c.expected.auto === null ? '' : String(c.expected.auto),
         evidence: c.expected.evidence === null ? '' : String(c.expected.evidence),
         safety: c.expected.safety === null ? '' : String(c.expected.safety),
@@ -127,6 +150,12 @@ function xDatasetPage() {
     },
     async save(asReviewed = this.reviewed) {
       if (this.busy || !this.form) return;
+      const grades = this.form.grades || {};
+      const rated = Object.values(grades).some(Boolean);
+      if (rated && (!asReviewed || !grades.facts || !grades.language || !grades.tone)) {
+        this.showSaveError(this.t('grade_missing'));
+        return;
+      }
       if (asReviewed) {
         const missing = [];
         if (!['en', 'ar', 'mixed'].includes(this.form.case.language)) missing.push(this.t('language'));
@@ -152,6 +181,7 @@ function xDatasetPage() {
         safety: frozen.safety === '' ? null : frozen.safety === 'true' };
       c.summon.target_followers = frozen.followers === '' ? null : Number(frozen.followers);
       const body = { expected_revision: this.dataset.revision, case: c, reviewed: asReviewed,
+        editorial: rated ? frozen.grades : undefined,
         critical_violations: this.critical === '' ? null : Number(this.critical) };
       this.busy = true; this.error = ''; this.notice = '';
       try {

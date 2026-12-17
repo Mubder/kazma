@@ -43,7 +43,7 @@ requires the normal X approval.
 | App **User authentication = Read and write** | Refuses 403 with that hint |
 | Generate the **four** OAuth 1.0a values | Stores them in the vault via **Settings → X** |
 | Label the account [Automated](https://help.x.com/en/using-x/automated-account-labels) | Reminds you; cannot set the label via API |
-| Approve outbound tweets | Chat tools are **always HITL**. On the Web, **your click** on X Studio (`/x`) or `/api/scheduled/x` is the approval |
+| Approve outbound tweets | Chat tools always ask. Web confirmation applies when you can approve your own actions. With delegated approvers, use the chat approval card. |
 
 Do **not** paste keys in chat. `vault_store` would put them in history. Settings → X writes `connectors.x.*` through ConfigStore, which vault-encrypts `api_key` / `*_secret` / `access_token`.
 
@@ -70,22 +70,127 @@ Test proves the authenticated account's identity. It does not prove write,
 mentions-read, media-upload or analytics access; confirm those capabilities in
 the developer console. Endpoint denials remain typed rejected outcomes.
 
+Under **Settings → X → Limits**, select the active reply job. Each job
+remembers its own maximum permission for this verified account. Start with
+**Drafts only**. To consider automatic replies, review and save the job in
+draft or off mode, evaluate the saved configuration, then activate separately.
+All subject, consent, account permission and release checks still apply.
+Switching a job invalidates the previous evaluation. Existing installations
+use their previous controls until a job is saved. If the account changes
+after setup, automation stays held until the job is reviewed again.
+
+من **الإعدادات ← إكس ← الحدود** حدّد مهمة الردّ النشطة. يحفظ كل خيار
+الحدّ الأقصى لصلاحيته للحساب الموثّق. ابدأ بالمسودات فقط. للرد التلقائي
+راجع المهمة واحفظها في وضع المسودات أو الإيقاف، ثم قيّم الإعدادات المحفوظة
+وفعّل الردّ بشكل مستقل. تبقى شروط الموضوع وموافقة المتلقّي وإذن الحساب
+والتقييم سارية. تغيير المهمة يُبطل التقييم السابق. عند تغيير الحساب بعد
+الإعداد تتوقّف الأتمتة حتى تراجع المهمة مجددًا.
+
 Optional env (overrides ConfigStore when set): `X_API_KEY`, `X_API_KEY_SECRET`, `X_ACCESS_TOKEN`, `X_ACCESS_TOKEN_SECRET`. Kill-switches: **`KAZMA_X_POST=0`** (all posting), **`KAZMA_X_SCHEDULE=0`** (scheduling only).
+
+Under **Voice**, combine language, length and formality in one request.
+Try “Please reply in Kuwaiti Arabic and keep it short” or “English,
+بجملتين، بدون عامية”. Check the proposed fields before applying. The editor
+matches a limited vocabulary locally. Conflicting or unrecognized clauses
+leave the form unchanged. This control cannot change publishing authority.
+
+في **الأسلوب** اجمع اللغة والطول ودرجة الرسمية، مثل «رد بالعربي
+والإنجليزي واختصر». راجع التعديلات قبل تطبيقها. يتعرّف المحرّر محليًا
+على عبارات محددة، ولا يغيّر الإعدادات إذا تعارضت التعليمات أو لم يفهمها
+بالكامل. ولا يمكن لهذا الحقل تغيير صلاحيات النشر.
 
 ## X Studio (`/x`)
 
-The Web operator surface for posting. Alpine page `xStudioPage()` (`static/js/x_studio.js`); EN/AR strings in `i18n/catalog/x_studio.py`. Mutating calls send `X-Requested-With` and go through CSRF Origin checks.
+X Agent opens **Today** at `/x`. The daily briefing counts the last 24 hours of local activity in this space, outstanding reviews, overdue cases, uncertain sends and upcoming bookings. It groups unanswered questions by subject. It does not fetch X or run a model. **Review inbox** opens pending conversations.
+
+Use **Studio** for drafts and threads, **Calendar** for scheduled posts, **Agent** for settings and evaluation, **Insights** for health and **Activity** for individual operations. Existing links to `?tab=threads`, `?tab=conversations` and `?tab=datasets` still open the corresponding workspace.
+
+The posting dialog uses the account ID and username returned by X. The
+visibility shown is the last verification result. A cached poll never renews
+that result. Use **Test** after changing a handle or account visibility.
+
+تعرض نافذة النشر معرّف الحساب واسم المستخدم من إكس والجمهور عند آخر تحقق.
+استخدم **اختبار** بعد تغيير اسم المستخدم أو خصوصية الحساب.
+
+**Insights** counts review events over 24 hours. Reply latency runs from the
+local mention claim to its posted status. Usage sums the latest decision on
+each visible mention received in the window. Earlier retries, standalone
+previews and X fees are outside this figure. Unpriced calls are counted
+separately. With no known prices the dollar amount is unavailable.
+
+In **Agent → Testing**, open a recorded held-out candidate in a release
+collection. Optionally rate factual support, language and tone together.
+Give facts a separate “No factual claims” rating where appropriate. Complete
+the human attestation. Imports and edits reset the ratings. Inspect the
+results by language in the collection or in **Insights** for a current
+qualified report. Grades are optional and coverage is shown. A failed grade
+on a predicted automatic reply blocks qualification. No rating is inferred
+from post counts, operator approvals or model judgments.
+
+في **الوكيل ← الاختبارات** افتح مسودة مسجّلة من حالات الاختبار المستقلة
+وقيّم التوثيق واللغة والأسلوب معًا إن رغبت. اختر «لا توجد ادعاءات واقعية»
+عند انطباقها ثم أكّد المراجعة البشرية. يلغي التعديل والاستيراد الدرجات
+السابقة. راجع النتائج حسب اللغة في المجموعة أو في الإحصاءات للتقييم الساري.
+إخفاق ردّ مرشّح للإرسال الآلي في أي معيار يمنع التأهيل.
+
+**Insights → Read counts from X** is optional. Confirm to request up to
+ten recent published posts and replies from this Space in one budgeted read.
+Deleted posts, imported history and reposts are excluded. Only unique results
+whose author matches the verified account are displayed. A dash means the
+count was unavailable. Coverage and measurement time accompany every result.
+These public counts do not prove access to private analytics or answer quality.
+
+في **الإحصاءات ← قراءة الأرقام من إكس** أكّد الطلب لجلب أرقام آخر عشرة
+منشورات وردود من هذه المساحة بقراءة واحدة. تُستبعد المنشورات المحذوفة
+والمستوردة وإعادات النشر. تظهر فقط النتائج الفريدة المطابقة للحساب
+الموثّق مع وقت القياس ونطاقه. تعني الشرطة أن الرقم غير متاح.
+لا تثبت الأرقام العامة جودة الرد أو صلاحية الاطّلاع على التحليلات الخاصة.
+
+Daily chat delivery is off by default. In the owner's space an administrator
+can set a time under **Publishing controls**. This approves sending counts
+only to the owner's configured operations channels in the selected time zone.
+Clear the time to turn it off. The X scheduler has a 15-minute delivery
+window. There is no catch-up or automatic repeat after an uncertain result.
+Other spaces keep their briefings on Today.
+
+الإرسال اليومي متوقف مبدئيًا. يمكن للمسؤول في مساحة المالك تحديد وقت من ضوابط
+النشر للموافقة على إرسال الأعداد فقط إلى قنوات التشغيل المضبوطة للمالك. امسح
+الوقت للإيقاف. لا يُعاد الإرسال عند عدم التأكد، ولا تُرسل بيانات المساحات الأخرى.
+
+تعرض **المؤشرات** أحداث المراجعة خلال يوم، ومتوسط الوقت من تسجيل الإشارة
+إلى نشر الرد. تشمل التكلفة المعروفة آخر قرار لكل إشارة ظاهرة وردت خلال اليوم،
+وتُعرض الطلبات غير المسعّرة منفصلة. لا يشمل المبلغ المعاينات أو رسوم إكس.
+
+افتح **الوارد** للمراجعة و**الاستوديو** للمسودات والسلاسل و**التقويم** لمتابعة المنشورات المجدولة. تجد إعدادات الوكيل وتقييمه في **الوكيل** وصحة التشغيل في **المؤشرات** وتفاصيل العمليات في **النشاط**.
+
+يفتح وكيل إكس على موجز اليوم. يعرض النشاط المحلي لآخر 24 ساعة والحالات المفتوحة والمنشورات القادمة. تفتح مراجعة الوارد المحادثات المعلّقة، ويحتوي الاستوديو على محرّر المنشورات.
 
 **Composer**
 
 - Live ToU preview from `evaluate_post` (280 chars, `@` / `#` / `$` caps) — no network, no ledger write (`POST /api/x/preview`).
-- **Post now** → `publish_x_post` (`POST /api/x/post`). Your click is the approval.
+- **Post now** → `publish_x_post` (`POST /api/x/post`). The same approval rule applies to uploading, booking, moving a scheduled post, approving a reply, publishing a thread and deleting on X.
+  إذا حُدّد لك معتمِدون فلا تكفي نقرتك للنشر أو الرفع أو الجدولة أو الحذف على إكس. اطلب الإجراء في المحادثة ليُراجعوا بطاقة الموافقة.
 - **Schedule** → `book_x_post` (`POST /api/scheduled/x`). Caps and the 30-day duplicate hash are reserved at booking.
 - **Generate drafts with X model** → `draft_posts` (`POST /api/x/generate`): one to three alternatives from your brief, each fact-checked, saved to **Drafts**; nothing is sent to X.
 - **Reference documents** (Settings → X, `connectors.x.drafting.reference_files`): up to three text files, one path per line, relative to the active workspace or absolute. Generate reads them whole every time, so an edited file is used at the next draft. The drafter gets them as the facts its posts may state, keeping their limits and status words, and the fact check gets them as evidence a claim can cite. They hold at most 40,000 characters together. A named file that cannot be read stops the draft before any model call, and Settings warns when you save one. To draft posts about Kazma itself, name `docs/docs/guide/what-is-kazma.md`. The Composer shows which files a draft was written from (`x_api/references.py`).
 - **Post length** (Settings → X, `connectors.x.drafting.post_length`): short (one sentence), standard (up to two) or full (as many sentences as the post needs; the default), always within X's limit. It is the length in the language contract the drafter and every check read, for posts written by Generate and by `x_draft_posts`; replies keep **Reply length**. Posts took the reply length until 2026-10-26, and the safety check rejected a three-sentence post for it.
 - **Thinking models**: every X model call (drafting and the checks) asks the model for its answer without hidden reasoning, where the provider has a switch for it (DeepSeek's API does). Each call's token limit is sized for the answer, and a thinking model's reasoning counts against it: with `deepseek-flash` the evidence check spent its whole limit thinking and returned nothing. A check whose reply is still cut off says "cut off at its token limit".
-- **Reply-to** accepts a tweet id or an `x.com/…/status/…` URL. After a successful Post now, the composer hops onto the new tweet id so the next send is a thread hop. **Clear thread** drops it.
+- **Reply to** accepts a numeric post ID or an X post URL. Choose **Quote** for an immediate quote. After publication the next draft starts independently. **Continue thread** targets the post just published. Loading a saved text draft clears the previous target and media.
+- **Review** shows the text, account ID, action, target and any media IDs. Scheduling also shows the time in the browser's zone and UTC. Verify the account in Settings first. If the account or saved text changed, reload and review again.
+- **Audience** is the account visibility last returned by X. It can change on
+  X without Kazma knowing. Treat unknown visibility as public. If the recorded
+  audience changes before dispatch, cancel the old booking and review a new one.
+  A post booked while the audience was unknown still goes out once you verify
+  the account.
+  يعتمد الجمهور على آخر حالة أعادها إكس. قد تتغيّر هناك دون علم الوكيل،
+  لذا تعامل مع الحالة المجهولة على أن المنشور علني. يبقى الحجز الذي أُنشئ
+  والجمهور مجهول ساريًا بعد التحقق من الحساب.
+- **A draft that did not go out** can be posted or scheduled again: after X
+  refused it, after a request that never left, or after you cancelled its
+  booking, with another picture if you like. A draft that is still booked, was
+  published, or whose result is unknown is never sent again.
+  يمكن نشر المسودة أو جدولتها مجددًا إذا رفضها إكس أو لم يصل الطلب أو ألغيت
+  حجزها، ولو بصورة أخرى. لا تُعاد مسودة محجوزة أو منشورة أو نتيجتها مجهولة.
 - **Use** on a saved `save_proposal` draft stamps `proposal_id`. On post or schedule the **stored** text wins over whatever is in the box; then **that draft** is marked used (posted or scheduled, with the tweet or booking id). Its siblings in the same set stay in **Drafts** — until 2026-09-25 posting one draft hid the whole set, and a partly posted set aged out on the 14-day clock meant for spent ones. Editing the box after Use clears the id on the client so a later type-in is not rewritten. An id that does not name exactly one saved draft (unknown, or a bare id of a multi-draft set) returns **400** — one post, one draft, the same rule the chat gate applies.
 
 **Planner (X-only)**
@@ -96,7 +201,92 @@ The Web operator surface for posting. Alpine page `xStudioPage()` (`static/js/x_
 - **Audit** from `GET /api/x/audit` (`x_audit.db`).
 - **All clocks** → `/scheduled` (cron + X together). The Studio queue stays X-only so a reminder job does not sit next to a tweet.
 
-Not in this version: media, polls, quote tweets, likes, follows, DMs, scrape, recurring identical tweets, native X schedule API.
+The composer supports immediate quotes. You can schedule text posts and
+replies with verified attachments that will still be valid at the scheduled
+time. Moving a post in Calendar asks you to review the account, attachments,
+target, text and new time together.
+
+يمكن جدولة المنشورات والردود بمرفقات تبقى صالحة حتى موعد النشر. راجع الحساب
+والمرفقات والهدف والنص والموعد الجديد عند تغيير الوقت في التقويم.
+
+Choose **Upload image to X** to preview a JPEG or PNG up to 4 MiB.
+Confirming this step transfers the original file, including any metadata.
+It does not publish. Confirm the post separately. The latest receipts are
+listed here after reload, including interrupted transfers.
+
+اختر **رفع صورة إلى إكس** لمعاينة صورة JPEG أو PNG. ينقل التأكيد الملف الأصلي
+ببياناته المضمّنة إلى إكس. يتطلب نشر المنشور تأكيدًا مستقلاً.
+
+An upload needs a verified account, publishing permission, a description of
+1–1,000 characters and a confirmed lifetime from X. Kazma keeps a receipt
+bound to this space, the file, description, account and credentials. An
+identical request can recover the same receipt. A missing or interrupted
+confirmation stays unavailable. Do not resend it. Check the account on X.
+If the first step never reached X, or X refused it, nothing was uploaded and
+you can upload the image again at once. To correct a description, upload the
+same image with the new one: only the words are sent and the media ID stays.
+Until X confirms them, posts with that image are held.
+The local window ends at the earlier of X expiry or 24 hours, with a minute
+reserved before sending. Attachments are checked again when a booking fires.
+The transfer audit excludes the file bytes and description.
+
+In **Studio → Choose supporting passages**, select a subject and one of
+its approved Knowledge libraries. The default voice uses the named default
+library when Knowledge is enabled. Read complete passages from indexed
+documents or saved web pages. Studio never fetches a URL here. Select up to
+six passages of up to 6,000 characters each, in priority order, within the
+40,000-character combined limit including files. For undated sources, enter
+the verified original publication date. If you cannot verify it, leave that
+passage out. Review the list before sending it to the configured models.
+
+في **الاستوديو ← اختيار نصوص داعمة** اختر الموضوع ومكتبة معتمدة واقرأ
+النصوص من المستندات أو صفحات الويب المحفوظة. لا يُفتح أي موقع. أضف حتى
+ستة نصوص حسب الأولوية، وأدخل تاريخ النشر الأصلي بعد التحقق منه إن لم يكن
+مسجّلًا. استبعد النص إذا تعذّر التحقق من تاريخه. راجع القائمة قبل إرسالها
+للنماذج المضبوطة.
+
+In **Settings → X → Approved notes**, enter a public fact, release note,
+correction or writing preference. Give the original date and last valid day
+in UTC. Review the entire list for the verified account when saving.
+Omitting an entry withdraws it. Studio lets you select up to six approved
+notes alongside the passages and files within the same character budget.
+Preferences guide drafting only. The verifier receives the factual sources.
+Declining a draft never creates an approved note.
+
+في **الإعدادات ← إكس ← ملاحظات معتمدة** أضف حقيقة عامة أو ملاحظة إصدار
+أو تصحيحًا أو تفضيلًا أسلوبيًا. حدّد التاريخ الأصلي وآخر يوم للصلاحية
+بالتوقيت العالمي. راجع القائمة بالكامل للحساب الموثّق عند الحفظ. الحذف
+يسحب الاعتماد. اختر حتى ست ملاحظات مع النصوص والملفات ضمن الحد المشترك.
+التفضيلات للصياغة فقط ولا تصل إلى المدقّق كدليل. رفض مسودة لا يعتمد أي ملاحظة.
+
+For a generated post with selected passages, notes or reference files, booking binds the
+ordered sources and their versions. If a source changes or loses permission
+before publication, Kazma holds the post for everyone. Check the references
+and generate a new draft. Manually rewritten posts have no saved source binding.
+
+A source past its age limit (the subject's evidence age, 30 days without a
+subject) does not stop you. Studio tells you its age before you post, schedule
+or reschedule, and the booking then goes out at its time. If a source passes
+the limit after you booked and you were not told, the post is held. Reschedule
+it to confirm. Drafts saved before 2026-12 kept no version of their reference
+files. You can still post them, and Studio says the version was not recorded.
+
+تُعلّق المسودة المستندة إلى مصادر إذا تغيّر أحدها أو تعذّر الوصول إليه. راجع
+المراجع وأنشئ مسودة جديدة. لا ترث المنشورات المعاد تحريرها يدويًا إثبات مصادر
+المسودة الأصلية.
+
+لا يمنعك مصدر تجاوز حد عمره (عمر الأدلة في الموضوع، أو ٣٠ يومًا دون موضوع).
+يذكر الاستوديو عمره قبل النشر أو الجدولة أو تغيير الموعد، ثم يُرسل المنشور في
+موعده. إذا تجاوز المصدر الحد بعد الحجز ولم تُبلّغ بذلك عُلّق المنشور، فأعد
+جدولته لتأكيده. لم تحفظ مسودات ما قبل ديسمبر ٢٠٢٦ إصدار ملفاتها المرجعية.
+يمكنك نشرها، ويذكر الاستوديو أن الإصدار غير مسجّل.
+
+يتطلب الرفع حسابًا موثّقًا ووصفًا من حرف إلى ألف حرف ومدة صلاحية مؤكدة من
+إكس. الإيصال خاص بالملف والوصف والحساب ومفاتيحه والمساحة. إذا انقطع التأكيد
+فتحّقق من الحساب ولا تكرر الرفع. تُفحص الصلاحية مرة أخرى عند موعد النشر.
+إذا لم تصل الخطوة الأولى إلى إكس أو رفضها فلم يُرفع شيء، ويمكنك الرفع مجددًا
+فورًا. لتصحيح الوصف ارفع الصورة نفسها بوصفها الجديد: تُرسل الكلمات فقط ويبقى
+معرّف الوسائط. تُعلّق المنشورات التي تحمل الصورة حتى يؤكد إكس الوصف.
 
 ## Fail-safes (X rules / ToU)
 
@@ -216,7 +406,43 @@ gaps are refused; ambiguous local times need an explicit UTC offset.
 
 Manage the X content calendar in **X Studio** (`/x`). Open **All clocks** (or `/scheduled`) when you also need cron jobs. Chat tools stay in sync with both stores.
 
+### Plan a campaign
+
+Open **Calendar → Plan a campaign** after verifying the account. Each operator
+can keep one active plan per space. Enter an objective, an occasion and its
+confirmed date, then draft up to 12 standalone text posts. The planning
+estimate multiplies the optional unit cost you enter in US cents by all slots.
+It excludes fees and does not represent actual spend.
+
+Review each post separately in the original browser time zone. Saving a plan
+never books it. The report links each reviewed slot to its reservation and
+keeps the original revision even after edits to the plan. If a response is
+lost, refresh the report and inspect the queue before continuing. Use the
+queue to reschedule or cancel individual bookings. A cancelled slot remains
+locked. Closing the plan removes the working drafts and leaves bookings active.
+
+A value that cannot be saved, such as a fraction of a cent or an incomplete
+date, keeps its last saved value while everything else is saved. The message
+beside the field says what to correct, and Studio names the field until then.
+
+من **التقويم ← خطّط لحملة** اختر الهدف والمناسبة وأكّد تاريخها. تتسع الخطة
+لـ١٢ منشورًا نصيًا مستقلًا. التكلفة تقديرية حسب السعر الذي تدخله بالسنت
+الأمريكي لكل منشور. حفظ الخطة لا يجدول شيئًا. راجع كل منشور وموعده على حدة
+في المنطقة الزمنية الأصلية. عند انقطاع الاتصال حدّث التقرير وافحص قائمة
+الانتظار قبل المتابعة. غيّر الموعد أو ألغِ الحجز من القائمة. إغلاق الخطة لا
+يلغي الحجوزات ويبقى موضع المنشور الملغى مقفلًا.
+
+إذا تعذّر حفظ قيمة، مثل كسر من السنت أو تاريخ غير مكتمل، تبقى آخر قيمة محفوظة
+لها ويُحفظ كل ما عداها. تظهر رسالة التصحيح بجانب الحقل ويذكره الاستوديو حتى
+تصحّحه.
+
 ## Ordered text threads
+
+Choose **Split into thread** under a long draft. Choose numbering such as
+1/3 or ١/٣, or omit it. The splitter counts URLs, emoji and numbering using
+the same weighted limit as publication. It copies text into editable segments
+and leaves the original draft intact. It refuses to cut a word or silently
+drop segments. Saving for review and publishing remain separate actions.
 
 The **Threads** tab stores 2–25 ordered text segments. Edits and reordering use
 the same server composer autosave and revision conflict checks. Save the thread
@@ -240,6 +466,55 @@ and create a new thread. The review history retains actors and revisions.
 
 ## Operations and recovery
 
+**Publishing controls → Delete closed conversation content** is off by
+default. An administrator can choose 30, 90, 180 or 365 days and confirm
+permanent cleanup separately. It covers all X accounts in this Space.
+The hourly X cycle processes up to 500 eligible records per Space, oldest
+first. The period starts at last update or archive, whichever was later.
+Posted and skipped conversations qualify, as do archived failed or pending
+drafts. Open escalations, active work and uncertain outcomes stay available
+for review. Expiry removes the local conversation, draft, review snapshots
+and reply notices. Linked evaluation cases disappear from reads, comparisons
+and exports. The hourly cycle removes their stored copies and withdraws
+affected release reports. Tuning exclusions and identifiers remain for
+duplicate prevention. Restore over
+this installation reapplies expiry. Published posts, the separate API audit,
+exported files and existing backup archives have separate lifetimes.
+
+في **ضوابط النشر** يستطيع المسؤول اختيار حذف محتوى المحادثات المغلقة بعد
+30 أو 90 أو 180 أو 365 يومًا من آخر تحديث أو أرشفة، مع تأكيد مستقل.
+الخيار متوقّف افتراضيًا ويسري على جميع حسابات إكس في المساحة. تعالج
+الدورة حتى 500 سجل في الساعة. تبقى الحالات المفتوحة والنتائج غير المؤكدة
+ومعرّفات منع التكرار وطلبات إيقاف الردود. تُحجب حالات التقييم المرتبطة
+وتحذف الدورة نسخها وتسحب تقارير التأهيل المتأثرة. لا تُحذف المنشورات على إكس
+أو سجلات واجهة البرمجة المستقلة أو الملفات المصدّرة أو النسخ الاحتياطية السابقة.
+
+When restoring a universal backup or importing a migration bundle over
+an existing installation, Kazma carries later local X opt-outs into the
+restored data. Suppression keys stay in their original Space. A backup on
+a different machine cannot know about later opt-outs from an unavailable
+installation. Reconcile those records before resuming replies.
+
+عند استعادة نسخة احتياطية شاملة أو استيراد حزمة ترحيل فوق تثبيت قائم،
+يحتفظ كاظمه بطلبات إيقاف الردود الأحدث في مساحاتها الأصلية. إذا لم يتوفر
+التثبيت الأصلي، فراجع طلبات الإيقاف اللاحقة قبل استئناف الردود.
+
+In **Activity**, a publishing control can record a hold before there is
+an operation ID. Look for a bilingual reason such as `[x.pause_schedule]`
+or `[x.source_changed]`. The hold audit records the decision stage, a fixed
+reason and the operation ID when available. It excludes draft text, request
+bodies, addresses and recipient details. If the audit database cannot
+confirm a hold, the publication database keeps a separate receipt. After
+recovery Activity combines the two by receipt ID. The manual audit purge
+includes these receipts. If neither store can write, the action stays
+blocked and Kazma logs an error. A missing entry never proves that X received a request.
+
+في **النشاط** قد ترى سبب التعليق قبل إنشاء معرّف للعملية. يحتفظ سجل التعليق
+بمرحلة القرار وسبب ثابت باللغتين ومعرّف العملية إن وُجد، دون المسودة أو بيانات
+المستلم. إذا تعذّر تأكيد الحفظ، يُحفظ إيصال مستقل في قاعدة النشر. بعد
+التعافي يجمع النشاط السجلّين دون تكرار الإيصال. يشمل الحذف اليدوي الإيصالات.
+إذا فشل الحفظ في القاعدتين يبقى الإجراء معلّقًا ويُسجّل خطأ. غياب السجل لا يثبت وصول الطلب إلى إكس.
+
 **Operations health** reports process loop heartbeats, last successful cycles,
 tenant operation/reply states, model usage, repair lag and undelivered notices.
 Three consecutive loop failures enqueue one incident notice; a recovery enqueues
@@ -253,7 +528,7 @@ is historical measurement; it is not an attestation that a model is available no
 | Model/checker unavailable | Leave draft mode in place, fix the exact selected endpoint and rerun the candidate. Unknown checks cannot authorize auto publishing. |
 | Database refusal or repair backlog | Restore database availability and replay result projections. Never retry the remote send merely because a projection failed. |
 | Rate limiting | Review the stored defer-until time and account quota. Typed 429 refusals may defer schedules; uncertain requests cannot retry. |
-| Unknown send | Check exact correlated operation receipts. A missing search result or timeout cannot prove that nothing was posted. |
+| Unknown send | Check on X looks for a possible match. Open it and confirm only the exact publication. Kazma rechecks the match before linking it. Missing or ambiguous results leave the reservation intact. An exact operation receipt can repair the record automatically. |
 | Stopped or stale loops | Check the process and health timestamps; restore the service through its managed guard. Late schedules remain held. |
 | Restore or rollback | Pause writes first. Restore the registered stores together; account Test and explicit resume are required. Restored thread approvals are invalidated and old work remains held. |
 
@@ -264,11 +539,8 @@ scheduler. This does not measure production recovery time or qualify an account.
 Before production rollback, back up the installation and keep writes disabled
 until its account and operation inventory have been reviewed.
 
-Media, alt text, quote-post approval, recurring campaign drafts and engagement
-analytics are a capability-gated roadmap. No enabled control claims these
-features are available. Verify the account's official endpoints first; future
-uploads must become durable dependencies and analytics must not be presented
-as proof of factual accuracy. The text Studio does not require those features.
+Campaign slots run once. The report describes local booking and publication
+outcomes. It cannot measure reach, engagement or factual accuracy.
 
 ## Audit log (2026-08)
 

@@ -1,12 +1,11 @@
 """A model named with its provider: ``provider:model`` (providers stage 3).
 
 A model used to be a bare name: the first enabled provider that listed it got
-the request, the same name under two providers (``gpt-5-mini`` on OpenAI and
-on OpenRouter, ``llama-3.3-70b`` on Groq and Cerebras) could not be told
-apart, and the pickers showed bare names. A reference names both:
+the request, the same name under two providers (``openai/gpt-oss-120b`` on
+Groq and on DeepInfra) could not be told apart, and the pickers showed bare names. A reference names both:
 
-    openrouter:google/gemini-2.5-flash
-    Z.AI:glm-4.6
+    openrouter:google/gemini-3.8-flash
+    Z.AI:glm-5.3
     ollama:llama3:8b
 
 The part before the first ``:`` is a provider only when a provider row has
