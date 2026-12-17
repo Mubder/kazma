@@ -404,17 +404,16 @@ async def x_preview(body: XPreviewBody) -> JSONResponse:
         cfg = await asyncio.to_thread(get_x_config)
         text = body.text or ""
         from kazma_core.x_api.capabilities import public_char_cap
-        from kazma_core.x_api.thread_split import split_thread
+        from kazma_core.x_api.thread_split import SplitRefused, split_thread
 
         cap = await asyncio.to_thread(public_char_cap, cfg.max_chars)
         if body.split_numbering:
             try:
                 pieces = await asyncio.to_thread(split_thread, text, maximum=cap, numbering=body.split_numbering)
-            except ValueError as exc:
-                code = str(exc)
-                if code not in {"too_short", "too_many", "unbreakable", "invalid_text"}:
-                    code = "invalid_text"
-                return JSONResponse({"ok": False, "code": code, "error": "Cannot split this text."}, status_code=422)
+            except SplitRefused as exc:
+                return JSONResponse({"ok": False, "code": exc.code, "error": "Cannot split this text."}, status_code=422)
+            except ValueError:
+                return JSONResponse({"ok": False, "code": "invalid_text", "error": "Cannot split this text."}, status_code=422)
             return JSONResponse({"ok": True, "segments": pieces, "max_chars": cap})
         decision = await asyncio.to_thread(evaluate_post, text, cfg=cfg, reply_to_id=body.reply_to_id or "")
         from kazma_core.x_api.text_length import validate_text

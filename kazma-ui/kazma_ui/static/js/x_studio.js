@@ -112,6 +112,8 @@ function xStudioPage() {
     convBusy: '',
     subjectCards: [],
     subjectsError: '',
+    // Set by a read that succeeded: an empty list before it says nothing.
+    subjectsLoaded: false,
     // The poller now makes two read calls every cycle, so reads drown the
     // posts in a card titled "Posted". Default to the writes.
     auditWritesOnly: true,
@@ -411,8 +413,10 @@ function xStudioPage() {
         this.editorialNotes = data.editorial?.notes || [];
         this.defaultLibrary = data.use_knowledge ? data.knowledge_library || '' : '';
         this.subjectsError = '';
+        this.subjectsLoaded = true;
       } catch (error) {
         this.editorialNotes = [];
+        this.subjectsLoaded = false;
         this.subjectsError = String(error.message || error);
       }
     },
