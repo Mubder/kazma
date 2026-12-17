@@ -1687,12 +1687,22 @@ class KnowledgeStore:
         version_id: str,
         source_sha256: str,
         chunks: list[dict[str, Any]],
+        admit: bool = True,
     ) -> dict[str, Any]:
         """Atomically activate one immutable document version in a library.
 
         New rows and their FTS copies are built in the same SQLite transaction
         that deactivates the prior version. A failed write therefore leaves the
         prior searchable version untouched.
+
+        A version the library does not hold yet is new text: it is admitted
+        as a page or a crawl is (:meth:`admit_new_text`, for the document's
+        space), and refused with :class:`KnowledgeStorageFull` /
+        :class:`KnowledgeSpaceFull` before anything is written. Documents
+        checked only their own blob quota, so a space at its Knowledge limit
+        kept adding passages. A replay of the version held is never asked;
+        nor is *admit* False -- the publication that puts back the version a
+        failed one replaced (``documents.knowledge``), which adds nothing.
         """
         tenant = str(tenant_id).strip()
         document = str(document_id).strip()
@@ -1715,6 +1725,9 @@ class KnowledgeStore:
             ):
                 raise ValueError("document chunk scope does not match publication scope")
 
+        wanted = [(str(item["id"]), str(item["content_hash"])) for item in ordered]
+        if admit and self._held_version(library_id, document, version) != wanted:
+            self.admit_new_text(tenant)  # off the store lock: it measures the space
         now = _now_iso()
         with self._lock:
             conn = self._get_conn()
@@ -1733,7 +1746,6 @@ class KnowledgeStore:
                        ORDER BY chunk_index""",
                     (library_id, document, version),
                 ).fetchall()
-                wanted = [(str(item["id"]), str(item["content_hash"])) for item in ordered]
                 present = [(row["id"], row["content_hash"]) for row in existing]
                 if present == wanted:
                     conn.execute("COMMIT")
@@ -1794,6 +1806,19 @@ class KnowledgeStore:
             "new_ids": [str(item["id"]) for item in ordered],
             "retired_ids": retired_ids,
         }
+
+    def _held_version(self, library_id: str, document: str, version: str) -> list[tuple[str, str]]:
+        """The ``(id, content_hash)`` rows the library holds searchable for
+        one document version, in order: what a replay of it publishes."""
+        with self._lock:
+            rows = self._get_conn().execute(
+                """SELECT id, content_hash FROM knowledge_chunks
+                   WHERE library_id = ? AND document_id = ? AND version_id = ?
+                     AND active = 1 AND tombstoned = 0
+                   ORDER BY chunk_index""",
+                (library_id, document, version),
+            ).fetchall()
+        return [(str(r[0]), str(r[1])) for r in rows]
 
     def unindex_document(
         self, *, tenant_id: str, library_id: str, document_id: str
@@ -2239,19 +2264,7 @@ class KnowledgeStore:
         its space holds its own limit of libraries (raises
         :class:`KnowledgeSpaceLibraryLimit`): asked before anything is
         fetched. :meth:`create_library` counts again when it writes."""
-        status = self.storage_status()
-        if status["full"]:
-            raise KnowledgeStorageFull(
-                "The Knowledge Library is at its storage quota; delete libraries you no "
-                "longer need to make room."
-            )
-        from kazma_core.spaces.scope import spaces_enforced
-
-        if spaces_enforced() and self._space_over_its_share():
-            raise KnowledgeSpaceFull(
-                "This space's Knowledge libraries are at their share of the storage; delete a "
-                "library you no longer need to make room."
-            )
+        self.admit_new_text()
         if library_id is None:
             return
         lib_id = self.library_id_for(library_id)
@@ -2293,13 +2306,33 @@ class KnowledgeStore:
         with self._lock:
             return self._space_holds(self._get_conn(), space_id)
 
-    def _space_over_its_share(self) -> bool:
-        """The bound space's libraries hold its knowledge limit or more (its
-        own, Spaces S2-08: ``spaces.space_limits``, :data:`_SPACE_QUOTA_BYTES`
-        by default)."""
+    def admit_new_text(self, space: str | None = None) -> None:
+        """The one admission rule for new text in the Knowledge Library --
+        a page, a crawl, a document version: refused (raises
+        :class:`KnowledgeStorageFull`) when the store is at its quota, and
+        :class:`KnowledgeSpaceFull` when Spaces is enforced and the space's
+        libraries hold its knowledge limit (*space*, else the bound one).
+        Asked before anything is fetched or written; replays, removals and
+        reads never ask. Blocking (it measures the space off the store lock)."""
+        if self.storage_status()["full"]:
+            raise KnowledgeStorageFull(
+                "The Knowledge Library is at its storage quota; delete libraries you no "
+                "longer need to make room."
+            )
+        from kazma_core.spaces.scope import spaces_enforced
+
+        if spaces_enforced() and self._space_over_its_share(space or self._current_tenant()):
+            raise KnowledgeSpaceFull(
+                "This space's Knowledge libraries are at their share of the storage; delete a "
+                "library you no longer need to make room."
+            )
+
+    def _space_over_its_share(self, space: str) -> bool:
+        """*space*'s libraries hold its knowledge limit or more (its own,
+        Spaces S2-08: ``spaces.space_limits``, :data:`_SPACE_QUOTA_BYTES` by
+        default)."""
         from kazma_core.spaces.space_limits import knowledge_bytes
 
-        space = self._current_tenant()
         return self.space_used_bytes(space) >= knowledge_bytes(space, _SPACE_QUOTA_BYTES)
 
     @staticmethod

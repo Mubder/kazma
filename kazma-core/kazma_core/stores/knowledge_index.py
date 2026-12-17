@@ -564,8 +564,12 @@ class KnowledgeIndex:
         version_id: str,
         source_sha256: str,
         chunks: list[dict[str, Any]],
+        admit: bool = True,
     ) -> dict[str, Any]:
-        """Publish through the existing SQLite/FTS/vector retrieval stack."""
+        """Publish through the existing SQLite/FTS/vector retrieval stack
+        (new text admitted as ``KnowledgeStore.publish_document_version``
+        says; *admit* False only to put back a version a failed publication
+        replaced)."""
         result = self._store.publish_document_version(
             tenant_id=tenant_id,
             library_id=library_id,
@@ -573,6 +577,7 @@ class KnowledgeIndex:
             version_id=version_id,
             source_sha256=source_sha256,
             chunks=chunks,
+            admit=admit,
         )
         made = self._store.library_generation(library_id)
         vector = self._vector_store_for(library_id)

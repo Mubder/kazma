@@ -1320,6 +1320,7 @@ _STATUS_BY_CODE: dict[str, int] = {
     "worker_isolation_unavailable": 503,
     "worker_isolation_busy": 503,
     "knowledge_search_unavailable": 503,
+    "knowledge_storage_full": 507,
 }
 
 

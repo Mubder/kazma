@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from kazma_core.safety.prompt_fence import format_untrusted_block
-from kazma_core.stores.knowledge import KnowledgeStore
+from kazma_core.stores.knowledge import KnowledgeStorageFull, KnowledgeStore
 from kazma_core.stores.knowledge_index import (
     KnowledgeHit,
     KnowledgeIndex,
@@ -245,6 +245,8 @@ class DocumentKnowledgeAdapter:
                     if previous:
                         previous_version = str(previous[0]["version_id"])
                         previous_sha = str(previous[0]["source_sha256"])
+                        # Puts back what the failed publication replaced:
+                        # nothing new, so never refused at capacity.
                         self.index.publish_document_version(
                             tenant_id=tenant_id,
                             library_id=library_id,
@@ -252,6 +254,7 @@ class DocumentKnowledgeAdapter:
                             version_id=previous_version,
                             source_sha256=previous_sha,
                             chunks=previous,
+                            admit=False,
                         )
                     else:
                         self.index.unindex_document(
@@ -287,6 +290,19 @@ class DocumentKnowledgeAdapter:
             return DocumentResult(
                 ok=False,
                 code="document_access_denied",
+                message=str(exc),
+                document_id=document.document_id,
+                version_id=document.version_id,
+            )
+        except KnowledgeStorageFull as exc:
+            # The Knowledge Library's own admission (its quota, or the
+            # space's share): refused before anything was written, in
+            # Kazma's words; freeing room in the space lets a retry through.
+            logger.info("[documents.knowledge] document %s not indexed into %s: %s",
+                        document.document_id, library_id, exc)
+            return DocumentResult(
+                ok=False,
+                code="knowledge_storage_full",
                 message=str(exc),
                 document_id=document.document_id,
                 version_id=document.version_id,
