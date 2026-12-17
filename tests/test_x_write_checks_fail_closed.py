@@ -169,7 +169,7 @@ def test_the_last_look_refuses_a_row_that_is_not_as_written(account, monkeypatch
 
 def _record(**changes):
     return SimpleNamespace(**{"status": "sending", "draft_text": "Reviewed", "summon_text": "@kazma help me",
-                              "decision": {}, **changes})
+                              "decision": {"summon_context": {"recipient_facts": ALLOWED}}, **changes})
 
 
 def test_the_last_look_passes_an_approved_reply_and_refuses_a_missing_or_damaged_one(account, monkeypatch):
@@ -179,6 +179,8 @@ def test_the_last_look_passes_an_approved_reply_and_refuses_a_missing_or_damaged
     monkeypatch.setattr("kazma_core.x_api.reply_store.get_reply_store", lambda: replies)
     monkeypatch.setattr("kazma_core.x_api.approval.binding_hold", lambda basis: "")
     assert _last_look(row) == ""
+    stored["9"] = _record(decision={})  # nobody knows who it goes to, or whether they said stop
+    assert _last_look(row) == gov.REASONS["recipient"]
     for record in (None, _record(status="awaiting_approval"), _record(draft_text="Another"), _record(decision=[]),
                    _record(decision={"checks": ["evidence"]}), _record(decision={"checks": 5}),
                    _record(decision={"summon_context": "text"}),

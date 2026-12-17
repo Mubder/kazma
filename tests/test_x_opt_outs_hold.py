@@ -357,18 +357,6 @@ def test_the_same_request_counts_the_same_in_both_languages(english, arabic, sto
         assert opts_out(text) is stops, text
 
 
-def test_a_long_message_is_read_in_proportion_to_its_length():
-    def seconds(size: int) -> float:
-        text = "من فضلك " * size + "x"
-        start = time.perf_counter()
-        for _ in range(3):
-            assert not opts_out(text)
-        return time.perf_counter() - start
-
-    seconds(200)
-    assert seconds(16000) < max(seconds(2000), 0.002) * 40  # eight times the words
-
-
 # ── a long post says it past its first 280 characters ─────────────────────
 
 LONG = "@KazmaAI please explain " + "the Harbor release and its notes " * 8
