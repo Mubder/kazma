@@ -4,6 +4,7 @@ export const KAZMA_SEARCH_PAGES = [
     { href: "/chat", title: "Chat", key: "nav.chat" },
     { href: "/dashboard", title: "Dashboard", key: "nav.dashboard" },
     { href: "/workspace", title: "Workspace", key: "nav.workspace" },
+    { href: "/council", title: "Council", key: "nav.council" },
     { href: "/ide", title: "IDE", key: "nav.ide" },
     { href: "/memory", title: "Memory", key: "nav.memory" },
     { href: "/agents", title: "Agents", key: "nav.agents" },

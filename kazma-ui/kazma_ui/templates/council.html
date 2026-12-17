@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% set active_page = "council" %}
+{% block title %}{{ t('shell.brand') }} — {{ t('council.title') }}{% endblock %}
+{% block page_title %}
+  <svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5" style="vertical-align:middle;margin-inline-end:6px;" aria-hidden="true">
+    <rect x="6.5" y="8.5" width="11" height="7" rx="2"/>
+    <path d="M8 5h.01M12 5h.01M16 5h.01M8 19h.01M12 19h.01M16 19h.01M3 12h.01M21 12h.01" stroke-width="2.6" stroke-linecap="round"/>
+  </svg>
+  {{ t('council.title') }}
+{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="/static/css/council.css?v={{ css_version() }}">
+{% endblock %}
+
+{# A council of models: its own page (kazma_core/council, council_api.py).
+   The script draws every part of it into the root below: the saved list,
+   New council, and one council running or finished. #}
+{% block content %}
+<div class="cn" id="council-root" data-view="list" aria-live="off">
+  <p class="notice" role="status">{{ t('council.loading') }}</p>
+</div>
+<script src="/static/js/council.js?v={{ js_version() }}"></script>
+{% endblock %}

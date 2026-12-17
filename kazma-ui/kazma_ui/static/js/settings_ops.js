@@ -659,7 +659,7 @@
         spaceUsage: [],
         spaceUsageLoaded: false,
         spaceLimitNames: ['disk_bytes', 'documents_bytes', 'knowledge_bytes', 'libraries', 'crawls', 'research',
-            'swarm', 'turns', 'scheduled'],
+            'swarm', 'turns', 'scheduled', 'councils'],
         limitsForSpaces: { limits: null, set: false, shipped: null },
         spaceLimitsDraft: {},
         spaceLimitEditing: '',
@@ -767,7 +767,7 @@
             const words = {
                 disk_bytes: 'Files (MiB)', documents_bytes: 'Documents (MiB)', knowledge_bytes: 'Knowledge (MiB)',
                 libraries: 'Knowledge libraries', crawls: 'Crawls at once', research: 'Research at once', swarm: 'Swarm tasks at once',
-                turns: 'Turns at once', scheduled: 'Scheduled jobs at once',
+                turns: 'Turns at once', scheduled: 'Scheduled jobs at once', councils: 'Councils at once',
             };
             return _t('settings.space_limit.' + name, words[name] || name);
         },
