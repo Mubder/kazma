@@ -144,7 +144,7 @@ def language_of(text: str) -> str:
 def is_nothing_new(words: str) -> bool:
     """The seat said it has nothing new to add."""
     bare = (words or "").strip().strip(" .!*`\"'").casefold()
-    return bare in _NOTHING_NEW or (len(bare) < 40 and bare.startswith("nothing new"))
+    return bare in _NOTHING_NEW or (len(bare) < 40 and bare.startswith(_NOTHING_NEW))
 
 
 def _cut(text: str, limit: int) -> str:

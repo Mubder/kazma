@@ -1009,6 +1009,19 @@ def _migrated_fact(text: str) -> str | None:
     return found[0] if found else None
 
 
+def _council_stances(text: str) -> tuple[str, ...]:
+    """The stances a council seat's positions block gives (``council.points``)."""
+    from kazma_core.council.points import parse_positions
+
+    return tuple(item["stance"] for item in parse_positions(text)[1])
+
+
+def _council_nothing_new(text: str) -> bool:
+    from kazma_core.council.prompts import is_nothing_new
+
+    return is_nothing_new(text)
+
+
 def _tidy_sensitive(text: str) -> bool:
     """Whether the tidy-up treats a fact saying *text* as a secret
     (``tidy_graph.is_sensitive``: a credential named beside an id)."""
@@ -1947,6 +1960,15 @@ PAIRS: list[Pair] = [
          "What does the file I uploaded say?", "شنو يقول الملف اللي رفعته؟", _names_their_documents, True),
     Pair("not_my_document", (M + "documents/chat_reach.py",),
          "Write me a poem about the sea", "اكتب لي قصيدة عن البحر", _names_their_documents, False),
+    # A council seat's own positions, in either language (council.points).
+    Pair("council_positions", (M + "council/points.py",),
+         "Words.\n\nPOSITIONS\nP1: agree — the bills\nP2: disagree — no sums\nP3: unsure — not measured\nEND",
+         "كلام.\n\nالمواقف\nن1: أوافق — الفواتير\nن2: أعارض — لا أرقام\nن3: متردد — لم يُقس\nنهاية",
+         _council_stances, ("agree", "disagree", "unsure")),
+    Pair("council_nothing_new", (M + "council/prompts.py",), "NOTHING NEW", "لا جديد", _council_nothing_new, True),
+    Pair("council_something_new", (M + "council/prompts.py",),
+         "Nothing new came up about cost, but the staff hours matter.",
+         "لا جديد في التكلفة، لكن ساعات الموظفين مهمة.", _council_nothing_new, False),
 ]
 
 

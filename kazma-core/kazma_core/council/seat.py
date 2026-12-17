@@ -107,7 +107,7 @@ def price_of(client: Any) -> Price | None:
         return None
     try:
         price_in, price_out, _cached = call_price()
-    except Exception:  # a price that cannot be read is not known
+    except (ValueError, TypeError, KeyError):  # a price that cannot be read is not known
         logger.warning("[council] a seat's price could not be read", exc_info=True)
         return None
     if price_in is None or price_out is None:

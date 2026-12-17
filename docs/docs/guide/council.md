@@ -7,7 +7,7 @@ description: Put one subject to several models at once, join in as the tenth sea
 
 # Council
 
-> This page is published at [kazma.ai/docs/council/](https://kazma.ai/docs/council/).
+> This page is published at [kazma.ai/docs/council/](https://kazma.ai/docs/council/) ([Arabic](https://kazma.ai/ar/docs/council/)).
 
 A council puts one subject to between two and nine models at once. They discuss it in rounds, and you take part as the tenth seat, **Me**. Open it from **Council** in the side menu (`/council`).
 

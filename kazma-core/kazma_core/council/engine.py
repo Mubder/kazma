@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 import threading
 import uuid
 from collections.abc import Callable
@@ -73,6 +74,12 @@ class CouncilRefused(Exception):
         self.detail = detail
 
 
+def _http_errors() -> type[Exception]:
+    import httpx
+
+    return httpx.HTTPError
+
+
 @dataclass
 class _Driver:
     council_id: str
@@ -85,6 +92,15 @@ class _Driver:
     slots: dict[str, asyncio.Semaphore] = field(default_factory=dict)
     release_share: Callable[[], None] | None = None
 
+
+#: What may end a driver unexpectedly: the store (SQLite, the disk), the
+#: registry and the driver's own reading of the rows, and its safety valve
+#: (``RuntimeError``). The council then pauses for its person, never runs on.
+_FAULTS: tuple[type[Exception], ...] = (sqlite3.Error, OSError, RuntimeError, LookupError, ValueError,
+                                        TypeError, AttributeError)
+#: What a seat's call may raise besides the model's own refusals
+#: (``LLMError``): the network and time, as ``resilient_chat`` retries them.
+_CALL_FAULTS: tuple[type[Exception], ...] = (OSError, TimeoutError, asyncio.TimeoutError, _http_errors())
 
 _DRIVERS: dict[str, _Driver] = {}
 _share_lock = threading.Lock()
@@ -263,10 +279,11 @@ async def start(*, subject: str, seats: list[Any], max_rounds: int = 0, cap_usd:
         raise CouncilRefused("cap_too_low", need_usd=round(reserve_usd, 4), need_tokens=reserve_tokens)
     council_id = "c" + uuid.uuid4().hex[:12]
     release = await _take_share(council_id, space, asker)
+    token = store.new_driver_token()
+    written = False
     try:
         language = prompts.language_of(subject)
         labels = await asyncio.to_thread(_labels, chosen)
-        token = store.new_driver_token()
         await asyncio.to_thread(
             store.create_council, tenant=space, asker=asker, council_id=council_id,
             title=_title(subject), subject=subject, language=language,
@@ -275,9 +292,11 @@ async def start(*, subject: str, seats: list[Any], max_rounds: int = 0, cap_usd:
             max_rounds=rounds, cap_usd=usd, cap_tokens=tokens, close_reserve_usd=reserve_usd,
             close_reserve_tokens=reserve_tokens, sealed_view=str(sealed_view or "").strip(),
             settings={"stage": 1, "tools": [], "web": False}, driver=token)
-    except BaseException:
-        release()
-        raise
+        written = True
+    finally:
+        if not written:
+            store.forget_token(token)
+            release()
     _launch(council_id, space, asker, token, release)
     return council_id
 
@@ -318,11 +337,12 @@ async def _drive(d: _Driver) -> None:
             raise
         except store.NotDriver:
             await _cancel_lanes(d)
-        except Exception:
+        except _FAULTS:
             logger.exception("[council] the driver of %s failed", d.council_id)
             await _cancel_lanes(d)
             await asyncio.to_thread(store.release_driver, d.council_id, d.token, pause_reason="error")
         finally:
+            store.forget_token(d.token)
             if _DRIVERS.get(d.council_id) is d:
                 _DRIVERS.pop(d.council_id, None)
             if d.release_share is not None:
@@ -425,10 +445,9 @@ async def _take_step(d: _Driver, state: dict[str, Any], step: steps.Step) -> boo
     return False
 
 
-def _slot(d: _Driver, seat: dict[str, Any]) -> asyncio.Semaphore:
-    provider = str(seat["provider"])
+def _slot(d: _Driver, provider: str, local: bool) -> asyncio.Semaphore:
     if provider not in d.slots:
-        d.slots[provider] = asyncio.Semaphore(LOCAL_AT_ONCE if _is_local(provider) else PER_PROVIDER)
+        d.slots[provider] = asyncio.Semaphore(LOCAL_AT_ONCE if local else PER_PROVIDER)
     return d.slots[provider]
 
 
@@ -436,10 +455,7 @@ def _is_local(provider: str) -> bool:
     from kazma_core.model_registry import get_model_registry
     from kazma_core.provider_check import exact_row
 
-    try:
-        row = exact_row(get_model_registry(), provider) or {}
-    except Exception:  # an unreadable registry is not a local server
-        return False
+    row = exact_row(get_model_registry(), provider) or {}
     url = str(row.get("base_url") or "")
     return any(h in url for h in ("localhost", "127.0.0.1", "[::1]"))
 
@@ -488,7 +504,8 @@ async def _turn(d: _Driver, letter: str, round_no: int, kind: str, *, question_i
     if await asyncio.to_thread(_install_over):
         await asyncio.to_thread(store.pause, cid, "daily_limit", token=token)
         return
-    async with _slot(d, seat):
+    local = await asyncio.to_thread(_is_local, str(seat["provider"]))
+    async with _slot(d, str(seat["provider"]), local):
         try:
             registry, client = await asyncio.to_thread(bind_seat, seat["provider"], seat["model"])
         except SeatRefused as exc:
@@ -541,7 +558,7 @@ async def _ask(d: _Driver, state: dict[str, Any], seat: dict[str, Any], client: 
     except llm_error as exc:
         await _settle_error(d, info["id"], exc)
         return
-    except Exception as exc:  # a fault of the call: the seat missed its turn
+    except _CALL_FAULTS as exc:  # the network or time: the seat missed its turn
         logger.warning("[council] seat %s of %s failed: %s", letter, cid, type(exc).__name__)
         await asyncio.to_thread(store.finish_turn, cid, info["id"], state="failed",
                                 error=type(exc).__name__, seat_outcome="miss")
@@ -644,11 +661,13 @@ async def _drive_direct_only(council_id: str, space: str, asker: str) -> None:
     and lets go, leaving the council paused."""
     token = store.new_driver_token()
     if not await asyncio.to_thread(store.claim_driver, space, asker, council_id, token):
+        store.forget_token(token)
         return
     try:
         release = await _take_share(council_id, space, asker)
     except CouncilRefused:
         await asyncio.to_thread(store.release_driver, council_id, token)
+        store.forget_token(token)
         return
     _launch(council_id, space, asker, token, release)
 
@@ -697,14 +716,15 @@ async def continue_council(council_id: str, *, cap_usd: Any = None, cap_tokens: 
         return
     release = await _take_share(council_id, space, asker)
     token = store.new_driver_token()
+    resumed = False
     try:
         resumed = await asyncio.to_thread(store.resume, space, asker, council_id, token,
                                           cap_usd=new_usd, cap_tokens=new_tokens, closing=closing)
-    except BaseException:
-        release()
-        raise
+    finally:
+        if not resumed:
+            store.forget_token(token)
+            release()
     if not resumed:
-        release()
         raise CouncilRefused("busy")
     _launch(council_id, space, asker, token, release)
 
@@ -772,7 +792,7 @@ async def read(council_id: str, *, after: int = 0) -> dict[str, Any] | None:
     if state is None:
         return None
     shown = await asyncio.to_thread(_thinking_shown)
-    labels = await asyncio.to_thread(provider_labels)
+    labels = await asyncio.to_thread(_provider_labels)
     return view.page_state(state, after=after, thinking_shown=shown, running=running(council_id), labels=labels)
 
 
@@ -782,18 +802,14 @@ async def listing() -> list[dict[str, Any]]:
 
     space, asker = _scope()
     rows = await asyncio.to_thread(store.list_councils, space, asker)
-    labels = await asyncio.to_thread(provider_labels)
+    labels = await asyncio.to_thread(_provider_labels)
     return [view.list_row(r, labels) for r in rows]
 
 
-def provider_labels() -> dict[str, str]:
+def _provider_labels() -> dict[str, str]:
     """Each provider row's name as the pages show it. Blocking."""
     from kazma_core.model_registry import get_model_registry
 
-    try:
-        rows = get_model_registry().list_providers()
-    except Exception:  # an unreadable registry: the names stay as stored
-        logger.warning("[council] the providers' names could not be read", exc_info=True)
-        return {}
+    rows = get_model_registry().list_providers()
     return {str(p.get("name") or ""): str(p.get("display_name") or p.get("name") or "") for p in rows}
 

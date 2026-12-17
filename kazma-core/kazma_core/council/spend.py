@@ -24,7 +24,7 @@ from dataclasses import dataclass
 
 __all__ = ["CLOSE_MAX_TOKENS", "DEFAULT_CAP_TOKENS", "DEFAULT_CAP_USD", "DIRECT_MAX_TOKENS",
            "FULL_MAX_TOKENS", "MAX_CAP_TOKENS", "MAX_CAP_USD", "Price", "close_reserve", "cost_of",
-           "estimate", "reservation", "worst_tokens"]
+           "estimate", "reservation"]
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +58,7 @@ class Price:
     output_per_1m: float
 
 
-def worst_tokens(chars: int) -> int:
+def _worst_tokens(chars: int) -> int:
     """The most tokens *chars* characters can be: two characters a token."""
     return int(math.ceil(max(0, int(chars)) / 2.0)) + 16
 
@@ -73,7 +73,7 @@ def cost_of(price: Price | None, tokens_in: int, tokens_out: int) -> float | Non
 def reservation(price: Price | None, prompt_chars: int, max_tokens: int) -> tuple[float, int]:
     """A call's worst case: ``(dollars, tokens)``. Dollars are 0 for a model
     with no known price: it is held by its tokens."""
-    tokens_in, tokens_out = worst_tokens(prompt_chars), int(max_tokens)
+    tokens_in, tokens_out = _worst_tokens(prompt_chars), int(max_tokens)
     usd = cost_of(price, tokens_in, tokens_out)
     return (usd or 0.0), tokens_in + tokens_out
 

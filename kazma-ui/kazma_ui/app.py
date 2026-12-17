@@ -1810,7 +1810,7 @@ class KazmaAppBuilder:
 
             self.app.include_router(create_council_router(self.templates))
             logger.info("Council router mounted at /council, /api/council/*")
-        except Exception as e:
+        except ImportError as e:
             logger.warning("Council router failed to mount: %s", e)
             self._init_errors.append({"subsystem": "council_api", "error": str(e)})
 

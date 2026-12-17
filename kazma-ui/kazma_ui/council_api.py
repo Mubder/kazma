@@ -85,7 +85,7 @@ def create_council_router(templates: Jinja2Templates) -> APIRouter:
         from kazma_core.council import choice
 
         rows = await engine.listing()
-        account = _account(request)
+        account = await asyncio.to_thread(_account, request)
         offered = await asyncio.to_thread(choice.options, account)
         from kazma_core.council import spend
 

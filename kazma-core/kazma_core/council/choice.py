@@ -28,7 +28,7 @@ def _price(registry: Any, provider: str, model: str) -> spend.Price | None:
         return None
     try:
         known = known_price(row, model)
-    except Exception:  # a price that cannot be read is not known
+    except (ValueError, TypeError, KeyError):  # a price that cannot be read is not known
         logger.warning("[council] no price could be read for a model", exc_info=True)
         return None
     if not known or known.get("input") is None or known.get("output") is None:
@@ -63,11 +63,8 @@ def options(account: str | None) -> dict[str, Any]:
         name = str(p.get("name") or "")
         if not name or name in offered_providers:
             continue
-        try:
-            if credentials_problem(registry, p) is not None:
-                no_key.append(str(p.get("display_name") or name))
-        except Exception:  # an unreadable vault: say nothing about the row
-            continue
+        if credentials_problem(registry, p) is not None:
+            no_key.append(str(p.get("display_name") or name))
     return {"options": rows, "no_key": sorted(set(no_key)), "suggested": _suggest(rows, listed.get("default")),
             "unavailable": bool(listed.get("unavailable"))}
 

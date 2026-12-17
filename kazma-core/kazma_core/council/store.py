@@ -16,8 +16,8 @@ rows it touched, so the page's live stream sends only rows with a higher
 ``rev``; reload, reconnect and restart are one path.
 
 A council is driven by one driver at a time. ``driver`` holds its token,
-``<boot>:<nonce>``: a token from another boot of the server is a driver that
-died with its process. Reads present such a council as paused by the
+``<boot>:<nonce>``: a token no live driver of this process holds is a driver
+that died, with its process (a restart) or by a fault. Reads present such a council as paused by the
 restart, with its cut turn marked, and write nothing (a GET is write-free,
 AGENTS.md §35); the next write on the council settles it
 (:func:`settle_orphans`).
@@ -46,6 +46,7 @@ from typing import Any
 __all__ = [
     "BOOT", "LIVE", "TABLES", "NotDriver", "add_me_message", "ask_to_close", "begin_turn",
     "claim_driver", "create_council", "cut_message", "cut_writing", "delete_council", "ensure_store",
+    "forget_token",
     "finish_council", "finish_turn", "let_go_if_idle", "list_councils", "load_state",
     "new_driver_token", "pause", "release_driver", "resume", "runs_for_supervision", "set_closing",
     "set_round", "set_seat", "settle_orphans",
@@ -249,8 +250,8 @@ def _immediate(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
     """One ``BEGIN IMMEDIATE`` write: committed when the block ends, rolled
     back when it raises or is left by a cancellation. Once committed, the
     bell of every council it changed rings."""
-    conn.execute("BEGIN IMMEDIATE")
     _changed.ids = set()
+    conn.execute("BEGIN IMMEDIATE")
     committed = False
     try:
         yield conn
@@ -280,12 +281,31 @@ def ensure_store() -> None:
         conn.executescript(_SCHEMA)
 
 
+#: The driver tokens a live driver of this process holds. A token in a row
+#: that is not here is a driver that died: with its process (a restart), or
+#: by a fault no handler caught.
+_held: set[str] = set()
+_held_lock = threading.Lock()
+
+
 def new_driver_token() -> str:
-    return f"{BOOT}:{uuid.uuid4().hex[:8]}"
+    """A token for a driver about to take a council; it counts as alive until
+    :func:`forget_token`."""
+    token = f"{BOOT}:{uuid.uuid4().hex[:8]}"
+    with _held_lock:
+        _held.add(token)
+    return token
+
+
+def forget_token(token: str) -> None:
+    """The driver holding *token* has ended (or never started)."""
+    with _held_lock:
+        _held.discard(token)
 
 
 def _ours(token: str) -> bool:
-    return bool(token) and token.startswith(BOOT + ":")
+    with _held_lock:
+        return bool(token) and token in _held
 
 
 def _bump(conn: sqlite3.Connection, council_id: str) -> int:
