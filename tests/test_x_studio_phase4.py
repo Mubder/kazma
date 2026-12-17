@@ -137,6 +137,7 @@ async def test_media_stays_off_until_the_capability_check_allows_it(world):
 async def test_a_quote_of_a_non_mention_keeps_the_mention_as_the_reply(world, tmp_path, monkeypatch):
     from kazma_core.x_api import reply_store, stance
     from kazma_core.x_api.approval import capture_basis
+    from kazma_core.x_api.consent import mention_facts
     from kazma_core.x_api.reply import reply_target_id
 
     service, _, state = world
@@ -147,7 +148,8 @@ async def test_a_quote_of_a_non_mention_keeps_the_mention_as_the_reply(world, tm
     monkeypatch.setattr(stance, "get_reply_config", lambda: cfg)
     monkeypatch.setattr(reply_store, "get_reply_store", lambda: replies)
     text = "Harbor answers the mention and quotes the other post"
-    replies.claim(summon_id=mention, parent_id=other, target_handle="northwind", summoner="stranger")
+    replies.claim(summon_id=mention, parent_id=other, target_handle="northwind", summoner="stranger",
+                  recipient=mention_facts({"author_id": "22"}, account_id="123", handle="harbor"))
     replies.mark_awaiting(mention, draft=text, subject_id="card", decision={"approval_basis": capture_basis(cfg)})
     row = replies.get(mention)
     assert replies.claim_approval(mention, expected_updated_at=row.updated_at, expected_revision=row.revision)

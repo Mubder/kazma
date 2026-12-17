@@ -626,6 +626,7 @@ class XClient:
         *,
         since_id: str = "",
         start_time: str = "",
+        end_time: str = "",
         max_results: int = 25,
         pagination_token: str = "",
     ) -> str:
@@ -638,11 +639,12 @@ class XClient:
         sid = str(since_id or "").strip()
         if sid:
             params.append(f"since_id={sid}")
-        start = str(start_time or "").strip()
-        if start:
-            from urllib.parse import quote
+        for name, moment in (("start_time", start_time), ("end_time", end_time)):
+            moment = str(moment or "").strip()
+            if moment:
+                from urllib.parse import quote
 
-            params.append(f"start_time={quote(start, safe='')}")
+                params.append(f"{name}={quote(moment, safe='')}")
         token = str(pagination_token or "").strip()
         if token:
             from urllib.parse import quote
@@ -689,15 +691,23 @@ class XClient:
         user_id: str,
         *,
         start_time: str = "",
+        end_time: str = "",
         max_results: int = 100,
+        max_pages: int = 3,
+        to_the_end: bool = False,
     ) -> tuple[list[dict[str, Any]], dict[str, Any], int]:
-        """Up to three pages of mentions. One read each.
+        """Up to *max_pages* pages of mentions, newest first. One read each.
 
         Asks for 100 posts. If X refuses that page size, the first page is
         read once more at 25. A later refusal is not retried here.
 
         A next token is followed only when ``result_count`` equals the size
-        asked for. A short page is the end, even when X sends a token.
+        asked for. A short page ends the read, even when X sends a token.
+        *to_the_end* follows every token until a page is empty: for going on
+        where an earlier read stopped, not for the quiet poll.
+
+        A read that ends with a token and a page that held something sets
+        ``includes["_kazma_more"]``: older mentions may be left unread.
         """
         size = max(5, min(100, int(max_results)))
         tweets: list[dict[str, Any]] = []
@@ -705,9 +715,10 @@ class XClient:
         includes: dict[str, Any] = {}
         token = ""
         pages = 0
-        while pages < 3:
+        more = False
+        while pages < max_pages:
             path = self._mentions_path(
-                user_id, start_time=start_time, max_results=size, pagination_token=token,
+                user_id, start_time=start_time, end_time=end_time, max_results=size, pagination_token=token,
             )
             try:
                 data = await self._read_context(path, action="read_mentions")
@@ -740,8 +751,11 @@ class XClient:
             count = meta.get("result_count")
             # A short page is the end. Live 2026-12-07: one old post, a token,
             # then an empty second read every poll.
-            if not token or type(count) is not int or count != size:
+            more = bool(token and page)
+            if not more or (not to_the_end and (type(count) is not int or count != size)):
                 break
+        if more:
+            includes["_kazma_more"] = True
         return tweets, includes, pages
 
     async def get_tweet(self, tweet_id: str) -> tuple[dict[str, Any], dict[str, Any]]:

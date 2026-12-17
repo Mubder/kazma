@@ -734,6 +734,25 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "نسخة الاسترجاع مفقودة في {path}",
         "en": "Missing recovery copy at {path}",
     },
+    "settings.migrate.damaged": {
+        "ar": "الملف {path} تالف ولا يمكن قراءته، ولم يتغير شيء. انقل الملف إلى مكان آخر ثم أعد المحاولة.",
+        "en": "{path} is damaged and cannot be read. Nothing was changed. Move that file aside and run this again.",
+    },
+    "settings.migrate.damaged_opt_outs": {
+        "ar": "الملف {path} تالف ولا يمكن قراءته، ولم يتغير شيء. انقل الملف إلى مكان آخر ثم أعد المحاولة. "
+              "نقله يُفقد ما يحفظه وحده: من طلبوا إيقاف ردود إكس، والمحادثات التي انتهت مدة حفظها. "
+              "وقد يرد كاظمه عليهم من جديد.",
+        "en": "{path} is damaged and cannot be read. Nothing was changed. Move that file aside and run this again. "
+              "Moving it aside loses what only that file holds: who asked for X replies to stop, and which "
+              "conversations expired. Kazma could then reply to them again.",
+    },
+    "settings.migrate.damaged_forgets": {
+        "ar": "الملف {path} تالف ولا يمكن قراءته، ولم يتغير شيء. انقل الملف إلى مكان آخر ثم أعد المحاولة. "
+              "نقله يُفقد سجل ما طلبت نسيانه هنا بعد تلك النسخة، وقد يعود ما نُسي مع الذاكرة المستعادة.",
+        "en": "{path} is damaged and cannot be read. Nothing was changed. Move that file aside and run this again. "
+              "Moving it aside loses the forgets made here since that copy, so what was forgotten could come "
+              "back with the restored memory.",
+    },
     "settings.migrate.remove_failed": {
         "ar": "تعذّر حذف {path}",
         "en": "Could not remove {path}",
@@ -6536,6 +6555,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.xt.poll": {
         "ar": "فاصل الاستطلاع (ث)",
         "en": "Poll interval (s)",
+    },
+    "settings.xt.first_read_hint": {
+        "ar": "في المرة الأولى يقرأ كاظمه ما يصل إلى 800 إشارة سابقة، وتُحسب من حصة القراءة في إكس. يلتزم بطلبات إيقاف الردود فيها، ولا يكتب مسودات إلا لإشارات آخر 24 ساعة.",
+        "en": "The first time, Kazma reads up to 800 earlier mentions, which count against your X read quota. It respects requests to stop in them and drafts replies only to mentions from the last 24 hours.",
     },
     "settings.xt.floor_hint": {
         "ar": "حد المتابعين الأدنى يمنع الردود غير المطلوبة على الحسابات الصغيرة. استطلاع الإشارات يتطلب خطة X مدفوعة ويستهلك حصة القراءة الشهرية.",

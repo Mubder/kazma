@@ -464,8 +464,8 @@ function xStudioPage() {
             : (kind === 'delete'
               ? (remoteDelete ? this.t('x_studio.confirm_delete_on_x') : this.t('x_studio.confirm_remove_log'))
               : this.t('x_studio.confirm_discard')),
-          message: kind === 'approve' ? this._reviewMessage({text: row.reply || '', reply_to_id: row.reply_to_id || id,
-            expected_account_id: this.status.verified_account_id || '—'}) : kind === 'delete'
+          message: kind === 'approve' ? [this._reviewMessage({text: row.reply || '', reply_to_id: row.reply_to_id || id,
+            expected_account_id: this.status.verified_account_id || '—'}), this._notice(row)].filter(Boolean).join('\n') : kind === 'delete'
             ? [row.reply || row.reason || id, remoteDelete ? this.t('x_studio.removes_tweet') + ' ' + row.tweet_id : '',
                this.t('x_studio.archive_hint')].filter(Boolean).join('\n\n')
             : [row.reply || row.reason || id, issue ? this.t('x_studio.issue_' + issue) : ''].filter(Boolean).join('\n\n'),
@@ -484,6 +484,7 @@ function xStudioPage() {
             : (kind === 'delete' ? this.t(remoteDelete ? 'x_studio.reply_deleted' : 'x_studio.archived')
               : (kind === 'deny' ? this.t('x_studio.denied') : (data.action === 'awaiting_approval' ? this.t('x_studio.redrafted') : (data.reason || this.t('x_studio.done')))));
           window.showToast(msg, data.action === 'failed' ? 'error' : 'success');
+          if (kind === 'approve') this._sayNotice(data);
         } else {
           window.showToast(data.error || data.reason || this.t('common.request_failed'), 'error');
         }

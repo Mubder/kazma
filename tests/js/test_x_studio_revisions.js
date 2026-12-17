@@ -223,6 +223,18 @@ const deferred = () => {
     page.preview = {notice: {en: "Forty days", ar: "أربعون يومًا"}};
     global.kazmaConfirm = async options => { assert(!options.message.includes(words)); return false; };
     await page.postNow();
+    // A held reply says it the same way, before it is approved and after.
+    const reply = {summon_id: "7", reply: "Reviewed", notice: page.preview.notice};
+    for (const said of [true, false]) {
+      let asked = "";
+      page = Object.assign(xStudioPage(), {loadConversations: async () => {}});
+      page._mutating = async () => response({ok: true, action: "posted", ...(said ? {notice: reply.notice} : {})});
+      global.kazmaConfirm = async options => { asked = options.message; return true; };
+      toasts.length = 0;
+      await page.convAction("approve", said ? reply : {...reply, notice: {}});
+      assert.equal(asked.includes(words), said);
+      assert.deepStrictEqual(toasts.filter(toast => toast[1] === "warning"), said ? [[words, "warning"]] : []);
+    }
   }
   document.documentElement.lang = "en";
   global.showToast = () => {};

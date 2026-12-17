@@ -226,6 +226,13 @@ _WORDS = {
                   "تعذّر التحقق من ضوابط نشر إكس. لم يُسمح بالكتابة."),
     "opt_out": ("This person opted out of replies.",
                   "اختار هذا الشخص إيقاف الردود."),
+    "recipient": ("Kazma could not check who wrote this post, so it cannot tell whether they asked for replies "
+                  "to stop. Check that the X account can read posts, then approve again. If the post is gone, "
+                  "do not reply.",
+                  "تعذّر التحقق من كاتب هذا المنشور، فلا نعرف إن كان قد طلب إيقاف الردود. تأكّد من أن حساب إكس "
+                  "يستطيع قراءة المنشورات ثم اعتمد الرد مجددًا. وإن حُذف المنشور فلا ترد عليه."),
+    "before_start": ("Older than when you switched this on. Retry drafts a reply.",
+                     "أقدم من وقت تشغيلك للردود. إعادة المحاولة تكتب ردًا."),
     "intent": ("No direct request for an automated reply was verified.",
                   "لم نتحقق من طلب مباشر لرد تلقائي."),
     "account": ("The mention belongs to a different or unverified X account.",
@@ -386,7 +393,8 @@ def _transport_problem(signed_revision: str) -> str:
         record = get_reply_store().get(summon_id)
         if not record or record.status != "sending" or record.draft_text != row["text"]:
             return REASONS["unavailable"]
-        return (binding_hold(record.decision.get("approval_basis")) or evidence_binding_hold(record.decision)
+        return (binding_hold(record.decision.get("approval_basis"))
+                or evidence_binding_hold(record.decision, automatic=action.automatic_reply)
                 or dispatch_hold(record, automatic=action.automatic_reply))
     except unreadable_errors():
         logger.warning("Could not verify X write permission", exc_info=True)

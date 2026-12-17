@@ -83,6 +83,10 @@ CREATE TABLE IF NOT EXISTS x_replies (
     archived_at REAL,
     retired_at REAL,
     decision_json TEXT NOT NULL DEFAULT '{}',
+    -- Who the reply would go to, as a key (consent.mention_facts). Kept apart
+    -- from the decision: a failed or retried draft has no decision, and the
+    -- person's opt-out must still be found when someone presses Approve.
+    recipient_json TEXT NOT NULL DEFAULT '{}',
     attempt_no INTEGER NOT NULL DEFAULT 1,
     revision INTEGER NOT NULL DEFAULT 1,
     UNIQUE (tenant_id, summon_id)
@@ -102,9 +106,16 @@ CREATE TABLE IF NOT EXISTS x_reply_history (
 CREATE INDEX IF NOT EXISTS idx_x_reply_history_scope ON x_reply_history(tenant_id, summon_id, id);
 
 -- The mentions cursor. One row; X's since_id is monotonic per account.
+-- Everything up to since_id was read. When a poll stops before it reached
+-- since_id, until_id..top_id was read too and what lies between is still
+-- unread: the next poll goes on there. started_at is when this account's
+-- mentions were first read.
 CREATE TABLE IF NOT EXISTS x_mentions_cursor (
     k TEXT PRIMARY KEY,
     since_id TEXT NOT NULL DEFAULT '',
+    until_id TEXT NOT NULL DEFAULT '',
+    top_id TEXT NOT NULL DEFAULT '',
+    started_at REAL NOT NULL DEFAULT 0,
     updated_at REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS x_closed_threads (
@@ -127,6 +138,14 @@ CREATE TABLE IF NOT EXISTS x_thread_permissions (
     PRIMARY KEY (tenant_id, conversation_id)
 );
 """
+
+
+def _json_object(raw: Any) -> dict[str, Any]:
+    try:
+        value = json.loads(raw or "{}")
+    except (ValueError, TypeError):
+        return {}
+    return value if isinstance(value, dict) else {}
 
 
 class ReplyRecord:
@@ -152,10 +171,9 @@ class ReplyRecord:
         self.publish_outcome = str(row["publish_outcome"] or "")
         self.attempt_no = int(row["attempt_no"])
         self.revision = int(row["revision"])
-        try:
-            self.decision = json.loads(row["decision_json"] or "{}")
-        except (ValueError, TypeError):
-            self.decision = {}
+        self.decision = _json_object(row["decision_json"])
+        # History rows written before the column existed have no such key.
+        self.recipient = _json_object(row["recipient_json"] if "recipient_json" in row.keys() else "{}")
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -240,10 +258,15 @@ class XReplyStore:
                         ('archived_at', "REAL"),
                         ('retired_at', "REAL"),
                         ('decision_json', "TEXT NOT NULL DEFAULT '{}'"),
+                        ('recipient_json', "TEXT NOT NULL DEFAULT '{}'"),
                         ('attempt_no', "INTEGER NOT NULL DEFAULT 1"),
                         ('revision', "INTEGER NOT NULL DEFAULT 1"),
                     ),
                 )
+                add_missing_columns(conn, 'x_mentions_cursor', (
+                    ('until_id', "TEXT NOT NULL DEFAULT ''"), ('top_id', "TEXT NOT NULL DEFAULT ''"),
+                    ('started_at', "REAL NOT NULL DEFAULT 0"),
+                ))
                 conn.commit()
                 self._migrate_tenant_uniqueness(conn)
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_x_expired ON x_replies(tenant_id,summon_id) "
@@ -301,9 +324,14 @@ class XReplyStore:
         summoner: str,
         parent_text: str = "",
         summon_text: str = "",
+        recipient: dict[str, Any] | None = None,
         tenant_id: str | None = None,
     ) -> bool:
         """Claim *summon_id* for processing. False if already claimed.
+
+        *recipient* (``consent.mention_facts``) is stored with the claim, so
+        every later failure and retry still knows whose opt-out to look for.
+        A retry that brings none keeps what the first claim stored.
 
         The UNIQUE constraint is the lock. Two pollers (or a poller and a
         manual ``/x`` command) racing on the same mention both call this;
@@ -311,6 +339,7 @@ class XReplyStore:
         because drafting costs an LLM call.
         """
         now = time.time()
+        who = json.dumps(recipient) if recipient and recipient.get("recipient") else "{}"
         with self._lock:
             conn = self._connect()
             try:
@@ -318,13 +347,13 @@ class XReplyStore:
                     """INSERT INTO x_replies
                        (summon_id, parent_id, target_handle, summoner, status,
                         parent_text, summon_text, tenant_id, created_at,
-                        updated_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        updated_at, recipient_json)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         str(summon_id), str(parent_id), str(target_handle).lstrip("@").lower(),
                         str(summoner).lstrip("@").lower(), STATUS_DRAFTING,
                         str(parent_text or "")[:16000], str(summon_text or "")[:4000],
-                        str(tenant_id or x_tenant_id()), now, now,
+                        str(tenant_id or x_tenant_id()), now, now, who,
                     ),
                 )
                 conn.commit()
@@ -335,11 +364,12 @@ class XReplyStore:
                     "UPDATE x_replies SET status = ?, parent_id = ?, target_handle = ?, summoner = ?, "
                     "parent_text = ?, summon_text = ?, updated_at = ?, attempt_no = attempt_no + 1, revision = revision + 1, "
                     "subject_id = '', draft_text = '', proposal_id = '', tweet_id = '', reason = '', "
-                    "publish_outcome = '', decision_json = '{}' "
+                    "publish_outcome = '', decision_json = '{}', "
+                    "recipient_json = CASE WHEN ? = '{}' THEN recipient_json ELSE ? END "
                     "WHERE summon_id = ? AND tenant_id = ? AND status = ? AND archived_at IS NULL",
                     (STATUS_DRAFTING, str(parent_id), str(target_handle).lstrip("@").lower(),
                      str(summoner).lstrip("@").lower(), str(parent_text or "")[:16000],
-                     str(summon_text or "")[:4000], now, str(summon_id),
+                     str(summon_text or "")[:4000], now, who, who, str(summon_id),
                      str(tenant_id or x_tenant_id()), STATUS_RETRY_PENDING),
                 )
                 conn.commit()
@@ -348,6 +378,30 @@ class XReplyStore:
                 if conn.in_transaction:
                     conn.rollback()
                 conn.close()
+
+    def record_unanswered(self, mentions: list[tuple[str, str, str, dict[str, Any]]], reason: str) -> None:
+        """Keep mentions that were read and get no draft, in one write:
+        ``(summon_id, summoner, text, recipient)`` each. One stored before
+        stays as it is, and Retry reopens any of them."""
+        from contextlib import closing
+
+        tenant, now = x_tenant_id(), time.time()
+        rows = [(tenant, ident, summoner.lstrip("@").lower(), text[:4000],
+                 json.dumps(recipient) if recipient.get("recipient") else "{}", STATUS_SKIPPED, reason, now, now)
+                for ident, summoner, text, recipient in mentions]
+        with self._lock, closing(self._connect()) as conn, conn:
+            conn.executemany("INSERT INTO x_replies (tenant_id, summon_id, summoner, summon_text, recipient_json, "
+                             "status, reason, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                             "ON CONFLICT(tenant_id, summon_id) DO NOTHING", rows)
+
+    def keep_recipient(self, summon_id: str, recipient: dict[str, Any]) -> None:
+        """Store who a reply goes to when it was read after the claim. The draft
+        is unchanged, so the revision a person reviewed stays the current one."""
+        from contextlib import closing
+
+        with self._lock, closing(self._connect()) as conn, conn:
+            conn.execute("UPDATE x_replies SET recipient_json = ? WHERE summon_id = ? AND tenant_id = ? "
+                         "AND retired_at IS NULL", (json.dumps(recipient), str(summon_id), x_tenant_id()))
 
     def seen(self, summon_id: str) -> bool:
         with self._lock:
@@ -644,7 +698,7 @@ class XReplyStore:
                      "AND substr(event_key,?,1) GLOB '[0-9]' AND substr(event_key,?) NOT GLOB '*[^0-9]*'",
                      (tenant, prefix, prefix[:-1] + ";", len(prefix) + 1, len(prefix) + 1))
         conn.execute("UPDATE x_replies SET parent_text='',summon_text='',target_handle='',summoner='',"
-                     "draft_text='',proposal_id='',reason='',decision_json='{}',parent_id='',subject_id='',"
+                     "draft_text='',proposal_id='',reason='',decision_json='{}',recipient_json='{}',parent_id='',subject_id='',"
                      "retired_at=?,archived_at=COALESCE(archived_at,?),revision=revision+1 "
                      "WHERE tenant_id=? AND summon_id=?", (at, at, tenant, ident))
 
@@ -977,6 +1031,7 @@ class XReplyStore:
                     """INSERT INTO x_mentions_cursor (k, since_id, updated_at)
                        VALUES (?, ?, ?)
                        ON CONFLICT(k) DO UPDATE SET since_id = excluded.since_id,
+                                                    until_id = '', top_id = '',
                                                     updated_at = excluded.updated_at""",
                     (self._cursor_key(account_id), sid, time.time()),
                 )
@@ -985,6 +1040,37 @@ class XReplyStore:
                 if conn.in_transaction:
                     conn.rollback()
                 conn.close()
+
+    def first_read_at(self, *, account_id: str) -> float:
+        """When this account's mentions were first read: now, the first time."""
+        from contextlib import closing
+
+        key, now = self._cursor_key(account_id), time.time()
+        with self._lock, closing(self._connect()) as conn, conn:
+            conn.execute("INSERT INTO x_mentions_cursor (k, started_at, updated_at) VALUES (?, ?, ?) "
+                         "ON CONFLICT(k) DO NOTHING", (key, now, now))
+            return float(conn.execute("SELECT started_at FROM x_mentions_cursor WHERE k = ?", (key,)).fetchone()[0])
+
+    def unread_mentions(self, *, account_id: str) -> tuple[str, str]:
+        """``(until_id, top_id)``: mentions between the cursor and *until_id* are
+        still unread, those from *until_id* to *top_id* were read. Empty when
+        the last poll read everything."""
+        from contextlib import closing
+
+        with self._lock, closing(self._connect()) as conn:
+            row = conn.execute("SELECT until_id, top_id FROM x_mentions_cursor WHERE k = ?",
+                               (self._cursor_key(account_id),)).fetchone()
+            return (str(row["until_id"]), str(row["top_id"])) if row else ("", "")
+
+    def set_unread_mentions(self, until_id: str, top_id: str, *, account_id: str) -> None:
+        """A poll stopped early. The cursor itself stays where it was."""
+        from contextlib import closing
+
+        with self._lock, closing(self._connect()) as conn, conn:
+            conn.execute("INSERT INTO x_mentions_cursor (k, until_id, top_id, updated_at) VALUES (?, ?, ?, ?) "
+                         "ON CONFLICT(k) DO UPDATE SET until_id = excluded.until_id, top_id = excluded.top_id, "
+                         "updated_at = excluded.updated_at",
+                         (self._cursor_key(account_id), str(until_id), str(top_id), time.time()))
 
 
 def _mention_recency_key(rec: ReplyRecord) -> tuple[int, int]:
@@ -1000,7 +1086,14 @@ _store_lock = threading.Lock()
 
 
 def keep_reply_protections(installed: Path, current: Path) -> int:
-    """Merge opt-outs and expired identities into a staged restore without copying text."""
+    """Merge opt-outs and expired identities into a staged restore without copying text.
+
+    An expired conversation was settled here before it expired, so the older
+    copy takes its final outcome (status, post id, times) and expires too: a
+    reply the backup still held as unconfirmed, or as a draft, was resolved
+    since. A post the older copy confirmed stays one. Anything it holds that
+    has not expired here is left as it is.
+    """
     from contextlib import closing
 
     from kazma_core.db.sqlite_session import NotReadableError, connect_read_only
@@ -1029,25 +1122,24 @@ def keep_reply_protections(installed: Path, current: Path) -> int:
                                  "ON CONFLICT(tenant_id,recipient) DO NOTHING", (tenant, key, created))
                 count = conn.total_changes
                 if expired:
-                    for tenant, ident, at in source.execute(
-                            "SELECT tenant_id, summon_id, retired_at FROM x_replies WHERE retired_at IS NOT NULL"):
-                        previous = conn.execute("SELECT status, retired_at, publish_outcome FROM x_replies "
+                    for tenant, ident, at, *final in source.execute(
+                            "SELECT tenant_id, summon_id, retired_at, status, publish_outcome, tweet_id, "
+                            "created_at, updated_at FROM x_replies WHERE retired_at IS NOT NULL"):
+                        previous = conn.execute("SELECT retired_at FROM x_replies "
                                                 "WHERE tenant_id=? AND summon_id=?", (tenant, ident)).fetchone()
                         if previous and previous["retired_at"] is not None:
                             continue
-                        if previous and (previous["status"] in (STATUS_UNKNOWN, STATUS_SENDING)
-                                         or previous["publish_outcome"] == "unknown"):
-                            raise ValueError("An expired conversation conflicts with an unresolved X receipt.")
-                        if previous:
-                            conn.execute("UPDATE x_replies SET status='skipped' WHERE tenant_id=? AND summon_id=? "
-                                         "AND status<>'posted'", (tenant, ident))
-                        else:
-                            conn.execute("INSERT INTO x_replies(tenant_id,summon_id,status,created_at,updated_at) "
-                                         "VALUES(?,?,'skipped',?,?)", (tenant, ident, at, at))
+                        conn.execute("INSERT INTO x_replies(tenant_id,summon_id,status,publish_outcome,tweet_id,"
+                                     "created_at,updated_at) VALUES(?,?,?,?,?,?,?) "
+                                     "ON CONFLICT(tenant_id,summon_id) DO UPDATE SET status=excluded.status,"
+                                     "publish_outcome=excluded.publish_outcome,tweet_id=excluded.tweet_id,"
+                                     "updated_at=excluded.updated_at "
+                                     "WHERE x_replies.status<>'posted' OR excluded.status='posted'",
+                                     (tenant, ident, *final))
                         target._retire(conn, tenant, ident, at)
                         count += 1
             if conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
-                raise ValueError("Cannot checkpoint the restored X protections.")
+                raise sqlite3.OperationalError("Cannot checkpoint the restored X protections.")
             return count
 
 

@@ -475,11 +475,7 @@ def _import_bundle(
 
     existed_before, failed_backup = _back_up_live_dbs(staged_data, paths, data_dir, backup_dir)
     if failed_backup:
-        report.error(
-            f"could not back up the live {failed_backup} before replacing it; "
-            "nothing was changed. Free disk space or stop the server, "
-            "and re-run."
-        )
+        report.error(_backup_refusal(failed_backup, staged_data, paths, data_dir))
         return report
 
     if target_dsn:
@@ -519,15 +515,17 @@ def _import_bundle(
             continue
         dest = _dest_for_bundle_db(arc_name, resolver_name, paths, data_dir)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        for suffix in ("-wal", "-shm", "-journal"):
-            stale = dest.with_name(dest.name + suffix)
-            stale.unlink(missing_ok=True)
         swap_tmp = dest.with_name(dest.name + ".swap-tmp")
         swap_tmp.unlink(missing_ok=True)
         if not _staged_copy(arc_name, src_staged, swap_tmp, dest, report, _log):
             install_failures.append(arc_name)
             swap_tmp.unlink(missing_ok=True)
             continue
+        # After the copy above has read the file in place: its newest entries
+        # (an opt-out, a forget) may still be in the log beside it.
+        for suffix in ("-wal", "-shm", "-journal"):
+            stale = dest.with_name(dest.name + suffix)
+            stale.unlink(missing_ok=True)
         try:
             os.replace(swap_tmp, dest)
         except OSError as exc:
@@ -821,13 +819,16 @@ def _keep_newer_copy(arc_name: str, incoming: Path, dest: Path, report: ImportRe
     the journal back without it, and the forgotten turns returned with the
     bundle's memory, with nothing said. False when it could not be kept: the
     import installs nothing then (the caller rolls back)."""
-    from kazma_core.backup.newer_kept import KEEP_ERRORS, keep_newer
+    from kazma_core.backup.newer_kept import KEEP_ERRORS, DamagedCopy, keep_newer
     from kazma_core.store_registry import newer_kept_stores
 
     if arc_name not in newer_kept_stores():
         return True
     try:
         kept = keep_newer(arc_name, incoming, dest)
+    except DamagedCopy as exc:
+        report.error(str(exc))
+        return False
     except KEEP_ERRORS as exc:  # said, and the import stops
         report.error(f"could not keep this install's later entries in the bundle's {arc_name} "
                      f"({type(exc).__name__}); nothing was changed")
@@ -841,6 +842,18 @@ def _keep_newer_copy(arc_name: str, incoming: Path, dest: Path, report: ImportRe
         report.warn(message)
         log(f"  {message}")
     return True
+
+
+def _backup_refusal(arc_name: str, staged_data: Path, paths: Any, data_dir: Path) -> str:
+    """Why the copy in place of *arc_name* was not saved, and what to do."""
+    from kazma_core.backup.newer_kept import damaged_advice
+
+    dest = _dest_for_bundle_db(arc_name, _dest_map_for(staged_data)[arc_name], paths, data_dir)
+    return damaged_advice(arc_name, dest) or (
+        f"could not back up the live {arc_name} before replacing it; "
+        "nothing was changed. Free disk space or stop the server, "
+        "and re-run."
+    )
 
 
 def _dest_for_bundle_db(

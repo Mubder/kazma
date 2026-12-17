@@ -25,7 +25,7 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["KEEPERS", "KEEP_ERRORS", "keep_newer"]
+__all__ = ["KEEPERS", "KEEP_ERRORS", "DamagedCopy", "damaged_advice", "keep_newer"]
 
 #: What keeping can raise: a copy that cannot be read or written, a row of an
 #: unexpected shape. The callers catch these, say so and install nothing.
@@ -53,6 +53,43 @@ KEEPERS: dict[str, Callable[[Path, Path], int]] = {
 }
 
 
+#: What to do about a damaged copy, and what that loses: the user decides.
+_DAMAGED = {
+    "memory_forget_journal.db": "settings.migrate.damaged_forgets",
+    "x_replies.db": "settings.migrate.damaged_opt_outs",
+}
+
+
+class DamagedCopy(ValueError):
+    """The copy in place cannot be read, so nothing says what it holds beyond
+    the older one. Its text names the file, the way on and what that loses."""
+
+
+def _is_damaged(path: Path) -> bool:
+    """Whether the file itself is broken, not locked, missing or out of reach."""
+    from contextlib import closing
+
+    from kazma_core.db.sqlite_session import connect_read_only
+
+    try:
+        with closing(connect_read_only(path)) as conn:
+            return conn.execute("PRAGMA quick_check(1)").fetchone()[0] != "ok"
+    except sqlite3.OperationalError:
+        return False
+    except sqlite3.DatabaseError:
+        return True
+
+
+def damaged_advice(name: str, path: Path | str, *, known: bool = False) -> str:
+    """What to do about a damaged copy of the store *name* at *path*; "" when
+    the file is not damaged (and not *known* to be) and the failure is another one."""
+    from kazma_core.language_lock import operator_message
+
+    if not known and not _is_damaged(Path(path)):
+        return ""
+    return operator_message(_DAMAGED.get(name, "settings.migrate.damaged"), path=path)
+
+
 def keep_newer(name: str, installed: Path | str, current: Path | str) -> int:
     """Keep in *installed* -- an older copy of the store *name* a restore or
     an import is putting in place -- what *current*, the copy in place now,
@@ -60,7 +97,8 @@ def keep_newer(name: str, installed: Path | str, current: Path | str) -> int:
     copy). *current* is only read; the same file twice keeps nothing.
 
     Raises when the store cannot be kept so: the caller installs nothing
-    rather than an older copy that undoes what the user decided."""
+    rather than an older copy that undoes what the user decided.
+    :class:`DamagedCopy` when that is because *current* is damaged."""
     installed, current = Path(installed), Path(current)
     if not current.is_file():
         return 0
@@ -69,4 +107,11 @@ def keep_newer(name: str, installed: Path | str, current: Path | str) -> int:
             return 0
     except OSError:
         pass
-    return KEEPERS[name](installed, current)
+    try:
+        return KEEPERS[name](installed, current)
+    except KEEP_ERRORS as exc:
+        # A keeper's ValueError: *current* holds a row Kazma never writes.
+        advice = damaged_advice(name, current, known=isinstance(exc, ValueError))
+        if advice:
+            raise DamagedCopy(advice) from exc
+        raise

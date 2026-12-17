@@ -7,6 +7,7 @@ from typing import Any
 
 def collect_cases(*, limit: int = 500) -> list[dict[str, Any]]:
     """Tenant-scoped records; missing original context stays explicitly missing."""
+    from kazma_core.x_api.consent import recipient_facts
     from kazma_core.x_api.ownership import x_tenant_id
     from kazma_core.x_api.reply_store import ReplyRecord, get_reply_store
 
@@ -30,7 +31,7 @@ def collect_cases(*, limit: int = 500) -> list[dict[str, Any]]:
                        "expected": {"target": None, "auto": None, "evidence": None, "safety": None},
                        "context": source,
                        "summon": {"id": row.summon_id, "author": row.summoner, "text": row.summon_text,
-                                  "recipient_facts": authority.get("recipient_facts", {}),
+                                  "recipient_facts": recipient_facts(row),
                                   "conversation_id": authority.get("conversation_id", ""),
                                   "target_followers": authority.get("target_followers")},
                        "group": authority.get("conversation_id") or row.parent_id,

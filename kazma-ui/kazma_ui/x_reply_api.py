@@ -407,6 +407,7 @@ def x_reply_conversations(limit: int = 30, query: str = "", state: str = "", cur
     with `no declared subject matched` against it is the answer.
     """
     try:
+        from kazma_core.x_api.approval import source_age_notice
         from kazma_core.x_api.reply_store import get_reply_store
 
         from kazma_core.x_api.reply import reply_target_id
@@ -416,8 +417,12 @@ def x_reply_conversations(limit: int = 30, query: str = "", state: str = "", cur
         rows = page.pop("rows")
         out = []
         for r in rows:
+            can_approve = bool(r.draft_text) and (r.status == "awaiting_approval" or
+                                                  (r.status == "failed" and r.publish_outcome in ("rejected", "not_sent")))
             out.append({
                 "summon_id": r.summon_id,
+                # Said again when Approve is pressed: the draft may have waited.
+                "notice": source_age_notice(r.decision) if can_approve else {},
                 "reply_to_id": reply_target_id(r.summon_id, r.parent_id),
                 "approval_token": r.approval_token,
                 "attempt_no": r.attempt_no,
@@ -431,8 +436,7 @@ def x_reply_conversations(limit: int = 30, query: str = "", state: str = "", cur
                 # What Kazma said, or why it did not.
                 "reply": r.draft_text,
                 "status": r.status,
-                "can_approve": bool(r.draft_text) and (r.status == "awaiting_approval" or
-                                                       (r.status == "failed" and r.publish_outcome in ("rejected", "not_sent"))),
+                "can_approve": can_approve,
                 "can_retry": not r.decision.get("escalation") and (
                     r.status in ("skipped", "failed", "awaiting_approval", "retry_pending") or
                     (r.status == "drafting" and r.updated_at < time.time() - 600)),
