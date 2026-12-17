@@ -173,7 +173,7 @@ def test_a_person_links_telegram_from_my_account(lang):
         assert _t("chat_links.title", lang) in seen.panel.inner_text()
         pg.locator("#chat-links .empty-state", has_text=_t("chat_links.none", lang)).wait_for(
             state="visible", timeout=20000)
-        assert not pg.locator("[data-chat-apps-off]").is_visible(), "on: nothing says it is off"
+        assert not pg.locator("[data-chat-apps-off]").is_visible()  # never shown: it is on
         link = pg.locator("[data-link-platform='telegram']")
         link.wait_for(state="visible", timeout=20000)
         assert link.inner_text().strip() == _t("chat_links.link", lang, platform="Telegram")
@@ -226,12 +226,12 @@ def test_my_account_says_chat_apps_is_off(lang):
         _soft_nav(pg, "/chat")
         _open_my_account(seen, lang)
         link.wait_for(state="visible", timeout=20000)
-        assert not off.is_visible()
+        off.wait_for(state="hidden", timeout=10000)
 
         people.set_features(account, {"chat_apps": False}, by=OWNER_ACCOUNT_ID)
         link.click()
         off.wait_for(state="visible", timeout=20000)
         link.wait_for(state="hidden", timeout=10000)
-        assert not pg.locator("[data-chat-link-code-box]").is_visible()
+        assert not pg.locator("[data-chat-link-code-box]").is_visible()  # never shown: no code was given
         assert pg.locator(f"[data-chat-unlink='telegram:{TG_USER}']").is_visible(), "the link is kept, and theirs to remove"
     assert [r.split(" ")[0] for r in seen.refused] == ["403"], seen.refused
