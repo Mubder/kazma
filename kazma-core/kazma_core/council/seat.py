@@ -12,10 +12,11 @@ another (COUNCIL_PLAN.md 5.2).
 4. The call goes through ``resilient_chat`` with an empty frozen failover,
    one attempt (the engine asks again itself, reserving each attempt's
    worst case before it is sent) and never another model. It runs under
-   ``bound_call("council_seat")``, whose bound also turns off the client's
-   own second attempt at a cut-off answer (``CallBound.retry_cut``), with
-   the message id bound as the turn id and ``council:<id>`` as the
-   thread, so the ledger has every call.
+   ``bound_call("council_seat")``, whose bound has the client send once
+   (``CallBound.send_once``): no second send of its own for a cut-off
+   answer or after the LiteLLM gateway timed out, with the message id
+   bound as the turn id and ``council:<id>`` as the thread, so the ledger
+   has every call.
 5. The model that answered is recorded beside the one asked.
 
 No tools: a seat is given none, and the call sends none.

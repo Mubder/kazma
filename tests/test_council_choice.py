@@ -41,7 +41,7 @@ def test_the_estimate_is_the_spend_modules_own(monkeypatch):
     import kazma_core.council.choice as here
     import kazma_core.council.engine as engine
 
-    monkeypatch.setattr(engine, "split", lambda ref: tuple(str(ref).split(":", 1)))
+    monkeypatch.setattr(engine, "split", lambda ref, names=None: tuple(str(ref).split(":", 1)))
     monkeypatch.setattr(here, "_price", lambda registry, p, m: None if m == "free" else spend.Price(2.0, 8.0))
     got = choice.estimate_choice(["p:a", "p:b"], ["p:a", "p:b", "p:c", "p:free"], subject="Should we?")
     three = spend.estimate([spend.Price(2.0, 8.0)] * 2, rounds=3, subject_chars=len("Should we?"))

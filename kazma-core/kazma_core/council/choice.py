@@ -108,12 +108,13 @@ def estimate_choice(refs: list[str], all_refs: list[str], *, subject: str = "") 
     from kazma_core.spaces import person_models
 
     registry = get_model_registry()
+    names = [str(p.get("name") or "") for p in registry.list_providers()]
     prices: dict[str, spend.Price | None] = {}
     allowed: dict[str, bool] = {}
 
     def may_use(ref: str) -> bool:
         if ref not in allowed:
-            provider, model = split(ref)
+            provider, model = split(ref, names)
             allowed[ref] = bool(provider) and not person_models.refusal(format_ref(provider, model))
         return allowed[ref]
 
@@ -123,7 +124,7 @@ def estimate_choice(refs: list[str], all_refs: list[str], *, subject: str = "") 
 
     def price(ref: str) -> spend.Price | None:
         if ref not in prices:
-            provider, model = split(ref)
+            provider, model = split(ref, names)
             prices[ref] = _price(registry, provider, model) if provider else None
         return prices[ref]
 

@@ -443,14 +443,19 @@ def retry_after_seconds(headers: Any, default: float = 30.0) -> float:
 # ── Configuration ─────────────────────────────────────────────────────
 
 
-def _retry_cut_allowed() -> bool:
-    """Whether a cut-off answer may be asked again at twice the limit: not
-    for work whose bound says no (``call_bounds.CallBound.retry_cut``: a
-    council seat reserved one attempt's worst case before sending)."""
-    from kazma_core.call_bounds import current_bound
+def _may_send_again(failed: BaseException | None = None) -> bool:
+    """Whether the client may send a call's request a second time inside one
+    ``chat()`` (a cut-off answer at twice the limit, a direct send after the
+    gateway failed, a blocking call after a stream failed). Always, outside
+    a bound that sends once (``call_bounds.CallBound.send_once``: a council
+    seat reserved one send's worst case); under one, only when the *failed*
+    send certainly never reached the provider (its connection never
+    opened)."""
+    from kazma_core.call_bounds import sends_once
 
-    bound = current_bound()
-    return bound is None or bound.retry_cut
+    if not sends_once():
+        return True
+    return isinstance(failed, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout))
 
 
 @dataclass
@@ -1873,7 +1878,7 @@ class LLMProvider:
         # No re-entrancy guard needed: the retry is an inline client.post
         # (never a recursive chat() call), so an instance-level flag would
         # only make CONCURRENT truncating calls skip their own retry.
-        if response.finish_reason == "length" and _retry_cut_allowed():
+        if response.finish_reason == "length" and _may_send_again():
             limit = "max_completion_tokens" if "max_completion_tokens" in payload else "max_tokens"
             current_cap = int(payload.get(limit) or self.config.max_tokens)
             retry_cap = min(current_cap * 2, self.config.max_tokens * 4, 32768)
@@ -2481,7 +2486,7 @@ class LLMProvider:
                 httpx.ReadError,
                 httpx.RemoteProtocolError,
             ) as e:
-                if self._via_gateway:
+                if self._via_gateway and _may_send_again(e):
                     try:
                         from kazma_core.llm_gateway import get_litellm_gateway
 
@@ -2672,8 +2677,10 @@ class LLMProvider:
     async def _retry_direct_after_gateway_fail(
         self, payload: dict[str, Any], exc: BaseException
     ) -> LLMResponse | None:
-        """If the LiteLLM proxy is down and fallback_direct is on, one direct retry."""
-        if type(self) is not LLMProvider or not self._via_gateway:
+        """If the LiteLLM proxy is down and fallback_direct is on, one direct
+        retry: never after a send that may have reached the provider, under
+        a bound that sends once (:func:`_may_send_again`)."""
+        if type(self) is not LLMProvider or not self._via_gateway or not _may_send_again(exc):
             return None
         try:
             from kazma_core.llm_gateway import get_litellm_gateway

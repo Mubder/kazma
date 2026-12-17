@@ -212,17 +212,30 @@ def _install_over() -> bool:
 # ── Starting ────────────────────────────────────────────────────────────
 
 
-def split(ref: Any) -> tuple[str, str]:
+def split(ref: Any, names: list[str] | None = None) -> tuple[str, str]:
     """``(provider, model)`` of a seat chosen as ``{"provider", "model"}`` or
     as a ``provider:model`` reference; ``("", ...)`` when no provider row has
-    that name. Blocking (the registry)."""
+    that name. *names*: the provider rows' names, when already listed.
+    Blocking (the registry)."""
     if isinstance(ref, dict):
         return str(ref.get("provider") or "").strip(), str(ref.get("model") or "").strip()
     from kazma_core.model_refs import split_ref
+
+    if names is None:
+        names = _provider_names()
+    return split_ref(str(ref or ""), names)
+
+
+def _provider_names() -> list[str]:
     from kazma_core.model_registry import get_model_registry
 
-    names = [str(p.get("name") or "") for p in get_model_registry().list_providers()]
-    return split_ref(str(ref or ""), names)
+    return [str(p.get("name") or "") for p in get_model_registry().list_providers()]
+
+
+def _split_all(refs: list[Any]) -> list[tuple[str, str]]:
+    """Every seat :func:`split`, the provider rows listed once. Blocking."""
+    names = _provider_names() if any(not isinstance(r, dict) for r in refs) else []
+    return [split(r, names) for r in refs]
 
 
 async def _seat_prices(seats: list[tuple[str, str]]) -> list[spend.Price | None]:
@@ -257,13 +270,16 @@ async def start(*, subject: str, seats: list[Any], max_rounds: int = 0, cap_usd:
         raise CouncilRefused("no_subject")
     if len(subject) > SUBJECT_MAX or len(str(sealed_view or "")) > SUBJECT_MAX:
         raise CouncilRefused("too_long")
-    chosen = [await asyncio.to_thread(split, s) for s in seats or []]
+    refs = list(seats or [])
+    # Counted before any is resolved: a list of thousands is refused here,
+    # never split one registry listing at a time.
+    if not MIN_SEATS <= len(refs) <= MAX_SEATS:
+        raise CouncilRefused("seat_count")
+    chosen = await asyncio.to_thread(_split_all, refs)
     if any(not p or not m for p, m in chosen):
         raise CouncilRefused("bad_seat")
     if len(set(chosen)) != len(chosen):
         raise CouncilRefused("same_model_twice")
-    if not MIN_SEATS <= len(chosen) <= MAX_SEATS:
-        raise CouncilRefused("seat_count")
     try:
         rounds = int(max_rounds or 0)
     except (TypeError, ValueError) as exc:

@@ -49,7 +49,7 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "BACKGROUND_S", "BOUNDS", "CEILING_S", "CONNECT_S", "LEVELS", "PERSON_WAITS_S",
     "CallBound", "UnknownWork", "bound_call", "bound_for", "bound_request", "call_reasoning",
-    "current_bound", "request_timeout",
+    "current_bound", "request_timeout", "sends_once",
 ]
 
 #: A call a person waits on: the client's own bound (``LLMConfig.timeout``).
@@ -75,11 +75,13 @@ class CallBound:
     work: str
     timeout_s: float | None
     reasoning: str = "default"
-    #: Whether a cut-off answer (``finish_reason`` "length") is asked again
-    #: inside the client at twice the limit (``LLMProvider.chat``). Off for
-    #: work that reserved one attempt's worst case before sending: a
-    #: council's seat takes the cut answer as its turn.
-    retry_cut: bool = True
+    #: The client sends the call's request once: never a second time inside
+    #: one ``chat()`` after a send that may have reached the provider (a
+    #: cut-off answer asked again at twice the limit, a direct send after
+    #: the LiteLLM gateway timed out). For work that reserved one send's
+    #: worst case before sending: a council's seat takes the cut answer as
+    #: its turn, and its engine's own next attempt reserves again.
+    send_once: bool = False
 
 
 #: The work each ``ledgered_chat`` caller names, and its bound. A new kind of
@@ -107,8 +109,8 @@ BOUNDS: dict[str, CallBound] = {
     # A council seat's turn and its final view (``council/seat``): the
     # person reads the page, not each call, and a thinking model's turn
     # passes the client's own 60 s.
-    "council_seat": CallBound("council_seat", BACKGROUND_S, retry_cut=False),
-    "council_close": CallBound("council_close", BACKGROUND_S, retry_cut=False),
+    "council_seat": CallBound("council_seat", BACKGROUND_S, send_once=True),
+    "council_close": CallBound("council_close", BACKGROUND_S, send_once=True),
 }
 
 
@@ -142,6 +144,12 @@ def bound_call(work: str) -> Iterator[CallBound]:
 def current_bound() -> CallBound | None:
     """The bound of the call being made here, or None (a person's call)."""
     return _CURRENT.get()
+
+
+def sends_once() -> bool:
+    """Whether the call being made here is sent once (``CallBound.send_once``)."""
+    bound = _CURRENT.get()
+    return bound is not None and bound.send_once
 
 
 def request_timeout() -> dict[str, float | None] | None:
