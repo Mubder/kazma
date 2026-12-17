@@ -271,7 +271,7 @@ that asks nothing keeps Standard).
 | `voice.enabled` | bool | `false` | Voice (STT inbound + TTS outbound) across **all platforms** (Telegram, Discord, Slack) + Web. Also settable at runtime via Settings → Voice. |
 | `voice.stt_provider` | string | `openai` | Speech-to-text **name**: `openai`, `groq`, `cohere`, `nvidia`, or `faster-whisper`. API keys come from Settings → Providers, not this block. Whisper is not a chat model. |
 | `voice.stt_language` | string | `auto` | STT language (`auto`, `ar`, `en`, …). Settings uses the same `form-select` as the other Voice fields. |
-| `voice.stt_model` | string | `default` | Whisper / transcribe model id for the chosen STT provider. |
+| `voice.stt_model` | string | `default` | Transcription model id for the chosen STT provider (`default`: OpenAI's `gpt-transcribe`). |
 | `voice.tts_provider` | string | `edgetts` | Text-to-speech provider: `edgetts` (free, default), `openai`, `nvidia`, `kokoro` (local), `coqui` (local). |
 
 Voice is one setting, `voice.*`, the one Settings → Voice writes and every surface reads. It was `gateway.voice.*` in kazma.yaml, read once at boot beside it; a stored `gateway.voice` value moves to `voice` at the next start (providers stage 2).

@@ -112,7 +112,7 @@ Every line below describes that setup.
 | What each paid web service used, its errors and its balance, in the web page, chat, command line and terminal app | Partial — a balance or charge a service does not report is shown as unknown; a balance is refreshed only when you ask | [Web research](docs/guide/web-research.md) |
 | Crawls and research respect each site's robots.txt and pace their requests to every site | Shipped — a site whose robots.txt cannot be read is not crawled; switching the check off is shown | [Web research](docs/guide/web-research.md) |
 | Scraping through a rotating residential proxy | Opt-in — allowed by name in the web acquisition settings, then set up in Settings | Settings → System → Proxy |
-| Image generation (Pollinations with no key; DALL-E, Stability, Flux with keys) and image understanding | Shipped | `tools/image_gen.py` |
+| Image generation (Pollinations with no key; OpenAI GPT Image, Flux with keys) and image understanding | Shipped | `tools/image_gen.py` |
 
 ## Work on code
 

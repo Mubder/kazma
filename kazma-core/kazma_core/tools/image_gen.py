@@ -3,9 +3,11 @@
 Backends are selected via the router in ``image_backends/router.py``:
 
 * ``pollinations`` (default, keyless) — https://pollinations.ai
-* ``dall-e``   — OpenAI DALL-E 3 (needs OPENAI_API_KEY)
-* ``stability`` — Stability SDXL (needs STABILITY_API_KEY)
+* ``dall-e``   — OpenAI's GPT Image (``image_backends.dall_e.MODEL``; needs OPENAI_API_KEY)
 * ``flux``     — Flux via FAL.ai (needs FAL_KEY)
+
+A backend whose service is gone (``router.RETIRED_BACKENDS``: Stability AI
+since 2026-12-10) is said, never called.
 
 ``provider="auto"`` picks the first credentialed backend, else pollinations.
 Images are saved to kazma-data/images/ and the file path is returned.
@@ -31,8 +33,10 @@ __all__ = ["DEFAULT_HEIGHT", "DEFAULT_WIDTH", "IMAGE_DIR", "MAX_HEIGHT", "MAX_PR
 # ── Constants ──────────────────────────────────────────────────────────
 
 MAX_PROMPT_CHARS = 1000
-MAX_WIDTH = 1792
-MAX_HEIGHT = 1024
+#: The largest edge asked for: OpenAI's GPT Image makes 1536x1024 and
+#: 1024x1536 at most (DALL-E 3's 1792 went with it).
+MAX_WIDTH = 1536
+MAX_HEIGHT = 1536
 MIN_DIMENSION = 64
 DEFAULT_WIDTH = 1024
 DEFAULT_HEIGHT = 1024
@@ -97,11 +101,11 @@ async def generate_image(
 
     Args:
         prompt:      Text description of the image to generate (max 1000 chars).
-        width:       Image width in pixels (64–1792, default 1024).
-        height:      Image height in pixels (64–1024, default 1024).
+        width:       Image width in pixels (64–1536, default 1024).
+        height:      Image height in pixels (64–1536, default 1024).
         provider:    Image backend — ``"auto"`` (first credentialed),
-                     ``"pollinations"`` (keyless default), ``"dall-e"``,
-                     ``"stability"``, or ``"flux"``.
+                     ``"pollinations"`` (keyless default), ``"dall-e"``
+                     (OpenAI), or ``"flux"``.
         description: Optional human-readable label for what was generated.
                      If omitted, derived from the prompt.
 
@@ -138,10 +142,16 @@ async def generate_image(
 
     # ── Resolve backend ─────────────────────────────────────────────
     try:
-        from kazma_core.tools.image_backends.router import get_backend, resolve_provider
+        from kazma_core.tools.image_backends.router import RETIRED_BACKENDS, get_backend, resolve_provider
 
+        retired = RETIRED_BACKENDS.get(resolve_provider(provider))
+        if retired:
+            return f"Error: {retired}. Use 'auto', 'pollinations', 'dall-e' (OpenAI) or 'flux' (FAL)."
         backend = get_backend(provider)
-        chosen = resolve_provider(provider)
+        # The backend that draws: a paid one without its key, or in a turn
+        # on the person's own key, hands over to the keyless one.
+        drew = getattr(type(backend), "name", "")
+        chosen = drew if isinstance(drew, str) and drew else resolve_provider(provider)
     except Exception as exc:  # noqa: BLE001
         return f"Error: Could not initialise image backend — {exc}"
 
@@ -182,11 +192,14 @@ async def generate_image(
         return f"Error: Could not save image to {filepath} — {exc}"
 
     size_kb = len(image_bytes) / 1024
+    # A backend that makes only some sizes says which one it made.
+    made = getattr(type(backend), "size_for", None)
+    made_w, made_h = made(width, height) if callable(made) else (width, height)
     result = (
         f"Image generated successfully.\n"
         f"  Description: {desc}\n"
         f"  Provider:    {chosen}\n"
-        f"  Dimensions:  {width}x{height}\n"
+        f"  Dimensions:  {made_w}x{made_h}\n"
         f"  Size:        {size_kb:.1f} KB\n"
         f"  Saved to:    {filepath}"
     )

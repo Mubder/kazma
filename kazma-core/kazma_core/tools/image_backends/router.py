@@ -18,7 +18,15 @@ logger = logging.getLogger(__name__)
 
 #: The backends paid with the install's key (Spaces S2-04: never in a turn
 #: that runs on the person's own key only, ``spaces.install_paid``).
-PAID_BACKENDS = frozenset({"dall-e", "stability", "flux"})
+PAID_BACKENDS = frozenset({"dall-e", "flux"})
+
+#: Backends whose service is gone, and what the person is told. Asked for by
+#: name (or by ``KAZMA_IMAGE_PROVIDER``), the tool says this and makes no
+#: call; ``auto`` never picks one.
+RETIRED_BACKENDS: dict[str, str] = {
+    "stability": ("Stability AI retired its image API on 2026-12-10 (docs.stability.ai/release-notes); "
+                  "it now serves audio only"),
+}
 
 
 def _own_keys_only() -> bool:
@@ -34,8 +42,6 @@ def detect_available_provider() -> str:
         return "pollinations"
     if os.getenv("OPENAI_API_KEY"):
         return "dall-e"
-    if os.getenv("STABILITY_API_KEY"):
-        return "stability"
     if os.getenv("FAL_KEY"):
         return "flux"
     return "pollinations"
@@ -69,14 +75,6 @@ def get_backend(provider: str | None = None) -> Any:
 
             return DallEBackend()
         logger.info("[image] dall-e requested but no OPENAI_API_KEY — using pollinations")
-        name = "pollinations"
-
-    if name == "stability":
-        if os.getenv("STABILITY_API_KEY"):
-            from kazma_core.tools.image_backends.stability import StabilityBackend
-
-            return StabilityBackend()
-        logger.info("[image] stability requested but no STABILITY_API_KEY — using pollinations")
         name = "pollinations"
 
     if name == "flux":

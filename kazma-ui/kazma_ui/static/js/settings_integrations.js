@@ -238,7 +238,7 @@
         _sttFallbackModels(provider) {
             var p = (provider || 'openai').toLowerCase();
             var map = {
-                openai: [{ id: 'whisper-1', label: 'whisper-1' }],
+                openai: [{ id: 'gpt-transcribe', label: 'gpt-transcribe' }],
                 groq: [
                     { id: 'whisper-large-v3', label: 'whisper-large-v3' },
                     { id: 'whisper-large-v3-turbo', label: 'whisper-large-v3-turbo' },

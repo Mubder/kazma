@@ -39,6 +39,7 @@ from kazma_core.http_tls import shared_ssl_context
 
 __all__ = [
     "AUTO_VOICE",
+    "OPENAI_TTS_MODEL",
     "TTSError",
     "TTSProvider",
     "detect_script",
@@ -389,6 +390,21 @@ def _edgetts_provider() -> TTSProvider:
     return _synthesize
 
 
+#: OpenAI's speech model. OpenAI stops every model of its speech endpoint
+#: (``tts-1``, ``tts-1-hd``, ``gpt-4o-mini-tts``) on 2027-01-06 and names a
+#: Realtime model as the way on, which Kazma's voice does not use (a Realtime
+#: session runs its own tool loop; ``tests/test_static_gates.py`` 2g).
+OPENAI_TTS_MODEL = "tts-1"
+
+
+def _openai_tts_stopped() -> bool:
+    """Whether OpenAI no longer serves :data:`OPENAI_TTS_MODEL` (Kazma's
+    price list; no I/O)."""
+    from kazma_core.model_details import stopped_models
+
+    return bool(stopped_models({"name": "openai"}, [OPENAI_TTS_MODEL]))
+
+
 def _openai_tts_provider() -> TTSProvider:
     """OpenAI TTS API provider.
 
@@ -402,6 +418,12 @@ def _openai_tts_provider() -> TTSProvider:
         api_key: str | None = None,
         output_format: str = "mp3",
     ) -> bytes | None:
+        if _openai_tts_stopped():
+            raise TTSError(
+                f"OpenAI no longer serves its speech model {OPENAI_TTS_MODEL}",
+                hint="Choose another speech provider on Settings -> Voice (Edge TTS needs no key)",
+                is_config=True,
+            )
         key = api_key or os.environ.get("OPENAI_API_KEY") or _get_provider_api_key_from_db("openai")
         if not key:
             raise TTSError(
@@ -419,7 +441,7 @@ def _openai_tts_provider() -> TTSProvider:
                     "https://api.openai.com/v1/audio/speech",
                     headers={"Authorization": f"Bearer {key}"},
                     json={
-                        "model": "tts-1",
+                        "model": OPENAI_TTS_MODEL,
                         "input": text,
                         "voice": voice,
                         "response_format": resp_format,

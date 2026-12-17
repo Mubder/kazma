@@ -808,7 +808,8 @@ class TestSettingsAPI:
         resp = client.get("/api/voice/stt-models?provider=openai")
         assert resp.status_code == 200
         data = resp.json()
-        assert any(m.get("id") == "whisper-1" if isinstance(m, dict) else m == "whisper-1" for m in data)
+        # OpenAI's current transcription model (whisper-1 stops on 2027-02-26).
+        assert any(m.get("id") == "gpt-transcribe" if isinstance(m, dict) else m == "gpt-transcribe" for m in data)
 
         # 2. Test Groq
         resp = client.get("/api/voice/stt-models?provider=groq")

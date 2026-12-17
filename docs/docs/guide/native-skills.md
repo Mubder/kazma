@@ -158,12 +158,17 @@ not a native skill — multi-backend via `image_backends/router.py`:
 | Backend | Provider key | Needs |
 |---|---|---|
 | Pollinations | `pollinations` | nothing (keyless, **default**) |
-| DALL-E (OpenAI) | `dall-e` | `OPENAI_API_KEY` |
-| Stability (SDXL) | `stability` | `STABILITY_API_KEY` |
+| OpenAI GPT Image (`gpt-image-2.6-flare`) | `dall-e` | `OPENAI_API_KEY` |
 | Flux (FAL.ai) | `flux` | `FAL_KEY` |
 
 `provider="auto"` picks the first credentialed backend. Override with
 `KAZMA_IMAGE_PROVIDER`. Output → `kazma-data/images/`.
+
+The OpenAI option keeps its old name, `dall-e`: OpenAI shut DALL-E 3 down on
+2026-05-12. It makes 1024x1024, 1536x1024 or 1024x1536 at medium quality,
+about $0.043 or $0.034 an image (OpenAI's calculator), and the tool says the
+size it made. Stability AI retired its image API on 2026-12-10: asking for
+`stability` says so and makes no call.
 
 ---
 

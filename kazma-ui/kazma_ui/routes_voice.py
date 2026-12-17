@@ -21,6 +21,14 @@ from kazma_ui.upload_limits import MAX_STT_BYTES
 
 logger = logging.getLogger(__name__)
 
+
+def _openai_stt_model() -> str:
+    """OpenAI's transcription model, as the transcriber sends it."""
+    from kazma_core.voice.stt import OPENAI_STT_MODEL
+
+    return OPENAI_STT_MODEL
+
+
 router = APIRouter(prefix="/api/voice", tags=["voice"])
 
 #: STT providers cap the audio they accept (OpenAI Whisper: 25 MB). Bound the
@@ -315,7 +323,7 @@ def voice_status() -> dict[str, Any]:
             "key_present": _key_present(stt),
             "available_providers": list_stt_providers(),
             "recommended_models": {
-                "openai": ["whisper-1"],
+                "openai": [_openai_stt_model()],
                 "groq": ["whisper-large-v3"],
                 "nvidia": ["nvidia/whisper-large-v3", "default"],
                 "faster-whisper": ["base", "small", "medium"],
@@ -409,7 +417,7 @@ async def list_stt_models(provider: str = "openai") -> list[dict[str, str]]:
         return [{"id": i, "label": labels.get(i, i)} for i in ids if i]
 
     if p_lower == "openai":
-        return _pack(["whisper-1"])
+        return _pack([_openai_stt_model()])
     if p_lower == "groq":
         models = await _discover_groq_stt_models()
         if not models:
