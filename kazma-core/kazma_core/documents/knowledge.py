@@ -59,9 +59,18 @@ class DocumentIndexResult:
 class DocumentSearchResult:
     hits: tuple[KnowledgeHit, ...]
     prompt_context: str
+    #: The layers of the search that should have answered and did not
+    #: (``KnowledgeResults.failed``): the hits may miss what they hold.
+    failed: tuple[str, ...] = ()
+
+    @property
+    def partial(self) -> bool:
+        return bool(self.failed)
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "partial": self.partial,
+            "failed": list(self.failed),
             "hits": [
                 {
                     "chunk_id": hit.chunk_id,
@@ -104,6 +113,30 @@ def _library_not_found(document_id: Any = None, version_id: Any = None) -> Docum
         document_id=document_id,
         version_id=version_id,
     )
+
+#: Said with every answer of a search part of which could not run, hits or
+#: none: an incomplete search never reads as a sure "nothing".
+SEARCH_PARTIAL_NOTE = ("Part of this search could not run (a keyword index or meaning search failed), so "
+                       "matches may be missing; this is not a complete answer.")
+
+
+def _search_answer(hits: Any, kept: list[KnowledgeHit], what: str, **ids: Any) -> DocumentResult[Any]:
+    """A search's answer: its hits (*kept*, the ones the actor may read) and
+    whether it was whole. A partial one says so in its code, its message,
+    its warnings and its data (``partial``, ``failed``), with no hits too."""
+    failed = tuple(getattr(hits, "failed", ()) or ())
+    if failed:
+        logger.info("[documents.knowledge] a search answered without %s", ", ".join(failed))
+    found = f"Found {len(kept)} {what} chunks"
+    return DocumentResult(
+        ok=True,
+        code=("library" if what == "knowledge" else "document") + ("_search_partial" if failed else "_search_complete"),
+        message=f"{found}. {SEARCH_PARTIAL_NOTE}" if failed else found,
+        data=DocumentSearchResult(tuple(kept), format_document_hits(kept), failed),
+        warnings=(SEARCH_PARTIAL_NOTE,) if failed else (),
+        **ids,
+    )
+
 
 def _search_unavailable(exc: KnowledgeSearchUnavailable, document_id: Any = None) -> DocumentResult[Any]:
     """A search no layer could answer: a failure the caller can retry,
@@ -426,14 +459,8 @@ class DocumentKnowledgeAdapter:
             )
         except KnowledgeSearchUnavailable as exc:
             return _search_unavailable(exc, record.id)
-        return DocumentResult(
-            ok=True,
-            code="document_search_complete",
-            message=f"Found {len(hits)} document chunks",
-            data=DocumentSearchResult(tuple(hits), format_document_hits(hits)),
-            document_id=record.id,
-            version_id=record.current_version_id,
-        )
+        return _search_answer(hits, list(hits), "document", document_id=record.id,
+                              version_id=record.current_version_id)
 
     async def search_library(
         self,
@@ -452,13 +479,14 @@ class DocumentKnowledgeAdapter:
             )
         except KnowledgeSearchUnavailable as exc:
             return _search_unavailable(exc)
+        kept = list(hits)
         if actor_id:
             # Enforce per-document read ACL on library-wide search (mirror
             # search_document's get_document(actor_id=...) gate). Previously an
             # actor denied read on a document could still retrieve its chunk
             # text through any library it can query (audit finding).
-            hits = [
-                h for h in hits
+            kept = [
+                h for h in kept
                 if not h.document_id
                 or self.repository.has_access(
                     tenant_id=tenant_id,
@@ -467,9 +495,4 @@ class DocumentKnowledgeAdapter:
                     permission="read",
                 )
             ]
-        return DocumentResult(
-            ok=True,
-            code="library_search_complete",
-            message=f"Found {len(hits)} knowledge chunks",
-            data=DocumentSearchResult(tuple(hits), format_document_hits(hits)),
-        )
+        return _search_answer(hits, kept, "knowledge")

@@ -958,10 +958,12 @@ async def _kb_crawl_outcome(job_id: str) -> dict[str, Any] | None:
     return await asyncio.to_thread(projection, job_id)
 
 
-def _kb_partial_note(hits: Any) -> str:
+def _kb_partial_note(found: Any) -> str:
     """A line for a search a layer of which failed while another answered:
-    said, never a sure "nothing" (``KnowledgeResults.partial``)."""
-    if getattr(hits, "partial", False):
+    said, never a sure "nothing" (``KnowledgeResults.partial``, or a
+    Documents search's ``partial``)."""
+    partial = found.get("partial") if isinstance(found, dict) else getattr(found, "partial", False)
+    if partial:
         return "\n⚠️ Part of the search could not run, so matches may be missing."
     return ""
 
@@ -1577,7 +1579,7 @@ async def _try_documents_command(
             )
             context = data.get("prompt_context") or ""
             await _send_model_reply(
-                msg, store, manager, thread_id, context or "No matching chunks found."
+                msg, store, manager, thread_id, (context or "No matching chunks found.") + _kb_partial_note(data)
             )
         except Exception as exc:  # noqa: BLE001
             await _send_model_reply(msg, store, manager, thread_id, f"⚠️ {type(exc).__name__}")

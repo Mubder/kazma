@@ -1767,8 +1767,8 @@ def build_knowledge_inject(user_message: str, *, store: KnowledgeStore | None = 
     from kazma_core.memory.federated_search import _search_knowledge, format_kb_hits_for_prompt
 
     top_k = _auto_inject_top_k()
-    hits = [h for h in _search_knowledge(msg, limit=top_k, mode="inject", user_message=msg, store=store)
-            if h.get("store") == "knowledge"][:top_k]
+    found = _search_knowledge(msg, limit=top_k, mode="inject", user_message=msg, store=store)
+    hits = [h for h in found if h.get("store") == "knowledge"][:top_k]
     if not hits:
         return KnowledgeInject()
     block = format_kb_hits_for_prompt(hits, max_hits=top_k)
@@ -1781,6 +1781,8 @@ def build_knowledge_inject(user_message: str, *, store: KnowledgeStore | None = 
         f"The block above is Knowledge Library context: {len(hits)} chunk(s) retrieved for this "
         "message" + (f" ({', '.join(weak)} only possibly related)" if weak else "") + ". It is "
         "documentation, not the user's personal facts. Cite its sources when you use it.",
+        *(("Part of this Knowledge search could not run, so it may miss matches: do not say the "
+           "libraries hold nothing more.",) if getattr(found, "partial", False) else ()),
         lib_footer,
         "When you use this material in your answer, append the library footer verbatim.",
     ))

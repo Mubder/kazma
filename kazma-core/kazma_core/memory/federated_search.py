@@ -209,6 +209,7 @@ def federated_search(
     hits = hits[:max(0, limit_memory)] if include_memory else []
     mem_n = len(hits)
 
+    knowledge_partial = False
     if include_knowledge and limit_kb > 0:
         try:
             kb_hits = _search_knowledge(
@@ -217,6 +218,9 @@ def federated_search(
                 mode=kb_mode,
                 user_message=q,
             )
+            # Part of the search could not run: the page says the Knowledge
+            # side may be missing matches, hits or none (KnowledgeResults).
+            knowledge_partial = bool(getattr(kb_hits, "partial", False))
             kb_hits = kb_hits[:limit_kb]
             hits.extend(kb_hits)
             kb_n = len(kb_hits)
@@ -237,6 +241,7 @@ def federated_search(
         "degraded": memory_degraded,
         "mirror_unread": mirror_unread,
         "knowledge_error": knowledge_error,
+        "knowledge_partial": knowledge_partial,
     }
 
 
@@ -249,12 +254,14 @@ def _search_knowledge(
     store: Any = None,
 ) -> list[dict[str, Any]]:
     """Hybrid RRF KB search (semantic + FTS) via KnowledgeIndex — single SoT.
-    *store* is the shared store unless given (the retrieval benchmark's own)."""
+    *store* is the shared store unless given (the retrieval benchmark's own).
+    A :class:`~kazma_core.stores.knowledge_index.KnowledgeResults` of hit
+    dicts: ``partial`` when a layer of the search could not run."""
+    from kazma_core.stores.knowledge_index import KnowledgeResults, get_knowledge_index, knowledge_index_for
+
     lib_ids = resolve_kb_library_ids(user_message or query, mode=mode, store=store)
     if not lib_ids:
-        return []
-
-    from kazma_core.stores.knowledge_index import get_knowledge_index, knowledge_index_for
+        return KnowledgeResults()
 
     index = knowledge_index_for(store) if store is not None else get_knowledge_index()
     khits = index.search_all_sync(query, lib_ids, top_k=max(1, min(limit, 20)))
@@ -283,7 +290,7 @@ def _search_knowledge(
                 },
             }
         )
-    return out
+    return KnowledgeResults(out, failed=getattr(khits, "failed", ()))
 
 
 def format_source_footer(
