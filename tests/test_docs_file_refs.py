@@ -63,6 +63,7 @@ NOT_REPOSITORY_FILES = {
     "rubric.json": "a research session's working file",
     "config.yaml": "a migration bundle's settings file",
     "manifest.json": "a migration bundle's or a document job's manifest",
+    "account.json": "in a personal space's export: what its person's account says of them",
     "pathmap.json": "a migration bundle's path map",
     "rules.yaml": "created in a project by kazma project init",
     "personality.yaml": "created in a project by kazma project init",

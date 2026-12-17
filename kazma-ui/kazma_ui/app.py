@@ -1920,6 +1920,16 @@ class KazmaAppBuilder:
         from kazma_core.http_tls import prewarm as _prewarm_tls
 
         await asyncio.to_thread(_prewarm_tls)
+        # The keys Cloudflare's signed pass is checked with, where the install
+        # checks it: read on a thread of their own, so the first member after
+        # a start finds them. Nothing waits for it.
+        from kazma_core.security.cloudflare_access import warm as _warm_access_keys
+
+        try:
+            await asyncio.to_thread(_warm_access_keys)
+        except (RuntimeError, OSError):  # the setting cannot be read: the first request asks again
+            logger.warning("[access] whether Cloudflare's pass is checked could not be read at the start",
+                           exc_info=True)
         # The database doors' report (Spaces S4-01 step 1, report mode): the
         # callers with no door it already holds are not said again. One small
         # file read; a failure leaves the counter on and is said.

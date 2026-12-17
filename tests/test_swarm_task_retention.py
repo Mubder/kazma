@@ -152,7 +152,7 @@ def test_the_maintenance_cadence_carries_the_retention_sweep():
         "dependency advisories",
         "model failover drill",
         "provider health",
-        "settings snapshot", "erased space keys", "chat moves", "file moves", "space door report",
+        "settings snapshot", "erased space keys", "invitations", "chat moves", "file moves", "space door report",
         "second lock rules",
         "forget convergence", "memory vector repair", "memory vector codes", "memory recovery",
         "retired knowledge promotions",

@@ -13,8 +13,10 @@ from kazma_skills.native.email_manager.models import (
     CategorizeRequest,
     EmailMessage,
     ListQuery,
+    ProviderRefused,
     SendRequest,
     SendResult,
+    SignInLost,
 )
 from kazma_core.http_tls import shared_ssl_context
 from kazma_skills.native.email_manager.credentials import account_env
@@ -114,7 +116,11 @@ class MicrosoftGraphBackend:
                     # waited to acquire the lock. Only refresh ourselves if the
                     # token hasn't already changed.
                     if self.access_token == token_before:
-                        await self._refresh()
+                        try:
+                            await self._refresh()
+                        except (RuntimeError, OSError, httpx.HTTPError) as exc:
+                            # The 401 was the answer: the request was not taken.
+                            raise SignInLost(str(exc)) from exc
                 r = await client.request(
                     method,
                     url,
@@ -123,7 +129,9 @@ class MicrosoftGraphBackend:
                     params=params,
                 )
             if r.status_code >= 400:
-                raise RuntimeError(f"Graph {method} {path} → {r.status_code}: {r.text[:300]}")
+                refused = SignInLost if r.status_code == 401 else ProviderRefused
+                raise (refused if r.status_code < 500 else RuntimeError)(
+                    f"Graph {method} {path} → {r.status_code}: {r.text[:300]}")
             if r.status_code == 204 or not r.content:
                 return {}
             return r.json()

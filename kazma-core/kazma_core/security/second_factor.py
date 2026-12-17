@@ -35,6 +35,15 @@ their next page load (the People record).
 The admin resets a person's second factor from People when they lost the
 phone and the codes (:func:`reset`, recorded on the People record and told
 to the person); deleting a person forgets it (:func:`forget`).
+
+**Taken off, nobody stays signed in as they were.** The lost phone is still
+signed in, and whoever holds it would set up an authenticator of their own
+and lock the person out with no password. So a reset ends the person's
+sessions and what they hold open before the factor goes, :func:`break_glass`
+does the same, and turning it off with a code ends every session but the one
+that gave the code. And the time is kept (:data:`TAKEN_OFF_KEY`): until a new
+factor is on, only a sign-in made after it, or that one session, may set one
+up (:func:`sign_in_sets_it_up`), so a session that was not ended cannot.
 """
 
 from __future__ import annotations
@@ -54,6 +63,7 @@ from kazma_core.security.secret_compare import same_secret
 __all__ = [
     "ON_KEY",
     "PAUSES_KEY",
+    "TAKEN_OFF_KEY",
     "SecondFactorPaused",
     "SecondFactorRefused",
     "SecondFactorUnavailable",
@@ -65,6 +75,7 @@ __all__ = [
     "break_glass",
     "factor_on",
     "reset",
+    "sign_in_sets_it_up",
     "state",
     "turn_off",
 ]
@@ -79,6 +90,10 @@ VAULT_PREFIX = "account.2fa."
 ON_KEY = "security.second_factor_on"
 #: The last step a code was taken from, by account: runtime state.
 STEPS_KEY = "system.sign_in.second_factor_steps"
+#: When each account's second factor was taken off, while it has none since:
+#: ``{account: {"at": time, "kept": the hash of the session that gave the
+#: code, or ""}}``.
+TAKEN_OFF_KEY = "security.second_factor_taken_off"
 #: Wrong codes and pauses, by account: runtime state.
 PAUSES_KEY = "system.sign_in.second_factor_pauses"
 #: How many recovery codes a person gets.
@@ -379,34 +394,100 @@ def confirm(account_id: str, code: str) -> list[str]:
                 _delete(_name(account_id))
         _delete(_pending_name(account_id))
         _keep_step(account_id, step)
+        _forget_taken_off(account_id)
     _record("second_factor_on", account_id, account_id)
     logger.info("[auth] a second factor was turned on for account %s", account_id)
     return codes
 
 
-def turn_off(account_id: str, code: str) -> None:
+def turn_off(account_id: str, code: str, *, session: str | None = None) -> None:
     """Turn *account_id*'s second factor off, with a code from it or a
-    recovery code. Refused: none on (``not_on``), a wrong code, a pause."""
+    recovery code. Refused: none on (``not_on``), a wrong code, a pause.
+    *session* (the raw cookie value) is where the code was given: it stays
+    signed in, and every other session ends."""
     if not factor_on(account_id):
         raise SecondFactorRefused("not_on", 409, "No second factor is on.")
     if not check(account_id, code):
         raise SecondFactorRefused("wrong_code", 400, "That code is not right.")
-    forget(account_id)
+    from kazma_core.security.web_sessions import end_account_sessions
+
+    _note_taken_off(account_id, kept=session)
+    end_account_sessions(account_id, keep=session)
+    _take_off(account_id)
     _record("second_factor_off", account_id, account_id)
     logger.info("[auth] a second factor was turned off for account %s", account_id)
 
 
 def reset(account_id: str, *, by: str) -> None:
     """The admin takes a person's second factor off (they lost the phone and
-    the recovery codes): recorded, and told to the person."""
+    the recovery codes): recorded, and told to the person. Their sessions and
+    live connections end first, the lost phone's among them; sessions that
+    cannot be ended raise, and nothing was taken off."""
     if not factor_on(account_id):
         raise SecondFactorRefused("not_on", 409, "This person has no second factor.")
-    forget(account_id)
+    from kazma_core.security.web_sessions import end_account_sessions
+
+    _note_taken_off(account_id)
+    end_account_sessions(account_id)
+    _take_off(account_id)
     _record("second_factor_reset", account_id, by)
     logger.warning("[auth] the second factor of account %s was reset by %s", account_id, by)
 
 
+def _note_taken_off(account_id: str, *, kept: str | None = None) -> None:
+    """Keep that *account_id*'s second factor is taken off now (before it
+    is: a sign-in older than this never sets the next one up), by the session
+    *kept* (a raw cookie value) when its own person did."""
+    from kazma_core.security.web_sessions import sign_in_of
+
+    entry = {"at": time.time(), "kept": (sign_in_of(kept) or {}).get("key", "") if kept else ""}
+
+    def _update(current: Any) -> dict[str, Any]:
+        return {**(current if isinstance(current, dict) else {}), account_id: entry}
+
+    _settings().atomic_update(TAKEN_OFF_KEY, _update, category="auth")
+
+
+def _forget_taken_off(account_id: str) -> None:
+    if account_id not in (_settings().get(TAKEN_OFF_KEY) or {}):
+        return
+
+    def _update(current: Any) -> dict[str, Any]:
+        return {k: v for k, v in (current if isinstance(current, dict) else {}).items() if k != account_id}
+
+    _settings().atomic_update(TAKEN_OFF_KEY, _update, category="auth")
+
+
+def sign_in_sets_it_up(account_id: str, session: str | None) -> bool:
+    """Whether the session *session* (a raw cookie value) may set up
+    *account_id*'s second factor. After one was taken off, only a sign-in a
+    person made since then -- their password, or the install's secret -- or
+    the session that gave the code. Raises :class:`SecondFactorUnavailable`
+    when that cannot be read. Blocking."""
+    from kazma_core.security.web_sessions import sign_in_of
+
+    try:
+        held = (_settings().get(TAKEN_OFF_KEY) or {}).get(account_id)
+    except (sqlite3.Error, OSError, RuntimeError) as exc:
+        raise SecondFactorUnavailable(f"when it was taken off cannot be read ({type(exc).__name__})") from exc
+    if not held:
+        return True
+    sign_in = sign_in_of(session)
+    if sign_in is None:
+        return False
+    if held.get("kept") and same_secret(str(held["kept"]), sign_in["key"]):
+        return True
+    return sign_in["actor"] == "login" and sign_in["at"] > float(held.get("at") or 0)
+
+
 def forget(account_id: str) -> None:
+    """Delete everything kept of *account_id*'s second factor: the person is
+    gone (:func:`_take_off` and when one was taken off)."""
+    _take_off(account_id)
+    _forget_taken_off(account_id)
+
+
+def _take_off(account_id: str) -> None:
     """Delete *account_id*'s second factor and any begun one. The vault's
     copy goes first, then the marker: a copy left behind would be found
     again (:func:`_held`), and a marker left on with no copy refuses until
@@ -427,9 +508,15 @@ def break_glass(account_id: str, *, by: str) -> dict[str, bool]:
     holds the runtime lock, so no server is running. The marker always
     goes; the vault's copies go when the vault can be opened (a copy left
     in a vault that cannot be read is never asked for: :func:`_held`).
-    Recorded. Returns what it removed."""
+    The account's sessions end first: they are kept in the store, and a lost
+    phone's would work again at the next start. Recorded. Returns what it
+    removed."""
     if not account_id:
         raise SecondFactorRefused("no_account", 403, "Only an account has a second factor.")
+    from kazma_core.security.web_sessions import end_account_sessions
+
+    _note_taken_off(account_id)
+    end_account_sessions(account_id)
     with _lock:
         marked = _is_on(account_id)
         vault_cleared = True

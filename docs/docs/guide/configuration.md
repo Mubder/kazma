@@ -475,6 +475,22 @@ Every document variable: [Environment variables](../reference/environment-variab
 Full product guide: [Document Intelligence](document-intelligence). Ops:
 [Document processing](../ops/document-processing).
 
+### `security.cloudflare_access` -- Cloudflare's signed pass (Settings → People) {#cloudflare-access}
+
+One value, `{"on", "team", "audience"}`, kept in the settings store and off by
+default. Saved only on **Settings → People → Cloudflare's signed pass**, from
+the owner's own sign-in: `config_save`, every generic settings save and a
+settings restore refuse it, and no environment variable sets it.
+
+| Field | Value |
+|---|---|
+| `on` | `true` while Kazma checks the pass on members' requests |
+| `team` | The team's address, `name.cloudflareaccess.com`. Kazma reads the team's keys from it, and only from an address that ends so |
+| `audience` | The Access application's Audience (AUD) tag: 64 characters |
+
+It works only with [Spaces](spaces.md) on. What it checks and whom it refuses:
+[Check Cloudflare's signed pass](spaces.md#check-cloudflares-signed-pass).
+
 ---
 
 ## 3. Environment variables
