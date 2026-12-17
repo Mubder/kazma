@@ -1618,7 +1618,7 @@ def forget_turn_receipts(thread_ids: list[str], turn_uid: str) -> int:
 @dataclass(frozen=True)
 class Unsettled:
     """An outside call of a chat whose outcome is unknown and that no card
-    has settled (:func:`unsettled_outcomes`): its receipt, its tool, when it
+    has settled (:func:`_unsettled_outcomes`): its receipt, its tool, when it
     ran and whose call it was (an account id; "" for one that names nobody).
     Never what it was asked or where it went."""
 
@@ -1632,7 +1632,7 @@ class Unsettled:
         return _when(self.at)
 
 
-def unsettled_outcomes(thread_id: str, *, space: str) -> list[Unsettled]:
+def _unsettled_outcomes(thread_id: str, *, space: str) -> list[Unsettled]:
     """The chat's outside calls (in *space*) whose outcome is unknown and
     that no card has settled -- "again" once run, "went_out", or "skip" (the
     person saw it and decided: R7-2b) -- newest first. A delegated job a
@@ -1670,13 +1670,13 @@ def unsettled_outcomes(thread_id: str, *, space: str) -> list[Unsettled]:
 
 def unanswered_unknown(thread_id: str, *, space: str) -> list[str]:
     """The tools of the chat's unsettled unknown outcomes
-    (:func:`unsettled_outcomes`), each once. Blocking."""
-    return list(dict.fromkeys(u.tool for u in unsettled_outcomes(thread_id, space=space)))
+    (:func:`_unsettled_outcomes`), each once. Blocking."""
+    return list(dict.fromkeys(u.tool for u in _unsettled_outcomes(thread_id, space=space)))
 
 
 def settle_card(thread_id: str, *, space: str, by: str) -> dict[str, Any]:
     """What the settle card of the chat's unknown outcomes shows *by*: each
-    one (:func:`unsettled_outcomes`) -- its receipt, its tool, when it ran
+    one (:func:`_unsettled_outcomes`) -- its receipt, its tool, when it ran
     (UTC, and as an ISO time for the page to word) -- whether *by* may
     answer it and who may (``spaces.approvals.card_fields``, *own*: names).
     Never what it was asked, where it went or what came back. Raises when the
@@ -1687,7 +1687,7 @@ def settle_card(thread_id: str, *, space: str, by: str) -> dict[str, Any]:
     from kazma_core.spaces.scope import OWNER_SPACE_ID
 
     items: list[dict[str, Any]] = []
-    for unsettled in unsettled_outcomes(thread_id, space=space):
+    for unsettled in _unsettled_outcomes(thread_id, space=space):
         who = card_fields(str(space or "") or OWNER_SPACE_ID, unsettled.person, [unsettled.tool], own=True)
         items.append({
             "receipt": unsettled.effect_id, "tool": unsettled.tool, "when": unsettled.when,
@@ -1719,7 +1719,7 @@ def settle_unknown(thread_id: str, *, space: str, receipts: Any, answer: str, by
     from kazma_core.paths import tool_effects_db
 
     try:
-        open_ = {u.effect_id: u for u in unsettled_outcomes(thread_id, space=space)}
+        open_ = {u.effect_id: u for u in _unsettled_outcomes(thread_id, space=space)}
         bound = [open_[r] for r in dict.fromkeys(named) if r in open_]
         if not bound:
             return CardAnswer(why=ANSWER_GONE)
