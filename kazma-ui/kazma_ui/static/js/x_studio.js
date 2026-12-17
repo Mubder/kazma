@@ -86,6 +86,10 @@ function xStudioPage() {
     _composerSaving: false,
     _composerSaved: '',
     _composerRevision: 0,
+    _composerConflict: false,
+    _composerRun: null,
+    // Date fields the browser shows half filled: their value reads as empty.
+    _unreadable: {},
     composerError: '',
     composerSavedAt: null,
     _unloadHandler: null,
@@ -563,7 +567,7 @@ function xStudioPage() {
       if (this.tab === 'today' || this.tab === 'insights') this.loadBriefing();
       this.when = this._defaultWhen();
       this._unloadHandler = (event) => {
-        if (this._composerLoaded && this._composerSignature() !== this._composerSaved) {
+        if (this._composerLoaded && !this.composerIsSaved()) {
           event.preventDefault(); event.returnValue = '';
         }
       };
@@ -592,13 +596,9 @@ function xStudioPage() {
       this._destroyed = true;
       clearTimeout(this._composerTimer);
       clearTimeout(this._previewTimer);
-      // Leaving the page (a sidebar link) cancelled the pending autosave, and
-      // up to 600 ms of typing was lost (audit 2026-10-26 AUD-067). Save it
-      // now: a soft navigation keeps the page, so the request completes.
-      if (this._composerLoaded && !this.composerError
-          && this._composerSignature() !== this._composerSaved) {
-        this.saveComposer();
-      }
+      // Leaving by a sidebar link cancels the waiting autosave, so save now: the
+      // document stays and the request completes. The next visit waits for it.
+      window.kazmaXComposerLeaving = Promise.all([window.kazmaXComposerLeaving, this.saveComposer()]);
       if (this._unloadHandler) window.removeEventListener('beforeunload', this._unloadHandler);
     },
 
@@ -610,9 +610,71 @@ function xStudioPage() {
     },
     _composerSignature() { return JSON.stringify(this._composerPayload()); },
 
+    // An emptied date and a half-filled one both read as ''. Only the first is
+    // the person's choice, so the second is remembered and left out of the save.
+    noteUnreadable(el) {
+      const field = el.dataset?.draftField;
+      if (!field || !!this._unreadable[field] === el.validity.badInput) return;
+      this._unreadable[field] = el.validity.badInput;
+      this.queueComposerSave();
+    },
+
+    campaignDateRefused(field, value) {
+      return !!this._unreadable[field] || !/^(\d{4}-\d\d-\d\d(T\d\d:\d\d)?)?$/.test(value || '');
+    },
+
+    // The draft as the account can keep it. A field it would refuse stays at its
+    // last saved value and is named in `left`, and everything else is saved.
+    _composerKept() {
+      const content = this._composerPayload();
+      const saved = this._composerSaved ? JSON.parse(this._composerSaved) : {};
+      const left = [];
+      const leave = (box, field, value, name) => { box[field] = value; left.push(name); };
+      for (const [field, name] of [['reply_to_id', 'reply_to'], ['quote_of', 'quote_of']]) {
+        if (content[field].length > 200) leave(content, field, saved[field] || '', this.t('x_studio.' + name));
+      }
+      if (content.media_ids.length > 4) leave(content, 'media_ids', saved.media_ids || [], this.t('x_studio.media_ids'));
+      if (this._unreadable.when) leave(content, 'when', saved.when || '', this.t('x_studio.when'));
+      if (!content.campaign) return { content, left };
+      const plan = content.campaign = { ...content.campaign };
+      const last = saved.campaign?.id === plan.id ? saved.campaign : { slots: [] };
+      const name = (...parts) => [this.t('x_studio.campaign_title'), ...parts].join(' · ');
+      if (this.campaignRateRefused()) leave(plan, 'unit_cents', last.unit_cents ?? null, name(this.t('x_studio.campaign_unit')));
+      if (this.campaignDateRefused(plan.id, plan.day)) leave(plan, 'day', last.day || '', name(this.t('x_studio.campaign_day')));
+      plan.slots = plan.slots.map((slot, index) => {
+        if (!this.campaignDateRefused(slot.id, slot.when)) return slot;
+        const kept = { ...slot };
+        leave(kept, 'when', last.slots.find(old => old.id === slot.id)?.when || '',
+          name(this.t('x_studio.new_post') + ' ' + (index + 1), this.t('x_studio.when')));
+        return kept;
+      });
+      return { content, left };
+    },
+
+    composerIsSaved() {
+      return this._composerSignature() === this._composerSaved && !this._composerKept().left.length;
+    },
+
+    // Studio's one line about the draft. It says saved only when all of it is.
+    composerNotice() {
+      if (!this._composerLoaded) return { says: '' };
+      const { content, left } = this._composerKept();
+      if (this.composerError) return this.composerIsSaved() ? { says: '' } : { says: this.t('x_studio.composer_not_saved'), problem: true };
+      if (JSON.stringify(content) !== this._composerSaved) return { says: this.t('common.saving') };
+      if (left.length) {
+        const fields = left.join(document.documentElement.lang === 'ar' ? '، ' : ', ');
+        return { says: this.t('x_studio.composer_left_out').replace('{fields}', fields), problem: true };
+      }
+      return { says: this.composerSavedAt ? this.t('x_studio.composer_saved') : '' };
+    },
+
     async loadComposer() {
       const before = this._composerSignature();
+      clearTimeout(this._composerTimer);
       try {
+        // Never read the draft back while this visit, or the one just left, is
+        // still saving it: the answer would be the older text.
+        await (this._composerSaving ? this._composerRun : window.kazmaXComposerLeaving);
         const response = await fetch('/api/x/composer', { credentials: 'same-origin' });
         const data = await response.json();
         if (!response.ok || !data.ok) throw new Error(data.error || this.t('common.request_failed'));
@@ -632,38 +694,55 @@ function xStudioPage() {
         this._composerRevision = data.revision;
         this._composerSaved = this._composerSignature();
         this._composerLoaded = true;
+        this._composerConflict = false;
         this.composerError = '';
         this.composerSavedAt = data.updated_at;
+        this._unreadable = {};
+        this.$nextTick?.(() => this.$root.querySelectorAll('[data-draft-field]').forEach(el => this.noteUnreadable(el)));
       } catch (error) { this.composerError = String(error.message || error); }
     },
 
+    // After a refused save the next edit tries again. A draft changed in
+    // another tab waits for the person to reload it.
     queueComposerSave() {
-      if (!this._composerLoaded || this.composerError) return;
+      if (!this._composerLoaded || this._composerConflict) return;
       clearTimeout(this._composerTimer);
       this._composerTimer = setTimeout(() => this.saveComposer(), 600);
     },
 
-    async saveComposer() {
-      if (!this._composerLoaded || this._composerSaving || this.composerError) return;
-      if (this.campaign && this.campaign.unit_cents !== null && !this.validCampaignRate()) {
-        this.campaignError = this.t('x_studio.campaign_rate_error');
-        return;
-      }
-      if (this.campaignError === this.t('x_studio.campaign_rate_error')) this.campaignError = '';
-      const signature = this._composerSignature();
-      if (signature === this._composerSaved) return;
+    // One save at a time: a call during a save gets the save under way.
+    saveComposer() {
+      clearTimeout(this._composerTimer);
+      if (!this._composerSaving) this._composerRun = this._saveComposer();
+      return this._composerRun;
+    },
+
+    async _saveComposer() {
+      if (!this._composerLoaded || this._composerConflict) return;
+      const { content } = this._composerKept();
+      const signature = JSON.stringify(content);
+      if (signature === this._composerSaved) { this.composerError = ''; return; }
       this._composerSaving = true;
       try {
-        const payload = Object.assign({ expected_revision: this._composerRevision }, this._composerPayload());
+        const payload = Object.assign({ expected_revision: this._composerRevision }, content);
         const response = await this._mutating('PUT', '/api/x/composer', payload);
-        const data = await response.json();
+        const data = await response.json().catch(() => ({}));
+        this._composerConflict = response.status === 409;
         if (!response.ok || !data.ok) throw new Error(data.error || this.t('common.request_failed'));
         this._composerRevision = data.revision;
         this._composerSaved = signature;
         this.composerSavedAt = data.updated_at;
-      } catch (error) { this.composerError = String(error.message || error); }
-      finally { this._composerSaving = false; }
-      if (this._composerSignature() !== this._composerSaved && !this.composerError) this.queueComposerSave();
+        this.composerError = '';
+      } catch (error) {
+        this.composerError = String(error.message || error);
+        // The page that would have shown it is gone.
+        if (this._destroyed) window.showToast(this.t('x_studio.composer_not_saved'), 'error');
+        return;
+      } finally { this._composerSaving = false; }
+      // Typed while this save was under way.
+      if (JSON.stringify(this._composerKept().content) === this._composerSaved) return;
+      if (this._destroyed) return this._saveComposer();
+      this.queueComposerSave();
     },
 
     _defaultWhen() {
@@ -822,7 +901,9 @@ function xStudioPage() {
         const request = {brief, count:Number(this.draftCount) || 1, subject_id:this.draftSubject, passages:this.passagePayload()};
         if (request.passages.length || this.chosenNotes.length) {
           const notes = this.selectedNotes();
-          if (notes.length !== this.chosenNotes.length) throw new Error(this.t('x_studio.editorial_changed'));
+          if (notes.length !== this.chosenNotes.length) {
+            throw new Error(this.subjectsLoaded ? this.t('x_studio.editorial_changed') : this.subjectsError);
+          }
           const chosen = JSON.stringify(this.chosenNotes);
           if (notes.length) request.editorial = notes.map(({id,digest}) => ({id,digest}));
           if (this.selectedPassages.some(p => !this.draftLibraries.includes(p.library) || (!p.published_at && !p.publication_date))) {
@@ -1203,6 +1284,13 @@ function xStudioPage() {
       return Number.isSafeInteger(cents) && cents >= 0 && cents <= 100000000;
     },
 
+    // No rate (null) is a choice. '' is text the browser cannot read as a number.
+    campaignRateRefused() { return !!this.campaign && this.campaign.unit_cents !== null && !this.validCampaignRate(); },
+
+    readCampaignRate(el) {
+      this.campaign.unit_cents = el.validity.badInput ? '' : (el.value === '' ? null : Number(el.value));
+    },
+
     campaignCost() {
       if (!this.validCampaignRate()) return this.t('x_studio.campaign_unpriced');
       const cents = this.campaign.unit_cents;
@@ -1238,7 +1326,7 @@ function xStudioPage() {
         }
         await this.saveComposer();
         const signature = this._composerSignature();
-        if (!ready() || signature !== this._composerSaved || this.campaign !== plan) throw new Error(this.t('x_studio.review_changed'));
+        if (!ready() || !this.composerIsSaved() || this.campaign !== plan) throw new Error(this.t('x_studio.review_changed'));
         const review = {id:plan.id, slot:slot.id, revision:this._composerRevision, confirmed:true};
         const payload = {campaign:review, text:slot.text.trim(), expected_account_id:plan.account,
           expected_audience:this.status.audience || 'unknown', when:this._scheduleInstant(slot.when),
@@ -1301,6 +1389,7 @@ function xStudioPage() {
             // The composer must not stay bound to a draft that can no longer be published.
             this.proposalId = '';
             this._draftText = '';
+            this.queueComposerSave();
           }
         } else {
           window.showToast(data.error || this.t('x_studio.draft_unchanged'), 'error');

@@ -14,6 +14,108 @@ from tests.e2e.test_pages_load_clean import _settle, page_problems  # noqa: E402
 pytestmark = [pytest.mark.e2e, pytest.mark.slow]
 
 
+def _by_sidebar(page, href: str) -> None:
+    """Follow a sidebar link, as the reader does: the page is swapped, not loaded."""
+    open_pages(page)
+    page.locator(f'.sidebar .nav-links a[href="{href}"]').first.click()
+    page.wait_for_function("path => location.pathname === path", arg=href)
+    page.wait_for_function("() => !document.body.classList.contains('kazma-soft-nav')")
+
+
+def _open_studio(page) -> None:
+    _by_sidebar(page, "/x")
+    page.wait_for_function("""() => {
+        const studio = Alpine.$data(document.querySelector('.xs-wrap'));
+        return studio?._composerLoaded && studio.loadStates.status?.at;  // a later answer replaces the account
+    }""")
+
+
+@pytest.mark.parametrize("language", ["en", "ar"])
+def test_an_invalid_rate_never_costs_the_typed_post(language):
+    """Everything but the refused field is saved, and Studio names that field."""
+    from kazma_ui.i18n import t
+    from playwright.sync_api import sync_playwright
+
+    text = "Typed after an invalid rate." if language == "en" else "كُتب بعد سعر غير صالح."
+    with unified_turn_server() as harness, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        host = harness.base.split("//", 1)[1].split(":", 1)[0]
+        try:
+            context = browser.new_context(viewport={"width": 1280, "height": 850})
+            context.add_cookies([{"name": "kazma-lang", "value": language, "domain": host, "path": "/"}])
+            page = context.new_page()
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(harness.base + "/dashboard", wait_until="domcontentloaded")
+            _settle(page)
+            _open_studio(page)
+            saved = t("x_studio.composer_saved", language)
+            studio = page.locator("#xs-panel-studio")
+            rate = page.locator("#xs-campaign-unit")
+            day = page.locator("#xs-campaign-day")
+            rate_error = page.get_by_text(t("x_studio.campaign_rate_error", language), exact=True)
+
+            page.locator("#xs-tab-calendar").click()
+            # The plan names an account; no X account is connected here.
+            page.evaluate("() => { Alpine.$data(document.querySelector('.xs-wrap')).status.verified_account_id = '123'; }")
+            page.locator("#xs-new-campaign").click()
+            page.locator("#xs-campaign-objective").fill("Hours ساعات العمل")
+            day.fill("2040-01-01")
+            rate.click()
+            page.keyboard.type("25")
+            page.locator("#xs-tab-studio").click()
+            studio.get_by_text(saved, exact=True).wait_for()
+            page.locator("#xs-tab-calendar").click()
+            rate.click()
+            page.keyboard.press("Control+A")
+            page.keyboard.type("0.5")
+            rate_error.wait_for()
+
+            page.locator("#xs-tab-studio").click()
+            page.locator("#xs-text").fill(text)
+            page.wait_for_function("""saving => {
+                const draft = Alpine.$data(document.querySelector('.xs-wrap'));
+                return draft.text && !draft._composerSaving && !document.querySelector('#xs-panel-studio').innerText.includes(saving);
+            }""", arg=t("common.saving", language))
+            shown = studio.inner_text()
+            # Leave at once: the last words still wait for the autosave.
+            page.locator("#xs-text").fill(text + " 2")
+            _by_sidebar(page, "/dashboard")
+            _open_studio(page)
+            assert page.locator("#xs-text").input_value() == text + " 2"
+            assert saved not in shown
+            for part in t("x_studio.composer_left_out", language).split("{fields}"):
+                assert part.strip() in shown
+            assert t("x_studio.campaign_unit", language) in shown
+            page.locator("#xs-tab-calendar").click()
+            rate.wait_for()
+            assert page.locator("#xs-campaign-objective").input_value() == "Hours ساعات العمل"
+            assert day.input_value() == "2040-01-01"
+            assert rate.input_value() == "25"  # the last rate that was valid
+            assert not rate_error.is_visible()
+
+            # Text that is no number and a half-deleted date both read as empty.
+            # Neither clears what was saved.
+            rate.click()
+            page.keyboard.press("End")
+            page.keyboard.type("e")
+            rate_error.wait_for()
+            day.focus()
+            page.keyboard.press("Backspace")
+            page.get_by_text(t("x_studio.campaign_date_error", language), exact=True).first.wait_for()
+            page.locator("#xs-tab-studio").click()
+            page.locator("#xs-text").fill(text)
+            _by_sidebar(page, "/dashboard")
+            _open_studio(page)
+            assert page.locator("#xs-text").input_value() == text
+            page.locator("#xs-tab-calendar").click()
+            rate.wait_for()
+            assert (rate.input_value(), day.input_value()) == ("25", "2040-01-01")
+            assert not page_problems(page, "/x", errors)
+        finally:
+            browser.close()
+
+
 def test_composer_survives_reload_and_mobile_bilingual_layout():
     from playwright.sync_api import sync_playwright
 

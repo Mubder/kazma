@@ -95,8 +95,8 @@ test("leaving X Studio saves the composer typing that was waiting", async () => 
 
 test("negative control: the shipped destroy() dropped it", async () => {
   const old = revert(read("x_studio.js"),
-    "          && this._composerSignature() !== this._composerSaved) {\n        this.saveComposer();",
-    "          && this._composerSignature() !== this._composerSaved) {\n        void 0;");
+    "Promise.all([window.kazmaXComposerLeaving, this.saveComposer()]);",
+    "Promise.all([window.kazmaXComposerLeaving]);");
   const puts = xStudioWithUnsavedTyping(old);
   await new Promise(setImmediate);
   assert.deepEqual(puts, []);

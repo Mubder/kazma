@@ -70,6 +70,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "x_studio.archive_hint": {"en": "Archiving hides this conversation from Inbox. Local records and backups may retain its contents.", "ar": "تُخفي الأرشفة هذه المحادثة من الوارد. قد يبقى محتواها في السجلات المحلية والنسخ الاحتياطية."},
     "x_studio.policy_hold": {"en": "Held before sending", "ar": "عُلّق قبل الإرسال"},
     "x_studio.campaign_rate_error": {"en": "Enter a whole number of US cents between 0 and 100,000,000, or clear the rate to save.", "ar": "أدخل عددًا صحيحًا من السنتات الأمريكية بين ٠ و١٠٠٬٠٠٠٬٠٠٠ أو امسح السعر للحفظ."},
+    "x_studio.campaign_date_error": {"en": "Complete the date with a four-digit year, or clear it to save.", "ar": "أكمل التاريخ بسنة من أربعة أرقام أو امسحه للحفظ."},
     "x_studio.campaign_start": {"en": "Plan a campaign", "ar": "خطّط لحملة"},
     "x_studio.campaign_title": {"en": "Campaign plan", "ar": "خطة الحملة"},
     "x_studio.campaign_hint": {"en": "Draft up to 12 standalone posts. Confirm each date and post separately. Manage booked times and cancellations in the queue below.", "ar": "خطّط لما يصل إلى ١٢ منشورًا مستقلًا. أكّد تاريخ كل منشور ونصّه على حدة. لتغيير الموعد أو الإلغاء استخدم قائمة الانتظار أدناه."},
@@ -253,6 +254,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "x_studio.status_expired": {"en": "Expired — review required", "ar": "انتهت الصلاحية — تلزم المراجعة"},
 
     "x_studio.composer_saved": {"en": "Composer saved on this account", "ar": "تم حفظ المسودة في حسابك"},
+    "x_studio.composer_left_out": {"en": "Not saved: {fields}. Everything else is saved on this account.", "ar": "لم يُحفظ: {fields}. حُفظ كل ما عدا ذلك في حسابك."},
+    "x_studio.composer_not_saved": {"en": "Your latest changes in the composer are not saved.", "ar": "لم تُحفظ آخر تغييراتك في المسودة."},
     "x_studio.reload_saved_composer": {"en": "Reload saved composer (replaces current text)", "ar": "تحميل المسودة المحفوظة (يستبدل النص الحالي)"},
     "x_studio.composer_load_changed": {"en": "Text changed while loading. Your current text was kept; reload the saved composer when ready.", "ar": "تغيّر النص أثناء التحميل. تم الاحتفاظ بالنص الحالي؛ حمّل المسودة المحفوظة عندما تكون مستعدًا."},
     "x_studio.restore_pause": {"en": "Publishing paused after restore. Verify the account in Settings before resuming. Old queued work remains held for separate review.", "ar": "تم إيقاف النشر بعد الاستعادة. تحقق من الحساب في الإعدادات قبل الاستئناف. تظل المنشورات السابقة معلّقة لمراجعة منفصلة."},
@@ -537,6 +540,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "x_studio.split_many": {"en": "Shorten the thread to fit 25 posts.", "ar": "اختصر السلسلة لتتسع في 25 منشورًا."},
     "x_studio.split_long": {"en": "Check for invalid text or a word too long for one post.", "ar": "تحقّق من النص أو وجود كلمة أطول من منشور واحد."},
     "x_studio.briefing": {"en": "Daily briefing", "ar": "الموجز اليومي"},
+    "x_studio.section_threads": {"en": "threads", "ar": "سلاسل المنشورات"},
     "x_studio.section_briefing": {"en": "Daily briefing", "ar": "الموجز اليومي"},
     "x_studio.day_scope": {
         "en": "Local activity in this space over the last 24 hours and current work as of",

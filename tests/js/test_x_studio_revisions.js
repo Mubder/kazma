@@ -380,5 +380,122 @@ const deferred = () => {
   assert.strictEqual(threadRequests[0].body.expected_revision, 7);
   assert.strictEqual(threadRequests[0].body.approval_token, "reviewed-token");
   assert.strictEqual(page.threadBusy, false);
+
+  // One field the account cannot keep never stops the rest from being saved,
+  // and Studio says saved only when everything typed is.
+  global.t = key => key === "x_studio.composer_left_out" ? "not saved: {fields}" : key;
+  global.setTimeout = () => 0;  // only explicit saves run here
+  const plan = () => ({ id: "plan", account: "123", zone: "UTC", objective: "Hours", occasion: "Harbor", day: "2040-01-01",
+    unit_cents: 25, slots: [{ id: "one", text: "Opening", when: "2040-01-01T12:00" }] });
+  const savedPage = () => {
+    const studio = xStudioPage();
+    Object.assign(studio, { campaign: plan(), _composerLoaded: true, _composerRevision: 1, composerSavedAt: 1, puts: [] });
+    studio._composerSaved = studio._composerSignature();
+    studio._mutating = async (verb, url, body) => {
+      studio.puts.push(JSON.parse(JSON.stringify(body)));
+      return response({ ok: true, revision: body.expected_revision + 1, updated_at: 2 });
+    };
+    return studio;
+  };
+  page = savedPage();
+  page.campaign.unit_cents = 0.5;
+  page.text = "A post typed after the rate";
+  await page.saveComposer();
+  assert.strictEqual(page.puts.length, 1, "The invalid rate must not stop the save");
+  assert.strictEqual(page.puts[0].text, "A post typed after the rate");
+  assert.strictEqual(page.puts[0].campaign.objective, "Hours");
+  assert.strictEqual(page.puts[0].campaign.unit_cents, 25, "The last saved rate stays");
+  assert.strictEqual(page.campaign.unit_cents, 0.5, "The field keeps what was typed");
+  assert(page.campaignRateRefused());
+  assert(page.composerNotice().says.startsWith("not saved: "));
+  assert(page.composerNotice().says.includes("x_studio.campaign_unit"));
+  await page.saveComposer();
+  assert.strictEqual(page.puts.length, 1, "Nothing new to save");
+  page.campaign.unit_cents = null;
+  assert.strictEqual(page.composerNotice().says, "common.saving", "Never saved while an edit waits");
+  await page.saveComposer();
+  assert.strictEqual(page.puts[1].campaign.unit_cents, null, "A cleared rate is a choice");
+  assert.strictEqual(page.composerNotice().says, "x_studio.composer_saved");
+
+  // "25e" reads as empty. So does a half-typed date. Neither clears what was saved.
+  for (const [change, field, value] of [
+    [p => p.readCampaignRate({ value: "", validity: { badInput: true } }), p => p.campaign.unit_cents, 25],
+    [p => { p.campaign.day = ""; p.noteUnreadable({ dataset: { draftField: "plan" }, validity: { badInput: true } }); },
+      p => p.campaign.day, "2040-01-01"],
+    [p => { p.campaign.day = "20405-01-01"; }, p => p.campaign.day, "2040-01-01"],
+    [p => { p.campaign.slots[0].when = "20405-01-01T12:00"; }, p => p.campaign.slots[0].when, "2040-01-01T12:00"],
+    [p => { p.mediaIds = "1 2 3 4 5"; }, p => p.media_ids, []],
+    [p => { p.replyToId = "https://x.com/a/status/1?" + "s".repeat(200); }, p => p.reply_to_id, ""],
+  ]) {
+    page = savedPage();
+    page.text = "Kept";
+    change(page);
+    await page.saveComposer();
+    assert.strictEqual(page.puts.length, 1);
+    assert.strictEqual(page.puts[0].text, "Kept");
+    assert.deepStrictEqual(field(page.puts[0]), value);
+    assert(page.composerNotice().says.startsWith("not saved: "), change.toString());
+    assert(!page.composerIsSaved());
+  }
+
+  // An answer that arrives after a newer edit covers only what was sent.
+  page = savedPage();
+  let answer = deferred();
+  page._mutating = async (verb, url, body) => { page.puts.push(body.text); return answer.promise; };
+  page.text = "first";
+  let saving = page.saveComposer();
+  page.text = "second";
+  answer.resolve(response({ ok: true, revision: 2, updated_at: 3 }));
+  await saving;
+  assert.strictEqual(page.composerNotice().says, "common.saving");
+  await page.saveComposer();
+  assert.deepStrictEqual(page.puts, ["first", "second"]);
+
+  // A refused save is said, and the next edit is saved. A draft changed in
+  // another tab is never saved over.
+  for (const status of [503, 409]) {
+    page = savedPage();
+    const answers = [{ ok: false, status, json: async () => { throw new SyntaxError("not JSON"); } },
+      response({ ok: true, revision: 2, updated_at: 3 })];
+    page._mutating = async (verb, url, body) => { page.puts.push(body.text); return answers.shift(); };
+    page.text = "refused";
+    await page.saveComposer();
+    assert.strictEqual(page.composerError, "common.request_failed");
+    assert.strictEqual(page.composerNotice().says, "x_studio.composer_not_saved");
+    page.text = "typed after the refusal";
+    await page.saveComposer();
+    assert.deepStrictEqual(page.puts, status === 409 ? ["refused"] : ["refused", "typed after the refusal"]);
+    assert.strictEqual(page.composerNotice().says, status === 409 ? "x_studio.composer_not_saved" : "x_studio.composer_saved");
+  }
+
+  // Leaving during a save still saves the newer text, and the next visit reads
+  // the draft back only after that.
+  page = savedPage();
+  answer = deferred();
+  const order = [];
+  page._mutating = async (verb, url, body) => {
+    order.push("put " + body.text);
+    return body.text === "first" ? answer.promise : response({ ok: true, revision: 3, updated_at: 4 });
+  };
+  page.text = "first";
+  page.saveComposer();
+  page.text = "second";
+  page.destroy();
+  global.fetch = async () => { order.push("get"); return response({ ok: true, revision: 3, content: { text: "second" } }); };
+  const nextVisit = xStudioPage(), reading = nextVisit.loadComposer();
+  answer.resolve(response({ ok: true, revision: 2, updated_at: 3 }));
+  await reading;
+  assert.deepStrictEqual(order, ["put first", "put second", "get"]);
+  assert.strictEqual(nextVisit.text, "second");
+
+  // A save refused after leaving is said on whatever page is open.
+  const said = [];
+  global.showToast = text => said.push(text);
+  page = savedPage();
+  page._mutating = async () => response({ ok: false }, false);
+  page.text = "lost";
+  page.destroy();
+  await window.kazmaXComposerLeaving;
+  assert.deepStrictEqual(said, ["x_studio.composer_not_saved"]);
   console.log("X Studio retains stale data, ignores old responses, and binds confirmations to exact revisions.");
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -3,7 +3,7 @@ function xDatasetPage() {
   return {
     rows: [], dataset: null, form: null, selectedId: '', name: '', purpose: 'collection',
     compareTo: '', comparison: null, comparisonPage: 0, comparisonError: '',
-    query: '', page: 0, busy: false, loading: true, error: '', notice: '', reviewed: false, critical: '',
+    query: '', page: 0, busy: false, loading: true, rowsLoaded: false, error: '', notice: '', reviewed: false, critical: '',
     categories: ['gulf_arabic', 'mixed_scripts', 'sarcasm', 'negation', 'quotation', 'multiple_entities', 'injection', 'source_contradiction', 'checker_outage'],
     _saved: '', _sequence: 0, _unload: null,
     t(key) { return window.t('x_dataset.' + key); },
@@ -63,7 +63,8 @@ function xDatasetPage() {
     async load() {
       if (this._listing) return;
       this._listing = true; this.loading = true;
-      try { this.rows = await this.request('/api/x/datasets'); } catch (e) { this.error = String(e.message || e); }
+      try { this.rows = await this.request('/api/x/datasets'); this.rowsLoaded = true; }
+      catch (e) { this.rowsLoaded = false; this.error = String(e.message || e); }
       finally { this._listing = false; this.loading = false; }
     },
     clearComparison() {

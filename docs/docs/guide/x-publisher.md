@@ -421,12 +421,20 @@ lost, refresh the report and inspect the queue before continuing. Use the
 queue to reschedule or cancel individual bookings. A cancelled slot remains
 locked. Closing the plan removes the working drafts and leaves bookings active.
 
+A value that cannot be saved, such as a fraction of a cent or an incomplete
+date, keeps its last saved value while everything else is saved. The message
+beside the field says what to correct, and Studio names the field until then.
+
 من **التقويم ← خطّط لحملة** اختر الهدف والمناسبة وأكّد تاريخها. تتسع الخطة
 لـ١٢ منشورًا نصيًا مستقلًا. التكلفة تقديرية حسب السعر الذي تدخله بالسنت
 الأمريكي لكل منشور. حفظ الخطة لا يجدول شيئًا. راجع كل منشور وموعده على حدة
 في المنطقة الزمنية الأصلية. عند انقطاع الاتصال حدّث التقرير وافحص قائمة
 الانتظار قبل المتابعة. غيّر الموعد أو ألغِ الحجز من القائمة. إغلاق الخطة لا
 يلغي الحجوزات ويبقى موضع المنشور الملغى مقفلًا.
+
+إذا تعذّر حفظ قيمة، مثل كسر من السنت أو تاريخ غير مكتمل، تبقى آخر قيمة محفوظة
+لها ويُحفظ كل ما عداها. تظهر رسالة التصحيح بجانب الحقل ويذكره الاستوديو حتى
+تصحّحه.
 
 ## Ordered text threads
 

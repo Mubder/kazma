@@ -4783,14 +4783,15 @@
 
             <div class="card-nested" style="padding:16px;margin-bottom:16px;">
                 <div style="font-size:0.75rem;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-muted);margin-bottom:4px;">{{ t('settings.x_status') }}</div>
-                <div style="font-weight:600;">
+                {{ list_retry('xStatus', 'settings.xt.status_error', 'loadXStatus') }}
+                <div style="font-weight:600;" x-show="xStatusLoaded" x-cloak>
                     <span x-text="xStatus.configured ? t('settings.x_configured') : t('settings.x_not_configured')"></span>
-                    <span x-show="xStatus.handle" x-text="' · ' + xStatus.handle" x-cloak></span>
-                    <span x-show="xStatus.verified_username" x-text="' · @' + xStatus.verified_username" x-cloak></span>
+                    <span x-show="xStatus.handle" x-cloak> · <bdi translate="no" x-text="xStatus.handle"></bdi></span>
+                    <span x-show="xStatus.verified_username" x-cloak> · <bdi translate="no" x-text="'@' + xStatus.verified_username"></bdi></span>
                 </div>
                 <p style="margin:8px 0 0 0;font-size:0.8rem;color:var(--text-tertiary);">{{ t('settings.x_hitl_note') }}</p>
                 <p x-show="xStatus.kill_switch" x-cloak style="margin:8px 0 0 0;font-size:0.8rem;color:var(--danger);">{{ t('settings.x_kill_switch') }}</p>
-                <p style="margin:8px 0 0 0;font-size:0.8rem;color:var(--text-muted);">
+                <p style="margin:8px 0 0 0;font-size:0.8rem;color:var(--text-muted);" x-show="xStatusLoaded" x-cloak>
                     {{ t('settings.x_quota') }}:
                     <span x-text="(xStatus.caps && xStatus.caps.posts_today) || 0"></span>
                     /
@@ -4799,7 +4800,7 @@
                 </p>
             </div>
 
-            <details :open="!xStatus.configured || xSetupStep === 'connection'" style="margin-top:16px;">
+            <details :open="(xStatusLoaded && !xStatus.configured) || xSetupStep === 'connection'" style="margin-top:16px;">
                 <summary>{{ t('settings.xt.connection') }}</summary>
             <div class="form-group">
                 <label for="x-account-handle">{{ t('settings.x_handle') }}</label>
@@ -4869,11 +4870,12 @@
             <section x-show="!xSetupStep" class="card-nested" style="padding:16px;margin-top:16px;" id="xr-api-section" aria-labelledby="xr-api-title">
                 <h4 style="margin:0;" id="xr-api-title">{{ t('settings.xapi.title') }}</h4>
                 <p style="margin:6px 0 12px;font-size:0.85rem;color:var(--text-secondary);">{{ t('settings.xapi.intro') }}</p>
-                <p style="margin:0 0 8px;font-size:0.85rem;">
+                {{ list_retry('xApi', 'settings.xt.status_error', 'loadXApiAccess') }}
+                <p style="margin:0 0 8px;font-size:0.85rem;" x-show="xApi.loaded" x-cloak>
                     <span>{{ t('settings.xapi.callable') }}</span>
                     <strong x-text="(xApi.operations.callable || 0) + ' / ' + (xApi.operations.total || 0)"></strong>
                 </p>
-                <ul style="list-style:none;padding:0;margin:0 0 12px;display:flex;gap:12px;flex-wrap:wrap;font-size:0.82rem;">
+                <ul style="list-style:none;padding:0;margin:0 0 12px;display:flex;gap:12px;flex-wrap:wrap;font-size:0.82rem;" x-show="xApi.loaded" x-cloak>
                     <li><span x-text="xApi.available_auth.user ? '✓' : '—'" aria-hidden="true"></span> {{ t('settings.xapi.auth_user') }}
                         <span class="sr-only" x-text="xApi.available_auth.user ? t('settings.xapi.have') : t('settings.xapi.missing')"></span></li>
                     <li><span x-text="xApi.available_auth.oauth2 ? '✓' : '—'" aria-hidden="true"></span> {{ t('settings.xapi.auth_oauth2') }}
@@ -5535,7 +5537,7 @@
 
                 <!-- Dry run -->
                 <div x-show="!xSetupStep || xSetupStep === 'preview'" style="margin-top:24px;padding:14px;border:1px dashed var(--border);border-radius:8px;">
-                    <p role="status" x-show="xSetupSeconds !== null" x-cloak x-text="t('settings.xt.setup_latency').replace('{n}', xSetupSeconds)"></p>
+                    <p role="status" x-show="xSetupSeconds !== null" x-cloak x-text="kazmaCount('settings.xt.setup_latency', xSetupSeconds)"></p>
                     <h5 style="margin:0 0 4px;">{{ t('settings.xt.try_it') }}</h5>
                     <p style="font-size:0.82rem;color:var(--text-secondary);margin:0 0 12px;">
                         {{ t('settings.xt.try_hint') }}

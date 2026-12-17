@@ -220,17 +220,17 @@
             var seen = {};
             list.forEach(function (m) {
                 var id = '';
-                var label = '';
+                var shown = '';
                 if (m && typeof m === 'object') {
                     id = String(m.id || m.model || m.name || '').trim();
-                    label = String(m.label || id).trim();
+                    shown = String(m.label || id).trim();
                 } else {
                     id = String(m || '').trim();
-                    label = id;
+                    shown = id;
                 }
                 if (!id || seen[id]) return;
                 seen[id] = true;
-                out.push({ id: id, label: label });
+                out.push({ id: id, label: shown });
             });
             return out;
         },
@@ -1249,9 +1249,9 @@
             const changes = this.xVoiceProposal(voice, request);
             if (!changes) { showToast(root.t('settings.xt.voice_unknown'), 'warning'); return; }
             const before = this.xReplySettingsSnapshot();
-            const label = (field, value) => field === 'dialect' ? value || '—' : root.t('settings.xt.style_' + value);
+            const styleWord = (field, value) => field === 'dialect' ? value || '—' : root.t('settings.xt.style_' + value);
             const diff = Object.entries(changes).map(([field, value]) => root.t('settings.xt.style_' + field)
-                + ' · ' + label(field, this.xReply.reply_style[field]) + ' → ' + label(field, value));
+                + ' · ' + styleWord(field, this.xReply.reply_style[field]) + ' → ' + styleWord(field, value));
             if (!await root.kazmaConfirm({ title: root.t('settings.xt.voice_review'),
                 message: [root.t('settings.xt.voice_review_hint'), ...diff].join('\n'),
                 confirmText: root.t('settings.xt.apply_form') })) return;
@@ -1273,12 +1273,21 @@
             }
         },
 
+        // Every answer that holds the status: a read, a save, the test, a disconnect.
+        _xStatusTake(data) {
+            Object.assign(this.xStatus, data);
+            this.xStatusLoaded = true;
+            this.listFailed.xStatus = false;
+        },
+
         async loadXStatus() {
             this.xLoading = true;
+            let loaded = false;
             try {
                 const data = await this._fetch('/api/x/status');
-                if (data && !data.error) {
-                    Object.assign(this.xStatus, data);
+                loaded = !!(data && !data.error);
+                if (loaded) {
+                    this._xStatusTake(data);
                     this.xSetupIdentity(data.verified_account_id);
                     if (data.handle) this.xForm.handle = data.handle;
                     if (data.caps) {
@@ -1291,13 +1300,17 @@
                 showToast(_k('settings.int.failed_to_load_x_status', 'Failed to load X status: ') + e.message, 'error');
             } finally {
                 this.xLoading = false;
+                if (!loaded) {
+                    this.xStatusLoaded = false;
+                    this.listFailed.xStatus = true;
+                }
             }
             await this.loadXApiAccess();
         },
 
         // ── The whole X API: Bearer token and Sign in with X ─────────
         _xApiTake(data) {
-            Object.assign(this.xApi, data);
+            Object.assign(this.xApi, data, { loaded: true });
             this.xApiForm.client_id = data.client_id || '';
             this.xApiForm.client_secret = '';
             this.xApiForm.bearer_token = '';
@@ -1327,7 +1340,9 @@
         async loadXApiAccess() {
             this._xSignInResult();
             const data = await window.kazmaGetJson('/api/x/api-access');
-            if (data && data.ok) this._xApiTake(data);
+            const loaded = !!(data && data.ok);
+            if (loaded) this._xApiTake(data);
+            this.listFailed.xApi = !loaded;
         },
 
         async saveXApiAccess(body) {
@@ -1426,7 +1441,7 @@
                 this.xForm.api_key_secret = '';
                 this.xForm.access_token = '';
                 this.xForm.access_token_secret = '';
-                Object.assign(this.xStatus, data);
+                this._xStatusTake(data);
                 this.xSetupIdentity(data.verified_account_id);
                 showToast(_k('settings.int.x_credentials_saved_vaulted_test', 'X credentials saved (vaulted). Test the connection next.'), 'success');
             } catch (e) {
@@ -1449,7 +1464,7 @@
                     showToast(data.detail || data.error || _k('settings.int.x_test_failed', 'X test failed'), 'error');
                     return;
                 }
-                Object.assign(this.xStatus, data);
+                this._xStatusTake(data);
                 this.xSetupIdentity(data.verified_account_id);
                 var who = data.verified_username ? (' @' + data.verified_username) : '';
                 showToast(_k('settings.int.x_api_ok', 'X account verified{who}. Confirm Write permission in the X developer console.', { who: who }), 'success');
@@ -1482,7 +1497,7 @@
                     showToast(data.detail || data.error || _k('settings.int.disconnect_failed_2', 'Disconnect failed'), 'error');
                     return;
                 }
-                Object.assign(this.xStatus, data);
+                this._xStatusTake(data);
                 this.xSetupIdentity(null);
                 this.xForm.enabled = false;
                 showToast(_k('settings.int.x_connector_disconnected', 'X connector disconnected.'), 'success');
