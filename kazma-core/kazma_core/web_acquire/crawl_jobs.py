@@ -336,8 +336,13 @@ def _valid_optional_fields(row):
     if any(key in row and type(row[key]) is not bool for key in ('metadata_limited', 'sitemap_limited', 'page_capped', 'auto_resumed')):
         return False
     if any(key in row and (type(row[key]) is not int or row[key] < 0)
-           for key in ('excluded', 'removed', 'query_variants_skipped')):
+           for key in ('excluded', 'removed', 'query_variants_skipped', 'retries_used')):
         return False
+    if 'refusal_streak' in row:
+        from kazma_core.web_acquire.page_outcome import valid_streak
+
+        if not valid_streak(row['refusal_streak']):
+            return False
     if 'refusal' in row and not (isinstance(row['refusal'], dict) and isinstance(row['refusal'].get('reason'), str)
                                  and len(row['refusal']['reason']) <= 40
                                  and type(row['refusal'].get('pages')) is int):
@@ -674,6 +679,11 @@ def start(library, seed, policy, *, job_id=None, resume=False, kind=None):
                 row['own_keys_only'] = True
             jobs[job_id] = row
         elif (row.get('kind', 'site') in _KB_KINDS):
+            if row.get('interrupted_by') == 'site_refusing':
+                # The owner's Resume of a crawl the refusing site stopped
+                # asks the site again from a clean run. Any other resume
+                # keeps the run it stopped with, and the retries it spent.
+                row.pop('refusal_streak', None)
             row.pop('interrupted_by', None)
             row.pop('refusal', None)  # the site is asked again (a refusing site stopped it)
             row.pop('notes', None)  # the resumed crawl's own, written when it ends (crawl_verdict)
@@ -817,14 +827,18 @@ class _CrawlJob:
         self.update(change)
 
     def end_page(self, url, *, error='', new=0, skipped=0, unchanged=False, excluded=False, reason='',
-                 removed=False, digest=''):
+                 removed=False, digest='', streak=None):
         """Settle one page: stored, ``excluded`` by a rule (robots, scope,
         login, gone -- never a failure), or failed; ``reason`` is the code
         the report words (``page_outcome``). ``removed``: the site no longer
         has a page the library held, and its text was taken out of the
         library (counted apart from ``excluded``). ``digest`` names a stored
-        page's text, so a resumed crawl still stores each text once."""
+        page's text, so a resumed crawl still stores each text once.
+        ``streak``: the crawl's run of refusals after this page
+        (``page_outcome.RefusalStreak``), kept with it in the same write."""
         def change(row):
+            if streak is not None:
+                row['refusal_streak'] = dict(streak)
             page = next(page for page in row['pages'] if page['url'] == url)
             if page['status'] != 'running':
                 raise AcquisitionError(FetchErrorCode.POLICY, 'Page outcome already settled; duplicate completion refused.')

@@ -230,7 +230,8 @@ async def crawl_site(
                 # 2026-11-13): each refused page ran the whole ladder.
                 from kazma_core.web_acquire.page_outcome import RefusalStreak, judge
 
-                streak = RefusalStreak()
+                # A resumed crawl keeps the run of refusals it stopped with.
+                streak = RefusalStreak(await durable.refusal_streak())
                 refused = None
 
                 while queue and len(results) < max_pages and refused is None:
@@ -348,7 +349,7 @@ async def crawl_site(
                             known.add(link)
                             queue.append((link, depth + 1))
 
-                    await durable.settle(url, results[-1], list(queue), frontier_limited)
+                    await durable.settle(url, results[-1], list(queue), frontier_limited, streak=streak.counts)
 
                 partial = bool(frontier_limited or queue or any(r['status'] != 'ok' for r in results))
                 await durable.finish(partial)

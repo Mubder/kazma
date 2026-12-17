@@ -1916,10 +1916,13 @@ def _text_digest(text: str) -> str:
 
 class _RetryBudget:
     """The retries one crawl has left for all its pages (``_PAGE_RETRY_BUDGET``):
-    a site that is down costs a bounded wait, never one per page."""
+    a site that is down costs a bounded wait, never one per page. *used* is
+    what the crawl spent before (its journal's ``retries_used``): a Resume
+    never refills it."""
 
-    def __init__(self) -> None:
-        self.left = _PAGE_RETRY_BUDGET
+    def __init__(self, used: int = 0) -> None:
+        self.used = max(0, int(used))
+        self.left = max(0, _PAGE_RETRY_BUDGET - self.used)
 
 
 async def _fetch_with_retries(url: str, checker: Any, job_policy: Any, budget: _RetryBudget):
@@ -1945,6 +1948,7 @@ async def _fetch_with_retries(url: str, checker: Any, job_policy: Any, budget: _
         wait = _PAGE_RETRY_WAITS[attempt]
         attempt += 1
         budget.left -= 1
+        budget.used += 1
         yield "retry", wait, None, reason
         await asyncio.sleep(wait)
 
@@ -2065,8 +2069,11 @@ async def _excluded_page_reason(index, library_id: str, url: str) -> str:
     return "gone_unconfirmed" if gone == "pending" else page_reason
 
 
-async def _record_failed_page(checkpoint, result: IngestResult, url: str, reason: str | None) -> str:
-    """A page that gave no text: in the result and the journal; its reason."""
+async def _record_failed_page(checkpoint, result: IngestResult, url: str, reason: str | None,
+                              streak: Any) -> str | None:
+    """A page that gave no text: in the result and the journal, with the
+    run of refusals it extends (one write). The refusal class whose run
+    reached the limit, or None."""
     from kazma_core.web_acquire.crawl_jobs import call
 
     result.failed_urls.append(url)
@@ -2076,8 +2083,10 @@ async def _record_failed_page(checkpoint, result: IngestResult, url: str, reason
     else:
         result.errors.append(f"{url}: fetch returned no content")
     page_reason = _PAGE_REASON.get() or 'no_text'
-    await call(checkpoint.end_page, url, error=reason or 'No readable content', reason=page_reason)
-    return page_reason
+    refused = streak.failed(page_reason)
+    await call(checkpoint.end_page, url, error=reason or 'No readable content', reason=page_reason,
+               streak=streak.counts)
+    return refused
 
 
 def _seen_in_this_crawl(url: str, text: str, stored_as: set[str],
@@ -2272,8 +2281,10 @@ async def _ingest_site_impl(
     pages_unchanged = saved['pages_unchanged']
     excluded = saved.get('excluded', 0)
     removed = saved.get('removed', 0)
-    budget = _RetryBudget()
-    streak = RefusalStreak()
+    # What the crawl spent before a stop stays spent: its retries and its run
+    # of refusals are in its journal row (a Resume never refills them).
+    budget = _RetryBudget(saved.get('retries_used', 0))
+    streak = RefusalStreak(saved.get('refusal_streak'))
     refused = None  # the class of refusal that stopped the crawl, if one did
     feature_off = ""  # why the person's Knowledge stopped the crawl, if it did
     async with _pw_browser_scope():
@@ -2302,6 +2313,8 @@ async def _ingest_site_impl(
             try:
                 async for event, text, status, reason in _fetch_with_retries(url, checker, job_policy, budget):
                     if event == "retry":
+                        # Spent before the wait: a stop during it keeps it spent.
+                        await call(checkpoint.update, lambda row, used=budget.used: row.update(retries_used=used))
                         yield ProgressUpdate(
                             phase="fetch", discovered=len(pages), fetched=fetched, ingested=chunks_new,
                             skipped=chunks_skipped, failed=failed, excluded=excluded, removed=removed,
@@ -2334,7 +2347,7 @@ async def _ingest_site_impl(
                     continue
                 if text is None or status == "error":
                     failed += 1
-                    page_reason = await _record_failed_page(checkpoint, result, url, reason)
+                    refused = await _record_failed_page(checkpoint, result, url, reason, streak)
                     yield ProgressUpdate(
                         phase="fetch",
                         discovered=len(pages), fetched=fetched, ingested=chunks_new,
@@ -2344,20 +2357,19 @@ async def _ingest_site_impl(
                         errors=list(result.errors[-5:]),
                         started_at=started,
                     )
-                    refused = streak.failed(page_reason)
                     if refused is not None:
                         break
                     continue
-                # The site answered with a page: whatever is stored next,
-                # it is not refusing.
-                streak.stored()
                 # The page is stored under where the fetch landed: two links
                 # that redirect to one page index it once (KB-E14).
                 seen, identity, digest, first = _seen_in_this_crawl(url, text, stored_as, texts)
                 if seen == "stored":
+                    # The site served a page this crawl holds: it is not
+                    # refusing (a duplicate's text is no such proof).
+                    streak.stored()
                     fetched += 1
                     result.pages_fetched += 1
-                    await call(checkpoint.end_page, url, unchanged=True)
+                    await call(checkpoint.end_page, url, unchanged=True, streak=streak.counts)
                     continue
                 if seen == "duplicate":
                     excluded += 1
@@ -2378,8 +2390,9 @@ async def _ingest_site_impl(
                 pages_unchanged += int(unchanged)
                 fetched += 1
                 result.pages_fetched += 1
+                streak.stored()  # a stored page, the site's recovery confirmed
                 await call(checkpoint.end_page, url, new=new, skipped=unchanged_chunks,
-                    unchanged=unchanged, digest=digest)
+                    unchanged=unchanged, digest=digest, streak=streak.counts)
             except KnowledgeLibraryGone:
                 failed += 1
                 result.failed_urls.append(url)
