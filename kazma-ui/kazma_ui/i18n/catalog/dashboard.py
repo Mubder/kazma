@@ -1146,12 +1146,15 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "problems.source.integrity": {"en": "Tools at Low integrity", "ar": "الأدوات بالمستوى المنخفض"},
     "problems.source.documents": {"en": "Documents", "ar": "المستندات"},
     "problems.todo.documents": {
-        "en": "Open it to see why the job failed; once the cause is fixed, press Retry on its document's Jobs list.",
-        "ar": "افتحه لترى سبب فشل المهمة؛ بعد إصلاح السبب اضغط «إعادة المحاولة» في قائمة مهام المستند.",
+        "en": "Open it to see why the job failed; once the cause is fixed, press Retry on its document's Jobs "
+              "list, or Delete / Archive the document if you no longer need it.",
+        "ar": "افتحه لترى سبب فشل المهمة؛ بعد إصلاح السبب اضغط «إعادة المحاولة» في قائمة مهام المستند، "
+              "أو «حذف / أرشفة» المستند إن لم تعد تحتاجه.",
     },
     "problems.resolved.documents": {
-        "en": "It closes when the job is retried, or when its keeping time ends and it is cleared.",
-        "ar": "تُغلق عند إعادة محاولة المهمة، أو عند انتهاء مدة حفظها ومسحها.",
+        "en": "It closes when the job is retried or its document is deleted, or when its keeping time ends and "
+              "it is cleared.",
+        "ar": "تُغلق عند إعادة محاولة المهمة أو حذف مستندها، أو عند انتهاء مدة حفظها ومسحها.",
     },
     "problems.documents.dead_letter.zero": {
         "en": "No document failed after every retry",

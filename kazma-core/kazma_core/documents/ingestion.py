@@ -264,6 +264,7 @@ class DocumentIngestionService:
             jobs=self.jobs,
             storage_root=initial.storage_root,
             admissions=self.admissions,
+            library=self.repository,
         )
         self.gc = DocumentGarbageCollector(
             repository=self.repository,
