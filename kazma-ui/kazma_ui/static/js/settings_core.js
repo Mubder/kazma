@@ -186,9 +186,11 @@
             { model: 'intfloat/multilingual-e5-large', dim: 1024, label: 'intfloat/multilingual-e5-large' },
             { model: 'Snowflake/snowflake-arctic-embed-l', dim: 1024, label: 'Snowflake arctic-embed-l (English)', note: 'english' },
             { model: 'nomic-ai/nomic-embed-text-v1.5', dim: 768, label: 'nomic-embed-text-v1.5' },
-            { model: 'sentence-transformers/paraphrase-multilingual-mistral', dim: 768, label: 'paraphrase-multilingual-mistral' },
+            { model: 'sentence-transformers/paraphrase-multilingual-mpnet-base-v2', dim: 768, label: 'paraphrase-multilingual-mpnet-base-v2' },
             { model: 'all-MiniLM-L6-v2', dim: 384, label: 'all-MiniLM-L6-v2 — lightweight (legacy)', note: 'lightweight_legacy' },
         ],
+        // Saved models that do not exist: Settings says so (the server's list).
+        embedderMissing: [],
         embedderSaving: false,
         embedderRestarting: false,
         embedderRebuilding: false,
@@ -528,7 +530,7 @@
             livekit_api_key: '',
             livekit_api_secret: '',
         },
-        voiceProviders: { stt: ['openai', 'groq', 'cohere', 'nvidia', 'faster-whisper'], tts: ['edgetts', 'openai', 'nvidia', 'kokoro', 'coqui'] },
+        voiceProviders: { stt: ['openai', 'groq', 'cohere', 'nvidia', 'faster-whisper'], tts: ['edgetts', 'openai', 'nvidia', 'kokoro', 'coqui'], tts_instead: {} },
         voiceModels: [],
         voiceModelsLoaded: false,
         /** Normalized STT options: always [{id, label}] for Alpine x-for */
@@ -977,6 +979,10 @@
                 if (voiceProvs) {
                     if (Array.isArray(voiceProvs.stt)) this.voiceProviders.stt = voiceProvs.stt;
                     if (Array.isArray(voiceProvs.tts)) this.voiceProviders.tts = voiceProvs.tts;
+                    // A saved provider its maker stopped, and the one reading instead.
+                    if (voiceProvs.tts_instead && typeof voiceProvs.tts_instead === 'object') {
+                        this.voiceProviders.tts_instead = voiceProvs.tts_instead;
+                    }
                 }
                 if (typeof this.loadVoiceModels === 'function') {
                     await Promise.all([this.loadVoiceModels(), this.loadSttModels()]);

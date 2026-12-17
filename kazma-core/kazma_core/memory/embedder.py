@@ -496,7 +496,7 @@ class LocalSentenceTransformerEmbedder:
 class OpenAICompatibleEmbedder:
     """Remote embedder for any OpenAI-compatible ``/embeddings`` endpoint.
 
-    Covers NVIDIA NIM (NeMo Retriever / nv-embed-v1), OpenAI, self-hosted
+    Covers NVIDIA NIM (NeMo Retriever, e.g. nvidia/llama-3.2-nv-embedqa-1b-v1), OpenAI, self-hosted
     Text Embeddings Inference (TEI), etc. Uses a synchronous ``httpx.Client``
     because the swarm callers are sync; the supervisor's retrieval path goes
     through ``AsyncMemoryAdapter`` which already offloads to a thread executor.
@@ -903,9 +903,9 @@ def _plan_embedder(cfg: dict[str, Any]) -> dict[str, Any]:
 
     When a remote provider is configured but missing ``base_url``/API key,
     the plan is the **default local model** (``BAAI/bge-m3`` / 1024-d), not
-    the remote model name. Previously we kept ``nvidia/nv-embed-v1`` and
-    tried to load it via sentence-transformers, which fails (gated HF repo)
-    and silently kills store + per-turn recall.
+    the remote model name. Previously we kept the remote model's name (an
+    NVIDIA NIM one) and tried to load it via sentence-transformers, which
+    fails (no such public HF repo) and silently kills store + per-turn recall.
     """
     provider = cfg["provider"]
     why = ""
@@ -929,8 +929,8 @@ def _plan_embedder(cfg: dict[str, Any]) -> dict[str, Any]:
         why = "unknown_provider"
     if why:
         # Critical: when leaving a remote config, do NOT keep the remote
-        # model name (e.g. nvidia/nv-embed-v1) -- ST would try to download a
-        # gated HF model and every encode returns []. A configured revision
+        # model name (e.g. nvidia/llama-3.2-nv-embedqa-1b-v1) -- ST would try
+        # to download a model HF does not serve and every encode returns []. A configured revision
         # was the remote model's.
         return {"kind": "local", "provider": provider, "model": DEFAULT_MODEL, "dim": DEFAULT_DIM,
                 "revision": None, "fell_back": True, "why": why}

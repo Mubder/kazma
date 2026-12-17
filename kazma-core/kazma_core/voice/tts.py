@@ -39,17 +39,21 @@ from kazma_core.http_tls import shared_ssl_context
 
 __all__ = [
     "AUTO_VOICE",
+    "OPENAI_TTS_MODEL",
     "TTSError",
     "TTSProvider",
     "detect_script",
     "get_tts_provider",
     "get_last_error",
+    "get_replaced_provider",
     "list_tts_providers",
     "pick_voice_for_text",
     "register_tts_provider",
     "split_sentences",
+    "stopped_tts_providers",
     "synthesize",
     "synthesize_stream",
+    "tts_provider_instead",
 ]
 
 logger = logging.getLogger(__name__)
@@ -168,11 +172,19 @@ class TTSError(Exception):
 from contextvars import ContextVar  # noqa: E402
 
 _last_error: ContextVar[TTSError | None] = ContextVar("kazma_tts_last_error", default=None)
+#: The provider asked for and the one that read aloud instead, for this task.
+_replaced: ContextVar[tuple[str, str] | None] = ContextVar("kazma_tts_replaced", default=None)
 
 
 def get_last_error() -> TTSError | None:
     """Return the most recent TTS error recorded for this task, if any."""
     return _last_error.get()
+
+
+def get_replaced_provider() -> tuple[str, str] | None:
+    """``(asked, instead)`` when the last synthesis of this task was read by
+    another provider because the maker of the one asked for stopped it."""
+    return _replaced.get()
 
 
 def _get_provider_api_key_from_db(provider_name: str) -> str | None:
@@ -224,8 +236,59 @@ def get_tts_provider(name: str) -> TTSProvider | None:
 
 
 def list_tts_providers() -> list[str]:
-    """Return sorted list of registered provider names."""
-    return sorted(_providers.keys())
+    """The providers offered: every registered one but those whose maker
+    stopped them (:func:`stopped_tts_providers`). No I/O."""
+    stopped = stopped_tts_providers()
+    return sorted(name for name in _providers if name not in stopped)
+
+
+def stopped_tts_providers() -> frozenset[str]:
+    """The providers whose maker stopped them: never offered, and one still
+    saved reads aloud through :func:`tts_provider_instead`. No I/O."""
+    return frozenset({"openai"}) if _openai_tts_stopped() else frozenset()
+
+
+#: The providers that read aloud instead of a stopped one, in order: the
+#: first the install has. Edge TTS needs no key.
+_INSTEAD_ORDER = ("edgetts", "kokoro", "coqui", "nvidia")
+#: The package each local provider needs.
+_INSTEAD_PACKAGES = {"edgetts": "edge_tts", "kokoro": "kokoro", "coqui": "TTS"}
+#: The replacements already written to the log, said once a process.
+_said_replaced: set[tuple[str, str]] = set()
+
+
+def tts_provider_instead(provider: str) -> str:
+    """The provider that reads aloud for *provider*: itself while its maker
+    serves it, else the first of :data:`_INSTEAD_ORDER` the install has (its
+    package installed; NVIDIA with a key), else Edge TTS, which then says how
+    to install it. Looks for packages and a key: call it off the loop."""
+    if provider not in stopped_tts_providers():
+        return provider
+    import importlib.util
+
+    for name in _INSTEAD_ORDER:
+        package = _INSTEAD_PACKAGES.get(name)
+        if package and importlib.util.find_spec(package) is not None:
+            return name
+        if name == "nvidia" and (os.environ.get("NVIDIA_API_KEY") or os.environ.get("NGC_API_KEY")
+                                 or _get_provider_api_key_from_db("nvidia")):
+            return name
+    return "edgetts"
+
+
+async def _speaker_for(provider: str, text: str, voice: str) -> tuple[str, str]:
+    """The provider and voice that read *text*: a stopped provider hands over
+    to :func:`tts_provider_instead`, with that provider's voice for the text
+    (a stopped provider's voice names are its own)."""
+    if provider not in stopped_tts_providers():
+        return provider, voice
+    instead = await asyncio.to_thread(tts_provider_instead, provider)
+    _replaced.set((provider, instead))
+    if (provider, instead) not in _said_replaced:
+        _said_replaced.add((provider, instead))
+        logger.warning("[TTS] %s no longer serves its speech models; replies are read with %s. "
+                       "Choose a speech provider on Settings -> Voice.", provider, instead)
+    return instead, pick_voice_for_text(text, AUTO_VOICE, instead)
 
 
 # ── High-level API ─────────────────────────────────────────────────────
@@ -250,6 +313,8 @@ async def synthesize(
     """
     # Reset per-call so a stale error from a previous call doesn't leak.
     _last_error.set(None)
+    _replaced.set(None)
+    provider, voice = await _speaker_for(provider, text, voice)
     p = get_tts_provider(provider)
     if p is None:
         logger.warning("[TTS] Unknown provider '%s' — falling back to edgetts", provider)
@@ -297,6 +362,9 @@ async def synthesize_stream(
 
     Raises :class:`TTSError` on config failures (missing dependency/key).
     """
+    _replaced.set(None)
+    provider, voice = await _speaker_for(provider, text, voice)
+    replaced = _replaced.get()
     name = provider if get_tts_provider(provider) is not None else "edgetts"
     if name == "edgetts":
         try:
@@ -320,6 +388,7 @@ async def synthesize_stream(
     audio = await synthesize(
         text, provider=name, voice=voice, api_key=api_key, output_format=output_format
     )
+    _replaced.set(replaced)
     if audio:
         yield audio
 
@@ -389,6 +458,21 @@ def _edgetts_provider() -> TTSProvider:
     return _synthesize
 
 
+#: OpenAI's speech model. OpenAI stops every model of its speech endpoint
+#: (``tts-1``, ``tts-1-hd``, ``gpt-4o-mini-tts``) on 2027-01-06 and names a
+#: Realtime model as the way on, which Kazma's voice does not use (a Realtime
+#: session runs its own tool loop; ``tests/test_static_gates.py`` 2g).
+OPENAI_TTS_MODEL = "tts-1"
+
+
+def _openai_tts_stopped() -> bool:
+    """Whether OpenAI no longer serves :data:`OPENAI_TTS_MODEL` (Kazma's
+    price list; no I/O)."""
+    from kazma_core.model_details import stopped_models
+
+    return bool(stopped_models({"name": "openai"}, [OPENAI_TTS_MODEL]))
+
+
 def _openai_tts_provider() -> TTSProvider:
     """OpenAI TTS API provider.
 
@@ -402,6 +486,12 @@ def _openai_tts_provider() -> TTSProvider:
         api_key: str | None = None,
         output_format: str = "mp3",
     ) -> bytes | None:
+        if _openai_tts_stopped():
+            raise TTSError(
+                f"OpenAI no longer serves its speech model {OPENAI_TTS_MODEL}",
+                hint="Choose another speech provider on Settings -> Voice (Edge TTS needs no key)",
+                is_config=True,
+            )
         key = api_key or os.environ.get("OPENAI_API_KEY") or _get_provider_api_key_from_db("openai")
         if not key:
             raise TTSError(
@@ -419,7 +509,7 @@ def _openai_tts_provider() -> TTSProvider:
                     "https://api.openai.com/v1/audio/speech",
                     headers={"Authorization": f"Bearer {key}"},
                     json={
-                        "model": "tts-1",
+                        "model": OPENAI_TTS_MODEL,
                         "input": text,
                         "voice": voice,
                         "response_format": resp_format,

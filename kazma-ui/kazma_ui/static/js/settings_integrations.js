@@ -238,7 +238,7 @@
         _sttFallbackModels(provider) {
             var p = (provider || 'openai').toLowerCase();
             var map = {
-                openai: [{ id: 'whisper-1', label: 'whisper-1' }],
+                openai: [{ id: 'gpt-transcribe', label: 'gpt-transcribe' }],
                 groq: [
                     { id: 'whisper-large-v3', label: 'whisper-large-v3' },
                     { id: 'whisper-large-v3-turbo', label: 'whisper-large-v3-turbo' },
@@ -262,6 +262,15 @@
                 ],
             };
             return map[p] || [{ id: 'default', label: 'default' }];
+        },
+
+        /** The speech providers offered, and a saved one its maker stopped
+         *  (shown as saved and disabled: Settings says who reads instead). */
+        ttsProviderChoices() {
+            var list = (this.voiceProviders.tts || []).slice();
+            var saved = this.voiceForm.tts_provider;
+            if (saved && (this.voiceProviders.tts_instead || {})[saved] && list.indexOf(saved) === -1) list.push(saved);
+            return list;
         },
 
         async loadSttModels() {

@@ -323,14 +323,17 @@ test("negative control: grouping by the raw line would split one fault in two", 
 
 import { cleanNote, INVISIBLE } from "../src/reports.js";
 
-function median(fn, runs = 5) {
-  const times = [];
+// The fastest of several runs: a scheduler or GC pause only ever adds time,
+// so the minimum is the work itself. A median of 5 still read a busy CI
+// runner's pause as a quadratic jump (5.7 ms for 64 KB against 0.6 ms).
+function fastest(fn, runs = 7) {
+  let best = Infinity;
   for (let i = 0; i < runs; i += 1) {
     const t0 = process.hrtime.bigint();
     fn();
-    times.push(Number(process.hrtime.bigint() - t0));
+    best = Math.min(best, Number(process.hrtime.bigint() - t0));
   }
-  return times.sort((a, b) => a - b)[Math.floor(runs / 2)];
+  return best;
 }
 
 // Each the worst a report's text can be for one pattern: a scheme-like run
@@ -344,8 +347,8 @@ const HOSTILE_RUNS = {
 
 test("cleaning a report's text grows with its length, not its square", () => {
   for (const [name, make] of Object.entries(HOSTILE_RUNS)) {
-    const small = make(16 * 1024);
-    const big = make(64 * 1024);
+    const small = make(32 * 1024);
+    const big = make(128 * 1024);
     const report = (text) => ({ ...REPORT, note: text, where: text, commit: text,
       system: { os: text, python: text, machine: text }, recent_errors: [text, text] });
     const work = (text) => () => {
@@ -354,10 +357,11 @@ test("cleaning a report's text grows with its length, not its square", () => {
       signatureOf(report(text));
     };
     work(small)(); // warm up
-    const a = median(work(small));
-    const b = median(work(big));
-    // Linear: about 4x for 4x the text; quadratic would be about 16x.
-    assert.ok(b < a * 9 || b < 5e6, `${name}: 16 KB took ${a} ns, 64 KB took ${b} ns`);
+    const a = fastest(work(small));
+    const b = fastest(work(big));
+    // Linear: about 4x for 4x the text; quadratic would be about 16x. The
+    // floor only spares a machine so fast that both take under a millisecond.
+    assert.ok(b < a * 9 || b < 1e6, `${name}: 32 KB took ${a} ns, 128 KB took ${b} ns`);
   }
 });
 

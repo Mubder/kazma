@@ -38,7 +38,7 @@ __all__ = ["INSTALL_PAID_TOOLS", "PAID_KEY_READERS", "own_key_refusal"]
 #: their paid path is refused in an own-key turn (:func:`own_key_refusal`).
 #: A new one is a row here and a case there.
 INSTALL_PAID_TOOLS: dict[str, str] = {
-    "generate_image": "an image API (OpenAI, Stability or fal) paid with the install's key",
+    "generate_image": "an image API (OpenAI or fal) paid with the install's key",
 }
 
 #: Every tool-reachable module that reads an API key from the environment ->
@@ -47,7 +47,6 @@ INSTALL_PAID_TOOLS: dict[str, str] = {
 PAID_KEY_READERS: dict[str, str] = {
     "kazma-core/kazma_core/tools/image_backends/dall_e.py": "generate_image: refused (INSTALL_PAID_TOOLS)",
     "kazma-core/kazma_core/tools/image_backends/flux.py": "generate_image: refused (INSTALL_PAID_TOOLS)",
-    "kazma-core/kazma_core/tools/image_backends/stability.py": "generate_image: refused (INSTALL_PAID_TOOLS)",
     "kazma-core/kazma_core/tools/image_backends/router.py": "generate_image: refused (INSTALL_PAID_TOOLS)",
     "kazma-core/kazma_core/tools/web_search.py": "Tavily: AcquisitionPolicy.permits says no; the free chain answers",
     "kazma-core/kazma_core/tools/read_url.py": "Jina and Firecrawl: AcquisitionPolicy.permits says no; read locally",

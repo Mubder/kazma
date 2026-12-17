@@ -3,8 +3,10 @@
 Detection of a voice note, and the shared pipeline's names (:mod:`voice_helpers`):
 size caps, language, ConfigStore keys, and the sender's "Images and voice"
 switch (``voice_helpers.voice_refusal``), asked before anything is
-transcribed. The direct OpenAI and Groq calls that lived here had no caller
-and asked neither the settings nor the switch: removed 2026-12-17.
+transcribed. Telegram transcribes through ``kazma_core.voice.stt.transcribe``
+(same as Discord/Slack). Its own copies of the OpenAI and Groq calls had no
+caller, asked neither the settings nor the switch, and named a model OpenAI
+stops on 2027-02-26: removed 2026-12-17.
 """
 
 from __future__ import annotations

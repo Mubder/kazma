@@ -337,6 +337,26 @@
   }
 
   /**
+   * A reply read by another provider because the maker of the saved one
+   * stopped it (the server's X-Kazma-Voice-Instead: "asked instead"): said
+   * once in this browser, in the page's language.
+   */
+  function _sayVoiceInsteadOnce(header) {
+    var parts = String(header || '').split(' ');
+    if (parts[0] !== 'openai' || !parts[1]) return;
+    var said = 'kazma_voice_instead_said:' + parts[0];
+    try {
+      if (localStorage.getItem(said)) return;
+      localStorage.setItem(said, '1');
+    } catch (e) { /* storage blocked: say it each time */ }
+    try {
+      showToast(_k('voice.ui.openai_voice_stopped',
+        'OpenAI stopped its text-to-speech models on 6 January 2027 and offers no replacement Kazma can use, so replies are read with {provider}. Choose a speech provider in Settings → Voice.',
+        { provider: parts[1] }), 'info', 10000);
+    } catch (e0) { /* toast system absent */ }
+  }
+
+  /**
    * Speak `text`. `owner` is an opaque id (a message id) so a caller can ask
    * "is MY message the one playing?" — that is what lets each message show
    * its own stop state instead of a single global toggle.
@@ -389,6 +409,7 @@
         console.warn('[Voice] TTS failed:', resp.status);
         return;
       }
+      _sayVoiceInsteadOnce(resp.headers && resp.headers.get ? resp.headers.get('X-Kazma-Voice-Instead') : '');
       var audioBlob = await resp.blob();
       if (gen !== _speakGen) return;   // stopped while the body downloaded
       var url = URL.createObjectURL(audioBlob);

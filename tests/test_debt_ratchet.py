@@ -91,6 +91,7 @@ BASELINE = {
     # except Exception / except BaseException / bare except, any body.
     # 3289 since 2026-12-09: stage 6 removed the progress sender's handlers.
     # 3287 since 2026-12-10: the swarm bus asks standing_approval (one try).
+    # 3277 since 2026-12-17: Telegram's unused OpenAI and Groq calls are gone.
     "blind_except": 3277,
     # ...whose body is only `pass` (or a docstring): the error vanishes.
     # 364 since 2026-12-09: the progress sender and the YOLO slide are gone.
@@ -146,6 +147,7 @@ STRUCTURAL_BASELINE = {
     # 495 since 2026-12-09: the turn-view redesign merged with stage 6.
     # The chat capacity snapshot now asks plan_mode_enabled directly.
     # Web and gateway now ask has_hard_steer before queuing another pause.
+    # 486 since 2026-12-17: Telegram's unused transcription calls are gone.
     "module_local_public_symbols": 486,
     "patched_value_imports": 71,
     "sleep_then_assert": 50,
