@@ -189,7 +189,7 @@
                         ? window.kazmaCount('settings.hub.gateway_refreshed', running, { names: (data.adapters || []).join(', ') })
                         : _k('settings.hub.gateway_refreshed_none', 'Gateway refreshed — no adapters are running'), 'success');
                 } else {
-                    showToast(_k('settings.hub.gateway_refresh_failed', 'Gateway refresh failed: ') + (data.detail || resp.statusText), 'error');
+                    showToast(_k('settings.hub.gateway_refresh_failed', 'Gateway refresh failed: ') + window.kazmaErrorText(data, resp.statusText), 'error');
                 }
             } catch (e) {
                 showToast(_k('settings.hub.gateway_refresh_failed', 'Gateway refresh failed: ') + e.message, 'error');
@@ -542,7 +542,7 @@
                 // A 200 that says {"ok": false} is a refusal too (KB-S10).
                 const bodies = await Promise.all(results.map(x => x.json().catch(() => null)));
                 const refused = bodies.find(b => b && (b.ok === false || b.status === 'error'));
-                if (refused) throw new Error(refused.error || refused.detail || 'HTTP 200');
+                if (refused) throw new Error(window.kazmaErrorText(refused, 'HTTP 200'));
                 showToast(_k('settings.hub.saved', 'Saved.'), 'success');
                 this.adapterRoutingSnapshot = JSON.stringify(curr);
 
@@ -1160,7 +1160,7 @@
                 if (!resp.ok || result.error) {
                     // A refusal (400) answers in `detail`: a masked key beside a
                     // changed address, a masked URL password.
-                    showToast(result.error || result.detail || _k('settings.failed', 'Failed'), 'error');
+                    showToast(window.kazmaErrorText(result, _k('settings.failed', 'Failed')), 'error');
                 } else {
                     this.hubProviderModal = false;
                     await this.loadHubProviders();
@@ -1206,8 +1206,7 @@
                 });
                 await this.loadHubProviders();
             } catch (e) {
-                const detail = e && e.body && e.body.detail;
-                if (detail && detail.code === 'no_key') {
+                if (e?.body?.detail?.code === 'no_key') {
                     showToast(_k('settings.provider_no_key_on', 'This provider has no API key: add its key before switching it on.'), 'error');
                 } else {
                     showToast(_k('settings.hub.toggle_failed', 'Toggle failed: ') + e.message, 'error');
@@ -1223,10 +1222,9 @@
                 const resp = await fetch(`/api/providers/${encodeURIComponent(name)}/test`, { method: 'POST' });
                 const result = await resp.json();
                 let success = !!result.success;
-                let errorMsg = result.error || result.detail || (resp.ok ? null : `HTTP ${resp.status}`);
-                if (typeof errorMsg === 'object') {
-                    errorMsg = JSON.stringify(errorMsg);
-                }
+                // Only a refusal's words: a passed test's own message is not an error.
+                const errorMsg = window.kazmaErrorText({ error: result.error, detail: result.detail },
+                    resp.ok ? '' : `HTTP ${resp.status}`) || null;
                 outcome = { type: 'provider', source: 'card', success, error: errorMsg, ...result };
             } catch (e) {
                 outcome = { type: 'provider', source: 'card', success: false, error: e.message };
@@ -1377,7 +1375,7 @@
          *  (kazma_core.provider_check), else what the server said. */
         providerCheckError(result, resp) {
             const code = String((result && result.error_code) || '');
-            const said = (result && (result.error || result.detail)) || (resp ? 'HTTP ' + resp.status : '');
+            const said = window.kazmaErrorText(result, resp ? 'HTTP ' + resp.status : '');
             return code ? _k('settings.provider_check.' + code, said || code, this.providerCheckVars(result)) : said;
         },
 

@@ -187,7 +187,7 @@
                 // A 200 that says {"ok": false} is a refusal too (KB-S10).
                 const saved = await resp.json().catch(() => ({}));
                 if (saved && (saved.ok === false || saved.status === 'error')) {
-                    throw new Error(saved.error || saved.detail || 'HTTP ' + resp.status);
+                    throw new Error(window.kazmaErrorText(saved, 'HTTP ' + resp.status));
                 }
                 showToast(_k('settings.int.voice_settings_saved', 'Voice settings saved'), 'success');
             } catch (e) {
@@ -1356,7 +1356,7 @@
                 });
                 const data = await resp.json().catch(function () { return {}; });
                 if (!resp.ok || data.ok === false) {
-                    showToast(_k('settings.xapi.save_failed', 'Could not save: {error}', { error: data.detail || data.error || ('HTTP ' + resp.status) }), 'error');
+                    showToast(_k('settings.xapi.save_failed', 'Could not save: {error}', { error: window.kazmaErrorText(data, 'HTTP ' + resp.status) }), 'error');
                     return;
                 }
                 this._xApiTake(data);
@@ -1434,7 +1434,7 @@
                 });
                 const data = await resp.json().catch(function () { return {}; });
                 if (!resp.ok || data.ok === false) {
-                    showToast(data.detail || data.error || _k('settings.int.save_failed_2', 'Save failed'), 'error');
+                    showToast(window.kazmaErrorText(data, _k('settings.int.save_failed_2', 'Save failed')), 'error');
                     return;
                 }
                 this.xForm.api_key = '';
@@ -1461,7 +1461,7 @@
                 });
                 const data = await resp.json().catch(function () { return {}; });
                 if (!resp.ok || data.ok === false) {
-                    showToast(data.detail || data.error || _k('settings.int.x_test_failed', 'X test failed'), 'error');
+                    showToast(window.kazmaErrorText(data, _k('settings.int.x_test_failed', 'X test failed')), 'error');
                     return;
                 }
                 this._xStatusTake(data);
@@ -1494,7 +1494,7 @@
                 });
                 const data = await resp.json().catch(function () { return {}; });
                 if (!resp.ok || data.ok === false) {
-                    showToast(data.detail || data.error || _k('settings.int.disconnect_failed_2', 'Disconnect failed'), 'error');
+                    showToast(window.kazmaErrorText(data, _k('settings.int.disconnect_failed_2', 'Disconnect failed')), 'error');
                     return;
                 }
                 this._xStatusTake(data);
@@ -1744,8 +1744,8 @@
                 });
                 const data = await response.json();
                 if (!response.ok || !data.ok) {
-                    this.xReplyProblems = data.problems || [];
-                    throw new Error(data.error || 'Invalid policy file.');
+                    this.xReplyProblems = window.kazmaErrorLines(data);
+                    throw new Error(this.xReplyProblems[0] || 'Invalid policy file.');
                 }
                 this.xReply.subjects = data.subjects;
                 this.xReply.mode = 'draft';
@@ -1862,7 +1862,8 @@
                 });
                 const data = await resp.json().catch(() => ({}));
                 if (!resp.ok || !data.ok || !Array.isArray(data.subjects) || data.settings_revision !== revision + 1) {
-                    this.xReplyProblems = data.problems || [data.error || root.t('common.request_failed')];
+                    const lines = window.kazmaErrorLines(data);
+                    this.xReplyProblems = lines.length ? lines : [root.t('common.request_failed')];
                     showToast(this.xReplyProblems[0], 'error');
                     return;
                 }
@@ -1957,8 +1958,9 @@
                 });
                 const data = await resp.json().catch(function () { return {}; });
                 if (!resp.ok || data.ok !== true) {
-                    this.xReplyProblems = data.problems || [data.error || data.detail || _k('settings.int.save_failed_2', 'Save failed')];
-                    showToast(data.error || data.detail || _k('settings.int.save_failed_2', 'Save failed'), 'error');
+                    const lines = window.kazmaErrorLines(data);
+                    this.xReplyProblems = lines.length ? lines : [_k('settings.int.save_failed_2', 'Save failed')];
+                    showToast(this.xReplyProblems.join(' · '), 'error');
                     return;
                 }
                 const editedDuringSave = requested !== this.xReplySettingsSnapshot();

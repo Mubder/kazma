@@ -271,7 +271,7 @@ function xStudioPage() {
           body: '{}',
         });
         const data = await response.json();
-        if (!response.ok || !data.ok) throw new Error(data.detail || data.error || this.t('x_studio.load_failed'));
+        if (!response.ok || !data.ok) throw new Error(window.kazmaErrorText(data, this.t('x_studio.load_failed')));
         this.healthError = '';
         posted = true;
       } catch (error) { this.healthError = String(error.message || error); }

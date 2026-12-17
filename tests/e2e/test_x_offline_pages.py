@@ -80,7 +80,7 @@ def _open(browser, language, width, settings, errors, before=None):
     }""", {key: value[language] for key, value in TRANSLATIONS.items()
            if key.startswith(("settings.", "x_studio.", "x_dataset.", "common.")) and language in value})
     scripts = ["settings_core", "settings_hub", "settings_integrations"] if settings else ["x_datasets", "x_studio"]
-    for name in ["auth-guard", *scripts]:
+    for name in ["error_words", "auth-guard", *scripts]:
         page.add_script_tag(content=(UI / f"static/js/{name}.js").read_text(encoding="utf-8"))
     if settings:
         page.add_script_tag(content="""function settingsStub() {

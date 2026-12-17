@@ -54,9 +54,7 @@ function xDatasetPage() {
         throw new Error(this.t('invalid_response').replace('{status}', String(response.status)));
       }
       if (!response.ok || !data.ok) {
-        const detail = typeof data.detail === 'string' ? data.detail : Array.isArray(data.detail)
-          ? data.detail.map(item => (item.loc || []).join('.') + ': ' + item.msg).join('; ') : '';
-        throw new Error(data.error || detail || this.t('invalid_response').replace('{status}', String(response.status)));
+        throw new Error(window.kazmaErrorText(data, this.t('invalid_response').replace('{status}', String(response.status))));
       }
       return data.dataset;
     },

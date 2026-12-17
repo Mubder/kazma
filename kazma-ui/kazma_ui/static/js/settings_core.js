@@ -892,7 +892,7 @@
                 });
                 const data = await resp.json();
                 if (data.status === 'error') {
-                    showToast(data.detail || _k('settings.core.restart_failed', 'Restart failed'), 'error');
+                    showToast(window.kazmaErrorText(data, _k('settings.core.restart_failed', 'Restart failed')), 'error');
                     setBusy(false);
                     return;
                 }

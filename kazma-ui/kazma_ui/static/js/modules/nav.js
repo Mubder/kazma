@@ -46,6 +46,7 @@ const GLOBAL_LIB_PATHS = [
     '/static/js/space_scope.js',
     '/static/js/person_colours.js',
     '/static/js/shell_actions.js',
+    '/static/js/error_words.js',
     '/static/js/auth-guard.js',
     '/static/js/locale_format.js',
     '/static/js/account_notices.js',
