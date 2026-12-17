@@ -46,13 +46,15 @@ from .jobs import (
     JobLeaseConflictError,
     JobNotFoundError,
     QueueStats,
+    ReadyParse,
     StaleJobUpdateError,
     TenantLoad,
     no_attempt_left,
+    ready_parse_of,
     retried_clause,
     retry_key,
 )
-from .models import DocumentId, DocumentJobState, JobId, VersionId, new_job_id
+from .models import DocumentId, DocumentJobState, JobId, PublishedParse, VersionId, new_job_id
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +93,8 @@ CREATE TABLE IF NOT EXISTS document_jobs (
     row_version INTEGER NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL,
+    published_attempt INTEGER,
+    manifest_sha256 TEXT NOT NULL DEFAULT '',
     CONSTRAINT document_jobs_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
 
@@ -121,6 +125,8 @@ CREATE INDEX IF NOT EXISTS idx_pg_document_job_events
 ALTER TABLE document_jobs ADD COLUMN IF NOT EXISTS actor_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE document_jobs ADD COLUMN IF NOT EXISTS request_digest TEXT NOT NULL DEFAULT '';
 ALTER TABLE document_jobs ADD COLUMN IF NOT EXISTS force_ocr BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE document_jobs ADD COLUMN IF NOT EXISTS published_attempt INTEGER;
+ALTER TABLE document_jobs ADD COLUMN IF NOT EXISTS manifest_sha256 TEXT NOT NULL DEFAULT '';
 """
 
 _CLAIMABLE = ("ready_to_parse", "ocr_required")
@@ -166,6 +172,8 @@ def _row_to_record(row: dict[str, Any]) -> DocumentJobRecord:
         version=int(row["row_version"]),
         created_at=_iso(row["created_at"]) or "",
         updated_at=_iso(row["updated_at"]) or "",
+        published_attempt=(int(row["published_attempt"]) if row.get("published_attempt") is not None else None),
+        manifest_sha256=row.get("manifest_sha256") or "",
     )
 
 
@@ -388,6 +396,59 @@ class PostgresDocumentJobRepository:
             conn.commit()
         return _row_to_record(row) if row is not None else None
 
+    def ready_parse(
+        self, *, tenant_id: str, document_id: DocumentId | str, version_id: VersionId | str,
+    ) -> ReadyParse | None:
+        """The version's ready job and its published-parse record, in one
+        query on one connection (the SQLite store's twin)."""
+        tenant = _required(tenant_id, "tenant_id")
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT id, published_attempt, manifest_sha256 FROM document_jobs
+                    WHERE tenant_id = %s AND document_id = %s AND version_id = %s AND state = 'ready'
+                    ORDER BY CASE WHEN manifest_sha256 <> '' THEN 0 ELSE 1 END, updated_at DESC, id DESC
+                    LIMIT 1
+                    """,
+                    (tenant, str(DocumentId(document_id)), str(VersionId(version_id))),
+                )
+                row = cur.fetchone()
+            conn.commit()
+        return ready_parse_of(row) if row is not None else None
+
+    def record_publication(
+        self, *, tenant_id: str, job_id: JobId | str, publication: PublishedParse,
+    ) -> bool:
+        """The upgrade's record on a ready job that has none (the SQLite
+        store's twin)."""
+        tenant = _required(tenant_id, "tenant_id")
+        # The pool's connection rolls back what raises and returns it clean.
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE document_jobs SET published_attempt = %s, manifest_sha256 = %s "
+                    "WHERE tenant_id = %s AND id = %s AND state = 'ready' AND manifest_sha256 = ''",
+                    (publication.attempt, publication.sha256, tenant, str(JobId(job_id))),
+                )
+                done = cur.rowcount == 1
+            conn.commit()
+        return done
+
+    @install_statements("every space's ready jobs an older build made, for their record")
+    def unrecorded_ready_jobs(self, *, limit: int = 500) -> list[DocumentJobRecord]:
+        """Ready jobs with no published-parse record (the SQLite store's twin)."""
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT * FROM document_jobs WHERE state = 'ready' AND manifest_sha256 = '' "
+                    "ORDER BY updated_at, id LIMIT %s",
+                    (max(1, min(int(limit), 5000)),),
+                )
+                rows = cur.fetchall()
+            conn.commit()
+        return [_row_to_record(row) for row in rows]
+
     def get_by_idempotency_key(self, *, tenant_id: str, idempotency_key: str) -> DocumentJobRecord | None:
         tenant = _required(tenant_id, "tenant_id")
         key = _required(idempotency_key, "idempotency_key")
@@ -584,11 +645,15 @@ class PostgresDocumentJobRepository:
         error_code: str | None = None,
         error_message: str | None = None,
         event_type: str = "transitioned",
+        publication: PublishedParse | None = None,
     ) -> DocumentJobRecord:
+        """See ``DocumentJobRepository.transition`` (*publication* too)."""
         tenant = _required(tenant_id, "tenant_id")
         identifier = str(JobId(job_id))
         source = DocumentJobState(expected_state)
         target = DocumentJobState(new_state)
+        if publication is not None and target is not DocumentJobState.READY:
+            raise ValueError("a published parse is recorded by the transition to ready only")
         now = self._clock()
         with self._pool.connection() as conn:
             try:
@@ -618,7 +683,7 @@ class PostgresDocumentJobRepository:
                     self._apply_transition(
                         cur, row, target=target.value, stage=stage or target.value,
                         event_type=event_type, error_code=error_code,
-                        error_message=error_message, now=now,
+                        error_message=error_message, now=now, publication=publication,
                     )
                     cur.execute(
                         "SELECT * FROM document_jobs WHERE tenant_id = %s AND id = %s",
@@ -1067,9 +1132,12 @@ class PostgresDocumentJobRepository:
         retry_at: datetime | None = None,
         cancel_requested: bool | None = None,
         attempt_delta: int = 0,
+        publication: PublishedParse | None = None,
     ) -> None:
         source = DocumentJobState(row["state"])
         self._validate(source, DocumentJobState(target))
+        recorded = ", published_attempt = %s, manifest_sha256 = %s" if publication is not None else ""
+        record = (publication.attempt, publication.sha256) if publication is not None else ()
         next_version = int(row["row_version"]) + 1
         clear_lease = target not in _ACTIVE_STATE_VALUES
         next_cancel = bool(cancel_requested) if cancel_requested is not None else bool(row["cancel_requested"])
@@ -1077,20 +1145,21 @@ class PostgresDocumentJobRepository:
         # is still the stored one; computed here, the statement is plain SQL.
         next_attempt = max(0, int(row["attempt"] or 0) + int(attempt_delta))
         cur.execute(
-            """
+            f"""
             UPDATE document_jobs
             SET state = %s, stage = %s, retry_at = %s, lease_owner = %s,
                 lease_expires_at = %s, heartbeat_at = %s, cancel_requested = %s,
                 error_code = %s, error_message = %s, row_version = %s, updated_at = %s,
-                attempt = %s
+                attempt = %s{recorded}
             WHERE tenant_id = %s AND id = %s AND state = %s AND row_version = %s
-            """,
+            """,  # noqa: S608 - two fixed column names
             (
                 target, stage, retry_at,
                 None if clear_lease else row["lease_owner"],
                 None if clear_lease else row["lease_expires_at"],
                 None if clear_lease else row["heartbeat_at"],
                 next_cancel, error_code, error_message, next_version, now, next_attempt,
+                *record,
                 row["tenant_id"], row["id"], source.value, int(row["row_version"]),
             ),
         )

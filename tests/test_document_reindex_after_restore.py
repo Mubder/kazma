@@ -218,8 +218,9 @@ def test_a_missing_manifest_is_reported(tmp_path, backend, monkeypatch):
     try:
         from kazma_core.documents.storage import SpaceStorage
 
-        # Every space's store reads its manifests (Spaces S1-12).
-        monkeypatch.setattr(SpaceStorage, "read_manifest", lambda self, **_kw: None)
+        # Every space's store reads its manifests (Spaces S1-12), by their
+        # record (recheck 3): none holds the recorded bytes.
+        monkeypatch.setattr(SpaceStorage, "published_manifest", lambda self, **_kw: None)
         report = svc.reconcile_index(tenant_id=backend.tenant)
         assert report["unavailable"] == [{**entry, "reason": "manifest_missing"}]
         assert _hits(svc, backend.tenant, doc.document_id) == []

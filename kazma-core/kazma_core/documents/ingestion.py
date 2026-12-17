@@ -69,6 +69,7 @@ from .jobs import (
     InvalidJobTransitionError,
     JobConflictError,
     JobNotFoundError,
+    ReadyParse,
     is_retry_key,
     retry_key,
 )
@@ -84,6 +85,7 @@ from .models import (
     DocumentJobState,
     JobId,
     ManifestDamaged,
+    PublishedParse,
     VersionId,
     checked_manifest,
     ir_digest,
@@ -131,10 +133,8 @@ __all__ = [
     "set_ingestion_service",
 ]
 
-#: A job that ended without becoming ready: its version's manifest is not
-#: read on its account (``_published_manifest``).
-_ENDED_UNREADY = frozenset({DocumentJobState.CANCELLED, DocumentJobState.DEAD_LETTER,
-                            DocumentJobState.REJECTED})
+#: How many ready jobs an older build made the upgrade records per pass.
+_LEGACY_RECORD_BATCH = 500
 #: How long a Retry pressed beside another press of the same job waits for
 #: that press's job before answering the job its reservation names.
 _RETRY_IN_PROGRESS_WAIT_S = 1.0
@@ -344,6 +344,17 @@ class DocumentIngestionService:
                 "[documents.ingestion] recovered %d interrupted intake job(s)",
                 recovered_intake,
             )
+        # The upgrade: versions an older build made ready get their record of
+        # the published parse before any worker or backup needs it.
+        try:
+            recorded = await asyncio.to_thread(self.record_legacy_publications)
+        except store_errors() as exc:
+            recorded = 0
+            logger.warning("[documents.ingestion] the published parses of older ready versions were not "
+                           "recorded (%s); each is recorded at its first read", type(exc).__name__)
+        if recorded:
+            logger.info("[documents.ingestion] recorded the published parse of %d version(s) an older "
+                        "build made ready", recorded)
         worker = DocumentWorker(
             self.jobs,
             self.stage_handlers(),
@@ -1498,9 +1509,9 @@ class DocumentIngestionService:
     ) -> StageResult:
         context.raise_if_cancelled()
         space = self.storage.for_space(job.tenant_id)
-        staged = space.staged_manifest_bytes(document_id=job.document_id, version_id=job.version_id,
-                                             job_id=str(job.id), attempt=int(job.attempt))
-        data = staged
+        staged = space.staged_parse(document_id=job.document_id, version_id=job.version_id,
+                                    job_id=str(job.id), attempt=int(job.attempt))
+        attempt, data = staged if staged is not None else (None, None)
         if data is None:
             # A parse an earlier build wrote in place, as the version's manifest.
             in_place = space.locate_manifest(document_id=job.document_id, version_id=job.version_id)
@@ -1520,12 +1531,14 @@ class DocumentIngestionService:
             raise PermanentDocumentError(exc.code, message) from exc
         # Readers see this parse once the job is ready, never before: a parse
         # cancelled, failed or still unverified was read and indexed when it
-        # was written where the version's manifest is (2026-12). What is
-        # published is the bytes verified here (recheck 2, X6).
-        verified = hashlib.sha256(staged).hexdigest() if staged is not None else None
-        return StageResult(DocumentJobState.READY, stage="ready",
-                           after_commit=(lambda: self._publish_manifest(job, verified))
-                           if staged is not None else None)
+        # was written where the version's manifest is (2026-12). The ready
+        # transition records which parse this is -- the attempt and the
+        # digest of the bytes verified here -- in its own transaction, and
+        # only those bytes are ever published or read (recheck 3).
+        publication = PublishedParse(attempt, hashlib.sha256(data).hexdigest())
+        return StageResult(DocumentJobState.READY, stage="ready", publication=publication,
+                           after_commit=(lambda: self._publish_manifest(job, publication))
+                           if attempt is not None else None)
 
     def _parse_to_manifest(
         self, job: DocumentJobRecord, *, force_ocr: bool, context: StageContext | None = None,
@@ -1931,7 +1944,7 @@ class DocumentIngestionService:
         try:
             manifest = self._published_manifest(job.tenant_id, job.document_id, job.version_id)
             return read_gaps(DocumentIR.from_dict(manifest["ir"])) if manifest and "ir" in manifest else None
-        except (OSError, ValueError, KeyError, TypeError) as exc:
+        except (OSError, ValueError, KeyError, TypeError, DocumentIngestionError) as exc:
             logger.warning("[documents.ingestion] a ready job's read could not be described (%s)",
                            type(exc).__name__)
             return None
@@ -3617,63 +3630,109 @@ class DocumentIngestionService:
             return True, staged
         return False, space.read_manifest(document_id=job.document_id, version_id=job.version_id)
 
-    def _publish_manifest(self, job: DocumentJobRecord, verified_sha256: str | None = None) -> bool:
-        """Make *job*'s verified parse the version's manifest (once it is
+    def _publish_manifest(self, job: DocumentJobRecord, publication: PublishedParse) -> bool:
+        """Make *job*'s recorded parse the version's manifest (once it is
         ready), by the one publication rule
-        (``SpaceStorage.publish_staged_manifest``); *verified_sha256*, the
-        digest of the bytes its verification read. Blocking."""
+        (``SpaceStorage.publish_staged_manifest``). Blocking."""
         return self.storage.for_space(job.tenant_id).publish_staged_manifest(
             document_id=job.document_id, version_id=job.version_id,
-            job_id=str(job.id), attempt=int(job.attempt), verified_sha256=verified_sha256,
+            job_id=str(job.id), publication=publication,
         )
-
-    def _version_jobs(
-        self, tenant: str, document_id: DocumentId, version_id: VersionId,
-    ) -> list[DocumentJobRecord]:
-        """Every job of one version (a document's jobs, newest first)."""
-        found: list[DocumentJobRecord] = []
-        for job_id in self.jobs.document_job_ids(tenant_id=tenant, document_id=document_id):
-            job = self.jobs.get(tenant_id=tenant, job_id=job_id)
-            if job is not None and str(job.version_id) == str(version_id):
-                found.append(job)
-        return found
 
     def _published_manifest(
         self, tenant: str, document_id: DocumentId, version_id: VersionId,
     ) -> dict[str, Any] | None:
         """The manifest every reader of a document reads (content, index,
-        conversion, the index's repair): the version's published one.
+        conversion, the index's repair): the version's published one, by the
+        record its ready transition made (``PublishedParse``; recheck 3).
 
-        * A ready job whose publication a crash interrupted (between the
-          ready transition and the publication) is published here, by the
-          one publication rule: what was verified, once, whoever of several
-          readers gets there first (recheck 2, X6 and X7). A parse that fails
-          its check there is set aside and never read.
-        * Never a version's manifest while every job of the version ended
-          without becoming ready (cancelled, failed or rejected): a parse an
-          earlier build wrote in place before its job ended stayed readable
-          and indexable (recheck 2, D4). A staged parse of a job that is not
-          ready is never read.
+        * One version-scoped query says which parse is published
+          (``jobs.ready_parse``; Y4: the whole job history was read). A queue
+          that cannot be read is said as ``repository_unavailable``, never
+          answered as "not ready" or from the disk alone.
+        * A manifest is the version's only when its bytes hash to the
+          recorded digest. A ready job whose publication a crash cut short is
+          published here from exactly the recorded attempt, and only when its
+          bytes match (X6, the first limit): never a different whole parse
+          of the same version, never an older draft (Y2). What fails is set
+          aside; the document reads as not ready until its job runs again.
+        * A version no job made ready has no record and is never read -- a
+          parse an older build wrote in place included, while its job runs,
+          after it ended, and while a Retry of it waits (D4, the second
+          limit). A ready job an older build made is recorded once from its
+          in-place parse (:meth:`_record_legacy`), then read by that record.
         """
-        jobs = self._version_jobs(tenant, document_id, version_id)
-        ready = next((job for job in jobs if job.state is DocumentJobState.READY), None)
-        if ready is None and jobs and all(job.state in _ENDED_UNREADY for job in jobs):
-            return None
-        space = self.storage.for_space(tenant)
-        manifest = space.read_manifest(document_id=document_id, version_id=version_id)
-        if manifest is not None or ready is None:
-            return manifest
         try:
-            published = self._publish_manifest(ready)
+            ready = self.jobs.ready_parse(tenant_id=tenant, document_id=document_id, version_id=version_id)
+            publication = None if ready is None else (
+                ready.publication or self._record_legacy(tenant, document_id, version_id, ready))
+        except store_errors() as exc:
+            logger.warning("[documents.ingestion] which parse is published could not be read (%s)",
+                           type(exc).__name__)
+            raise DocumentIngestionError(
+                "repository_unavailable", "The document store could not be read; retry shortly."
+            ) from exc
+        if ready is None or publication is None:
+            return None
+        try:
+            return self.storage.for_space(tenant).published_manifest(
+                document_id=document_id, version_id=version_id, job_id=str(ready.job_id),
+                publication=publication,
+            )
         except ManifestDamaged as exc:
-            logger.error("[documents.ingestion] a ready version's parse failed its check when it was "
-                         "published (%s) and was set aside; the document reads as not ready job=%s",
-                         exc.code, ready.id)
+            logger.error("[documents.ingestion] a ready version's recorded parse failed its check when it was "
+                         "published (%s) and was set aside; the document reads as not ready until it is "
+                         "processed again job=%s", exc.code, ready.job_id)
             return None
-        if not published:
+
+    def _record_legacy(
+        self, tenant: str, document_id: DocumentId, version_id: VersionId, ready: ReadyParse,
+    ) -> PublishedParse | None:
+        """The upgrade of one version an older build made ready (its job
+        ready, no record): its parse is where that build wrote it, in place,
+        and is recorded from there once -- only when it is whole and the
+        version's own (``models.checked_manifest``). None when it is not: the
+        version is not readable until it is processed again. Only a READY
+        job is ever recorded; an in-place parse of any other job never is."""
+        space = self.storage.for_space(tenant)
+        path = space.locate_manifest(document_id=document_id, version_id=version_id)
+        try:
+            data = path.read_bytes()
+            checked_manifest(data, document_id=document_id, version_id=version_id)
+        except FileNotFoundError:
+            logger.warning("[documents.ingestion] a version an older build made ready has no parse to "
+                           "record; it reads as not ready until it is processed again job=%s", ready.job_id)
             return None
-        logger.info("[documents.ingestion] a ready version's manifest was published at its first read")
-        return space.read_manifest(document_id=document_id, version_id=version_id)
+        except ManifestDamaged as exc:
+            logger.error("[documents.ingestion] a version an older build made ready has a damaged parse "
+                         "(%s); it is not recorded and reads as not ready job=%s", exc.code, ready.job_id)
+            return None
+        publication = PublishedParse(None, hashlib.sha256(data).hexdigest())
+        if self.jobs.record_publication(tenant_id=tenant, job_id=ready.job_id, publication=publication):
+            logger.info("[documents.ingestion] recorded the published parse of a version an older build "
+                        "made ready job=%s", ready.job_id)
+            return publication
+        # Recorded meanwhile (another reader, the upgrade pass): its record.
+        again = self.jobs.ready_parse(tenant_id=tenant, document_id=document_id, version_id=version_id)
+        return again.publication if again is not None else None
+
+    def record_legacy_publications(self) -> int:
+        """The upgrade: record the published parse of every version an older
+        build made ready (``_record_legacy``), so backups and garbage
+        collection hold it to its record from the first start. Each in its
+        own space; one that cannot be read stays for its first read.
+        Blocking; returns how many were recorded."""
+        recorded = 0
+        for job in self.jobs.unrecorded_ready_jobs(limit=_LEGACY_RECORD_BATCH):
+            ready = ReadyParse(job_id=job.id, publication=None)
+            try:
+                with statements_of(job.tenant_id):
+                    if self._record_legacy(job.tenant_id, job.document_id, job.version_id, ready) is not None:
+                        recorded += 1
+            except _row_errors() as exc:
+                logger.warning("[documents.ingestion] the published parse of a ready version was not recorded "
+                               "(%s); its first read records it job=%s", type(exc).__name__, job.id)
+        return recorded
 
     def _transition(
         self,
@@ -3869,6 +3928,8 @@ def _fails_every_row(exc: BaseException) -> bool:
     people unreadable), never how one row does (missing, torn, refused)."""
     from kazma_core.config_store import ConfigStoreUnavailableError
 
+    if isinstance(exc, DocumentIngestionError) and exc.__cause__ is not None:
+        return _fails_every_row(exc.__cause__)  # a store's failure, said as unavailable
     return isinstance(exc, (IdentityUnavailable, ConfigStoreUnavailableError)) or type(exc).__name__ in ("OperationalError", "InterfaceError")
 
 

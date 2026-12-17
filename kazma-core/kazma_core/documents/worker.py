@@ -24,7 +24,7 @@ from .jobs import (
     DocumentJobRepository,
     JobConflictError,
 )
-from .models import DocumentJobState
+from .models import DocumentJobState, PublishedParse
 
 logger = logging.getLogger(__name__)
 
@@ -132,11 +132,17 @@ class StageResult:
     committed by this worker, and only then (in a thread; a failure is
     logged, the next reader repairs it): the verified parse is published
     when its job is ready, never before.
+
+    ``publication``: the parse the verification approved (its attempt and
+    the SHA-256 of its exact bytes), recorded by the transition to ready in
+    the same transaction (recheck 3): the one proof of which parse is the
+    version's.
     """
 
     next_state: DocumentJobState
     stage: str | None = None
     after_commit: Callable[[], object] | None = None
+    publication: PublishedParse | None = None
 
 
 class StageContext:
@@ -590,6 +596,7 @@ class DocumentWorker:
                 )
                 return
             try:
+                recorded = {"publication": result.publication} if result.publication is not None else {}
                 current = await asyncio.to_thread(
                     self._repository.transition,
                     tenant_id=refreshed.tenant_id,
@@ -600,6 +607,7 @@ class DocumentWorker:
                     stage=result.stage,
                     lease_owner=owner,
                     event_type="stage_completed",
+                    **recorded,
                 )
                 if result.after_commit is not None:
                     await self._after_commit(result.after_commit, current)

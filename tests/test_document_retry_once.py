@@ -17,7 +17,7 @@ from kazma_core.documents.ingestion import SYSTEM_ACTOR
 from kazma_core.documents.models import DocumentJobState
 
 from tests._as_request import in_space
-from tests._documents_seed import seed_document, seeded_service
+from tests._documents_seed import seed_unready_document, seeded_service
 
 TENANT = "default"
 
@@ -56,7 +56,7 @@ def _jobs_of(svc, version_id: str) -> list[str]:
 
 
 def test_retry_pressed_twice_makes_one_successor(svc):
-    seeded = seed_document(svc, tenant_id=TENANT, owner="owner", marker="retried twice")
+    seeded = seed_unready_document(svc, tenant_id=TENANT, owner="owner", marker="retried twice")
     dead = _dead(svc, seeded.job_id)
     with in_space(TENANT, "owner"):
         first = svc.retry_job(tenant_id=TENANT, job_id=dead.id, actor_id="owner")
@@ -68,7 +68,7 @@ def test_retry_pressed_twice_makes_one_successor(svc):
 
 
 def test_retrying_a_failed_retry_retries_its_successor_once(svc):
-    seeded = seed_document(svc, tenant_id=TENANT, owner="owner", marker="failed again")
+    seeded = seed_unready_document(svc, tenant_id=TENANT, owner="owner", marker="failed again")
     dead = _dead(svc, seeded.job_id)
     with in_space(TENANT, "owner"):
         first = svc.retry_job(tenant_id=TENANT, job_id=dead.id, actor_id="owner")
@@ -83,7 +83,7 @@ def test_retrying_a_failed_retry_retries_its_successor_once(svc):
 
 
 def test_control_a_job_never_retried_gets_a_new_job(svc):
-    seeded = seed_document(svc, tenant_id=TENANT, owner="owner", marker="first retry")
+    seeded = seed_unready_document(svc, tenant_id=TENANT, owner="owner", marker="first retry")
     dead = _dead(svc, seeded.job_id)
     assert svc.jobs.retry_successor(tenant_id=TENANT, job_id=dead.id) is None
     with in_space(TENANT, "owner"):
@@ -95,7 +95,7 @@ def test_control_a_job_never_retried_gets_a_new_job(svc):
 def test_a_reader_who_may_not_retry_is_refused_even_once_it_was_retried(svc):
     from kazma_core.documents.repository import DocumentAccessError
 
-    seeded = seed_document(svc, tenant_id=TENANT, owner="owner", marker="read only")
+    seeded = seed_unready_document(svc, tenant_id=TENANT, owner="owner", marker="read only")
     dead = _dead(svc, seeded.job_id)
     with in_space(TENANT, "owner"):
         svc.repository.grant_access(tenant_id=TENANT, document_id=seeded.document_id, actor_id="owner",

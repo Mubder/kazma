@@ -582,7 +582,7 @@ class DocumentGarbageCollector:
                 staged = parse_staged_manifest_name(entry.name)
                 if staged is not None and (doc_id, staged[0]) in keep_versions and self._staged_kept(
                         folder, doc_id, staged, owners or {}, report,
-                        published=(base / doc_id / f"{staged[0]}.json").is_file()):
+                        manifest=base / doc_id / f"{staged[0]}.json"):
                     continue
                 if not dry_run and self._pinned(_in_folder(folder.rel, f"manifests/{doc_id}/{entry.name}")):
                     continue
@@ -599,18 +599,22 @@ class DocumentGarbageCollector:
         owners: dict[tuple[str, str], tuple[str, ...]],
         report: GcReport,
         *,
-        published: bool,
+        manifest: Path,
     ) -> bool:
         """Whether a live version's staged parse (``(version, job, attempt)``)
         past its grace is kept: only while it can still be shown -- its job
-        has not ended (it may still be verified), or it is ready and waits
-        for its publication. A parse of a job that ended without becoming
-        ready (cancelled, failed, rejected), or of a job that does not exist,
-        can never be shown (recheck 2, X9: a cancelled parse's raw text was
-        kept for ever). With no queue to ask, or one that cannot answer, an
-        unpublished parse is kept (the safe side)."""
+        has not ended (it may still be verified), or it is the attempt its
+        ready job recorded (``PublishedParse``) and the version's manifest
+        (*manifest*) does not hold the recorded bytes yet (recheck 3: an
+        older draft of a ready job, never verified, was kept beside it). A
+        parse of a job that ended without becoming ready (cancelled, failed,
+        rejected), or of a job that does not exist, can never be shown
+        (recheck 2, X9: a cancelled parse's raw text was kept for ever). With
+        no queue to ask, or one that cannot answer, an unpublished parse is
+        kept (the safe side)."""
         from .models import DocumentJobState, JobId
 
+        published = manifest.is_file()
         version_id, job_id, attempt = staged
         if self._jobs is None:
             return not published
@@ -633,7 +637,13 @@ class DocumentGarbageCollector:
         if job is None:
             return False
         if job.state is DocumentJobState.READY:
-            return not published and int(attempt) <= int(job.attempt)
+            record = job.publication
+            if record is None or record.attempt is None or int(attempt) != int(record.attempt):
+                return False
+            try:
+                return not record.holds(manifest.read_bytes())
+            except OSError:
+                return True  # not published yet: the first read needs it
         return job.state not in {DocumentJobState.CANCELLED, DocumentJobState.DEAD_LETTER,
                                  DocumentJobState.REJECTED}
 

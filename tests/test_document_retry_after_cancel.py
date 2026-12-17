@@ -29,7 +29,7 @@ from kazma_core.documents.jobs import InvalidJobTransitionError
 from kazma_core.documents.models import DocumentJobState
 
 from tests._as_request import in_space
-from tests._documents_seed import seed_document, seeded_service
+from tests._documents_seed import seed_unready_document, seeded_service
 from tests.test_document_retry_once import _dead, _jobs_of
 
 TENANT = "default"
@@ -48,7 +48,7 @@ def svc(tmp_path, monkeypatch):
 
 
 def _failed(svc, marker="first run"):
-    seeded = seed_document(svc, tenant_id=TENANT, owner="owner", marker=marker)
+    seeded = seed_unready_document(svc, tenant_id=TENANT, owner="owner", marker=marker)
     return _dead(svc, seeded.job_id)
 
 
@@ -83,7 +83,7 @@ def test_a_retry_after_a_cancelled_retry_makes_a_new_one(svc):
 
 
 def test_control_a_cancelled_job_that_is_not_a_retry_is_not_retried(svc):
-    seeded = seed_document(svc, tenant_id=TENANT, owner="owner", marker="cancelled upload")
+    seeded = seed_unready_document(svc, tenant_id=TENANT, owner="owner", marker="cancelled upload")
     _cancel(svc, seeded.job_id)
     assert _state(svc, seeded.job_id) is DocumentJobState.CANCELLED
     with pytest.raises(InvalidJobTransitionError):

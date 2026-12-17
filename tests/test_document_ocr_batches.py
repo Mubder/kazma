@@ -213,11 +213,19 @@ def test_document_status_says_the_job_is_working_and_not_to_wait() -> None:
 
 
 def _ingestion_with(ir: DocumentIR):
+    import hashlib
+    import json
+
     from kazma_core.documents.ingestion import DocumentIngestionService
+    from kazma_core.documents.jobs import ReadyParse
+    from kazma_core.documents.models import JobId, PublishedParse
+
+    manifest = json.dumps({"ir": ir.to_dict()}).encode("utf-8")
 
     class _Storage:
-        def read_manifest(self, *, document_id, version_id):
-            return {"ir": ir.to_dict()}
+        def published_manifest(self, *, document_id, version_id, job_id, publication):
+            # A manifest is read by its record (recheck 3): these bytes are it.
+            return json.loads(manifest) if publication.holds(manifest) else None
 
         def for_space(self, tenant_id):
             # The store of one space (Spaces S1-12): the stand-in has one.
@@ -228,17 +236,12 @@ def _ingestion_with(ir: DocumentIR):
         tenant_id = "default"
 
     class _Jobs:
-        """The version's one job, ready: a read stands on a ready job."""
+        """The version's one job, ready, and the record of its published
+        parse: a read stands on that record."""
 
-        def document_job_ids(self, *, tenant_id, document_id):
-            return ["j"]
-
-        def get(self, *, tenant_id, job_id):
-            from types import SimpleNamespace
-
-            from kazma_core.documents.models import DocumentJobState
-
-            return SimpleNamespace(id="j", version_id="v", state=DocumentJobState.READY, attempt=1)
+        def ready_parse(self, *, tenant_id, document_id, version_id):
+            return ReadyParse(job_id=JobId("00000000-0000-4000-8000-000000000001"),
+                              publication=PublishedParse(1, hashlib.sha256(manifest).hexdigest()))
 
     svc = DocumentIngestionService.__new__(DocumentIngestionService)
     svc.storage = _Storage()

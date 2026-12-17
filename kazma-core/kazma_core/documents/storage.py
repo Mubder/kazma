@@ -43,7 +43,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, Protocol
 
-from .models import DocumentId, VersionId
+from .models import DocumentId, PublishedParse, VersionId
 
 logger = logging.getLogger(__name__)
 
@@ -571,68 +571,106 @@ class SpaceStorage:
 
     def _staged_for(
         self, *, document_id: DocumentId, version_id: VersionId, job_id: str, attempt: int,
-    ) -> Path | None:
-        """The staged manifest of *job_id* a stage of its *attempt* reads:
-        its own, or an earlier attempt's when a later stage is retried. A
-        later attempt's is never read (a writer that lost its lease)."""
+    ) -> tuple[int, Path] | None:
+        """``(attempt, path)`` of the staged manifest of *job_id* a stage of
+        its *attempt* reads: its own, or an earlier attempt's when a later
+        stage is retried. A later attempt's is never read (a writer that
+        lost its lease). Never what a publication reads: that is the
+        recorded attempt exactly (:meth:`_staged_at`)."""
         mine = [(n, path) for job, n, path in self.staged_manifests(document_id=document_id, version_id=version_id)
                 if job == str(job_id) and n <= int(attempt)]
-        return max(mine, key=lambda item: item[0])[1] if mine else None
+        return max(mine, key=lambda item: item[0]) if mine else None
+
+    def _staged_at(
+        self, *, document_id: DocumentId, version_id: VersionId, job_id: str, attempt: int,
+    ) -> Path | None:
+        """The staged manifest of exactly that attempt of *job_id*, or None:
+        what a publication moves (the recorded attempt). An older draft is
+        never considered in its place (recheck 3, Y2)."""
+        found = [path for job, n, path in self.staged_manifests(document_id=document_id, version_id=version_id)
+                 if job == str(job_id) and n == int(attempt)]
+        return found[0] if found else None
 
     def read_staged_manifest(
         self, *, document_id: DocumentId, version_id: VersionId, job_id: str, attempt: int,
     ) -> dict[str, Any] | None:
         """What :meth:`_staged_for` names, or None."""
-        path = self._staged_for(document_id=document_id, version_id=version_id, job_id=job_id, attempt=attempt)
-        return _manifest_object(path) if path is not None else None
+        chosen = self._staged_for(document_id=document_id, version_id=version_id, job_id=job_id, attempt=attempt)
+        return _manifest_object(chosen[1]) if chosen is not None else None
 
-    def staged_manifest_bytes(
+    def staged_parse(
         self, *, document_id: DocumentId, version_id: VersionId, job_id: str, attempt: int,
-    ) -> bytes | None:
-        """The bytes of what :meth:`_staged_for` names (what a verification
-        reads, and takes the digest of), or None."""
-        path = self._staged_for(document_id=document_id, version_id=version_id, job_id=job_id, attempt=attempt)
+    ) -> tuple[int, bytes] | None:
+        """``(attempt, bytes)`` of what :meth:`_staged_for` names: what a
+        verification reads, and records (``PublishedParse``); None when there
+        is none."""
+        chosen = self._staged_for(document_id=document_id, version_id=version_id, job_id=job_id, attempt=attempt)
+        if chosen is None:
+            return None
         try:
-            return path.read_bytes() if path is not None else None
+            return chosen[0], chosen[1].read_bytes()
         except FileNotFoundError:
             return None
 
-    def publish_staged_manifest(
-        self, *, document_id: DocumentId, version_id: VersionId, job_id: str, attempt: int,
-        verified_sha256: str | None = None,
-    ) -> bool:
-        """Make the staged parse of *job_id* (:meth:`_staged_for`) the
-        version's manifest once its job is ready: the one publication rule,
-        for the worker after the ready transition and for the first reader
-        that finds the publication cut short. True when the version has its
-        manifest.
+    def recorded_manifest(
+        self, *, document_id: DocumentId, version_id: VersionId, publication: PublishedParse,
+    ) -> tuple[Path, bytes] | None:
+        """``(path, bytes)`` of the version's manifest in the first of its
+        places (:func:`manifest_rels`) whose bytes are the recorded ones, or
+        None: a manifest is the version's only by its record (recheck 3)."""
+        for rel in manifest_rels(self.tenant_id, str(DocumentId(document_id)), str(VersionId(version_id))):
+            path = self.install.root / rel
+            try:
+                data = path.read_bytes()
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            if publication.holds(data):
+                return path, data
+        return None
 
-        * What is published is what was checked (recheck 2, X6): the staged
-          bytes are read once, checked by the manifest rule
-          (``models.checked_manifest``: whole, its IR matching the digest it
-          carries, this document's and version's) and, from the worker,
-          against the digest of the bytes it verified (*verified_sha256*);
-          those bytes are written as the version's manifest. A parse that
-          fails is set aside (never published by a later reader either) and
-          ``ManifestDamaged`` is raised.
+    def publish_staged_manifest(
+        self, *, document_id: DocumentId, version_id: VersionId, job_id: str, publication: PublishedParse,
+    ) -> bool:
+        """Make the recorded parse of *job_id* the version's manifest once its
+        job is ready: the one publication rule, for the worker after the
+        ready transition and for the first reader that finds the publication
+        cut short. True when the version has its recorded manifest.
+
+        * Only the record is published (recheck 3, the first limit): the
+          staged file of exactly the recorded attempt, and only when its
+          bytes hash to the recorded digest -- a different whole parse of the
+          same version, put there after the verification, is not it. The
+          bytes are read once, checked (also by the manifest rule,
+          ``models.checked_manifest``) and those bytes are written. A staged
+          file that fails is set aside and ``ManifestDamaged`` is raised; no
+          older attempt is ever considered instead (Y2): the version needs
+          its job run again.
+        * A parse recorded in place (*publication.attempt* None, an older
+          build's) has nothing to move.
         * Idempotent (X7): a publisher that finds the staged parse gone --
           another reader, or the worker, moved it -- answers whether the
-          version has its manifest now. The move is made under the store's
-          lock, once.
+          version holds the recorded bytes now. The move is made under the
+          store's lock, once.
         """
         from .models import ManifestDamaged, checked_manifest
 
         doc_id, ver_id = DocumentId(document_id), VersionId(version_id)
-        source = self._staged_for(document_id=doc_id, version_id=ver_id, job_id=job_id, attempt=attempt)
+
+        def done() -> bool:
+            return self.recorded_manifest(document_id=doc_id, version_id=ver_id, publication=publication) is not None
+
+        if publication.attempt is None:
+            return done()
+        source = self._staged_at(document_id=doc_id, version_id=ver_id, job_id=job_id, attempt=publication.attempt)
         if source is None:
-            return self.locate_manifest(document_id=doc_id, version_id=ver_id).is_file()
+            return done()
         target = source.parent / f"{ver_id}.json"
         try:
             data = source.read_bytes()
         except FileNotFoundError:
-            return target.is_file()
+            return done()
         try:
-            checked_manifest(data, document_id=doc_id, version_id=ver_id, sha256=verified_sha256)
+            checked_manifest(data, document_id=doc_id, version_id=ver_id, sha256=publication.sha256)
         except ManifestDamaged:
             with self._lock:
                 _set_aside(source)
@@ -641,7 +679,7 @@ class SpaceStorage:
         try:
             with self._lock:
                 if not source.is_file():
-                    return target.is_file()  # published by another, meanwhile
+                    return done()  # published by another, meanwhile
                 os.replace(temp_path, target)
                 temp_path = None
                 source.unlink(missing_ok=True)
@@ -649,12 +687,38 @@ class SpaceStorage:
         finally:
             if temp_path is not None:
                 temp_path.unlink(missing_ok=True)
-        for _job, _n, leftover in self.staged_manifests(document_id=doc_id, version_id=ver_id):
+        # The job's other attempts are drafts nobody verified. Another job's
+        # staged parse is its own (garbage collection asks its job).
+        for job, _n, leftover in self.staged_manifests(document_id=doc_id, version_id=ver_id):
+            if job != str(job_id):
+                continue
             try:
                 leftover.unlink()
             except OSError:
                 logger.debug("[documents.storage] a staged manifest was left for garbage collection")
         return True
+
+    def published_manifest(
+        self, *, document_id: DocumentId, version_id: VersionId, job_id: str, publication: PublishedParse,
+    ) -> dict[str, Any] | None:
+        """The version's manifest, by its record: the bytes that hash to the
+        recorded digest, in its place, or else -- a publication cut short --
+        the recorded staged attempt, published now
+        (:meth:`publish_staged_manifest`). None when neither holds the
+        recorded bytes: the version is not readable until its job runs again
+        (never an older draft, never a whole replacement). Raises
+        ``ManifestDamaged`` when the recorded attempt's staged file fails its
+        check (it is set aside)."""
+        doc_id, ver_id = DocumentId(document_id), VersionId(version_id)
+        found = self.recorded_manifest(document_id=doc_id, version_id=ver_id, publication=publication)
+        if found is None and self.publish_staged_manifest(
+                document_id=doc_id, version_id=ver_id, job_id=job_id, publication=publication):
+            logger.info("[documents.storage] a ready version's recorded parse was published at its first read")
+            found = self.recorded_manifest(document_id=doc_id, version_id=ver_id, publication=publication)
+        if found is None:
+            return None
+        value = json.loads(found[1].decode("utf-8"))
+        return value if isinstance(value, dict) else None
 
 
 #: How a staged manifest is named: ``<version>.<job>.<attempt>.staged.json``.

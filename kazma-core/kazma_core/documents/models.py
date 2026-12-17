@@ -27,6 +27,7 @@ __all__ = [
     "JobState",
     "ManifestDamaged",
     "Provenance",
+    "PublishedParse",
     "SCHEMA_VERSION",
     "VersionId",
     "checked_manifest",
@@ -533,6 +534,33 @@ def ir_digest(ir: DocumentIR) -> str:
     """The digest a manifest carries of its IR (``ir_sha256``): of the IR's
     canonical JSON."""
     return hashlib.sha256(ir.to_json().encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class PublishedParse:
+    """THE published parse of a version, as its job's ready transition
+    records it in the same transaction (``document_jobs.published_attempt``
+    and ``manifest_sha256``): the attempt whose staged manifest it is (None:
+    the parse an older build wrote in place, as the version's manifest) and
+    the SHA-256 of the exact manifest bytes verified.
+
+    The one proof every reader, the first-read publication, garbage
+    collection and both backups trust (recheck 3: X6, D4, Y2, Y4): a
+    manifest is the version's only when its bytes hash to *sha256*."""
+
+    attempt: int | None
+    sha256: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.sha256, str) or len(self.sha256) != 64 or any(
+                c not in "0123456789abcdef" for c in self.sha256):
+            raise ValueError("a published parse is recorded by the SHA-256 of its bytes")
+        if self.attempt is not None and (isinstance(self.attempt, bool) or int(self.attempt) < 0):
+            raise ValueError("a published parse's attempt is a non-negative integer")
+
+    def holds(self, data: bytes | None) -> bool:
+        """Whether *data* are the recorded bytes."""
+        return data is not None and hashlib.sha256(data).hexdigest() == self.sha256
 
 
 class ManifestDamaged(ValueError):

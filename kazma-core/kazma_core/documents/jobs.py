@@ -13,7 +13,7 @@ from types import MappingProxyType
 
 from kazma_core.db.sqlite_columns import add_missing_columns
 
-from .models import DocumentId, DocumentJobState, JobId, VersionId, new_job_id
+from .models import DocumentId, DocumentJobState, JobId, PublishedParse, VersionId, new_job_id
 from .repository import DocumentRepository
 
 __all__ = [
@@ -27,10 +27,12 @@ __all__ = [
     "JobLeaseConflictError",
     "JobNotFoundError",
     "QueueStats",
+    "ReadyParse",
     "StaleJobUpdateError",
     "TenantLoad",
     "is_retry_key",
     "no_attempt_left",
+    "ready_parse_of",
     "retried_clause",
     "retry_key",
 ]
@@ -95,6 +97,32 @@ def retried_clause(alias: str, *, percent: str = "%") -> str:
         f"EXISTS (SELECT 1 FROM document_jobs rs WHERE rs.tenant_id = {alias}.tenant_id"
         f" AND (rs.idempotency_key = 'retry:' || {alias}.id"
         f" OR rs.idempotency_key LIKE 'retry:' || {alias}.id || ':{percent}'))"
+    )
+
+
+#: The record of a version's published parse on its ready job (``PublishedParse``).
+PUBLICATION_COLUMNS = ("published_attempt", "manifest_sha256")
+
+
+@dataclass(frozen=True, slots=True)
+class ReadyParse:
+    """A version's ready job and what its ready transition recorded of the
+    published parse (``publication``); None for a job an older build made
+    ready, before the record (the upgrade records it once, from the parse it
+    wrote in place: ``ingestion.record_legacy_publications``)."""
+
+    job_id: JobId
+    publication: PublishedParse | None
+
+
+def ready_parse_of(row: object) -> ReadyParse:
+    """A :class:`ReadyParse` of a row holding ``id``, ``published_attempt``
+    and ``manifest_sha256`` (either store's)."""
+    sha = row["manifest_sha256"] or ""  # type: ignore[index]
+    attempt = row["published_attempt"]  # type: ignore[index]
+    return ReadyParse(
+        job_id=JobId(row["id"]),  # type: ignore[index]
+        publication=PublishedParse(int(attempt) if attempt is not None else None, sha) if sha else None,
     )
 
 
@@ -299,6 +327,8 @@ CREATE TABLE IF NOT EXISTS document_jobs (
     row_version INTEGER NOT NULL DEFAULT 0 CHECK (row_version >= 0),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
+    published_attempt INTEGER,
+    manifest_sha256 TEXT NOT NULL DEFAULT '',
     UNIQUE (id, tenant_id),
     UNIQUE (tenant_id, idempotency_key),
     FOREIGN KEY (document_id, tenant_id) REFERENCES documents(id, tenant_id),
@@ -342,13 +372,55 @@ BEGIN
     SELECT RAISE(ABORT, 'document job events are immutable');
 END;
 
-CREATE TRIGGER IF NOT EXISTS document_jobs_terminal_no_update
-BEFORE UPDATE ON document_jobs
+"""
+
+#: Every column of ``document_jobs`` but the published-parse record: a
+#: terminal job's are immutable (:data:`_TRIGGERS`). A column added to the
+#: table is added here (``tests/test_document_published_parse_record.py``
+#: checks the trigger names every one).
+_JOB_COLUMNS = (
+    "id", "tenant_id", "workspace_id", "document_id", "version_id", "state", "stage",
+    "idempotency_key", "actor_id", "request_digest", "force_ocr", "attempt", "max_attempts",
+    "retry_at", "lease_owner", "lease_expires_at", "heartbeat_at", "cancel_requested",
+    "error_code", "error_message", "row_version", "created_at", "updated_at",
+)
+
+#: A terminal job is immutable, but for its published-parse record, which is
+#: written once: by the ready transition, or by the upgrade on a ready job an
+#: older build made, while it has none (``record_publication``).
+_TRIGGERS = {
+    "document_jobs_terminal_no_update": f"""CREATE TRIGGER document_jobs_terminal_no_update
+BEFORE UPDATE OF {", ".join(_JOB_COLUMNS)} ON document_jobs
 WHEN OLD.state IN ('rejected', 'ready', 'cancelled', 'dead_letter')
 BEGIN
     SELECT RAISE(ABORT, 'terminal document jobs are immutable');
-END;
-"""
+END""",
+    "document_jobs_published_once": """CREATE TRIGGER document_jobs_published_once
+BEFORE UPDATE OF published_attempt, manifest_sha256 ON document_jobs
+WHEN OLD.manifest_sha256 <> '' OR NEW.state <> 'ready'
+BEGIN
+    SELECT RAISE(ABORT, 'a published parse is recorded once, by its ready job');
+END""",
+}
+
+
+def _ensure_triggers(conn: sqlite3.Connection) -> None:
+    """The job table's triggers as :data:`_TRIGGERS` says, replaced when an
+    older build made them otherwise (its terminal trigger refused every
+    update of a ready row, the upgrade's record too). Nothing is written
+    when they are current."""
+    stale = [
+        (name, sql) for name, sql in _TRIGGERS.items()
+        if (row := conn.execute("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?",
+                                (name,)).fetchone()) is None or " ".join(str(row[0]).split()) != " ".join(sql.split())
+    ]
+    if not stale:
+        return
+    conn.execute("BEGIN IMMEDIATE")
+    with conn:  # committed together, or rolled back together
+        for name, sql in stale:
+            conn.execute(f"DROP TRIGGER IF EXISTS {name}")
+            conn.execute(sql)
 
 _SAFE_CODE_RE = re.compile(r"[^a-z0-9_.-]+")
 _MAX_ERROR_MESSAGE = 1024
@@ -404,6 +476,16 @@ class DocumentJobRecord:
     actor_id: str = ""
     request_digest: str = ""
     force_ocr: bool = False
+    #: The published parse its ready transition recorded (``PublishedParse``).
+    published_attempt: int | None = None
+    manifest_sha256: str = ""
+
+    @property
+    def publication(self) -> PublishedParse | None:
+        """What this job's ready transition recorded, or None."""
+        if not self.manifest_sha256:
+            return None
+        return PublishedParse(self.published_attempt, self.manifest_sha256)
 
 
 @dataclass(frozen=True, slots=True)
@@ -509,6 +591,8 @@ def _job(row: sqlite3.Row) -> DocumentJobRecord:
         actor_id=row["actor_id"],
         request_digest=row["request_digest"],
         force_ocr=bool(row["force_ocr"]),
+        published_attempt=(int(row["published_attempt"]) if row["published_attempt"] is not None else None),
+        manifest_sha256=row["manifest_sha256"] or "",
     )
 
 
@@ -563,7 +647,11 @@ class DocumentJobRepository:
                 ("actor_id", "TEXT NOT NULL DEFAULT ''"),
                 ("request_digest", "TEXT NOT NULL DEFAULT ''"),
                 ("force_ocr", "INTEGER NOT NULL DEFAULT 0"),
+                # The published parse, recorded at the ready transition (recheck 3).
+                ("published_attempt", "INTEGER"),
+                ("manifest_sha256", "TEXT NOT NULL DEFAULT ''"),
             ])
+            _ensure_triggers(self._conn)
 
     def enqueue(
         self,
@@ -739,6 +827,56 @@ class DocumentJobRepository:
             ).fetchone()
         return _job(row) if row is not None else None
 
+    def ready_parse(
+        self, *, tenant_id: str, document_id: DocumentId | str, version_id: VersionId | str,
+    ) -> ReadyParse | None:
+        """The version's ready job and its published-parse record, in one
+        version-scoped query (recheck 3, Y4: a read listed and read every
+        job of the document); None when no job of the version is ready. A
+        recorded job is preferred to one an older build made ready, then
+        the newest."""
+        tenant = _required(tenant_id, "tenant_id")
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT id, published_attempt, manifest_sha256 FROM document_jobs
+                WHERE tenant_id = ? AND document_id = ? AND version_id = ? AND state = 'ready'
+                ORDER BY CASE WHEN manifest_sha256 <> '' THEN 0 ELSE 1 END, updated_at DESC, id DESC
+                LIMIT 1
+                """,
+                (tenant, str(DocumentId(document_id)), str(VersionId(version_id))),
+            ).fetchone()
+        return ready_parse_of(row) if row is not None else None
+
+    def record_publication(
+        self, *, tenant_id: str, job_id: JobId | str, publication: PublishedParse,
+    ) -> bool:
+        """Record *publication* on a ready job an older build made, which has
+        none (the upgrade, ``ingestion.record_legacy_publications``): once;
+        False when the job is not ready or already has its record."""
+        tenant = _required(tenant_id, "tenant_id")
+        with self._lock:  # one statement on an autocommit connection: atomic
+            cursor = self._conn.execute(
+                """
+                UPDATE document_jobs SET published_attempt = ?, manifest_sha256 = ?
+                WHERE tenant_id = ? AND id = ? AND state = 'ready' AND manifest_sha256 = ''
+                """,
+                (publication.attempt, publication.sha256, tenant, str(JobId(job_id))),
+            )
+        return cursor.rowcount == 1
+
+    def unrecorded_ready_jobs(self, *, limit: int = 500) -> list[DocumentJobRecord]:
+        """Ready jobs with no published-parse record (made ready by a build
+        before the record), oldest first, at most *limit*: what the upgrade
+        records. Every tenant."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM document_jobs WHERE state = 'ready' AND manifest_sha256 = '' "
+                "ORDER BY updated_at, id LIMIT ?",
+                (max(1, min(int(limit), 5000)),),
+            ).fetchall()
+        return [_job(row) for row in rows]
+
     def interrupted_intake_jobs(
         self, *, tenant_id: str | None = None
     ) -> list[DocumentJobRecord]:
@@ -912,12 +1050,18 @@ class DocumentJobRepository:
         error_code: str | None = None,
         error_message: str | None = None,
         event_type: str = "transitioned",
+        publication: PublishedParse | None = None,
     ) -> DocumentJobRecord:
-        """Apply an allowed state transition using state/version CAS."""
+        """Apply an allowed state transition using state/version CAS.
+
+        *publication*: the version's published parse, recorded in this same
+        transaction; only with the transition to ready (recheck 3)."""
         tenant = _required(tenant_id, "tenant_id")
         identifier = JobId(job_id)
         source = DocumentJobState(expected_state)
         target = DocumentJobState(new_state)
+        if publication is not None and target is not DocumentJobState.READY:
+            raise ValueError("a published parse is recorded by the transition to ready only")
         code, message = _sanitize_error(error_code, error_message)
         with self._lock:
             try:
@@ -934,6 +1078,7 @@ class DocumentJobRepository:
                     event_type=event_type,
                     error_code=code,
                     error_message=message,
+                    publication=publication,
                 )
                 self._conn.execute("COMMIT")
             except Exception:
@@ -1463,9 +1608,14 @@ class DocumentJobRepository:
         retry_at: str | None = None,
         cancel_requested: bool | None = None,
         attempt_delta: int = 0,
+        publication: PublishedParse | None = None,
     ) -> sqlite3.Row:
         source = DocumentJobState(row["state"])
         self._validate_transition(source, target)
+        # Named only when written: an update that names the record's columns
+        # of any other transition is refused (``document_jobs_published_once``).
+        recorded = ", published_attempt = ?, manifest_sha256 = ?" if publication is not None else ""
+        record = (publication.attempt, publication.sha256) if publication is not None else ()
         now = _timestamp(self._clock())
         next_version = int(row["row_version"]) + 1
         next_stage = _required(stage or target.value, "stage")
@@ -1476,12 +1626,12 @@ class DocumentJobRepository:
             else int(row["cancel_requested"])
         )
         cursor = self._conn.execute(
-            """
+            f"""
             UPDATE document_jobs
             SET state = ?, stage = ?, retry_at = ?,
                 lease_owner = ?, lease_expires_at = ?, heartbeat_at = ?,
                 cancel_requested = ?, error_code = ?, error_message = ?,
-                row_version = ?, updated_at = ?, attempt = MAX(0, attempt + ?)
+                row_version = ?, updated_at = ?, attempt = MAX(0, attempt + ?){recorded}
             WHERE tenant_id = ? AND id = ? AND state = ? AND row_version = ?
             """,
             (
@@ -1497,6 +1647,7 @@ class DocumentJobRepository:
                 next_version,
                 now,
                 int(attempt_delta),
+                *record,
                 row["tenant_id"],
                 row["id"],
                 source.value,
