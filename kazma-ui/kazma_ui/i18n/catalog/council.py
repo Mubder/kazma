@@ -217,6 +217,18 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "was cut off. What it had written is not kept; the call may have cost something, so it is counted at the most it could have cost. It speaks again when the council continues.",
         "ar": "قُطع قبل أن يُكمل. لا يُحفظ ما كتبه؛ وقد تكون المكالمة كلّفت شيئًا، فتُحسب بأقصى ما قد تكلّفه. ويتحدث مرة أخرى عند متابعة المجلس.",
     },
+    "council.cut_ended": {
+        "en": "was cut off when the council ended. What it had written is not kept; the call may have cost something, so it is counted at the most it could have cost.",
+        "ar": "قُطع حين انتهى المجلس. لا يُحفظ ما كتبه؛ وقد تكون المكالمة كلّفت شيئًا، فتُحسب بأقصى ما قد تكلّفه.",
+    },
+    "council.cut_unsent": {
+        "en": "was not sent: it was refused before it left Kazma, so nothing was counted. It speaks again when the council continues.",
+        "ar": "لم يُرسَل: رُفض قبل أن يغادر كاظمه، فلم يُحسب شيء. ويتحدث مرة أخرى عند متابعة المجلس.",
+    },
+    "council.cut_unsent_ended": {
+        "en": "was not sent: it was refused before it left Kazma, so nothing was counted.",
+        "ar": "لم يُرسَل: رُفض قبل أن يغادر كاظمه، فلم يُحسب شيء.",
+    },
     "council.cut_restart": {
         "en": "was cut off by a restart. What it had written is not kept; the call may have cost something, so it is counted at the most it could have cost. It speaks again when you continue.",
         "ar": "قطعته إعادة تشغيل. لا يُحفظ ما كتبه؛ وقد تكون المكالمة كلّفت شيئًا، فتُحسب بأقصى ما قد تكلّفه. ويتحدث مرة أخرى عند متابعتك.",
@@ -383,6 +395,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "council.model": {"en": "Model", "ar": "النموذج"},
     "council.cap_word": {"en": "Cap", "ar": "السقف"},
     "council.cost": {"en": "Cost", "ar": "التكلفة"},
+    "council.cost_up_to": {"en": "Up to", "ar": "حتى"},
     "council.tokens": {"en": "Tokens", "ar": "الرموز"},
     "council.kept_back": {"en": "Kept back for the final views", "ar": "محجوز للآراء الأخيرة"},
     "council.unpriced_note": {

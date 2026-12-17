@@ -410,10 +410,18 @@ def _rows(conn: sqlite3.Connection, sql: str, args: tuple[Any, ...]) -> list[dic
     return [dict(r) for r in conn.execute(sql, args).fetchall()]
 
 
+def _let_go_of(held: float, released: float) -> float:
+    """What is still reserved after *released* is let go of *held*: never
+    below 0, and never float residue (:data:`USD_EPSILON`)."""
+    left = float(held) - float(released)
+    return 0.0 if left < USD_EPSILON else round(left, 12)
+
+
 def _as_read(state: dict[str, Any]) -> dict[str, Any]:
     """A council whose driver died with its process, as the page and the
-    supervisor read it: paused by the restart, its writing turn cut. Writes
-    nothing; the next write settles it for real (:func:`settle_orphans`)."""
+    supervisor read it: paused by the restart, its writing turn cut and
+    counted at its worst case, exactly as the next write will count it
+    (:func:`settle_orphans`, :func:`_count`). Writes nothing."""
     council = state["council"]
     token = str(council.get("driver") or "")
     if token and not _ours(token):
@@ -423,9 +431,32 @@ def _as_read(state: dict[str, Any]) -> dict[str, Any]:
             council["pause_reason"] = "interrupted"
         for m in state.get("messages", ()):
             if m["state"] == "writing":
+                _count_on_read(council, m)
                 m["state"] = "cut"
                 m["note"] = "cut_restart"
     return state
+
+
+def _count_on_read(council: dict[str, Any], m: dict[str, Any]) -> None:
+    """:func:`_count` of a cut call's reservation, on the rows as read. A cut
+    final view no longer uses the closing's share (``SHARE_LEFT_USD``)."""
+    usd, tokens = float(m.get("reserved_usd") or 0.0), int(m.get("reserved_tokens") or 0)
+    if m.get("kind") == "close" and "close_used_usd" in council:
+        council["close_used_usd"] = float(council["close_used_usd"] or 0.0) - usd - float(m.get("cost_usd") or 0.0)
+        council["close_used_tokens"] = (int(council["close_used_tokens"] or 0) - tokens
+                                        - int(m.get("counted_tokens") or 0))
+    flag = 1 if usd > 0 or tokens > 0 else 0
+    priced = bool(m.get("cost_known", 1))
+    council["reserved_usd"] = _let_go_of(council.get("reserved_usd") or 0.0, usd)
+    council["reserved_tokens"] = max(0, int(council.get("reserved_tokens") or 0) - tokens)
+    council["spent_usd"] = float(council.get("spent_usd") or 0.0) + usd
+    council["spent_tokens"] = int(council.get("spent_tokens") or 0) + tokens
+    council["estimated"] = max(int(council.get("estimated") or 0), flag)
+    council["unpriced"] = max(int(council.get("unpriced") or 0), 0 if priced or tokens <= 0 else 1)
+    m["cost_usd"] = float(m.get("cost_usd") or 0.0) + usd
+    m["counted_tokens"] = int(m.get("counted_tokens") or 0) + tokens
+    m["estimated"] = max(int(m.get("estimated") or 0), flag)
+    m["reserved_usd"], m["reserved_tokens"] = 0.0, 0
 
 
 def load_state(tenant: str, asker: str, council_id: str, *, after: int = 0) -> dict[str, Any] | None:
@@ -462,9 +493,9 @@ def list_councils(tenant: str, asker: str) -> list[dict[str, Any]]:
     letters and names (no messages)."""
     with _connection() as conn:
         councils = _rows(conn, "SELECT id, title, subject, language, status, pause_reason, stop_reason, "
-                               "round, cap_usd, spent_usd, spent_tokens, unpriced, estimated, driver, created_at, "
-                               "ended_at FROM councils WHERE tenant_id = ? AND asker = ? "
-                               "ORDER BY created_at DESC LIMIT ?", (tenant, asker, LIST_LIMIT))
+                               "round, cap_usd, spent_usd, spent_tokens, reserved_usd, reserved_tokens, unpriced, "
+                               "estimated, driver, created_at, ended_at FROM councils WHERE tenant_id = ? "
+                               "AND asker = ? ORDER BY created_at DESC LIMIT ?", (tenant, asker, LIST_LIMIT))
         ids = [c["id"] for c in councils]
         found: dict[str, dict[str, list[dict[str, Any]]]] = {i: {"seats": [], "points": [], "positions": []}
                                                              for i in ids}
@@ -482,8 +513,16 @@ def list_councils(tenant: str, asker: str) -> list[dict[str, Any]]:
                     found[r["council_id"]][key].append(r)
     for c in councils:
         token = str(c.pop("driver", "") or "")
-        if token and not _ours(token) and c["status"] in LIVE:
-            c["status"], c["pause_reason"] = "paused", "interrupted"
+        held_usd, held_tokens = float(c.pop("reserved_usd") or 0.0), int(c.pop("reserved_tokens") or 0)
+        if token and not _ours(token):
+            # Read as the next write settles it (:func:`_as_read`): what its
+            # dead driver held is counted at its worst case.
+            if c["status"] in LIVE:
+                c["status"], c["pause_reason"] = "paused", "interrupted"
+            if held_usd >= USD_EPSILON or held_tokens > 0:
+                c["spent_usd"] = float(c["spent_usd"] or 0.0) + held_usd
+                c["spent_tokens"] = int(c["spent_tokens"] or 0) + held_tokens
+                c["estimated"] = 1
         c.update(found.get(c["id"], {"seats": [], "points": [], "positions": []}))
     return councils
 
@@ -526,11 +565,14 @@ def _count(conn: sqlite3.Connection, council_id: str, message_id: str, usd: floa
                      (message_id,)).fetchone()
     held_usd, held_tokens = (float(m["reserved_usd"]), int(m["reserved_tokens"])) if m is not None else (0.0, 0)
     flag = 1 if estimated and (usd > 0 or tokens > 0) else 0
+    # What is let go never leaves float residue: below USD_EPSILON it is 0.
     conn.execute(
-        "UPDATE councils SET reserved_usd = MAX(0, reserved_usd - ?), reserved_tokens = MAX(0, reserved_tokens - ?), "
-        "spent_usd = spent_usd + ?, spent_tokens = spent_tokens + ?, estimated = MAX(estimated, ?), "
-        "unpriced = MAX(unpriced, ?) WHERE id = ?",
-        (held_usd, held_tokens, float(usd), int(tokens), flag, 0 if priced or tokens <= 0 else 1, council_id))
+        "UPDATE councils SET reserved_usd = CASE WHEN reserved_usd - :held < :eps THEN 0 "
+        "ELSE ROUND(reserved_usd - :held, 12) END, reserved_tokens = MAX(0, reserved_tokens - :held_tokens), "
+        "spent_usd = spent_usd + :usd, spent_tokens = spent_tokens + :tokens, estimated = MAX(estimated, :flag), "
+        "unpriced = MAX(unpriced, :unpriced) WHERE id = :id",
+        {"held": held_usd, "eps": USD_EPSILON, "held_tokens": held_tokens, "usd": float(usd), "tokens": int(tokens),
+         "flag": flag, "unpriced": 0 if priced or tokens <= 0 else 1, "id": council_id})
     conn.execute(
         "UPDATE council_messages SET cost_usd = cost_usd + ?, counted_tokens = counted_tokens + ?, "
         "estimated = MAX(estimated, ?), reserved_usd = 0, reserved_tokens = 0, rev = ? WHERE id = ?",

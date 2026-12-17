@@ -16,6 +16,10 @@ by the sidebar.
 * A finished council shows each model's final view in its own words, and
   no sentence on the result claims that the models agree (control: the
   same check finds a planted claim).
+* A council paused at its cap with a turn still in flight never says that
+  nothing runs, and the saved list marks a total counted at its worst case
+  ("up to", or "about" with a model with no price) as the store does, in
+  both languages.
 """
 
 from __future__ import annotations
@@ -95,8 +99,10 @@ WORDS = {
 
 def seed_council(n: int, lang: str, state: str = "running") -> str:
     """Write a council of *n* seats in *lang* through the council's store and
-    leave it ``running`` (a turn being written), ``cap`` (paused at the cap)
-    or ``done`` (closed with final views). Returns its id."""
+    leave it ``running`` (a turn being written), ``cap`` (paused at the cap),
+    ``cap_busy`` (paused at the cap with a turn still being written, and one
+    answer counted at its worst case: no usage came back) or ``done``
+    (closed with final views). Returns its id."""
     import uuid
 
     from kazma_core.council import store
@@ -147,6 +153,17 @@ def seed_council(n: int, lang: str, state: str = "running") -> str:
         store.begin_turn(cid, token, kind="full", round_no=2, seat=last, provider=SEATS[i][0], model=SEATS[i][1],
                          reserve_usd=0.02, reserve_tokens=8000)
     elif state == "cap":
+        store.pause(cid, "cap", token=token)
+    elif state == "cap_busy":
+        assert store.set_round(cid, token, 3), cid
+        first = store.begin_turn(cid, token, kind="full", round_no=3, seat=letters[0], provider=SEATS[0][0],
+                                 model=SEATS[0][1], reserve_usd=0.02, reserve_tokens=8000)
+        assert first is not None
+        # No usage came back: counted at its worst case, an estimate.
+        store.finish_turn(cid, first["id"], state="done", text=w["round"].format(point="-"), gist="",
+                          model_answered=SEATS[0][1])
+        store.begin_turn(cid, token, kind="full", round_no=3, seat=letters[1], provider=SEATS[1][0],
+                         model=SEATS[1][1], reserve_usd=0.02, reserve_tokens=8000)
         store.pause(cid, "cap", token=token)
     elif state == "done":
         assert store.set_closing(cid, token), cid
@@ -341,3 +358,44 @@ def test_the_closing_shows_each_final_view_and_claims_no_agreement(council_harne
     assert agreement_claims(out["text"], lang) == [], out["text"]
     # Control: the check finds a planted claim.
     assert agreement_claims(out["text"] + (" They agree." if lang == "en" else " اتفقوا."), lang)
+
+
+def _capped_in_flight(harness: Harness, lang: str, cid: str) -> dict[str, Any]:
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser, context = _browser(p, harness, lang, 1440, 1000)
+        try:
+            pg = context.new_page()
+            errors: list[str] = []
+            pg.on("pageerror", lambda e: errors.append(str(e)))
+            open_council_by_sidebar(pg, harness, None)
+            row = pg.locator(f"#council-root li[data-council='{cid}'] .sv-meta")
+            out: dict[str, Any] = {"listed": row.inner_text()}
+            open_council_by_sidebar(pg, harness, cid)
+            pg.wait_for_function("!!document.querySelector('#council-root .capped')", timeout=15000)
+            out["panel"] = pg.locator("#council-root .capped").inner_text()
+            out["errors"] = errors
+            return out
+        finally:
+            context.close()
+            browser.close()
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_a_cap_pause_with_a_turn_in_flight_says_so_and_the_list_reads_as_the_store_counts(
+        council_harness: Harness, lang: str) -> None:
+    from kazma_core.council import store
+    from kazma_ui.i18n.catalog.council import TRANSLATIONS
+
+    cid = seed_council(2, lang, "cap_busy")
+    row = next(r for r in store.list_councils(SPACE, ASKER) if r["id"] == cid)
+    assert row["estimated"], row
+    out = _capped_in_flight(council_harness, lang, cid)
+    assert out["errors"] == [], out
+    busy = TRANSLATIONS["council.cap.lead_busy"][lang].split("{keep}")[0].strip()
+    idle = TRANSLATIONS["council.cap.lead"][lang].split("{keep}")[0].strip()
+    assert busy in out["panel"] and idle not in out["panel"], out["panel"]
+    key = "council.about" if row["unpriced"] else "council.cost_up_to"
+    assert TRANSLATIONS[key][lang] in out["listed"], out["listed"]
+    assert TRANSLATIONS["council.cost"][lang] not in out["listed"], out["listed"]

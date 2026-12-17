@@ -1587,7 +1587,11 @@ def _stop_council(row: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
         row["status"] = "paused"
         row["pause_reason"] = "moved"
     row["driver"] = ""
+    from kazma_core.council.store import USD_EPSILON
+
     held_usd, held_tokens = float(row.get("reserved_usd") or 0.0), int(row.get("reserved_tokens") or 0)
+    if held_usd < USD_EPSILON:
+        held_usd = 0.0  # float residue of reservations let go, never money
     if held_usd > 0 or held_tokens > 0:
         row["spent_usd"] = float(row.get("spent_usd") or 0.0) + held_usd
         row["spent_tokens"] = int(row.get("spent_tokens") or 0) + held_tokens

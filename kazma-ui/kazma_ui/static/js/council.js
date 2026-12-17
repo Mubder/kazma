@@ -379,6 +379,25 @@
     if (!s.cost_known) return '<span class="muted">' + esc(W('council.no_price')) + '</span>';
     return s.estimated ? esc(W('council.up_to')) + ' ' + usd(s.cost_usd) : usd(s.cost_usd);
   }
+  /* One message's cost as the store counted it: "up to" when counted at its
+     worst case, and the tokens counted (its reservation when no usage came
+     back), never "0 tokens" for an estimate. */
+  function msgMoney(m) {
+    var upTo = m.estimated ? esc(W('council.up_to')) + ' ' : '';
+    var amount = m.cost_known ? upTo + usd(m.cost_usd) : '<span class="muted">' + esc(W('council.no_price')) + '</span>';
+    var reported = (m.tokens_in || 0) + (m.tokens_out || 0);
+    var n = Number(m.counted_tokens) || reported;
+    var tokens = (m.estimated && !reported ? upTo : '') + esc(window.kazmaCount('council.n_tokens', n, { n: num(n) }));
+    return '<p class="facts">' + amount + '<span>' + tokens + '</span></p>';
+  }
+  /* A cut turn's words: whether it was counted (refused before it was sent:
+     nothing), and whether the council goes on. */
+  function cutWords(m) {
+    var counted = !!m.estimated || Number(m.cost_usd) > 0 || Number(m.counted_tokens) > 0;
+    if (!counted) return ended() ? 'council.cut_unsent_ended' : 'council.cut_unsent';
+    if (ended()) return 'council.cut_ended';
+    return m.note === 'cut_restart' || (m.notes || []).indexOf('cut_restart') >= 0 ? 'council.cut_restart' : 'council.cut';
+  }
   function seatsCol() {
     var b = band();
     var order = seats().slice();
@@ -433,7 +452,7 @@
         '<span class="msg-meta"><i class="pulse" aria-hidden="true"></i>' + esc(W(m.kind === 'direct' ? 'council.writing_to_you' : 'council.writing_now')) + '</span></header></div></article>';
     }
     if (m.state === 'cut') {
-      return '<p class="quiet">' + tiles([k]) + ' ' + esc(W(m.note === 'cut_restart' || (m.notes || []).indexOf('cut_restart') >= 0 ? 'council.cut_restart' : 'council.cut')) + '</p>';
+      return '<p class="quiet">' + tiles([k]) + ' ' + esc(W(cutWords(m))) + '</p>';
     }
     if (m.state === 'failed' || m.state === 'refused') {
       return '<article class="msg is-fail" aria-label="' + esc(s.label) + '">' + tile(k) + '<div class="msg-in"><header>' + nm(k) +
@@ -666,7 +685,7 @@
       return '<section class="did"><h3>' + esc(title) + (r === '1' ? '<span class="muted">' + esc(W('council.written_alone')) + '</span>' : '') + '</h3>' + byRound[r].map(function (m) {
         var think = '';
         if (thinkingOn && m.thinking) think = '<details class="thinking"><summary>' + esc(W('council.its_thinking')) + '</summary>' + para(m.thinking, 'body') + '</details>';
-        var cost = m.state === 'done' ? '<p class="facts">' + (m.cost_known ? usd(m.cost_usd) : '<span class="muted">' + esc(W('council.no_price')) + '</span>') + '<span>' + esc(window.kazmaCount('council.n_tokens', (m.tokens_in || 0) + (m.tokens_out || 0), { n: num((m.tokens_in || 0) + (m.tokens_out || 0)) })) + '</span></p>' : '';
+        var cost = m.state === 'done' ? msgMoney(m) : '';
         if (m.kind === 'short') return '<p class="muted">' + esc(W('council.had_nothing')) + '</p>';
         if (m.state !== 'done') return msg(m, { open: true });
         return (m.kind === 'direct' ? '<p class="tag">' + esc(W('council.answered_you')) + '</p>' : '') + (m.gist ? para(m.gist, 'gist') : '') + (bodyOf(m) ? para(bodyOf(m), 'body') : '') + posRow(m) + cost + think;
@@ -679,7 +698,7 @@
       '<header class="work-head">' + tile(k, 'lg') + '<div><h2 id="cn-work-h" tabindex="-1">' + nm(k) + '</h2><p>' + esc(W('council.from')).replace('{provider}', ltr(s.provider_label || s.provider)) + ' <span class="muted">' +
       (answeredAs.length ? esc(W('council.asked_other')).replace('{asked}', ltr(asked, 'mono')).replace('{answered}', ltr(answeredAs[0], 'mono')) : esc(W('council.asked_same')).replace('{asked}', ltr(asked, 'mono'))) + '</span></p></div>' +
       (ended() || s.status === 'out' ? '' : '<div class="row"><button type="button" class="btn btn-secondary btn-sm" data-do="ask" data-k="' + k + '">' + esc(W('council.ask_directly')) + '</button><button type="button" class="btn btn-ghost btn-sm" data-do="rest" data-k="' + k + '">' + esc(W(s.status === 'resting' ? 'council.bring_back' : 'council.rest_it')) + '</button></div>') + '</header>' +
-      '<p class="facts"><span class="is-' + d[0] + '">' + (d[0] === 'writing' ? '<i class="pulse" aria-hidden="true"></i>' : '') + esc(d[1]) + '</span><span>' + (s.cost_known ? usd(s.cost_usd) : esc(W('council.no_price_on_record'))) + '</span><span>' + esc(window.kazmaCount('council.n_tokens', s.tokens || 0, { n: num(s.tokens || 0) })) + '</span>' + tally(s) + '</p>' +
+      '<p class="facts"><span class="is-' + d[0] + '">' + (d[0] === 'writing' ? '<i class="pulse" aria-hidden="true"></i>' : '') + esc(d[1]) + '</span><span>' + (s.cost_known ? (s.estimated ? esc(W('council.up_to')) + ' ' : '') + usd(s.cost_usd) : esc(W('council.no_price_on_record'))) + '</span><span>' + esc(window.kazmaCount('council.n_tokens', s.tokens || 0, { n: num(s.tokens || 0) })) + '</span>' + tally(s) + '</p>' +
       (s.status === 'out' ? '<p class="hint">' + ic('alert') + '<span>' + esc(window.tOr('council.out.' + s.out_reason, W('council.out.other'))) + '</span></p>' : '') +
       (changed.length ? '<section class="changed"><h3>' + esc(W('council.where_changed')) + '</h3><ul class="pos">' + changed.map(function (p) {
         var st = p.stances[k];
@@ -695,17 +714,17 @@
     var c = costs();
     var at = 0;
     var pc = function (v) { return c.cap ? (Math.max(0, v) / c.cap * 100).toFixed(2) + '%' : '0%'; };
-    function row(head, v, known, cls, tok) {
-      var r = '<tr><th scope="row">' + head + '</th><td class="track"><span class="fall ' + (known ? cls || '' : 'none-yet') + '" style="margin-inline-start:' + pc(at) + ';width:' + pc(known ? v : 0) + '"></span></td><td>' + (known ? usd(v) : '<span class="muted">' + esc(W('council.no_price')) + '</span>') + '</td><td class="only-wide">' + (tok != null ? esc(window.kazmaCount('council.n_tokens', tok, { n: num(tok) })) : '') + '</td></tr>';
+    function row(head, v, known, cls, tok, upTo) {
+      var r = '<tr><th scope="row">' + head + '</th><td class="track"><span class="fall ' + (known ? cls || '' : 'none-yet') + '" style="margin-inline-start:' + pc(at) + ';width:' + pc(known ? v : 0) + '"></span></td><td>' + (known ? (upTo ? esc(W('council.up_to')) + ' ' : '') + usd(v) : '<span class="muted">' + esc(W('council.no_price')) + '</span>') + '</td><td class="only-wide">' + (tok != null ? esc(window.kazmaCount('council.n_tokens', tok, { n: num(tok) })) : '') + '</td></tr>';
       at += known ? v : 0;
       return r;
     }
     var unpriced = seats().filter(function (s) { return !s.cost_known; });
     var paused = S.c.council.status === 'paused';
-    var options = [2, 3, 4, 6, 10, 20].filter(function (v) { return v > c.cap; });
+    var options = [2, 3, 4, 6, 10, 20].filter(function (v) { return v > c.cap && v > c.sum + c.held + c.keepLeft; });
     return '<div class="costs scroll" id="cn-costs" tabindex="-1"><h2 class="headline">' + spentLine() + ' <span>' + esc(W('council.costs_note')) + '</span></h2>' +
       '<div class="table-wrap"><table class="fallt"><thead><tr><th scope="col"><span class="sr-only">' + esc(W('council.model')) + '</span></th><th scope="col">' + esc(W('council.cap_word')) + ' ' + usd(c.cap) + '</th><th scope="col">' + esc(W('council.cost')) + '</th><th scope="col" class="only-wide">' + esc(W('council.tokens')) + '</th></tr></thead><tbody>' +
-      seats().map(function (s) { return row(tile(s.letter) + nm(s.letter), s.cost_usd, s.cost_known, '', s.tokens || 0); }).join('') +
+      seats().map(function (s) { return row(tile(s.letter) + nm(s.letter), s.cost_usd, s.cost_known, '', s.tokens || 0, s.estimated); }).join('') +
       (c.ended ? '' : row('<span class="keep-sw" aria-hidden="true"></span>' + esc(W('council.kept_back')), c.keep, true, 'keep', null)) +
       '</tbody></table></div>' +
       (unpriced.length || c.least ? '<div class="notice">' + ic('alert') + '<p>' + esc(W('council.unpriced_note')).replace('{names}', unpriced.map(function (s) { return ltr(s.label); }).join(', ')).replace('{tokens}', ltr(num(c.tokens), 'num')).replace('{cap}', ltr(num(c.capTokens), 'num')) + '</p></div>' : '') +
@@ -829,7 +848,7 @@
       var labels = (r.seats || []).map(function (s) { return s.label; }).join(', ');
       var st = r.status === 'paused' ? window.tOr('council.paused.' + r.pause_reason, W('council.paused.other')) : W('council.list_status.' + r.status);
       return '<li data-council="' + esc(r.id) + '"><div class="sv-main"><a class="sv-open" href="#' + esc(r.id) + '"><span ' + own(r.title || r.subject) + '>' + esc(r.title || r.subject) + '</span></a>' +
-        '<p class="sv-meta"><span class="sv-st sv-st-' + esc(r.status) + '">' + esc(st) + '</span><span>' + esc(when(r.created_at)) + '</span><span>' + esc(W(r.at_least ? 'council.at_least' : 'council.cost')) + ' ' + usd(r.spent_usd) + '</span></p></div>' +
+        '<p class="sv-meta"><span class="sv-st sv-st-' + esc(r.status) + '">' + esc(st) + '</span><span>' + esc(when(r.created_at)) + '</span><span>' + esc(W(r.at_least && r.estimated ? 'council.about' : r.at_least ? 'council.at_least' : r.estimated ? 'council.cost_up_to' : 'council.cost')) + ' ' + usd(r.spent_usd) + '</span></p></div>' +
         '<span class="sv-res">' + (r.points ? '<span>' + esc(W('council.status.unproven')) + ' <b>' + esc(String(r.agreed || 0)) + '</b></span><span>' + esc(W('council.status.dispute')) + ' <b>' + esc(String(r.disputed || 0)) + '</b></span>' : '') + '</span>' +
         '<span class="sv-seats" title="' + esc(labels) + '">' + '<span class="tiles">' + letters.map(function (k) { return '<span class="tile sm" data-seat="' + k + '" aria-hidden="true">' + k + '</span>'; }).join('') + '<span class="sr-only">' + esc(labels) + '</span></span></span>' +
         '<span class="sv-acts"><button type="button" class="btn-icon btn-sm" data-do="delete" data-id="' + esc(r.id) + '" aria-label="' + esc(W('council.delete')) + '" title="' + esc(W('council.delete')) + '">' + ic('trash') + '</button></span></li>';

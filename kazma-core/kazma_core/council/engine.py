@@ -1039,12 +1039,17 @@ async def read(council_id: str, *, after: int = 0) -> dict[str, Any] | None:
 
 
 async def listing() -> list[dict[str, Any]]:
-    """This person's councils in this space, newest first."""
+    """This person's councils in this space, newest first. Built off the
+    loop: each row works out its points."""
+    space, asker = _scope()
+    return await asyncio.to_thread(_listed, space, asker)
+
+
+def _listed(space: str, asker: str) -> list[dict[str, Any]]:
     from kazma_core.council import view
 
-    space, asker = _scope()
-    rows = await asyncio.to_thread(store.list_councils, space, asker)
-    labels = await asyncio.to_thread(_provider_labels)
+    rows = store.list_councils(space, asker)
+    labels = _provider_labels()
     return [view.list_row(r, labels) for r in rows]
 
 
