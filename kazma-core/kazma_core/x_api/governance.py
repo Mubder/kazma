@@ -393,7 +393,8 @@ def _transport_problem(signed_revision: str) -> str:
         record = get_reply_store().get(summon_id)
         if not record or record.status != "sending" or record.draft_text != row["text"]:
             return REASONS["unavailable"]
-        return (binding_hold(record.decision.get("approval_basis")) or evidence_binding_hold(record.decision)
+        return (binding_hold(record.decision.get("approval_basis"))
+                or evidence_binding_hold(record.decision, automatic=action.automatic_reply)
                 or dispatch_hold(record, automatic=action.automatic_reply))
     except unreadable_errors():
         logger.warning("Could not verify X write permission", exc_info=True)

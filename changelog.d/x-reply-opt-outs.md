@@ -12,6 +12,10 @@ reads, the next poll continues where the last one stopped. The first time,
 Kazma reads all the mentions X still offers for requests to stop, and drafts
 replies only to those from the last 24 hours.
 
+A reply that cites an old source no longer dead-ends: you are told its age and
+decide. An automatic reply X refused can be tried again, and a mention still
+gets one reply at most.
+
 Restoring a backup keeps later opt-outs. It also keeps the final result of
 replies that expired since. If the X replies file is damaged, Kazma says which
 file to move aside and what that loses.

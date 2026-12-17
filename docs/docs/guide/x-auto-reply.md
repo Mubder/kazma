@@ -99,6 +99,7 @@ The mentions reader accepts only a conservative set of direct requests for
 automatic replies, such as “@account please explain …” or “@account اشرح لي …”.
 It processes STOP and توقف before the normal trigger across the fetched batch,
 with or without words like “please” and “من فضلك”, and reads a long post whole.
+“Cancel my subscription” and ألغِ اشتراكي count too. “Cancel my order” does not.
 An opt-out suppresses further mention replies for that account and recipient,
 even after a handle change. The suppression record stores a digest of both X
 IDs and the time. A missing or unreadable identity cannot authorize automation.
@@ -364,6 +365,14 @@ assertions. Missing, stale, truncated or unbound factual support requires review
 The per-card evidence age limit defaults to 30 days. A subject position cannot
 override contrary evidence or turn the source post's allegation into proof.
 
+A cited source past that age holds an automatic reply. It does not stop you:
+the Inbox, the chat notice and the confirmation say how many days old it is,
+and you decide. A source that changed or cannot be read stops everyone.
+
+المصدر الذي تجاوز حد عمره يوقف الرد التلقائي ولا يوقفك: يذكر الوارد وإشعار
+المحادثة ونافذة التأكيد عمره بالأيام، والقرار لك. أما المصدر الذي تغيّر أو تعذّرت
+قراءته فيوقف الجميع.
+
 ## Conversations
 
 Review the full source, candidate, check reasons and exact target. Approve binds
@@ -371,7 +380,9 @@ the stored text and monotonic revision to the tenant, verified account,
 credential revision and current pipeline. Approvals expire after 24 hours.
 Changed content, policy, account, models or relevant evidence requires a fresh
 decision. Simultaneous approve/deny/retry operations use conditional claims.
-Rejected and uncertain sends cannot be approved into a blind retry.
+A reply that X refused, or that never left, can be tried again. One whose
+result is unknown, or that was posted, is never sent again: a mention gets one
+reply.
 
 Decision history retains prior candidates, checks and approval/denial actors.
 Removing a row archives it; idempotency evidence remains. Deleting a posted

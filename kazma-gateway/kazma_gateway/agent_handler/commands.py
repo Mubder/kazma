@@ -2420,6 +2420,18 @@ async def _x_read_command(sub: str, cfg: Any, _send: Any) -> bool:
     return False
 
 
+def _x_notice(res: Any) -> str:
+    """What a reply's result says of its sources, in both languages; "" for nothing."""
+    said = getattr(res, "notice", None) or {}
+    return f"\n\n{said['en']}\n{said['ar']}" if said else ""
+
+
+def _x_draft(res: Any) -> str:
+    """A held reply as ``/x retry`` and ``/x roast`` show it."""
+    return (f"📝 *Draft* (subject: `{res.subject_id}`)\n\n{res.draft}{_x_notice(res)}\n\n"
+            f"Post it: `/x approve {res.summon_id} {res.approval_token}`")
+
+
 async def _try_x_command(
     msg: IncomingMessage,
     store: SessionStore,
@@ -2518,7 +2530,7 @@ async def _try_x_command(
 
             res = await approve_summon(rest.split()[0], approval_token=rest.split()[1], actor=f"{msg.platform}:{msg.sender_id}")
             if res.ok:
-                await _send(f"✅ Posted.\n{res.url or res.tweet_id}")
+                await _send(f"✅ Posted.\n{res.url or res.tweet_id}{_x_notice(res)}")
             else:
                 await _send(f"❌ {res.reason}")
             return True
@@ -2557,11 +2569,7 @@ async def _try_x_command(
 
             res = await retry_summon(rest.split()[0], actor=f"{msg.platform}:{msg.sender_id}")
             if res.action == "awaiting_approval":
-                await _send(
-                    f"📝 *Draft* (subject: `{res.subject_id}`)\n\n"
-                    f"{res.draft}\n\n"
-                    f"Post it: `/x approve {res.summon_id} {res.approval_token}`"
-                )
+                await _send(_x_draft(res))
             elif res.ok and res.action == "posted":
                 await _send(f"✅ Posted.\n{res.url or res.tweet_id}")
             else:
@@ -2662,11 +2670,7 @@ async def _try_x_command(
                 recipient_facts=who,
             )
             if res.action == "awaiting_approval":
-                await _send(
-                    f"📝 *Draft* (subject: `{res.subject_id}`)\n\n"
-                    f"{res.draft}\n\n"
-                    f"Post it: `/x approve {res.summon_id} {res.approval_token}`"
-                )
+                await _send(_x_draft(res))
             elif res.action == "posted":
                 await _send(f"✅ Posted.\n{res.url}")
             else:

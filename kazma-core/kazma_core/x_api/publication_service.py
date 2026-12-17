@@ -711,7 +711,7 @@ async def _reply_hold_before_send(row: dict[str, Any], *, automatic: bool) -> st
     rec = await asyncio.to_thread(replies.get, json.loads(row["metadata"])["summon_id"])
     hold = REASONS["claim"] if rec is None else await asyncio.to_thread(binding_hold, rec.decision.get("approval_basis"))
     if not hold:
-        hold = await asyncio.to_thread(evidence_binding_hold, rec.decision)
+        hold = await asyncio.to_thread(evidence_binding_hold, rec.decision, automatic=automatic)
     if not hold:
         from kazma_core.x_api.consent import dispatch_hold
 

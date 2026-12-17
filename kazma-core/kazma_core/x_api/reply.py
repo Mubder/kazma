@@ -129,6 +129,8 @@ class SummonResult:
     usage: dict[str, Any] | None = None
     approval_token: str = ""
     effective_policy: dict[str, Any] | None = None
+    #: ``{"en", "ar"}``: what the person deciding is told of the reply's sources.
+    notice: dict[str, str] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         out = {
@@ -157,6 +159,8 @@ class SummonResult:
             out["models"] = list(self.models)
         if self.effective_policy is not None:
             out["effective_policy"] = self.effective_policy
+        if self.notice:
+            out["notice"] = self.notice
         return out
 
 
@@ -1395,6 +1399,13 @@ async def _handle_summon_claimed(
     decision["auto_hold"] = auto_hold
 
     if mode == MODE_DRAFT:
+        from kazma_core.x_api.approval import source_age_notice
+
+        # Kept with the reason, so the Inbox, the notice card and /x list all
+        # say how old a cited source is before anyone approves.
+        notice = await asyncio.to_thread(source_age_notice, decision)
+        if notice:
+            auto_hold = f"{auto_hold} {notice['en']} · {notice['ar']}".strip()
         await asyncio.to_thread(
             lambda: store.mark_awaiting(
                 summon_id, draft=draft, subject_id=shown_id,
@@ -1406,7 +1417,7 @@ async def _handle_summon_claimed(
             True, "awaiting_approval", draft=draft,
             subject_id=shown_id, parent_id=parent_id, summon_id=summon_id,
             reason=auto_hold or "approve to post", checks=check_data, context=context.to_dict(), knowledge=grounding.to_dict(),
-            approval_token=held.approval_token if held else "", routing=routing,
+            approval_token=held.approval_token if held else "", routing=routing, notice=notice,
         )
 
     # auto: publish_x_post re-runs evaluate_post (length, mentions, dedupe,
@@ -1414,9 +1425,11 @@ async def _handle_summon_claimed(
     from kazma_core.x_api.booking import publish_x_post
 
     await asyncio.to_thread(store.mark_sending, summon_id, draft=draft, subject_id=shown_id, decision=decision)
+    sending = await asyncio.to_thread(store.get, summon_id)
     ok, payload = await publish_x_post(
         text=draft, reply_to_id=reply_target_id(summon_id, parent_id),
-        idempotency_key="summon:" + summon_id, origin="reply", metadata={"summon_id": summon_id},
+        idempotency_key=_send_key(summon_id, sending.revision if sending else 0), origin="reply",
+        metadata={"summon_id": summon_id},
     )
     if not ok:
         err = str(payload.get("error") or "publish failed")
@@ -1585,6 +1598,17 @@ def _republishable(rec: Any) -> bool:
     return getattr(rec, "publish_outcome", "") in ("rejected", "not_sent")
 
 
+def _send_key(summon_id: str, revision: int) -> str:
+    """The publication key of one attempt to answer a mention.
+
+    The revision moves on with every attempt, so a new one is not answered
+    with an old refusal. What keeps a mention to one reply is the store: it
+    refuses a send while another for the same mention is booked, being sent,
+    sent, or of unknown outcome (``publication_store._reply_quota``).
+    """
+    return f"summon:{summon_id}:{revision}"
+
+
 async def _attempts(store: Any, rec: Any) -> list[Any]:
     """This conversation as it stands, then its earlier attempts, newest first."""
     from kazma_core.x_api.reply_store import ReplyRecord
@@ -1664,10 +1688,10 @@ async def approve_summon(summon_id: str, *, approval_token: str = "", actor: str
         return SummonResult(False, "failed", reason="Approval revision is missing or stale. Open the current draft and review it again.",
                             parent_id=rec.parent_id, summon_id=summon_id)
 
-    from kazma_core.x_api.approval import binding_hold, evidence_binding_hold
+    from kazma_core.x_api.approval import binding_hold, evidence_binding_hold, source_age_notice
 
     hold = await asyncio.to_thread(binding_hold, rec.decision.get("approval_basis"))
-    hold = hold or await asyncio.to_thread(evidence_binding_hold, rec.decision)
+    hold = hold or await asyncio.to_thread(evidence_binding_hold, rec.decision, automatic=False)
     if hold:
         return SummonResult(False, "failed", reason=hold, parent_id=rec.parent_id, summon_id=summon_id)
 
@@ -1678,7 +1702,7 @@ async def approve_summon(summon_id: str, *, approval_token: str = "", actor: str
     ok, payload = await publish_x_post(
         text=rec.draft_text,
         reply_to_id=reply_target_id(rec.summon_id, rec.parent_id),
-        idempotency_key=f"summon:{summon_id}:{rec.revision}", origin="reply",
+        idempotency_key=_send_key(summon_id, rec.revision), origin="reply",
         metadata={"summon_id": summon_id, "approval_actor": actor, "approval_revision": rec.revision},
     )
     if not ok:
@@ -1693,7 +1717,7 @@ async def approve_summon(summon_id: str, *, approval_token: str = "", actor: str
     return SummonResult(
         True, "posted", draft=rec.draft_text, subject_id=rec.subject_id,
         tweet_id=tweet_id, url=str(payload.get("url") or ""), parent_id=rec.parent_id,
-        summon_id=summon_id,
+        summon_id=summon_id, notice=await asyncio.to_thread(source_age_notice, rec.decision),
     )
 
 

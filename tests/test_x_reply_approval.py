@@ -134,7 +134,7 @@ async def test_generation_scope_cannot_bind_changed_model_settings(env):
         assert capture_basis(get_reply_config()) == {}
 
 
-@pytest.mark.parametrize("changed", ["content", "version", "permission", "stale"])
+@pytest.mark.parametrize("changed", ["content", "version", "permission", "undated"])
 async def test_reviewed_factual_source_revalidated_before_approval(env, monkeypatch, changed):
     import hashlib
     from types import SimpleNamespace
@@ -154,7 +154,7 @@ async def test_reviewed_factual_source_revalidated_before_approval(env, monkeypa
     elif changed == "permission":
         library = None
     else:
-        source["published_at"] = time.time() - 31 * 86400
+        source["published_at"] = None
     monkeypatch.setattr("kazma_core.stores.knowledge.get_knowledge_store", lambda: SimpleNamespace(
         get_chunks_by_ids=lambda ids: {"chunk": row}, get_library_for_tenant=lambda ident, tenant: library))
     decision = {"approval_basis": basis, "subject_id": "card", "evidence": {"sources": [source]},
