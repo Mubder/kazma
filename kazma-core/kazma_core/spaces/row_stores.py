@@ -87,7 +87,10 @@ def make_row_stores() -> list[str]:
     made += ["agent_artifacts.db", "task_ledgers.db"]
     from kazma_core.agent.effect_journal import _EffectJournal
 
-    _EffectJournal(paths.data_dir() / "tool_effects.db")
+    # Its tables are made when it is first opened (the first outside call):
+    # opened here, or a world of stores would miss one (the run-5 review:
+    # tool_effect_answers had no space rule, and nothing walked it).
+    _EffectJournal(paths.data_dir() / "tool_effects.db").ensure()
     made.append("tool_effects.db")
     from kazma_core.checkpoint_serde import kazma_checkpoint_serde
     from langgraph.checkpoint.sqlite import SqliteSaver
