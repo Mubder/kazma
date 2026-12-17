@@ -9,6 +9,17 @@
   it was counted. In English and Arabic.
 * A reservation let go leaves nothing behind: no float residue that a move
   then counts as an estimate.
+* A direct question reads as the store keeps it: one whose answer was cut
+  by the person's daily limit waits, with its reason; one whose answer was
+  cut when the council ended reads "Not answered: the council ended
+  first" (control: one never started reads so too; one answered reads as
+  answered).
+* The costs table draws what is still kept back for the final views
+  (``share_left_usd``), never the whole share on top of final views that
+  counted it (control: before the closing it is the whole share).
+* The cap panel says closing needs no more of the cap only while what is
+  still kept back pays for every final view; otherwise it asks for a raise
+  and offers no closing that Continue would refuse.
 """
 
 from __future__ import annotations
@@ -17,6 +28,8 @@ from pathlib import Path
 
 import pytest
 from kazma_core.council import store, view
+
+from tests._council_page_js import me_note, needs_node, run_page
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -180,3 +193,151 @@ def test_a_move_counts_a_residue_below_a_cent_fraction_as_nothing():
            "reserved_tokens": 0, "estimated": 0}
     moved = space_move._STOPS[("council.db", "councils")](dict(row), {})
     assert moved["estimated"] == 0 and moved["spent_usd"] == pytest.approx(0.02)
+
+
+# ── A direct question reads as the store keeps it ──
+
+
+def _question(cid: str) -> tuple[str, str]:
+    token = store.new_driver_token()
+    _council(cid, driver=token)
+    q = store.add_me_message("default", "owner", cid, text="Why?", to="A", author="owner")
+    return q["id"], token
+
+
+def _page(cid: str) -> dict:
+    return view.page_state(store.load_state("default", "owner", cid))
+
+
+@needs_node
+def test_a_question_whose_answer_the_daily_limit_refused_reads_as_waiting():
+    qid, token = _question("cdl5")
+    try:
+        info = store.begin_turn("cdl5", token, kind="direct", round_no=1, seat="A", provider="p", model="m",
+                                reserve_usd=0.3, reserve_tokens=9000, addressed_to=qid)
+        # The engine's own path: the answer cut, then the question marked.
+        store.cut_message("cdl5", info["id"], note="daily_limit")
+        store.mark_waiting("cdl5", qid, "daily_limit")
+        page = _page("cdl5")
+        assert next(m for m in page["messages"] if m["id"] == qid)["notes"] == ["waiting_daily_limit"]
+        assert me_note(page, qid) == "council.direct_waiting.daily_limit"
+    finally:
+        store.forget_token(token)
+
+
+@needs_node
+def test_a_question_whose_answer_was_cut_when_the_council_ended_reads_unanswered():
+    qid, token = _question("cend5")
+    try:
+        store.begin_turn("cend5", token, kind="direct", round_no=1, seat="A", provider="p", model="m",
+                         reserve_usd=0.3, reserve_tokens=9000, addressed_to=qid)
+        assert store.finish_council("cend5", "cancelled", "ended_by_person", tenant="default", asker="owner")
+        page = _page("cend5")
+        assert [m["state"] for m in page["messages"] if m["kind"] == "direct"] == ["cut"]
+        assert me_note(page, qid) == "council.direct_unanswered_ended"
+    finally:
+        store.forget_token(token)
+
+
+@needs_node
+def test_control_a_question_never_started_on_an_ended_council_reads_unanswered():
+    qid, token = _question("cend6")
+    store.forget_token(token)
+    assert store.finish_council("cend6", "cancelled", "ended_by_person", tenant="default", asker="owner")
+    assert me_note(_page("cend6"), qid) == "council.direct_unanswered_ended"
+
+
+@needs_node
+def test_control_a_question_answered_reads_as_answered_outside_the_round():
+    qid, token = _question("cans6")
+    try:
+        info = store.begin_turn("cans6", token, kind="direct", round_no=1, seat="A", provider="p", model="m",
+                                reserve_usd=0.3, reserve_tokens=9000, addressed_to=qid)
+        store.finish_turn("cans6", info["id"], state="done", text="Because.", tokens_in=10, tokens_out=10,
+                          cost_usd=0.001)
+        assert store.finish_council("cans6", "cancelled", "ended_by_person", tenant="default", asker="owner")
+        assert me_note(_page("cans6"), qid) == "council.me_direct_note"
+    finally:
+        store.forget_token(token)
+
+
+# ── The costs table draws what is still kept back ──
+
+
+def _table(page: dict) -> list[tuple[str, float]]:
+    """The costs table's rows as the page draws them: (head, dollars)."""
+    import re
+
+    html = run_page(page, ("costs", "spentLine", "costsView"), "costsView()")
+    rows = re.findall(r'<tr><th scope="row">(.*?)</th>.*?</td><td>(?:council\.up_to )?\$([0-9.]+)</td>', html)
+    return [(head, float(amount)) for head, amount in rows]
+
+
+def _closing(cid: str, token: str, *, counted: int) -> dict:
+    store.create_council(tenant="default", asker="owner", council_id=cid, title="t", subject="s",
+                         language="en", seats=[{"letter": x, "provider": "p", "model": "m"} for x in "AB"],
+                         max_rounds=0, cap_usd=1.0, cap_tokens=1_000_000, close_reserve_usd=0.4,
+                         close_reserve_tokens=10_000, sealed_view="", settings={}, driver=token)
+    with store._connection() as conn:
+        conn.execute("UPDATE councils SET status = 'closing', closing = 1 WHERE id = ?", (cid,))
+    for x in "AB"[:counted]:
+        info = store.begin_turn(cid, token, kind="close", round_no=2, seat=x, provider="p", model="m",
+                                reserve_usd=0.2, reserve_tokens=5000, closing=True)
+        store.finish_turn(cid, info["id"], state="done", text="Final.")  # no usage: counted at 0.2
+    return view.page_state(store.load_state("default", "owner", cid))
+
+
+@needs_node
+def test_the_costs_table_never_draws_the_share_on_top_of_final_views_that_counted_it():
+    token = store.new_driver_token()
+    try:
+        page = _closing("ckeep5", token, counted=2)
+        c = page["council"]
+        assert c["share_left_usd"] == 0 and c["spent_usd"] == pytest.approx(0.4)
+        rows = _table(page)
+        drawn = sum(v for _h, v in rows)
+        # The table adds up to what the store holds: counted, held and kept back.
+        assert drawn == pytest.approx(c["spent_usd"] + c["reserved_usd"] + c["share_left_usd"]), rows
+        assert not [h for h, _v in rows if "council.kept_back" in h], rows
+    finally:
+        store.forget_token(token)
+
+
+@needs_node
+def test_control_before_the_final_views_the_whole_share_is_kept_back():
+    token = store.new_driver_token()
+    try:
+        page = _closing("ckeep6", token, counted=0)
+        kept = [v for h, v in _table(page) if "council.kept_back" in h]
+        assert kept == [pytest.approx(0.4)] and page["council"]["share_left_usd"] == pytest.approx(0.4)
+        # One final view counted: half of the share is still kept back.
+        half = _closing("ckeep7", token, counted=1)
+        assert [v for h, v in _table(half) if "council.kept_back" in h] == [pytest.approx(0.2)]
+    finally:
+        store.forget_token(token)
+
+
+# ── The cap panel says what closing really needs ──
+
+
+def _capped_page(*, spent: float, held: float, share_left: float, reason: str = "cap") -> dict:
+    return {"council": {"status": "paused", "pause_reason": reason, "spent_usd": spent, "reserved_usd": held,
+                        "cap_usd": 1.0, "close_reserve_usd": 0.3, "share_left_usd": share_left,
+                        "at_least": False, "estimated": True, "spent_tokens": 0, "cap_tokens": 1_000_000},
+            "seats": [{"letter": "A", "label": "m", "cost_known": True}], "messages": []}
+
+
+@needs_node
+def test_the_cap_panel_promises_closing_only_while_the_share_pays_for_it():
+    lead = {"council.cap.lead": _words("council.cap.lead")["en"]}
+    whole = run_page(_capped_page(spent=0.6, held=0.0, share_left=0.3), ("costs", "capped"), "capped()", words=lead)
+    assert "council.cap.lead" in whole and "council.cap.lead_short" not in whole
+    assert "$0.3000" in whole and "council.cap.close_go" in whole
+    # A final view's first call was counted and it must be asked again.
+    short = run_page(_capped_page(spent=0.85, held=0.0, share_left=0.3), ("costs", "capped"), "capped()",
+                     words=lead)
+    assert "council.cap.lead_short" in short and "council.cap.close_go" not in short
+    assert "council.cap.raise_go" in short and "council.cap.end_go" in short
+    for lang in ("en", "ar"):
+        assert "{keep}" not in _words("council.cap.lead_short")[lang]
+    assert "unless" in _words("council.cap.lead")["en"] and "إلا إذا" in _words("council.cap.lead")["ar"]

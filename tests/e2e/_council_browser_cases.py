@@ -20,6 +20,11 @@ by the sidebar.
   nothing runs, and the saved list marks a total counted at its worst case
   ("up to", or "about" with a model with no price) as the store does, in
   both languages.
+* A council paused at its cap in its closing, whose final view's second
+  attempt found no room, says that closing needs a raise and offers no
+  closing it could not pay; the final view reads as waiting for the raise,
+  and a question whose answer the daily limit refused reads as waiting
+  with that reason, never as answered, in both languages.
 """
 
 from __future__ import annotations
@@ -101,8 +106,10 @@ def seed_council(n: int, lang: str, state: str = "running") -> str:
     """Write a council of *n* seats in *lang* through the council's store and
     leave it ``running`` (a turn being written), ``cap`` (paused at the cap),
     ``cap_busy`` (paused at the cap with a turn still being written, and one
-    answer counted at its worst case: no usage came back) or ``done``
-    (closed with final views). Returns its id."""
+    answer counted at its worst case: no usage came back), ``room`` (paused
+    at the cap in its closing: one final view's second attempt found no
+    room, and a direct question's answer was refused by the daily limit) or
+    ``done`` (closed with final views). Returns its id."""
     import uuid
 
     from kazma_core.council import store
@@ -165,6 +172,24 @@ def seed_council(n: int, lang: str, state: str = "running") -> str:
         store.begin_turn(cid, token, kind="full", round_no=3, seat=letters[1], provider=SEATS[1][0],
                          model=SEATS[1][1], reserve_usd=0.02, reserve_tokens=8000)
         store.pause(cid, "cap", token=token)
+    elif state == "room":
+        q = store.add_me_message(SPACE, ASKER, cid, text=w["me"], to="A", author=ASKER)
+        answer = store.begin_turn(cid, token, kind="direct", round_no=2, seat="A", provider=SEATS[0][0],
+                                  model=SEATS[0][1], reserve_usd=0.02, reserve_tokens=8000, addressed_to=q["id"])
+        store.cut_message(cid, answer["id"], note="daily_limit")  # refused before it was sent
+        store.mark_waiting(cid, q["id"], "daily_limit")
+        assert store.set_closing(cid, token), cid
+        for letter in letters[1:]:
+            text = w["final"].format(letter=letter)
+            turn("close", 2, letter, text, text, [], closing=True)
+        first = store.begin_turn(cid, token, kind="close", round_no=2, seat="A", provider=SEATS[0][0],
+                                 model=SEATS[0][1], reserve_usd=1.9, reserve_tokens=8000, closing=True)
+        assert first is not None
+        # Its first attempt failed after it may have been sent; the second finds no room.
+        assert store.next_attempt(cid, first["id"], token, reserve_usd=1.9, reserve_tokens=8000, sent=True,
+                                  closing=True) == "cap"
+        store.cut_message(cid, first["id"], note="cut_no_room")
+        assert store.pause(cid, "cap", token=token, also_closing=True)
     elif state == "done":
         assert store.set_closing(cid, token), cid
         for letter in letters:
@@ -399,3 +424,48 @@ def test_a_cap_pause_with_a_turn_in_flight_says_so_and_the_list_reads_as_the_sto
     key = "council.about" if row["unpriced"] else "council.cost_up_to"
     assert TRANSLATIONS[key][lang] in out["listed"], out["listed"]
     assert TRANSLATIONS["council.cost"][lang] not in out["listed"], out["listed"]
+
+
+def _waiting_for_room(harness: Harness, lang: str, cid: str) -> dict[str, Any]:
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser, context = _browser(p, harness, lang, 1440, 1000)
+        try:
+            pg = context.new_page()
+            errors: list[str] = []
+            pg.on("pageerror", lambda e: errors.append(str(e)))
+            open_council_by_sidebar(pg, harness, cid)
+            pg.wait_for_function("!!document.querySelector('#council-root .capped')", timeout=15000)
+            return {"panel": pg.locator("#council-root .capped").inner_text(),
+                    "close_offered": pg.locator("#council-root .capped [data-do='close'][data-val='1']").count(),
+                    "raise_offered": pg.locator("#council-root .capped [data-do='raise']").count(),
+                    "talk": pg.locator("#council-root .talk").inner_text(), "errors": errors}
+        finally:
+            context.close()
+            browser.close()
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_a_final_view_and_a_question_waiting_say_so_as_the_store_keeps_them(council_harness: Harness,
+                                                                           lang: str) -> None:
+    from kazma_core.council import store
+    from kazma_ui.i18n.catalog.council import TRANSLATIONS
+
+    def words(key: str) -> str:
+        return TRANSLATIONS[key][lang]
+
+    cid = seed_council(2, lang, "room")
+    c = store.load_state(SPACE, ASKER, cid)["council"]
+    assert c["spent_usd"] + c["reserved_usd"] + c["share_left_usd"] > c["cap_usd"], c
+    out = _waiting_for_room(council_harness, lang, cid)
+    assert out["errors"] == [], out
+    # Closing needs a raise now: said, and no closing offered that Continue would refuse.
+    assert words("council.cap.lead_short") in out["panel"], out["panel"]
+    assert words("council.cap.lead").split("{keep}")[0].strip() not in out["panel"], out["panel"]
+    assert out["close_offered"] == 0 and out["raise_offered"] == 1, out
+    # The final view waits for the raise; the question waits for the daily limit.
+    assert words("council.cut_no_room") in out["talk"], out["talk"]
+    assert words("council.direct_waiting.daily_limit") in out["talk"], out["talk"]
+    assert words("council.me_direct_note") not in out["talk"], out["talk"]
+

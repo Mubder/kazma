@@ -276,7 +276,10 @@
   function costs() {
     var c = S.c.council;
     return {
-      sum: Number(c.spent_usd) || 0, cap: Number(c.cap_usd) || 0, keep: Number(c.close_reserve_usd) || 0,
+      /* keepLeft: what is still kept back for the final views (the store's
+         share_left_usd); once they are reserved or counted they hold it
+         themselves, so the whole share is never drawn on top of them. */
+      sum: Number(c.spent_usd) || 0, cap: Number(c.cap_usd) || 0,
       held: Number(c.reserved_usd) || 0, keepLeft: c.share_left_usd != null ? Number(c.share_left_usd) || 0 : Number(c.close_reserve_usd) || 0,
       least: !!c.at_least, estimated: !!c.estimated, tokens: Number(c.spent_tokens) || 0,
       capTokens: Number(c.cap_tokens) || 0, ended: ['done', 'cancelled', 'failed'].indexOf(c.status) >= 0,
@@ -296,7 +299,7 @@
     if (!c.cap) return '';
     var w = function (v) { return Math.max(0, Math.min(100, v / c.cap * 100)).toFixed(2) + '%'; };
     var bars = seats().filter(function (s) { return s.cost_usd > 0; }).map(function (s) { return '<i style="width:' + w(s.cost_usd) + '"></i>'; }).join('');
-    return '<span class="meter ' + (cls || '') + '" aria-hidden="true">' + bars + (c.ended ? '' : '<i class="keep" style="width:' + w(c.keep) + '"></i>') + '</span>';
+    return '<span class="meter ' + (cls || '') + '" aria-hidden="true">' + bars + (c.ended ? '' : '<i class="keep" style="width:' + w(c.keepLeft) + '"></i>') + '</span>';
   }
 
   /* ── Round names and steps ─────────────────────────────────────── */
@@ -396,7 +399,9 @@
     var counted = !!m.estimated || Number(m.cost_usd) > 0 || Number(m.counted_tokens) > 0;
     if (!counted) return ended() ? 'council.cut_unsent_ended' : 'council.cut_unsent';
     if (ended()) return 'council.cut_ended';
-    return m.note === 'cut_restart' || (m.notes || []).indexOf('cut_restart') >= 0 ? 'council.cut_restart' : 'council.cut';
+    var notes = m.notes || [m.note];
+    if (notes.indexOf('cut_no_room') >= 0) return 'council.cut_no_room';
+    return notes.indexOf('cut_restart') >= 0 ? 'council.cut_restart' : 'council.cut';
   }
   function seatsCol() {
     var b = band();
@@ -477,7 +482,10 @@
   function meMsg(m) {
     var to = m.addressed_to && m.addressed_to !== 'all' ? m.addressed_to : '';
     var note;
-    var answered = to && S.c.messages.some(function (x) { return x.kind === 'direct' && x.addressed_to === m.id; });
+    /* Answered, as the store reads it: an answer settled or being written.
+       A cut answer is not one (refused before it was sent, or cut when the
+       council ended): the question waits, or was never answered. */
+    var answered = to && S.c.messages.some(function (x) { return x.kind === 'direct' && x.addressed_to === m.id && x.state !== 'cut'; });
     var waits = (m.notes || []).filter(function (n) { return n.indexOf('waiting_') === 0; })[0];
     if (to && !answered && ended()) note = W('council.direct_unanswered_ended');
     else if (to && !answered && waits) note = window.tOr('council.direct_waiting.' + waits.slice(8), W('council.direct_waiting.error'));
@@ -520,8 +528,11 @@
     if (!S.raise || options.indexOf(S.raise) < 0) S.raise = options[0] || 0;
     /* Calls sent before the pause may still be finishing: never "nothing runs" then. */
     var busy = S.c.messages.some(function (m) { return m.state === 'writing'; });
+    /* What is still kept back no longer pays for every final view (a call
+       sent twice used part of it): closing with them needs a raise too. */
+    var short = c.sum + c.held + c.keepLeft > c.cap + 1e-9;
     var head = reason === 'overrun' ? W('council.overrun.head') : isCap ? W('council.cap.head') : window.tOr('council.pause_head.' + reason, W('council.pause_head.other'));
-    var lead = reason === 'overrun' ? esc(W('council.overrun.lead')) : isCap ? esc(W(busy ? 'council.cap.lead_busy' : 'council.cap.lead')).replace('{keep}', usd(c.keep)) : esc(window.tOr('council.pause_lead.' + reason, W('council.pause_lead.other')));
+    var lead = reason === 'overrun' ? esc(W('council.overrun.lead')) : isCap && short ? esc(W('council.cap.lead_short')) : isCap ? esc(W(busy ? 'council.cap.lead_busy' : 'council.cap.lead')).replace('{keep}', usd(c.keepLeft)) : esc(window.tOr('council.pause_lead.' + reason, W('council.pause_lead.other')));
     var unpriced = seats().filter(function (s) { return !s.cost_known; });
     return '<section class="capped" aria-labelledby="cn-cap-h"><h2 id="cn-cap-h">' + esc(head) + '</h2><p>' + lead +
       (isCap && unpriced.length ? ' ' + esc(W('council.cap.unpriced')).replace('{names}', unpriced.map(function (s) { return ltr(s.label); }).join(', ')) : '') + '</p>' +
@@ -529,7 +540,7 @@
       (isCap && options.length ? '<div class="cap-way"><h3>' + esc(W('council.cap.raise_h')) + '</h3><p>' + esc(W('council.cap.raise_p')) + '</p><div class="cap-act"><label class="sr-only" for="cn-raise">' + esc(W('council.cap.new_cap')) + '</label><select id="cn-raise" class="form-select" data-on="raise">' +
         options.map(function (v) { return '<option value="' + v + '"' + (S.raise === v ? ' selected' : '') + '>$' + v + '.00</option>'; }).join('') + '</select><button type="button" class="btn btn-primary" data-do="raise"' + (S.busy ? ' disabled' : '') + '>' + esc(W('council.cap.raise_go')) + '</button></div></div>' : '') +
       (!isCap ? '<div class="cap-way"><h3>' + esc(W('council.continue')) + '</h3><p>' + esc(W('council.cap.continue_p')) + '</p><div class="cap-act"><button type="button" class="btn btn-primary" data-do="resume"' + (S.busy ? ' disabled' : '') + '>' + ic('play') + esc(W('council.continue')) + '</button></div></div>' : '') +
-      (reason === 'overrun' ? '' : '<div class="cap-way"><h3>' + esc(W('council.cap.close_h')) + '</h3><p>' + esc(W('council.cap.close_p')) + '</p><div class="cap-act"><button type="button" class="btn btn-secondary" data-do="close" data-val="1"' + (S.busy ? ' disabled' : '') + '>' + esc(W('council.cap.close_go')) + '</button></div></div>') +
+      (reason === 'overrun' || (isCap && short) ? '' : '<div class="cap-way"><h3>' + esc(W('council.cap.close_h')) + '</h3><p>' + esc(W('council.cap.close_p')) + '</p><div class="cap-act"><button type="button" class="btn btn-secondary" data-do="close" data-val="1"' + (S.busy ? ' disabled' : '') + '>' + esc(W('council.cap.close_go')) + '</button></div></div>') +
       '<div class="cap-way"><h3>' + esc(W('council.cap.end_h')) + '</h3><p>' + esc(W('council.cap.end_p')) + '</p><div class="cap-act"><button type="button" class="btn btn-outline" data-do="close" data-val="0"' + (S.busy ? ' disabled' : '') + '>' + esc(W('council.cap.end_go')) + '</button></div></div>' +
       '</div></section>';
   }
@@ -725,7 +736,7 @@
     return '<div class="costs scroll" id="cn-costs" tabindex="-1"><h2 class="headline">' + spentLine() + ' <span>' + esc(W('council.costs_note')) + '</span></h2>' +
       '<div class="table-wrap"><table class="fallt"><thead><tr><th scope="col"><span class="sr-only">' + esc(W('council.model')) + '</span></th><th scope="col">' + esc(W('council.cap_word')) + ' ' + usd(c.cap) + '</th><th scope="col">' + esc(W('council.cost')) + '</th><th scope="col" class="only-wide">' + esc(W('council.tokens')) + '</th></tr></thead><tbody>' +
       seats().map(function (s) { return row(tile(s.letter) + nm(s.letter), s.cost_usd, s.cost_known, '', s.tokens || 0, s.estimated); }).join('') +
-      (c.ended ? '' : row('<span class="keep-sw" aria-hidden="true"></span>' + esc(W('council.kept_back')), c.keep, true, 'keep', null)) +
+      (c.ended || !(c.keepLeft > 0) ? '' : row('<span class="keep-sw" aria-hidden="true"></span>' + esc(W('council.kept_back')), c.keepLeft, true, 'keep', null)) +
       '</tbody></table></div>' +
       (unpriced.length || c.least ? '<div class="notice">' + ic('alert') + '<p>' + esc(W('council.unpriced_note')).replace('{names}', unpriced.map(function (s) { return ltr(s.label); }).join(', ')).replace('{tokens}', ltr(num(c.tokens), 'num')).replace('{cap}', ltr(num(c.capTokens), 'num')) + '</p></div>' : '') +
       (c.ended ? '' : '<div class="raise"><span>' + esc(W('council.cap_line')).replace('{cap}', usd(c.cap)) + '</span>' +
