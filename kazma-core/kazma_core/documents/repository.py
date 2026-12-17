@@ -7,7 +7,7 @@ import logging
 import re
 import sqlite3
 import threading
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -36,6 +36,7 @@ __all__ = [
     "DocumentRecord",
     "DocumentChunkRecord",
     "DocumentRepository",
+    "StillSearchable",
     "TombstoneRecord",
     "VersionRecord",
     "gc_marks_from_rows",
@@ -280,6 +281,12 @@ class ArtifactRecord:
     artifact_type: str
     metadata: dict[str, JsonValue]
     created_at: str
+
+
+#: Asked by an unindex's record of what it took out
+#: (:meth:`DocumentRepository.tombstone_document_chunks`): which of these
+#: chunk ids the library holds searchable now -- rows that keep their record.
+StillSearchable = Callable[[list[str]], Collection[str]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -1111,10 +1118,22 @@ class DocumentRepository:
         tenant_id: str,
         document_id: DocumentId,
         library_id: str | None = None,
+        still_searchable: StillSearchable | None = None,
     ) -> int:
-        """Mark local index metadata unavailable before document blob GC."""
+        """Mark local index metadata unavailable before document blob GC.
+
+        *still_searchable* (with *library_id*: an unindex) is asked, inside
+        the transaction that marks, which of the rows' chunk ids the library
+        holds searchable now; those rows stay. A publication of the document
+        made after the unindex's Knowledge write -- back into the library,
+        or into one made again under its id -- keeps its record as the
+        library keeps its chunks, and one recorded meanwhile waits for this
+        transaction (recheck 4, X1). Returns the rows marked."""
         tenant = _required(tenant_id, "tenant_id")
         document = DocumentId(document_id)
+        if still_searchable is not None:
+            return self._tombstone_unless_searchable(
+                tenant, document, _required(library_id or "", "library_id"), still_searchable)
         library_clause = ""
         params: list[Any] = [_now(), tenant, str(document)]
         if library_id is not None:
@@ -1129,6 +1148,38 @@ class DocumentRepository:
                 params,
             )
         return cursor.rowcount
+
+    def _tombstone_unless_searchable(self, tenant: str, document: DocumentId, library: str,
+                                     still_searchable: StillSearchable) -> int:
+        """:meth:`tombstone_document_chunks` with *still_searchable*: the
+        rows read, the library asked and the rows it does not hold marked,
+        in one write transaction -- a reader that fails marks nothing."""
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            committed = False
+            try:
+                rows = [str(row["id"]) for row in self._conn.execute(
+                    """SELECT id FROM document_chunks
+                       WHERE tenant_id = ? AND library_id = ? AND document_id = ?
+                         AND index_status != 'tombstoned'""",
+                    (tenant, library, str(document)),
+                ).fetchall()]
+                kept = set(still_searchable(rows)) if rows else set()
+                now = _now()
+                cursor = self._conn.executemany(
+                    """UPDATE document_chunks
+                       SET active = 0, index_status = 'tombstoned', updated_at = ?
+                       WHERE tenant_id = ? AND library_id = ? AND document_id = ? AND id = ?
+                         AND index_status != 'tombstoned'""",
+                    [(now, tenant, library, str(document), row) for row in rows if row not in kept],
+                )
+                marked = max(cursor.rowcount, 0)
+                self._conn.execute("COMMIT")
+                committed = True
+            finally:
+                if not committed and self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
+        return marked
 
     def active_index_entries(self) -> list[tuple[str, str, str, str]]:
         """Every ``(tenant, library, document, version)`` this store records

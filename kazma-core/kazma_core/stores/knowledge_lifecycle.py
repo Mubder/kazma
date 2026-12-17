@@ -35,7 +35,10 @@ a library (the Web API, the agent's tool):
   platform), the rows it deletes (in every batch) and the finished crawls
   it forgets -- and the delete stops at the first step that finds another
   library. A delete delayed past another one, the library made again
-  meanwhile, removed the new library by its id.
+  meanwhile, removed the new library by its id. The documents store's
+  record of an unindexed document goes with its chunks: never for a
+  publication the library holds searchable when the record is written
+  (recheck 4, X1).
 
 The Knowledge Library works on a single-operator install (decision D1,
 KB-S04): libraries, chunks and crawl jobs are not separated per user, so an

@@ -36,6 +36,7 @@ from .repository import (
     DocumentAccessError,
     DocumentChunkRecord,
     DocumentRecord,
+    StillSearchable,
     TombstoneRecord,
     VersionRecord,
     _ACL_COVERS,
@@ -1010,9 +1011,40 @@ class PostgresDocumentRepository:
         tenant_id: str,
         document_id: DocumentId,
         library_id: str | None = None,
+        still_searchable: StillSearchable | None = None,
     ) -> int:
+        """Postgres twin of ``DocumentRepository.tombstone_document_chunks``:
+        with *still_searchable* the rows are locked (``FOR UPDATE``), the
+        library asked and the rows it does not hold marked in one
+        transaction, so a publication's record written meanwhile waits."""
         tenant = _required(tenant_id, "tenant_id")
         document = DocumentId(document_id)
+        if still_searchable is not None:
+            library = _required(library_id or "", "library_id")
+            # One transaction: committed at the block's end, rolled back by
+            # any failure -- a reader that fails marks nothing.
+            with self._pool.connection() as conn, conn.transaction(), conn.cursor() as cur:
+                cur.execute(
+                    """SELECT id FROM document_chunks
+                       WHERE tenant_id = %s AND library_id = %s AND document_id = %s
+                         AND index_status != 'tombstoned'
+                       FOR UPDATE""",
+                    (tenant, library, str(document)),
+                )
+                rows = [str(_as_dict(row)["id"]) for row in cur.fetchall()]
+                kept = set(still_searchable(rows)) if rows else set()
+                marked = [row for row in rows if row not in kept]
+                count = 0
+                if marked:
+                    cur.execute(
+                        """UPDATE document_chunks
+                           SET active = FALSE, index_status = 'tombstoned', updated_at = %s
+                           WHERE tenant_id = %s AND library_id = %s AND document_id = %s
+                             AND id = ANY(%s) AND index_status != 'tombstoned'""",
+                        (_now(), tenant, library, str(document), marked),
+                    )
+                    count = cur.rowcount
+            return int(count or 0)
         library_clause = ""
         params: list[Any] = [_now(), tenant, str(document)]
         if library_id is not None:

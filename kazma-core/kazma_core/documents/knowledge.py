@@ -18,7 +18,7 @@ from kazma_core.stores.knowledge_index import (
 )
 
 from .config import DocumentConfig
-from .indexer import chunk_document_ir
+from .indexer import chunk_document_ir, knowledge_chunk_id
 from .models import DocumentIR, DocumentResult
 from .policy import DocumentPolicy, policy_operation
 from .repository import DocumentAccessError, DocumentRepository
@@ -373,7 +373,10 @@ class DocumentKnowledgeAdapter:
         the caller read -- a library delete -- and the unindex acts only
         while it is still the library of the id, checked where it writes:
         one made again meanwhile, the document indexed into it, keeps it
-        (``library_not_found``, nothing written; recheck 3, X1)."""
+        (``library_not_found``, nothing written; recheck 3, X1). The
+        documents store's record of the chunks goes with the chunks: never
+        for a publication the library holds searchable when it is written
+        (recheck 4, X1)."""
         with self.publication_lock(tenant_id, document_id):
             return self._unindex_document(
                 tenant_id=tenant_id, actor_id=actor_id, library_id=library_id,
@@ -424,13 +427,20 @@ class DocumentKnowledgeAdapter:
             )
         except KnowledgeLibraryGone:
             # Not the library the caller read: its record of the document's
-            # chunks stays too. A publication of this document waits for
-            # the lock held here, so none lands between the two writes.
+            # chunks stays too.
             return _library_not_found(document_id)
+        # The record goes as the chunks went: every row of the document in
+        # the library except one whose chunk the library holds searchable
+        # when the record is written, asked in the transaction that writes
+        # it. A publication made since the write above -- the lock is
+        # reentrant, and the library may have been made again under its id
+        # with the document indexed into it -- keeps its record as the
+        # library keeps its chunks (recheck 4, X1).
         self.repository.tombstone_document_chunks(
             tenant_id=tenant_id,
             document_id=record.id,
             library_id=library_id,
+            still_searchable=lambda ids: self._searchable_now(library_id, ids),
         )
         return DocumentResult(
             ok=True,
@@ -439,6 +449,13 @@ class DocumentKnowledgeAdapter:
             data={"library_id": library_id, "chunk_count": count},
             document_id=record.id,
         )
+
+    def _searchable_now(self, library_id: str, chunk_ids: list[str]) -> set[str]:
+        """Which of the documents store's *chunk_ids* the library holds
+        searchable now, whichever library of the id it is."""
+        held = self.store.held_chunk_ids(
+            library_id, [knowledge_chunk_id(library_id, chunk) for chunk in chunk_ids])
+        return {chunk for chunk in chunk_ids if knowledge_chunk_id(library_id, chunk) in held}
 
     async def search_document(
         self,

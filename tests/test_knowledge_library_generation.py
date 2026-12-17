@@ -403,6 +403,145 @@ def test_negative_control_a_delete_with_nothing_in_the_way_unindexes_its_documen
     assert repository.list_indexed_libraries(tenant_id="tenant-a", document_id=document.id) == ()
 
 
+# ── the Documents record goes with the Knowledge write, as one decision ──
+#
+# The unindex took the document out of the library it read, then marked the
+# documents store's record of it there by the library's id alone: the
+# library deleted and made again between the two writes, with the same
+# document indexed into it, kept the new chunks searchable while the
+# documents store recorded the document in no library (recheck 4, X1) -- and
+# the restore reconcile acts on that record. The record now goes only where
+# no publication made since holds the document, read in the transaction
+# that writes it. Either order of the race, and a document put back into the
+# same library, leave both stores saying the same.
+
+
+def _what_each_store_says(repository, store, document) -> tuple[set[str], set[str]]:
+    """The document's chunks library "docs" holds searchable, and those the
+    documents store records as searchable there, both as document chunk ids."""
+    held: set[str] = set()
+    if store.library_generation("docs") is not None:
+        held = {str(row["id"]).removeprefix("docs:") for row in store.get_document_chunks(
+            tenant_id="tenant-a", library_id="docs", document_id=str(document.id))}
+    recorded = {chunk.id for chunk in repository.list_document_chunks(
+        tenant_id="tenant-a", library_id="docs", document_id=document.id)}
+    return held, recorded
+
+
+def _pause(monkeypatch, repository, adapter, order: str, meanwhile) -> None:
+    """Run *meanwhile* once, inside the next unindex: before its Knowledge
+    write (in its access check) or after it (before the documents store's
+    record is written)."""
+    if order == "before_knowledge_write":
+        real = repository.has_access
+
+        def paused(*args, **kwargs):
+            monkeypatch.setattr(repository, "has_access", real)
+            meanwhile()
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(repository, "has_access", paused)
+        return
+    real_unindex = adapter.index.unindex_document
+
+    def after_write(*args, **kwargs):
+        taken_out = real_unindex(*args, **kwargs)
+        monkeypatch.setattr(adapter.index, "unindex_document", real_unindex)
+        meanwhile()
+        return taken_out
+
+    monkeypatch.setattr(adapter.index, "unindex_document", after_write)
+
+
+ORDERS = ["before_knowledge_write", "after_knowledge_write"]
+
+
+@pytest.mark.parametrize("again", ["new_version", "same_version"])
+@pytest.mark.parametrize("order", ORDERS)
+def test_a_library_made_again_with_the_document_keeps_it_in_both_stores(
+        library_of_documents, monkeypatch, order, again):
+    repository, store, adapter, document = library_of_documents
+    current = _document_ir(repository, document, "Hyacinth publication", "v-read")
+    assert _index(adapter, current).ok  # the version the delete reads
+    made: dict[str, str | None] = {}
+
+    def meanwhile():
+        # Delete B, the library made again, the document indexed into it.
+        assert knowledge_lifecycle.delete_library("docs")["deleted"]
+        store.create_library("docs", "Replacement")
+        put_back = current if again == "same_version" else _document_ir(
+            repository, document, "Hyacinth publication revised", "v-again")
+        assert _index(adapter, put_back).ok
+        made["generation"] = store.library_generation("docs")
+        made["version"] = str(put_back.version_id)
+
+    _pause(monkeypatch, repository, adapter, order, meanwhile)
+    outcome = knowledge_lifecycle.delete_library("docs")  # delete A
+    assert made, "delete A never reached the pause"
+    assert outcome["deleted"] is False and outcome["complete"]
+    assert store.library_generation("docs") == made["generation"]
+    held, recorded = _what_each_store_says(repository, store, document)
+    assert held, "the new library's document was unindexed"
+    assert recorded == held, "the documents store's record disagrees with the library"
+    assert {str(c.version_id) for c in repository.list_document_chunks(
+        tenant_id="tenant-a", library_id="docs", document_id=document.id)} == {made["version"]}
+    assert repository.list_indexed_libraries(tenant_id="tenant-a", document_id=document.id) == ("docs",)
+
+
+@pytest.mark.parametrize("order", ORDERS)
+def test_control_a_library_made_again_without_the_document_records_it_in_neither_store(
+        library_of_documents, monkeypatch, order):
+    """The record still goes when nothing put the document back: a delete
+    that skipped it whenever the library changed would leave the documents
+    store saying the new library holds it."""
+    repository, store, adapter, document = library_of_documents
+    made: dict[str, str | None] = {}
+
+    def meanwhile():
+        assert knowledge_lifecycle.delete_library("docs")["deleted"]
+        store.create_library("docs", "Replacement")
+        made["generation"] = store.library_generation("docs")
+
+    _pause(monkeypatch, repository, adapter, order, meanwhile)
+    outcome = knowledge_lifecycle.delete_library("docs")
+    assert made and outcome["deleted"] is False
+    assert store.library_generation("docs") == made["generation"]
+    assert _what_each_store_says(repository, store, document) == (set(), set())
+    assert repository.list_indexed_libraries(tenant_id="tenant-a", document_id=document.id) == ()
+
+
+@pytest.mark.parametrize("again", ["new_version", "same_version"])
+def test_a_document_put_back_while_it_was_taken_out_stays_in_both_stores(
+        library_of_documents, monkeypatch, again):
+    """The same library throughout: the document published again between
+    the unindex's Knowledge write and its record keeps both."""
+    repository, store, adapter, document = library_of_documents
+    current = _document_ir(repository, document, "Hyacinth publication", "v-read")
+    assert _index(adapter, current).ok
+    generation = store.library_generation("docs")
+
+    def meanwhile():
+        put_back = current if again == "same_version" else _document_ir(
+            repository, document, "Hyacinth publication revised", "v-again")
+        assert _index(adapter, put_back).ok
+
+    _pause(monkeypatch, repository, adapter, "after_knowledge_write", meanwhile)
+    result = adapter.unindex_document(tenant_id="tenant-a", actor_id="owner", library_id="docs",
+                                      document_id=document.id)
+    assert result.ok and store.library_generation("docs") == generation
+    held, recorded = _what_each_store_says(repository, store, document)
+    assert held and recorded == held
+
+
+def test_control_a_document_taken_out_with_nothing_in_the_way_leaves_neither_store_holding_it(
+        library_of_documents):
+    repository, store, adapter, document = library_of_documents
+    result = adapter.unindex_document(tenant_id="tenant-a", actor_id="owner", library_id="docs",
+                                      document_id=document.id)
+    assert result.ok and result.data["chunk_count"] > 0
+    assert _what_each_store_says(repository, store, document) == (set(), set())
+
+
 def test_a_library_made_again_within_one_clock_step_is_another_generation(kb, monkeypatch):
     """Windows' clock moves in 15.6 ms steps: a library deleted and made again
     within one had its predecessor's generation, and every fence above took

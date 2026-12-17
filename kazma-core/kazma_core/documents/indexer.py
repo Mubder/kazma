@@ -11,10 +11,16 @@ from typing import Any
 from .config import DocumentConfig
 from .models import BlockType, BoundingBox, DocumentBlock, DocumentIR
 
-__all__ = ["DocumentChunk", "chunk_document_ir"]
+__all__ = ["DocumentChunk", "chunk_document_ir", "knowledge_chunk_id"]
 
 _SPACE_RE = re.compile(r"\s+")
 _OVERLAP_TYPES = frozenset({BlockType.PARAGRAPH, BlockType.TEXT})
+
+
+def knowledge_chunk_id(library_id: str, chunk_id: str) -> str:
+    """The id a library holds a document chunk under (the documents store
+    records the chunk by *chunk_id* alone)."""
+    return f"{library_id}:{chunk_id}"
 
 
 def _canonical(value: Any) -> str:
@@ -100,7 +106,7 @@ class DocumentChunk:
             "citation_label": self.citation_label,
         }
         return {
-            "id": f"{library_id}:{self.chunk_id}",
+            "id": knowledge_chunk_id(library_id, self.chunk_id),
             "library_id": library_id,
             "source_url": self.source_url,
             "document_title": title,
