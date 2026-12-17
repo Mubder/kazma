@@ -16,9 +16,12 @@ goes (2026-12).
   the same work, and the person is asked (``effect_journal``); a card shows
   the text, never what the call sends. The same place written another way is
   one place (the review-6 finding L4): a chat as ``telegram:42`` or as ``42``
-  on Telegram (:func:`_chat_place`), a git remote by its name or its address
-  (:func:`remote_pages`, the repository's own config), and a command by what
-  it reaches -- the remote and branch of its ``git push``, the pages it sends
+  on Telegram (:func:`_chat_place`), a git remote by its name and by its
+  address (:func:`remote_pages`, the repository's own config: one that
+  cannot be read leaves the name, so the same text always meets -- R7-4), a
+  push's branch as written and as it resolves (none named, ``HEAD``: the
+  checked-out one, from ``HEAD`` -- R7-4b), and a command by what it
+  reaches -- the remote and branch of its ``git push``, the pages it sends
   to, the addresses it names (:func:`_command_marks`); a command none of that
   names is compared by its whole text.
 * :func:`git_pushes`, :func:`remote_pages` -- the ``git push`` segments of a
@@ -35,6 +38,7 @@ from __future__ import annotations
 
 import configparser
 import hashlib
+import itertools
 import json
 import logging
 import shlex
@@ -160,25 +164,83 @@ def git_pushes(text: str) -> list[tuple[str, str]]:
     return pushes
 
 
-def _git_config(root: Path) -> Path | None:
-    """The config file of the repository at *root*: its ``.git`` folder's, or
-    for a worktree or submodule (``.git`` a file naming the folder) the
-    common folder's."""
+def _git_folders(root: Path) -> tuple[Path, Path] | None:
+    """``(its own folder, the common folder)`` of the repository at *root*:
+    its ``.git`` folder twice, or for a worktree or submodule (``.git`` a
+    file naming the folder) that folder and the one its ``commondir`` names.
+    None when *root* holds no repository."""
     dot = root / ".git"
     if dot.is_dir():
-        folder = dot
-    elif dot.is_file():
-        line = dot.read_text(encoding="utf-8", errors="replace").strip()
-        if not line.startswith("gitdir:"):
-            return None
-        folder = (root / line[len("gitdir:"):].strip()).resolve()
-        common = folder / "commondir"
-        if common.is_file():
-            folder = (folder / common.read_text(encoding="utf-8", errors="replace").strip()).resolve()
-    else:
+        return dot, dot
+    if not dot.is_file():
         return None
-    config = folder / "config"
+    line = dot.read_text(encoding="utf-8", errors="replace").strip()
+    if not line.startswith("gitdir:"):
+        return None
+    folder = (root / line[len("gitdir:"):].strip()).resolve()
+    common = folder / "commondir"
+    if common.is_file():
+        return folder, (folder / common.read_text(encoding="utf-8", errors="replace").strip()).resolve()
+    return folder, folder
+
+
+def _git_config(root: Path) -> Path | None:
+    """The config file of the repository at *root*: the common folder's
+    (:func:`_git_folders`)."""
+    folders = _git_folders(root)
+    if folders is None:
+        return None
+    config = folders[1] / "config"
     return config if config.is_file() else None
+
+
+def _current_branch() -> str:
+    """The branch checked out in the workspace's repository, read from its
+    own ``HEAD`` file (read-only, never git itself); "" when detached, when
+    there is no repository, or when it cannot be read (said). A push that
+    names no branch, or ``HEAD``, pushes it (the review-7 finding R7-4b).
+    Blocking (a file read)."""
+    try:
+        from kazma_core.workspace.binding import resolve_active_root
+
+        folders = _git_folders(Path(resolve_active_root()))
+        if folders is None:
+            return ""
+        head = (folders[0] / "HEAD").read_text(encoding="utf-8", errors="replace").strip()
+    except FileNotFoundError:
+        return ""
+    except (OSError, RuntimeError, ValueError):
+        logger.warning("[outside] the workspace's checked-out branch could not be read", exc_info=True)
+        return ""
+    ref = head[len("ref:"):].strip() if head.startswith("ref:") else ""
+    return ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else ""
+
+
+def _branch_of(spec: str) -> str:
+    """The branch a refspec pushes to, as written: ``+src:dst`` is ``dst``,
+    ``refs/heads/`` dropped; ``HEAD`` and ``@`` stay (:func:`_pushed`)."""
+    spec = spec.strip().lstrip("+")
+    spec = spec.rsplit(":", 1)[1] if ":" in spec else spec
+    return spec[len("refs/heads/"):] if spec.startswith("refs/heads/") else spec
+
+
+def _pushed(what: str) -> list[str]:
+    """How a push's refspecs *what* (as :func:`git_pushes` reads them) are
+    compared: as written, and -- when it names no branch, ``HEAD`` or ``@``,
+    or a ``src:dst`` -- the branches they push to, the checked-out one read
+    from ``HEAD`` (:func:`_current_branch`). Any form two pushes share is the
+    same place; the written form is always there, so the same text always
+    meets, ``HEAD`` read or not. Blocking (``HEAD``, only when needed)."""
+    written = what.casefold()
+    specs = what.split() or [""]
+    branches = [_branch_of(s) for s in specs]
+    if any(b in ("", "HEAD", "@") for b in branches):
+        here = _current_branch()
+        branches = [here if b in ("", "HEAD", "@") else b for b in branches]
+        if not all(branches):
+            return [written]
+    resolved = " ".join(sorted(b.casefold() for b in branches))
+    return list(dict.fromkeys([written, resolved]))
 
 
 def _remote_address(remote: str) -> tuple[str, str] | None:
@@ -388,20 +450,33 @@ def _chat_place(value: Any, platform: str, *, has_field: bool) -> tuple[str, Any
     return platform, value
 
 
+def _remote_forms(remote: str, page_of: tuple[str, str] | None) -> list[Any]:
+    """How a git remote is compared: always as written (its name, folded),
+    and as its address when the repository's config or the text names one --
+    any form two pushes share is the same place, so a config that cannot be
+    read never makes the same text two places (the review-7 finding R7-4)."""
+    forms: list[Any] = [remote.strip().casefold()]
+    if page_of is not None:
+        forms.append(list(page_of))
+    return forms
+
+
 def _command_marks(command: Any) -> set[str]:
     """What a command reaches, where the command parser says it: each ``git
-    push``'s remote -- its address, when the workspace's repository names one
-    (:func:`remote_pages`) -- with what it pushes; each page it names; each
-    address it names. Empty when it names none: then it is compared by its
-    whole text. Blocking (the repository's config, for a push)."""
+    push``'s remote -- by its name and by its address, when the workspace's
+    repository names one (:func:`remote_pages`) -- with the branches it
+    pushes, as written and as they resolve (:func:`_pushed`); each page it
+    names; each address it names. Empty when it names none: then it is
+    compared by its whole text. Blocking (the repository's config and
+    ``HEAD``, for a push)."""
     text = str(command or "")
     marks: set[str] = set()
     pushes = git_pushes(text)
     if pushes:
         pages = remote_pages([remote for remote, _what in pushes])
         for remote, what in pushes:
-            where = pages.get(remote)
-            marks.add(_digest(["push", list(where) if where else remote.casefold(), what.casefold()]))
+            marks.update(_digest(["push", where, branch])
+                         for where in _remote_forms(remote, pages.get(remote)) for branch in _pushed(what))
     for word in words(text):
         if (found := page(word)) is not None:
             marks.add(_digest(["page", list(found)]))
@@ -430,7 +505,10 @@ def _destination_set(tool: str, arguments: Any) -> frozenset[str]:
     if not given:
         return frozenset()
     marks: set[str] = set()
-    place: list[tuple[str, Any]] = []
+    # Each field of the place with the forms it is compared in: one mark for
+    # each choice of a form per field (a remote by its name and its address;
+    # a branch as written and as it resolves).
+    place: list[tuple[str, list[Any]]] = []
     values = dict(given)
     platform_field = _field_name(destination_platform_field(tool))
     platform = str(values.get(platform_field) or "").strip().casefold() if platform_field else ""
@@ -444,7 +522,7 @@ def _destination_set(tool: str, arguments: Any) -> frozenset[str]:
             if reached:
                 marks.update(reached)
             else:
-                place.append((field, " ".join(str(value or "").split())))
+                place.append((field, [" ".join(str(value or "").split())]))
             continue
         if platform_field and field == platform_field:
             continue  # said once below, as the chat's platform
@@ -455,14 +533,36 @@ def _destination_set(tool: str, arguments: Any) -> frozenset[str]:
         if field in _CHAT_ID_FIELDS:
             platform, normal = _chat_place(normal, platform, has_field=bool(platform_field))
         elif field in _REMOTE_FIELDS and isinstance(normal, str):
-            where = remote_pages([str(value).strip()]).get(str(value).strip())
-            normal = list(where) if where else normal
-        place.append((field, normal))
+            name = str(value).strip()
+            place.append((field, _remote_forms(name, remote_pages([name]).get(name))))
+            continue
+        elif field in _BRANCH_FIELDS and isinstance(normal, str) and _pushes_a_branch(tool):
+            place.append((field, _pushed(str(value).strip())))
+            continue
+        place.append((field, [normal]))
+    if _pushes_a_branch(tool) and not any(field in _BRANCH_FIELDS for field, _forms in place):
+        # The tool pushes the checked-out branch when the call names none.
+        place.append(("branch", [None, *_pushed("")[1:]]))
     if platform:
-        place.append(("platform", platform))
+        place.append(("platform", [platform]))
     if place:
-        marks.add(_digest(["place", sorted(place, key=lambda p: p[0])]))
+        for chosen in itertools.product(*(forms for _field, forms in place)):
+            named = [(field, form) for (field, _forms), form in zip(place, chosen, strict=True) if form is not None]
+            marks.add(_digest(["place", sorted(named, key=lambda p: p[0])]))
     return frozenset(m[:24] for m in marks)
+
+
+#: Destination fields naming the branch a git tool pushes (:func:`_pushed`).
+_BRANCH_FIELDS = frozenset({"branch"})
+
+
+def _pushes_a_branch(tool: str) -> bool:
+    """Whether *tool* declares a remote and a branch: a push, whose branch is
+    the checked-out one when the call names none or ``HEAD``."""
+    from kazma_core.safety.side_effects import destination_fields
+
+    fields = {_field_name(f) for f in destination_fields(tool) or ()}
+    return bool(fields & _REMOTE_FIELDS) and bool(fields & _BRANCH_FIELDS)
 
 
 def destination_key(tool: str, arguments: Any) -> str:

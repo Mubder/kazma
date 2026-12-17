@@ -29,6 +29,7 @@ from tests.test_repeat_card_asks_for_the_same_work import (  # noqa: F401 - plan
     _call,
     _cut,
     _receipt,
+    _remotes,
     _restart,
     _run,
     _steps_hold_their_calls,
@@ -177,3 +178,101 @@ async def test_r7_3_a_plan_store_that_fails_at_dispatch_withholds_the_call(plan,
             await journal.execute_effect(executor, _turn("one", live=True), _call(f"a-{name}", name), args)
         assert held.value.kind == "withheld" and held.value.tool == name
     assert executor.execute.await_count == 0
+
+
+# ── R7-4, R7-4b: a push is one place however its remote or branch is read ──
+
+
+def _locked_config(monkeypatch) -> None:
+    from kazma_core.agent import outside_request
+
+    def locked(_root: Any) -> Any:
+        raise PermissionError("the config is being rewritten")
+
+    monkeypatch.setattr(outside_request, "_git_config", locked)
+
+
+@pytest.mark.parametrize("config", ["unreadable", "control-read"])
+async def test_r7_4_the_same_push_text_asks_when_the_config_cannot_be_read(plan, tmp_path, monkeypatch, config):
+    """Turn one pushed ``git push origin main`` with origin read as its
+    address; the resumed turn replays the very same text while the config
+    cannot be read: the remote fell back to its name, the marks no longer
+    met, and the replay ran with no card."""
+    _remotes(tmp_path, monkeypatch)
+    executor = Mock(execute=AsyncMock(return_value={"content": "pushed"}))
+    push = {"command": "git push origin main"}
+    await _run(executor, _turn("one"), "a", push, "shell_exec")
+    _restart(monkeypatch)
+    if config == "unreadable":
+        _locked_config(monkeypatch)
+    card = journal.repeat_of(_turn("one", 2), _call("b", "shell_exec"), push)
+    assert card is not None and card.kind == "done"
+    tool = journal.repeat_of(_turn("one", 2), _call("c", "git_push"), {"branch": "main"})
+    assert tool is None  # the tool's own receipts are its own: another tool asks nothing
+
+
+def test_r7_4_the_tool_form_keeps_the_remote_s_name_too(tmp_path, monkeypatch):
+    from kazma_core.agent.outside_request import destination_key, same_destination
+
+    _remotes(tmp_path, monkeypatch)
+    read = destination_key("git_push", {"remote": "origin", "branch": "main"})
+    _locked_config(monkeypatch)
+    assert same_destination(read, destination_key("git_push", {"remote": "origin", "branch": "main"}))
+    # Control: another remote by name is another place, read or not.
+    assert not same_destination(read, destination_key("git_push", {"remote": "fork", "branch": "main"}))
+
+
+_ON_MAIN = ["git push", "git push origin", "git push origin HEAD", "git push origin @", "git push origin HEAD:main",
+            "git push origin +main", "git push origin refs/heads/main", "git push origin main"]
+
+
+@pytest.mark.parametrize("second", _ON_MAIN)
+async def test_r7_4b_a_push_of_the_checked_out_branch_written_another_way_asks(plan, tmp_path, monkeypatch, second):
+    """``git push`` and ``git push origin HEAD`` with main checked out push
+    main to origin: a resumed turn's replay of ``git push origin main``
+    written so ran with no card."""
+    _remotes(tmp_path, monkeypatch)
+    (tmp_path / "work" / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    executor = Mock(execute=AsyncMock(return_value={"content": "pushed"}))
+    await _run(executor, _turn("one"), "a", {"command": "git push origin main"}, "shell_exec")
+    _restart(monkeypatch)
+    card = journal.repeat_of(_turn("one", 2), _call("b", "shell_exec"), {"command": second})
+    assert card is not None and card.kind == "done", f"`{second}` replays `git push origin main` with no card"
+
+
+@pytest.mark.parametrize(("head", "second"), [
+    ("ref: refs/heads/dev\n", "git push"), ("ref: refs/heads/dev\n", "git push origin HEAD"),
+    ("ref: refs/heads/main\n", "git push origin dev"), ("ref: refs/heads/main\n", "git push fork HEAD"),
+    ("0123456789abcdef0123456789abcdef01234567\n", "git push origin HEAD"),  # detached: names no branch
+])
+async def test_r7_4b_control_another_branch_or_remote_is_another_place(plan, tmp_path, monkeypatch, head, second):
+    _remotes(tmp_path, monkeypatch)
+    (tmp_path / "work" / ".git" / "HEAD").write_text(head, encoding="utf-8")
+    executor = Mock(execute=AsyncMock(return_value={"content": "pushed"}))
+    await _run(executor, _turn("one"), "a", {"command": "git push origin main"}, "shell_exec")
+    _restart(monkeypatch)
+    assert journal.repeat_of(_turn("one", 2), _call("b", "shell_exec"), {"command": second}) is None
+
+
+@pytest.mark.parametrize("second", [{"remote": "origin"}, {"branch": "HEAD"}, {"remote": "origin", "branch": "main"}])
+def test_r7_4b_the_tool_s_branch_left_out_is_the_checked_out_one(tmp_path, monkeypatch, second):
+    from kazma_core.agent.outside_request import destination_key, same_destination
+
+    _remotes(tmp_path, monkeypatch)
+    (tmp_path / "work" / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    one = destination_key("git_push", {"branch": "main"})
+    assert same_destination(one, destination_key("git_push", second))
+    assert not same_destination(one, destination_key("git_push", {"branch": "dev"}))
+
+
+def test_r7_4b_a_head_that_cannot_be_read_leaves_the_written_form(tmp_path, monkeypatch):
+    """Reading HEAD fails: the same text still meets, and ``git push`` is
+    not taken for a push of any branch."""
+    from kazma_core.agent import outside_request
+    from kazma_core.agent.outside_request import destination_key, same_destination
+
+    _remotes(tmp_path, monkeypatch)
+    monkeypatch.setattr(outside_request, "_git_folders", Mock(side_effect=PermissionError("locked")))
+    bare = destination_key("shell_exec", {"command": "git push"})
+    assert same_destination(bare, destination_key("shell_exec", {"command": "git push"}))
+    assert not same_destination(bare, destination_key("shell_exec", {"command": "git push origin main"}))
