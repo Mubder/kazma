@@ -10,12 +10,16 @@ list and the pipeline log's discovery and failure lines, so an unread link
 * a page's identity is its address as read (the final address after
   redirects, when the backend established it: :func:`page_identity`); two
   requested addresses that reached one page are one source. Two different
-  final addresses are two pages: a host, a trailing slash or a query can
-  name another document, and only a redirect seen by the fetch is evidence
-  that two addresses name one. Both sides of a comparison -- the address a
-  citation writes and the address read -- are read by the one rule for the
-  text of an address (an escaped or typographic apostrophe or quote, Arabic
-  written escaped or as letters);
+  final addresses are two pages: a host, a port, a trailing slash or a
+  query can name another document, and only a redirect seen by the fetch
+  is evidence that two addresses name one. Both sides of a comparison --
+  the address a citation writes and the address read -- are read by the
+  one rule for an address, which merges only spellings of one request:
+  the scheme and host in their DNS form, an IPv6 address in one spelling,
+  a default port, and an escape of a character that delimits nothing
+  (Arabic written escaped or as letters). Nothing in a path or query is
+  folded as text is: a look-alike of a separator, a ligature or a curled
+  apostrophe is another character, and another address (recheck 2, X2);
 * every cited link and source file in the body is checked against the run's
   manifest of sources read (:class:`ReadSource`): a page not among them is
   flagged ``not_read``; a passage whose words the page's material (what the
@@ -31,11 +35,11 @@ Everything here is pure (no I/O): the pipeline reads the material.
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import re
-import unicodedata
 from dataclasses import dataclass, field
-from urllib.parse import unquote, urlsplit, urlunsplit
+from urllib.parse import urlsplit, urlunsplit
 
 from kazma_core.web_acquire.serp import urls_in_prose
 
@@ -54,15 +58,20 @@ logger = logging.getLogger(__name__)
 #: An address in running text, only to take it out of a passage's words
 #: (the addresses themselves are read by ``serp.urls_in_prose``).
 _URL_IN_TEXT = re.compile(r"https?://[^\s<>\"`]+", re.I)
-#: Typographic apostrophes and quotes, as their plain marks: a model curls
-#: the apostrophe of ``/O'Brien`` in the address it cites.
-_PLAIN_MARKS = str.maketrans({
-    "‘": "'", "’": "'", "‛": "'", "ʼ": "'", "′": "'",
-    "“": '"', "”": '"', "„": '"', "‟": '"', "″": '"',
-})
-#: An escape that names a separator (``/ ? # & = + ;``) or the escape mark
-#: itself: decoded, it would change what the address names, so it stays.
-_STRUCTURAL_ESCAPE = re.compile(r"(%(?:2[3568BbFf]|3[BbDdFf]))")
+#: A run of escapes in a path or a query (``%E2%80%99``): decoded together,
+#: as the UTF-8 they spell.
+_ESCAPE_RUN = re.compile(r"(?:%[0-9A-Fa-f]{2})+")
+#: What an escape keeps naming as written, decoded or not: RFC 3986's
+#: general delimiters, the sub-delimiters a query or a path parameter is
+#: split at, the escape mark, the backslash (a separator to a browser) and
+#: the control characters. Decoded, each could move where an address's
+#: parts begin or end; a written one is written as its escape too.
+_KEPT_ESCAPED = frozenset(":/?#[]@&=+;,%\\\x7f") | frozenset(map(chr, range(0x20)))
+#: Ports a scheme names when it names none.
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+#: Before the text of an address no parse could read: it names only itself,
+#: never a parsed address (no parsed form holds a control character).
+_UNPARSED = "\x00unparsed\x00"
 #: A source file a passage may cite instead of a link.
 _SOURCE_FILE = re.compile(r"(?<![\w-])(?:digest-)?(src-\d+)\.md\b")
 #: Where a section ends: the next second-level heading or a rule.
@@ -82,27 +91,55 @@ def urls_in_text(text: str) -> list[str]:
     return urls_in_prose(text)
 
 
-def _address_text(text: str) -> str:
-    """The one normal form of an address's text, for both sides of every
-    comparison: escapes decoded (a separator's kept), compatibility forms
-    composed (Arabic presentation forms are their letters) and typographic
-    apostrophes and quotes plain."""
-    pieces = _STRUCTURAL_ESCAPE.split(text or "")
+def _decoded(run: str) -> str:
+    """A run of escapes as the characters it names, those in
+    :data:`_KEPT_ESCAPED` and bytes that are not UTF-8 kept as escapes (hex
+    in upper case)."""
     out: list[str] = []
-    for index, piece in enumerate(pieces):
-        if index % 2:
-            out.append(piece.upper())  # a kept escape, its hex in one case
-            continue
-        try:
-            piece = unquote(piece, encoding="utf-8", errors="strict")
-        except UnicodeDecodeError:
-            pass  # not text in UTF-8: compared as written
-        out.append(unicodedata.normalize("NFKC", piece).translate(_PLAIN_MARKS))
+    for char in bytes.fromhex(run.replace("%", "")).decode("utf-8", errors="surrogateescape"):
+        if "\udc80" <= char <= "\udcff":  # a byte that is not UTF-8
+            out.append(f"%{ord(char) - 0xDC00:02X}")
+        elif char in _KEPT_ESCAPED:
+            out.append(f"%{ord(char):02X}")
+        else:
+            out.append(char)
     return "".join(out)
 
 
+def _target_text(text: str) -> str:
+    """The one normal form of an address's path or query, for both sides of
+    every comparison: an escape of a character that delimits nothing is
+    that character (``%27`` is ``'``, ``%D9%83`` is ``ك``), an escape of
+    one that delimits or controls stays (in upper case), and so does every
+    character as written -- no Unicode folding. NFKC made the escaped
+    fullwidth solidus of ``/chapter%EF%BC%8F1`` a ``/``, so an unread
+    address was the page read (recheck 2, X2)."""
+    out: list[str] = []
+    at = 0
+    for run in _ESCAPE_RUN.finditer(text or ""):
+        out.append(_written(text[at:run.start()]))
+        out.append(_decoded(run.group(0)))
+        at = run.end()
+    out.append(_written(text[at:]))
+    return "".join(out)
+
+
+def _written(text: str) -> str:
+    """Characters written outside an escape, a control one as its escape."""
+    return "".join(f"%{ord(c):02X}" if c < " " or c == "\x7f" else c for c in text)
+
+
 def _host(name: str) -> str:
-    host = unicodedata.normalize("NFKC", name or "").lower()
+    """A host as the request names it: an IP address in its one spelling
+    (an IPv6 one in its brackets, so its last group is never a port), a
+    name in lower case and its DNS form (IDNA, which maps a name's
+    full-width letters as a browser does)."""
+    if ":" in name:  # an IPv6 address: urlsplit took off its brackets
+        try:
+            return f"[{ipaddress.IPv6Address(name).compressed}]"
+        except ValueError:
+            return f"[{name}]"
+    host = name.lower()
     if host.isascii():
         return host
     try:
@@ -113,25 +150,26 @@ def _host(name: str) -> str:
 
 def page_identity(url: str) -> str:
     """The page an address names, for comparing two exact addresses: the
-    scheme and host in lower case (a host in its DNS form), no default port,
-    no fragment, an empty path as ``/``, and the path and query in their
-    normal text (:func:`_address_text`). Nothing else is merged: ``www.``, a
-    trailing slash and the query can each name another page, and the run
-    has no evidence that they do not. Prose punctuation is the reader's to
-    take off (:func:`urls_in_text`), never this rule's: a receipt's address
-    is exact."""
+    scheme in lower case, the host as the request names it (:func:`_host`),
+    the port unless it is the scheme's default, no fragment, an empty path
+    as ``/``, and the path and query in their normal form
+    (:func:`_target_text`). Nothing else is merged: ``www.``, a trailing
+    slash, a port and the query can each name another page, and the run has
+    no evidence that they do not. An address no parse can read is only
+    itself. Prose punctuation is the reader's to take off
+    (:func:`urls_in_text`), never this rule's: a receipt's address is exact."""
     raw = (url or "").strip()
     try:
         parts = urlsplit(raw)
         port = parts.port
+        host = _host(parts.hostname or "")
     except ValueError:
-        return _address_text(raw).casefold()
+        return _UNPARSED + raw
     scheme = parts.scheme.lower()
-    host = _host(parts.hostname or "")
-    if port is not None and (scheme, port) not in (("http", 80), ("https", 443)):
+    if port is not None and _DEFAULT_PORTS.get(scheme) != port:
         host = f"{host}:{port}"
     path = parts.path or ("/" if host else "")
-    return urlunsplit((scheme, host, _address_text(path), _address_text(parts.query), ""))
+    return urlunsplit((scheme, host, _target_text(path), _target_text(parts.query), ""))
 
 
 def _sources_heading() -> re.Pattern[str]:
@@ -247,15 +285,26 @@ def _excerpt(passage: str) -> str:
     return text if len(text) <= _EXCERPT else text[: _EXCERPT - 1].rstrip() + "…"
 
 
+def _written_whole(url: str) -> str:
+    """*url* written so the one reader of addresses (:func:`urls_in_text`)
+    reads it back whole wherever it stands: bare when it does, else as an
+    autolink (``<url>``). Bare, ``/study!`` was read back as ``/study``, and
+    the rubric checked a citation against an address the run never read
+    (recheck 2, X4)."""
+    if urls_in_prose(f"({url}),") == [url] or any(mark in url for mark in "<> \t\n"):
+        return url
+    return f"<{url}>"
+
+
 def _sources_section(sources: list[ReadSource], words: dict[str, str]) -> str:
     lines = [f"## {words['sources']}", ""]
     for number, source in enumerate(sources, 1):
-        line = f"{number}. {source.url}"
+        line = f"{number}. {_written_whole(source.url)}"
         if source.path:
             line += f" — `{source.path}`"
         others = [alias for alias in source.aliases if page_identity(alias) != page_identity(source.url)]
         if others:
-            line += f" ({words['reached_from']}: " + ", ".join(others) + ")"
+            line += f" ({words['reached_from']}: " + ", ".join(map(_written_whole, others)) + ")"
         if not source.identity_known:
             line += f" ({words['address_unconfirmed']})"
         lines.append(line)
@@ -268,7 +317,8 @@ def _flagged_section(flagged: list[Flagged], words: dict[str, str]) -> str:
     lines = [f"## {words['unbacked']}", ""]
     for item in flagged:
         reason = words[item.reason]
-        lines.append(f"- {item.cited} — {reason}: “{item.passage}”")
+        cited = _written_whole(item.cited) if item.cited.lower().startswith(("http://", "https://")) else item.cited
+        lines.append(f"- {cited} — {reason}: “{item.passage}”")
     return "\n".join(lines) + "\n"
 
 

@@ -190,12 +190,21 @@ def test_page_identity_names_one_page_for_its_spellings():
     assert page_identity("https://example.org/a#part") == page_identity("https://example.org/a")
     assert page_identity("https://example.org:443/a") == page_identity("https://example.org/a")
     assert page_identity("https://example.org") == page_identity("https://example.org/")
-    # One rule for the text of an address on both sides: an escaped or
-    # typographic apostrophe, and Arabic written escaped or as letters.
+    # One rule for an address on both sides: an escape of a character that
+    # delimits nothing is that character (an apostrophe, a bracket, Arabic
+    # written escaped or as letters), and an escape's hex has one case.
     assert page_identity("https://example.org/O%27Brien") == page_identity("https://example.org/O'Brien")
-    assert page_identity("https://example.org/O’Brien") == page_identity("https://example.org/O'Brien")
+    assert (page_identity("https://en.wikipedia.org/wiki/Mercury_%28planet%29")
+            == page_identity("https://en.wikipedia.org/wiki/Mercury_(planet)"))
     assert (page_identity("https://ar.example.org/wiki/%D9%83%D9%81%D8%A7%D8%A1%D8%A9")
             == page_identity("https://ar.example.org/wiki/كفاءة"))
+    assert page_identity("https://example.org/a%2fb") == page_identity("https://example.org/a%2Fb")
+    # The host: its DNS form, an IPv6 address in one spelling, a default port
+    # written or not.
+    assert page_identity("https://مثال.example/a") == page_identity("https://xn--mgbh0fb.example/a")
+    assert (page_identity("https://[2001:0DB8:0:0::1]:443/study")
+            == page_identity("https://[2001:db8::1]/study"))
+    assert page_identity("http://example.org:80/a") == page_identity("http://example.org/a")
 
 
 def test_negative_control_different_addresses_are_different_pages():
@@ -208,6 +217,36 @@ def test_negative_control_different_addresses_are_different_pages():
     assert page_identity("https://example.org/a%2Fb") != page_identity("https://example.org/a/b")
     assert page_identity("https://example.org/a?id=1") != page_identity("https://example.org/a?id=2")
     assert page_identity("http://example.org/a") != page_identity("https://example.org/a")
+    assert page_identity("https://example.org/a?x=1%26y=2") != page_identity("https://example.org/a?x=1&y=2")
+
+
+@pytest.mark.parametrize(("read", "cited"), [
+    # A separator's look-alike, escaped or written, never becomes the
+    # separator: /chapter／1 is another address (recheck 2, X2).
+    ("https://solar-a.example/chapter/1", "https://solar-a.example/chapter%EF%BC%8F1"),
+    ("https://solar-a.example/chapter/1", "https://solar-a.example/chapter／1"),
+    ("https://solar-a.example/a?x=1&y=2", "https://solar-a.example/a?x=1＆y=2"),
+    # A compatibility form names another address: no NFKC on a path.
+    ("https://solar-a.example/fi", "https://solar-a.example/ﬁ"),
+    # A curled apostrophe is another character in the request.
+    ("https://example.org/O'Brien", "https://example.org/O’Brien"),
+    # An IPv6 address with a port is not another address's last group (X3).
+    ("https://[2001:db8::1]:8443/study", "https://[2001:db8::1:8443]/study"),
+    ("https://[2001:db8::1]:8443/study", "https://[2001:db8::1]/study"),
+])
+def test_an_address_that_only_looks_like_the_page_read_is_another_page(read, cited):
+    from kazma_core.tools.research_citations import page_identity
+
+    assert page_identity(cited) != page_identity(read)
+
+
+def test_an_address_that_cannot_be_parsed_is_only_itself():
+    from kazma_core.tools.research_citations import page_identity
+
+    broken = "https://example.org／chapter/1"  # its host would hold a separator
+    assert page_identity(broken) == page_identity(broken)
+    assert page_identity(broken) != page_identity("https://example.org/chapter/1")
+    assert page_identity("https://example.org:99999/a") != page_identity("https://example.org/a")
 
 
 @pytest.mark.asyncio
@@ -241,12 +280,12 @@ async def test_two_different_final_addresses_are_two_sources(monkeypatch, tmp_pa
 @pytest.mark.parametrize("cited", [
     "([the study]({url})).",                 # a Markdown link
     "(see {url}).",                           # a bare address in prose
-    "(see {curly}).",                         # the model curled the apostrophe
+    "(see <{url}>).",                         # an autolink
     "«{url}»، كما في الدراسة.",               # Arabic quotation marks and comma
 ])
 async def test_a_read_page_with_an_apostrophe_is_the_page_read(monkeypatch, tmp_path, cited):
     real = "https://solar-a.example/O'Brien"
-    text = "Solar panel efficiency " + cited.format(url=real, curly=real.replace("'", "’"))
+    text = "Solar panel efficiency " + cited.format(url=real)
     install(monkeypatch, tmp_path, {A: page(A, SOLAR, final=real), B: page(B, SOLAR.replace("22", "23"))},
             _synthesis(text, [real]))
     result, out = await run(TOPIC)
@@ -262,6 +301,28 @@ async def test_an_arabic_address_cited_as_letters_is_the_escaped_page_read(monke
             _synthesis(passage, []))
     result, out = await run(TOPIC)
     assert "Citations flagged" not in result, _report(out)
+
+
+_STUDY = "Solar panel efficiency in recent field studies has reached about 22 percent "
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("read", "cited", "link"), [
+    ("https://solar-a.example/chapter/1", "https://solar-a.example/chapter%EF%BC%8F1", "[study]({})"),
+    ("https://[2001:db8::1]:8443/study", "https://[2001:db8::1:8443]/study", "[study]({})"),
+    ("https://solar-a.example/study!", "https://solar-a.example/study!", "<{}>"),
+    ("https://solar-a.example/chapter/1", "https://solar-a.example/chapter/1", "[study]({})"),
+    ("https://[2001:db8::1]:8443/study", "https://[2001:db8::1]:8443/study", "[study]({})"),
+], ids=["fullwidth-separator", "ipv6-port", "autolink", "control-path", "control-ipv6"])
+async def test_the_review_and_the_rubric_agree_on_the_page_read(monkeypatch, tmp_path, read, cited, link):
+    """recheck 2, X2-X4: an unread look-alike passed both checks, and a read
+    page cited as an autolink was flagged while the rubric passed it."""
+    install(monkeypatch, tmp_path, {A: page(A, SOLAR, final=read), B: page(B, SOLAR.replace("22", "23"))},
+            _synthesis(_STUDY + link.format(cited), [read]))
+    result, out = await run(TOPIC)
+    same = read == cited
+    assert ("Citations flagged" in result) is not same, _report(out)
+    assert _rubric(out)["checks"]["citations_resolve"] is same
 
 
 @pytest.mark.asyncio
