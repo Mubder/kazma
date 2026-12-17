@@ -36,7 +36,8 @@ __all__ = [
     "CARDED_EFFECTS", "EffectKind", "OUTBOUND_TARGET_FIELDS", "READ_ONLY_ARGUMENTS", "Reach", "SecurityTier",
     "SemanticTier", "UNCARDED_EFFECTS",
     "ToolEffectProfile", "get_effect_profile", "classify_mcp_tool_effect",
-    "DESTINATIONS", "MCP_DESTINATION_FIELDS", "REACH", "destination_fields", "is_read_only", "reach",
+    "DESTINATIONS", "MCP_DESTINATION_FIELDS", "REACH", "destination_defaults",
+    "destination_fields", "is_read_only", "reach",
     "read_only_arguments",
     "requires_semantic_check", "requires_security_approval",
 ]
@@ -628,20 +629,22 @@ def reach(tool_name: str, *, step_kind: str = "", arguments: Any = None) -> Reac
 
 #: Where a call of each tool that reaches outside goes: the argument fields
 #: naming who or what receives it -- recipients, a chat, an issue, an event,
-#: a post, a remote. A call of a tool with none, or a call that names none,
-#: goes "here": the same tool in the same task or turn is the same
-#: destination (``effect_journal.Fence``). A command's destination is the
-#: command. Every tool that may reach outside is declared
-#: (:func:`_destinations_declared`, ``tests/test_outside_actions_run_once.py``).
+#: a post, a remote -- each a parameter the tool takes. A done call is asked
+#: about only within its own turn, plan task or scheduled occurrence, and
+#: there where it goes decides whether a second call is the same work
+#: (``effect_journal.Fence``); a call naming none is compared by its tool. A
+#: command's destination is the command. Every tool that may reach outside is
+#: declared (:func:`_destinations_declared`), each field a parameter of the
+#: tool (``tests/test_outside_actions_run_once.py``).
 DESTINATIONS: dict[str, tuple[str, ...]] = {
     # messages and mail
-    "email_send": ("to", "cc", "bcc", "message_id"),
+    "email_send": ("to", "cc", "message_id"),
     "email_delete": ("message_id",), "email_categorize": ("message_id",),
     "send_message": ("target_id", "backend"),
     "dispatch_notification": ("channel", "recipient_id"),
     "send_file": (), "send_approval_request": (),
-    # the person's calendar
-    "create_event": ("attendees",), "update_event": ("event_id",), "delete_event": ("event_id",),
+    # the person's calendar: a new event has no guests, only the calendar
+    "create_event": (), "update_event": ("event_id",), "delete_event": ("event_id",),
     # GitHub and git remotes
     "git_push": ("remote", "branch"), "git_push_pull": ("remote", "branch"),
     "github_create_issue": (), "github_comment_issue": ("number",),
@@ -658,13 +661,27 @@ DESTINATIONS: dict[str, tuple[str, ...]] = {
     "shell_exec": ("command",), "code_exec": ("code",), "python_exec": ("code",),
 }
 
+#: The value a destination field takes when a call leaves it out: the
+#: tool's own default, so ``send_message(target_id="42")`` and the same with
+#: ``backend="telegram"`` go to one chat.
+_DESTINATION_DEFAULTS: dict[str, dict[str, str]] = {
+    "send_message": {"backend": "telegram"},
+    "git_push": {"remote": "origin"}, "git_push_pull": {"remote": "origin"},
+    "github_create_pr": {"base": "main"},
+}
+
 #: An MCP server's write (its tools are named at run time): the argument
-#: fields that name its destination.
+#: fields that name its destination. A call's field is read without case,
+#: ``_`` or ``-`` (``teamId`` is ``team_id``: ``outside_request._field_name``).
 MCP_DESTINATION_FIELDS: tuple[str, ...] = (
-    "to", "cc", "bcc", "recipient", "recipients", "email", "attendees",
-    "channel", "channel_id", "chat_id", "thread_ts", "user_id", "team_id",
-    "page_id", "database_id", "parent", "block_id",
-    "repo", "repository", "owner", "number", "issue_number", "pull_number", "issue_id", "project_id",
+    "to", "cc", "bcc", "recipient", "recipients", "email", "attendees", "phone", "phone_number",
+    "channel", "channel_id", "chat_id", "thread_ts", "user_id", "team_id", "conversation_id", "recipient_id",
+    "target_id", "space_id", "page_id", "database_id", "parent", "parent_id", "block_id", "document_id",
+    "file_id", "folder_id", "spreadsheet_id", "sheet_id",
+    "repo", "repository", "owner", "number", "issue_number", "pull_number", "issue_id", "issue_key",
+    "ticket_id", "project_id", "project_key", "board_id", "list_id", "card_id",
+    "calendar_id", "event_id", "payment_intent", "charge", "customer", "customer_id", "invoice",
+    "subscription", "account_id",
     "url", "id",
 )
 
@@ -679,6 +696,12 @@ def destination_fields(tool_name: str) -> tuple[str, ...] | None:
     if name.startswith("mcp__"):
         return MCP_DESTINATION_FIELDS
     return None
+
+
+def destination_defaults(tool_name: str) -> dict[str, str]:
+    """The defaults of *tool_name*'s destination fields
+    (:data:`_DESTINATION_DEFAULTS`)."""
+    return dict(_DESTINATION_DEFAULTS.get(tool_name or "", {}))
 
 
 def _destinations_declared(tool_name: str) -> bool:
