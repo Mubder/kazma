@@ -335,7 +335,7 @@ class _EffectJournal:
             return 0
         from kazma_core.spaces.scope import OWNER_SPACE_ID
 
-        spaces = ("", space) if space in ("", OWNER_SPACE_ID) else (space,)
+        spaces = ("", OWNER_SPACE_ID) if space in ("", OWNER_SPACE_ID) else (space,)
         with closing(self._connect()) as conn:
             with conn:
                 cur = conn.execute(
@@ -424,7 +424,7 @@ class _EffectJournal:
         """
         from kazma_core.spaces.scope import OWNER_SPACE_ID
 
-        spaces = ("", space) if space in ("", OWNER_SPACE_ID) else (space,)
+        spaces = ("", OWNER_SPACE_ID) if space in ("", OWNER_SPACE_ID) else (space,)
         rows = conn.execute(
             "SELECT effect_id, request_hash, state, result_json, started_at, completed_at, turn_at, process, "
             "occurrence, destination, answer FROM tool_effects WHERE thread_id = ? AND tool = ? AND space IN ("

@@ -1199,20 +1199,23 @@ async def tool_worker_node(
         def _always_asks(tc: PendingToolCall) -> bool:
             from kazma_core.safety.hitl import ALWAYS_HITL_TOOLS as _ALWAYS
 
-            return tc["name"] in _ALWAYS or _tc_is_git_write(tc) or str(tc.get("id") or "") in _tainted
+            # A done outside action asked again asks too, YOLO included
+            # (_again below: never resent without the person's yes).
+            return (tc["name"] in _ALWAYS or _tc_is_git_write(tc) or str(tc.get("id") or "") in _tainted
+                    or str(tc.get("id") or "") in _again)
 
         # A card this step showed, answered: its answer decides every call
         # the card showed, before -- and whatever -- the classification below
         # says now (a standing approval made while it waited never answers
         # it; 2026-12). The calls are the ones the answer names
         # (``commitment.resume``), else every call the floor cards.
+        _again: dict[str, dict[str, str]] = {}
         _answer = _card_answer(_asked[0]) if hitl_config is not None and allow_interrupt else None
         _named = _calls_answered(_answer)
         # An action outside Kazma already done in this chat runs again only on
         # the person's yes, on a card that says when it ran
         # (effect_journal.done_before). Where no card can be asked, the
         # receipts answer "not run again" (effect_journal.Fence).
-        _again: dict[str, dict[str, str]] = {}
         if allow_interrupt and hitl_config is not None and (
                 bool(hitl_config.get("enabled", True)) or bool(hitl_config.get("yolo"))):
             from kazma_core.agent.effect_journal import done_before
@@ -1717,7 +1720,7 @@ async def tool_worker_node(
             from kazma_core.safety.hitl import ALWAYS_HITL_TOOLS as _ALWAYS_HITL
 
             _batch_always = any(tc["name"] in _ALWAYS_HITL or str(tc.get("id") or "") in _tainted
-                                for tc in danger_tools)
+                                or str(tc.get("id") or "") in _again for tc in danger_tools)
             try:
                 from kazma_core.tools.code_exec import jail_note_for_tool as _jail_note
 
