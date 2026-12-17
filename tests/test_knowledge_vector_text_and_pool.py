@@ -144,12 +144,16 @@ def test_the_write_before_put_the_text_in_the_catalog(real):
 
 
 def test_only_the_metadata_kazma_reads_is_kept(real):
+    """And the model a vector names is the one that made it, whatever the
+    caller wrote."""
     vs = real.index._vector_store_for("api")
     assert vs.index_many([("a", "some text", {"model": "m", "library_id": "api", "document_title": "Secret plan",
                                               "source_url": "https://x", "chunk_index": 3})]) == 1
     assert vs.index("b", "more text", {"model": "m", "section_header": "Secret heading"})
     held = vs._collection.get(ids=["a", "b"], include=["metadatas", "documents"])
-    assert dict(zip(held["ids"], held["metadatas"])) == {"a": {"model": "m", "library_id": "api"}, "b": {"model": "m"}}
+    made = vs.identity
+    assert dict(zip(held["ids"], held["metadatas"])) == {"a": {"model": made, "library_id": "api"},
+                                                         "b": {"model": made}}
     assert held["documents"] == [None, None]
 
 
@@ -493,6 +497,16 @@ def _spy_where(monkeypatch) -> list[Any]:
     return seen
 
 
+def _older_models_vector(vs, embedder) -> None:
+    """A vector another embedder made, as a model switch the repair has not
+    finished leaves one (written as that model wrote it: every write of
+    this build names the model that made it)."""
+    vs._collection.upsert(ids=["api-old"],
+                          embeddings=[vsg._unit(embedder.encode("webhooks retry delivery five times"))],
+                          metadatas=[{"model": "an older model", "library_id": "api"}])
+    vs._one_model = None
+
+
 def _stub_kb(tmp_path, monkeypatch):
     from kazma_core.stores.knowledge import KnowledgeStore
 
@@ -521,8 +535,7 @@ def test_a_collection_of_one_embedder_is_searched_without_a_filter(tmp_path, mon
             # Another embedder's vector arrives (a model switch the repair
             # has not finished): the filter is back, and it is never shown.
             vs = kb.index._vector_store_for("api")
-            vs.index_many([("api-old", "webhooks retry delivery five times", {"model": "an older model",
-                                                                                "library_id": "api"})])
+            _older_models_vector(vs, kb.embedder)
             hits = kb.index.search_sync("webhooks retry delivery", "api")
             assert seen[-1] == {"model": vs.identity}
             assert "api-old" not in [h.chunk_id for h in hits]
@@ -542,8 +555,7 @@ def test_without_the_filter_a_mixed_collection_answers_with_another_embedders_ve
             _seed(kb, "api", ["Webhooks retry delivery five times"])
             kb.index.backfill_vectors(time_budget_s=60)
             vs = kb.index._vector_store_for("api")
-            vs.index_many([("api-old", "webhooks retry delivery five times", {"model": "an older model",
-                                                                                "library_id": "api"})])
+            _older_models_vector(vs, kb.embedder)
             assert "api-old" in [i for i, _s in vs.query("webhooks retry delivery", limit=5, where=None)]
         finally:
             kb.store.close()

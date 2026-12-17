@@ -126,3 +126,28 @@ def test_readiness_never_claims_coverage_for_libraries_it_did_not_measure(monkey
     # The control: a pass that measured every library may say so.
     monkeypatch.setitem(ki._SWEEP["report"], "unmeasured", 0)
     assert ki.vector_readiness()["detail"] == "every chunk has a vector of the active embedder"
+
+
+def test_a_library_whose_scan_outlasts_the_budget_is_still_embedded(kb, monkeypatch):  # noqa: F811
+    """A scan longer than the whole pass found the same missing chunks every
+    pass and embedded none; what a pass found is carried to the next, which
+    embeds it before it measures again."""
+    _seed(kb, "slow", ["Webhooks need a signing secret", "Retries back off exponentially"])
+    _slow_scan(monkeypatch, 11.0)  # one library's scan alone outlasts a 10-second pass
+    passes = [kb.index.backfill_vectors(time_budget_s=10) for _ in range(3)]
+    assert passes[0]["missing"] == 2 and passes[0]["embedded"] == 0 and passes[0]["complete"] is False
+    assert sum(p["embedded"] for p in passes) == 2, [(p["missing"], p["embedded"]) for p in passes]
+    assert passes[-1]["missing"] == 0
+    assert kb.index._carried == []
+
+
+def test_carried_work_of_a_library_made_again_is_not_written_into_it(kb, monkeypatch):  # noqa: F811
+    """The other side: carried chunks belong to the library they were found
+    in; one deleted and made again since is never written into by them."""
+    _seed(kb, "slow", ["Webhooks need a signing secret", "Retries back off exponentially"])
+    _slow_scan(monkeypatch, 11.0)
+    assert kb.index.backfill_vectors(time_budget_s=10)["missing"] == 2
+    kb.index.delete_library("slow")
+    kb.store.create_library("slow", "Slow again")
+    later = kb.index.backfill_vectors(time_budget_s=10)
+    assert later["embedded"] == 0 and kb.index._carried == []

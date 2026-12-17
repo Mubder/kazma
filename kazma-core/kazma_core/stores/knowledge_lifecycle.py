@@ -20,9 +20,11 @@ a library (the Web API, the agent's tool):
   (``KnowledgeStore.owe_removal``) and cleared only once confirmed gone; a
   copy that could not be removed is said in the answer (``complete`` False,
   ``pending``) and retried by every repair pass
-  (:func:`finish_owed_removals`) until it is. The memory copies an older
-  build made are retired by Memory's sweep (M04); nothing writes them any
-  more.
+  (:func:`finish_owed_removals`) until it is. Each removal is decided and
+  done under the library's copies lock (``KnowledgeStore.copies``), by what
+  exists at that moment: a library made again under the id keeps what it
+  holds. The memory copies an older build made are retired by Memory's
+  sweep (M04); nothing writes them any more.
 
 The Knowledge Library works on a single-operator install (decision D1,
 KB-S04): libraries, chunks and crawl jobs are not separated per user, so an
@@ -109,7 +111,7 @@ def delete_library(library_id: str) -> dict[str, Any]:
     """
     from kazma_core.stores.knowledge import get_knowledge_store
     from kazma_core.stores.knowledge_index import get_knowledge_index
-    from kazma_core.stores.knowledge_ingest import delete_provenance
+    from kazma_core.stores.knowledge_ingest import clear_fetched_pages
     from kazma_core.web_acquire.crawl_jobs import active_for_library
 
     store = get_knowledge_store()
@@ -126,9 +128,11 @@ def delete_library(library_id: str) -> dict[str, Any]:
     # rest to the repair pass, never to no one.
     store.owe_removal(library_id, "fetched_pages", generation)
     deleted = get_knowledge_index().delete_library(library_id)  # rows, then vectors (owed there)
-    removed = delete_provenance(library_id)
+    removed = clear_fetched_pages(store, library_id)
     if removed:
-        store.removal_done(library_id, "fetched_pages")
+        store.removal_done(library_id, "fetched_pages", generation)
+    else:  # owed again: a repair pass that ran meanwhile may have cleared it
+        store.owe_removal(library_id, "fetched_pages", generation)
     crawls = _forget_finished_crawls(library_id)
     pending = [row["copy"] for row in store.removals_owed(library_id)]
     if pending:
@@ -141,78 +145,49 @@ def delete_library(library_id: str) -> dict[str, Any]:
             "crawl_jobs_removed": crawls, "complete": not pending, "pending": pending}
 
 
-#: How long a removal of a library that still exists is taken for a delete
-#: in flight; owed longer, its delete died before the library's rows went.
-_IN_FLIGHT_S = 3600.0
+def finish_owed_removals(index: Any) -> dict[str, Any]:
+    """Remove the copies still owed; run by every repair pass after the
+    vector backfill. Blocking.
 
-
-def _owed_since_long_ago(since: str) -> bool:
-    from datetime import UTC, datetime
-
-    try:
-        started = datetime.fromisoformat(since)
-    except ValueError:
-        return True
-    if started.tzinfo is None:
-        started = started.replace(tzinfo=UTC)
-    return (datetime.now(UTC) - started).total_seconds() >= _IN_FLIGHT_S
-
-
-def finish_owed_removals(index: Any, report: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Remove the copies deletes still owe; run by every repair pass after
-    the vector backfill (whose *report* it reads). Blocking.
-
-    For each owed copy, by what exists now under the library's id:
-
-    - the same library: a delete still running (left alone), or one whose
-      process died before the rows went (owed for longer than
-      :data:`_IN_FLIGHT_S`): nothing is owed, the library is still here;
-    - none: the collection is dropped, the folder removed;
-    - another library made since under the same id: its collection and
-      folder are its own now, so only what it does not hold goes -- vectors
-      with no chunk behind them (the backfill removes those, so the vectors
-      are done once it measured that library without failing), and fetched
-      copies of pages it does not hold (``reconcile_provenance``).
+    Each owed copy is removed by the one function that removes it
+    (``KnowledgeIndex.clear_vectors``, ``knowledge_ingest.clear_fetched_pages``),
+    decided and done under the library's copies lock by what exists at
+    that moment under its id: with no library, the whole collection or
+    folder goes; with a library -- made again since, or still the one owed
+    for (a delete in flight, or one whose process died before its rows
+    went), or one whose removed page's copy could not be unlinked -- only
+    what that library does not hold goes, so it is never touched. A copy
+    is cleared only once that removal is confirmed, and only the debt of
+    the generation it was owed for (``removal_done``): a newer delete's,
+    recorded meanwhile, stays owed. A delete whose own removal fails after
+    a pass cleared its debt owes it again.
 
     Returns ``{"finished": n, "owed": [{library_id, copy, attempts, error}]}``.
     A copy still owed is a WARNING at its first failed retry (each delete
     already said it), INFO after.
     """
-    from kazma_core.stores.knowledge_ingest import delete_provenance, reconcile_provenance
+    from kazma_core.stores.knowledge_ingest import clear_fetched_pages
 
     store = index.store
-    coverage = (report or {}).get("coverage") or {}
-    failed_libraries = (report or {}).get("failed") or {}
     out: dict[str, Any] = {"finished": 0, "owed": []}
     for row in store.removals_owed():
-        library_id, copy = row["library_id"], row["copy"]
-        current = store.library_generation(library_id)
-        error = ""
+        library_id, copy, generation = row["library_id"], row["copy"], row["generation"]
         try:
-            if current is not None and current == row["generation"]:
-                if not _owed_since_long_ago(row["since"]):
-                    continue  # the delete that owes it is still running
-                done = True
-            elif copy == "vectors":
-                if current is None:
-                    done = index.drop_vectors(library_id)
-                    error = "" if done else "the vector store could not drop the collection yet"
-                else:
-                    done = library_id in coverage and library_id not in failed_libraries
-                    error = "" if done else "waiting for the repair pass to measure the library made again"
+            if copy == "vectors":
+                done = index.clear_vectors(library_id)
+                error = "" if done else "the vector store could not remove them yet"
             else:
-                done = (delete_provenance(library_id) if current is None
-                        else reconcile_provenance(store, library_id))
+                done = clear_fetched_pages(store, library_id)
                 error = "" if done else "the fetched pages could not be removed yet"
         except (sqlite3.Error, OSError) as exc:  # one copy's failure never stops the others
             done, error = False, f"{type(exc).__name__}: {exc}"
         if done:
-            store.removal_done(library_id, copy)
+            store.removal_done(library_id, copy, generation)
             out["finished"] += 1
             continue
-        attempts = store.removal_failed(library_id, copy, error)
+        attempts = store.removal_failed(library_id, copy, generation, error)
         logger.log(logging.WARNING if attempts == 1 else logging.INFO,
-                   "[knowledge] %s of deleted library %s still not removed (attempt %d): %s",
+                   "[knowledge] %s of library %s still not removed (attempt %d): %s",
                    copy, library_id, attempts, error)
         out["owed"].append({"library_id": library_id, "copy": copy, "attempts": attempts, "error": error})
     if out["finished"]:

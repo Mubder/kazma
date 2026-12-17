@@ -13,7 +13,6 @@ from __future__ import annotations
 import pytest
 from kazma_core.documents.models import BlockType, DocumentBlock, DocumentPage
 from kazma_core.spaces import scope, space_limits
-from kazma_core.stores import knowledge
 from kazma_core.stores.knowledge import KnowledgeSpaceFull
 
 from tests.test_document_knowledge_phase6 import _ir, _setup, _version
@@ -26,7 +25,6 @@ def at_share(tmp_path, monkeypatch):
     repository, store, index, adapter, document = _setup(tmp_path)
     limit = [10**9]
     monkeypatch.setattr(scope, "spaces_enforced", lambda: True)
-    monkeypatch.setattr(knowledge, "_SPACE_BYTES_TTL_S", 0.0)
     monkeypatch.setattr(space_limits, "knowledge_bytes", lambda space, default: limit[0])
     yield repository, store, adapter, document, limit
     store.close()
@@ -86,3 +84,26 @@ def test_putting_back_the_replaced_version_is_never_refused(at_share):
                                             version_id="v1", source_sha256="a" * 64, chunks=chunks,
                                             admit=False)
     assert result["published"] is True
+
+
+def test_a_second_document_at_the_limit_is_refused_by_what_is_committed(at_share):
+    """The space's use is read in the transaction that would publish, from
+    what is committed then: the first document filling the share is seen
+    by the next at once (a measure kept for a minute admitted a second
+    document past a full limit)."""
+    repository, store, adapter, document, limit = at_share
+    text = "signed contract"
+    limit[0] = len(text.encode())
+    assert store.space_used_bytes("tenant-a") == 0  # measured before the first publication
+    assert _index(adapter, _document_ir(repository, document, text, "a1")).ok
+    assert store.space_used_bytes("tenant-a") == limit[0]
+    held = store.count_chunks("docs")
+
+    another = repository.create_document(tenant_id="tenant-a", owner_id="owner", title="Second")
+    refused = _index(adapter, _document_ir(repository, another, "بيانات جديدة", "a2"))
+    assert refused.ok is False and refused.code == "knowledge_storage_full"
+    assert store.count_chunks("docs") == held and store.space_used_bytes("tenant-a") == limit[0]
+
+    # The control: one byte more of share, and the same document goes in.
+    limit[0] += 1
+    assert _index(adapter, _document_ir(repository, another, "بيانات جديدة", "a3")).ok

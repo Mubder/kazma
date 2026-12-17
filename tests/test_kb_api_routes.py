@@ -72,9 +72,17 @@ class _Store:
         self.seen("store.owe_removal")
         self.__dict__.setdefault("owed", {})[(lib_id, copy)] = generation
 
-    def removal_done(self, lib_id, copy):
+    def removal_done(self, lib_id, copy, generation):
         self.seen("store.removal_done")
-        self.__dict__.setdefault("owed", {}).pop((lib_id, copy), None)
+        if self.__dict__.setdefault("owed", {}).get((lib_id, copy)) == generation:
+            self.owed.pop((lib_id, copy))
+
+    # The copies lock and which library holds the id while it is held.
+    def copies(self, lib_id):
+        from contextlib import nullcontext
+
+        self.seen("store.copies")
+        return nullcontext(self.library_generation(lib_id))
 
     def removals_owed(self, lib_id=None):
         self.seen("store.removals_owed")
