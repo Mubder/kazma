@@ -65,6 +65,7 @@ from kazma_core.db.fts5_purge import drop_deleted_rows
 
 __all__ = [
     "KB_FOLD_VERSION",
+    "CopiesBeingRemoved",
     "CopiesHeld",
     "CopiesMoved",
     "HeldPage",
@@ -116,8 +117,16 @@ class KnowledgeLibraryGone(LookupError):
 class CopiesMoved(RuntimeError):
     """A removal's decision no longer stands: the library of its id was made
     again or deleted, or its copies were written, since the remover read it
-    (:meth:`CopiesHeld.confirm`). Nothing was removed; the next pass decides
+    (:meth:`CopiesHeld.removing`). Nothing was removed; the next pass decides
     again, and the removal stays owed until then."""
+
+
+class CopiesBeingRemoved(KnowledgeLibraryGone):
+    """A library's copies are written, or the library is made again, on the
+    thread that is removing them right now (inside
+    :meth:`CopiesHeld.removing`, reached through the reentrant copies lock):
+    refused before anything is written, so the removal never takes what was
+    written (recheck 3, K1/N1)."""
 
 
 class HeldPage(NamedTuple):
@@ -505,13 +514,20 @@ def _open_holds() -> list[CopiesHeld]:
 
 
 def copies_written(library_id: str) -> None:
-    """*library_id*'s copies are being written, or the library was made
-    again, on this thread: every hold of its copies this thread has open is
-    moved (:meth:`CopiesHeld.still`). A remover that held the lock and
-    decided, then reached a writer through the reentrant lock -- a callback,
-    a hook, a nested publication -- would remove what that writer just
-    wrote (recheck 2, N1)."""
+    """*library_id*'s copies are about to be written, or the library made
+    again, on this thread: called before the write. Every hold of its copies
+    this thread has open is moved (:meth:`CopiesHeld.still`): a remover that
+    held the lock and decided, then reached a writer through the reentrant
+    lock -- a callback, a hook, a nested publication -- would remove what
+    that writer just wrote (recheck 2, N1). A hold removing right now
+    (:meth:`CopiesHeld.removing`) refuses the write instead
+    (:class:`CopiesBeingRemoved`): its last check is behind it, so only a
+    write that never happens is safe from it."""
     part = library_name_part(library_id)
+    for held in _open_holds():
+        if held.part == part and held.acting:
+            raise CopiesBeingRemoved(f"the copies of knowledge library {library_id!r} are being removed "
+                                     f"on this thread; nothing was written")
     for held in _open_holds():
         if held.part == part:
             held.moved = True
@@ -521,9 +537,9 @@ class CopiesHeld:
     """One hold of a library's copies lock (:meth:`KnowledgeStore.copies`):
     the library of its id as the hold began (:attr:`generation`, None: none
     exists) -- what a remover decides by -- and whether that decision still
-    stands at the moment of each removal (:meth:`confirm`)."""
+    stands at the moment of each removal (:meth:`removing`)."""
 
-    __slots__ = ("generation", "library_id", "moved", "part", "_store")
+    __slots__ = ("acting", "generation", "library_id", "moved", "part", "_store")
 
     def __init__(self, store: KnowledgeStore, library_id: str, generation: str | None) -> None:
         self._store = store
@@ -531,21 +547,39 @@ class CopiesHeld:
         self.part = library_name_part(library_id)
         self.generation = generation
         self.moved = False
+        self.acting = False
 
     def still(self) -> bool:
         """Whether the decision read as the hold began still stands: no
         writer wrote these copies, and the library was not made again, on
         this thread inside the hold (:func:`copies_written`; another thread
         waits for the lock), and the library of this id is still the one
-        read then (re-read now)."""
-        return not self.moved and self._store.library_generation(self.library_id) == self.generation
+        read then (re-read now). *moved* is read after the re-read: a writer
+        reached while it ran is seen (recheck 3, K1/N1)."""
+        if self.moved:
+            return False
+        made = self._store.library_generation(self.library_id)
+        return not self.moved and made == self.generation
 
-    def confirm(self) -> None:
-        """Right before a removal: raise :class:`CopiesMoved` unless
-        :meth:`still`. Nothing is removed then."""
+    @contextmanager
+    def removing(self) -> Iterator[None]:
+        """The last check and the removal, one step under the copies lock
+        (recheck 3, K1/N1): raise :class:`CopiesMoved` unless :meth:`still`
+        -- nothing is removed then -- and, from the line after that check
+        until the removal ends, refuse every write of these copies and every
+        library made again under the id on this thread
+        (:func:`copies_written` raises :class:`CopiesBeingRemoved`). Another
+        thread waits for the lock. So a writer either comes before the
+        check, which sees it and calls the removal off, or is refused before
+        it writes: never written, then removed."""
         if not self.still():
             raise CopiesMoved(f"the copies of knowledge library {self.library_id!r} changed while "
                               f"their removal was decided")
+        self.acting = True
+        try:
+            yield
+        finally:
+            self.acting = False
 
 
 #: How many times a removal whose decision moved (:class:`CopiesMoved`) is
@@ -555,7 +589,8 @@ _DECIDE_AGAIN = 3
 
 def decided_again(removal: Callable[[], Any]) -> Any:
     """Run *removal* -- one that decides under a hold of a library's copies
-    and confirms before each removal (:meth:`CopiesHeld.confirm`) -- and,
+    and makes each removal one step with its last check
+    (:meth:`CopiesHeld.removing`) -- and,
     when its decision moved, run it again: each time it reads which library
     exists and what it holds anew. The last :class:`CopiesMoved` is raised."""
     for _attempt in range(_DECIDE_AGAIN - 1):
@@ -1082,6 +1117,10 @@ class KnowledgeStore:
         tenant_id = self._current_tenant()
         ceiling = library_ceiling()
         space_limit = self._space_library_limit(tenant_id)
+        # Before the row: a removal this thread holds open decided for
+        # another library (moved), or is removing now (refused, nothing
+        # made; recheck 3, K1/N1).
+        copies_written(lib_id)
         with self._lock:
             conn = self._get_conn()
             try:
@@ -1103,7 +1142,6 @@ class KnowledgeStore:
                 if conn.in_transaction:
                     conn.execute("ROLLBACK")
                 raise
-        copies_written(lib_id)  # a removal this thread holds open decided for another library
         logger.info("[KnowledgeStore] Created library %r tenant=%s", lib_id, tenant_id)
         return self.get_library(lib_id)  # type: ignore[return-value]
 
@@ -1217,11 +1255,11 @@ class KnowledgeStore:
         acts: a writer writes only into the generation it was admitted for
         (:meth:`writing_copies`); a remover removes a vector or a fetched
         page only when the library existing now does not hold it, and a
-        whole collection or folder only when none exists -- and confirms,
-        right before each removal, that what it decided by still stands
-        (:meth:`CopiesHeld.confirm`): the lock is reentrant, and a writer
+        whole collection or folder only when none exists -- and checks, as
+        one step with each removal, that what it decided by still stands
+        (:meth:`CopiesHeld.removing`): the lock is reentrant, and a writer
         this thread reached inside the hold, or a library made again here,
-        moved it."""
+        moved it, or is refused while the removal runs."""
         with copies_lock(library_id):
             held = CopiesHeld(self, library_id, self.library_generation(library_id))
             holds = _open_holds()
@@ -1238,7 +1276,8 @@ class KnowledgeStore:
         was deleted (or deleted and made again) since -- nothing is
         written then. Every hold of these copies this thread has open is
         moved (:func:`copies_written`): a removal decided there never
-        removes what is written here."""
+        removes what is written here, and one removing right now refuses
+        the write (:class:`CopiesBeingRemoved`)."""
         with self.copies(library_id) as held:
             if held.generation is None or held.generation != generation:
                 raise KnowledgeLibraryGone(

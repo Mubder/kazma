@@ -1383,8 +1383,9 @@ def _drop_provenance(library_id: str, url: str, store: Any = None) -> None:
     lock (``KnowledgeStore.copies``). A copy that cannot be deleted is a
     WARNING and owed: the repair pass removes every copy whose page the
     library does not hold (:func:`clear_fetched_pages`), and clears the
-    debt only once it did. A decision that no longer stands at the unlink
-    (``CopiesHeld.confirm``) is made again (``knowledge.decided_again``)."""
+    debt only once it did. A decision that no longer stands at the unlink,
+    checked as one step with it (``CopiesHeld.removing``), is made again
+    (``knowledge.decided_again``)."""
     import sqlite3
 
     from kazma_core.stores.knowledge import CopiesMoved, decided_again
@@ -1395,8 +1396,8 @@ def _drop_provenance(library_id: str, url: str, store: Any = None) -> None:
         with store.copies(library_id) as hold:
             if hold.generation is None or store.holds_page(library_id, url):
                 return
-            hold.confirm()
-            _provenance_file(library_id, url).unlink(missing_ok=True)
+            with hold.removing():
+                _provenance_file(library_id, url).unlink(missing_ok=True)
 
     try:
         decided_again(drop)
@@ -1475,10 +1476,10 @@ def _remove_unheld_copies(store: Any, library_id: str, *, before: float | None =
     copy is written (:func:`_store_page`), so a copy being written now is
     never taken, and with no library at all nothing is touched -- its
     delete removes the folder (:func:`clear_fetched_pages`). Each unlink
-    first confirms the decision still stands (``CopiesHeld.confirm``): a
-    page this thread wrote inside the hold, or the library made again,
-    raises ``CopiesMoved`` there (the caller decides again). Raises what
-    the store or the folder raises."""
+    is one step with its check that the decision still stands
+    (``CopiesHeld.removing``): a page this thread wrote inside the hold, or
+    the library made again, raises ``CopiesMoved`` there (the caller
+    decides again). Raises what the store or the folder raises."""
     from kazma_core.workspace.real_paths import own_files
 
     folder = _provenance_dir(library_id)
@@ -1494,8 +1495,8 @@ def _remove_unheld_copies(store: Any, library_id: str, *, before: float | None =
             try:
                 if before is not None and path.stat().st_mtime >= before:
                     continue
-                hold.confirm()
-                path.unlink()
+                with hold.removing():
+                    path.unlink()
                 gone += 1
             except FileNotFoundError:
                 continue
@@ -1534,8 +1535,9 @@ def clear_fetched_pages(store: Any, library_id: str) -> bool:
     hold (:func:`_remove_unheld_copies`) -- a library made again under the
     id keeps its own. Decided and done under the library's copies lock
     (``KnowledgeStore.copies``); a decision that no longer stands at the
-    removal (``CopiesHeld.confirm``) removes nothing and is made again
-    (``knowledge.decided_again``). True when nothing stale is left; a
+    removal, checked as one step with it (``CopiesHeld.removing``), removes
+    nothing and is made again (``knowledge.decided_again``). True when
+    nothing stale is left; a
     failure is a WARNING and False (the removal stays owed)."""
     import shutil
 
@@ -1548,8 +1550,8 @@ def clear_fetched_pages(store: Any, library_id: str) -> bool:
             if not folder.exists():
                 return True
             if hold.generation is None:
-                hold.confirm()
-                shutil.rmtree(folder)
+                with hold.removing():
+                    shutil.rmtree(folder)
                 return True
             return _remove_unheld_copies(store, library_id)[1]
 

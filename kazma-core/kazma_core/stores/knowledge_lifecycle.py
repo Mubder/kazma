@@ -22,10 +22,12 @@ a library (the Web API, the agent's tool):
   ``pending``) and retried by every repair pass
   (:func:`finish_owed_removals`) until it is. Each removal is decided and
   done under the library's copies lock (``KnowledgeStore.copies``), by what
-  exists at that moment, and confirmed right before it removes
-  (``CopiesHeld.confirm``): a library made again under the id keeps what it
-  holds. The memory copies an older build made are retired by Memory's
-  sweep (M04); nothing writes them any more.
+  exists at that moment, and checked again as one step with the removal
+  (``CopiesHeld.removing``): a library made again under the id keeps what
+  it holds, and one made again on the removing thread while the removal
+  runs is refused before it writes (``CopiesBeingRemoved``). The memory
+  copies an older build made are retired by Memory's sweep (M04); nothing
+  writes them any more.
 - **A delete acts on the library it read** (recheck 2, X1): the generation
   read first is carried through the documents it unindexes, the rows it
   deletes (checked in every batch) and the finished crawls it forgets. A

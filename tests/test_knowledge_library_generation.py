@@ -117,8 +117,10 @@ def test_a_repair_never_removes_what_a_library_made_again_meanwhile_holds(kb, mo
 # The copies lock is reentrant: a remover that read "no library" (or which
 # pages the library holds) could reach a writer on its own thread -- a hook,
 # a callback, a nested publication -- and then remove what that writer had
-# just written (recheck 2, N1 and K1). Each removal now confirms, right
-# before it removes, that its decision still stands.
+# just written (recheck 2, N1 and K1). Each removal's last check and the
+# removal are now one step (``CopiesHeld.removing``): a writer reached while
+# the check reads is seen and calls the removal off, and one reached after
+# it, while the removal runs, is refused before it writes (recheck 3).
 
 
 def _left_by_its_delete(kb, monkeypatch, copy: str) -> None:
@@ -133,22 +135,9 @@ def _left_by_its_delete(kb, monkeypatch, copy: str) -> None:
         assert knowledge_lifecycle.delete_library("docs")["pending"] == [copy]
 
 
-@pytest.mark.parametrize("copy", ["vectors", "fetched_pages"])
-def test_a_library_made_again_inside_a_removal_keeps_its_copies(kb, monkeypatch, copy):
-    _left_by_its_delete(kb, monkeypatch, copy)
-    real_generation = kb.store.library_generation
-
-    def made_again_inside(library_id):
-        found = real_generation(library_id)
-        monkeypatch.setattr(kb.store, "library_generation", real_generation)
-        assert found is None  # the removal has decided: no library, the whole copy goes
-        _add_page(kb, url=URL + "/new", text=NEW_PAGE)  # on this thread, inside its hold
-        return found
-
-    monkeypatch.setattr(kb.store, "library_generation", made_again_inside)
-    # The drop decided on "no library" is refused at the drop, and decided
-    # again by the library there now: only what it does not hold goes.
-    assert knowledge_lifecycle.finish_owed_removals(kb.index) == {"finished": 1, "owed": []}
+def _kept_by_the_library_made_again(kb, copy: str) -> None:
+    """The library made again keeps its words, vectors and fetched page; the
+    old library's copy went (only what the new one does not hold)."""
     assert kb.store.fts_search("hyacinth", "docs") and kb.index.search_sync("hyacinth gateway", "docs")
     rows = _client().collections["kazma_kb_docs"].rows
     assert rows, "the new library's vectors were dropped"
@@ -158,6 +147,77 @@ def test_a_library_made_again_inside_a_removal_keeps_its_copies(kb, monkeypatch,
     else:
         assert not knowledge_ingest._provenance_file("docs", URL).exists(), "the old library's page stayed"
     assert kb.store.removals_owed() == []
+
+
+@pytest.mark.parametrize("at_read", [1, 2, 3], ids=["read-1", "read-2", "read-3"])
+@pytest.mark.parametrize("copy", ["vectors", "fetched_pages"])
+def test_a_library_made_again_inside_a_removal_keeps_its_copies(kb, monkeypatch, copy, at_read):
+    """A writer on the removal's own thread makes the library again and
+    stores a page while the removal reads which library exists -- at its
+    decision (read 1) or at its last check right before the drop (read 2;
+    the old removal read a third time between the two checks of a drop).
+    The read answers what it found before the writer ran (no library), as a
+    callback inside the read would. The last check read ``moved`` before it
+    read the generation, so a writer reached by that read was never seen,
+    and the drop took the fresh folder or collection (recheck 3, K1/N1)."""
+    _left_by_its_delete(kb, monkeypatch, copy)
+    real_generation = kb.store.library_generation
+    reads: list[str | None] = []
+
+    def made_again_inside(library_id):
+        found = real_generation(library_id)
+        reads.append(found)
+        if len(reads) == at_read:
+            monkeypatch.setattr(kb.store, "library_generation", real_generation)
+            assert found is None  # what the removal decides by: no library, the whole copy goes
+            _add_page(kb, url=URL + "/new", text=NEW_PAGE)  # on this thread, inside its hold
+        return found
+
+    monkeypatch.setattr(kb.store, "library_generation", made_again_inside)
+    assert knowledge_lifecycle.finish_owed_removals(kb.index) == {"finished": 1, "owed": []}
+    monkeypatch.setattr(kb.store, "library_generation", real_generation)
+    if len(reads) < at_read:
+        # The removal read fewer times than this: nothing was made again,
+        # and the whole copy went.
+        assert kb.store.library_generation("docs") is None
+        assert "kazma_kb_docs" not in _client().collections and not _folder(kb).exists()
+        return
+    _kept_by_the_library_made_again(kb, copy)
+
+
+@pytest.mark.parametrize("copy", ["vectors", "fetched_pages"])
+def test_a_library_made_again_while_the_removal_runs_is_refused_before_it_writes(kb, monkeypatch, copy):
+    """The other order: the writer is reached after the last check, inside
+    the drop itself. It is refused before it writes anything -- no library
+    row, no page, no copy -- so the drop never takes what was written; it
+    could only have been written, then dropped (recheck 3, K1/N1)."""
+    from kazma_core.stores.knowledge import CopiesBeingRemoved
+
+    _left_by_its_delete(kb, monkeypatch, copy)
+    refused: list[BaseException] = []
+
+    def write_first(real):
+        def removal(*args, **kwargs):
+            try:
+                _add_page(kb, url=URL + "/new", text=NEW_PAGE)  # on this thread, inside the drop
+            except CopiesBeingRemoved as exc:
+                refused.append(exc)
+            return real(*args, **kwargs)
+        return removal
+
+    with monkeypatch.context() as hooked:
+        if copy == "vectors":
+            hooked.setattr(_Client, "delete_collection", write_first(_Client.delete_collection))
+        else:
+            hooked.setattr(shutil, "rmtree", write_first(shutil.rmtree))
+        assert knowledge_lifecycle.finish_owed_removals(kb.index) == {"finished": 1, "owed": []}
+    assert len(refused) == 1, "the writer wrote inside the drop, and the drop took it"
+    assert kb.store.library_generation("docs") is None and not kb.store.fts_search("hyacinth", "docs")
+    assert "kazma_kb_docs" not in _client().collections and not _folder(kb).exists()
+    # The control: the same writer once the removal is done stores its page.
+    _add_page(kb, url=URL + "/new", text=NEW_PAGE)
+    assert kb.store.fts_search("hyacinth", "docs") and _client().collections["kazma_kb_docs"].rows
+    assert knowledge_ingest._provenance_file("docs", URL + "/new").exists()
 
 
 @pytest.mark.parametrize("copy", ["vectors", "fetched_pages"])

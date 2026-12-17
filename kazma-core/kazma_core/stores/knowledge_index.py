@@ -427,7 +427,9 @@ class KnowledgeIndex:
         library at all nothing is touched -- its delete removes the whole
         collection (:meth:`clear_vectors`). A failing collection raises, and
         a decision that no longer stands at the removal raises
-        :class:`~kazma_core.stores.knowledge.CopiesMoved` (nothing removed)."""
+        :class:`~kazma_core.stores.knowledge.CopiesMoved` (nothing removed):
+        the last check and the removal are one step
+        (``CopiesHeld.removing``)."""
         ids = [str(i) for i in ids if i]
         if not ids:
             return 0
@@ -440,8 +442,8 @@ class KnowledgeIndex:
             vs = self._vector_store_for(library_id)
             if not vs.available:
                 return 0
-            held.confirm()
-            return vs.delete_many(gone)
+            with held.removing():
+                return vs.delete_many(gone)
 
     def _retire_vectors(self, library_id: str, ids: Any, what: str) -> None:
         """:meth:`_remove_unheld_vectors`, best effort: a collection that
@@ -734,8 +736,9 @@ class KnowledgeIndex:
         library made again under the id keeps its own). Decided and done
         under the library's copies lock (``KnowledgeStore.copies``), so a
         library made again while it runs is never erased; a decision that
-        no longer stands at the removal (``CopiesHeld.confirm``) removes
-        nothing and is made again (``knowledge.decided_again``). True only
+        no longer stands at the removal, checked as one step with it
+        (``CopiesHeld.removing``), removes nothing and is made again
+        (``knowledge.decided_again``). True only
         when confirmed; a failure is a WARNING and False (the removal stays
         owed)."""
         try:
@@ -767,8 +770,11 @@ class KnowledgeIndex:
         """Drop the collection of a library that no longer exists; True only
         when it is confirmed gone. Under its copies lock (:meth:`clear_vectors`),
         and only while *held* (the hold that found no library) still stands
-        at the drop: else :class:`~kazma_core.stores.knowledge.CopiesMoved`
-        and nothing is dropped.
+        at the drop, checked as one step with it (``CopiesHeld.removing``:
+        a writer reached while the check reads is seen, one reached during
+        the drop is refused): else
+        :class:`~kazma_core.stores.knowledge.CopiesMoved` and nothing is
+        dropped.
 
         The collection is opened when this process never used it: dropping
         only a cached one left every library deleted after a restart, before
@@ -777,17 +783,16 @@ class KnowledgeIndex:
         collection is not there (:func:`chroma_local.collection_on_disk`:
         an install with no vector store at all has nothing to remove).
         """
-        held.confirm()
-        vs = self._vector_stores.pop(library_id, None) or self._open_vector_store(library_id)
-        held.confirm()
-        try:
-            if vs.drop():
-                logger.info("[KnowledgeIndex] dropped the meaning vectors of library %s", library_id)
-                return True
-        except Exception as exc:  # Chroma raises its own types
-            logger.warning("[KnowledgeIndex] could not drop the meaning vectors of library %s (%s: %s); "
-                           "the removal stays owed", library_id, type(exc).__name__, exc)
-            return False
+        with held.removing():
+            vs = self._vector_stores.pop(library_id, None) or self._open_vector_store(library_id)
+            try:
+                if vs.drop():
+                    logger.info("[KnowledgeIndex] dropped the meaning vectors of library %s", library_id)
+                    return True
+            except Exception as exc:  # Chroma raises its own types
+                logger.warning("[KnowledgeIndex] could not drop the meaning vectors of library %s (%s: %s); "
+                               "the removal stays owed", library_id, type(exc).__name__, exc)
+                return False
         if chroma_local.collection_on_disk(self._persist_dir, self._collection_name(library_id)) is False:
             return True
         logger.warning("[KnowledgeIndex] the meaning vectors of library %s were not dropped: the vector "
