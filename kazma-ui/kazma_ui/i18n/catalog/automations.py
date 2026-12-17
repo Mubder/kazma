@@ -51,8 +51,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
               "(Settings → Account). Kazma only reads for it: web search, the Knowledge Library and memory. "
               "It never sends, changes, deletes or runs anything, and nothing it is asked is written to memory.",
         "ar": "يستطيع وكيل آخر يتحدث A2A أن يسأل كاظمه، بعد تسجيل الدخول بأحد رموز API الخاصة بك "
-              "(الإعدادات ← الحساب). يقرأ كاظمه له فقط: البحث في الويب ومكتبة المعرفة والذاكرة. "
-              "لا يرسل ولا يغيّر ولا يحذف ولا يشغّل شيئًا، ولا يُكتب شيء مما يُسأل عنه في الذاكرة.",
+              "(الإعدادات ← الحساب). تقرأ كاظمه له فقط: البحث في الويب ومكتبة المعرفة والذاكرة. "
+              "لا ترسل ولا تغيّر ولا تحذف ولا تشغّل شيئًا، ولا يُكتب شيء مما يُسأل عنه في الذاكرة.",
     },
     "settings.a2a_card": {"en": "Its agent card:", "ar": "بطاقة الوكيل:"},
     "settings.a2a_saved": {"en": "Saved: agent-to-agent", "ar": "حُفظ: من وكيل إلى وكيل"},

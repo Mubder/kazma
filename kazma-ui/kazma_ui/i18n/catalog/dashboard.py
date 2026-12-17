@@ -312,7 +312,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Clear the saved steps of every chat? The chats and their messages stay, and each continues from its messages. Approvals waiting in any chat are cancelled. This cannot be undone.",
     },
     "dashboard.confirm_delete_session": {
-        "ar": "حذف المحادثة «{title}»؟ تُحذف رسائلها وخطواتها المحفوظة، ويبقى في الذاكرة ما تعلّمه كاظمه منها.",
+        "ar": "حذف المحادثة «{title}»؟ تُحذف رسائلها وخطواتها المحفوظة، ويبقى في الذاكرة ما تعلّمته كاظمه منها.",
         "en": "Delete the chat “{title}”? Its messages and saved steps are deleted. What Kazma remembered from it stays in memory.",
     },
     "dashboard.confirm_restore": {
@@ -876,7 +876,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Spend and counts only: no one's chat or text.",
     },
     "dashboard.spend_people_kazma": {
-        "ar": "عمل كاظمه نفسه",
+        "ar": "عمل كاظمه نفسها",
         "en": "Kazma's own work",
     },
     "dashboard.spend_people_owner": {
@@ -1228,6 +1228,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "problems.resolved.observer": {
         "en": "It closes when the outside observer sees Kazma healthy again.",
-        "ar": "تُغلق عندما يرى المراقب الخارجي أن كاظمه سليم مجدداً.",
+        "ar": "تُغلق عندما يرى المراقب الخارجي أن كاظمه سليمة مجدداً.",
     },
 }

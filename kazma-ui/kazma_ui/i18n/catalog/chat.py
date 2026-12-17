@@ -28,7 +28,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "What the model thought before answering. It is not part of the answer.",
     },
     "chat.restarting_notice": {
-        "ar": "يُعاد تشغيل كاظمه. سيظهر الرد كاملًا في هذه المحادثة عند عودته.",
+        "ar": "يُعاد تشغيل كاظمه. سيظهر الرد كاملًا في هذه المحادثة عند عودتها.",
         "en": "Kazma is restarting. The full answer will appear in this chat when it is back.",
     },
     # A turn a restart cut, ended when its chat was archived
@@ -57,7 +57,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     # turn as them. Nobody answers it; Kazma closes it as denied.
     "chat.approve_asker_left": {
         "ar": ("لا يمكن الإجابة عن طلب الموافقة هذا: صاحبه ({name}) لم يعد قادرًا على العمل في هذه المساحة. "
-               "أغلقه كاظمه مرفوضًا، ولم يُنفَّذ شيء مما طلبه."),
+               "أغلقته كاظمه مرفوضًا، ولم يُنفَّذ شيء مما طلبه."),
         "en": ("This approval cannot be answered: the person it is for ({name}) can no longer act in this "
                "space. Kazma closed it as denied, and nothing it asked for ran."),
     },
@@ -162,7 +162,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Delete chat",
     },
     "chat.delete_chat_body": {
-        "ar": "حذف هذه المحادثة؟ لا يمكن التراجع عن ذلك. تُحذف معها خطواتها المحفوظة في السفر عبر الزمن. ما تعلّمه كاظمه منها يبقى في ذاكرته إلا إذا اخترت المربع أدناه.",
+        "ar": "حذف هذه المحادثة؟ لا يمكن التراجع عن ذلك. تُحذف معها خطواتها المحفوظة في السفر عبر الزمن. ما تعلّمته كاظمه منها يبقى في ذاكرتها إلا إذا اخترت المربع أدناه.",
         "en": "Delete this chat? This cannot be undone. Its saved Time Travel steps are deleted with it. What Kazma learned from it stays in its memory unless you tick the box below.",
     },
     "chat.delete_chat_confirm": {
@@ -170,7 +170,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Delete",
     },
     "chat.delete_chat_forget": {
-        "ar": "انسَ أيضًا ما تعلّمه كاظمه من هذه المحادثة",
+        "ar": "انسَ أيضًا ما تعلّمته كاظمه من هذه المحادثة",
         "en": "Also forget what Kazma learned from this chat",
     },
     "chat.delete_chat_done": {
@@ -178,11 +178,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Chat deleted",
     },
     "chat.delete_chat_forgot": {
-        "ar": "حُذفت المحادثة ونُسي ما تعلّمه كاظمه منها",
+        "ar": "حُذفت المحادثة ونُسي ما تعلّمته كاظمه منها",
         "en": "Chat deleted, and what Kazma learned from it forgotten",
     },
     "chat.delete_chat_nothing_held": {
-        "ar": "حُذفت المحادثة. لم يكن كاظمه يتذكر شيئًا منها.",
+        "ar": "حُذفت المحادثة. لم تكن كاظمه تتذكر شيئًا منها.",
         "en": "Chat deleted. Kazma held no memories of it.",
     },
     "chat.delete_chat_failed": {
@@ -190,11 +190,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Delete failed",
     },
     "chat.memory_off_title": {
-        "ar": "ألا يتذكر كاظمه هذه المحادثة؟",
+        "ar": "ألا تتذكر كاظمه هذه المحادثة؟",
         "en": "Don't remember this chat?",
     },
     "chat.memory_off_body": {
-        "ar": "يتوقف كاظمه عن تذكر الرسائل الجديدة في هذه المحادثة ولا يستعمل ذاكرته فيها، وينسى ما يتذكره منها الآن. المحادثة نفسها تبقى كما هي.",
+        "ar": "تتوقف كاظمه عن تذكر الرسائل الجديدة في هذه المحادثة ولا تستعمل ذاكرتها فيها، وتنسى ما تتذكره منها الآن. المحادثة نفسها تبقى كما هي.",
         "en": "Kazma stops remembering new messages in this chat and does not use its memory in it, and forgets what it already remembers from it. The chat itself stays as it is.",
     },
     "chat.memory_off_confirm": {
@@ -204,7 +204,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "chat.memory_off_indicator": {"ar": "الذاكرة متوقفة", "en": "Memory off"},
     "chat.memory_choice": {"ar": "لا تتذكر هذه المحادثة", "en": "Don't remember this chat"},
     "chat.memory_choice_set": {
-        "ar": "لن يتذكر كاظمه هذه المحادثة · تذكّرها",
+        "ar": "لن تتذكر كاظمه هذه المحادثة · تذكّرها",
         "en": "Kazma won't remember this chat · Remember it",
     },
     # While the choice is on its way to the server, and when it did not get there.
@@ -230,15 +230,15 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Your memory choice for this chat was not saved, so your message was not sent. Try the memory choice again, then send.",
     },
     "chat.memory_off_done": {
-        "ar": "لن يتذكر كاظمه هذه المحادثة",
+        "ar": "لن تتذكر كاظمه هذه المحادثة",
         "en": "Kazma won't remember this chat",
     },
     "chat.memory_on_title": {
-        "ar": "يتذكر كاظمه هذه المحادثة من جديد؟",
+        "ar": "تتذكر كاظمه هذه المحادثة من جديد؟",
         "en": "Remember this chat again?",
     },
     "chat.memory_on_body": {
-        "ar": "يتذكر كاظمه الرسائل الجديدة في هذه المحادثة من جديد. ما نسيه يبقى منسيًا.",
+        "ar": "تتذكر كاظمه الرسائل الجديدة في هذه المحادثة من جديد. ما نسيته يبقى منسيًا.",
         "en": "Kazma remembers new messages in this chat again. What it forgot stays forgotten.",
     },
     "chat.memory_on_confirm": {
@@ -246,7 +246,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Remember",
     },
     "chat.memory_on_done": {
-        "ar": "يتذكر كاظمه هذه المحادثة من جديد",
+        "ar": "تتذكر كاظمه هذه المحادثة من جديد",
         "en": "Kazma remembers this chat again",
     },
     "chat.archive": {
@@ -1437,7 +1437,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     # The card's notes: the same words as kazma_core/safety/card_notes.py
     # NOTE_TEXT (tests/test_outside_text_fetch.py holds them equal).
     "chat.hitl_note_outside_fetch": {
-        "ar": "هذا العنوان جاء من نص قرأه كاظمه، لا منك ولا من نتيجة بحث: {host}",
+        "ar": "هذا العنوان جاء من نص قرأته كاظمه، لا منك ولا من نتيجة بحث: {host}",
         "en": "This address came from text Kazma read, not from you or a search result: {host}",
     },
     "chat.hitl_note_outside_memory": {
@@ -1525,7 +1525,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "inside a handle or beside digits",
     },
     "chat.hitl_note_forget_kind_id": {
-        "ar": "في اسم أو معرّف يحفظه كاظمه",
+        "ar": "في اسم أو معرّف تحفظه كاظمه",
         "en": "in a name or id Kazma keeps",
     },
     "chat.hitl_note_forget_kind_other_alphabet": {
@@ -1545,7 +1545,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Too many forms to show here: narrow the request, or answer this card in Kazma's web chat, which lists every form it forgets.",
     },
     "chat.hitl_note_forget_turn_facts": {
-        "ar": "كل ذكرى تُنسى تُنسى معها الحقائق التي تعلّمها كاظمه من رسالتها.",
+        "ar": "كل ذكرى تُنسى تُنسى معها الحقائق التي تعلّمتها كاظمه من رسالتها.",
         "en": "Each memory forgotten takes with it the facts its message taught.",
     },
     "chat.hitl_note_forget_examples_web": {
@@ -2002,7 +2002,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": 'Share with {name}',
     },
     "chat.move_err_turn_running": {
-        "ar": 'كاظمه يرد في هذه المحادثة. انقلها بعد أن ينتهي.',
+        "ar": 'كاظمه ترد في هذه المحادثة. انقلها بعد أن تنتهي.',
         "en": 'Kazma is answering in this chat. Move it when it is done.',
     },
     "chat.move_err_approval": {
@@ -2058,17 +2058,17 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": 'It moves to the shared space: everyone in that space can read it.',
     },
     "chat.move_memory_note": {
-        "ar": "نقل المحادثة ينقل الحوار نفسه. ما تذكّره كاظمه منها يبقى حيث قيل، ومن الآن يتذكر ما تقوله في المساحة الجديدة. وإخراج محادثة من مساحة مشتركة يجعل تلك المساحة تنساها.",
+        "ar": "نقل المحادثة ينقل الحوار نفسه. ما تذكّرته كاظمه منها يبقى حيث قيل، ومن الآن تتذكر ما تقوله في المساحة الجديدة. وإخراج محادثة من مساحة مشتركة يجعل تلك المساحة تنساها.",
         "en": "Moving a chat moves the conversation. What Kazma remembered from it stays where it was said, and from now on it remembers what you say in the new space. Taking a chat out of a shared space makes that space forget it.",
     },
     # What does not come along, and what Kazma kept beside the chat, said
     # once, for the direction it moves in.
     "chat.move_share_note": {
-        "ar": "وتذهب معها الملفات التي شاركها كاظمه فيها. ولا تأتي معها خطوات السفر عبر الزمن ولا الأفكار ولا بطاقات الموافقة، ولن يستطيع كاظمه فتح الملفات التي أرفقتها: أرفقها من جديد. وتبقى المسودات والتذكيرات والمهام المجدولة في مساحتك.",
+        "ar": "وتذهب معها الملفات التي شاركتها كاظمه فيها. ولا تأتي معها خطوات السفر عبر الزمن ولا الأفكار ولا بطاقات الموافقة، ولن تستطيع كاظمه فتح الملفات التي أرفقتها: أرفقها من جديد. وتبقى المسودات والتذكيرات والمهام المجدولة في مساحتك.",
         "en": "The files Kazma shared in it go with it. Its Time Travel steps, thoughts and approval cards do not come along, and Kazma can no longer open files you attached to it: attach them again. Drafts, reminders and scheduled tasks stay in your own space.",
     },
     "chat.move_take_out_note": {
-        "ar": "وتأتي معها الملفات التي شاركها كاظمه فيها. ولا تأتي معها خطوات السفر عبر الزمن ولا الأفكار ولا بطاقات الموافقة، ولن يستطيع كاظمه فتح الملفات التي أرفقتها: أرفقها من جديد. وتُزال مسوداتها وعمليات البحث على الويب التي أجريتها فيها من المساحة المشتركة (وتبقى القديمة التي حُفظت قبل أن يسجّل كاظمه محادثتها)، وتبقى تقارير البحث العميق فيها لأنها من ملفاتها. أما التذكيرات والمهام المجدولة التي حجزتها منها فتأتي معك.",
+        "ar": "وتأتي معها الملفات التي شاركتها كاظمه فيها. ولا تأتي معها خطوات السفر عبر الزمن ولا الأفكار ولا بطاقات الموافقة، ولن تستطيع كاظمه فتح الملفات التي أرفقتها: أرفقها من جديد. وتُزال مسوداتها وعمليات البحث على الويب التي أجريتها فيها من المساحة المشتركة (وتبقى القديمة التي حُفظت قبل أن تسجّل كاظمه محادثتها)، وتبقى تقارير البحث العميق فيها لأنها من ملفاتها. أما التذكيرات والمهام المجدولة التي حجزتها منها فتأتي معك.",
         "en": "The files Kazma shared in it come with it. Its Time Travel steps, thoughts and approval cards do not come along, and Kazma can no longer open files you attached to it: attach them again. Its drafts and the web searches you made in it are removed from the shared space (older ones, kept before Kazma noted their chat, stay); deep research reports stay there, they are files of the space. The reminders and scheduled tasks you booked in it come with you.",
     },
     "chat.move_err_swarm": {

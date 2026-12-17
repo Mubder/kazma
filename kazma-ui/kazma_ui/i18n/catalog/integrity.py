@@ -10,7 +10,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
               "Low integrity level (security.tool_integrity), and it never runs them at its own "
               "level instead. Nothing was changed. Try again in a moment.",
         "ar": "لم يعمل {tool}: تعذّر على كاظمه قراءة مفتاح تشغيل الأدوات بمستوى السلامة "
-              "المنخفض في Windows (security.tool_integrity)، وهو لا يشغّلها بمستواه هو بدلاً من "
+              "المنخفض في Windows (security.tool_integrity)، وهي لا تشغّلها بمستواها هي بدلاً من "
               "ذلك. لم يتغيّر شيء. حاول مرة أخرى بعد قليل.",
     },
     "integrity.refused.unlabelled": {
@@ -43,8 +43,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "integrity.check.off": {
         "en": "Tools run at Kazma's own integrity level (security.tool_integrity is off): only "
               "Kazma's own checks keep them out of its install.",
-        "ar": "تعمل الأدوات بمستوى سلامة كاظمه نفسه (security.tool_integrity متوقف): لا يمنعها "
-              "من تثبيت كاظمه إلا فحوص كاظمه نفسه.",
+        "ar": "تعمل الأدوات بمستوى سلامة كاظمه نفسها (security.tool_integrity متوقف): لا يمنعها "
+              "من تثبيت كاظمه إلا فحوص كاظمه نفسها.",
     },
     "integrity.check.on": {
         "en": "Tools run at Windows' Low integrity level: Windows refuses them every write to "
@@ -105,14 +105,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
               "runs a tool at its own level instead. Run `kazma setup integrity --check`. Nothing "
               "was changed.",
         "ar": "لم يعمل {tool}: تقول علامة هذا الجهاز إن أدوات كاظمه تعمل بمستوى السلامة المنخفض في "
-              "Windows، لكن المفتاح security.tool_integrity لا يُقرأ مفعّلًا. ولا يشغّل أداة بمستواه هو "
+              "Windows، لكن المفتاح security.tool_integrity لا يُقرأ مفعّلًا. ولا تشغّل أداة بمستواها هي "
               "بدلاً من ذلك. شغّل `kazma setup integrity --check`. لم يتغيّر شيء.",
     },
     "integrity.refused.peer": {
         "en": "Refused: this request comes from a program below Kazma's own integrity level on "
               "this computer (one of its tools at Low integrity).",
         "ar": "مرفوض: يأتي هذا الطلب من برنامج على هذا الحاسوب بمستوى سلامة أدنى من مستوى كاظمه "
-              "(إحدى أدواته بالمستوى المنخفض).",
+              "(إحدى أدواتها بالمستوى المنخفض).",
     },
     "integrity.refused.git": {
         "en": "This project's git configuration names a program git would run ({settings}). Kazma's "

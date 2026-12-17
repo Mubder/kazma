@@ -36,7 +36,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     _S + "close_keep": _w("Close for now", "إغلاق الآن"),
     _S + "close_stay": _w("Go on", "متابعة"),
     _S + "close_discard": _w("Discard what I typed", "تجاهل ما كتبته"),
-    _S + "err_kazma": _w("Kazma did not answer. Try again.", "لم يُجب كاظمه. حاول مرة أخرى."),
+    _S + "err_kazma": _w("Kazma did not answer. Try again.", "لم تُجب كاظمه. حاول مرة أخرى."),
     # 1
     _S + "search_label": _w("Which provider?", "أي مزوّد؟"),
     _S + "search_ph": _w("Search, or paste a key", "ابحث أو الصق مفتاحًا"),

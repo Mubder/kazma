@@ -1090,7 +1090,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "The swarm engine did not load, so the task was not recorded or run. The server log names the cause.",
     },
     "swarm.metadata_set_by_kazma": {
-        "ar": "هذه المفاتيح في البيانات الوصفية يضعها كاظمه لا الطلب: {keys}. لم تُسجَّل المهمة ولم تُشغَّل.",
+        "ar": "هذه المفاتيح في البيانات الوصفية تضعها كاظمه لا الطلب: {keys}. لم تُسجَّل المهمة ولم تُشغَّل.",
         "en": "These metadata keys are set by Kazma, not by a request: {keys}. The task was not recorded or run.",
     },
     "swarm.not_yours": {

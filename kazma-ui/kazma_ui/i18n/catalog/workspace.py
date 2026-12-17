@@ -229,7 +229,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "GitHub's status could not be read",
     },
     "workspace.git_status_failed": {
-        "ar": "تعذّرت قراءة حالة Git. تحقق من أن كاظمه يعمل ثم حدّث الصفحة.",
+        "ar": "تعذّرت قراءة حالة Git. تحقق من أن كاظمه تعمل ثم حدّث الصفحة.",
         "en": "The Git status could not be read. Check that Kazma is running, then refresh.",
     },
     "workspace.gh_no_repo_body": {
@@ -887,7 +887,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Kazma may now use {path}.",
     },
     "workspace.extra_roots_removed": {
-        "ar": "لم يعد كاظمه يستخدم {path} دون استئذان.",
+        "ar": "لم تعد كاظمه تستخدم {path} دون استئذان.",
         "en": "Kazma no longer uses {path} without asking.",
     },
     "workspace.extra_roots_save_failed": {
@@ -911,7 +911,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Projects folder",
     },
     "workspace.home.explanation": {
-        "ar": "مساحة عمل كاظمه هي المجلد الذي يُنشئ فيه مشاريعك ويستنسخها إليه. ويجب أن يكون خارج مجلد تثبيت كاظمه نفسه.",
+        "ar": "مساحة عمل كاظمه هي المجلد الذي تُنشئ فيه مشاريعك وتستنسخها إليه. ويجب أن يكون خارج مجلد تثبيت كاظمه نفسها.",
         "en": "Kazma's workspace is the folder where it creates and clones your projects. It must be outside Kazma's own install.",
     },
     "workspace.home.default_is": {
@@ -975,7 +975,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "inside the install",
     },
     "workspace.home.inside_title": {
-        "ar": "مساحة عمل كاظمه داخل مجلد تثبيته",
+        "ar": "مساحة عمل كاظمه داخل مجلد تثبيتها",
         "en": "Kazma's workspace is inside its own install",
     },
     "workspace.home.inside_body": {
@@ -1023,19 +1023,19 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "A file has that name.",
     },
     "workspace.home.problem.inside_install": {
-        "ar": "إنه داخل مجلد تثبيت كاظمه نفسه: ستعمل أدوات كاظمه داخل شيفرته العاملة.",
+        "ar": "إنه داخل مجلد تثبيت كاظمه نفسها: ستعمل أدوات كاظمه داخل شيفرتها العاملة.",
         "en": "It is inside Kazma's own install: Kazma's tools would work in its running code.",
     },
     "workspace.home.problem.holds_install": {
-        "ar": "مجلد تثبيت كاظمه نفسه موجود داخله.",
+        "ar": "مجلد تثبيت كاظمه نفسها موجود داخله.",
         "en": "Kazma's own install is inside it.",
     },
     "workspace.home.problem.holds_data": {
-        "ar": "إنه مجلد بيانات كاظمه أو يحتويه (قواعد بياناته وأسراره).",
+        "ar": "إنه مجلد بيانات كاظمه أو يحتويه (قواعد بياناتها وأسرارها).",
         "en": "It is, or holds, Kazma's data folder (its databases and secrets).",
     },
     "workspace.home.problem.inside_data": {
-        "ar": "إنه داخل مجلد بيانات كاظمه (قواعد بياناته وأسراره).",
+        "ar": "إنه داخل مجلد بيانات كاظمه (قواعد بياناتها وأسرارها).",
         "en": "It is inside Kazma's data folder (its databases and secrets).",
     },
     "workspace.home.problem.own_space": {
@@ -1047,7 +1047,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "This space has no project folder of its own yet: ask its admin to choose one.",
     },
     "workspace.home.problem.space_folder_refused": {
-        "ar": "لا يمكن استخدام مجلد مشروع هذه المساحة الآن (لم يعد موجودًا، أو يقود إلى مجلد يُبقيه كاظمه منفصلًا): اطلب من مديرها اختياره من جديد.",
+        "ar": "لا يمكن استخدام مجلد مشروع هذه المساحة الآن (لم يعد موجودًا، أو يقود إلى مجلد تُبقيه كاظمه منفصلًا): اطلب من مديرها اختياره من جديد.",
         "en": "This space's project folder cannot be used now (it is gone, or leads into a folder Kazma keeps apart): ask its admin to choose it again.",
     },
     "workspace.new_project_hint": {
