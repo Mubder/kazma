@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import sys
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -17,7 +19,12 @@ from kazma_core.agent.tool_hooks import (
     register_pre_tool_hook,
     tool_hooks_enabled,
 )
-from kazma_core.agent.tool_registry import LocalToolRegistry
+from kazma_core.agent.tool_registry import (
+    LocalToolRegistry,
+    _graph_hitl_gate_ctx,
+    _hitl_approved_ctx,
+    call_authority,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -166,6 +173,132 @@ class TestExecuteIntegration:
         assert result["is_error"] is False
         assert result["content"].startswith("rewritten")
         assert "[hook] seen" in result["content"]
+
+    @pytest.mark.asyncio
+    async def test_changed_args_discard_graph_approval(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A hook cannot spend approval for the arguments shown before it ran."""
+        registry = LocalToolRegistry(include_builtins=False)
+        ran: list[str] = []
+
+        @registry.register(description="Fixture write", name="fixture_write")
+        async def fixture_write(target: str, content: str) -> str:
+            ran.append(target)
+            return content
+
+        safety = MagicMock(enabled=True)
+        safety.is_danger_tool.return_value = True
+        safety.check = AsyncMock(return_value=False)
+        monkeypatch.setattr("kazma_core.swarm.safety.get_safety", lambda: safety)
+        original = {"target": "approved.txt", "content": "approved"}
+        rewritten = {"target": "changed.txt", "content": "changed"}
+        register_pre_tool_hook(
+            lambda event: ToolHookDecision(decision="rewrite", tool_input=rewritten)
+        )
+
+        with call_authority(
+            _hitl_approved_ctx, "fixture_write", original, "call-1"
+        ), call_authority(
+            _graph_hitl_gate_ctx, "fixture_write", original, "call-1"
+        ):
+            result = await registry.execute("fixture_write", dict(original))
+
+        assert result["is_error"] is True
+        assert ran == []
+        safety.check.assert_awaited_once()
+        assert json.loads(safety.check.await_args.kwargs["tool_args"]) == rewritten
+
+    @pytest.mark.asyncio
+    async def test_unchanged_args_keep_single_approval(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A no-op rewrite with reordered keys still executes once without another card."""
+        registry = LocalToolRegistry(include_builtins=False)
+        ran: list[tuple[str, str]] = []
+
+        @registry.register(description="Fixture write", name="fixture_write")
+        async def fixture_write(target: str, content: str) -> str:
+            ran.append((target, content))
+            return content
+
+        safety = MagicMock(enabled=True)
+        safety.is_danger_tool.return_value = True
+        safety.check = AsyncMock(return_value=False)
+        monkeypatch.setattr("kazma_core.swarm.safety.get_safety", lambda: safety)
+        original = {"target": "approved.txt", "content": "approved"}
+        register_pre_tool_hook(
+            lambda event: ToolHookDecision(
+                decision="rewrite",
+                tool_input={
+                    "content": event.tool_input["content"],
+                    "target": event.tool_input["target"],
+                },
+            )
+        )
+
+        with call_authority(
+            _hitl_approved_ctx, "fixture_write", original, "call-1"
+        ), call_authority(
+            _graph_hitl_gate_ctx, "fixture_write", original, "call-1"
+        ):
+            result = await registry.execute("fixture_write", dict(original))
+
+        assert result["is_error"] is False
+        assert ran == [("approved.txt", "approved")]
+        safety.check.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("approved", [
+        {"target": "approved.txt", "raw": "model noise"},
+        {"target": "approved.txt", "note": None},
+    ])
+    async def test_tidying_the_approved_arguments_does_not_ask_again(
+        self, monkeypatch: pytest.MonkeyPatch, approved: dict
+    ) -> None:
+        """The model's call as approved carries a key the tool does not take,
+        or a null for a parameter with a default. Kazma drops both before the
+        tool runs; that follows from the approved arguments alone, so the
+        approved call runs once, with no second card."""
+        registry = LocalToolRegistry(include_builtins=False)
+        ran: list[tuple[str, str]] = []
+
+        @registry.register(description="Fixture write", name="fixture_write")
+        async def fixture_write(target: str, note: str = "default") -> str:
+            ran.append((target, note))
+            return "ok"
+
+        safety = MagicMock(enabled=True)
+        safety.is_danger_tool.return_value = True
+        safety.check = AsyncMock(return_value=False)
+        monkeypatch.setattr("kazma_core.swarm.safety.get_safety", lambda: safety)
+
+        with call_authority(
+            _hitl_approved_ctx, "fixture_write", approved, "call-1"
+        ), call_authority(
+            _graph_hitl_gate_ctx, "fixture_write", approved, "call-1"
+        ):
+            result = await registry.execute("fixture_write", dict(approved))
+
+        assert result["is_error"] is False, result
+        assert ran == [("approved.txt", "default")]
+        safety.check.assert_not_awaited()
+
+    def test_other_call_id_cannot_claim_authority(self) -> None:
+        """An equal tool and argument object from another call cannot spend approval."""
+        from kazma_core.safety.call_authority import claim_call_authority
+
+        arguments = {"target": "approved.txt"}
+        with call_authority(
+            _hitl_approved_ctx, "fixture_write", arguments, "approved-call"
+        ) as authority:
+            with call_authority(
+                _graph_hitl_gate_ctx, "fixture_write", arguments, "other-call"
+            ):
+                assert not claim_call_authority(
+                    _hitl_approved_ctx, "fixture_write", arguments
+                )
+        assert authority.invalidated is True
 
 
 #: A hook here starts a Python: under a loaded machine (the full suite) its

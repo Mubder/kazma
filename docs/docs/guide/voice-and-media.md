@@ -145,7 +145,7 @@ it and falls back to OpenAI then Groq.
 
 | Provider | Key | Needs | Notes |
 |---|---|---|---|
-| OpenAI Whisper | `openai` | Provider card / `OPENAI_API_KEY` | Default; robust across languages. |
+| OpenAI | `openai` | Provider card / `OPENAI_API_KEY` | Default; `gpt-transcribe` (`whisper-1` stops on 2027-02-26). A chosen model OpenAI no longer serves is not sent. |
 | Groq Whisper | `groq` | Provider card / `GROQ_API_KEY` | Fastest; great for real-time. |
 | Cohere | `cohere` | Provider card / `COHERE_API_KEY` | Arabic model when language is `ar`. |
 | NVIDIA Speech NIM | `nvidia` | `voice.stt_base_url` + key | Not the LLM integrate URL. |
@@ -156,7 +156,7 @@ it and falls back to OpenAI then Groq.
 | Provider | Key | Needs | Notes |
 |---|---|---|---|
 | Edge TTS | `edgetts` | nothing | **Free, no key** — the default. |
-| OpenAI | `openai` | `OPENAI_API_KEY` | High-quality neural voices. |
+| OpenAI | `openai` | `OPENAI_API_KEY` | `tts-1`. OpenAI stops its speech models on 2027-01-06: from that day it is not offered, and a saved OpenAI voice is read by the first of Edge TTS, Kokoro, Coqui or NVIDIA the install has. Settings → Voice and the web chat say so. |
 | NVIDIA NIM | `nvidia` | `NVIDIA_API_KEY` | |
 | Kokoro (local) | `kokoro` | local install | On-device. |
 | Coqui (local) | `coqui` | local install | On-device. |
@@ -172,6 +172,11 @@ it and falls back to OpenAI then Groq.
 
 > If STT is not configured (no key / disabled), an inbound voice note returns
 > a friendly fallback message instead of failing silently.
+
+Once [Spaces](spaces.md) is on, a voice note belongs to its sender's **Images and
+voice** switch (Settings → People), on every chat app: with it off the note is
+not downloaded or transcribed, the sender is told once in their language, and
+no reply of theirs is spoken.
 
 ---
 

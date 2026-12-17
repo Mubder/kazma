@@ -316,7 +316,7 @@ class MajlisProtocol:
         if formality == FormalityLevel.VERY_FORMAL:
             return "سمو، نعم تفضلوا. جاهزين لخدمتكم"
         elif formality == FormalityLevel.FORMAL:
-            return "سيدي/سيدتي، تفضلوا. أنا جاهز لمساعدتكم"
+            return "سيدي/سيدتي، تفضلوا. أنا جاهزة لمساعدتكم"
         return "أهلاً! تفضل، شسوي لك؟"
 
     def _transition_to_transaction(self, text: str, formality: FormalityLevel) -> str:
@@ -324,7 +324,7 @@ class MajlisProtocol:
         if formality == FormalityLevel.VERY_FORMAL:
             return "تفضلوا، نحن جاهزين لخدمتكم. كيف نقدر نساعدكم؟"
         elif formality == FormalityLevel.FORMAL:
-            return "تفضلوا، أنا جاهز. شتسوى؟"
+            return "تفضلوا، أنا جاهزة. شتسوى؟"
         return "تمام، تفضل! شسوي لك؟"
 
     def _generate_farewell(self, formality: FormalityLevel) -> str:

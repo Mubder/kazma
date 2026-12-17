@@ -225,16 +225,15 @@ after.
 
 | Variable | Default | Prod required? | Purpose |
 |----------|---------|----------------|---------|
-| `OPENAI_API_KEY` | unset | One provider key | OpenAI-compatible key; also used for the `dall-e` image-gen backend. |
+| `OPENAI_API_KEY` | unset | One provider key | OpenAI-compatible key; also used for the `dall-e` image-gen backend (OpenAI GPT Image). |
 | `KAZMA_API_KEY` | unset | Fallback | Generic API key fallback. |
 | `KAZMA_PROVIDER` | unset | Optional boot | Provider id at startup. |
 | `KAZMA_MODEL` | unset | Optional boot | Model id at startup. |
 | `ANTHROPIC_API_KEY` | unset | For Claude | Native Anthropic Messages API (`anthropic_llm.py`). |
 | `AZURE_OPENAI_ENDPOINT` / `AZURE_OPENAI_API_KEY` / `AZURE_OPENAI_DEPLOYMENT` / `AZURE_OPENAI_API_VERSION` | unset | For Azure | Azure OpenAI (`azure_llm.py`). |
 | `AWS_REGION` / `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | unset | For Bedrock | AWS Bedrock via standard boto3 credential chain (`bedrock_llm.py`). |
-| `STABILITY_API_KEY` | unset | Optional | Stability SDXL image-gen backend. |
 | `FAL_KEY` | unset | Optional | Flux image-gen backend (FAL.ai). |
-| `KAZMA_IMAGE_PROVIDER` | unset | Optional | Force an image backend (`pollinations`/`dall-e`/`stability`/`flux`); default `auto`. |
+| `KAZMA_IMAGE_PROVIDER` | unset | Optional | The image backend (`pollinations`/`dall-e`/`flux`) for a picture asked for with `auto` or no backend; default `auto`, the first with a key. A backend named in the call wins. |
 | `KAZMA_STRICT_TOOLS` | unset (off) | No | `1` stamps OpenAI `function.strict: true` on closed tool schemas (all properties required; optionals are `T \| null`). Default is closed objects with `additionalProperties: false` only — local / Anthropic / Gemini often 400 on `strict`. |
 | `KAZMA_LLM_STREAM` | on | No | `0` falls back to blocking `chat()` (no token SSE). |
 | `KAZMA_TOOL_HOOKS` | on | No | `0` disables PreToolUse / PostToolUse (in-process and command). Empty `agent.hooks.*` lists are a no-op. Hooks cannot skip HITL. |
@@ -264,7 +263,7 @@ after.
 | `KAZMA_DEMO_MODE` | unset | **No** | Demo fixtures — never enable in real prod. |
 | `KAZMA_MEMORY_ENFORCE_TENANT` | unset | Multi-tenant only | When `1`/`true` -- and always under `KAZMA_PRODUCTION=1` or multi-user -- every `/api/memory` route scopes reads, counts, id-keyed mutations, undo tokens, hygiene and graph-clear by the request-scoped tenant (set by the auth middleware from verified JWT/opaque-session claims). Unset outside production and multi-user = single-tenant `default`. |
 | `KAZMA_MEMORY_STATE_ROLE` | unset (`mirror`) | Multi-replica only | `primary` makes the Postgres state backend the recall SoT (fail-closed if down — no silent SQLite). Dense search is pgvector fused with ILIKE. Do **not** enable until `python scripts/reconcile_memory_mirror.py --dry-run` reports no dead-in-mirror / only-in-mirror rows. |
-| `KAZMA_PGVECTOR` | auto when a Postgres DSN is set | No | `0` keeps sqlite-vec even if Postgres is on, without checking the server. Unset = pgvector auto-select from `KAZMA_DATABASE_URL` / `memory.backends.state.url`, used only if that Postgres ships the `vector` extension (checked at boot; `postgres:16-alpine` does not). Explicit Qdrant in Settings still wins. |
+| `KAZMA_PGVECTOR` | auto when a Postgres DSN is set | No | `0` keeps sqlite-vec even if Postgres is on, without checking the server. Unset = pgvector auto-select from `KAZMA_DATABASE_URL` / `memory.backends.state.url`, used only if that Postgres ships the `vector` extension (checked at boot; the compose files' `postgres:18.7-alpine` does not). Explicit Qdrant in Settings still wins. |
 | `KAZMA_WORKSPACE_ROOT` | unset | Multi-project hardening | When set, a workspace picked in the UI (Switch Repo, the path picker) must live under this directory. It is also a base under which cloned workspaces may be deleted. |
 | `KAZMA_WORKSPACE_HOME` | `~/kazma-workspace` | No | Where the projects folder is when the setting `workspace.home` names none: the folder where Kazma creates and clones your projects ([Your workspace](../guide/your-workspace)). The setting wins; setup asks for it. The test suite sets it to a folder of its own; the container image uses the default `/home/kazma/kazma-workspace` (the compose volume `kazma_projects`). Never inside Kazma's install or its data folder. Replaces `KAZMA_CLONE_DIR` (2026-12-01): clones land in the projects folder. |
 | `KAZMA_CLONE_DIR` | (none) | No | Retired (2026-12-01): clones land in the projects folder (`KAZMA_WORKSPACE_HOME`, the setting `workspace.home`). While it is set, Kazma says so with a WARNING at each start, and clones already under it stay deletable from the Workspace page. |

@@ -57,7 +57,7 @@ _WORDS: dict[str, tuple[str, str]] = {
                 "لا تحوي الخزنة شيئاً مختوماً بعد: أول كتابة فيها تختم الفحص بهذا المفتاح."),
     "wrong": ("This is not the key the vault was written with: Kazma refuses every vault write with it. "
               "Set the right key in the .env and reload.",
-              "ليس هذا المفتاح الذي كُتبت به الخزنة: يرفض كاظمه كل كتابة في الخزنة به. "
+              "ليس هذا المفتاح الذي كُتبت به الخزنة: ترفض كاظمه كل كتابة في الخزنة به. "
               "اضبط المفتاح الصحيح في ملف .env وأعد التحميل."),
     "stale": ("The key opens the vault's secrets but not its key check: the check may be stale. "
               "`kazma vault check-key --reseal` seals it again with this key.",
@@ -77,7 +77,7 @@ _WORDS: dict[str, tuple[str, str]] = {
                   "vault's key, so it refuses every vault write with it. If you are sure it is the right key, "
                   "`kazma vault check-key --reseal --force` seals its check; otherwise set the right key in the "
                   ".env and reload.",
-                  "يفتح المفتاح بعض أسرار الخزنة لا أكثرها: لا يستطيع كاظمه أن يعرف أهو مفتاح الخزنة، فيرفض كل "
+                  "يفتح المفتاح بعض أسرار الخزنة لا أكثرها: لا تستطيع كاظمه أن تعرف أهو مفتاح الخزنة، فترفض كل "
                   "كتابة في الخزنة به. إن كنت متأكداً أنه المفتاح الصحيح فالأمر "
                   "`kazma vault check-key --reseal --force` يختم فحصه؛ وإلا فاضبط المفتاح الصحيح في ملف .env "
                   "وأعد التحميل."),
@@ -87,7 +87,7 @@ _WORDS: dict[str, tuple[str, str]] = {
                  "فأعد الأمر مع --force."),
     "reload": ("A Kazma that is running keeps refusing vault writes until it is reloaded "
                "(kazma_guard.py --reload --when-idle).",
-               "يبقى كاظمه العامل يرفض الكتابة في الخزنة حتى يُعاد تحميله "
+               "تبقى كاظمه العاملة ترفض الكتابة في الخزنة حتى يُعاد تحميلها "
                "(kazma_guard.py --reload --when-idle)."),
 }
 

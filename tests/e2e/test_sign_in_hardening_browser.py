@@ -429,7 +429,14 @@ def test_an_invitation_by_email_joins_with_a_second_factor(lang, monkeypatch):
             pg.wait_for_function(
                 "(id) => fetch('/api/people').then(r => r.json()).then(d => d.people.find(p => p.id === id))"
                 ".then(p => p.second_factor === false)", arg=person["id"], timeout=20000)
-            kinds = [e["kind"] for e in identity.read_registry()["events"] if e.get("account") == person["id"]]
+            # The reset is recorded just after the account changes: read the
+            # record once it is there, not at the instant the page shows it.
+            deadline = time.monotonic() + 20
+            while True:
+                kinds = [e["kind"] for e in identity.read_registry()["events"] if e.get("account") == person["id"]]
+                if kinds and kinds[-1] == "second_factor_reset" or time.monotonic() > deadline:
+                    break
+                time.sleep(0.1)
             assert "chat_apps_paused" in kinds and kinds[-1] == "second_factor_reset", kinds
         finally:
             browser.close()

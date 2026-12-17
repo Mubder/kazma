@@ -1,6 +1,6 @@
 """Every journaled chat frame names the turn it belongs to.
 
-KNOWN_GAPS, "Most chat frames do not say which turn they belong to": token,
+A known gap until 2026-09-26, "Most chat frames do not say which turn they belong to": token,
 tool, status and heartbeat frames were journaled without a turn id -- three
 frames of sixty in a measured replay had one -- so every client filed them
 under "the current turn", and correctness hung on knowing where one turn ends.

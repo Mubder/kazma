@@ -14,7 +14,7 @@ outage.
 The warning shipped once and was rolled back on 2026-09-17, bundled with the
 vault tripwire, because main was red and only one of the two could be cleared
 of causing it. Neither was: the red runs were a 15-second teardown tax
-(``379ca476``), and ``KNOWN_GAPS`` records the tripwire as *wrongly* reverted.
+(``379ca476``), so the tripwire was *wrongly* reverted (re-landed 2026-09-25).
 This file is the part that was missing the first time — a test, so the next
 person deciding whether it is load-bearing can read one instead of guessing.
 

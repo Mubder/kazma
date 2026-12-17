@@ -96,6 +96,22 @@ function world(pageBuild, live, { visible = true } = {}) {
       (await w.mod.startBuildWatch().check()) === false && w.toasts.length === 0);
   }
 
+  // A save the server could not read asks whether this tab is outdated:
+  // now, even after the notice was shown, and without a toast of its own.
+  {
+    const w = world("aaa", { commit: "bbb" });
+    const watch = w.mod.startBuildWatch();
+    await watch.check();
+    check("an outdated tab knows it", (await watch.outdated()) === true && w.toasts.length === 1);
+    check("asked through the signed-in route", w.asked.every((u) => u === "/api/build"));
+  }
+  {
+    const same = world("aaa", { commit: "aaa" });
+    check("control: a current tab is not outdated", (await same.mod.startBuildWatch().outdated()) === false);
+    const down = world("aaa", null);
+    check("control: no answer is not outdated", (await down.mod.startBuildWatch().outdated()) === false);
+  }
+
   if (fail) { console.log(fail + " failed"); process.exit(1); }
   console.log("all passed");
 })();

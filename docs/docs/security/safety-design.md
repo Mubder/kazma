@@ -150,13 +150,17 @@ Around the fence:
 ## 5. Kazma's own data is not the agent's
 
 - **Kazma's stores and secret files are off limits to tools.** Every tool
-  that touches a path -- file tools, the SQL tools, `python_exec`,
-  `shell_exec`, research readers -- asks the same rule and refuses Kazma's
-  databases, its `.env` files, the vault and backup copies, naming the tool
-  that reads the data properly instead. A path is judged by the file it
-  opens, not by how it is spelled: a Windows short name, a trailing dot, a
-  link or a junction, a wildcard. A command that reads, copies or archives a
-  whole folder is refused when that folder holds one of Kazma's files.
+  that takes a path -- file tools, the SQL tools, `shell_exec`'s arguments,
+  research readers -- asks the same rule and refuses Kazma's databases, its
+  `.env` files, the vault and backup copies, naming the tool that reads the
+  data properly instead. A path is judged by the file it opens, not by how
+  it is spelled: a Windows short name, a trailing dot, a link or a junction,
+  a wildcard. A command that reads, copies or archives a whole folder is
+  refused when that folder holds one of Kazma's files. `python_exec` is
+  judged by what its code spells out: a store's name, or a path to one, is
+  refused before it runs. In a container Kazma's folders show empty; on the
+  machine itself, a path the code builds as it runs is not seen
+  ([Known gaps](https://github.com/KazmaAI/kazma/blob/main/docs/KNOWN_GAPS.md)).
 - **Kazma's configuration is read-only to tools.** `kazma.yaml`,
   `kazma.local.yaml`, the permissions file and the configuration Kazma keeps
   in its data folder can be read, but no tool may change them -- not the
@@ -257,10 +261,14 @@ A quoted JSON member whose key is a credential label is masked in both.
 
 ## 6. Risky work runs boxed in
 
-- **Code.** `python_exec` runs in a Docker container with no network,
-  read-only mounts, limits on memory and processes, and the snippet's own
-  restricted builtins; a cloud microVM (E2B) is available for code that is
-  genuinely untrusted. `shell_exec` runs only allowlisted programs, refuses
+- **Code.** `python_exec` runs in a Docker container whenever Docker is
+  present, with no network, read-only mounts, limits on memory and
+  processes, and the snippet's own restricted builtins. Without Docker it
+  runs on the machine itself, unless the install requires a container
+  (production, multi-user mode, `KAZMA_CODE_EXEC_DOCKER=force`,
+  `kazma setup policy --container-required on`, or anyone but the admin once
+  Spaces is on); then it is refused. A cloud microVM
+  (E2B) is available for code that is genuinely untrusted. `shell_exec` runs only allowlisted programs, refuses
   their flags that start other programs, runs only git's reading and local
   commands (an allowlist), refuses a tar archive on another machine, and
   keeps paths in the workspace. A saved web page is a note in the research

@@ -90,16 +90,12 @@
     "use strict";
     if (typeof window.kazmaSave === "function") return;
 
+    // The server's reason in words (error_words.js: a sentence, a list of
+    // problems, or FastAPI's validation list, worded in the page's language).
     function _reason(body, res) {
-        if (body && typeof body === "object") {
-            var r = body.detail || body.error || body.message || body.reason;
-            if (Array.isArray(r) && r.length) {
-                // FastAPI validation errors: [{loc, msg, type}, ...]
-                return r.map(function (x) { return (x && x.msg) || String(x); }).join("; ");
-            }
-            if (typeof r === "string" && r) return r;
-        }
-        return "HTTP " + res.status;
+        var status = "HTTP " + res.status;
+        if (typeof window.kazmaErrorText !== "function") return status;
+        return window.kazmaErrorText(body && typeof body === "object" ? body : null, status);
     }
 
     window.kazmaSave = async function (url, init) {
@@ -236,7 +232,7 @@
                 "Open Kazma at {origin} to sign in: the provider sends you back there.",
                 { origin: String(data.origin) });
         }
-        return (data && (data.error || data.detail)) || fallback || "";
+        return window.kazmaErrorText(data, fallback || "");
     };
 
     /* The words for a sign-in the callback refused or that failed, by its

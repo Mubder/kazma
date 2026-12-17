@@ -34,6 +34,7 @@ const sandbox = {
   },
 };
 vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync(path.join(dir, "error_words.js"), "utf8"), sandbox);
 vm.runInContext(fs.readFileSync(path.join(dir, "providers.js"), "utf8"), sandbox);
 vm.runInContext("var ProvidersManager = window.ProvidersManager;", sandbox);
 vm.runInContext(fs.readFileSync(path.join(dir, "settings_provider_setup.js"), "utf8"), sandbox);

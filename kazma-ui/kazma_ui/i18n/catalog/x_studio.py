@@ -35,6 +35,13 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "x_studio.note_start": {"en": "Publication date (UTC)", "ar": "تاريخ النشر بالتوقيت العالمي"},
     "x_studio.note_end": {"en": "Valid through (UTC)", "ar": "آخر يوم للصلاحية بالتوقيت العالمي"},
     "x_studio.note_add": {"en": "Add note", "ar": "إضافة ملاحظة"},
+    # The one rule for a note, said in the form and checked before Save
+    # (editorial.Note refuses anything else).
+    "x_studio.note_rule": {"en": "Every note needs a title, public text and both dates. The valid-through date is on or after the publication date and within one year.", "ar": "تحتاج كل ملاحظة إلى عنوان ونص عام وتاريخين. يكون آخر يوم للصلاحية في تاريخ النشر أو بعده وخلال سنة واحدة."},
+    "x_studio.note_needs_title": {"en": "Approved note {index}: add a title.", "ar": "الملاحظة المعتمدة {index}: أضف عنوانًا."},
+    "x_studio.note_needs_text": {"en": "Approved note {index}: add the public text.", "ar": "الملاحظة المعتمدة {index}: أضف النص العام."},
+    "x_studio.note_needs_dates": {"en": "Approved note {index}: choose both the publication date and the valid-through date.", "ar": "الملاحظة المعتمدة {index}: اختر تاريخ النشر وآخر يوم للصلاحية."},
+    "x_studio.note_dates_range": {"en": "Approved note {index}: the valid-through date must be on or after the publication date and within one year.", "ar": "الملاحظة المعتمدة {index}: يجب أن يكون آخر يوم للصلاحية في تاريخ النشر أو بعده وخلال سنة واحدة."},
     "x_studio.editorial_choose": {"en": "Select up to six notes for this draft. Dates use UTC. Writing preferences never count as evidence.", "ar": "اختر حتى ست ملاحظات لهذه المسودة. التواريخ بالتوقيت العالمي. لا تُستخدم تفضيلات الكتابة كأدلة."},
     "x_studio.editorial_changed": {"en": "A selected note changed or was withdrawn. Clear the selection and review the current list.", "ar": "تغيّرت ملاحظة مختارة أو سُحب اعتمادها. امسح الاختيار وراجع القائمة الحالية."},
     "x_studio.clear_notes": {"en": "Clear selected notes", "ar": "مسح اختيار الملاحظات"},
@@ -396,11 +403,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "x_studio.case_normal": {"en": "Standard priority", "ar": "أولوية عادية"},
     "x_studio.case_due": {"en": "Due", "ar": "الموعد"},
     "x_studio.reading": {
-        "ar": "ما زال كاظمه يقرأ إشارات أقدم، فربما طلب أحد إيقاف الردود. يمكن اعتماد الردود بعد أن ينتهي.",
+        "ar": "ما زالت كاظمه تقرأ إشارات أقدم، فربما طلب أحد إيقاف الردود. يمكن اعتماد الردود بعد أن تنتهي.",
         "en": "Kazma is still reading older mentions, in case someone asked to stop. Replies can be approved once it has finished.",
     },
     "x_studio.reading_stopped": {
-        "ar": "توقف كاظمه عن قراءة الإشارات الأقدم منذ أكثر من ساعة. لا يمكن اعتماد الردود حتى تُقرأ.",
+        "ar": "توقفت كاظمه عن قراءة الإشارات الأقدم منذ أكثر من ساعة. لا يمكن اعتماد الردود حتى تُقرأ.",
         "en": "Kazma stopped reading older mentions over an hour ago. Replies cannot be approved until they are read.",
     },
     "x_studio.read_rest": {"en": "Read the rest now", "ar": "اقرأ الباقي الآن"},
@@ -675,11 +682,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "@{who} summoned",
     },
     "x_studio.kazma_replied": {
-        "ar": "ردّ كاظمه",
+        "ar": "ردّت كاظمه",
         "en": "Kazma replied",
     },
     "x_studio.kazma_no_reply": {
-        "ar": "لم يردّ كاظمه",
+        "ar": "لم تردّ كاظمه",
         "en": "Kazma did not reply",
     },
     "x_studio.status_awaiting_approval": {

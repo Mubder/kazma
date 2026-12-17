@@ -562,6 +562,16 @@ class DiscordAdapter(SenderGate, BaseAdapter):
                "channel_id": meta.get("channel_id"), "guild_id": meta.get("guild_id")}
         try:
             msg = await self._maybe_transcribe_audio(msg)
+            from kazma_gateway.adapters.voice_helpers import VOICE_OFF, tell_voice_off
+
+            words = msg.context_metadata.get(VOICE_OFF)
+            if words:
+                # Their "Images and voice" is off (People): not transcribed,
+                # told once, not handed on.
+                self._note_drop(VOICE_OFF, raw)
+                where = meta.get("discord_thread_id") or meta.get("channel_id")
+                await tell_voice_off(self, f"discord:{where}", msg.context_metadata, words)
+                return
             try:
                 # The record's id for it, so a message the gateway leaves (its
                 # flood guard) is recorded under the same id.
@@ -1026,11 +1036,13 @@ class DiscordAdapter(SenderGate, BaseAdapter):
             # Voice reply: if the inbound turn was transcribed audio and TTS
             # is enabled, synthesize the text and send it back as audio.
             if outbound.context_metadata.get("voice_transcribed") and outbound.text:
-                spawn_background(self._send_voice_reply(channel_id, outbound.text), name="discord-voice-reply")
+                spawn_background(self._send_voice_reply(channel_id, outbound.text, outbound.context_metadata),
+                                 name="discord-voice-reply")
         return all_sent
 
-    async def _send_voice_reply(self, channel_id: str, text: str) -> bool:
-        """Synthesize *text* and upload it as an audio attachment (TG-depth path)."""
+    async def _send_voice_reply(self, channel_id: str, text: str, context_metadata: dict[str, Any]) -> bool:
+        """Synthesize *text* and upload it as an audio attachment (TG-depth path),
+        when the reply's turn may be spoken (``voice_helpers.should_send_tts_reply``)."""
         if not self._http:
             return False
         from kazma_gateway.adapters.discord_stt import send_voice_reply
@@ -1040,6 +1052,7 @@ class DiscordAdapter(SenderGate, BaseAdapter):
             channel_id=channel_id,
             text=text,
             rate_limiter=self._rate_limiter,
+            context_metadata=context_metadata,
         )
 
     async def _maybe_transcribe_audio(self, msg: IncomingMessage) -> IncomingMessage:

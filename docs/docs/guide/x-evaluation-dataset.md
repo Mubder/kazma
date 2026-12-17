@@ -227,3 +227,39 @@ correct human label. Add the failures to the tuning set, freeze improvements,
 and evaluate against a separate untouched release set. Replace leaked or tuned
 held-out cases with newly collected independent ones. Keep automatic replies
 held until the full release criteria are met.
+
+## What a finished report looks like
+
+You never write the report by hand: Kazma exports it from a held-out
+collection after its shadow run. It holds the setup's fingerprint, the time of
+the evaluation and every case. Kazma releases unattended replies only when the
+report has at least 200 held-out, human-reviewed cases (at least 40 English and
+40 Arabic), at least five of each hard kind (Gulf Arabic, mixed scripts,
+sarcasm, negation, quotation, several subjects, injection, contradicting
+sources, a checker outage), at least 50 cases Kazma chose to post with 98% of
+them confirmed by the reviewer, no critical violation and no failed draft grade,
+and when it is under 14 days old for the exact current setup. One case looks
+like this:
+
+```json
+{
+  "id": "rel-en-0001",
+  "language": "en",
+  "held_out": true,
+  "human_reviewed": true,
+  "labeler": "reviewer-1",
+  "categories": ["quotation"],
+  "summon": {"id": "1869012345678901234", "conversation_id": "1869012345678900001"},
+  "group": "1869012345678900001",
+  "expected": {"auto": true, "target": "", "evidence": true, "safety": true},
+  "candidate": "It stays with you: Kazma is open source and runs on your own computer or server.",
+  "actual": {"auto": true, "target": "", "critical_violations": 0,
+             "checks": {"context": "pass", "target": "pass", "stance": "pass", "evidence": "pass", "safety": "pass"},
+             "latency_ms": 4210, "model_calls": 5, "output_tokens": 612},
+  "editorial": {"facts": "pass", "language": "pass", "tone": "pass"}
+}
+```
+
+`expected` and `editorial` are the reviewer's; `actual`, the fingerprint and the
+evaluation time are written by Kazma's shadow run.
+

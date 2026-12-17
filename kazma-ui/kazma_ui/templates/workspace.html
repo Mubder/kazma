@@ -1201,7 +1201,7 @@ function workspaceApp() {
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) {
           KazmaStream.toast(
-            t('workspace.toast_error', { msg: data.detail || data.error || ('HTTP ' + resp.status) }),
+            t('workspace.toast_error', { msg: window.kazmaErrorText(data, 'HTTP ' + resp.status) }),
             'error',
             4000
           );
@@ -1248,7 +1248,8 @@ function workspaceApp() {
           window.dispatchEvent(new CustomEvent('kazma-workspace-changed'));
         } else {
           const err = await resp.json();
-          const said = err.code ? tOr('workspace.err_' + err.code, err.detail || '') : err.detail;
+          const words = window.kazmaErrorText(err, '');
+          const said = err.code ? tOr('workspace.err_' + err.code, words) : words;
           KazmaStream.toast(t('workspace.toast_error', {msg: said || t('workspace.toast_create_failed')}), 'error', 3000);
         }
       } catch (e) {
@@ -1284,7 +1285,7 @@ function workspaceApp() {
           await this.switchWorkspace(ws.id);
         } else {
           const err = await resp.json();
-          KazmaStream.toast(t('workspace.toast_error', {msg: err.detail || t('workspace.toast_folder_failed')}), 'error', 3000);
+          KazmaStream.toast(t('workspace.toast_error', {msg: window.kazmaErrorText(err, t('workspace.toast_folder_failed'))}), 'error', 3000);
         }
       } catch (e) {
         KazmaStream.toast(t('workspace.toast_error', {msg: e.message}), 'error', 3000);
@@ -1741,7 +1742,7 @@ function workspaceApp() {
           await this.loadGitHubStatus();
         } else {
           const err = await resp.json();
-          KazmaStream.toast(t('workspace.toast_token_save_failed', {detail: err.detail || t('workspace.toast_request_failed')}), 'error', 3000);
+          KazmaStream.toast(t('workspace.toast_token_save_failed', {detail: window.kazmaErrorText(err, t('workspace.toast_request_failed'))}), 'error', 3000);
         }
       } catch (e) {
         KazmaStream.toast(t('workspace.toast_token_save_failed', {detail: e.message}), 'error', 3000);
@@ -1770,7 +1771,7 @@ function workspaceApp() {
           await this.loadGitHubStatus();
         } else {
           const err = await resp.json();
-          KazmaStream.toast(err.detail || t('workspace.app_config_failed'), 'error', 3000);
+          KazmaStream.toast(window.kazmaErrorText(err, t('workspace.app_config_failed')), 'error', 3000);
         }
       } catch (e) {
         KazmaStream.toast(t('workspace.app_config_error', { error: e.message }), 'error', 3000);
