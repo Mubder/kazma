@@ -372,7 +372,7 @@ class KnowledgeIndex:
 
     def _open_vector_store(self, library_id: str) -> VectorStore:
         """A (not yet connected) store for the library's collection."""
-        return VectorStore(collection_name=self._collection_name(library_id),
+        return VectorStore(collection_name=KnowledgeIndex._collection_name(library_id),
                            persist_dir=self._persist_dir)
 
     # ------------------------------------------------------------------
