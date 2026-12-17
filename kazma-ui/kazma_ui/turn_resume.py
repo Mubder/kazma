@@ -625,10 +625,6 @@ async def _resume_runtime_tasks(
         tid = led.thread_id
         if not tid or tid in already_seen or (only is not None and tid not in only):
             continue
-        if await _driven_now(tid):
-            if handled is not None:
-                handled.add(tid)  # nor does the legacy pass take it
-            continue
         # Every ledger read and write below is the asker's. The boot listing
         # above stays cross-space on purpose. An asker who cannot be read is
         # not written with nothing bound.
@@ -643,6 +639,10 @@ async def _resume_runtime_tasks(
             if handled is not None:
                 handled.add(tid)  # the legacy scan must not bypass a person's decision
             continue                      # waits for its own person's answer
+        if await _driven_now(tid):
+            if handled is not None:
+                handled.add(tid)  # nor does the legacy pass take it
+            continue
         identity_unread = bool(refusal)
         # Check active-time budget (no 30-minute window for runtime tasks).
         max_active_s = float((led.budget or {}).get("max_active_s") or 0)

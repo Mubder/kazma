@@ -156,8 +156,14 @@ Before `email_send` runs, the effect journal writes a receipt for this exact
 call. After it runs, the result is recorded before the graph moves on. If Kazma
 restarted between those two moments, the next attempt would find a started,
 unfinished receipt. It would not send a second email: the turn stops and says
-the outcome is unknown. Text that comes back from outside (a web page, an
-email you received, a document) is fenced as data before the model reads it.
+the outcome is unknown. The receipt also keeps the turn and the process. After
+a restart, a "continue" or a scheduled retry, the same email asked for again
+under a new call is not sent again: Kazma answers that it already went, or
+asks you when nobody knows whether it did. Your own new request, or "retry" to
+that question, sends it. A file write or a test run is always done again, so
+its result is the one on disk now. Text that comes back from outside (a web
+page, an email you received, a document) is fenced as data before the model
+reads it.
 
 **Where:** `kazma_core/agent/effect_journal.py`,
 `kazma_core/agent/tool_registry.py`, `kazma_core/safety/prompt_fence.py`.
