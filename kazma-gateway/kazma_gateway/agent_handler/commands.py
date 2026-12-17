@@ -1028,9 +1028,10 @@ async def _kb_run_crawl(msg, store, manager, thread_id, lib_id: str, url: str, *
         await _send_model_reply(msg, store, manager, thread_id,
                                 _kb_outcome_text(lib_id, await _kb_crawl_outcome(job_id), verb))
 
-    from kazma_core.background import spawn_background as _spawn_kb
+    from kazma_core.web_acquire.crawl_jobs import run_in_background
 
-    _spawn_kb(_run(), name=f"kb-{verb}:{job_id}")
+    # The task holds the crawl's claim, even when it is cancelled before it runs.
+    run_in_background(prepared[0], _run(), name=f"kb-{verb}:{job_id}")
     await _send_model_reply(
         msg, store, manager, thread_id,
         f"🚀 Started the {verb} of `{url}` into library `{lib_id}` (background).\n"

@@ -61,7 +61,6 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from kazma_core.background import spawn_background
 from kazma_core.errors import refusal_message, safe_error, validation_error
 from kazma_core.playwright_loop import finish_owned
 from kazma_core.web_acquire.result import AcquisitionError, FetchErrorCode
@@ -635,7 +634,7 @@ def create_kb_router() -> APIRouter:
         crawl was admitted (KB-S09)."""
         from kazma_core.stores.knowledge import KnowledgeStorageFull
         from kazma_core.stores.knowledge_ingest import _prepare_ingest_site
-        from kazma_core.web_acquire.crawl_jobs import call
+        from kazma_core.web_acquire.crawl_jobs import call, run_in_background
 
         job_id = resume_job_id or f"{lib_id}:{uuid.uuid4().hex}"
         try:
@@ -689,7 +688,9 @@ def create_kb_router() -> APIRouter:
                     except (RuntimeError, ValueError, OSError, LookupError):
                         logger.warning("[kb_api] crawl %s: child-run end note failed", job_id, exc_info=True)
 
-            spawn_background(_run(), name=f"kb-crawl:{job_id}")
+            # The task holds the crawl's claim: a Stop before it first runs
+            # settles the claim instead of leaving it held (crawl_jobs.stop).
+            run_in_background(prepared[0], _run(), name=f"kb-crawl:{job_id}")
             dispatched = True
             return {"ok": True, "mode": "site", "job_id": job_id}
         except KnowledgeStorageFull as exc:  # another library took the last place meanwhile
