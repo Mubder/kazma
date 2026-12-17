@@ -350,9 +350,16 @@ def register_knowledge_tools(registry: Any) -> None:
                     query, [l["id"] for l in libs], top_k=limit,
                 )
 
+            # A layer that should have answered failed while another
+            # answered: said, never a sure "nothing" (KnowledgeResults).
+            partial = (
+                "\nNote: part of this search could not run (a keyword index or meaning search "
+                "failed), so matches may be missing; this is not a complete answer."
+                if getattr(hits, "partial", False) else ""
+            )
             if not hits:
                 scope = f"library '{lib_id}'" if lib_id else "any library"
-                return f"No knowledge hits in {scope} for: {query!r}"
+                return f"No knowledge hits in {scope} for: {query!r}" + partial
 
             from kazma_core.safety.prompt_fence import fence_untrusted
 
@@ -361,7 +368,7 @@ def register_knowledge_tools(registry: Any) -> None:
             # (title, section, text) goes inside it (KB-S01). A header that
             # tries to close the fence is redacted by the fence.
             # A hit on thin evidence is said to be possibly related (KQ01).
-            parts = [f"# Knowledge search — {len(hits)} hit(s)"]
+            parts = [f"# Knowledge search — {len(hits)} hit(s)" + partial]
             for i, h in enumerate(hits, start=1):
                 weak = " (possibly related)" if h.strength == "weak" else ""
                 parts.append(f"\n## [{i}] score={h.score:.4f} — library {h.library_id}, "
@@ -387,6 +394,12 @@ def register_knowledge_tools(registry: Any) -> None:
             )
             return "\n".join(parts)
         except Exception as exc:
+            from kazma_core.stores.knowledge_index import KnowledgeSearchUnavailable
+
+            if isinstance(exc, KnowledgeSearchUnavailable):
+                # Kazma's own sentence: nothing could be searched, which is
+                # not an empty result.
+                return f"Error: {exc}. This is not an empty result; try again later."
             # A code and a reference, the exception in the log under it (FA-229:
             # the model was handed the exception's own text).
             from kazma_core.errors import safe_error

@@ -107,6 +107,12 @@ function knowledgePage() {
     }
     return reason || _k(fallbackKey, fallbackEn);
   }
+  // A copy of a deleted library that is still owed its removal, in words.
+  function copyWords(copy) {
+    if (copy === "vectors") return _k("knowledge.ui.copy_vectors", "its meaning-search vectors");
+    if (copy === "fetched_pages") return _k("knowledge.ui.copy_fetched_pages", "the fetched pages kept with it");
+    return String(copy);
+  }
   // A link only for an http(s) address (KB-S09): a stored javascript: or
   // data: URL is shown as text and never becomes a link.
   function safeHref(url) {
@@ -585,6 +591,11 @@ function knowledgePage() {
         const data = await r.json();
         if (!data.ok) throw new Error(errorText(data, "knowledge.ui.search_failed", "Search failed"));
         lib._hits = data.hits;
+        // A layer of the search failed: the hits may miss some matches.
+        if (data.partial) {
+          toast(_k("knowledge.ui.search_partial",
+            "Part of the search could not run, so these results may be missing some matches."), "warning");
+        }
       } catch (e) {
         toast(e.message, "error");
       } finally {
@@ -672,7 +683,16 @@ function knowledgePage() {
         const r = await fetch(`/api/kb/libraries/${lib.id}`, { method: "DELETE" });
         const data = await r.json();
         if (!data.ok) throw new Error(errorText(data, "knowledge.ui.delete_failed", "Delete failed"));
-        toast(S.library_deleted || "Library deleted.", "success");
+        if (data.complete === false) {
+          // A copy could not be removed yet: said, never "deleted" alone.
+          toast(_k("knowledge.ui.delete_incomplete",
+            "The library is deleted, but Kazma could not remove some of its copies yet ({pending}). "
+            + "Kazma keeps trying until they are gone.",
+            { pending: (data.pending || []).map(copyWords)
+              .join(document.documentElement.dir === "rtl" ? "، " : ", ") }), "warning");
+        } else {
+          toast(S.library_deleted || "Library deleted.", "success");
+        }
         await this.load();
       } catch (e) {
         toast(e.message, "error");

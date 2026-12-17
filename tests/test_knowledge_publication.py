@@ -758,7 +758,9 @@ def test_a_broken_keyword_index_is_a_warning_and_a_health_failure(tmp_path, capl
         assert store.fts_search("webhook", "api")
         store._get_conn().execute("ALTER TABLE knowledge_chunks_fts RENAME TO fts_gone")
         with caplog.at_level(logging.INFO, logger="kazma_core.stores.knowledge"):
-            assert store.fts_search("webhook", "api") == []
+            # A failure, never "no matches" (the search says it could not run).
+            with pytest.raises(knowledge.KnowledgeKeywordSearchFailed):
+                store.fts_search("webhook", "api")
         assert any(r.levelno == logging.WARNING for r in caplog.records)
         assert store.fts_problem
         assert KnowledgeIndex(store).health("api")["keyword_index_ok"] is False

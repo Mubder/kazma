@@ -83,6 +83,7 @@ KB_ERROR_CODES = (
     "kb_space_library_limit", "library_busy",
     "crawl_owns_library", "documents_unavailable", "page_not_ingested", "no_seed",
     "resume_refused", "internal_error", "tool_off", "identity_unavailable",
+    "kb_search_unavailable",
 )
 
 #: How each acquisition refusal is answered: (HTTP status, log level).
@@ -790,6 +791,8 @@ def create_kb_router() -> APIRouter:
         data = await _body(request, _SearchBody)
         if isinstance(data, JSONResponse):
             return data
+        from kazma_core.stores.knowledge_index import KnowledgeSearchUnavailable
+
         lib = await asyncio.to_thread(lambda: _store().get_library(data.library_id))
         if not lib:
             return _not_found()
@@ -798,6 +801,9 @@ def create_kb_router() -> APIRouter:
             hits = await index.search(data.query, lib["id"], top_k=data.top_k)
             return {
                 "ok": True,
+                # A layer that should have answered failed: the hits may
+                # miss what it holds, and the page says so.
+                "partial": bool(getattr(hits, "partial", False)),
                 "hits": [
                     {
                         "chunk_id": h.chunk_id,
@@ -811,6 +817,10 @@ def create_kb_router() -> APIRouter:
                     for h in hits
                 ],
             }
+        except KnowledgeSearchUnavailable as exc:
+            # Never "no hits": nothing could be searched.
+            logger.warning("[kb_api] search of %s could not run: %s", lib["id"], exc)
+            return _fail("kb_search_unavailable", validation_error(exc), 503, transient=True, hits=[])
         except Exception as exc:
             logger.exception("[kb_api] search failed")
             return _fail("internal_error", safe_error(exc), 500, hits=[])

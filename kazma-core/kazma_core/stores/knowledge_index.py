@@ -58,6 +58,7 @@ from kazma_core.memory.vector_store_global import (
 )
 from kazma_core.paths import vector_memory_path
 from kazma_core.stores.knowledge import (
+    KnowledgeKeywordSearchFailed,
     KnowledgeLibraryGone,
     KnowledgeStore,
     get_knowledge_store,
@@ -68,6 +69,8 @@ __all__ = [
     "KnowledgeIndex",
     "KnowledgeInject",
     "KnowledgePublishError",
+    "KnowledgeResults",
+    "KnowledgeSearchUnavailable",
     "build_knowledge_inject",
     "drop_knowledge_index",
     "get_knowledge_index",
@@ -258,6 +261,31 @@ class KnowledgePublishError(RuntimeError):
             f"{len(failures)} page(s) could not be stored"
             + (f": {type(first).__name__}: {first}" if first is not None else "")
         )
+
+
+class KnowledgeSearchUnavailable(RuntimeError):
+    """No layer of a Knowledge search could answer it: the keyword index
+    failed, and meaning search was unavailable or failed as well. A
+    failure, never "nothing matched" (a failed keyword index read as an
+    empty answer, and the page said "no hits")."""
+
+
+class KnowledgeResults(list):
+    """The hits of one Knowledge search, best first, and what it could not
+    read. ``failed`` names each layer that should have answered and did not
+    (``keyword:<library>``, ``meaning:<library>``) while another layer
+    still answered: the answer is ``partial`` -- it may miss what those
+    layers hold. Meaning search that is not set up (no vector store or no
+    embedder) is not a failure: the library answers by keyword, as its page
+    says."""
+
+    def __init__(self, hits: Any = (), *, failed: Any = ()) -> None:
+        super().__init__(hits)
+        self.failed: tuple[str, ...] = tuple(failed)
+
+    @property
+    def partial(self) -> bool:
+        return bool(self.failed)
 
 
 @dataclass(slots=True)
@@ -684,47 +712,71 @@ class KnowledgeIndex:
             Ranked :class:`KnowledgeHit` list, best first.
         """
         if not query or not query.strip():
-            return []
+            return KnowledgeResults()
         library = (
             self._store.get_library_for_tenant(library_id, tenant_id)
             if tenant_id is not None
             else self._store.get_library(library_id)
         )
         if library is None:
-            return []
+            return KnowledgeResults()
         # The id the lookup resolved (Spaces S1-13), never the one asked for.
         return self._search_libraries(query, [library["id"]], self._limit(top_k))
 
+    def _keyword_layer(self, query: str, library_id: str, limit: int, failed: list[str], *,
+                       document_id: str | None = None) -> list[tuple[str, float]] | None:
+        """One library's keyword candidates, or None when its keyword index
+        failed (recorded in *failed*: the search says so, never "no
+        match")."""
+        try:
+            return self._store.fts_search(query, library_id, limit=limit, document_id=document_id)
+        except KnowledgeKeywordSearchFailed:
+            failed.append(f"keyword:{library_id}")
+            return None
+
     def _gather(
         self, query: str, library_ids: list[str], limit: int,
-    ) -> tuple[dict[str, list[tuple[str, float]]], dict[str, float], list[float]]:
+    ) -> tuple[dict[str, list[tuple[str, float]]], dict[str, float], list[float], list[str]]:
         """Every candidate the libraries hold for *query*.
 
         Returns the layers for the fusion (each library's meaning and
         keyword lists), the cosine of each candidate whose vector the active
         embedder made -- a keyword-only candidate is measured by its stored
-        vector too -- and every meaning score the searches saw (the
-        question's background, :func:`_question_background`). The question
-        is embedded once, whatever the number of libraries.
+        vector too -- every meaning score the searches saw (the question's
+        background, :func:`_question_background`), and the layers that
+        failed. The question is embedded once, whatever the number of
+        libraries. Raises :class:`KnowledgeSearchUnavailable` when a layer
+        failed and none answered.
         """
         layers: dict[str, list[tuple[str, float]]] = {}
         sims: dict[str, float] = {}
         dense: list[float] = []
+        failed: list[str] = []
+        answered = False
         qvec: list[float] | None = None
         for lib_id in library_ids:
-            lexical = self._store.fts_search(query, lib_id, limit=limit * _CANDIDATES_PER_HIT)
+            lexical = self._keyword_layer(query, lib_id, limit * _CANDIDATES_PER_HIT, failed)
+            answered = answered or lexical is not None
+            lexical = lexical or []
             semantic: list[tuple[str, float]] = []
             vs = self._vector_store_for(lib_id)
             if vs.available:
                 identity = vs.identity
                 if qvec is None:
                     qvec = vs.encode_query(query)
-                if qvec:
-                    # Neither call raises: a failing collection is logged
-                    # and answers nothing (the candidates keep their words).
+                try:
+                    if not qvec:
+                        raise RuntimeError("the embedder made no vector of the question")
                     semantic = vs.query(
                         query, limit=limit * _CANDIDATES_PER_HIT, embedding=qvec,
-                        where=self._model_filter(vs, identity))
+                        where=self._model_filter(vs, identity), strict=True)
+                    answered = True
+                except Exception as exc:  # the collection or the embedder: Chroma raises its own types
+                    logger.info("[KnowledgeIndex] meaning search of %s failed: %s", lib_id, exc)
+                    failed.append(f"meaning:{lib_id}")
+                if qvec and (semantic or lexical):
+                    # A failing lookup is logged and answers nothing: the
+                    # candidates are judged by their words.
                     held = {chunk_id for chunk_id, _score in semantic}
                     missing = [chunk_id for chunk_id, _score in lexical if chunk_id not in held]
                     sims.update(vs.similarities(qvec, missing, model=identity) if missing else {})
@@ -736,15 +788,21 @@ class KnowledgeIndex:
                 layers[f"semantic:{lib_id}"] = semantic
             if lexical:
                 layers[f"lexical:{lib_id}"] = lexical
-        return layers, sims, dense
+        if failed and not answered:
+            raise KnowledgeSearchUnavailable(
+                "Knowledge search could not run: the keyword index could not be read and meaning "
+                "search could not answer")
+        return layers, sims, dense, failed
 
-    def _search_libraries(self, query: str, library_ids: list[str], limit: int) -> list[KnowledgeHit]:
+    def _search_libraries(self, query: str, library_ids: list[str], limit: int) -> KnowledgeResults:
         """The candidates of *library_ids* that are about *query*, best first."""
-        layers, sims, dense = self._gather(query, library_ids, limit)
+        layers, sims, dense, failed = self._gather(query, library_ids, limit)
+        if failed:  # each failure was logged where it happened
+            logger.info("[KnowledgeIndex] a search answered without %s", ", ".join(failed))
         if not layers:
-            return []
+            return KnowledgeResults(failed=failed)
         candidates = self._hydrate(self._rrf_blend(layers, top_n=None))
-        return _judge(query, candidates, sims, dense)[:limit]
+        return KnowledgeResults(_judge(query, candidates, sims, dense)[:limit], failed=failed)
 
     async def search_document(
         self,
@@ -774,21 +832,24 @@ class KnowledgeIndex:
         document_id: str,
         top_k: int = 5,
     ) -> list[KnowledgeHit]:
-        """Hybrid-search only the active version of one explicitly scoped document."""
+        """Hybrid-search only the active version of one explicitly scoped
+        document: :class:`KnowledgeResults`, partial or unavailable as
+        :meth:`search_sync` says it."""
         if self._store.get_library_for_tenant(library_id, tenant_id) is None:
-            return []
+            return KnowledgeResults()
         limit = self._limit(top_k)
+        failed: list[str] = []
         semantic, lexical = self._raw_layers(
-            library_id, query, limit, document_id=document_id
+            library_id, query, limit, document_id=document_id, failed=failed
         )
         blended = self._rrf_blend(
             {"semantic": semantic, "lexical": lexical}, top_n=limit
         )
-        return [
+        return KnowledgeResults([
             hit
             for hit in self._hydrate(blended)
             if hit.document_id == document_id
-        ]
+        ], failed=failed)
 
     def _raw_layers(
         self,
@@ -797,14 +858,19 @@ class KnowledgeIndex:
         limit: int,
         *,
         document_id: str | None = None,
+        failed: list[str] | None = None,
     ) -> tuple[list[tuple[str, float]], list[tuple[str, float]]]:
         """Collect the raw per-layer (semantic, lexical) results for one library.
 
         Factored out so :meth:`search_all` can pool raw layers across many
         libraries into a single RRF pass (fusing already-blended per-library
         results would double-count the RRF contribution). Meaning search
-        reads only vectors the active embedder made (KB-E03).
+        reads only vectors the active embedder made (KB-E03). A layer that
+        fails is named in *failed*; when none answered,
+        :class:`KnowledgeSearchUnavailable` is raised.
         """
+        failed = [] if failed is None else failed
+        answered = False
         semantic: list[tuple[str, float]] = []
         vs = self._vector_store_for(library_id)
         if vs.available:
@@ -812,13 +878,18 @@ class KnowledgeIndex:
             if document_id is not None:
                 conditions.append({"document_id": document_id})
             where = conditions[0] if len(conditions) == 1 else {"$and": conditions} if conditions else None
-            # VectorStore.query never raises: a failing collection is
-            # logged there and answers nothing.
-            semantic = list(vs.query(query, limit=limit * 4, where=where))
-        lexical = self._store.fts_search(
-            query, library_id, limit=limit * 4, document_id=document_id
-        )
-        return semantic, lexical
+            try:
+                semantic = list(vs.query(query, limit=limit * 4, where=where, strict=True))
+                answered = True
+            except Exception as exc:  # the collection: Chroma raises its own types
+                logger.info("[KnowledgeIndex] meaning search of %s failed: %s", library_id, exc)
+                failed.append(f"meaning:{library_id}")
+        lexical = self._keyword_layer(query, library_id, limit * 4, failed, document_id=document_id)
+        if lexical is None and not answered:
+            raise KnowledgeSearchUnavailable(
+                "Knowledge search could not run: the keyword index could not be read and meaning "
+                "search could not answer")
+        return semantic, lexical or []
 
     @staticmethod
     def _model_filter(vs: VectorStore, identity: str) -> dict[str, Any] | None:

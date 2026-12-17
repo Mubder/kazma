@@ -1230,10 +1230,13 @@ async def _try_kb_command(
         except Exception as exc:
             await _reply(f"⚠️ Search failed: {exc}")
             return True
+        # A layer that should have answered failed: said, never a sure "nothing".
+        partial = ("\n⚠️ Part of the search could not run, so matches may be missing."
+                   if getattr(hits, "partial", False) else "")
         if not hits:
-            await _reply(f"🔍 No hits in `{lib_id}` for: {query}")
+            await _reply(f"🔍 No hits in `{lib_id}` for: {query}" + partial)
             return True
-        lines = [f"🔍 `{lib_id}` — {len(hits)} hit(s) for `{query}`", ""]
+        lines = [f"🔍 `{lib_id}` — {len(hits)} hit(s) for `{query}`" + partial, ""]
         for i, h in enumerate(hits, start=1):
             lines.append(
                 f"[{i}] score={h.score:.4f} — {h.source_url}"

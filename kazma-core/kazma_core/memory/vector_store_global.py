@@ -961,6 +961,7 @@ class VectorStore:
         tenant_id: str | None = None,
         *,
         embedding: list[float] | None = None,
+        strict: bool = False,
     ) -> list[tuple[str, float]]:
         """Semantic search via cosine similarity.
 
@@ -971,12 +972,17 @@ class VectorStore:
             tenant_id: If provided, results are filtered to this tenant.
             embedding: *text*'s unit vector when the caller already has it
                 (:meth:`encode_query`); else it is embedded here.
+            strict: a failing collection raises instead of answering
+                nothing, for a caller that must tell "no match" from "could
+                not search" (the Knowledge Library's search).
         """
         if not self.available:
             return []
         embedding = embedding or _unit(self._encode(text))
         if not embedding:
             logger.warning("[VectorStore] Query skipped — empty embedding")
+            if strict:
+                raise RuntimeError("the embedder made no vector of the question")
             return []
         # Build combined where filter
         filters: dict[str, Any] = {}
@@ -984,12 +990,14 @@ class VectorStore:
             filters.update(where)
         if tenant_id:
             filters["tenant_id"] = tenant_id
-        return self._query_vector(embedding, limit, filters)
+        return self._query_vector(embedding, limit, filters, strict=strict)
 
     @_gated
     def _query_vector(self, embedding: list[float], limit: int,
-                      filters: dict[str, Any]) -> list[tuple[str, float]]:
+                      filters: dict[str, Any], *, strict: bool = False) -> list[tuple[str, float]]:
         if not self._ensure_client():
+            if strict:
+                raise RuntimeError(f"the vector store of {self._collection_name} could not be opened")
             return []
         for attempt in (0, 1):
             try:
@@ -1030,6 +1038,8 @@ class VectorStore:
                 if attempt == 0 and self._reopen_if_missing(exc):
                     continue
                 logger.warning("[VectorStore] Query failed: %s", exc)
+                if strict:
+                    raise
                 return []
         return []
 

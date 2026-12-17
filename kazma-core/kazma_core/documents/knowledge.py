@@ -10,7 +10,12 @@ from typing import Any
 
 from kazma_core.safety.prompt_fence import format_untrusted_block
 from kazma_core.stores.knowledge import KnowledgeStore
-from kazma_core.stores.knowledge_index import KnowledgeHit, KnowledgeIndex, knowledge_index_for
+from kazma_core.stores.knowledge_index import (
+    KnowledgeHit,
+    KnowledgeIndex,
+    KnowledgeSearchUnavailable,
+    knowledge_index_for,
+)
 
 from .config import DocumentConfig
 from .indexer import chunk_document_ir
@@ -99,6 +104,19 @@ def _library_not_found(document_id: Any = None, version_id: Any = None) -> Docum
         document_id=document_id,
         version_id=version_id,
     )
+
+def _search_unavailable(exc: KnowledgeSearchUnavailable, document_id: Any = None) -> DocumentResult[Any]:
+    """A search no layer could answer: a failure the caller can retry,
+    never "found 0"."""
+    logger.warning("[documents.knowledge] search could not run: %s", exc)
+    return DocumentResult(
+        ok=False,
+        code="knowledge_search_unavailable",
+        message=str(exc),
+        document_id=document_id,
+        retryable=True,
+    )
+
 
 class DocumentKnowledgeAdapter:
     """Focused publication/search API; no independent embedder or vector store."""
@@ -382,13 +400,16 @@ class DocumentKnowledgeAdapter:
             )
         if self.store.get_library_for_tenant(library_id, tenant_id) is None:
             return _library_not_found(document_id)
-        hits = await self.index.search_document(
-            query,
-            tenant_id=tenant_id,
-            library_id=library_id,
-            document_id=str(record.id),
-            top_k=top_k,
-        )
+        try:
+            hits = await self.index.search_document(
+                query,
+                tenant_id=tenant_id,
+                library_id=library_id,
+                document_id=str(record.id),
+                top_k=top_k,
+            )
+        except KnowledgeSearchUnavailable as exc:
+            return _search_unavailable(exc, record.id)
         return DocumentResult(
             ok=True,
             code="document_search_complete",
@@ -409,9 +430,12 @@ class DocumentKnowledgeAdapter:
     ) -> DocumentResult[DocumentSearchResult]:
         if self.store.get_library_for_tenant(library_id, tenant_id) is None:
             return _library_not_found()
-        hits = await self.index.search(
-            query, library_id, top_k=top_k, tenant_id=tenant_id
-        )
+        try:
+            hits = await self.index.search(
+                query, library_id, top_k=top_k, tenant_id=tenant_id
+            )
+        except KnowledgeSearchUnavailable as exc:
+            return _search_unavailable(exc)
         if actor_id:
             # Enforce per-document read ACL on library-wide search (mirror
             # search_document's get_document(actor_id=...) gate). Previously an

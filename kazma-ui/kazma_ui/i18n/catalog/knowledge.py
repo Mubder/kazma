@@ -324,6 +324,24 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "فشل الحذف",
         "en": "Delete failed",
     },
+    "knowledge.ui.delete_incomplete": {
+        "ar": "حُذفت المكتبة، لكن بقيت منها نسخ لم يتمكن كاظمه من إزالتها بعد ({pending}). "
+              "سيواصل كاظمه المحاولة حتى تزول.",
+        "en": "The library is deleted, but Kazma could not remove some of its copies yet "
+              "({pending}). Kazma keeps trying until they are gone.",
+    },
+    "knowledge.ui.copy_vectors": {
+        "ar": "متجهات البحث بالمعنى",
+        "en": "its meaning-search vectors",
+    },
+    "knowledge.ui.copy_fetched_pages": {
+        "ar": "الصفحات المجلوبة المحفوظة معها",
+        "en": "the fetched pages kept with it",
+    },
+    "knowledge.ui.search_partial": {
+        "ar": "تعذّر تشغيل جزء من البحث، فقد تنقص النتائج ما في ذلك الجزء.",
+        "en": "Part of the search could not run, so these results may be missing some matches.",
+    },
     "knowledge.job_discovered": {
         "ar": "المكتشفة",
         "en": "discovered",
@@ -509,6 +527,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "knowledge.err.documents_unavailable": {
         "en": "This library holds documents, and the Documents platform could not be told it is going. Try again shortly.",
         "ar": "تحتوي هذه المكتبة على مستندات، وتعذر إبلاغ منصة المستندات بحذفها. أعد المحاولة بعد قليل.",
+    },
+    "knowledge.err.kb_search_unavailable": {
+        "en": "Kazma could not search this library just now: its keyword index could not be read "
+              "and meaning search could not answer. This is not an empty result; try again shortly.",
+        "ar": "تعذّر على كاظمه البحث في هذه المكتبة الآن: لم يُقرأ فهرس الكلمات ولم يُجب البحث "
+              "بالمعنى. هذه ليست نتيجة فارغة؛ حاول بعد قليل.",
     },
     "knowledge.err.page_not_ingested": {
         "en": "The page was not stored: {reason}",

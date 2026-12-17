@@ -63,6 +63,7 @@ from kazma_core.db.fts5_purge import drop_deleted_rows
 
 __all__ = [
     "KB_FOLD_VERSION",
+    "KnowledgeKeywordSearchFailed",
     "KnowledgeLibraryGone",
     "KnowledgeLibraryLimit",
     "KnowledgeStorageFull",
@@ -104,6 +105,14 @@ class KnowledgeUrlRefused(ValueError):
 
 class KnowledgeLibraryGone(LookupError):
     """The library a write names does not exist (deleted while a crawl ran)."""
+
+
+class KnowledgeKeywordSearchFailed(RuntimeError):
+    """The keyword index could not answer a search: missing, locked or
+    corrupt. A failure, never "nothing matched" -- the caller decides what
+    the search can still say (``KnowledgeIndex`` answers from meaning search
+    alone and says the answer is partial, or says the search is
+    unavailable)."""
 
 
 class KnowledgeStorageFull(RuntimeError):
@@ -2008,10 +2017,13 @@ class KnowledgeStore:
         returns negative scores (more negative = more relevant); we keep the
         sign so the RRF blender sorts L3 ascending (matches adapter.py).
 
-        A query FTS5 cannot parse returns nothing (logged at DEBUG). A
-        failing index -- missing, locked, corrupt -- returns nothing too,
-        but is logged at WARNING and recorded in :attr:`fts_problem` for
-        health (KB-E11): it used to read as "no results" at DEBUG.
+        A query FTS5 cannot parse returns nothing (logged at DEBUG): the
+        query's own words. A failing index -- missing, locked, corrupt --
+        raises :class:`KnowledgeKeywordSearchFailed`, logged at WARNING and
+        recorded in :attr:`fts_problem` for health (KB-E11). It used to
+        return nothing, and a search whose only layer had failed answered
+        "no matches": the failure stayed in the log and the health flag,
+        which the next good query of any library cleared.
         """
         if not query or not query.strip():
             return []
@@ -2068,19 +2080,15 @@ class KnowledgeStore:
                            LIMIT ?""",
                         (match_expr, library_id, document_id, int(limit)),
                     ).fetchall()
-            except sqlite3.OperationalError as exc:
-                if _is_fts_syntax_error(exc):
+            except sqlite3.DatabaseError as exc:  # OperationalError too; a corrupt index
+                if isinstance(exc, sqlite3.OperationalError) and _is_fts_syntax_error(exc):
                     logger.debug("[KnowledgeStore] FTS5 query could not be parsed (%s): %s", query, exc)
                     return []
                 if self.fts_problem != str(exc):
                     logger.warning("[KnowledgeStore] keyword index failed: %s", exc)
                 self.fts_problem = str(exc)
-                return []
-            except sqlite3.DatabaseError as exc:  # a corrupt index
-                if self.fts_problem != str(exc):
-                    logger.warning("[KnowledgeStore] keyword index failed: %s", exc)
-                self.fts_problem = str(exc)
-                return []
+                raise KnowledgeKeywordSearchFailed(
+                    f"the keyword index could not be read ({type(exc).__name__})") from exc
         if self.fts_problem is not None:
             logger.info("[KnowledgeStore] keyword index answers again")
             self.fts_problem = None
