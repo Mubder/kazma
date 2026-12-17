@@ -339,6 +339,9 @@ def test_the_security_policy_takes_reports_about_spaces():
         flat = " ".join((_ROOT / name).read_text(encoding="utf-8").split())
         assert "one space reaching another space's data is in scope" in flat, name
         assert "not in any release" not in flat and "once it ships" not in flat, name
+    arabic = " ".join((_ROOT / "SECURITY.ar.md").read_text(encoding="utf-8").split())
+    assert "يدخل في النطاق وصولُ مساحةٍ إلى بيانات مساحة أخرى" in arabic
+    assert "ليست في أي إصدار" not in arabic and "حين تصدر" not in arabic
 
 
 def _writes_of_the_switch() -> list[str]:
