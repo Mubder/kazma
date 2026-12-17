@@ -170,7 +170,7 @@ def test_the_old_step_wide_flag_lets_it_run_unasked(world, monkeypatch, graph):
     from kazma_core.agent import tool_registry
 
     reg, asked, ran, settle = world
-    monkeypatch.setattr(tool_registry, "claim_call_authority", lambda var, name: var.get() is not None)
+    monkeypatch.setattr(tool_registry, "claim_call_authority", lambda var, name, *_args: var.get() is not None)
     monkeypatch.setattr("kazma_core.safety.call_authority.detached_context",
                         lambda: __import__("contextvars").copy_context())
     monkeypatch.setattr("kazma_core.safety.call_authority.without_call_authority",

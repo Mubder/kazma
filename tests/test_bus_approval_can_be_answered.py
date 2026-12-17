@@ -218,9 +218,9 @@ class TestTheGraphIsNotOverruled:
             _ROOT / "kazma-core" / "kazma_core" / "agent" / "tool_registry.py"
         ).read_text(encoding="utf-8")
         manager = _MANAGER.read_text(encoding="utf-8")
-        assert "_hitl_approved_ctx, tool_name, arguments" in registry
+        assert "_hitl_approved_ctx, tool_name, _claimed_arguments" in registry
         assert "_hitl_approved_ctx, tool_name, arguments" in manager
-        assert "_graph_hitl_gate_ctx, tool_name, arguments" in registry
+        assert "_graph_hitl_gate_ctx, tool_name, _claimed_arguments" in registry
         assert "_graph_hitl_gate_ctx" not in manager
 
 

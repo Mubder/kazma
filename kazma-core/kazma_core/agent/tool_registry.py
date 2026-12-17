@@ -100,6 +100,7 @@ from kazma_core.safety.call_authority import (  # noqa: E402
     _graph_hitl_gate_ctx,
     _hitl_approved_ctx,
     call_authority,
+    call_arguments_digest,
     claim_call_authority,
 )
 
@@ -530,6 +531,9 @@ class LocalToolRegistry:
         # trust this flag from the arguments dict (prompt-injection risk);
         # only the ContextVar set by graph_builder is honored.
         arguments.pop("_hitl_approved", None)
+        # What the call arrived with: the arguments the graph classified and
+        # the person approved (compared at the claim below).
+        _received_arguments = dict(arguments) if isinstance(arguments, dict) else {}
         tool = self._tools.get(tool_name)
         # Every answer given before the tool is invoked is a refusal before
         # effect (``"refused": True``): nothing ran, the model may correct
@@ -626,6 +630,35 @@ class LocalToolRegistry:
                     }
             except Exception:
                 pass
+
+        # Claim this call's authority here: after every hook and commitment
+        # resolver has produced the arguments that will run, and before the
+        # checks that ask whether the call was approved (the pre-card refusal
+        # in ``call_preflight`` reads :func:`claimed_tool`). The graph
+        # classified, and the person approved, the arguments bound in
+        # CallAuthority; if a hook or resolver changed them, the authority is
+        # discarded and the changed call goes to the bus. The tidying further
+        # down (dropping keys the tool does not take, "3" to 3) follows from
+        # these arguments alone, so it is compared before, not after: an
+        # approved call never asks twice because the model wrote a number as
+        # text.
+        # Dropping keys the closed schema does not take (and a JSON null on a
+        # defaulted parameter) is not a change: it follows from the approved
+        # arguments alone. Anything else a hook or resolver did is.
+        _claimed_arguments = arguments
+        try:
+            if call_arguments_digest(
+                filter_tool_arguments(dict(_received_arguments), tool.input_schema)
+            ) == call_arguments_digest(arguments):
+                _claimed_arguments = _received_arguments
+        except Exception:
+            logger.debug("[ToolRegistry] could not compare the approved arguments", exc_info=True)
+        _hitl_already_approved = claim_call_authority(
+            _hitl_approved_ctx, tool_name, _claimed_arguments
+        )
+        _graph_is_authority = claim_call_authority(
+            _graph_hitl_gate_ctx, tool_name, _claimed_arguments
+        )
 
         # ── Retryable exception types (network/timeout only) ──────
         retryable_exc: tuple[type[Exception], ...] = (ConnectionError, TimeoutError, asyncio.TimeoutError)
@@ -817,17 +850,6 @@ class LocalToolRegistry:
                     "refused": True,
                 }
 
-        # Claim only after every argument-transforming hook and commitment
-        # resolver. The graph classified -- and the human approved -- the
-        # digest bound in CallAuthority. If final arguments differ, the
-        # authority is discarded and the bus shows the changed call instead
-        # of treating approval of effect A as approval of effect B.
-        _hitl_already_approved = claim_call_authority(
-            _hitl_approved_ctx, tool_name, arguments
-        )
-        _graph_is_authority = claim_call_authority(
-            _graph_hitl_gate_ctx, tool_name, arguments
-        )
 
         # ── Safety check — gate danger-tier tools (HITL) ───────────
         # Use the async check() so a real bus adapter can post an approval

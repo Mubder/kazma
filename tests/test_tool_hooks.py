@@ -248,6 +248,42 @@ class TestExecuteIntegration:
         assert ran == [("approved.txt", "approved")]
         safety.check.assert_not_awaited()
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("approved", [
+        {"target": "approved.txt", "raw": "model noise"},
+        {"target": "approved.txt", "note": None},
+    ])
+    async def test_tidying_the_approved_arguments_does_not_ask_again(
+        self, monkeypatch: pytest.MonkeyPatch, approved: dict
+    ) -> None:
+        """The model's call as approved carries a key the tool does not take,
+        or a null for a parameter with a default. Kazma drops both before the
+        tool runs; that follows from the approved arguments alone, so the
+        approved call runs once, with no second card."""
+        registry = LocalToolRegistry(include_builtins=False)
+        ran: list[tuple[str, str]] = []
+
+        @registry.register(description="Fixture write", name="fixture_write")
+        async def fixture_write(target: str, note: str = "default") -> str:
+            ran.append((target, note))
+            return "ok"
+
+        safety = MagicMock(enabled=True)
+        safety.is_danger_tool.return_value = True
+        safety.check = AsyncMock(return_value=False)
+        monkeypatch.setattr("kazma_core.swarm.safety.get_safety", lambda: safety)
+
+        with call_authority(
+            _hitl_approved_ctx, "fixture_write", approved, "call-1"
+        ), call_authority(
+            _graph_hitl_gate_ctx, "fixture_write", approved, "call-1"
+        ):
+            result = await registry.execute("fixture_write", dict(approved))
+
+        assert result["is_error"] is False, result
+        assert ran == [("approved.txt", "default")]
+        safety.check.assert_not_awaited()
+
     def test_other_call_id_cannot_claim_authority(self) -> None:
         """An equal tool and argument object from another call cannot spend approval."""
         from kazma_core.safety.call_authority import claim_call_authority
