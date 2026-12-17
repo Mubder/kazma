@@ -1563,7 +1563,7 @@
             } finally {
                 this.xReplyLoading = false;
             }
-            this._loadXReplyLibraries();
+            this.loadXReplyLibraries();
         },
 
         // Why automatic publishing is held, in the page's language. The
@@ -1632,20 +1632,17 @@
             }
         },
 
-        async _loadXReplyLibraries() {
-            try {
-                const data = await this._fetch('/api/kb/libraries');
-                const libs = (data && data.libraries) || [];
+        async loadXReplyLibraries() {
+            await this._loadList('xReplyLibraries', this._fetch('/api/kb/libraries'),
+                loaded => { this.xReplyLibrariesLoaded = loaded; }, data => {
+                const libs = data.libraries;
+                if (!Array.isArray(libs) || !libs.every(l => l && typeof l.id === 'string' && l.id)) return null;
                 const saved = (this.xReply.knowledge_library || '').trim();
-                if (saved && !libs.some(function (l) { return l.id === saved; })) {
-                    libs.unshift({ id: saved, name: saved, chunk_count: 0 });
+                if (saved && !libs.some(l => l.id === saved)) {
+                    return [{ id: saved, name: saved, chunk_count: 0 }, ...libs];
                 }
-                this.xReplyLibraries = libs;
-                this.xReplyLibrariesLoaded = !!(data && Array.isArray(data.libraries));
-            } catch (_e) {
-                this.xReplyLibraries = [];
-                this.xReplyLibrariesLoaded = false;
-            }
+                return libs;
+            });
         },
 
         xReplyAddSubject() {

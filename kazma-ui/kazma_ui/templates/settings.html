@@ -5367,10 +5367,7 @@
                             <p class="form-hint" x-text="s.side === 'informative' ? t('settings.xt.particular_sources') : s.side === 'support' ? t('settings.xt.support_contract') : s.side === 'against' ? t('settings.xt.against_contract') : t('settings.xt.side_written')"></p>
                             <fieldset x-show="s.side === 'informative'" x-cloak>
                                 <legend>{{ t('x_studio.subjects_libraries') }}</legend>
-                                <div x-show="!xReplyLibrariesLoaded">
-                                    <span>{{ t('settings.xt.libraries_error') }}</span>
-                                    <button class="btn btn-secondary btn-sm" type="button" @click="_loadXReplyLibraries()">{{ t('common.retry') }}</button>
-                                </div>
+                                {{ list_retry('xReplyLibraries', 'settings.xt.libraries_error', 'loadXReplyLibraries') }}
                                 <p x-show="xReplyLibrariesLoaded && !xReplyLibraries.length">{{ t('settings.xt.no_libraries') }}</p>
                                 <template x-for="lib in xReplyLibraries" :key="lib.id">
                                     <label class="checkbox-label">
