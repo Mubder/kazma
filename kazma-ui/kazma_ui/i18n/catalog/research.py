@@ -376,6 +376,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "عمليات البحث على الويب من المحادثة",
         "en": "Web searches from chat",
     },
+    "research.ui.show_older": {
+        "ar": "عرض الأقدم",
+        "en": "Show older",
+    },
     "research.ui.web_searches_note": {
         "ar": "كل واحدة منها قائمة نتائج بحث واحد على الويب أجراه كاظمه أثناء الرد في محادثة، وليست تقريرًا بحثيًا. التقارير وعمليات البحث المعمّق مدرجة أعلاه.",
         "en": "Each is the result list of one web search Kazma ran while answering in a chat, not a research report. Reports and research runs are listed above.",

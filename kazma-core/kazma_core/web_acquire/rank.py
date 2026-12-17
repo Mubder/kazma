@@ -195,7 +195,9 @@ def rank_by_coverage(
     for query, urls in results.items():
         scored: list[tuple[float, int, RankedUrl]] = []
         for position, raw in enumerate(urls):
-            u = (raw or "").strip().rstrip(".,;:)")
+            # A result's own address, kept exactly (``serp``): trimmed like
+            # prose, ``.../Mercury_(planet)`` was fetched as ``_(planet``.
+            u = (raw or "").strip()
             if not u or u in skip:
                 continue
             sc, reasons = score_url(u, query)
@@ -245,7 +247,7 @@ def rank_urls(
     scored: list[RankedUrl] = []
     seen: set[str] = set()
     for raw in urls:
-        u = (raw or "").strip().rstrip(".,;:)")
+        u = (raw or "").strip()  # a result's own address, kept exactly
         if not u or u in seen:
             continue
         seen.add(u)

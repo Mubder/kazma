@@ -432,7 +432,7 @@ _OPENERS = {
 }
 # Functions that take a path the MODEL never wrote, each with the reason.
 _NOT_TOOL_INPUT = {
-    ("kazma-core/kazma_core/tools/research_eval.py", "score_report_file"):
+    ("kazma-core/kazma_core/tools/research_eval.py", "_score_report_file"):
         "research pipeline: a report path it wrote itself",
     ("kazma-core/kazma_core/tools/research_evidence.py", "_load"):
         "research pipeline: source files it downloaded",

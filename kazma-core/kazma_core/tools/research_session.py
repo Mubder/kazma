@@ -28,6 +28,7 @@ __all__ = [
     "create_session",
     "get_session",
     "list_sessions",
+    "page_sessions",
     "update_session",
     "start_deep_research",
     "cancel_session",
@@ -617,8 +618,40 @@ def list_sessions(
     page of the newest 30 rows held 26 chat searches and four research
     runs (live 2026-10-31), so each kind is asked for on its own.
     """
+    return page_sessions(limit=limit, archived=archived, kind=kind)[0]
+
+
+#: The most sessions one page holds.
+_PAGE_MAX = 200
+
+
+def _cursor_after(session: ResearchSession) -> str:
+    return f"{session.created_at!r}|{session.id}"
+
+
+def _read_cursor(cursor: str) -> tuple[float, str]:
+    """``(created_at, id)`` of the last session of the page before, from its
+    cursor; ``ValueError`` for one this module did not make."""
+    stamp, sep, sid = (cursor or "").partition("|")
+    if not sep or not sid or len(sid) > 80 or not sid.startswith("rs_"):
+        raise ValueError("invalid session cursor")
+    return float(stamp), sid
+
+
+def page_sessions(
+    *, limit: int = 50, archived: bool | None = False, kind: str | None = None, cursor: str = "",
+) -> tuple[list[ResearchSession], str, int]:
+    """One page of :func:`list_sessions`' list: ``(sessions, next_cursor,
+    total)``. Newest first by creation time, then id, so a page never skips
+    or repeats a session; *cursor* is the previous page's ``next_cursor``
+    (``""`` after the last page), *total* how many the filtered history
+    holds. The history keeps more sessions than one page shows (256 runs,
+    1,024 chat searches): without a cursor its oldest could never be listed,
+    archived or deleted from the page."""
     if kind is not None and kind not in SESSION_KINDS:
         raise ValueError(f"unknown session kind: {kind!r}")
+    after = _read_cursor(cursor) if cursor else None
+    size = max(1, min(_PAGE_MAX, int(limit or 50)))
     c = _conn()
     try:
         _reconcile_sessions(c)
@@ -639,16 +672,24 @@ def list_sessions(
             clauses.append("COALESCE(tenant_id, '') IN (" + ",".join("?" * len(shown)) + ")")
             params.extend(shown)
         where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+        total = c.execute(f"SELECT COUNT(*) FROM research_sessions {where}", params).fetchone()[0]
+        page_clauses, page_params = list(clauses), list(params)
+        if after is not None:
+            page_clauses.append("(COALESCE(created_at, 0) < ? OR (COALESCE(created_at, 0) = ? AND id < ?))")
+            page_params.extend([after[0], after[0], after[1]])
+        page_where = ("WHERE " + " AND ".join(page_clauses)) if page_clauses else ""
         rows = c.execute(
             f"""
             SELECT * FROM research_sessions
-            {where}
-            ORDER BY created_at DESC
+            {page_where}
+            ORDER BY COALESCE(created_at, 0) DESC, id DESC
             LIMIT ?
             """,
-            (*params, max(1, min(200, int(limit or 50)))),  # static WHERE, values bound
+            (*page_params, size + 1),  # static WHERE, values bound
         ).fetchall()
-        return [_row_to_session(r) for r in rows]
+        sessions = [_row_to_session(r) for r in rows[:size]]
+        more = len(rows) > size
+        return sessions, (_cursor_after(sessions[-1]) if more and sessions else ""), int(total)
     finally:
         c.close()
 
@@ -871,6 +912,82 @@ def _complete_cancellation(session_id: str) -> ResearchSession | None:
     return final
 
 
+def _summary_fields(result: str) -> tuple[str, int, float | None, bool | None]:
+    """``(report path, sources, rubric score, rubric ok)`` from a run's
+    summary. The rubric is the run's own (``**Rubric:** 85/100 (pass)``):
+    the session never scores the report again -- rescored without the topic
+    or the run's minimum, it gave the topic check full credit and could
+    disagree with the run's own verdict."""
+    import re
+
+    text = result or ""
+    report = re.search(r"\*\*Report:\*\*\s*`([^`]+)`", text)
+    sources = re.search(r"\*\*Sources acquired:\*\*\s*(\d+)", text)
+    rubric = re.search(r"\*\*Rubric:\*\*\s*(\d+(?:\.\d+)?)/100\s*\(([^)]+)\)", text)
+    return (report.group(1) if report else "", int(sources.group(1)) if sources else 0,
+            float(rubric.group(1)) if rubric else None,
+            ("pass" in rubric.group(2).lower()) if rubric else None)
+
+
+#: What a session says when a restart, not its owner, stopped it.
+_STOPPED_BY_RESTART = ("Kazma stopped while this research ran. Resume it from the Research page; "
+                       "a step whose outcome is unknown is never repeated.")
+_UNSETTLED = ("pending", "running")
+
+
+def _publish_ended(session: ResearchSession | None) -> None:
+    if session is not None:
+        _publish(session.id, {"type": "done", "session_id": session.id,
+                              "status": session.status, "session": session.to_dict()})
+
+
+def _interrupt(session_id: str, message: str, error: str = "") -> ResearchSession | None:
+    """Mark a session that has not settled ``interrupted`` (resumable) with
+    *message*; None when it had settled or its owner asked it to stop
+    (``cancelling``) meanwhile -- the writer transaction keeps that. Blocking."""
+    current = get_session(session_id)
+    if current is None or current.status not in _UNSETTLED:
+        return None
+    final = update_session(session_id, status="interrupted", stage="interrupted",
+                           message=message[:2000], error=error[:2000])
+    if final is None or final.status != "interrupted":
+        return None
+    _publish_ended(final)
+    return final
+
+
+async def _settle_stopped(sess: ResearchSession) -> str:
+    """End a session whose task was cancelled; returns how it ended.
+
+    A server that is stopping cancels its background work: that is not the
+    owner's Stop, and the session becomes ``interrupted`` -- its durable job
+    is interrupted too, so Resume continues it. It was marked ``cancelled``,
+    which no resume accepts, so a clean reload lost research a crash kept.
+    Every other cancellation is the owner's, and completes as before."""
+    from kazma_core.shutdown import is_shutting_down
+
+    if is_shutting_down() and await call(_interrupt, sess.id, _STOPPED_BY_RESTART) is not None:
+        return "interrupted"
+    await call(_complete_cancellation, sess.id)
+    return "cancelled"
+
+
+async def _refused_before_work(sess: ResearchSession, refusal: str) -> None:
+    """A resume refused before its durable job was claimed: the session is
+    ``interrupted`` again with the reason, so a resume after the cause is
+    fixed is accepted. Settled as an error, the session refused every
+    later resume while its job stayed resumable."""
+    reason = refusal.removeprefix("Error:").split("\n**Durable job:**", 1)[0].strip()
+    message = f"Resume was refused before any work started: {reason} Fix that, then resume again."
+    if await call(_interrupt, sess.id, message, refusal) is not None:
+        await _note_research_ended(sess, "interrupted", message)
+        return
+    settled = await call(get_session, sess.id)
+    if settled is not None and settled.status == "cancelling":
+        await call(_complete_cancellation, sess.id)
+        await _note_research_ended(sess, "cancelled")
+
+
 @bounded_session(lambda session: _running_task(session.id))
 async def start_deep_research(
     topic: str,
@@ -886,7 +1003,15 @@ async def start_deep_research(
     thread: this runs on the event loop, and the progress callback fires
     for every pipeline message (AGENTS §35).
     """
+    from kazma_core.agent.child_run_tool import attach_child_run, running_task_generation, task_moved_past
+    from kazma_core.safety.hitl import get_current_thread_id
     from kazma_core.workspace.binding import resolve_active_root
+
+    # The long task this research is asked for in, if any, read before the
+    # session exists: the child is attached to it before its work starts, so
+    # the task's Stop reaches it and its end note finds the task.
+    parent_thread = str(get_current_thread_id() or "")
+    parent_gen = await call(running_task_generation, parent_thread) if parent_thread else None
     root = await call(resolve_active_root)
     if resume_session_id is not None:
         def claim() -> ResearchSession:
@@ -903,18 +1028,33 @@ async def start_deep_research(
     if not sess.topic:
         await call(update_session, sess.id, status="error", error="topic required", stage="error")
         return await call(get_session, sess.id) or sess
+    if parent_gen is not None and not await call(attach_child_run, "research", sess.id, parent_thread, parent_gen):
+        # The task was stopped while this research was being admitted.
+        return await call(_complete_cancellation, sess.id) or sess
 
     async def _run() -> None:
         import re
-        from kazma_core.web_acquire.research_pipeline_job import pipeline_observer, completed_summary
+        from kazma_core.web_acquire.research_pipeline_job import (
+            OutputsNotRestored,
+            completed_summary,
+            pipeline_observer,
+        )
+
+        # Whether this attempt claimed its durable job: a resume refused
+        # before that (a changed policy, a full queue) changed nothing.
+        claimed = False
 
         async def link(job):
+            nonlocal claimed
+            if parent_gen is not None and await call(task_moved_past, parent_thread, parent_gen):
+                raise asyncio.CancelledError  # its task was stopped before the work began
             current = await call(get_session, sess.id)
             meta = dict(current.meta)
             meta.update(durable_job_id=job.job.job_id, workspace=str(job.root))
             linked = await call(update_session, sess.id, meta=meta)
             if linked.status != 'running' or linked.meta.get('durable_job_id') != job.job.job_id:
                 raise asyncio.CancelledError
+            claimed = True
         observer_token = pipeline_observer.set(link)
 
         async def progress_cb(stage: str, message: str) -> None:
@@ -943,7 +1083,15 @@ async def start_deep_research(
             )
             from kazma_core.tools.research_pipeline import run_research_pipeline
 
-            result = await call(completed_summary, sess.meta['durable_job_id'], root) if resume_session_id else None
+            result = None
+            outputs_lost: OutputsNotRestored | None = None
+            if resume_session_id:
+                try:
+                    result = await call(completed_summary, sess.meta['durable_job_id'], root)
+                except OutputsNotRestored as exc:
+                    # Finished, but its report is gone or changed: the
+                    # summary is kept and no path to a missing file is.
+                    outputs_lost, result = exc, exc.summary
             if result is None:
                 result = await run_research_pipeline(
                     sess.topic,
@@ -953,51 +1101,32 @@ async def start_deep_research(
                     export_docx=export_docx,
                     **({'resume_job_id': sess.meta['durable_job_id']} if resume_session_id else {}),
                 )
-            report_path = ""
-            sources = 0
-            m = re.search(r"\*\*Report:\*\*\s*`([^`]+)`", result or "")
-            if m:
-                report_path = m.group(1)
-            m2 = re.search(r"\*\*Sources acquired:\*\*\s*(\d+)", result or "")
-            if m2:
-                sources = int(m2.group(1))
+                if resume_session_id and not claimed and (result or "").startswith("Error:"):
+                    # Refused before its job was claimed: nothing ran, and the
+                    # session stays resumable with the reason (it was closed
+                    # for good, and the retry after a fix was refused).
+                    await _refused_before_work(sess, result)
+                    return
+            report_path, sources, rubric_score, rubric_ok = _summary_fields(result)
             cur = await call(get_session, sess.id)
             if not report_path and cur and cur.report_path:
                 report_path = cur.report_path
             if not sources and cur and cur.sources:
                 sources = cur.sources
-            # Parse rubric from summary line: **Rubric:** 85/100 (pass)
-            rubric_score: float | None = None
-            rubric_ok: bool | None = None
-            m3 = re.search(
-                r"\*\*Rubric:\*\*\s*([\d.]+)/100\s*\(([^)]+)\)", result or ""
-            )
-            if m3:
-                try:
-                    rubric_score = float(m3.group(1))
-                except ValueError:
-                    rubric_score = None
-                rubric_ok = "pass" in (m3.group(2) or "").lower()
-            # Prefer scoring the report file when available
-            if report_path:
-                try:
-                    from kazma_core.tools.research_eval import score_report_file
-                    from kazma_core.tools.research_pipeline import resolve_report_file
-
-                    scored = None
-                    target = await call(
-                        resolve_report_file, report_path, stored=True
-                    )
-                    if target is not None:
-                        scored = await call(score_report_file, target)
-                    if scored is not None:
-                        rubric_score = float(scored.score)
-                        rubric_ok = bool(scored.ok)
-                except Exception:
-                    logger.debug(
-                        "[research_session] rubric file score skipped", exc_info=True
-                    )
-            if (result or "").startswith("Error:"):
+            if outputs_lost is not None:
+                await call(update_session,
+                    sess.id,
+                    status="partial",
+                    stage="partial",
+                    message=str(outputs_lost),
+                    error=str(outputs_lost),
+                    summary=(result or "")[:8000],
+                    report_path="",
+                    sources=sources,
+                    rubric_score=rubric_score,
+                    rubric_ok=rubric_ok,
+                )
+            elif (result or "").startswith("Error:"):
                 log = list(cur.log) if cur else []
                 log.append(result[:500])
                 await call(update_session,
@@ -1046,8 +1175,7 @@ async def start_deep_research(
         except asyncio.CancelledError:
             # Pipeline/native workers have joined before control reaches here.
             # call() also joins this terminal commit under repeated cancellation.
-            await call(_complete_cancellation, sess.id)
-            await _note_research_ended(sess, "cancelled")
+            await _note_research_ended(sess, await _settle_stopped(sess))
             raise
         except Exception as exc:
             logger.exception("[research_session] pipeline failed")
@@ -1097,8 +1225,7 @@ async def start_deep_research(
 
     async def settle_unstarted():
         try:
-            await call(_complete_cancellation, sess.id)
-            await _note_research_ended(sess, "cancelled")
+            await _note_research_ended(sess, await _settle_stopped(sess))
         finally:
             with _RUNNING_LOCK:
                 _RUNNING.pop(sess.id, None)

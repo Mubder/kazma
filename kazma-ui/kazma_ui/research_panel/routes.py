@@ -44,6 +44,9 @@ logger = logging.getLogger(__name__)
 
 __all__ = ["create_research_router"]
 
+#: A research session's statuses once its run has ended.
+_SESSION_ENDED = frozenset({"done", "partial", "error", "cancelled", "interrupted"})
+
 
 def _get_store():
     """Resolve the SwarmEngine's TaskStore singleton."""
@@ -404,29 +407,37 @@ def create_research_router() -> APIRouter:
 
     @router.get("/api/research/sessions")
     def list_research_sessions(
-        limit: int = 50, archived: bool = False, kind: str | None = None
+        limit: int = 50, archived: bool = False, kind: str | None = None, cursor: str = "",
     ) -> JSONResponse:
-        """List durable deep-research sessions (newest first).
+        """List durable deep-research sessions (newest first), a page at a time.
 
         Archived sessions are excluded by default (mirrors the tasks list);
         pass ``archived=true`` for the Archived tab. ``kind=research`` lists
         research runs, ``kind=search`` the chat's web searches; none, both.
+        ``count`` is this page's, ``total`` the whole filtered history's;
+        pass ``next_cursor`` back as *cursor* for the older sessions (``""``
+        after the last page).
         """
-        from kazma_core.tools.research_session import SESSION_KINDS, list_sessions
+        from kazma_core.tools.research_session import SESSION_KINDS, page_sessions
 
         if kind is not None and kind not in SESSION_KINDS:
             return JSONResponse(
                 {"ok": False, "error": "unknown_kind", "sessions": []}, status_code=400
             )
         try:
-            sessions = list_sessions(limit=limit, archived=archived, kind=kind)
+            sessions, next_cursor, total = page_sessions(limit=limit, archived=archived, kind=kind,
+                                                         cursor=cursor)
             return JSONResponse(
                 {
                     "ok": True,
                     "sessions": [s.to_dict() for s in sessions],
                     "count": len(sessions),
+                    "total": total,
+                    "next_cursor": next_cursor,
                 }
             )
+        except ValueError:
+            return JSONResponse({"ok": False, "error": "invalid_cursor", "sessions": []}, status_code=400)
         except Exception as exc:
             logger.exception("[research] list sessions failed")
             return JSONResponse(
@@ -633,7 +644,7 @@ def create_research_router() -> APIRouter:
                         event = await asyncio.wait_for(q.get(), timeout=15.0)
                     except asyncio.TimeoutError:
                         cur = await asyncio.to_thread(get_session, session_id)
-                        if cur and cur.status in ("done", "partial", "error", "cancelled", "interrupted"):
+                        if cur and cur.status in _SESSION_ENDED:
                             yield sse_frame(
                                 "done",
                                 {
@@ -651,20 +662,23 @@ def create_research_router() -> APIRouter:
                         continue
 
                     etype = str(event.get("type") or "progress")
+                    st = str(event.get("status") or (event.get("session") or {}).get("status") or "")
+                    if etype == "progress" and st in _SESSION_ENDED:
+                        # The write that ended the session carries its whole
+                        # result: the stream ends with that session, read
+                        # back, as its one terminal event. It ended on a
+                        # status-only "done" before the summary and the
+                        # final session were sent, and the page showed none.
+                        cur = await asyncio.to_thread(get_session, session_id)
+                        yield sse_frame("done", {
+                            "type": "done",
+                            "session_id": session_id,
+                            "status": cur.status if cur else st,
+                            "session": cur.to_dict() if cur else None,
+                        })
+                        break
                     yield sse_frame(etype, event)
                     if etype in ("done", "error"):
-                        break
-                    # Terminal via progress payload status
-                    st = str(event.get("status") or (event.get("session") or {}).get("status") or "")
-                    if st in ("done", "partial", "error", "cancelled", "interrupted"):
-                        yield sse_frame(
-                            "done",
-                            {
-                                "type": "done",
-                                "session_id": session_id,
-                                "status": st,
-                            },
-                        )
                         break
             finally:
                 unsubscribe_progress(session_id, q)

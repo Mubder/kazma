@@ -39,27 +39,56 @@ class SearchResult:
 
 #: A result's own address in ``web_search``'s markdown.
 _RESULT_URL_RE = re.compile(r"^\*\*URL:\*\*\s*(https?://\S+)", re.I | re.M)
+#: How ``web_search`` begins a search that found nothing.
+_EMPTY_PREFIX = "No web results for:"
+_TRIED_RE = re.compile(r"^\*\*Backends tried:\*\*\s*(.+)$", re.M)
+_CLOSERS = {")": "(", "]": "["}
+
+
+#: What may end a sentence, a quotation or Markdown emphasis right after a
+#: URL, in English and Arabic (the Arabic comma, semicolon and question mark).
+_SENTENCE_END = ".,;:!?'\"*`،؛؟»"
+
+
+def trim_prose_url(raw: str) -> str:
+    """A URL found in running text, without the punctuation that ends its
+    sentence: a trailing ``.``/``,``/``;``/``:``/``!``/``?``/quote (Arabic
+    ones too), and a closing bracket only when it closes nothing inside the
+    URL (``(see https://x.org/a)`` loses its ``)``; ``.../Mercury_(planet)``
+    keeps it). Never for a result's own ``**URL:**`` line: that address is
+    exact."""
+    url = (raw or "").strip()
+    while url:
+        last = url[-1]
+        if last in _SENTENCE_END:
+            url = url[:-1]
+        elif last in _CLOSERS and url.count(last) > url.count(_CLOSERS[last]):
+            url = url[:-1]
+        else:
+            break
+    return url
 
 
 def extract_urls_from_search(markdown: str) -> list[str]:
     """Extract unique http(s) URLs from search markdown (order preserved).
 
     ``web_search``'s markdown names each result on a ``**URL:**`` line; when
-    it has those lines they are the results. Every other URL in it is not a
-    result: a snippet's text, or the backends it tried
-    ("searxng:empty@http://host.docker.internal:8088"), which made an empty
-    search "ok" with one candidate -- the search engine's own address (live
-    2026-10-31, a deep research). An empty search's text has no result.
-    Markdown with no such lines is read for any URL.
+    it has those lines they are the results, kept exactly as the engine gave
+    them. Every other URL in it is not a result: a snippet's text, or the
+    backends it tried ("searxng:empty@http://host.docker.internal:8088"),
+    which made an empty search "ok" with one candidate -- the search engine's
+    own address (live 2026-10-31, a deep research). An empty search's text
+    has no result. Markdown with no such lines is read for any URL, its
+    sentence punctuation trimmed (:func:`trim_prose_url`).
     """
     text = markdown or ""
-    if text.lstrip().startswith("No web results for:"):
+    if text.lstrip().startswith(_EMPTY_PREFIX):
         return []
-    found = [m.group(1) for m in _RESULT_URL_RE.finditer(text)] or [m.group(0) for m in _URL_RE.finditer(text)]
+    structured = [m.group(1).strip() for m in _RESULT_URL_RE.finditer(text)]
+    found = structured or [trim_prose_url(m.group(0)) for m in _URL_RE.finditer(text)]
     seen: set[str] = set()
     out: list[str] = []
-    for raw in found:
-        u = raw.rstrip(".,;:)")
+    for u in found:
         if u in seen:
             continue
         # Skip obvious non-content
@@ -93,7 +122,7 @@ def _snippets_by_url(markdown: str) -> dict[str, str]:
             continue
         found = _RESULT_URL_RE.match(line)
         if found:
-            url = found.group(1).rstrip(".,;:)")
+            url = found.group(1).strip()
         elif title and line.strip():
             body.append(line.strip())
     flush()
@@ -147,15 +176,25 @@ async def search(
             meta={"purpose": purpose},
         )
     urls = extract_urls_from_search(md)
-    # Empty SERP is ok=False for pipelines that need candidates
-    empty = not urls and "no results" in md.lower()
+    # A search is empty when it gave no result address, whatever its text
+    # says: the empty page begins "No web results", which the old test for
+    # "no results" missed, and recorded the search as a success.
     return SearchResult(
-        ok=not empty,
+        ok=bool(urls),
         query=q,
         markdown=md,
         urls=urls,
         snippets={u: t for u, t in _snippets_by_url(md).items() if u in urls},
-        error="no results" if empty else None,
+        error=None if urls else _empty_reason(md),
         latency_ms=round(ms, 1),
         meta={"purpose": purpose, "url_count": len(urls)},
     )
+
+
+def _empty_reason(markdown: str) -> str:
+    """Why a search gave no result address: the backends it tried, as
+    ``web_search`` lists them, when it says."""
+    tried = _TRIED_RE.search(markdown or "")
+    if tried:
+        return f"no results (backends tried: {tried.group(1).strip()[:240]})"
+    return "no results"

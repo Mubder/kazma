@@ -110,6 +110,22 @@ class FetchResult:
     usage: dict[str, Any] | None = None
     credits: dict[str, Any] | None = None
 
+    def not_a_source(self) -> str | None:
+        """Why this outcome cannot be kept as a research source, or None.
+
+        The one rule for what counts as evidence: a page that was read, with
+        a successful answer and some text. ``read_url`` returns an HTTP error
+        page's JSON as-is (an RDAP 404 is the answer to its question), and a
+        research run saved that body as a complete source, counted toward its
+        minimum and drew claims from it."""
+        if not self.ok:
+            return self.error or "Acquisition failed."
+        if self.http_status is not None and self.http_status >= 400:
+            return f"The server answered HTTP {self.http_status}; an error response is not a source."
+        if not (self.text or "").strip():
+            return "The page had no readable text."
+        return None
+
     @property
     def page_ok(self) -> bool:
         """The site served a page: acquired, and its HTTP status, when one

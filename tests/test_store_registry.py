@@ -387,7 +387,7 @@ def _doors(path: Path) -> dict[str, object]:
         denied_message,
     )
     from kazma_core.tools.read_url import _load_research_body
-    from kazma_core.tools.research_eval import score_report_file
+    from kazma_core.tools.research_eval import _score_report_file
     from kazma_core.tools.research_synthesize import _resolve_under_workspace
     from kazma_skills.native.database_client.tools import _checked_sqlite_file
 
@@ -409,7 +409,7 @@ def _doors(path: Path) -> dict[str, object]:
         # 2026-10-26 AUD-086).
         "research_reader": _refused_text(_load_research_body(str(path))),
         "research_synthesize": _refused_text(_resolve_under_workspace(str(path))),
-        "research_score": None if score_report_file(path).checks.get("file_readable", True)
+        "research_score": None if _score_report_file(path).checks.get("file_readable", True)
         else "refused",
     }
 

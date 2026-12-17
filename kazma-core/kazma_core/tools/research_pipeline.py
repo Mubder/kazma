@@ -196,23 +196,6 @@ def _rel(path: Path) -> str:
     return str(path)
 
 
-def _extract_urls_from_search(md: str) -> list[str]:
-    urls: list[str] = []
-    for m in re.finditer(r"\*\*URL:\*\*\s*(\S+)", md or ""):
-        u = m.group(1).strip().rstrip(")")
-        if u.startswith("http"):
-            urls.append(u)
-    for m in re.finditer(r"https?://[^\s\)\]\>\"']+", md or ""):
-        urls.append(m.group(0).rstrip(".,;"))
-    seen: set[str] = set()
-    out: list[str] = []
-    for u in urls:
-        if u not in seen:
-            seen.add(u)
-            out.append(u)
-    return out
-
-
 def _domain(url: str) -> str:
     try:
         return urlparse(url).netloc.lower()
@@ -362,36 +345,53 @@ def _md_to_sections(md: str) -> list[dict[str, str]]:
     return [s for s in sections if s.get("body") or s.get("heading")]
 
 
-async def _export_docx(title: str, report_md: str, dest_dir: Path) -> str | None:
+#: Where the Word generator says it saved the file: the whole rest of its
+#: line (a folder name may hold spaces).
+_SAVED_TO = re.compile(r"^\s*Saved to:\s*(.+?)\s*$", re.M)
+
+
+async def _export_docx(title: str, report_md: str, dest_dir: Path) -> dict[str, str | None]:
+    """Make the report's Word copy in the run's folder: ``{"path": its
+    workspace path, "error": ""}``, or ``{"path": None, "error": why}``.
+
+    An export that fails is said (the run's summary carries the reason and
+    the report stays complete in Markdown); a failure became ``None`` and the
+    run said nothing of the copy it was asked for, and a saved path with a
+    space in it was taken for the generator's whole message and failed the
+    finished run."""
     try:
         from kazma_skills.native.document_generator.tools import generate_docx
-    except Exception:
-        try:
-            # monorepo path
-            from kazma_skills.native.document_generator.tools import generate_docx  # type: ignore
-        except Exception as exc:
-            logger.debug("[research_pipeline] docx unavailable: %s", exc)
-            return None
+    except ImportError as exc:
+        logger.warning("[research_pipeline] the Word generator is not installed: %s", exc)
+        return dict(path=None, error="the Word generator is not installed")
     try:
-        sections = _md_to_sections(report_md)
-        msg = await generate_docx(title[:80] or "Research report", sections)
-        if isinstance(msg, str) and "Saved to:" in msg:
-            # Prefer copy into report dir if generator used global dest
-            m = re.search(r"Saved to:\s*(\S+)", msg)
-            if m:
-                src = Path(m.group(1))
-                if src.is_file():
-                    dest = dest_dir / "report.docx"
-                    try:
-                        await asyncio.to_thread(shutil.copyfile, src, dest)  # off the loop (FA-139)
-                        return await call(_rel, dest)
-                    except Exception:
-                        return str(src)
-        # Fallback write via python-docx in place
-        return None if msg.startswith("Error:") else msg
+        msg = await generate_docx(title[:80] or "Research report", _md_to_sections(report_md))
     except Exception as exc:
-        logger.debug("[research_pipeline] docx export failed: %s", exc)
-        return None
+        from kazma_core.errors import described_error
+
+        return dict(path=None, error=described_error("the Word generator failed", exc, level=logging.WARNING))
+    found = _SAVED_TO.search(msg) if isinstance(msg, str) else None
+    src = Path(found.group(1)) if found else None
+    if src is None or not await call(src.is_file):
+        logger.warning("[research_pipeline] the Word generator named no file it saved")
+        return dict(path=None, error="the Word generator did not save a file")
+    dest = dest_dir / "report.docx"
+    try:
+        await asyncio.to_thread(shutil.copyfile, src, dest)  # off the loop (FA-139)
+    except OSError as exc:
+        logger.warning("[research_pipeline] the Word copy could not be kept with the report: %s", type(exc).__name__)
+        return dict(path=None, error=f"the Word file could not be kept with the report ({type(exc).__name__})")
+    return dict(path=await call(_rel, dest), error="")
+
+
+def _docx_outcome(value) -> dict[str, str | None]:
+    """A Word export's journaled outcome as ``{"path", "error"}``: a run
+    journaled before the outcome was explicit kept a path or None."""
+    if isinstance(value, dict):
+        return dict(path=value.get("path") or None, error=str(value.get("error") or ""))
+    if isinstance(value, str) and value:
+        return dict(path=value, error="")
+    return dict(path=None, error="the Word copy was not made")
 
 
 def _write_source_metadata(path, records):
@@ -549,6 +549,42 @@ async def _publish_stage(job, key, target, text):
     return await job.effect(key, {}, publish, files=lambda _: [target], reserve_bytes=2 * 1024**2)
 
 
+#: Characters of one source's digest read as its material for the citation check.
+_MATERIAL_MAX = 64_000
+
+
+def _read_sources(job, acquire_meta, digests):
+    """The run's manifest of pages read (``research_citations.ReadSource``):
+    each counted source with its final address, the addresses that reached
+    it, and its digest (what the synthesis was given). Blocking."""
+    from kazma_core.tools.research_citations import ReadSource
+
+    digest_of = {Path(d).name: d for d in digests}
+    aliases: dict[str, list[str]] = {}
+    for m in acquire_meta:
+        if m.get("duplicate_of") and m.get("url"):
+            aliases.setdefault(str(m["duplicate_of"]), []).append(str(m["url"]))
+    out = []
+    for m in acquire_meta:
+        if not m.get("ok") or not m.get("path"):
+            continue
+        path = str(m["path"])
+        page = str(m.get("read_url") or m.get("url") or "")
+        material = ""
+        digest = digest_of.get(f"digest-{Path(path).stem}.md")
+        if digest:
+            try:
+                with open(job.checked(digest), encoding="utf-8", errors="replace") as stream:
+                    material = stream.read(_MATERIAL_MAX)
+            except (OSError, AcquisitionError):
+                logger.warning("[research_pipeline] digest %s could not be read for the citation check", digest)
+        asked = [str(m.get("url") or ""), *aliases.get(path, [])]
+        out.append(ReadSource(url=page, path=path, material=material,
+                              aliases=tuple(dict.fromkeys(a for a in asked if a and a != page)),
+                              identity_known=bool(m.get("identity_known", m.get("final_url") is not None))))
+    return sorted(out, key=lambda source: source.path)
+
+
 async def _run_research_pipeline(
     topic, depth, max_sources, language, *, progress_cb, export_docx,
     parallel_acquire, _job, _initial_log,
@@ -654,6 +690,7 @@ async def _run_research_pipeline(
                 log.append(
                     f"Search `{q}` → ok={sr.ok} urls={len(sr.urls)} "
                     f"latency={sr.latency_ms}ms"
+                    + (f" reason={sr.error}" if sr.error else "")
                 )
                 for u in sr.urls:
                     d = _domain(u)
@@ -709,7 +746,11 @@ async def _run_research_pipeline(
 
     # ── Stage 3: acquire (parallel with cap) ──────────────────────────
     await _emit(progress_cb, "acquire", f"Fetching up to {max_sources} pages…")
+    from kazma_core.tools.research_citations import page_identity
+
     saved: list[str] = []
+    # Each counted source by the page it read (research_citations.page_identity).
+    identities: dict[str, str] = {}
     acquire_meta: list[dict[str, Any]] = []
     # How many sources may be saved; the gap fill raises it by its own budget.
     source_cap = max_sources
@@ -753,21 +794,43 @@ async def _run_research_pipeline(
                         )
                     return
                 saved_path = res.path
+                # The page read is the source, by its final address: two
+                # results that redirect to one article are one source, and
+                # the second is replaced by the next ranked one.
+                page_url = res.acquisition.final_url or url
+                identity = page_identity(page_url)
                 async with save_lock:
+                    first = identities.get(identity)
+                    if first is not None:
+                        log.append(f"Same page as `{first}`: {url} → {page_url}; not counted again")
+                        acquire_meta.append(
+                            {
+                                **evidence,
+                                "ok": False,
+                                "duplicate_of": first,
+                                "error": "The same page as an earlier source; counted once.",
+                                "error_code": "duplicate_source",
+                                "latency_s": latency,
+                            }
+                        )
+                        return
                     if len(saved) < source_cap:
+                        identities[identity] = saved_path
                         saved.append(saved_path)
                         acquire_meta.append(
                             {
                                 **evidence,
                                 "ok": True,
                                 "path": saved_path,
+                                "read_url": page_url,
+                                "identity_known": res.acquisition.final_url is not None,
                                 "bytes": res.saved_bytes,
                                 "latency_s": latency,
                                 "rank_score": next(
                                     (x.score for x in ranked if x.url == url),
                                     None,
                                 ),
-                                "domain": _domain(url),
+                                "domain": _domain(page_url),
                             }
                         )
                         log.append(f"Acquired [{len(saved)}] {url} → `{saved_path}`")
@@ -852,17 +915,14 @@ async def _run_research_pipeline(
 
     all_claims = []
     claims_md = ""
-    url_by_path = {
-        str(m.get("path") or ""): str(m.get("url") or "")
-        for m in acquire_meta
-        if m.get("ok")
-    }
-    # Map src paths to URLs too (digest paths differ from raw)
+    # Each source file's page, as read (its final address when known): a
+    # claim cites the page actually read, never the address that led to it.
+    url_by_path: dict[str, str] = {}
     for m in acquire_meta:
         if not m.get("ok"):
             continue
         pth = str(m.get("path") or "")
-        u = str(m.get("url") or "")
+        u = str(m.get("read_url") or m.get("url") or "")
         if pth:
             url_by_path[pth] = u
             stem = Path(pth).stem
@@ -906,7 +966,7 @@ async def _run_research_pipeline(
     while _gap_search_due(gap_loops, max_gap_loops, len(saved), max_sources):
         await _emit(progress_cb, "verify", "Checking gaps in draft…")
         src_summary = "\n".join(
-            f"- {m.get('url')} ({m.get('path')})"
+            f"- {m.get('read_url') or m.get('url')} ({m.get('path')})"
             for m in acquire_meta
             if m.get("ok")
         )
@@ -967,8 +1027,9 @@ async def _run_research_pipeline(
             if stem not in digested_stems:
                 to_digest.append(str(m["path"]))
                 # keep url map fresh for claim extract
-                url_by_path[str(m["path"])] = str(m.get("url") or "")
-                url_by_path[f"digest-{stem}.md"] = str(m.get("url") or "")
+                page = str(m.get("read_url") or m.get("url") or "")
+                url_by_path[str(m["path"])] = page
+                url_by_path[f"digest-{stem}.md"] = page
         if to_digest:
             extra = list(await gather_owned(*[_digest_one(p) for p in to_digest]))
             digests.extend(extra)
@@ -991,6 +1052,18 @@ async def _run_research_pipeline(
             log.append(f"Re-synthesis length={len(synthesis)} after gap loop")
         break  # one gap loop max
 
+    # ── Stage 5c: citations against the pages read ────────────────────
+    # The Sources list is the pages read; a citation of any other page, or
+    # of a page whose material does not hold the passage, is flagged before
+    # the report is published (research_citations).
+    from kazma_core.tools.research_citations import review_citations
+
+    read_sources = await call(_read_sources, _job, acquire_meta, digests)
+    review = review_citations(synthesis, read_sources, words=words)
+    log.append(f"Citations checked: {review.checked}; flagged: {len(review.flagged)}")
+    for item in review.flagged[:20]:
+        log.append(f"Flagged citation ({item.reason}): {item.cited}")
+
     # ── Stage 6: assemble + rubric ────────────────────────────────────
     await _emit(progress_cb, "assemble", "Writing report…")
     elapsed = time.time() - t0
@@ -999,7 +1072,7 @@ async def _run_research_pipeline(
         f"_{words['generated']} · depth={depth_l} · "
         f"{len(saved)} sources · ranked · plan={plan.method} · "
         f"gap_loops={gap_loops} · {elapsed:.0f}s_\n\n"
-        f"{synthesis}\n\n"
+        f"{review.text}\n\n"
     )
     if claims_md:
         report += f"---\n\n{claims_md}\n"
@@ -1022,13 +1095,19 @@ async def _run_research_pipeline(
     log.append(f"Rubric score={rubric_dict.get('score')} ok={rubric_dict.get('ok')}")
 
     docx_rel = None
+    docx_error = ""
     if export_docx or (os_env_truthy("KAZMA_RESEARCH_EXPORT_DOCX")):
         await _emit(progress_cb, "export", "Exporting DOCX…")
-        docx_rel = await _job.effect('docx-export', {},
+        exported = _docx_outcome(await _job.effect('docx-export', {},
             lambda: _export_docx(f'Research: {topic}', report, out_dir),
-            files=lambda value: [value] if value else [], reserve_bytes=25 * 1024**2)
+            decode=_docx_outcome,
+            files=lambda value: [value['path']] if value.get('path') else [], reserve_bytes=25 * 1024**2))
+        docx_rel, docx_error = exported['path'], exported['error']
         if docx_rel:
             log.append(f"DOCX: `{docx_rel}`")
+        else:
+            # Said, never dropped: the Markdown report is complete either way.
+            await _emit(progress_cb, "export", f"DOCX not made: {docx_error}")
 
     paper_id = out_dir.name
     await _job.effect('paper-registration', {}, lambda: call(
@@ -1065,6 +1144,9 @@ async def _run_research_pipeline(
         f"**Evidence claims:** {len(all_claims)}\n"
         f"**Report:** `{report_rel}`\n"
         + (f"**DOCX:** `{docx_rel}`\n" if docx_rel else "")
+        + (f"**DOCX:** not made ({docx_error}); the Markdown report is complete. "
+           "Export it to Word again from the Research page.\n" if docx_error else "")
+        + (f"**Citations flagged:** {len(review.flagged)} (listed in the report)\n" if review.flagged else "")
         + rubric_line
         + f"**Elapsed:** {elapsed:.0f}s\n\n"
         f"## Executive extract\n\n"

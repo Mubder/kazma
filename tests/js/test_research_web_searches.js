@@ -97,7 +97,7 @@ test('an opened group stays open when the list is drawn again', async () => {
 
 test('negative control: the old mixed list put the search above every report', async () => {
   const old = source
-    .replace("readResults('/api/research/sessions?limit=30&kind=research', 'sessions'),", "readResults('/api/research/sessions?limit=30', 'sessions'),")
+    .replace("research: '/api/research/sessions?limit=30&kind=research',", "research: '/api/research/sessions?limit=30',")
     .replace("allTasks.sort(function (a, b) { return startedAt(b) - startedAt(a); });", '')
     .replace('renderList(allTasks, searchTasks);', 'renderList(allTasks);');
   assert.notEqual(old, source, 'the control must change the loader');
