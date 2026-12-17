@@ -8,7 +8,9 @@ does not answer, it sends nothing and says what to check.
 
 More ways of saying stop are understood in Arabic, such as من فضلك توقف and
 لاترد. Long posts are read whole. When more mentions arrive than one poll
-reads, the next poll continues where the last one stopped.
+reads, the next poll continues where the last one stopped. The first time,
+Kazma reads all the mentions X still offers for requests to stop, and drafts
+replies only to those from the last 24 hours.
 
 Restoring a backup keeps later opt-outs. It also keeps the final result of
 replies that expired since. If the X replies file is damaged, Kazma says which

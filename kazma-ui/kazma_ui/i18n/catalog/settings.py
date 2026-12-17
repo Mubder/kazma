@@ -6546,6 +6546,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "فاصل الاستطلاع (ث)",
         "en": "Poll interval (s)",
     },
+    "settings.xt.first_read_hint": {
+        "ar": "في المرة الأولى يقرأ كاظمه ما يصل إلى 800 إشارة سابقة، وتُحسب من حصة القراءة في إكس. يلتزم بطلبات إيقاف الردود فيها، ولا يكتب مسودات إلا لإشارات آخر 24 ساعة.",
+        "en": "The first time, Kazma reads up to 800 earlier mentions, which count against your X read quota. It respects requests to stop in them and drafts replies only to mentions from the last 24 hours.",
+    },
     "settings.xt.floor_hint": {
         "ar": "حد المتابعين الأدنى يمنع الردود غير المطلوبة على الحسابات الصغيرة. استطلاع الإشارات يتطلب خطة X مدفوعة ويستهلك حصة القراءة الشهرية.",
         "en": "The follower floor stops unsolicited replies at small accounts. Polling mentions needs a paid X plan and spends monthly read quota.",

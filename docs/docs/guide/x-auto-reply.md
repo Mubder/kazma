@@ -180,7 +180,11 @@ Mention polling reads up to three pages, 100 posts when X accepts that
 page size. A page shorter than the size asked for is the end, even when
 X sends a next token. When more mentions came than one poll reads, the next
 poll goes on where it stopped, and automatic replies wait for a person until
-all of them are read. A rate limit waits until reset, and not longer than
+all of them are read. The first time, polling works down all the mentions X
+still offers, up to 800 in about nine requests over three polls. It respects
+every request to stop in them. Mentions written more than 24 hours before that
+first read are listed in Conversations without a draft; **Retry** drafts one.
+A rate limit waits until reset, and not longer than
 one poll plus a short cushion. It does not count as a broken poll.
 Filtered stream stays off.
 
@@ -243,7 +247,7 @@ space is refused on save and ignored while drafting.
 
 المحادثة تُقرأ ببحث واحد عندما يُسمح به، وإلا بالمشاركات المقروءة أصلًا. الاسم الذي يظهر في رد سابق فقط لا يضيف بطاقة.
 
-تقرأ مراقبة الإشارات حتى ثلاث صفحات. الصفحة الأقصر من الحجم المطلوب هي النهاية، حتى لو أرسل X رمز الصفحة التالية. إذا وصلت إشارات أكثر مما تقرأه مرة واحدة، تكمل القراءة التالية من حيث توقفت، وتنتظر الردود التلقائية موافقة شخص حتى تُقرأ كلها. انتظار حد المعدل لا يُحسب عطلاً. البث المرشّح يبقى متوقفاً.
+تقرأ مراقبة الإشارات حتى ثلاث صفحات. الصفحة الأقصر من الحجم المطلوب هي النهاية، حتى لو أرسل X رمز الصفحة التالية. إذا وصلت إشارات أكثر مما تقرأه مرة واحدة، تكمل القراءة التالية من حيث توقفت، وتنتظر الردود التلقائية موافقة شخص حتى تُقرأ كلها. في المرة الأولى تُقرأ كل الإشارات التي يتيحها إكس، حتى 800 إشارة في نحو تسعة طلبات على ثلاث قراءات، ويُلتزم بكل طلب إيقاف فيها. أما الإشارات المكتوبة قبل تلك القراءة بأكثر من 24 ساعة فتظهر في المحادثات بلا مسودة، و**إعادة المحاولة** تكتب لها ردًا. انتظار حد المعدل لا يُحسب عطلاً. البث المرشّح يبقى متوقفاً.
 
 A quote or a photo requires review. Harbor can quote a Northwind post by choosing Quote, checking its destination and confirming. A photo needs alt text and verified media access. The composer has no like, repost or bookmark buttons. Automatic replies do not include quotes or photos.
 

@@ -4982,6 +4982,7 @@
                     </span>
                     <span>{{ t('settings.xt.enable') }}</span>
                 </label>
+                <p class="form-hint" x-show="!xSetupStep || xSetupStep === 'limits'">{{ t('settings.xt.first_read_hint') }}</p>
 
                 <div x-show="!xSetupStep || xSetupStep === 'model'">
                 <h4 class="x-policy-heading" id="xr-model-section">{{ t('settings.xt.model_section') }}</h4>

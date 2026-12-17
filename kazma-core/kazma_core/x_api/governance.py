@@ -231,6 +231,8 @@ _WORDS = {
                   "do not reply.",
                   "تعذّر التحقق من كاتب هذا المنشور، فلا نعرف إن كان قد طلب إيقاف الردود. تأكّد من أن حساب إكس "
                   "يستطيع قراءة المنشورات ثم اعتمد الرد مجددًا. وإن حُذف المنشور فلا ترد عليه."),
+    "before_start": ("Older than when you switched this on. Retry drafts a reply.",
+                     "أقدم من وقت تشغيلك للردود. إعادة المحاولة تكتب ردًا."),
     "intent": ("No direct request for an automated reply was verified.",
                   "لم نتحقق من طلب مباشر لرد تلقائي."),
     "account": ("The mention belongs to a different or unverified X account.",

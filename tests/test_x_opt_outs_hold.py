@@ -5,7 +5,8 @@ retry and approve, the reply store and the publication gates run. The cases:
 the first draft failed, was held or was skipped, the person then said stop,
 and someone pressed Retry and Approve; a stop written in Arabic as people
 write it; a stop in the long part of a post; a stop among more mentions than
-one poll reads.
+one poll reads; and an account's first read, which takes in every mention X
+still has and answers only the fresh ones.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import threading
 import time
 from dataclasses import replace
 from types import SimpleNamespace
@@ -31,13 +33,14 @@ from kazma_core.x_api.stance import MODE_AUTO, MODE_DRAFT, SUMMON_ANYONE, ReplyC
 
 ACCOUNT, SAM, LEE = "101", "202", "303"
 NAMES = {SAM: "sam", LEE: "lee"}
-#: 2026-12-10 00:00:00 UTC, in X's own milliseconds.
-_DAY_MS = 1_796_860_800_000 - mentions_fire._TWITTER_EPOCH_MS
+#: An hour ago, in X's own milliseconds.
+_HOUR_AGO_MS = int(time.time() * 1000) - 3_600_000 - mentions_fire._TWITTER_EPOCH_MS
+DAY = 86400
 
 
 def at(second: float, order: int = 0) -> str:
-    """The id X would give a post written *second* seconds into that day."""
-    return str((int(_DAY_MS + second * 1000) << 22) + order)
+    """The id X would give a post written *second* seconds after an hour ago."""
+    return str((int(_HOUR_AGO_MS + second * 1000) << 22) + order)
 
 
 class FakeX:
@@ -112,7 +115,7 @@ def x(tmp_path, monkeypatch):
     async def no_model(*_a, **_k):
         raise AssertionError("no model is asked here")
 
-    screen = reply_mod.screen_draft
+    fake.real_draft, screen = reply_mod.draft_reply, reply_mod.screen_draft
     fake.drafting_fails = fake.screen_holds = False
     fake.store = reset_reply_store(tmp_path / "x_replies.db")
     fake.account = XConfig(
@@ -510,6 +513,145 @@ async def test_more_than_one_poll_in_a_single_second_still_moves_on(x):
     assert set(same) <= set(seen) and suppressed(x)
 
 
+# ── the first read of an account ──────────────────────────────────────────
+
+
+@pytest.fixture
+def model(x, monkeypatch):
+    """The real drafting and checks against a model that only counts."""
+    from kazma_core.x_api import model_selection
+
+    calls: list[int] = []
+
+    class Client:
+        async def chat(self, _messages, *, max_tokens, **_kw):
+            calls.append(max_tokens)
+            return SimpleNamespace(content="The release notes list every change.", usage={}, finish_reason="stop")
+
+    async def client(_role):
+        return Client()
+
+    monkeypatch.setattr(model_selection, "get_x_client", client)
+    monkeypatch.setattr(reply_mod, "draft_reply", x.real_draft)
+    return calls
+
+
+def _spent() -> int:
+    from kazma_core.x_api.ai_budget import budget_status
+
+    return budget_status()["usage"]["calls"]
+
+
+async def test_a_first_read_takes_in_a_year_and_answers_only_the_last_day(x, model, monkeypatch):
+    from kazma_core.x_api import consent
+
+    readers: list[int] = []
+    judge = consent.opts_out
+    monkeypatch.setattr(consent, "opts_out", lambda text: readers.append(threading.get_ident()) or judge(text))
+    fresh = [x.say(at(n), f"@KazmaAI please explain part {n}", author=LEE) for n in range(6)]
+    old = [x.say(at(-25 * 3600 - n * 364 * DAY / 793), f"@KazmaAI please explain {n}", author=LEE) for n in range(793)]
+    stop = x.say(at(-300 * DAY), "@KazmaAI لو سمحت توقف")
+    assert len(x.mentions) == 800
+    before, pages, results = _spent(), [], []
+    for _ in range(3):
+        x.pages.clear()
+        results.append(await poll(x))
+        pages.append(len(x.pages))
+    # Nine requests; each later poll asks once more for the post it goes on from.
+    assert pages == [3, 3, 3] and [len(rows) for rows in results] == [300, 299, 201]
+    by_id = {row["mention"]: row for rows in results for row in rows}
+    assert set(by_id) == {*fresh, *old, stop}
+    # The opt-out of 300 days ago counts, and who wrote each mention is kept.
+    assert suppressed(x) and by_id[stop]["reason"] == "recipient opted out"
+    assert {by_id[ident]["action"] for ident in fresh} == {"awaiting_approval"}
+    assert {by_id[ident]["reason"] for ident in old} == {REASONS["before_start"]}
+    assert {x.store.get(ident).status for ident in old[::50]} == {"skipped"}
+    assert x.store.get(old[-1]).recipient["recipient"] == _recipient_key(ACCOUNT, LEE)
+    # One draft and four checks for each fresh mention, none for the rest.
+    assert len(model) == 5 * len(fresh) == _spent() - before
+    # Texts are read off the loop that serves everyone else; on it, only the one being drafted for.
+    assert len(readers) > 800 and readers.count(threading.get_ident()) == len(fresh)
+    x.pages.clear()
+    assert await poll(x) == [] and len(x.pages) == 1
+    assert x.store.get_since_id(account_id=ACCOUNT) == fresh[-1]
+
+
+async def test_the_second_poll_of_the_first_read_still_answers_the_fresh_ones(x):
+    x.page_size = 25
+    fresh = [x.say(at(n), f"@KazmaAI please explain {n}", author=LEE) for n in range(80)]
+    old = [x.say(at(-2 * DAY - n), f"@KazmaAI please explain {n}", author=LEE) for n in range(40)]
+    first, second = await poll(x), await poll(x)
+    assert {row["mention"] for row in first} == set(fresh[5:])
+    assert {row["action"] for row in first} == {"awaiting_approval"}
+    drafted = {row["mention"] for row in second if row["action"] == "awaiting_approval"}
+    assert drafted == set(fresh[:5]) and {row["mention"] for row in second} == {*fresh[:5], *old}
+
+
+async def test_control_after_a_long_stop_old_mentions_are_answered_as_before(x):
+    x.store.set_since_id(at(-30 * DAY), account_id=ACCOUNT)
+    asked = x.say(at(-20 * DAY), "@KazmaAI please explain Harbor")
+    assert [row["action"] for row in await poll(x)] == ["awaiting_approval"]
+    assert x.store.get(asked).draft_text
+
+
+async def test_retry_on_an_older_mention_drafts_it_and_it_can_be_sent(x):
+    asked = x.say(at(-40 * DAY), "@KazmaAI please explain Harbor")
+    assert [row["reason"] for row in await poll(x)] == [REASONS["before_start"]]
+    assert x.store.get(asked).reason == REASONS["before_start"]
+    assert (await reply_mod.retry_summon(asked)).action == "awaiting_approval"
+    assert (await approve(x, asked)).ok and len(x.posted) == 1
+
+
+async def test_a_mention_after_an_empty_first_read_is_answered_however_late_it_is_read(x):
+    """The day is counted from the first read, not from the poll that finds the mention."""
+    assert await poll(x) == []
+    with x.store._connect() as conn:
+        conn.execute("UPDATE x_mentions_cursor SET started_at = started_at - ?", (5 * DAY,))
+    conn.close()
+    x.say(at(-3 * DAY), "@KazmaAI please explain Harbor")
+    assert [row["action"] for row in await poll(x)] == ["awaiting_approval"]
+
+
+async def test_the_daily_budget_stops_a_flood_of_fresh_mentions(x, model, monkeypatch):
+    from kazma_core.x_api import ai_budget
+
+    limits = {**ai_budget.DEFAULT_LIMITS, "max_daily_calls": _spent() + 10}
+    monkeypatch.setattr(ai_budget, "read_limits", lambda: limits)
+    for n in range(6):
+        x.say(at(n), f"@KazmaAI please explain {n}", author=LEE)
+    rows = await poll(x)
+    assert len(model) == 10
+    assert [row["action"] for row in rows] == ["awaiting_approval"] * 2 + ["failed"] * 4
+    assert all("daily budget" in row["reason"] for row in rows[2:]), rows[2:]
+
+
+@pytest.mark.parametrize(("post", "second"), [
+    ({"id": "1", "created_at": "2026-12-10T00:00:00.000Z"}, 1_796_860_800),
+    ({"id": "2100705922142073166"}, 1_789_682_295.117),
+    ({"id": "2100705922142073166", "created_at": "soon"}, 1_789_682_295.117),
+    ({"id": "20"}, None),
+    ({"id": "not an id"}, None),
+])
+def test_when_a_mention_was_written(post, second):
+    assert mentions_fire._written_at(post) == (second if second is None else pytest.approx(second, abs=1))
+
+
+def test_the_page_says_why_in_both_languages_and_settings_says_it_before_the_switch():
+    from pathlib import Path
+
+    from kazma_ui.i18n import t
+
+    reason = REASONS["before_start"]
+    assert "Older than when you switched this on" in reason and "أقدم من وقت تشغيلك" in reason
+    assert len(reason) <= 160  # X Studio's counts of skips cut a reason there
+    for lang in ("en", "ar"):
+        hint = t("settings.xt.first_read_hint", lang)
+        assert "800" in hint and "24" in hint
+    page = (Path(__file__).parents[1] / "kazma-ui/kazma_ui/templates/settings.html").read_text(encoding="utf-8")
+    switch = page.index("settings.xt.enable'")
+    assert switch < page.index("settings.xt.first_read_hint'") < page.index('id="xr-model-section"')
+
+
 @pytest.mark.parametrize(("read", "more", "gap", "expected"), [
     ((20, 30), False, None, (10, 30)),    # all of it: the cursor may move
     ((20, 30), True, None, (20, 30)),     # cut: 10 to 20 is unread
@@ -532,8 +674,11 @@ def test_the_unread_stretch_is_one_accounts_and_ends_with_the_cursor(x):
     assert x.store.unread_mentions(account_id="1") == ("5", "9")
     assert x.store.get_since_id(account_id="1") == ""
     assert x.store.unread_mentions(account_id="2") == ("", "")
+    began = x.store.first_read_at(account_id="2")
+    x.store.set_unread_mentions("5", "9", account_id="2")
     x.store.set_since_id("9", account_id="1")
     assert x.store.unread_mentions(account_id="1") == ("", "")
+    assert x.store.first_read_at(account_id="2") == began > time.time() - 60
 
 
 def test_an_older_store_gains_the_columns(tmp_path):
@@ -541,7 +686,7 @@ def test_an_older_store_gains_the_columns(tmp_path):
 
     from kazma_core.x_api.reply_store import _CREATE, XReplyStore
 
-    older = re.sub(r"(?m)^    (?:recipient_json|until_id|top_id) .*\n", "", _CREATE)
+    older = re.sub(r"(?m)^    (?:recipient_json|until_id|top_id|started_at) .*\n", "", _CREATE)
     path = tmp_path / "older.db"
     with sqlite3.connect(path) as conn:
         conn.executescript(older)

@@ -108,12 +108,14 @@ CREATE INDEX IF NOT EXISTS idx_x_reply_history_scope ON x_reply_history(tenant_i
 -- The mentions cursor. One row; X's since_id is monotonic per account.
 -- Everything up to since_id was read. When a poll stops before it reached
 -- since_id, until_id..top_id was read too and what lies between is still
--- unread: the next poll goes on there.
+-- unread: the next poll goes on there. started_at is when this account's
+-- mentions were first read.
 CREATE TABLE IF NOT EXISTS x_mentions_cursor (
     k TEXT PRIMARY KEY,
     since_id TEXT NOT NULL DEFAULT '',
     until_id TEXT NOT NULL DEFAULT '',
     top_id TEXT NOT NULL DEFAULT '',
+    started_at REAL NOT NULL DEFAULT 0,
     updated_at REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS x_closed_threads (
@@ -263,6 +265,7 @@ class XReplyStore:
                 )
                 add_missing_columns(conn, 'x_mentions_cursor', (
                     ('until_id', "TEXT NOT NULL DEFAULT ''"), ('top_id', "TEXT NOT NULL DEFAULT ''"),
+                    ('started_at', "REAL NOT NULL DEFAULT 0"),
                 ))
                 conn.commit()
                 self._migrate_tenant_uniqueness(conn)
@@ -375,6 +378,21 @@ class XReplyStore:
                 if conn.in_transaction:
                     conn.rollback()
                 conn.close()
+
+    def record_unanswered(self, mentions: list[tuple[str, str, str, dict[str, Any]]], reason: str) -> None:
+        """Keep mentions that were read and get no draft, in one write:
+        ``(summon_id, summoner, text, recipient)`` each. One stored before
+        stays as it is, and Retry reopens any of them."""
+        from contextlib import closing
+
+        tenant, now = x_tenant_id(), time.time()
+        rows = [(tenant, ident, summoner.lstrip("@").lower(), text[:4000],
+                 json.dumps(recipient) if recipient.get("recipient") else "{}", STATUS_SKIPPED, reason, now, now)
+                for ident, summoner, text, recipient in mentions]
+        with self._lock, closing(self._connect()) as conn, conn:
+            conn.executemany("INSERT INTO x_replies (tenant_id, summon_id, summoner, summon_text, recipient_json, "
+                             "status, reason, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                             "ON CONFLICT(tenant_id, summon_id) DO NOTHING", rows)
 
     def keep_recipient(self, summon_id: str, recipient: dict[str, Any]) -> None:
         """Store who a reply goes to when it was read after the claim. The draft
@@ -1022,6 +1040,16 @@ class XReplyStore:
                 if conn.in_transaction:
                     conn.rollback()
                 conn.close()
+
+    def first_read_at(self, *, account_id: str) -> float:
+        """When this account's mentions were first read: now, the first time."""
+        from contextlib import closing
+
+        key, now = self._cursor_key(account_id), time.time()
+        with self._lock, closing(self._connect()) as conn, conn:
+            conn.execute("INSERT INTO x_mentions_cursor (k, started_at, updated_at) VALUES (?, ?, ?) "
+                         "ON CONFLICT(k) DO NOTHING", (key, now, now))
+            return float(conn.execute("SELECT started_at FROM x_mentions_cursor WHERE k = ?", (key,)).fetchone()[0])
 
     def unread_mentions(self, *, account_id: str) -> tuple[str, str]:
         """``(until_id, top_id)``: mentions between the cursor and *until_id* are

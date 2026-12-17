@@ -342,6 +342,70 @@ def _snowflake_start_time(tweet_id: str, *, later_s: int = 0) -> str:
     return datetime.fromtimestamp(ms / 1000 + later_s, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+#: How far before the first read a mention may have been written and still be
+#: answered: whoever switches replies on does not expect them under old posts.
+_FIRST_READ_ANSWERS_S = 86400.0
+
+
+def _written_at(tweet: dict[str, Any]) -> float | None:
+    """When X says a post was written, else the time in its id, else None (ids
+    from before November 2010 hold no time)."""
+    try:
+        return datetime.fromisoformat(str(tweet.get("created_at") or "")).timestamp()
+    except ValueError:
+        pass
+    ident = str(tweet.get("id") or "")
+    ms = int(ident) >> 22 if ident.isascii() and ident.isdigit() else 0
+    return (ms + _TWITTER_EPOCH_MS) / 1000 if ms > 86_400_000 else None
+
+
+def _read_people(
+    store: Any, tweets: list[dict[str, Any]], *, account_id: str, handle: str,
+) -> tuple[dict[str, dict[str, Any]], set[str]]:
+    """Who wrote each mention, and the mentions of people who asked for replies
+    to stop, in this batch or before it.
+
+    The whole batch is read for withdrawals before any trigger, classifier,
+    draft or send: a later STOP must protect even an earlier pending question.
+    Run in a worker thread, because three pages of long posts take a while.
+    """
+    from kazma_core.x_api.consent import mention_facts, opts_out
+    from kazma_core.x_api.context import source_text
+
+    people, stopped = {}, set()
+    for tweet in tweets:
+        tid = str(tweet.get("id") or "")
+        people[tid] = who = mention_facts(tweet, account_id=account_id, handle=handle)
+        if opts_out(source_text(tweet)):
+            stopped.add(tid)
+            if who["recipient"]:
+                store.suppress(who["recipient"])
+    gone = {key for key in {who["recipient"] for who in people.values()} if key and store.is_suppressed(key)}
+    return people, stopped | {tid for tid, who in people.items() if who["recipient"] in gone}
+
+
+def _leave_unanswered(
+    store: Any, tweets: list[dict[str, Any]], *, before: float, users: dict[str, dict[str, Any]],
+    people: dict[str, dict[str, Any]], but_not: set[str], my_handle: str,
+) -> list[dict[str, Any]]:
+    """Keep the mentions written *before* that time without a draft; a person
+    can still ask for one with Retry. Returns their summary rows. Run in a
+    worker thread, in one write: a first read can bring 300 of them."""
+    from kazma_core.x_api.context import source_text
+    from kazma_core.x_api.governance import REASONS
+
+    old = []
+    for tweet in tweets:
+        tid, written = str(tweet.get("id") or ""), _written_at(tweet)
+        name = str((users.get(str(tweet.get("author_id") or "")) or {}).get("username") or "").lower()
+        if tid and tid not in but_not and written is not None and written < before and name != my_handle:
+            old.append((tid, name, source_text(tweet), people[tid]))
+    if old:
+        store.record_unanswered(old, REASONS["before_start"])
+        logger.info("[x-mentions] %d older mention(s) read and not answered", len(old))
+    return [{"mention": row[0], "action": "skipped", "reason": REASONS["before_start"]} for row in old]
+
+
 def _id_key(tweet_id: str) -> tuple[int, str]:
     """Order snowflake ids as numbers (they are longer when newer)."""
     s = str(tweet_id or "").strip()
@@ -624,6 +688,11 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
     unread = going_on or _id_key(low) > _id_key(stored_since)
     if not ignore_cursor:
         _note_quiet_poll(found_new=bool(tweets) or unread)
+    # With no cursor yet, this poll and the next ones work down all the
+    # mentions X still has. Old ones are read for withdrawals, not answered.
+    answers_from = 0.0
+    if not stored_since:
+        answers_from = await asyncio.to_thread(store.first_read_at, account_id=uid) - _FIRST_READ_ANSWERS_S
     if not tweets:
         if not ignore_cursor:  # an empty Refresh read nothing
             await _save_place()
@@ -638,18 +707,18 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
     users = _index_users(includes)
     results: list[dict[str, Any]] = []
 
-    from kazma_core.x_api.consent import mention_facts, opts_out
     from kazma_core.x_api.context import source_text
     from kazma_core.x_api.stance import MODE_AUTO, MODE_DRAFT
 
-    # Apply withdrawals for the entire batch before any trigger, classifier,
-    # draft or send. A later STOP must protect even an earlier pending question.
-    facts_by_id = {}
-    for mention in tweets:
-        facts = mention_facts(mention, account_id=uid, handle=my_handle)
-        facts_by_id[str(mention.get("id") or "")] = facts
-        if facts["recipient"] and opts_out(source_text(mention)):
-            await asyncio.to_thread(store.suppress, facts["recipient"])
+    facts_by_id, stopped = await asyncio.to_thread(
+        _read_people, store, tweets, account_id=uid, handle=my_handle)
+    read = len(tweets)
+    if answers_from:
+        results = await asyncio.to_thread(
+            _leave_unanswered, store, tweets, before=answers_from, users=users, people=facts_by_id,
+            but_not=stopped, my_handle=my_handle)
+        aside = {row["mention"] for row in results}
+        tweets = [t for t in tweets if str(t.get("id") or "") not in aside]
 
     # Oldest first, so a partial failure leaves the cursor at the last
     # mention actually processed rather than skipping the rest of the batch.
@@ -686,7 +755,7 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
         if summoner and summoner == my_handle:
             await _skip("own tweet", persist=False)
             continue
-        if opts_out(text) or (facts["recipient"] and await asyncio.to_thread(store.is_suppressed, facts["recipient"])):
+        if tid in stopped:
             await _skip("recipient opted out", persist=False)
             continue
         if cfg.trigger and cfg.trigger not in text.lower():
@@ -853,7 +922,7 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
     logger.info(
         "[x-mentions] cycle done: %d mention(s), %d acted on, %d skipped, "
         "read up to %s",
-        len(tweets), len(acted), len(results) - len(acted), high,
+        read, len(acted), len(results) - len(acted), high,
     )
     return results
 
