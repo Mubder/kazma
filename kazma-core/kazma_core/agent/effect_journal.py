@@ -95,6 +95,25 @@ CREATE TABLE IF NOT EXISTS tool_effect_answers (
 _TOMBSTONE = json.dumps({"effect_uncertain": True, "forgotten": True})
 #: What a tombstoned call that finishes after all keeps: done, no words.
 _FORGOTTEN_DONE = json.dumps({"forgotten": True})
+#: What a call keeps when the person decided not to run it while what its
+#: card named was forgotten (:meth:`_EffectJournal.decide`): run nothing, and
+#: no word of the earlier one -- not when, not where, not what was answered.
+_DECIDED = json.dumps({"content": "Not run: the person decided this call should not run.", "not_run": True,
+                       "forgotten": True})
+
+
+def _decision_of(state: Any, result_json: Any) -> dict[str, Any] | None:
+    """A receipt with no request that keeps the person's decision
+    (:data:`_DECIDED`): its result; None for any other (a tombstone)."""
+    if state != "completed" or result_json is None:
+        return None
+    try:
+        result = json.loads(result_json)
+    except ValueError:
+        return None
+    if isinstance(result, dict) and result.get("not_run") and not result.get("effect_uncertain"):
+        return result
+    return None
 
 #: Files whose schema this process made (:meth:`_EffectJournal._connect`),
 #: by their path and SQLite schema version: a file whose schema is not the
@@ -669,7 +688,12 @@ class _EffectJournal:
                     (effect_id,),
                 ).fetchone()
                 if row is not None and not row[0]:
-                    # Its turn was forgotten with its outcome unknown (_tombstone).
+                    # The person's decision kept while what its card named was
+                    # forgotten (:meth:`decide`) is its answer; anything else
+                    # with no request is a forgotten turn's (_tombstone).
+                    decided = _decision_of(row[1], row[2])
+                    if decided is not None:
+                        return decided
                     raise EffectUncertain(unknown_effect_note("replay"), kind="replay")
                 if row is None or row[0] != request_hash:
                     raise EffectUncertain(
@@ -810,13 +834,15 @@ class _EffectJournal:
                 (thread_id, *spaces, *wanted)).fetchall()
         return {str(r[0]): str(r[1] or "") for r in rows}
 
-    def decide(self, effect_id: str, request_hash: str, thread_id: str, tool: str, note: dict[str, Any], *,
-               space: str, fence: Fence) -> bool:
+    def decide(self, effect_id: str, thread_id: str, tool: str, *, space: str, fence: Fence) -> bool:
         """Keep the person's decision not to run the call *effect_id* as its
-        own receipt -- done, run nothing, *note* its result -- when the
-        receipts its card named are gone (forgotten while it waited): its
-        replay answers with the decision and never runs. False when the call
-        has a receipt already. Blocking."""
+        own receipt -- done, run nothing, :data:`_DECIDED` its result -- when
+        the receipts its card named are gone (forgotten while it waited): its
+        replay answers with the decision and never runs. It keeps no word of
+        what was forgotten (§15 I): no request, no destination, no turn, and
+        a note that names nothing earlier -- what a tombstone keeps
+        (:meth:`_tombstone`). False when the call has a receipt already.
+        Blocking."""
         with closing(self._connect()) as conn:
             with conn:
                 conn.execute("BEGIN IMMEDIATE")
@@ -824,11 +850,10 @@ class _EffectJournal:
                 cur = conn.execute(
                     "INSERT OR IGNORE INTO tool_effects (effect_id, request_hash, thread_id, tool, state, "
                     "result_json, started_at, completed_at, turn_id, space, turn_at, process, occurrence, "
-                    "destination, turn_uid, task, step, job, person, reach) VALUES (?, ?, ?, ?, 'completed', ?, "
-                    "?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (effect_id, request_hash, thread_id, tool, json.dumps(note, ensure_ascii=False), now, now,
-                     space or "", fence.turn_at, fence.process, fence.occurrence, fence.destination,
-                     fence.turn_uid, fence.task, fence.step, fence.job, fence.person, _REACH_OUTSIDE))
+                    "destination, turn_uid, task, step, job, person, reach) VALUES (?, '', ?, ?, 'completed', ?, "
+                    "?, ?, '', ?, ?, ?, ?, '', '', ?, ?, ?, ?, ?)",
+                    (effect_id, thread_id, tool, _DECIDED, now, now, space or "", fence.turn_at, fence.process,
+                     fence.occurrence, fence.task, fence.step, fence.job, fence.person, _REACH_OUTSIDE))
                 return int(cur.rowcount or 0) == 1
 
     def record_answer(self, thread_id: str, space: str, receipts: list[str], for_call: str, answer: str,
@@ -1253,9 +1278,8 @@ def record_card_answer(state: dict[str, Any], call: dict[str, Any], receipts: An
             if answer == "again":
                 return CardAnswer(why=ANSWER_GONE)
             arguments = call.get("arguments") if isinstance(call.get("arguments"), dict) else {}
-            note = {**answered_note(name, answer, ""), "forgotten": True}
-            decided = journal.decide(identity, _request_of(state, name, arguments, outside=True), thread, name,
-                                     note, space=space, fence=_fence_of(state, name, arguments, outside=True))
+            decided = journal.decide(identity, thread, name, space=space,
+                                     fence=_fence_of(state, name, arguments, outside=True))
             logger.info("[effects] thread=%s: the receipts a repeat card named were forgotten while it waited; "
                         "%s is kept as %s's own decision", thread[:12], answer, name)
             return CardAnswer(why=ANSWER_GONE, decided=decided)

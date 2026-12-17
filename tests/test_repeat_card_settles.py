@@ -276,3 +276,54 @@ def test_r7_4b_a_head_that_cannot_be_read_leaves_the_written_form(tmp_path, monk
     bare = destination_key("shell_exec", {"command": "git push"})
     assert same_destination(bare, destination_key("shell_exec", {"command": "git push"}))
     assert not same_destination(bare, destination_key("shell_exec", {"command": "git push origin main"}))
+
+
+# ── §15 I: a decision whose receipts are gone keeps no word of them ────────
+
+
+@pytest.mark.parametrize("answer", ["no", "skip", "went_out"])
+async def test_a_decision_kept_after_a_forget_holds_no_word_of_what_was_forgotten(plan, monkeypatch, tmp_path,
+                                                                                    answer):
+    """The chat was forgotten while its card waited; the person's "No" (or
+    "It went out") is kept as the call's own receipt so its replay never
+    runs. That receipt kept the forgotten turn's request hash, where it
+    went, its turn, and a note naming the earlier send -- a forget must take
+    the words and leave only the guard (§15 I)."""
+    executor = Mock(execute=AsyncMock(return_value={"content": "sent"}))
+    await _run(executor, _turn("one"), "a", _EMAIL, "email_send")
+    _restart(monkeypatch)
+    resumed = _turn("one", 2)
+    asked = {**_call("b", "email_send"), "arguments": _EMAIL}
+    card = journal.repeat_of(resumed, asked, _EMAIL)
+    assert card is not None and card.kind == "done"
+    journal.forget_thread_receipts("t")
+    kept = journal.record_card_answer(resumed, asked, card.receipts, answer)
+    assert kept.decided
+    [row] = [r for r in _all(tmp_path)]
+    assert (row["request_hash"], row["destination"], row["turn_uid"], row["turn_id"]) == ("", "", "", "")
+    words = str(row["result_json"])
+    for gone in ("bob", "Invoice", "example.org", "said no", "went out", "UTC", "email_send"):
+        assert gone not in words, f"the decision keeps {gone!r}: {words}"
+    out = await _run(executor, resumed, "b", _EMAIL, "email_send")
+    assert out["not_run"] and executor.execute.await_count == 1  # its replay is the decision, never a run
+
+
+async def test_control_an_answer_on_receipts_still_there_is_kept_on_them_and_no_decision_row(plan, monkeypatch,
+                                                                                              tmp_path):
+    executor = Mock(execute=AsyncMock(return_value={"content": "sent"}))
+    await _run(executor, _turn("one"), "a", _EMAIL, "email_send")
+    _restart(monkeypatch)
+    resumed = _turn("one", 2)
+    card = journal.repeat_of(resumed, _call("b", "email_send"), _EMAIL)
+    kept = journal.record_card_answer(resumed, _call("b", "email_send"), card.receipts, "no")
+    assert kept.kept == 1 and not kept.decided and len(_all(tmp_path)) == 1
+    out = await _run(executor, resumed, "b", _EMAIL, "email_send")
+    assert out["not_run"] and out["answer"] == "no" and "said no" in out["content"]
+
+
+def _all(tmp_path: Any) -> list[dict[str, Any]]:
+    from contextlib import closing
+
+    with closing(sqlite3.connect(str(tmp_path / "tool_effects.db"))) as conn:
+        conn.row_factory = sqlite3.Row
+        return [dict(r) for r in conn.execute("SELECT * FROM tool_effects ORDER BY started_at")]

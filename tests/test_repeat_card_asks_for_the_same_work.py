@@ -1168,7 +1168,7 @@ async def test_l2_a_no_after_the_receipts_were_forgotten_is_the_call_s_own_decis
     kept = journal.record_card_answer(resumed, asked, card.receipts, "no")
     assert kept and kept.decided and kept.why == journal.ANSWER_GONE
     out = await _run(executor, resumed, "b", _EMAIL, "email_send")  # its replay
-    assert out["not_run"] and out["answer"] == "no" and executor.execute.await_count == 1
+    assert out["not_run"] and out["forgotten"] and executor.execute.await_count == 1
     again = journal.record_card_answer(resumed, _call("c", "email_send"), card.receipts, "again")
     assert not again and again.why == journal.ANSWER_GONE
     assert await _run(executor, resumed, "c", _EMAIL, "email_send") == {"content": "sent"}
