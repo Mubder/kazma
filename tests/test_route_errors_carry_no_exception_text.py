@@ -546,6 +546,9 @@ def _ingest_with(monkeypatch, *, check=None, store=None) -> Any:
         def get_library(self, library_id: str) -> dict[str, Any]:
             return {"id": library_id}
 
+        def library_generation(self, library_id: str) -> str:
+            return "made-once"  # the library the page is admitted for
+
     async def _public(url: str, **_kw: Any) -> None:
         if check is not None:
             raise check
