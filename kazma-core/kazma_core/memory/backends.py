@@ -107,7 +107,7 @@ def _remote_state_detail(provider: str, state: str, *, auto: bool = False) -> st
             "not used: this Postgres has no 'vector' extension, so memory vectors stay "
             "in local sqlite-vec (pgvector is picked automatically when a Postgres DSN "
             "is set). For vectors in Postgres, run an image that ships pgvector (e.g. "
-            "pgvector/pgvector:pg16); KAZMA_PGVECTOR=0 skips this check."
+            "pgvector/pgvector:pg18); KAZMA_PGVECTOR=0 skips this check."
         )
     if provider == "pgvector":
         return {
@@ -116,7 +116,7 @@ def _remote_state_detail(provider: str, state: str, *, auto: bool = False) -> st
             "missing": (
                 "this Postgres has no 'vector' extension, so remote vector search and "
                 "writes are off and memory vectors stay in local sqlite-vec. Run a Postgres "
-                "image that ships pgvector (e.g. pgvector/pgvector:pg16), or set "
+                "image that ships pgvector (e.g. pgvector/pgvector:pg18), or set "
                 "KAZMA_PGVECTOR=0 to choose sqlite-vec on purpose."
             ),
             "not_permitted": (

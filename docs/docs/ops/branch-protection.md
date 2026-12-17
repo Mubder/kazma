@@ -8,7 +8,8 @@ description: How main is protected, which checks it requires, and why no bot wri
 # Protecting `main`
 
 The merge queue is on for `main`. The `KazmaLatestRule` ruleset blocks
-force pushes and deletion. Only the owner changes the ruleset.
+force pushes and deletion, and requires every check in section 1; repository
+admins may bypass it. Only the owner changes the ruleset.
 
 ## How to merge
 

@@ -345,15 +345,20 @@ def docker_available() -> bool:
     return _docker_available
 
 
-def _production_or_multi_user() -> bool:
+def _production_or_multi_user_read() -> bool:
+    """Production or multi-user mode; a failed read of the users raises."""
     from kazma_core.security.boot_guard import env_flag
 
     if env_flag("KAZMA_PRODUCTION"):
         return True
-    try:
-        from kazma_core.security.platform_rbac import multi_user_enabled
+    from kazma_core.security.platform_rbac import multi_user_enabled
 
-        return bool(multi_user_enabled())
+    return bool(multi_user_enabled())
+
+
+def _production_or_multi_user() -> bool:
+    try:
+        return _production_or_multi_user_read()
     except Exception:
         logger.warning("[code_exec] execution policy unavailable; refusing host fallback", exc_info=True)
         return True
@@ -370,7 +375,7 @@ def _outside_the_owners_space() -> bool:
     return bound is None or bound.space_id != OWNER_SPACE_ID
 
 
-def docker_exec_forced() -> bool:
+def _docker_exec_forced() -> bool:
     """True when ``KAZMA_CODE_EXEC_DOCKER`` forces ``python_exec`` into a container.
 
     The tokens are the ones :func:`local_exec_forbidden` uses. There is no
@@ -386,9 +391,9 @@ def local_exec_forbidden() -> bool:
     Production / multi-user always ban local fallback. Explicit
     ``KAZMA_CODE_EXEC_DOCKER=force|required`` also bans fallback.
     Lab opt-in: ``KAZMA_CODE_EXEC_ALLOW_LOCAL=1`` re-enables local even in
-    production (not recommended).
+    production (not recommended). The person's and the space's rules come
+    first; the install's are :func:`host_exec_banned_by_install`.
     """
-    from kazma_core.safety.deployment_policy import container_required, policy_read_failures
     from kazma_core.spaces.member_code import code_rule
 
     # A person's code, anyone but the admin's, runs only in a container
@@ -414,19 +419,37 @@ def local_exec_forbidden() -> bool:
     except SpaceKindUnknown:  # fail closed: no host fallback
         logger.warning("[code_exec] the space's kind is unavailable; refusing host fallback", exc_info=True)
         return True
+    return host_exec_banned_by_install()
+
+
+def host_exec_banned_by_install(*, strict: bool = False) -> bool:
+    """True when this install bans host-local python_exec for all its work.
+
+    The install-wide half of :func:`local_exec_forbidden`: the strict
+    execution profile (``container_required``), ``KAZMA_CODE_EXEC_DOCKER``
+    forcing a container, or production / multi-user mode unless the lab
+    switch ``KAZMA_CODE_EXEC_ALLOW_LOCAL=1`` re-allows the host. A failed
+    settings read counts as banned (fail closed); with ``strict`` it raises
+    instead, for a report that must say it could not judge
+    (``kazma self-check``'s known-gap rule).
+    """
+    from kazma_core.safety.deployment_policy import container_required, policy_read_failures
+
     try:
         if container_required():
             return True
     except policy_read_failures():
+        if strict:
+            raise
         logger.warning("[code_exec] execution profile unavailable; refusing host fallback", exc_info=True)
         return True
-    if docker_exec_forced():
+    if _docker_exec_forced():
         return True
     if (os.environ.get("KAZMA_CODE_EXEC_ALLOW_LOCAL") or "").strip().lower() in (
         "1", "true", "on", "yes",
     ):
         return False
-    return _production_or_multi_user()
+    return _production_or_multi_user_read() if strict else _production_or_multi_user()
 
 
 def jail_note_for_tool(tool: str) -> str:

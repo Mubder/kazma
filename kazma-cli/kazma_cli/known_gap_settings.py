@@ -103,20 +103,18 @@ def _postgres_data_dir() -> bool:
 
 
 def _python_exec_on_the_host() -> bool:
-    """The gap applies when host ``python_exec`` is still allowed.
+    """The gap applies when this install still allows host ``python_exec``.
 
-    :func:`kazma_core.safety.deployment_policy.container_required` is the
-    settings answer: a failed read raises, so the gap is not run. The docker
-    switch is :func:`kazma_core.tools.code_exec.docker_exec_forced`.
-    ``local_exec_forbidden`` is not asked: it swallows a failed read and
+    :func:`kazma_core.tools.code_exec.host_exec_banned_by_install` is the
+    answer ``python_exec`` itself uses for the install (the strict profile,
+    the docker switch, production or multi-user mode, the lab switch), asked
+    with ``strict=True`` so a failed settings read raises and the gap is not
+    run. ``local_exec_forbidden`` is not asked: it swallows a failed read and
     treats an unbound space as forbidden.
     """
-    from kazma_core.safety.deployment_policy import container_required
-    from kazma_core.tools.code_exec import docker_exec_forced
+    from kazma_core.tools.code_exec import host_exec_banned_by_install
 
-    if container_required():
-        return False
-    return not docker_exec_forced()
+    return not host_exec_banned_by_install(strict=True)
 
 
 def _trusted_mcp_skips_the_gate() -> bool:

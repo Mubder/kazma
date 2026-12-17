@@ -35,14 +35,6 @@ Each is explained further down the page.
 
 **Owner decisions:**
 
-- **Branch protection on `main`.** The ruleset `KazmaLatestRule` of the
-  KazmaAI organisation requires the merge queue and 22 checks, and blocks
-  deletion and force pushes; the repository's admins may bypass it (read
-  with `gh api` on 2026-12-17).
-  `docs/docs/ops/branch-protection.md` lists 28 checks to require. The six
-  the ruleset does not require are the two fresh installs, the two upgrade
-  drills, the recovery drills and the second lock on pgvector. Only the
-  owner changes the ruleset.
 - **pgvector stays out** (decided 2026-09-27). The shipped compose files run
   `postgres:18.7-alpine`, which has no pgvector, so a compose install gets
   local meaning search and one INFO line at boot. Moving an existing
@@ -194,6 +186,7 @@ configured on Windows/Linux with Python 3.11–3.14, and a separate real Tempora
 drill exercises protocol behavior. These checks passed on the grounding release
 `6b535a3e` and remain required for each new candidate. The Postgres suite still
 covers its explicitly marked tests rather than complete backend parity.
+The ruleset `KazmaLatestRule` makes `main` require the merge queue and the 28 checks listed in `docs/docs/ops/branch-protection.md`, blocks deletion and force pushes, and lets repository admins bypass it (read 2026-12-17).
 
 **Recovery scope expanded (2026-10-08).** IDE calls and in-process swarm tool
 loops use durable action receipts. Keyed IDE HTTP retries return the recorded
