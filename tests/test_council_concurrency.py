@@ -1,0 +1,239 @@
+"""A council's share of the install, and Continue, under races.
+
+* The install's councils at once are counted by driver token: the losing
+  press of two Continues lets go of its own place only, so a third council
+  is refused (control: keyed by the council's id, as before, the loser
+  freed the winner's place and three ran at once).
+* A direct question to a paused council while the install is full is kept,
+  marked as waiting, and the answer says so in the person's language; it
+  is answered when the council continues (control: the install really was
+  full when it was asked).
+* Continue answers OK only when a driver of this process holds the
+  council: racing a direct answer's driver as it lets go, the press either
+  gets a running driver or is told busy, and the next press succeeds
+  (control: the old resume, which also took a council no driver held,
+  answers OK with nothing running).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+import time
+
+import pytest
+from kazma_core.council import engine, store
+
+from tests._council_world import make_world, seats_of, wait_for
+
+SUBJECT = "Should a small clinic move its booking to a cloud service?"
+
+
+def _run(coro):
+    return asyncio.run(coro)
+
+
+def _hold_full(world, gate):
+    async def hold(client, kind, round_no):
+        if kind == "full":
+            await gate.wait()
+
+    world.before_answer = hold
+
+
+async def _running_soon(cid, *, timeout=5.0):
+    for _ in range(int(timeout / 0.01)):
+        if engine.running(cid):
+            return True
+        await asyncio.sleep(0.01)
+    return engine.running(cid)
+
+
+def _race_two_continues(monkeypatch):
+    barrier = threading.Barrier(2, timeout=5)
+    real = store.resume
+
+    def together(*a, **kw):
+        try:
+            barrier.wait()
+        except threading.BrokenBarrierError:
+            pass
+        return real(*a, **kw)
+
+    monkeypatch.setattr(store, "resume", together)
+    return real
+
+
+def _two_presses_then_two_starts(monkeypatch):
+    world = make_world(monkeypatch, 2)
+
+    async def go():
+        gate = asyncio.Event()
+        cid = await engine.start(subject=SUBJECT, seats=seats_of(world, 2), max_rounds=3)
+        await asyncio.sleep(0)
+        await engine.stop(cid)
+        _hold_full(world, gate)
+        real = _race_two_continues(monkeypatch)
+        results = await asyncio.gather(engine.continue_council(cid), engine.continue_council(cid),
+                                       return_exceptions=True)
+        monkeypatch.setattr(store, "resume", real)
+        assert sorted(type(r).__name__ for r in results) == ["CouncilRefused", "NoneType"], results
+        assert await _running_soon(cid)
+        held = len(engine._install_held)
+        second = await engine.start(subject=SUBJECT, seats=seats_of(world, 2), max_rounds=3)
+        third = None
+        try:
+            third = await engine.start(subject=SUBJECT, seats=seats_of(world, 2), max_rounds=3)
+        except engine.CouncilRefused as refused:
+            third = refused
+        gate.set()
+        world.before_answer = None
+        for x in [cid, second] + ([third] if isinstance(third, str) else []):
+            await wait_for(x, ("done", "paused"))
+        return held, third
+
+    return _run(go())
+
+
+def test_two_continue_presses_hold_one_place_and_a_third_council_is_refused(monkeypatch):
+    held, third = _two_presses_then_two_starts(monkeypatch)
+    assert held == 1, "the race left the install counting the wrong number of councils"
+    assert isinstance(third, engine.CouncilRefused) and third.code == "limit", third
+
+
+def test_control_keyed_by_the_councils_id_the_losing_press_frees_the_winners_place(monkeypatch):
+    monkeypatch.setattr(engine, "_share_key", lambda council_id, token: council_id)
+    held, third = _two_presses_then_two_starts(monkeypatch)
+    assert held == 0 and isinstance(third, str), "a third council ran"
+
+
+def _direct_while_full(monkeypatch):
+    world = make_world(monkeypatch, 2)
+
+    async def go():
+        gate = asyncio.Event()
+        x = await engine.start(subject=SUBJECT, seats=seats_of(world, 2), max_rounds=3)
+        await asyncio.sleep(0)
+        await engine.stop(x)
+        await wait_for(x, ("paused",))
+        _hold_full(world, gate)
+        a = await engine.start(subject=SUBJECT, seats=seats_of(world, 2), max_rounds=3)
+        b = await engine.start(subject=SUBJECT, seats=seats_of(world, 2), max_rounds=3)
+        full = len(engine._install_held)
+        saved = await engine.say(x, "What would change your mind?", to="B")
+        page = await engine.read(x)
+        gate.set()
+        world.before_answer = None
+        for y in (a, b):
+            await wait_for(y, ("done", "paused"))
+        await engine.continue_council(x)
+        answered = await wait_for(x, ("done", "paused"))
+        return full, saved, page, answered
+
+    return _run(go())
+
+
+def test_a_direct_question_while_the_install_is_full_waits_and_says_so(monkeypatch):
+    full, saved, page, answered = _direct_while_full(monkeypatch)
+    assert full == engine.INSTALL_COUNCILS  # control: the install really was full
+    assert saved["waiting"] == "limit" and saved["note"], saved
+    question = next(m for m in page["messages"] if m["kind"] == "me")
+    assert "waiting_limit" in question["notes"], question
+    direct = [m for m in answered["messages"] if m["kind"] == "direct" and m["state"] == "done"]
+    assert len(direct) == 1 and direct[0]["addressed_to"] == question["id"]
+
+
+def test_the_waiting_note_reads_in_both_languages():
+    from kazma_ui.i18n.catalog.council import TRANSLATIONS
+
+    words = TRANSLATIONS["council.direct_waiting"]
+    assert words["en"] and words["ar"] and words["en"] != words["ar"]
+
+
+def _continue_racing_a_direct_answer(monkeypatch, resume=None):
+    world = make_world(monkeypatch, 2)
+
+    async def go():
+        loop = asyncio.get_running_loop()
+        gate = asyncio.Event()
+        x = await engine.start(subject=SUBJECT, seats=seats_of(world, 2), max_rounds=3)
+        await asyncio.sleep(0)
+        await engine.stop(x)
+        await wait_for(x, ("paused",))
+
+        async def hold_direct(client, kind, round_no):
+            if kind == "direct":
+                await gate.wait()
+
+        world.before_answer = hold_direct
+        await engine.say(x, "What would change your mind?", to="B")
+        assert await _running_soon(x)
+        real = resume or store.resume
+        raced = {"n": 0}
+
+        def late(*a, **kw):
+            if raced["n"] == 0:
+                raced["n"] += 1
+                loop.call_soon_threadsafe(gate.set)  # the direct answer completes now
+                end = time.monotonic() + 5
+                while time.monotonic() < end and engine._DRIVERS.get(x) is not None:
+                    time.sleep(0.01)
+            return real(*a, **kw)
+
+        monkeypatch.setattr(store, "resume", late)
+        try:
+            result = await engine.continue_council(x)
+        except engine.CouncilRefused as refused:
+            result = refused
+        await asyncio.sleep(0.3)
+        running_after = engine.running(x)
+        page = await engine.read(x)
+        world.before_answer = None
+        return result, running_after, page
+
+    return _run(go())
+
+
+def test_continue_racing_a_direct_answers_release_never_answers_ok_with_nothing_running(monkeypatch):
+    result, running, page = _continue_racing_a_direct_answer(monkeypatch)
+    if result is None:
+        assert running or page["council"]["status"] in ("running", "closing", "done"), page["council"]
+        assert not page["council"]["orphaned"]
+    else:
+        assert result.code == "busy"
+        assert page["council"]["status"] == "paused" and not page["council"]["orphaned"]
+
+
+def test_control_the_old_resume_answers_ok_with_nothing_running(monkeypatch):
+    def old_resume(tenant, asker, council_id, token, *, own="", cap_usd=None, cap_tokens=None, closing=False):
+        with store._connection() as conn, store._immediate(conn):
+            cur = conn.execute(
+                "UPDATE councils SET status = 'running', pause_reason = '', driver = ? "
+                "WHERE id = ? AND status = 'paused' AND (driver = '' OR driver = ?)", (token, council_id, own or "\x00"))
+            if cur.rowcount != 1:
+                return False
+            store._bump(conn, council_id)
+            return True
+
+    result, running, page = _continue_racing_a_direct_answer(monkeypatch, resume=old_resume)
+    assert result is None and running is False and page["council"]["orphaned"] is True
+
+
+@pytest.mark.parametrize("presses", [2])
+def test_the_next_press_after_busy_succeeds(monkeypatch, presses):
+    world = make_world(monkeypatch, 2)
+
+    async def go():
+        x = await engine.start(subject=SUBJECT, seats=seats_of(world, 2), max_rounds=3)
+        await asyncio.sleep(0)
+        await engine.stop(x)
+        await wait_for(x, ("paused",))
+        for _ in range(presses):
+            try:
+                await engine.continue_council(x)
+                break
+            except engine.CouncilRefused:
+                await asyncio.sleep(0.05)
+        return await wait_for(x, ("done",))
+
+    assert _run(go())["council"]["status"] == "done"

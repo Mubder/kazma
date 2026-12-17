@@ -29,7 +29,7 @@ Each seat is bound to the exact provider and model you chose. It is never answer
 
 - **Opening.** Every model answers alone, before seeing the others, so the first to speak cannot lead the rest.
 - **Rounds.** The models then speak one at a time, and the first speaker changes every round. Each model sees the subject, your messages, the record of points and the others' latest answers. It does not see their thinking.
-- **Names are hidden between models.** The models see letters (Seat A, Seat B). You see the real names.
+- **Names are hidden between models.** The models see letters (Seat A, Seat B). You see the real names. Every model is told not to name itself or its maker, and where one does ("As Grok", "أنا كلود"), the name reaches the others as a letter. A maker's name is hidden only when that maker makes one of the seats, so "Google Docs" stays as written in a council with no Google model.
 - **Nothing new.** A model with nothing to add says so. A whole round of that, with none of your messages unread, starts the closing.
 - **Closing.** Each model gives its final view in its own words. The page never claims the models agree.
 
@@ -51,7 +51,7 @@ With nine models the points grid is the main view. On a phone it becomes a list.
 ## Taking part
 
 - **Me** can write at any time. Your words are saved at once and the next speaker reads them. Nobody is interrupted.
-- **Ask one model directly.** Choose it in the message box, or press **Ask it**. It answers outside the round, and the others do not see the exchange.
+- **Ask one model directly.** Choose it in the message box, or press **Ask it**. It answers outside the round, and the others do not see the exchange. If Kazma already runs as many councils as it may, the question is kept and marked as waiting, and it is answered when the council continues.
 - **Rest a model** to stop it speaking and costing. **Bring it back** whenever you like.
 - **Stop** pauses the council. The turn being written is cut and not kept, and that model speaks again first when you press **Continue**.
 - **Close** ends it with each model's final view, or without them.
@@ -60,14 +60,19 @@ Each model's own work (its answers, cost, tokens and positions) opens beside the
 
 ## Spending
 
+One rule holds the cap: a call's cost is counted the moment it can have been incurred, at its worst case, and corrected only by what the provider reports.
+
 - Each call reserves its worst case before it is sent, so nine calls in flight cannot pass the cap together.
-- The cost of the closing is held back from the start, so a council stopped by its cap can still close.
-- At the cap the council pauses and offers three choices: raise the cap and continue, close now with final views, or stop without them.
+- A call that answers with a usage report counts what it reports, even past what it reserved. A call cut by Stop, a restart or a fault, a call that failed after it may have been sent, and an answer with no usage report count their worst case and are marked as estimates. A call refused before it left Kazma counts nothing.
+- A seat's call is sent once per attempt: a cut-off answer is the turn's answer, never asked again at a higher limit, and a call that fails on time or the network is asked once more with a reservation of its own.
+- The total reads **at least** when a model has no price, **up to** when part of it is counted at its worst case, and **about** when both apply.
+- The cost of the closing is held back from the start, so a council stopped by its cap can still close. If a provider charges more than a call's worst case and eats into that share, the council pauses and says so: raise the cap to close with final views, or end without them.
+- At the cap the council pauses and offers three choices: raise the cap and continue, close now with final views, or stop without them. A raised cap must leave room for the closing beyond what is already counted.
 - Calls are recorded in the model-call ledger under the thread `council:<id>`, one turn per message.
 
 ## Restarts
 
-A restart loses nothing already said. A turn being written when Kazma stopped is marked as cut ("it may have cost something not counted"). The council waits for you to press **Continue**, and only that turn is asked again. Two tabs pressing Continue together start one council, not two.
+A restart loses nothing already said. A turn being written when Kazma stopped is marked as cut and counted at the most it could have cost. The council waits for you to press **Continue**, and only that turn is asked again. Two tabs pressing Continue together start one council, not two.
 
 ## Privacy and spaces
 

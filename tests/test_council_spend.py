@@ -72,9 +72,9 @@ def test_control_without_the_guard_nine_calls_overspend(monkeypatch):
 def test_the_tokens_cap_holds_a_model_with_no_price():
     cid = _council(cap_usd=1.0, cap_tokens=1000)
     first = store.begin_turn(cid, "d", kind="opening", round_no=1, seat="A", provider="p", model="m",
-                             reserve_usd=0.0, reserve_tokens=900)
+                             reserve_usd=0.0, reserve_tokens=900, priced=False)
     second = store.begin_turn(cid, "d", kind="opening", round_no=1, seat="B", provider="p", model="m",
-                              reserve_usd=0.0, reserve_tokens=200)
+                              reserve_usd=0.0, reserve_tokens=200, priced=False)
     assert first is not None and second is None
     store.finish_turn(cid, first["id"], state="done", text="x", tokens_in=300, tokens_out=100, cost_usd=None)
     council = store.load_state("default", "owner", cid)["council"]

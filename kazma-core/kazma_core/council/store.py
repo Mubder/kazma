@@ -22,10 +22,16 @@ restart, with its cut turn marked, and write nothing (a GET is write-free,
 AGENTS.md §35); the next write on the council settles it
 (:func:`settle_orphans`).
 
-Spending is held here too: before a call is sent its worst case is
-reserved in one guarded ``UPDATE`` (:data:`_CAP_GUARD`), so nine calls in
-flight cannot pass the cap together, and the closing's share is kept back
-from the start (``close_reserve_*``).
+Spending is held here too, by one rule: a call's cost is counted the moment
+it can have been incurred, at its worst case, and corrected only by a real
+usage report. Before a call is sent its worst case is reserved in one
+guarded ``UPDATE`` (:data:`_CAP_GUARD`), so nine calls in flight cannot pass
+the cap together, and the closing's share is kept back from the start
+(``close_reserve_*``). A call settled with a usage report counts what it
+reports, past its reservation too; a call settled without one, or cut by a
+Stop, a restart, a fault or a move, counts its reservation and is marked an
+estimate (``estimated``). When what was counted leaves less than the
+closing's share, the council pauses (``overrun``) and says so.
 
 Blocking: async callers use ``asyncio.to_thread``.
 """
@@ -46,7 +52,7 @@ from typing import Any
 __all__ = [
     "BOOT", "LIVE", "TABLES", "NotDriver", "add_me_message", "ask_to_close", "begin_turn",
     "claim_driver", "create_council", "cut_message", "cut_writing", "delete_council", "ensure_store",
-    "forget_token",
+    "forget_token", "next_attempt", "set_message_note",
     "finish_council", "finish_turn", "let_go_if_idle", "list_councils", "load_state",
     "new_driver_token", "pause", "release_driver", "resume", "runs_for_supervision", "set_closing",
     "set_round", "set_seat", "settle_orphans",
@@ -94,6 +100,7 @@ CREATE TABLE IF NOT EXISTS councils (
     close_reserve_usd REAL NOT NULL DEFAULT 0,
     close_reserve_tokens INTEGER NOT NULL DEFAULT 0,
     unpriced INTEGER NOT NULL DEFAULT 0,
+    estimated INTEGER NOT NULL DEFAULT 0,
     parent_id TEXT NOT NULL DEFAULT '',
     branched_at_round INTEGER NOT NULL DEFAULT 0,
     driver TEXT NOT NULL DEFAULT '',
@@ -148,6 +155,8 @@ CREATE TABLE IF NOT EXISTS council_messages (
     tokens_out INTEGER NOT NULL DEFAULT 0,
     cost_usd REAL NOT NULL DEFAULT 0,
     cost_known INTEGER NOT NULL DEFAULT 1,
+    estimated INTEGER NOT NULL DEFAULT 0,
+    counted_tokens INTEGER NOT NULL DEFAULT 0,
     reserved_usd REAL NOT NULL DEFAULT 0,
     reserved_tokens INTEGER NOT NULL DEFAULT 0,
     created_at REAL NOT NULL DEFAULT 0,
@@ -403,7 +412,7 @@ def list_councils(tenant: str, asker: str) -> list[dict[str, Any]]:
     letters and names (no messages)."""
     with _connection() as conn:
         councils = _rows(conn, "SELECT id, title, subject, language, status, pause_reason, stop_reason, "
-                               "round, cap_usd, spent_usd, spent_tokens, unpriced, driver, created_at, "
+                               "round, cap_usd, spent_usd, spent_tokens, unpriced, estimated, driver, created_at, "
                                "ended_at FROM councils WHERE tenant_id = ? AND asker = ? "
                                "ORDER BY created_at DESC LIMIT ?", (tenant, asker, LIST_LIMIT))
         ids = [c["id"] for c in councils]
@@ -433,9 +442,9 @@ def list_councils(tenant: str, asker: str) -> list[dict[str, Any]]:
 
 
 def settle_orphans(tenant: str, asker: str, council_id: str) -> bool:
-    """Settle a council whose driver died with its process: a running one
-    pauses (``interrupted``), its writing turn is cut and its reservation
-    released. Returns True when something was settled."""
+    """Settle a council whose driver died (with its process, or by a fault):
+    a running one pauses (``interrupted``), and its writing turn is cut and
+    counted at its worst case. Returns True when something was settled."""
     with _connection() as conn, _immediate(conn):
         council = _owned(conn, tenant, asker, council_id)
         if council is None:
@@ -453,16 +462,39 @@ def settle_orphans(tenant: str, asker: str, council_id: str) -> bool:
         return True
 
 
+def _count_cut(conn: sqlite3.Connection, council_id: str, m: sqlite3.Row) -> tuple[float, int]:
+    """What a call cut before it settled counts: its reservation, the most
+    it can have cost (it may have been sent; no usage report came back)."""
+    return float(m["reserved_usd"]), int(m["reserved_tokens"])
+
+
+def _count(conn: sqlite3.Connection, council_id: str, message_id: str, usd: float, tokens: int, *,
+           estimated: bool, priced: bool, rev: int) -> None:
+    """Count *usd* and *tokens* for a message and its council, and let go of
+    the message's reservation."""
+    m = conn.execute("SELECT reserved_usd, reserved_tokens FROM council_messages WHERE id = ?",
+                     (message_id,)).fetchone()
+    held_usd, held_tokens = (float(m["reserved_usd"]), int(m["reserved_tokens"])) if m is not None else (0.0, 0)
+    flag = 1 if estimated and (usd > 0 or tokens > 0) else 0
+    conn.execute(
+        "UPDATE councils SET reserved_usd = MAX(0, reserved_usd - ?), reserved_tokens = MAX(0, reserved_tokens - ?), "
+        "spent_usd = spent_usd + ?, spent_tokens = spent_tokens + ?, estimated = MAX(estimated, ?), "
+        "unpriced = MAX(unpriced, ?) WHERE id = ?",
+        (held_usd, held_tokens, float(usd), int(tokens), flag, 0 if priced or tokens <= 0 else 1, council_id))
+    conn.execute(
+        "UPDATE council_messages SET cost_usd = cost_usd + ?, counted_tokens = counted_tokens + ?, "
+        "estimated = MAX(estimated, ?), reserved_usd = 0, reserved_tokens = 0, rev = ? WHERE id = ?",
+        (float(usd), int(tokens), flag, rev, message_id))
+
+
 def _cut(conn: sqlite3.Connection, council_id: str, rev: int, *, note: str) -> int:
-    writing = conn.execute("SELECT id, reserved_usd, reserved_tokens FROM council_messages "
-                           "WHERE council_id = ? AND state = 'writing'", (council_id,)).fetchall()
+    writing = conn.execute("SELECT * FROM council_messages WHERE council_id = ? AND state = 'writing'",
+                           (council_id,)).fetchall()
     for m in writing:
-        conn.execute("UPDATE councils SET reserved_usd = MAX(0, reserved_usd - ?), "
-                     "reserved_tokens = MAX(0, reserved_tokens - ?) WHERE id = ?",
-                     (float(m["reserved_usd"]), int(m["reserved_tokens"]), council_id))
-        conn.execute("UPDATE council_messages SET state = 'cut', note = ?, reserved_usd = 0, "
-                     "reserved_tokens = 0, cost_known = 0, done_at = ?, rev = ? WHERE id = ?",
-                     (note, time.time(), rev, m["id"]))
+        usd, tokens = _count_cut(conn, council_id, m)
+        _count(conn, council_id, m["id"], usd, tokens, estimated=True, priced=bool(m["cost_known"]), rev=rev)
+        conn.execute("UPDATE council_messages SET state = 'cut', note = ?, done_at = ? WHERE id = ?",
+                     (note, time.time(), m["id"]))
     return len(writing)
 
 
@@ -520,28 +552,36 @@ def let_go_if_idle(council_id: str, token: str) -> bool:
 
 
 def cut_message(council_id: str, message_id: str, *, note: str) -> None:
-    """Cut one writing turn (its call was refused before it was answered)."""
+    """Cut one writing turn whose call was refused before it was sent (the
+    person's daily limit): nothing was sent, so nothing is counted."""
     with _connection() as conn, _immediate(conn):
-        m = conn.execute("SELECT reserved_usd, reserved_tokens FROM council_messages WHERE id = ? "
-                         "AND council_id = ? AND state = 'writing'", (message_id, council_id)).fetchone()
+        m = conn.execute("SELECT * FROM council_messages WHERE id = ? AND council_id = ? AND state = 'writing'",
+                         (message_id, council_id)).fetchone()
         if m is None:
             return
         rev = _bump(conn, council_id)
-        conn.execute("UPDATE councils SET reserved_usd = MAX(0, reserved_usd - ?), "
-                     "reserved_tokens = MAX(0, reserved_tokens - ?) WHERE id = ?",
-                     (float(m["reserved_usd"]), int(m["reserved_tokens"]), council_id))
-        conn.execute("UPDATE council_messages SET state = 'cut', note = ?, reserved_usd = 0, "
-                     "reserved_tokens = 0, done_at = ?, rev = ? WHERE id = ?",
-                     (note, time.time(), rev, message_id))
+        _count(conn, council_id, message_id, 0.0, 0, estimated=False, priced=bool(m["cost_known"]), rev=rev)
+        conn.execute("UPDATE council_messages SET state = 'cut', note = ?, done_at = ? WHERE id = ?",
+                     (note, time.time(), message_id))
+
+
+def set_message_note(council_id: str, message_id: str, note: str) -> None:
+    """Mark a message (a direct question waiting for a free place)."""
+    with _connection() as conn, _immediate(conn):
+        rev = _bump(conn, council_id)
+        conn.execute("UPDATE council_messages SET note = ?, rev = ? WHERE id = ? AND council_id = ?",
+                     (note, rev, message_id, council_id))
 
 
 def resume(tenant: str, asker: str, council_id: str, token: str, *, own: str = "",
            cap_usd: float | None = None, cap_tokens: int | None = None,
            closing: bool = False) -> bool:
     """Continue a paused council: one compare-and-set on its status, so two
-    tabs pressing Continue together start one driver. *own* is the token of
-    a driver of this process already holding it (a direct answer), which
-    keeps it. *closing* turns it to its closing."""
+    tabs pressing Continue together start one driver. With *own*, the token
+    of a driver of this process holding it now (a direct answer), only while
+    that driver still holds it: one that has let go leaves the council to a
+    new driver (without *own*), never to a token nobody holds. *closing*
+    turns it to its closing."""
     with _connection() as conn, _immediate(conn):
         council = _owned(conn, tenant, asker, council_id)
         if council is None:
@@ -550,8 +590,8 @@ def resume(tenant: str, asker: str, council_id: str, token: str, *, own: str = "
             "UPDATE councils SET status = CASE WHEN closing = 1 OR :closing THEN 'closing' ELSE 'running' END, "
             "closing = CASE WHEN :closing THEN 1 ELSE closing END, pause_reason = '', driver = :token, "
             "cap_usd = COALESCE(:cap_usd, cap_usd), cap_tokens = COALESCE(:cap_tokens, cap_tokens) "
-            "WHERE id = :id AND status = 'paused' AND (driver = '' OR driver = :own)",
-            {"closing": 1 if closing else 0, "token": token, "own": own or "\x00",
+            "WHERE id = :id AND status = 'paused' AND driver = :held",
+            {"closing": 1 if closing else 0, "token": token, "held": own or "",
              "cap_usd": cap_usd, "cap_tokens": cap_tokens, "id": council_id})
         if cur.rowcount != 1:
             return False
@@ -636,7 +676,7 @@ def finish_council(council_id: str, status: str, reason: str, *, token: str | No
 
 def begin_turn(council_id: str, token: str, *, kind: str, round_no: int, seat: str, provider: str,
                model: str, reserve_usd: float, reserve_tokens: int, closing: bool = False,
-               addressed_to: str = "") -> dict[str, Any] | None:
+               addressed_to: str = "", priced: bool = True) -> dict[str, Any] | None:
     """Reserve this call's worst case and write its message as ``writing``.
 
     None when the reservation would pass the cap (:data:`_CAP_GUARD`):
@@ -662,26 +702,34 @@ def begin_turn(council_id: str, token: str, *, kind: str, round_no: int, seat: s
         conn.execute(
             "INSERT INTO council_messages (id, council_id, tenant_id, asker, seq, round, kind, seat, "
             "addressed_to, state, provider, model_asked, read_up_to, reserved_usd, reserved_tokens, "
-            "created_at, rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'writing', ?, ?, ?, ?, ?, ?, ?)",
+            "cost_known, created_at, rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'writing', ?, ?, ?, ?, ?, ?, ?, ?)",
             (message_id, council_id, row["tenant_id"], row["asker"], seq, int(round_no), kind, seat,
-             addressed_to, provider, model, seq - 1, float(reserve_usd), int(reserve_tokens), now, rev))
+             addressed_to, provider, model, seq - 1, float(reserve_usd), int(reserve_tokens),
+             1 if priced else 0, now, rev))
         return {"id": message_id, "seq": seq, "read_up_to": seq - 1, "rev": rev}
 
 
 def finish_turn(council_id: str, message_id: str, *, state: str, text: str = "", gist: str = "",
                 thinking: str = "", note: str = "", error: str = "", kind: str | None = None,
-                model_answered: str = "", tokens_in: int = 0, tokens_out: int = 0,
-                cost_usd: float | None = None, items: list[dict[str, Any]] | None = None,
+                model_answered: str = "", tokens_in: int | None = None, tokens_out: int | None = None,
+                cost_usd: float | None = None, sent: bool = True, items: list[dict[str, Any]] | None = None,
                 seat_outcome: str = "ok", out_after: int = 2) -> bool:
-    """Settle a turn: release its reservation, count what it cost, write its
-    words and its positions, and count the seat's misses.
+    """Settle a turn: count what it cost, write its words and its positions,
+    and count the seat's misses.
 
-    *cost_usd* None means its price is not known: the call is counted by
-    its tokens only and the total reads "at least". *items* are the parsed
-    positions (``council.points.parse_positions``); the seat on each is the
-    message's own seat, never one the text names. *seat_outcome* is
-    ``ok`` (misses back to 0), ``miss`` (one more; *out_after* in a row and
-    the seat is out) or ``out:<reason>``. Returns False when the message is
+    What it counts, by the store's one rule: nothing for a call that was
+    not sent (*sent* False: refused before it left); what the provider
+    reported (*tokens_in*, *tokens_out* and *cost_usd*), past the
+    reservation too, when it reported usage; else the reservation, marked an
+    estimate. *cost_usd* None with usage reported is a model with no known
+    price: counted by its tokens, and the total reads "at least". *items*
+    are the parsed positions (``council.points.parse_positions``); the seat
+    on each is the message's own, never one the text names. *seat_outcome*
+    is ``ok`` (misses back to 0), ``miss`` (one more; *out_after* in a row
+    and the seat is out) or ``out:<reason>``.
+
+    When what is counted leaves less than the closing's share of the cap, a
+    running council pauses (``overrun``). Returns False when the message is
     no longer writing (a Stop cut it): nothing is written."""
     if state not in ("done", "failed", "refused"):
         raise ValueError(f"not a settled state: {state!r}")
@@ -691,29 +739,68 @@ def finish_turn(council_id: str, message_id: str, *, state: str, text: str = "",
         if msg is None or msg["state"] != "writing":
             return False
         rev = _bump(conn, council_id)
-        known = cost_usd is not None
-        tokens = int(tokens_in) + int(tokens_out)
-        if tokens <= 0 and state == "done":
-            # No usage reported: the reservation is the most it can have cost.
-            tokens = int(msg["reserved_tokens"])
-        conn.execute(
-            "UPDATE councils SET reserved_usd = MAX(0, reserved_usd - ?), "
-            "reserved_tokens = MAX(0, reserved_tokens - ?), spent_usd = spent_usd + ?, "
-            "spent_tokens = spent_tokens + ?, unpriced = MAX(unpriced, ?) WHERE id = ?",
-            (float(msg["reserved_usd"]), int(msg["reserved_tokens"]), float(cost_usd or 0.0), tokens,
-             0 if known or state != "done" else 1, council_id))
+        priced = bool(msg["cost_known"])
+        reported = tokens_in is not None and tokens_out is not None
+        if not sent:
+            usd, tokens, estimated = 0.0, 0, False
+        elif reported:
+            usd, tokens, estimated = float(cost_usd or 0.0), int(tokens_in) + int(tokens_out), False
+            if priced and cost_usd is None:
+                usd, estimated = float(msg["reserved_usd"]), True
+        else:
+            usd, tokens, estimated = float(msg["reserved_usd"]), int(msg["reserved_tokens"]), True
+        _count(conn, council_id, message_id, usd, tokens, estimated=estimated, priced=priced, rev=rev)
         conn.execute(
             "UPDATE council_messages SET state = ?, kind = COALESCE(?, kind), text = ?, gist = ?, "
             "thinking = ?, note = ?, error = ?, model_answered = ?, tokens_in = ?, tokens_out = ?, "
-            "cost_usd = ?, cost_known = ?, reserved_usd = 0, reserved_tokens = 0, done_at = ?, rev = ? "
-            "WHERE id = ?",
-            (state, kind, text, gist, thinking, note, error[:500], model_answered, int(tokens_in),
-             int(tokens_out), float(cost_usd or 0.0), 1 if known else 0, time.time(), rev, message_id))
+            "done_at = ? WHERE id = ?",
+            (state, kind, text, gist, thinking, note, error[:500], model_answered, int(tokens_in or 0),
+             int(tokens_out or 0), time.time(), message_id))
         seat = str(msg["seat"])
         if items:
             _apply_positions(conn, council_id, msg, items, rev)
         if seat:
             _seat_outcome(conn, council_id, seat, seat_outcome, out_after, rev)
+        if not _closing_share_whole(conn, council_id):
+            conn.execute("UPDATE councils SET status = 'paused', pause_reason = 'overrun' "
+                         "WHERE id = ? AND status = 'running'", (council_id,))
+        return True
+
+
+def _closing_share_whole(conn: sqlite3.Connection, council_id: str) -> bool:
+    """Whether what is left of the cap still pays for the closing's share:
+    a provider charging past a call's worst case can eat into it."""
+    c = conn.execute("SELECT * FROM councils WHERE id = ?", (council_id,)).fetchone()
+    if c is None:
+        return True
+    left_usd = float(c["cap_usd"]) - float(c["spent_usd"]) - float(c["reserved_usd"])
+    left_tokens = int(c["cap_tokens"]) - int(c["spent_tokens"]) - int(c["reserved_tokens"])
+    return left_usd >= float(c["close_reserve_usd"]) - 1e-9 and left_tokens >= int(c["close_reserve_tokens"])
+
+
+def next_attempt(council_id: str, message_id: str, token: str, *, reserve_usd: float, reserve_tokens: int,
+                 sent: bool, closing: bool = False) -> bool:
+    """Ask a turn's call once more after a failed attempt: the failed
+    attempt counts its reservation (an estimate) when it can have been
+    *sent*, and the next attempt reserves its own worst case under the cap.
+    False when the cap leaves no room for it: nothing more is reserved."""
+    with _connection() as conn, _immediate(conn):
+        msg = conn.execute("SELECT * FROM council_messages WHERE id = ? AND council_id = ? AND state = 'writing'",
+                           (message_id, council_id)).fetchone()
+        if msg is None:
+            return False
+        rev = _bump(conn, council_id)
+        usd, tokens = _count_cut(conn, council_id, msg) if sent else (0.0, 0)
+        _count(conn, council_id, message_id, usd, tokens, estimated=sent, priced=bool(msg["cost_known"]), rev=rev)
+        cur = conn.execute(
+            "UPDATE councils SET reserved_usd = reserved_usd + :usd, reserved_tokens = reserved_tokens + :tokens "
+            f"WHERE id = :id AND driver = :token AND {_CAP_GUARD}",  # nosec B608 - fixed guard text
+            {"usd": float(reserve_usd), "tokens": int(reserve_tokens), "closing": 1 if closing else 0,
+             "id": council_id, "token": token})
+        if cur.rowcount != 1:
+            return False
+        conn.execute("UPDATE council_messages SET reserved_usd = ?, reserved_tokens = ? WHERE id = ?",
+                     (float(reserve_usd), int(reserve_tokens), message_id))
         return True
 
 

@@ -75,6 +75,11 @@ class CallBound:
     work: str
     timeout_s: float | None
     reasoning: str = "default"
+    #: Whether a cut-off answer (``finish_reason`` "length") is asked again
+    #: inside the client at twice the limit (``LLMProvider.chat``). Off for
+    #: work that reserved one attempt's worst case before sending: a
+    #: council's seat takes the cut answer as its turn.
+    retry_cut: bool = True
 
 
 #: The work each ``ledgered_chat`` caller names, and its bound. A new kind of
@@ -102,8 +107,8 @@ BOUNDS: dict[str, CallBound] = {
     # A council seat's turn and its final view (``council/seat``): the
     # person reads the page, not each call, and a thinking model's turn
     # passes the client's own 60 s.
-    "council_seat": CallBound("council_seat", BACKGROUND_S),
-    "council_close": CallBound("council_close", BACKGROUND_S),
+    "council_seat": CallBound("council_seat", BACKGROUND_S, retry_cut=False),
+    "council_close": CallBound("council_close", BACKGROUND_S, retry_cut=False),
 }
 
 

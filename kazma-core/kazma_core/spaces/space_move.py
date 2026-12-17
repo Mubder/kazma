@@ -1580,10 +1580,20 @@ def _stop_research(row: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
 
 
 def _stop_council(row: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
+    """A council arrives paused, holding nothing: what it held for a turn in
+    flight is counted, at its worst case (``council.store``'s rule), as its
+    turn is (:func:`_stop_council_message`)."""
     if str(row.get("status") or "") in ("running", "closing", "paused"):
         row["status"] = "paused"
         row["pause_reason"] = "moved"
     row["driver"] = ""
+    held_usd, held_tokens = float(row.get("reserved_usd") or 0.0), int(row.get("reserved_tokens") or 0)
+    if held_usd > 0 or held_tokens > 0:
+        row["spent_usd"] = float(row.get("spent_usd") or 0.0) + held_usd
+        row["spent_tokens"] = int(row.get("spent_tokens") or 0) + held_tokens
+        row["estimated"] = 1
+    row["reserved_usd"] = 0.0
+    row["reserved_tokens"] = 0
     return row
 
 
@@ -1591,6 +1601,10 @@ def _stop_council_message(row: dict[str, Any], ctx: dict[str, Any]) -> dict[str,
     if str(row.get("state") or "") == "writing":
         row["state"] = "cut"
         row["note"] = "cut_moved"
+        held_usd, held_tokens = float(row.get("reserved_usd") or 0.0), int(row.get("reserved_tokens") or 0)
+        row["cost_usd"] = float(row.get("cost_usd") or 0.0) + held_usd
+        row["counted_tokens"] = int(row.get("counted_tokens") or 0) + held_tokens
+        row["estimated"] = 1 if held_usd > 0 or held_tokens > 0 else int(row.get("estimated") or 0)
         row["reserved_usd"] = 0
         row["reserved_tokens"] = 0
     return row

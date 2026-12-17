@@ -12,12 +12,20 @@ from typing import Any
 
 from kazma_core.council import prompts, spend
 
-__all__ = ["estimate_choice", "options"]
+__all__ = ["ChoiceRefused", "estimate_choice", "options"]
 
 logger = logging.getLogger(__name__)
 
 #: The estimates the form shows: the suggested three rounds, then six and ten.
 ROUNDS_SHOWN = (3, 6, 10)
+
+
+class ChoiceRefused(ValueError):
+    """Chosen models the person may not use: nothing is priced for them."""
+
+    def __init__(self, refs: list[str]) -> None:
+        super().__init__("not allowed: " + ", ".join(refs))
+        self.refs = refs
 
 
 def _price(registry: Any, provider: str, model: str) -> spend.Price | None:
@@ -96,8 +104,22 @@ def estimate_choice(refs: list[str], all_refs: list[str], *, subject: str = "") 
     from kazma_core.council.engine import split
     from kazma_core.model_registry import get_model_registry
 
+    from kazma_core.model_refs import format_ref
+    from kazma_core.spaces import person_models
+
     registry = get_model_registry()
     prices: dict[str, spend.Price | None] = {}
+    allowed: dict[str, bool] = {}
+
+    def may_use(ref: str) -> bool:
+        if ref not in allowed:
+            provider, model = split(ref)
+            allowed[ref] = bool(provider) and not person_models.refusal(format_ref(provider, model))
+        return allowed[ref]
+
+    refused = [r for r in refs if not may_use(r)]
+    if refused:
+        raise ChoiceRefused(refused)
 
     def price(ref: str) -> spend.Price | None:
         if ref not in prices:
@@ -114,7 +136,7 @@ def estimate_choice(refs: list[str], all_refs: list[str], *, subject: str = "") 
     base = total(refs, 3) if refs else {"usd": 0.0, "tokens": 0, "at_least": False}
     adds: dict[str, float | None] = {}
     for ref in all_refs:
-        if price(ref) is None:
+        if not may_use(ref) or price(ref) is None:
             adds[ref] = None
             continue
         other = [r for r in refs if r != ref] if ref in refs else refs + [ref]

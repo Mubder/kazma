@@ -107,7 +107,12 @@ def create_council_router(templates: Jinja2Templates) -> APIRouter:
         refs = [str(r) for r in (body.get("seats") or []) if isinstance(r, str)][: engine.MAX_SEATS]
         every = [str(r) for r in (body.get("options") or []) if isinstance(r, str)][:200]
         subject = str(body.get("subject") or "")[: engine.SUBJECT_MAX]
-        result = await asyncio.to_thread(choice.estimate_choice, refs, every, subject=subject)
+        try:
+            result = await asyncio.to_thread(choice.estimate_choice, refs, every, subject=subject)
+        except choice.ChoiceRefused as exc:
+            # A model the person may not use is never priced for them.
+            return JSONResponse({"ok": False, "code": "seat_refused", "error": "",
+                                 "detail": {"why": "not_allowed", "refs": exc.refs}}, status_code=400)
         return JSONResponse({"ok": True, **result})
 
     @router.post("/api/council", dependencies=mutating)

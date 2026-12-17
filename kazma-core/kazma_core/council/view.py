@@ -25,7 +25,7 @@ _COUNCIL_FIELDS = (
 _MESSAGE_FIELDS = (
     "id", "seq", "round", "kind", "seat", "author", "addressed_to", "text", "gist", "state", "error",
     "provider", "model_asked", "model_answered", "read_up_to", "tokens_in", "tokens_out", "cost_usd",
-    "created_at", "done_at", "rev",
+    "counted_tokens", "created_at", "done_at", "rev",
 )
 
 
@@ -39,7 +39,11 @@ def page_state(state: dict[str, Any], *, after: int = 0, thinking_shown: bool = 
     (with what each is doing, its cost and its tallies), its points with
     their statuses, and its messages with ``rev`` above *after*."""
     council = {k: state["council"].get(k) for k in _COUNCIL_FIELDS}
+    #: Some model has no price: the dollars are a floor ("at least").
     council["at_least"] = bool(state["council"].get("unpriced"))
+    #: Some call is counted at its worst case (cut, failed, or no usage
+    #: report): the dollars may be more than was charged ("up to").
+    council["estimated"] = bool(state["council"].get("estimated"))
     council["orphaned"] = bool(state["council"].get("orphaned"))
     council["running"] = bool(running)
     council["thinking_shown"] = bool(thinking_shown)
@@ -49,26 +53,33 @@ def page_state(state: dict[str, Any], *, after: int = 0, thinking_shown: bool = 
     by_message: dict[str, list[dict[str, Any]]] = {}
     for pos in state["positions"]:
         by_message.setdefault(str(pos["message_id"]), []).append(pos)
+    # Each seat's share of what the store counted: the seats add up to the
+    # council's total (``spent_usd``), cut and failed calls included.
     spent: dict[str, dict[str, Any]] = {}
     for m in state["messages"]:
         if not m["seat"] or m["state"] == "writing":
             continue
-        s = spent.setdefault(str(m["seat"]), {"cost_usd": 0.0, "cost_known": True, "tokens": 0, "turns": 0})
+        s = spent.setdefault(str(m["seat"]), {"cost_usd": 0.0, "cost_known": True, "estimated": False,
+                                               "tokens": 0, "turns": 0})
         s["cost_usd"] += float(m["cost_usd"] or 0.0)
-        s["tokens"] += int(m["tokens_in"] or 0) + int(m["tokens_out"] or 0)
-        if m["state"] in ("done", "cut") and not int(m["cost_known"]):
+        s["tokens"] += int(m.get("counted_tokens") or 0)
+        if int(m.get("counted_tokens") or 0) and not int(m["cost_known"]):
             s["cost_known"] = False
+        if int(m.get("estimated") or 0):
+            s["estimated"] = True
         if m["state"] == "done":
             s["turns"] += 1
     seats = []
     for s in state["seats"]:
         letter = str(s["letter"])
-        money = spent.get(letter, {"cost_usd": 0.0, "cost_known": True, "tokens": 0, "turns": 0})
+        money = spent.get(letter, {"cost_usd": 0.0, "cost_known": True, "estimated": False, "tokens": 0,
+                                   "turns": 0})
         seats.append({
             "letter": letter, "provider": s["provider"], "model": s["model"], "label": s["label"] or s["model"],
             "provider_label": (labels or {}).get(s["provider"]) or s["provider"],
             "status": s["status"], "out_reason": s["out_reason"], "doing": activity.get(letter, "waiting"),
             "cost_usd": round(money["cost_usd"], 6), "cost_known": money["cost_known"],
+            "estimated": money["estimated"],
             "tokens": money["tokens"], "turns": money["turns"],
             "agrees": tallies.get(letter, {}).get("agrees", 0),
             "disputes": tallies.get(letter, {}).get("disputes", 0),
@@ -79,6 +90,7 @@ def page_state(state: dict[str, Any], *, after: int = 0, thinking_shown: bool = 
             continue
         row = {k: m.get(k) for k in _MESSAGE_FIELDS}
         row["cost_known"] = bool(m["cost_known"])
+        row["estimated"] = bool(m.get("estimated"))
         row["notes"] = _notes(m.get("note"))
         row["thinking"] = m["thinking"] if thinking_shown else ""
         row["positions"] = [
@@ -108,6 +120,7 @@ def list_row(row: dict[str, Any], labels: dict[str, str] | None = None) -> dict[
         "status": row["status"], "pause_reason": row.get("pause_reason") or "",
         "stop_reason": row.get("stop_reason") or "", "round": int(row.get("round") or 1),
         "spent_usd": float(row.get("spent_usd") or 0.0), "at_least": bool(row.get("unpriced")),
+        "estimated": bool(row.get("estimated")),
         "created_at": row.get("created_at"), "ended_at": row.get("ended_at"),
         "seats": [{"letter": s["letter"], "label": s["label"] or s["model"], "provider": s["provider"],
                    "provider_label": (labels or {}).get(s["provider"]) or s["provider"],

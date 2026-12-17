@@ -277,13 +277,18 @@
     var c = S.c.council;
     return {
       sum: Number(c.spent_usd) || 0, cap: Number(c.cap_usd) || 0, keep: Number(c.close_reserve_usd) || 0,
-      held: Number(c.reserved_usd) || 0, least: !!c.at_least, tokens: Number(c.spent_tokens) || 0,
+      held: Number(c.reserved_usd) || 0, least: !!c.at_least, estimated: !!c.estimated, tokens: Number(c.spent_tokens) || 0,
       capTokens: Number(c.cap_tokens) || 0, ended: ['done', 'cancelled', 'failed'].indexOf(c.status) >= 0,
     };
   }
+  /* The store's own total. "At least": some model has no price, so the
+     dollars are a floor. "Up to": some call is counted at its worst case (cut,
+     failed, or no usage came back), so they may be more than was charged.
+     "About": both. */
   function spentLine() {
     var c = costs();
-    return esc(W(c.least ? 'council.spent_least' : 'council.spent')).replace('{sum}', usd(c.sum)).replace('{cap}', usd(c.cap));
+    var key = c.least && c.estimated ? 'council.spent_about' : c.least ? 'council.spent_least' : c.estimated ? 'council.spent_upto' : 'council.spent';
+    return esc(W(key)).replace('{sum}', usd(c.sum)).replace('{cap}', usd(c.cap));
   }
   function meter(cls) {
     var c = costs();
@@ -370,7 +375,7 @@
   }
   function money(s) {
     if (!s.cost_known) return '<span class="muted">' + esc(W('council.no_price')) + '</span>';
-    return usd(s.cost_usd);
+    return s.estimated ? esc(W('council.up_to')) + ' ' + usd(s.cost_usd) : usd(s.cost_usd);
   }
   function seatsCol() {
     var b = band();
@@ -451,7 +456,9 @@
   function meMsg(m) {
     var to = m.addressed_to && m.addressed_to !== 'all' ? m.addressed_to : '';
     var note;
-    if (to) note = W('council.me_direct_note');
+    var answered = to && S.c.messages.some(function (x) { return x.kind === 'direct' && x.addressed_to === m.id; });
+    if (to && !answered && (m.notes || []).indexOf('waiting_limit') >= 0) note = W('council.direct_waiting');
+    else if (to) note = W('council.me_direct_note');
     else {
       var read = S.c.messages.some(function (x) { return x.seat && x.state === 'done' && x.read_up_to >= m.seq; });
       if (read) note = W('council.me_read');
@@ -485,11 +492,11 @@
     var c = costs();
     var council = S.c.council;
     var reason = council.pause_reason;
-    var isCap = reason === 'cap';
-    var options = [2, 3, 4, 6, 10, 20].filter(function (v) { return v > c.cap; });
+    var isCap = reason === 'cap' || reason === 'overrun';
+    var options = [2, 3, 4, 6, 10, 20].filter(function (v) { return v > c.cap && v > c.sum + c.keep; });
     if (!S.raise || options.indexOf(S.raise) < 0) S.raise = options[0] || 0;
-    var head = isCap ? W('council.cap.head') : window.tOr('council.pause_head.' + reason, W('council.pause_head.other'));
-    var lead = isCap ? esc(W('council.cap.lead')).replace('{keep}', usd(c.keep)) : esc(window.tOr('council.pause_lead.' + reason, W('council.pause_lead.other')));
+    var head = reason === 'overrun' ? W('council.overrun.head') : isCap ? W('council.cap.head') : window.tOr('council.pause_head.' + reason, W('council.pause_head.other'));
+    var lead = reason === 'overrun' ? esc(W('council.overrun.lead')) : isCap ? esc(W('council.cap.lead')).replace('{keep}', usd(c.keep)) : esc(window.tOr('council.pause_lead.' + reason, W('council.pause_lead.other')));
     var unpriced = seats().filter(function (s) { return !s.cost_known; });
     return '<section class="capped" aria-labelledby="cn-cap-h"><h2 id="cn-cap-h">' + esc(head) + '</h2><p>' + lead +
       (isCap && unpriced.length ? ' ' + esc(W('council.cap.unpriced')).replace('{names}', unpriced.map(function (s) { return ltr(s.label); }).join(', ')) : '') + '</p>' +
@@ -836,7 +843,7 @@
     var act = active();
     if (to !== 'all' && act.indexOf(to) < 0 && !seats().some(function (s) { return s.letter === to && s.status === 'resting'; })) to = S.to = 'all';
     var c = S.c.council;
-    var phoneBtn = c.status === 'paused' && c.pause_reason === 'cap' ? '<button type="button" class="btn btn-primary only-phone" data-do="choose">' + esc(W('council.choose')) + '</button>' : stopBtn('dock');
+    var phoneBtn = c.status === 'paused' && (c.pause_reason === 'cap' || c.pause_reason === 'overrun') ? '<button type="button" class="btn btn-primary only-phone" data-do="choose">' + esc(W('council.choose')) + '</button>' : stopBtn('dock');
     return '<form class="dock" data-form="say"><div class="dock-in">' + tile('me') +
       '<label class="sr-only" for="cn-to">' + esc(W('council.to')) + '</label><select id="cn-to" data-on="to" title="' + esc(W('council.who_reads')) + '"><option value="all"' + (to === 'all' ? ' selected' : '') + '>' + esc(W('council.to_all')) + '</option>' +
       seats().filter(function (s) { return s.status !== 'out'; }).map(function (s) { return '<option value="' + s.letter + '"' + (to === s.letter ? ' selected' : '') + '>' + esc(s.letter + ' · ' + s.label) + '</option>'; }).join('') + '</select>' +
@@ -1074,6 +1081,7 @@
     if (!text || S.busy) { paint('#cn-say'); return; }
     var to = S.to;
     var out = await act(`/api/council/${encodeURIComponent(S.id)}/say`, 'POST', { text: text, to: to });
+    if (out && out.message && out.message.waiting) toast(W('council.direct_waiting'), 'info');
     if (out) {
       S.draft = '';
       S.to = 'all';

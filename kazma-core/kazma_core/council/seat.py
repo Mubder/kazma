@@ -9,10 +9,13 @@ another (COUNCIL_PLAN.md 5.2).
    (``get_client_by_provider``), never by ``get_client``, which puts
    another provider in when a key is missing; and it carries no fallback
    model.
-4. The call goes through ``resilient_chat`` with an empty frozen failover:
-   it retries the same model and never fails over to another. It runs under
-   ``bound_call("council_seat")`` with the message id bound as the turn id
-   and ``council:<id>`` as the thread, so the ledger has every call.
+4. The call goes through ``resilient_chat`` with an empty frozen failover,
+   one attempt (the engine asks again itself, reserving each attempt's
+   worst case before it is sent) and never another model. It runs under
+   ``bound_call("council_seat")``, whose bound also turns off the client's
+   own second attempt at a cut-off answer (``CallBound.retry_cut``), with
+   the message id bound as the turn id and ``council:<id>`` as the
+   thread, so the ledger has every call.
 5. The model that answered is recorded beside the one asked.
 
 No tools: a seat is given none, and the call sends none.
@@ -49,8 +52,10 @@ class Answer:
     text: str
     thinking: str
     model_answered: str
-    tokens_in: int
-    tokens_out: int
+    #: The tokens the provider reported, None when it reported no usage.
+    tokens_in: int | None
+    tokens_out: int | None
+    #: What it cost by the provider's report, None when not known.
     cost_usd: float | None
     finish_reason: str
 
@@ -131,26 +136,29 @@ async def call_seat(client: Any, messages: list[dict[str, str]], *, council_id: 
     from kazma_core.agent.resilient_chat import resilient_chat
     from kazma_core.call_bounds import bound_call
     from kazma_core.observability.correlation import bind_turn_id, reset_turn_id
-    from kazma_core.token_usage import token_counts
+    from kazma_core.token_usage import output_tokens, token_counts
     from kazma_core.web_acquire.research_llm import FrozenFailover
 
     token = bind_turn_id(message_id)
     try:
         with bound_call(work):
             response = await resilient_chat(
-                client, messages=messages, max_tokens=int(max_tokens), max_attempts=2,
+                client, messages=messages, max_tokens=int(max_tokens), max_attempts=1,
                 thread_id=f"council:{council_id}", label=work,
                 frozen_failover=FrozenFailover((), 0.0))
     finally:
         reset_turn_id(token)
-    counts = token_counts(getattr(response, "usage", {}) or {})
+    usage = getattr(response, "usage", {}) or {}
+    reported = output_tokens(usage) is not None
+    counts = token_counts(usage)
     asked = str(getattr(getattr(client, "config", None), "model", "") or "")
     return Answer(
         text=str(getattr(response, "content", "") or ""),
         thinking=str(getattr(response, "thinking", "") or ""),
         model_answered=str(getattr(response, "model", "") or asked),
-        tokens_in=int(getattr(counts, "prompt", 0) or 0),
-        tokens_out=int(getattr(counts, "completion", 0) or 0),
-        cost_usd=_known_cost(response),
+        tokens_in=int(getattr(counts, "prompt", 0) or 0) if reported else None,
+        tokens_out=int(getattr(counts, "completion", 0) or 0) if reported else None,
+        # A client prices a reply with no usage at $0 "known": that is no report.
+        cost_usd=_known_cost(response) if reported else None,
         finish_reason=str(getattr(response, "finish_reason", "") or ""),
     )

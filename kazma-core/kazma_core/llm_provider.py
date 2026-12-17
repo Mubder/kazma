@@ -443,6 +443,16 @@ def retry_after_seconds(headers: Any, default: float = 30.0) -> float:
 # ── Configuration ─────────────────────────────────────────────────────
 
 
+def _retry_cut_allowed() -> bool:
+    """Whether a cut-off answer may be asked again at twice the limit: not
+    for work whose bound says no (``call_bounds.CallBound.retry_cut``: a
+    council seat reserved one attempt's worst case before sending)."""
+    from kazma_core.call_bounds import current_bound
+
+    bound = current_bound()
+    return bound is None or bound.retry_cut
+
+
 @dataclass
 class LLMConfig:
     """Configuration for an LLM provider."""
@@ -1863,7 +1873,7 @@ class LLMProvider:
         # No re-entrancy guard needed: the retry is an inline client.post
         # (never a recursive chat() call), so an instance-level flag would
         # only make CONCURRENT truncating calls skip their own retry.
-        if response.finish_reason == "length":
+        if response.finish_reason == "length" and _retry_cut_allowed():
             limit = "max_completion_tokens" if "max_completion_tokens" in payload else "max_tokens"
             current_cap = int(payload.get(limit) or self.config.max_tokens)
             retry_cap = min(current_cap * 2, self.config.max_tokens * 4, 32768)
