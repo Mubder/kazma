@@ -106,6 +106,49 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "That question is too long for the Guide. Ask it in a sentence or two, or pick a topic.",
         "ar": "هذا السؤال أطول مما يقرؤه الدليل. اطرحه في جملة أو جملتين، أو اختر موضوعًا.",
     },
+    # ── the Help panel (kazma_ui/templates/components/guide_panel.html) ──
+    "guide.panel.entry": {"en": "Help", "ar": "المساعدة"},
+    "guide.panel.question_label": {"en": "Ask the Kazma Guide", "ar": "اسأل دليل كاظمه"},
+    "guide.panel.question_hint": {
+        "en": "Ask about installing, using or fixing Kazma, in English or Arabic.",
+        "ar": "اسأل عن تثبيت كاظمه أو استخدامها أو إصلاحها، بالعربية أو بالإنجليزية.",
+    },
+    "guide.panel.ask": {"en": "Ask", "ar": "اسأل"},
+    "guide.panel.asking": {"en": "Looking…", "ar": "جارٍ البحث…"},
+    "guide.panel.topics_label": {"en": "Topics", "ar": "المواضيع"},
+    "guide.panel.first": {"en": "Start here", "ar": "ابدأ من هنا"},
+    "guide.panel.found": {"en": "What Kazma's checks found", "ar": "ما وجدته فحوص كاظمه"},
+    "guide.panel.next": {"en": "Where to go next", "ar": "إلى أين تذهب بعد ذلك"},
+    "guide.panel.check_again": {"en": "Check again", "ar": "افحص مجددًا"},
+    "guide.panel.checking": {"en": "Checking…", "ar": "جارٍ الفحص…"},
+    "guide.panel.testing": {"en": "Testing…", "ar": "جارٍ الاختبار…"},
+    "guide.panel.failed": {
+        "en": "Help could not answer just now. Try again in a moment.",
+        "ar": "تعذّر على المساعدة الرد الآن. حاول مجددًا بعد قليل.",
+    },
+    "guide.detail_label": {"en": "In the check's own words:", "ar": "بنص الفحص كما ورد:"},
+    "guide.status.ok": {"en": "OK", "ar": "سليم"},
+    "guide.status.problem": {"en": "Needs attention", "ar": "يحتاج إلى انتباه"},
+    "guide.status.info": {"en": "For your information", "ar": "للعلم"},
+    "guide.status.inconclusive": {"en": "Could not tell", "ar": "تعذّر التحقق"},
+    "guide.status.not_run": {"en": "Not run", "ar": "لم يُشغَّل"},
+    # ── /help in the chat apps (kazma_gateway/guide_command.py) ──────────
+    "guide.chat.help_line": {
+        "en": "📘 Kazma Guide: `/help <your question>` answers it, `/help topics` lists the topics, and "
+              "`/help <number>` opens one.",
+        "ar": "📘 دليل كاظمه: `/help <سؤالك>` يجيب عن سؤالك، و`/help topics` يعرض المواضيع، و`/help <رقم>` "
+              "يفتح أحدها.",
+    },
+    "guide.chat.open_number": {
+        "en": "Reply `/help <number>` to open a topic.",
+        "ar": "اكتب `/help <رقم>` لفتح موضوع.",
+    },
+    "guide.chat.no_such_number": {
+        "en": "There is no topic {number}. `/help topics` lists them.",
+        "ar": "لا يوجد موضوع برقم {number}. اكتب `/help topics` لعرض المواضيع.",
+    },
+    "guide.chat.report_command": {"en": "`/report <what happened>`", "ar": "`/report <ما حدث>`"},
+    "guide.chat.web_page": {"en": "on Kazma's web page {page}", "ar": "في صفحة كاظمه على الويب {page}"},
     # ── the menu's groups ────────────────────────────────────────────────
     "guide.area.setup": {"en": "Setup", "ar": "الإعداد"},
     "guide.area.models": {"en": "Models", "ar": "النماذج"},

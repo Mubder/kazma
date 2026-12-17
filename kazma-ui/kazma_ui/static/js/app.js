@@ -23,6 +23,7 @@ import {
 } from './modules/util.js';
 import { initSoftNav } from './modules/nav.js';
 import { startBuildWatch } from './modules/build_watch.js';
+import { registerGuideStore } from './modules/guide.js';
 
 // ── Preserve legacy globals consumed by templates + classic scripts ──
 window.kazmaApp = kazmaApp;
@@ -39,6 +40,7 @@ window.closeModal = closeModal;
 // ── Boot ──
 installDialogGuard();  // a dialog typed into asks before a click outside closes it
 registerStores();   // registers Alpine stores on alpine:init
+registerGuideStore();  // Help: the Kazma Guide's panel (Alpine.store('guide'))
 initSoftNav();      // progressive-enhancement client-side nav
 startBuildWatch();  // "Kazma was updated -- Refresh" when the server's build moves on
 
