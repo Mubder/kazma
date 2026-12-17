@@ -917,6 +917,7 @@ SENSITIVE_PREFIXES: tuple[str, ...] = (
     "/observability",
     "/replay",
     "/research",
+    "/council",
     "/knowledge",  # Knowledge Library admin shell (audit residual)
     "/x",
     "/documents",

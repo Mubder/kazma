@@ -763,6 +763,10 @@ def test_a_planted_loop_is_found(source: str, found: bool) -> None:
 BINDERS: dict[str, str] = {
     "kazma-core/kazma_core/memory/tidy_propose.py": "the review's own space and person, from the Memory page's "
                                                      "request that started it (memory_tidy_api.tidy_start)",
+    "kazma-core/kazma_core/council/engine.py": "the council's own space and person, from the Council page's "
+                                               "request that started or continued it (council_api)",
+    "kazma-core/kazma_core/runs/adapters/council.py": "the council row's own space and person, for the run "
+                                                      "supervisor's stop",
     "kazma-cli/kazma_cli/history_import.py": "the owner's: the command is the owner's",
     "kazma-cli/kazma_cli/receipt.py": "the owner's: the command is the owner's",
     "kazma-core/kazma_core/backup/cloud_sync.py": "the owner's: the install's backups are the owner's",

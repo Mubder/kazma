@@ -127,6 +127,10 @@ def make_row_stores() -> list[str]:
 
     research_session._conn().close()
     made.append("research_sessions.db")
+    from kazma_core.council import store as council_store
+
+    council_store.ensure_store()
+    made.append("council.db")
     from kazma_core.x_api.publication_store import get_publication_store
     from kazma_core.x_api.reply_store import get_reply_store
     from kazma_core.x_api.schedule import get_x_scheduled_store

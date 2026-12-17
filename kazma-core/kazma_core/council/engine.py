@@ -772,7 +772,8 @@ async def read(council_id: str, *, after: int = 0) -> dict[str, Any] | None:
     if state is None:
         return None
     shown = await asyncio.to_thread(_thinking_shown)
-    return view.page_state(state, after=after, thinking_shown=shown, running=running(council_id))
+    labels = await asyncio.to_thread(provider_labels)
+    return view.page_state(state, after=after, thinking_shown=shown, running=running(council_id), labels=labels)
 
 
 async def listing() -> list[dict[str, Any]]:
@@ -781,5 +782,18 @@ async def listing() -> list[dict[str, Any]]:
 
     space, asker = _scope()
     rows = await asyncio.to_thread(store.list_councils, space, asker)
-    return [view.list_row(r) for r in rows]
+    labels = await asyncio.to_thread(provider_labels)
+    return [view.list_row(r, labels) for r in rows]
+
+
+def provider_labels() -> dict[str, str]:
+    """Each provider row's name as the pages show it. Blocking."""
+    from kazma_core.model_registry import get_model_registry
+
+    try:
+        rows = get_model_registry().list_providers()
+    except Exception:  # an unreadable registry: the names stay as stored
+        logger.warning("[council] the providers' names could not be read", exc_info=True)
+        return {}
+    return {str(p.get("name") or ""): str(p.get("display_name") or p.get("name") or "") for p in rows}
 

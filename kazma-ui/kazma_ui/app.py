@@ -1804,6 +1804,16 @@ class KazmaAppBuilder:
             logger.warning("Scheduled router failed to mount: %s", e)
             self._init_errors.append({"subsystem": "scheduled_api", "error": str(e)})
 
+        # ── Council: several models discussing a subject (its own page) ──
+        try:
+            from kazma_ui.council_api import create_council_router
+
+            self.app.include_router(create_council_router(self.templates))
+            logger.info("Council router mounted at /council, /api/council/*")
+        except Exception as e:
+            logger.warning("Council router failed to mount: %s", e)
+            self._init_errors.append({"subsystem": "council_api", "error": str(e)})
+
         # ── Documents API (shared DocumentIngestionService) ──
         # The router delegates to app.state.documents (wired in _on_startup).
         # Mounted unconditionally so the /documents page always has an API;

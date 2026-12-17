@@ -62,6 +62,7 @@ DDL_SOURCES: dict[str, tuple[str, ...]] = {
     "swarm_tasks.db": ("kazma-core/kazma_core/swarm/task_store.py",),
     "pipeline_logs.db": ("kazma-core/kazma_core/swarm/memory/pipeline_logger.py",),
     "research_sessions.db": ("kazma-core/kazma_core/tools/research_session.py",),
+    "council.db": ("kazma-core/kazma_core/council/store.py",),
     "x_posts.db": ("kazma-core/kazma_core/x_api/ledger.py",),
     "x_scheduled.db": ("kazma-core/kazma_core/x_api/schedule.py",),
     "x_replies.db": (

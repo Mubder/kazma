@@ -239,11 +239,18 @@ def _connection() -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+#: The councils this thread's open transaction changed: their pages' bells
+#: ring once it commits (``council.live``).
+_changed = threading.local()
+
+
 @contextmanager
 def _immediate(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
     """One ``BEGIN IMMEDIATE`` write: committed when the block ends, rolled
-    back when it raises or is left by a cancellation."""
+    back when it raises or is left by a cancellation. Once committed, the
+    bell of every council it changed rings."""
     conn.execute("BEGIN IMMEDIATE")
+    _changed.ids = set()
     committed = False
     try:
         yield conn
@@ -252,6 +259,18 @@ def _immediate(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
     finally:
         if not committed and conn.in_transaction:
             conn.execute("ROLLBACK")
+        ids, _changed.ids = getattr(_changed, "ids", set()), set()
+    if committed and ids:
+        from kazma_core.council import live
+
+        for council_id in ids:
+            live.changed(council_id)
+
+
+def _ring(council_id: str) -> None:
+    ids = getattr(_changed, "ids", None)
+    if ids is not None:
+        ids.add(council_id)
 
 
 def ensure_store() -> None:
@@ -274,6 +293,7 @@ def _bump(conn: sqlite3.Connection, council_id: str) -> int:
     it writes in the same transaction with it."""
     conn.execute("UPDATE councils SET rev = rev + 1, progress_at = ? WHERE id = ?",
                  (time.time(), council_id))
+    _ring(council_id)
     row = conn.execute("SELECT rev FROM councils WHERE id = ?", (council_id,)).fetchone()
     return int(row["rev"]) if row is not None else 0
 
@@ -367,18 +387,25 @@ def list_councils(tenant: str, asker: str) -> list[dict[str, Any]]:
                                "ended_at FROM councils WHERE tenant_id = ? AND asker = ? "
                                "ORDER BY created_at DESC LIMIT ?", (tenant, asker, LIST_LIMIT))
         ids = [c["id"] for c in councils]
-        seats: dict[str, list[dict[str, Any]]] = {}
+        found: dict[str, dict[str, list[dict[str, Any]]]] = {i: {"seats": [], "points": [], "positions": []}
+                                                             for i in ids}
         if ids:
             marks = ",".join("?" * len(ids))
-            for s in _rows(conn, f"SELECT council_id, letter, provider, model, label, status "  # nosec B608 - placeholders only
-                                 f"FROM council_seats WHERE council_id IN ({marks}) ORDER BY letter",
-                           tuple(ids)):
-                seats.setdefault(s["council_id"], []).append(s)
+            for table, columns, order in (
+                    ("council_seats", "council_id, letter, provider, model, label, status", "letter"),
+                    ("council_points", "council_id, number, version, name, statement, opened_by, round",
+                     "number, version"),
+                    ("council_positions", "council_id, point, version, seat, stance, why, round, kind, "
+                                          "message_id, changed_because", "id")):
+                key = table.replace("council_", "")
+                for r in _rows(conn, f"SELECT {columns} FROM {table} "  # nosec B608 - fixed names, placeholders
+                                     f"WHERE council_id IN ({marks}) ORDER BY {order}", tuple(ids)):
+                    found[r["council_id"]][key].append(r)
     for c in councils:
         token = str(c.pop("driver", "") or "")
         if token and not _ours(token) and c["status"] in LIVE:
             c["status"], c["pause_reason"] = "paused", "interrupted"
-        c["seats"] = seats.get(c["id"], [])
+        c.update(found.get(c["id"], {"seats": [], "points": [], "positions": []}))
     return councils
 
 
@@ -794,6 +821,7 @@ def delete_council(tenant: str, asker: str, council_id: str) -> bool:
     with _connection() as conn, _immediate(conn):
         if _owned(conn, tenant, asker, council_id) is None:
             return False
+        _ring(council_id)
         for table in TABLES:
             column = "id" if table == "councils" else "council_id"
             conn.execute(f"DELETE FROM {table} WHERE {column} = ? AND tenant_id = ? AND asker = ?",  # nosec B608 - fixed names

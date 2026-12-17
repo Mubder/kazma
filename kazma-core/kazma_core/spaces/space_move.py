@@ -292,6 +292,12 @@ MOVE_RULES: dict[tuple[str, str], MoveRule] = {
     ("swarm_tasks.db", "swarm_worker_metrics"): _out("counts per worker of the old install"),
     ("pipeline_logs.db", "pipeline_logs"): _out(_LEDGER),
     ("research_sessions.db", "research_sessions"): _stopped(work="asker"),
+    # A council arrives paused, its turn in writing cut: its person continues it here.
+    ("council.db", "councils"): _stopped(work="asker"),
+    ("council.db", "council_messages"): _stopped(work="asker"),
+    ("council.db", "council_seats"): _moves(work="asker"),
+    ("council.db", "council_points"): _moves(work="asker"),
+    ("council.db", "council_positions"): _moves(work="asker"),
     ("activity.db", "activity"): _out(_LEDGER),
     ("llm_calls.db", "llm_calls"): _out(_LEDGER),
     # X
@@ -1573,6 +1579,23 @@ def _stop_research(row: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
     return row
 
 
+def _stop_council(row: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
+    if str(row.get("status") or "") in ("running", "closing", "paused"):
+        row["status"] = "paused"
+        row["pause_reason"] = "moved"
+    row["driver"] = ""
+    return row
+
+
+def _stop_council_message(row: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
+    if str(row.get("state") or "") == "writing":
+        row["state"] = "cut"
+        row["note"] = "cut_moved"
+        row["reserved_usd"] = 0
+        row["reserved_tokens"] = 0
+    return row
+
+
 def _stop_x_operation(row: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
     state = str(row.get("state") or "")
     if state in ("scheduled", "deferred"):
@@ -1634,6 +1657,8 @@ _STOPS: dict[tuple[str, str], Callable[[dict[str, Any], dict[str, Any]], dict[st
     ("cron.db", "cron_jobs"): _stop_cron,
     ("swarm_tasks.db", "swarm_tasks"): _stop_swarm,
     ("research_sessions.db", "research_sessions"): _stop_research,
+    ("council.db", "councils"): _stop_council,
+    ("council.db", "council_messages"): _stop_council_message,
     ("x_publications.db", "x_operations"): _stop_x_operation,
     ("x_publications.db", "x_threads"): _stop_x_thread,
 }

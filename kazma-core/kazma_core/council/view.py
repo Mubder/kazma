@@ -34,7 +34,7 @@ def _notes(raw: Any) -> list[str]:
 
 
 def page_state(state: dict[str, Any], *, after: int = 0, thinking_shown: bool = False,
-               running: bool = False) -> dict[str, Any]:
+               running: bool = False, labels: dict[str, str] | None = None) -> dict[str, Any]:
     """Everything the page draws for one council: the council, its seats
     (with what each is doing, its cost and its tallies), its points with
     their statuses, and its messages with ``rev`` above *after*."""
@@ -66,6 +66,7 @@ def page_state(state: dict[str, Any], *, after: int = 0, thinking_shown: bool = 
         money = spent.get(letter, {"cost_usd": 0.0, "cost_known": True, "tokens": 0, "turns": 0})
         seats.append({
             "letter": letter, "provider": s["provider"], "model": s["model"], "label": s["label"] or s["model"],
+            "provider_label": (labels or {}).get(s["provider"]) or s["provider"],
             "status": s["status"], "out_reason": s["out_reason"], "doing": activity.get(letter, "waiting"),
             "cost_usd": round(money["cost_usd"], 6), "cost_known": money["cost_known"],
             "tokens": money["tokens"], "turns": money["turns"],
@@ -94,15 +95,21 @@ def page_state(state: dict[str, Any], *, after: int = 0, thinking_shown: bool = 
             "waiting": order, "rev": int(council["rev"] or 0), "full": not after}
 
 
-def list_row(row: dict[str, Any]) -> dict[str, Any]:
-    """One council in the saved list."""
+def list_row(row: dict[str, Any], labels: dict[str, str] | None = None) -> dict[str, Any]:
+    """One council in the saved list, with how many of its points every
+    model agrees to (never proven in stage 1) and how many are in dispute."""
     subject = str(row.get("subject") or "")
+    summaries = points.point_summaries(row.get("points") or [], row.get("positions") or [], row.get("seats") or [])
     return {
+        "agreed": sum(1 for s in summaries if s["status"] == "agreed_unproven"),
+        "disputed": sum(1 for s in summaries if s["status"] in ("dispute", "standing")),
+        "points": len(summaries),
         "id": row["id"], "title": row.get("title") or "", "subject": subject[:300],
         "status": row["status"], "pause_reason": row.get("pause_reason") or "",
         "stop_reason": row.get("stop_reason") or "", "round": int(row.get("round") or 1),
         "spent_usd": float(row.get("spent_usd") or 0.0), "at_least": bool(row.get("unpriced")),
         "created_at": row.get("created_at"), "ended_at": row.get("ended_at"),
         "seats": [{"letter": s["letter"], "label": s["label"] or s["model"], "provider": s["provider"],
+                   "provider_label": (labels or {}).get(s["provider"]) or s["provider"],
                    "status": s["status"]} for s in row.get("seats", [])],
     }

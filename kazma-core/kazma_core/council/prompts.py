@@ -301,10 +301,16 @@ def prompt_chars(messages: list[dict[str, str]]) -> int:
 
 
 def close_prompt_bound() -> int:
-    """The most characters a final view's prompt can hold, in either language."""
+    """The most characters a final view's prompt can hold, in either language:
+    the rules, two fenced blocks (the points by name, the seat's own last
+    answer), the start of the subject and the labels between them."""
     from kazma_core.council import store
 
-    fence = 400
-    rules = max(len(_RULES[k]) + len(_CLOSE[k]) for k in _RULES) + 40
-    points = store.MAX_POINTS * (POINT_LINE_CHARS + 1) + fence
-    return rules + CLOSE_SUBJECT_CHARS + points + OWN_CHARS_CLOSE + fence + 200
+    fence = len(_fence("x", "council:points")) - 1 + len("council:points") + 32
+    worst = 0
+    for lang in _RULES:
+        rules = len(_RULES[lang].format(letter="A", n=9, words=ANSWER_WORDS)) + len(_CLOSE[lang])
+        labels = sum(len(v) for v in _LABELS[lang].values())
+        worst = max(worst, rules + labels)
+    points = store.MAX_POINTS * (POINT_LINE_CHARS + 1)
+    return worst + CLOSE_SUBJECT_CHARS + points + OWN_CHARS_CLOSE + 2 * fence + 64
