@@ -3,7 +3,7 @@
 
 **System setup**
 
-- Check English/Arabic Tesseract, LibreOffice, ClamAV, signatures, Arabic fonts, Node.js 18+ with npx and Docker via `check_all` (`tests/test_setup_system.py`).
+- Check English/Arabic Tesseract, LibreOffice, ClamAV, signatures, Arabic fonts, Node.js 18+ with npx and Docker via `check_all`; `check_one` checks one program the same way (`tests/test_setup_system.py`).
 - Plan only missing dependencies by package manager via `PACKAGES`. Require confirmation or `-y`. Record outcomes via `record_system` and expose doctor commands. Repeat runs idempotently (`tests/test_setup_system.py`).
 - Verify Windows tessdata_fast English and Arabic by pinned size and SHA-256 via `fetch_tessdata`. Schedule daily signature refresh by platform (`tests/test_setup_system.py`).
 - Try required steps three times 15 seconds apart. Accept verified package presence. Skip only failed dependencies' subsequent steps and report unfinished work (`tests/test_setup_system.py`).

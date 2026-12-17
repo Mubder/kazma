@@ -177,6 +177,7 @@ Paths are short: `core/` is `kazma-core/kazma_core/`, `gw/`
 | `core/backup/`, `core/db/`, `core/migration/` | §18, 21, 27, 44, 53, 54 |
 | `core/x_api/`, `core/mcp/`, `core/hub/`, `core/skills/` | §7, 10, 11, 22, 45; 70 (3) |
 | `core/spaces/`, `core/sessions/`, any per-person work | §70 |
+| `core/guide/` | §73, 15 G (2), 26, 70 (1) |
 | `gw/` | §2, 25, 42, 46, 48, 51, 64; 70 (9); routers: 26, 35, 53 |
 | `ui/` routes and stores | §26, 31, 35, 45, 53-56, UI (3), 70 (1); `ui/static/`, `ui/templates/`: UI (1)-(3), 31, 59 |
 | `cli/`, `tui/`, `core/cli/` | §21b-e, 45, 50, 53; UI (1) |
@@ -296,6 +297,7 @@ Paths are short: `core/` is `kazma-core/kazma_core/`, `gw/`
 - `70i-spaces-chat-links.md` **§70 (9)** Stage 3: linked chat-app accounts and its review: `core/spaces/chat_links.py`, `core/spaces/chat_apps.py`
 - `70j-spaces-sign-in.md` **§70 (10)** Sign-in, second factor and invitations — `core/security/second_factor.py`, `core/spaces/invitations.py`
 - `71-windows-file-check.md` **§71** Windows trust, signed parts and preflight — `core/windows_trust.py`, `core/windows_policy.py`, `core/libpq_reach.py`
+- `73-guide.md` **§73** The Kazma Guide: topics, router, checks, release gate — `core/guide/`, `ui/i18n/catalog/guide.py`, `scripts/guide_bench.py`
 - `ui-1-words-and-direction.md` **UI (1)** Dialogs, bilingual text and direction — `ui/templates/`, `ui/static/js/`, `ui/i18n/`, `tui/`
 - `ui-2-look-and-components.md` **UI (2)** Theme, components and bindings — `ui/static/css/`
 - `ui-3-pages-and-controls.md` **UI (3)** Pages, navigation, routes, controls and polling — `ui/templates/`, `ui/static/js/modules/nav.js`

@@ -34,7 +34,7 @@
 - Fence worker results before model use including checks, handoffs, pipelines, refinement and synthesis. Register stored result builders (`tests/test_swarm_boundaries_and_signals.py`).
 - Route nonworker model calls through `call_task_model` with task ID, bounded `resilient_chat`, ledger and synthesis costs included in task totals (`swarm/task_model.py`).
 - Refine successful pipelines once including resumes. Budget another watchdog step. Keep report, last output and worker results separate. Warn and count failures without placeholders (`tests/test_swarm_refiner.py`).
-- Compare task and profiles exactly in-process using Kazma's embedder off-loop within `SEMANTIC_DEADLINE_S`. Require `MATCH_FLOOR`. Fall back to keywords then autoscaling (`swarm/semantic_router.py`).
+- Compare task and profiles exactly in-process using Kazma's embedder off-loop within `SEMANTIC_DEADLINE_S`. Require `MATCH_FLOOR`. Fall back to keywords then autoscaling (`swarm/semantic_router.py`; the shared cosine is in `memory/meaning_match.py`).
 - Warn once on unavailable semantic routing. Record only dispatched workers in `task.workers` and candidates in diagnostics. Rerecord vectors after profile, dataset or model changes (`tests/test_swarm_semantic_routing.py`).
 - Use `RoleCheckedRoute` for authenticated GET and admin mutations. Refuse every swarm surface with 409 on multi-operator installs (`tests/test_swarm_route_roles.py`).
 - Sanitize Discord and Slack bus posts and edits through shared helpers. Disable Discord mention parsing (`sanitize_outbound`).
