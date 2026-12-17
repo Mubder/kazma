@@ -195,8 +195,8 @@
 .cn .filters button:hover { border-color: var(--input-border); }
 .cn .filters [aria-pressed="true"] { border-color: var(--accent); color: var(--text-primary); background: var(--accent-subtle); }
 .cn .filters .st { gap: 0; }
-/* The grid is the one thing that may scroll sideways, inside its own box. */
-.cn .grid-wrap { overflow-x: auto; max-width: 100%; }
+/* The grid is the one thing that may scroll sideways, inside its own box
+   (.table-container, kazma.css). */
 .cn .pgrid { table-layout: fixed; border-collapse: separate; border-spacing: 0; width: 100%; min-width: 640px; }
 .cn .pgrid .col-p { width: 300px; } .cn .pgrid.n9 col.col-p { width: 270px; } .cn .pgrid.n2 col.col-p { width: 320px; }
 .cn .pgrid thead th { position: sticky; top: -20px; z-index: 5; background: var(--bg); padding: 8px 2px; vertical-align: top; white-space: normal; border-bottom: 1px solid var(--line); text-align: start; font-weight: 600; }
@@ -301,7 +301,6 @@
 /* ── Costs ─────────────────────────────────────────────────────── */
 .cn .costs { flex: 1; padding: 22px clamp(16px, 4vw, 48px) 40px; } .cn .costs > * { max-width: 940px; }
 .cn .costs .headline span { display: block; font-size: 1rem; letter-spacing: 0; margin-top: 4px; }
-.cn .table-wrap { overflow-x: auto; max-width: 100%; }
 .cn .fallt { width: 100%; border-collapse: collapse; margin: 18px 0; }
 .cn .fallt th, .cn .fallt td { border-bottom: 1px solid var(--border-subtle); padding: 7px 0; }
 .cn .fallt tbody th { width: 220px; font-weight: 400; text-align: start; }

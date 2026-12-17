@@ -187,7 +187,8 @@
   function errText(err) {
     var body = (err && err.body) || {};
     var code = body.code || 'failed';
-    var d = body.detail || {};
+    /* The refusal's facts (council_api._refused `info`), worded from the catalog. */
+    var d = body.info || {};
     if (code === 'seat_refused') {
       return W('council.err.seat_refused', { seat: d.seat || '', model: d.model || '', why: window.tOr('council.why.' + d.why, W('council.why.other')) });
     }
@@ -636,7 +637,7 @@
     var rows = plist();
     var open = rows.find(function (p) { return p.number === S.open; });
     var b = band();
-    return '<div class="grid-wrap"><table class="pgrid n' + b + (open ? ' is-short' : '') + '" aria-label="' + esc(W('council.grid_label')) + '"><colgroup><col class="col-p">' + ks.map(function () { return '<col>'; }).join('') + '</colgroup>' +
+    return '<div class="table-container"><table class="pgrid n' + b + (open ? ' is-short' : '') + '" aria-label="' + esc(W('council.grid_label')) + '"><colgroup><col class="col-p">' + ks.map(function () { return '<col>'; }).join('') + '</colgroup>' +
       '<thead><tr><th scope="col" class="col-p"><span class="legend"><span>' + mark('a') + esc(stanceWord('a')) + '</span><span>' + mark('d') + esc(stanceWord('d')) + '</span><span>' + mark('u') + esc(stanceWord('u')) + '</span><span><i class="cell-moved" aria-hidden="true">' + ic('go', 'flip') + '</i>' + esc(W('council.legend_changed')) + '</span><span><i class="cell-moved bare" aria-hidden="true">!</i>' + esc(W('council.legend_no_reason')) + '</span></span></th>' +
       ks.map(function (k) {
         var s = seat(k);
@@ -737,7 +738,7 @@
     var paused = S.c.council.status === 'paused';
     var options = [2, 3, 4, 6, 10, 20].filter(function (v) { return v > c.cap && v > c.sum + c.held + c.keepLeft; });
     return '<div class="costs scroll" id="cn-costs" tabindex="-1"><h2 class="headline">' + spentLine() + ' <span>' + esc(W('council.costs_note')) + '</span></h2>' +
-      '<div class="table-wrap"><table class="fallt"><thead><tr><th scope="col"><span class="sr-only">' + esc(W('council.model')) + '</span></th><th scope="col">' + esc(W('council.cap_word')) + ' ' + usd(c.cap) + '</th><th scope="col">' + esc(W('council.cost')) + '</th><th scope="col" class="only-wide">' + esc(W('council.tokens')) + '</th></tr></thead><tbody>' +
+      '<div class="table-container"><table class="fallt"><thead><tr><th scope="col"><span class="sr-only">' + esc(W('council.model')) + '</span></th><th scope="col">' + esc(W('council.cap_word')) + ' ' + usd(c.cap) + '</th><th scope="col">' + esc(W('council.cost')) + '</th><th scope="col" class="only-wide">' + esc(W('council.tokens')) + '</th></tr></thead><tbody>' +
       seats().map(function (s) { return row(tile(s.letter) + nm(s.letter), s.cost_usd, s.cost_known, '', s.tokens || 0, s.estimated); }).join('') +
       (c.ended || !(c.keepLeft > 0) ? '' : row('<span class="keep-sw" aria-hidden="true"></span>' + esc(W('council.kept_back')), c.keepLeft, true, 'keep', null)) +
       '</tbody></table></div>' +
@@ -978,9 +979,11 @@
      script. Back and Forward still work: the shell loads /council again and
      route() reads the hash it lands on. */
   function go(h) {
-    var url = location.pathname + location.search + (h ? '#' + h : '');
-    if (url !== location.pathname + location.search + location.hash) {
-      try { history.pushState(history.state, '', url); } catch (e) { location.hash = h; return; }
+    /* Only the fragment changes; the rest of the address stays as it is. */
+    var next = new URL(location.href);
+    next.hash = h;
+    if (next.href !== location.href) {
+      try { history.pushState(history.state, '', next.href); } catch (e) { location.hash = h; return; }
     }
     route();
   }

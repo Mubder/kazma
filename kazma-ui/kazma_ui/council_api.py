@@ -39,16 +39,20 @@ _HEARTBEAT_S = 15.0
 
 
 def _refused(exc: Any) -> JSONResponse:
+    """A refusal in the envelope (``error_envelope``): its ``code``, and the
+    facts the page words it with from the catalog under ``info`` -- never
+    ``detail``, FastAPI's key for a sentence or a validation list, which a
+    page shows only through ``kazmaErrorText``."""
     code = str(getattr(exc, "code", "") or "refused")
-    detail = {k: v for k, v in (getattr(exc, "detail", {}) or {}).items()
+    info = {k: v for k, v in (getattr(exc, "detail", {}) or {}).items()
               if k in ("seat", "provider", "model", "why", "need_usd", "need_tokens")}
     message = str(exc) if code in ("limit", "feature_off") else ""
-    return JSONResponse({"ok": False, "code": code, "error": message, "detail": detail},
+    return JSONResponse({"ok": False, "code": code, "error": message, "info": info},
                         status_code=_STATUS.get(code, 400))
 
 
 def _not_found() -> JSONResponse:
-    return JSONResponse({"ok": False, "code": "not_found", "error": "", "detail": {}}, status_code=404)
+    return JSONResponse({"ok": False, "code": "not_found", "error": "", "info": {}}, status_code=404)
 
 
 async def _body(request: Request) -> dict[str, Any] | None:
@@ -60,7 +64,7 @@ async def _body(request: Request) -> dict[str, Any] | None:
 
 
 def _bad() -> JSONResponse:
-    return JSONResponse({"ok": False, "code": "bad_request", "error": "", "detail": {}}, status_code=400)
+    return JSONResponse({"ok": False, "code": "bad_request", "error": "", "info": {}}, status_code=400)
 
 
 def _account(request: Request) -> str | None:
@@ -113,7 +117,7 @@ def create_council_router(templates: Jinja2Templates) -> APIRouter:
         except choice.ChoiceRefused as exc:
             # A model the person may not use is never priced for them.
             return JSONResponse({"ok": False, "code": "seat_refused", "error": "",
-                                 "detail": {"why": "not_allowed", "refs": exc.refs}}, status_code=400)
+                                 "info": {"why": "not_allowed", "refs": exc.refs}}, status_code=400)
         return JSONResponse({"ok": True, **result})
 
     @router.post("/api/council", dependencies=mutating)

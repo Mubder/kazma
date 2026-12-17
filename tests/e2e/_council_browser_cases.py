@@ -236,7 +236,7 @@ def open_council_by_sidebar(pg, harness: Harness, council_id: str | None) -> Non
 FITS = """() => {
   const doc = document.documentElement;
   const wide = [...document.querySelectorAll('#council-root *')].filter((e) => {
-    if (e.closest('.grid-wrap, .table-wrap')) return false;
+    if (e.closest('.table-container')) return false;
     const r = e.getBoundingClientRect();
     return r.width > 0 && (r.right > innerWidth + 1 || r.left < -1);
   }).map((e) => e.className || e.tagName);
