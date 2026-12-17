@@ -205,6 +205,10 @@ KEY_RULES: tuple[KeyRule, ...] = (
             "where untrusted documents run (process or container): part of the execution "
             "policy, which a restore never changes -- an older backup must not move "
             "documents out of their containers"),
+    KeyRule("security.cloudflare_access", CREDENTIAL,
+            "whether Kazma checks Cloudflare Access's signed pass, for which team and application "
+            "(security.cloudflare_access): a restore never turns the check off, nor on with an "
+            "older address"),
     KeyRule("account.", CREDENTIAL, "the owner's sign-in: name, password, API tokens"),
     KeyRule("web_session.", CREDENTIAL, "signed-in browsers: a restore must never bring back "
             "a session that was signed out"),

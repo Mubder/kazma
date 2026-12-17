@@ -70,14 +70,147 @@ person is a member of it. Being an admin does not make anyone a member.
 The admin adds people in **Settings → People**, in one of two ways:
 
 - **An account**, with a name and a first password the admin chooses.
-- **An invitation link.** It makes one account, works once, and ends after
-  the hours the admin chooses, 72 at most. The admin sends it, and the person
-  chooses their own name and password. Kazma keeps only a fingerprint of the
-  link.
+- **An invitation.** It makes one account, works once, and ends after 24
+  hours, or as many as the admin chooses up to 72. The person chooses their
+  own name and password. Kazma keeps only a fingerprint of the link. The admin
+  sends the link, or types the person's email and [Kazma sends
+  it](#invite-by-email).
 
 Either way the person gets a personal space of their own. Anyone can add a
 second sign-in step, a code from an authenticator app, in **Settings → My
-account**.
+account**. Someone who joins by an email invitation must.
+
+## Invite by email
+
+Type the person's email and Kazma sends the invitation itself. Their account
+is then tied to that address, and needs a second sign-in step before it can
+do anything.
+
+1. In **Settings → People → Invitations**, type their email. You may suggest
+   a name, and choose the language of the email (English or Arabic) and how
+   long the link works: 24 hours unless you choose another, 72 at most.
+2. Choose **Invite by email**. Kazma sends it from the mail account you
+   connected in **Settings → Email**. Your press is the approval, so no card
+   asks again.
+3. They open the link. The page says whom the invitation is for, with the
+   address masked (`s***@example.com`), and they choose a name and a password.
+   When another sign-in comes first, such as Cloudflare's, the page may ask
+   them to open the link from the email once more.
+4. They set up an authenticator app. Until that is done, nothing else of
+   Kazma answers their account.
+5. You get a note on the bell and wherever your alerts go: the invitation was
+   sent, they joined, or it ran out unused.
+
+The email holds the link, how long it works, and nothing else: no name, yours
+or theirs. They sign in with their name or their email. A wrong password gets
+the same answer whether the email has an account or not.
+
+**Who can press it.** You, from your own sign-in, and never a program that only
+holds an API token or sends the install's secret. The secret can also make a
+signed-in session, though, so turn on your second factor in **My account**
+first: from then on, inviting by email, **Send again**, **Set email**, resetting
+someone's second factor and the Cloudflare check below all need a session that
+gave your code. Until you do, a program on the computer that holds the secret
+could do them too, and the page says so.
+
+**Before the first one:**
+
+- Set `KAZMA_PUBLIC_URL` to the https address people open
+  (`https://kazma.example.org`). Kazma builds the link from it and sends
+  nothing without it.
+- Connect a mail account in **Settings → Email**.
+- Send yourself one, at another address of yours, and open it.
+
+**What People shows.** Each invitation has its masked email, whether it is
+open, used, revoked or ran out, and how its email went:
+
+| It says | What happened | What to do |
+|---|---|---|
+| Email sent | Your mail provider took it | Nothing |
+| Email not sent | It surely did not go, and why | Copy the link and send it yourself, or fix the cause and choose **Send again** |
+| The email may not have arrived | The provider did not say | Ask the person first. Kazma never sends it again by itself |
+
+**Send again** emails a new link, and every link sent before stops working. It
+also opens an invitation that ran out. **Revoke** closes one now.
+
+**The link on the page and the link in the email are two links** to the same
+invitation, and using either one closes both. Only the emailed one shows that
+the person holds the mailbox: People then says when their email was proved.
+
+**One email, one account.** An email that has an account, or an open
+invitation, cannot be invited again. The name a person chooses is never an
+email.
+
+**Where the email is kept.** In the person's account, and in the invitation
+until it is used or revoked. Pages, notes and logs never show it whole. It is
+in the person's export (`account.json`) and goes when you delete them. A
+closed invitation goes after 30 days. Your own Sent folder keeps the email,
+as any other.
+
+**People who joined before** keep working. Kazma asks each one without a
+second sign-in step to add one, and **Set email** on People gives them an email
+to sign in with. They are told when you change it.
+
+**When someone loses their phone**, choose **Reset second factor** on People. It
+signs them out everywhere first, the lost phone too, and only their password in
+a new sign-in can set up the next one. Turning a second factor on always asks
+for the account's password again (the owner types the install's secret), so a
+device that is merely signed in turns nothing on.
+
+The reset also offers, ticked, to switch off their **Chat apps** until they sign
+in again: a lost phone may still have their chat app, and it answers with no
+password or code. They are told when they next sign in, and you switch it back
+on; nothing does that by itself. **A linked chat app keeps answering** if you
+leave it unticked, and after you take someone off Cloudflare's list: switch
+**Chat apps** off for them on People, or disable the person, to stop it.
+
+### Check Cloudflare's signed pass
+
+For a Kazma behind [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/).
+Cloudflare asks each visitor to prove their email before anything reaches your
+Kazma, and sends a signed pass with every request that got through. Kazma can
+check that pass and compare it with the person's account. Off unless you turn
+it on.
+
+It **signs nobody in**. It only refuses: a member is answered when the pass
+names the same email as their account, and not otherwise. So a person on your
+Cloudflare list who learns another member's password cannot use it, and a
+forwarded invitation makes no account.
+
+**Turn it on:**
+
+1. In Cloudflare, open the Access application for your Kazma's address. Copy
+   its **Application Audience (AUD) tag**, and note your team's address
+   (`name.cloudflareaccess.com`).
+2. In Kazma, open **Settings → People → Cloudflare's signed pass**, type both,
+   and choose **Check the pass**. Kazma reads Cloudflare's keys first, and
+   changes nothing when it cannot.
+3. The panel says how many people have no email. They are refused while the
+   check is on, so give each one theirs with **Set email**.
+4. Open Kazma as a member, at its public address. **My account** says "You came
+   through Cloudflare as ...", and People says it for each person.
+
+**What it changes:**
+
+| Who | With the check on |
+|---|---|
+| You, the owner | Nothing. Your session, the install's secret and your tokens never need a pass, so you can sign in on the computer itself when Cloudflare is down, with your password and code |
+| A member | Every page, request and live connection needs a valid pass that names their email. What they have open ends when the pass runs out |
+| Someone joining | The pass must name the invited email. It also opens that invitation by itself when the link lost its way behind Cloudflare's sign-in. An invitation with no email keeps the pass's |
+| Someone signing in with a pass that is not theirs | Gets a wrong password's answer, even with the right password. The sign-in page says whom the pass names |
+| The chat apps' webhooks and the health page for the outside watch | Nothing. Each webhook checks the chat app's own signature or secret |
+
+A member who opens Kazma on the computer it runs on, around Cloudflare, has no
+pass and is refused. They use the public address.
+
+**When Cloudflare's keys cannot be read**, Kazma goes on with the ones it has
+for up to a day. After that, or with none, members are refused and you are told
+once, then once more when it works again. You never wait for them. `kazma doctor` and the security
+report say whether the check is on and whether the keys can be read.
+
+The setting (`security.cloudflare_access`) is saved only from your own sign-in
+on that page, with your code once you have a second factor. No tool of the agent, no token and no settings restore can change
+it. Turning it off there puts everything back as it was.
 
 ## Each person's colour
 

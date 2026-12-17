@@ -52,8 +52,9 @@ def _second_factor_off(account_id: str, yes: bool) -> int:
         done = second_factor.break_glass(account_id, by=_BY)
     finally:
         lease.release()
-    print(f"The second factor of account {account_id!r} is off. Sign in with the password")
-    print("(or the install's secret, for the owner), then turn it on again in My account.")
+    print(f"The second factor of account {account_id!r} is off, and it is signed out everywhere.")
+    print("Sign in with the password (or the install's secret, for the owner) on the sign-in")
+    print("page, then turn it on again in My account.")
     if not done["vault_cleared"]:
         print("The vault could not be opened, so its copy was left there; it is never asked for.")
     return 0

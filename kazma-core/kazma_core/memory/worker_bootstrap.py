@@ -1608,6 +1608,16 @@ def _run_incident_retention() -> None:
     store.purge()
 
 
+def _sweep_invitations() -> None:
+    # An invitation that ran out unused is told to the admin once; one closed
+    # a month ago goes, with whom it was for (spaces/invitations).
+    from kazma_core.spaces.invitations import sweep
+    from kazma_core.spaces.scope import spaces_enforced
+
+    if spaces_enforced():
+        sweep()
+
+
 def _check_install_changes() -> None:
     # Kazma's install compared with its deploy (safety/install_drift): a
     # change no check stopped is said, never undone.
@@ -1647,6 +1657,7 @@ _MAINTENANCE_SWEEPS: tuple[tuple[str, Callable[[], None]], ...] = (
     ("provider health", _provider_health),
     ("settings snapshot", _settings_snapshot),
     ("erased space keys", _destroy_erased_space_keys),
+    ("invitations", _sweep_invitations),
     ("chat moves", _settle_chat_moves),
     ("file moves", _settle_file_moves),
     ("space door report", _keep_space_door_report),

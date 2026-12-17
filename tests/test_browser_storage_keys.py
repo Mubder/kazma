@@ -88,6 +88,8 @@ KEYS: dict[tuple[str, str], tuple[str, str | None, str]] = {
     ("static/js/modules/components.js", "key"): (
         "bound", "storageKey('kazma.shell.view')", "which sidebar view the person chose"),
     # ── not_a_place: preferences and one request's bookkeeping ───────────
+    ("static/js/account_notices.js", "KEY"): (
+        "not_a_place", None, "the account this tab asked once to add a second factor"),
     ("static/js/chat.js", "'kazma:hitl-resolved'"): (
         "not_a_place", None, "a time, to tell other tabs a card was answered"),
     ("static/js/hitl_approval.js", "'kazma:hitl-resolved'"): (
