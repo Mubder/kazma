@@ -37,6 +37,12 @@ One model per line, sorted, in US dollars per million tokens:
 A file that breaks any rule is refused whole when Kazma starts: every list
 price is then unknown, and the log says why.
 
+The models Kazma uses outside chat are in the file too: OpenAI's image,
+speech, transcription and embedding models. Their `note` says what their
+tokens are (image or audio tokens), or the price per image, minute or
+character when the maker does not price them per token; such a price is
+`null` in the price fields.
+
 ## Once a month
 
 1. **Read the pages.** For each preset, open the maker's or provider's own
@@ -100,8 +106,10 @@ price is then unknown, and the log says why.
    ```
 
    The last one fails while a default model is shut down, missing from the
-   file without a reason, or not known to call tools, and while a product file
-   offers a model its maker shut down.
+   file without a reason, or not known to call tools; while a product file
+   offers a model its maker shut down, one that draws, speaks or transcribes
+   among them; and from the last day of the image, speech or transcription
+   model Kazma sends to OpenAI.
 
 ## A reading
 

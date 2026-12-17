@@ -174,12 +174,12 @@ def _own_key_turn(work: Callable[[], Awaitable[Any]]) -> Any:
 
 @pytest.fixture
 def paid_image_keys(monkeypatch):
-    for name in ("OPENAI_API_KEY", "STABILITY_API_KEY", "FAL_KEY"):
+    for name in ("OPENAI_API_KEY", "FAL_KEY"):
         monkeypatch.setenv(name, f"install-{name.lower()}")
     monkeypatch.delenv("KAZMA_IMAGE_PROVIDER", raising=False)
 
 
-@pytest.mark.parametrize("provider", ["dall-e", "stability", "flux"])
+@pytest.mark.parametrize("provider", ["dall-e", "flux"])
 def test_a_paid_image_backend_is_refused_before_its_card(paid_image_keys, provider) -> None:
     from kazma_core.agent.graph_tool_worker import _refuse_unrunnable_calls
 
@@ -200,10 +200,10 @@ def test_control_outside_such_a_turn_the_call_goes_on_to_its_card(paid_image_key
 
 
 def _no_paid_backend(monkeypatch) -> list[str]:
-    from kazma_core.tools.image_backends import dall_e, flux, pollinations, stability
+    from kazma_core.tools.image_backends import dall_e, flux, pollinations
 
     made: list[str] = []
-    for module, cls in ((dall_e, "DallEBackend"), (stability, "StabilityBackend"), (flux, "FluxBackend")):
+    for module, cls in ((dall_e, "DallEBackend"), (flux, "FluxBackend")):
         async def paid(self, *_a: Any, **_k: Any) -> bytes:
             pytest.fail(f"{type(self).__name__} was called with the install's key")
 

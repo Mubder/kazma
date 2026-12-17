@@ -1892,6 +1892,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "نموذج مخصص…",
         "en": "Custom model…",
     },
+    "settings.embedder_model_does_not_exist": {
+        "ar": "هذا النموذج غير موجود على Hugging Face، لذلك لا يصنع كاظمه به أي متجهات للبحث. اختر نموذجًا آخر.",
+        "en": "This model does not exist on Hugging Face, so Kazma makes no search vectors with it. Choose another model.",
+    },
     "settings.embedder_model_hint": {
         "ar": "BAAI/bge-m3 هو الافتراضي متعدد اللغات الموصى به (1024 بُعدًا). تغيير النموذج يتطلب إعادة بناء حتى تبقى كل الصفوف في نفس فضاء المتجهات.",
         "en": "BAAI/bge-m3 is the recommended multilingual default (1024-dim). Switching models requires a rebuild so all rows live in the same vector space.",
@@ -7946,6 +7950,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.stored_in_vault_hint": {
         "ar": "يُحفظ مشفّرًا في الخزنة. يظهر هكذا <code>********</code> عند تعيينه — تفريغ الحقل لا يحذفه.",
         "en": "Stored encrypted in the vault. Shown as <code>********</code> when one is set — clearing the box does not delete it.",
+    },
+    "settings.voice_openai_stopped": {
+        "ar": "أوقفت OpenAI نماذج تحويل النص إلى كلام في 6 يناير 2027 ولا تقدّم بديلًا يستطيع كاظمه استخدامه. تُقرأ الردود الآن بـ:",
+        "en": "OpenAI stopped its text-to-speech models on 6 January 2027 and offers no replacement Kazma can use. Replies are read with:",
     },
     "settings.voice_auto_hint": {
         "ar": "يختار صوتًا لكل رد حسب نصه. أي خيار آخر هنا يثبّت صوتًا واحدًا لكل الردود، بكل اللغات.",

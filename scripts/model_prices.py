@@ -132,7 +132,9 @@ MAX_NOTE = 240
 ABOUT = (
     "Kazma's list prices: US dollars per million tokens, standard tier, one model per line, sorted. read_on is the "
     "day the price was read from source, the maker's or provider's own page; null is not known. then is the price "
-    "its maker announced, from its first day. Kept with scripts/model_prices.py: docs/docs/ops/model-prices.md."
+    "its maker announced, from its first day. A model outside chat (images, speech, transcription, embeddings) says in "
+    "its note what its tokens are, or its price per image, minute or character. Kept with scripts/model_prices.py: "
+    "docs/docs/ops/model-prices.md."
 )
 
 

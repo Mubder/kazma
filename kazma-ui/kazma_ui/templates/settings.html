@@ -1944,6 +1944,7 @@
                     <option value="__custom__">{{ t('settings.embedder_model_custom') }}</option>
                 </select>
                 <div class="form-hint">{{ t('settings.embedder_model_hint') }}</div>
+                <div class="form-hint" x-show="embedderMissing.includes(embedder.model)" x-cloak>{{ t('settings.embedder_model_does_not_exist') }}</div>
             </div>
             <div x-show="embedder._preset === '__custom__'" x-cloak>
                 <div class="form-group">
@@ -5908,10 +5909,14 @@
                             {{ list_retry('voiceModels', 'settings.voices_load_failed', 'loadVoiceModels') }}
                             <label for="f-voice-form-tts-provider">{{ t('voice.tts_provider') }}</label>
                             <select id="f-voice-form-tts-provider" class="form-select" x-model="voiceForm.tts_provider" @change="saveVoiceSettings(); loadVoiceModels()">
-                                <template x-for="provider in voiceProviders.tts" :key="provider">
-                                    <option :value="provider" x-text="provider"></option>
+                                {# A saved provider its maker stopped is shown as saved, never offered. #}
+                                <template x-for="provider in ttsProviderChoices()" :key="provider">
+                                    <option :value="provider" x-text="provider" :disabled="!voiceProviders.tts.includes(provider)"></option>
                                 </template>
                             </select>
+                            <p class="form-help" style="margin-top:4px" x-show="(voiceProviders.tts_instead || {})[voiceForm.tts_provider]" x-cloak>
+                                {{ t('settings.voice_openai_stopped') }} <bdi translate="no" x-text="(voiceProviders.tts_instead || {})[voiceForm.tts_provider]"></bdi>
+                            </p>
                         </div>
 
                         <div class="form-group">
