@@ -1257,7 +1257,7 @@ async def _extract_page(url: str, *, scope_check=None) -> tuple[str | None, str,
             return None, "excluded", (f"The page is larger than Kazma reads ({', '.join(fr.truncation_reasons)}); "
                                       "a part of a page is never stored.")
         return None, "error", f"Acquisition resource limit ({', '.join(fr.truncation_reasons)}); partial content was not indexed."
-    if not fr.ok or (fr.http_status is not None and fr.http_status >= 400):
+    if not fr.page_ok:
         verdict = judge(code, fr.http_status)
         _PAGE_REASON.set(verdict.reason)
         # A rule kept the page out (robots.txt, scope, a login wall, a page

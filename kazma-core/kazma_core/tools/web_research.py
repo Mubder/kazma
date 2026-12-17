@@ -274,9 +274,12 @@ async def crawl_site(
                     status = "partial" if fr.truncated else "ok"
                     chars = 0
                     rel = ""
-                    if not fr.ok:
+                    if not fr.page_ok:
+                        # An error answer (an API's JSON 404) is readable
+                        # but never a page: not saved, not counted fetched.
                         status = "blocked_scope" if fr.error_code == "scope_blocked" else "blocked_robots" if fr.error_code == "robots_disallowed" else "error"
-                        err = (fr.error or "empty extract")[:200]
+                        err = (fr.error or (f"HTTP {fr.http_status}: the site answered with an error"
+                                            if fr.ok else "empty extract"))[:200]
                         refused = streak.failed(judge(str(fr.error_code or ""), fr.http_status).reason)
                     else:
                         streak.stored()
@@ -330,7 +333,7 @@ async def crawl_site(
                     )
 
                     # Enqueue children
-                    if depth < max_depth and fr.ok:
+                    if depth < max_depth and fr.page_ok:
                         for candidate in fr.links:
                             link = _normalize_url(final_url, candidate)
                             if not link:

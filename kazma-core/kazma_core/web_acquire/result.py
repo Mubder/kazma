@@ -111,6 +111,15 @@ class FetchResult:
     credits: dict[str, Any] | None = None
 
     @property
+    def page_ok(self) -> bool:
+        """The site served a page: acquired, and its HTTP status, when one
+        was observed, is not an error. An API's JSON error body is ``ok``
+        (whoever asked for that answer reads it as it is, ``legacy_text``)
+        but never a page: a crawl does not store it, the read cache does
+        not keep it, and nothing publishes it as a source."""
+        return self.ok and (self.http_status is None or self.http_status < 400)
+
+    @property
     def is_error_stub(self) -> bool:
         # Kept for callers of the old façade. Page text beginning "Error:"
         # can be legitimate content and is not a transport failure.
