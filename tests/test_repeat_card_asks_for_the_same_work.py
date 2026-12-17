@@ -1130,3 +1130,75 @@ def test_l3_on_the_graph_an_answer_that_cannot_be_kept_is_said_not_a_crash(card_
     snap = asyncio.run(_press(graph, thread, approved=True, effect_answer="again"))
     assert card_world.ran == ["bob@example.org"] and _answers(card_world) == []
     assert t("task.repeat_answer.unread", "en", tool="post_probe") in _said_to_model(snap)
+
+
+# L4 -- the same place written another way is one place
+
+
+def _remotes(tmp_path: Any, monkeypatch: Any) -> None:
+    """A workspace whose repository config names origin and a fork (never
+    git, never the network)."""
+    from kazma_core.workspace import binding
+
+    root = tmp_path / "work"
+    (root / ".git").mkdir(parents=True)
+    (root / ".git" / "config").write_text(
+        '[remote "origin"]\n\turl = https://github.com/acme/app.git\n'
+        '[remote "fork"]\n\turl = git@github.com:someone/app.git\n', encoding="utf-8")
+    monkeypatch.setattr(binding, "resolve_active_root", lambda: root)
+
+
+_ONE_PLACE = [
+    ("dispatch_notification", {"channel": "telegram", "recipient_id": "telegram:42", "text": "x"},
+     {"channel": "telegram", "recipient_id": "42", "text": "y"}),
+    ("send_message", {"target_id": "telegram:42", "backend": "telegram"}, {"target_id": "42"}),
+    ("git_push", {"branch": "main"}, {"remote": "https://github.com/acme/app.git", "branch": "main"}),
+    ("git_push", {"remote": "fork", "branch": "main"}, {"remote": "git@github.com:someone/app", "branch": "main"}),
+    ("shell_exec", {"command": "git push origin main"}, {"command": "git push origin main --quiet"}),
+    ("shell_exec", {"command": "git add -A && git push"}, {"command": "git push https://github.com/acme/app"}),
+    ("shell_exec", {"command": "curl -X POST https://api.example.com/hook -d a=1"},
+     {"command": "curl --data 'a=2' https://api.example.com/hook"}),
+    ("shell_exec", {"command": "npm publish"}, {"command": "  npm   publish "}),  # names nothing: its text
+]
+_OTHER_PLACE = [
+    ("dispatch_notification", {"channel": "telegram", "recipient_id": "telegram:42"},
+     {"channel": "discord", "recipient_id": "42"}),
+    ("send_message", {"target_id": "discord:42", "backend": "telegram"}, {"target_id": "42"}),
+    ("git_push", {"branch": "main"}, {"remote": "fork", "branch": "main"}),
+    ("shell_exec", {"command": "git push origin main"}, {"command": "git push origin dev"}),
+    ("shell_exec", {"command": "git push origin main"}, {"command": "git push fork main"}),
+    ("shell_exec", {"command": "curl -X POST https://api.example.com/hook"},
+     {"command": "curl -X POST https://api.example.com/other"}),
+    ("shell_exec", {"command": "npm publish"}, {"command": "npm publish --tag next"}),
+]
+
+
+@pytest.mark.parametrize(("tool", "one", "two"), _ONE_PLACE,
+                         ids=[f"{n}-{i}" for i, (n, _a, _b) in enumerate(_ONE_PLACE)])
+def test_l4_the_same_place_written_another_way_is_one_place(tmp_path, monkeypatch, tool, one, two):
+    """The review-6 finding L4: ``telegram:42`` and ``42`` on Telegram, a
+    remote's name and its address, a push with ``--quiet`` read as two places:
+    a replay of the same work written another way went with no card."""
+    from kazma_core.agent.outside_request import destination_key, same_destination
+
+    _remotes(tmp_path, monkeypatch)
+    assert same_destination(destination_key(tool, one), destination_key(tool, two))
+
+
+@pytest.mark.parametrize(("tool", "one", "two"), _OTHER_PLACE,
+                         ids=[f"{n}-{i}" for i, (n, _a, _b) in enumerate(_OTHER_PLACE)])
+def test_l4_control_another_place_is_another_place(tmp_path, monkeypatch, tool, one, two):
+    from kazma_core.agent.outside_request import destination_key, same_destination
+
+    _remotes(tmp_path, monkeypatch)
+    assert not same_destination(destination_key(tool, one), destination_key(tool, two))
+
+
+async def test_l4_a_resumed_turn_s_push_written_another_way_asks(plan, tmp_path, monkeypatch):
+    _remotes(tmp_path, monkeypatch)
+    executor = Mock(execute=AsyncMock(return_value={"content": "pushed"}))
+    await _run(executor, _turn("one"), "a", {"command": "git push origin main"}, "shell_exec")
+    _restart(monkeypatch)
+    card = journal.repeat_of(_turn("one", 2), _call("b", "shell_exec"),
+                             {"command": "git push https://github.com/acme/app.git main --quiet"})
+    assert card is not None and card.kind == "done"

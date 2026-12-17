@@ -14,7 +14,17 @@ goes (2026-12).
   place -- a chat, a page, an issue, a remote -- one mark. Within one turn,
   plan task or scheduled occurrence, a done call to a place sharing a mark is
   the same work, and the person is asked (``effect_journal``); a card shows
-  the text, never what the call sends.
+  the text, never what the call sends. The same place written another way is
+  one place (the review-6 finding L4): a chat as ``telegram:42`` or as ``42``
+  on Telegram (:func:`_chat_place`), a git remote by its name or its address
+  (:func:`remote_pages`, the repository's own config), and a command by what
+  it reaches -- the remote and branch of its ``git push``, the pages it sends
+  to, the addresses it names (:func:`_command_marks`); a command none of that
+  names is compared by its whole text.
+* :func:`git_pushes`, :func:`remote_pages` -- the ``git push`` segments of a
+  command and the address of a remote, read from the workspace repository's
+  config (read-only, never git itself or the network): the receipts and a
+  plan step's proof (``step_proof``) read pushes by them.
 * :func:`destinations`, :func:`words`, :func:`address`, :func:`page` -- how a
   plan step's title or a call's arguments name an address, a page or a file
   (``step_proof``), trimmed of brackets, quotes and punctuation in both
@@ -23,17 +33,20 @@ goes (2026-12).
 
 from __future__ import annotations
 
+import configparser
 import hashlib
 import json
 import logging
+import shlex
 import uuid
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
 
 __all__ = ["ADDRESS_KEYS", "CHAT_KEYS", "FILE_ENDINGS", "PAGE_KEYS", "address", "destination_key", "destination_text",
-           "destinations", "file_name", "page", "request_key", "same_destination",
+           "destinations", "file_name", "git_pushes", "page", "remote_pages", "request_key", "same_destination",
            "words"]
 
 #: Argument names whose values are a message's recipients.
@@ -120,6 +133,94 @@ def file_name(value: str) -> str:
 
 def _addresses(value: str) -> set[str]:
     return {a for a in (address(w) for w in words(value.replace(",", " ").replace(";", " "))) if a}
+
+
+def git_pushes(text: str) -> list[tuple[str, str]]:
+    """``(remote, what)`` of each ``git push`` segment of the command *text*,
+    as written: the remote (``origin`` when the push names none) and the
+    refspecs after it (``""`` when none). Segments split at ``;``, ``&&``,
+    ``||`` and ``|``; linear."""
+    try:
+        lexer = shlex.shlex(str(text or ""), posix=True, punctuation_chars=";&|")
+        lexer.whitespace_split = True
+        tokens = list(lexer)
+    except ValueError:
+        tokens = str(text or "").split()
+    pushes: list[tuple[str, str]] = []
+    segment: list[str] = []
+    for token in [*tokens, ";"]:
+        if token and set(token) <= set(";&|"):
+            program = segment[0].replace("\\", "/").rsplit("/", 1)[-1].lower().removesuffix(".exe") if segment else ""
+            if program == "git" and "push" in segment[1:]:
+                rest = [w for w in segment[segment.index("push") + 1:] if not w.startswith("-")]
+                pushes.append((rest[0] if rest else "origin", " ".join(rest[1:])))
+            segment = []
+        else:
+            segment.append(token)
+    return pushes
+
+
+def _git_config(root: Path) -> Path | None:
+    """The config file of the repository at *root*: its ``.git`` folder's, or
+    for a worktree or submodule (``.git`` a file naming the folder) the
+    common folder's."""
+    dot = root / ".git"
+    if dot.is_dir():
+        folder = dot
+    elif dot.is_file():
+        line = dot.read_text(encoding="utf-8", errors="replace").strip()
+        if not line.startswith("gitdir:"):
+            return None
+        folder = (root / line[len("gitdir:"):].strip()).resolve()
+        common = folder / "commondir"
+        if common.is_file():
+            folder = (folder / common.read_text(encoding="utf-8", errors="replace").strip()).resolve()
+    else:
+        return None
+    config = folder / "config"
+    return config if config.is_file() else None
+
+
+def _remote_address(remote: str) -> tuple[str, str] | None:
+    """The page an address of a git remote is (``git@host:owner/repo.git``
+    and ``ssh://`` read as ``https://host/owner/repo``), or None."""
+    url = str(remote or "").strip()
+    if url.startswith("ssh://"):
+        url = "https://" + url[len("ssh://"):].split("@", 1)[-1]
+    elif "@" in url and ":" in url and "://" not in url:
+        host_part, _, path = url.split("@", 1)[1].partition(":")
+        url = f"https://{host_part}/{path}"
+    found = page(url)
+    if found is None:
+        return None
+    host, path = found
+    return host.split(":", 1)[0], path.removesuffix(".git")
+
+
+def remote_pages(remotes: list[str]) -> dict[str, tuple[str, str] | None]:
+    """The page each of *remotes* is: an address as written, a remote's name
+    by the workspace repository's own config (read-only, never git or the
+    network); None for a name it does not hold. A config that cannot be read
+    is said, and its names are None. Blocking (a file read)."""
+    out: dict[str, tuple[str, str] | None] = {r: _remote_address(r) for r in dict.fromkeys(remotes)}
+    named = [r for r, found in out.items() if found is None]
+    if not named:
+        return out
+    try:
+        from kazma_core.workspace.binding import resolve_active_root
+
+        config_path = _git_config(Path(resolve_active_root()))
+        if config_path is None:
+            return out
+        config = configparser.ConfigParser(strict=False, interpolation=None)
+        config.read(config_path, encoding="utf-8")
+    except (OSError, configparser.Error, RuntimeError, ValueError):
+        logger.warning("[outside] the workspace's git remotes could not be read", exc_info=True)
+        return out
+    for name in named:
+        url = config.get(f'remote "{name}"', "url", fallback="")
+        out[name] = _remote_address(url) if url else None
+    return out
 
 
 class _Reading:
@@ -260,6 +361,55 @@ def _receivers(value: Any) -> list[Any]:
     return out
 
 
+#: Destination fields naming a chat or an account on a chat platform: a
+#: value written ``telegram:42`` is chat 42 on Telegram (:func:`_chat_place`).
+_CHAT_ID_FIELDS = frozenset({"targetid", "recipientid", "chatid", "channelid", "userid", "conversationid"})
+#: Destination fields naming a git remote, by its name or its address.
+_REMOTE_FIELDS = frozenset({"remote"})
+
+
+def _chat_place(value: Any, platform: str, *, has_field: bool) -> tuple[str, Any]:
+    """``(platform, chat)`` of a chat-id *value*: ``telegram:42`` is chat 42
+    on Telegram -- the tool's own platform field (*platform*, its default
+    filled in) when it names one, else the prefix; a prefix naming another
+    platform than the field's is another place, kept as written. A tool with
+    no platform field is its own platform: the prefix is only dropped."""
+    from kazma_core.spaces.chat_links import PLATFORMS
+
+    if not isinstance(value, str):
+        return platform, value
+    prefix, sep, rest = value.partition(":")
+    if not sep or prefix not in PLATFORMS or not rest:
+        return platform, value
+    if not has_field:
+        return platform, rest
+    if not platform or platform == prefix:
+        return prefix, rest
+    return platform, value
+
+
+def _command_marks(command: Any) -> set[str]:
+    """What a command reaches, where the command parser says it: each ``git
+    push``'s remote -- its address, when the workspace's repository names one
+    (:func:`remote_pages`) -- with what it pushes; each page it names; each
+    address it names. Empty when it names none: then it is compared by its
+    whole text. Blocking (the repository's config, for a push)."""
+    text = str(command or "")
+    marks: set[str] = set()
+    pushes = git_pushes(text)
+    if pushes:
+        pages = remote_pages([remote for remote, _what in pushes])
+        for remote, what in pushes:
+            where = pages.get(remote)
+            marks.add(_digest(["push", list(where) if where else remote.casefold(), what.casefold()]))
+    for word in words(text):
+        if (found := page(word)) is not None:
+            marks.add(_digest(["page", list(found)]))
+        elif who := address(word):
+            marks.add(_digest(["who", who]))
+    return marks
+
+
 def _destination_set(tool: str, arguments: Any) -> frozenset[str]:
     """Where the call goes, as a set: each receiver its own mark (a person
     in ``to``, ``cc`` or a list of guests), and the rest of what names the
@@ -267,29 +417,49 @@ def _destination_set(tool: str, arguments: Any) -> frozenset[str]:
     mark together, the tool's defaults filled in. Empty when the tool
     declares no destination or the call names none. Two calls go to the same
     place when their sets share a mark (``effect_journal.Fence``): a cc added
-    or one recipient dropped leaves the same person."""
+    or one recipient dropped leaves the same person.
+
+    The same place written another way is one place: a chat id with its
+    platform's prefix (:func:`_chat_place`), a remote by its name or its
+    address (:func:`remote_pages`), a command by what it reaches
+    (:func:`_command_marks`; its whole text only when it names nothing).
+    Blocking (a git remote's name is read in the repository's config)."""
+    from kazma_core.safety.side_effects import destination_platform_field
+
     given = _given(tool, arguments)
     if not given:
         return frozenset()
     marks: set[str] = set()
     place: list[tuple[str, Any]] = []
     values = dict(given)
-    backend = str(values.get("backend") or "").strip().casefold()
+    platform_field = _field_name(destination_platform_field(tool))
+    platform = str(values.get(platform_field) or "").strip().casefold() if platform_field else ""
     for field, value in given:
         if field in _RECEIVER_FIELDS:
             sort = _RECEIVER_SORT.get(field, field)
             marks.update(_digest([sort, r]) for r in _receivers(value))
             continue
         if field in _COMMAND_FIELDS:
-            place.append((field, " ".join(str(value or "").split())))
+            reached = _command_marks(value) if field == "command" else set()
+            if reached:
+                marks.update(reached)
+            else:
+                place.append((field, " ".join(str(value or "").split())))
             continue
+        if platform_field and field == platform_field:
+            continue  # said once below, as the chat's platform
         try:
             normal: Any = _fold(_Reading().normal(field, value))
         except RecursionError:
             normal = "unreadable:" + uuid.uuid4().hex
-        if field == "targetid" and backend and isinstance(normal, str) and normal.startswith(backend + ":"):
-            normal = normal[len(backend) + 1:]  # "telegram:42" on telegram is chat 42
+        if field in _CHAT_ID_FIELDS:
+            platform, normal = _chat_place(normal, platform, has_field=bool(platform_field))
+        elif field in _REMOTE_FIELDS and isinstance(normal, str):
+            where = remote_pages([str(value).strip()]).get(str(value).strip())
+            normal = list(where) if where else normal
         place.append((field, normal))
+    if platform:
+        place.append(("platform", platform))
     if place:
         marks.add(_digest(["place", sorted(place, key=lambda p: p[0])]))
     return frozenset(m[:24] for m in marks)

@@ -704,6 +704,19 @@ def destination_defaults(tool_name: str) -> dict[str, str]:
     return dict(_DESTINATION_DEFAULTS.get(tool_name or "", {}))
 
 
+#: The destination field naming the chat platform a chat-sending tool's
+#: chat is on: ``send_message(target_id="telegram:42")`` and
+#: ``send_message(target_id="42", backend="telegram")`` go to one chat
+#: (``outside_request._chat_place``).
+_DESTINATION_PLATFORM: dict[str, str] = {"send_message": "backend", "dispatch_notification": "channel"}
+
+
+def destination_platform_field(tool_name: str) -> str:
+    """The destination field of *tool_name* naming its chat's platform
+    (:data:`_DESTINATION_PLATFORM`); "" for a tool that has none."""
+    return _DESTINATION_PLATFORM.get(tool_name or "", "")
+
+
 def _destinations_declared(tool_name: str) -> bool:
     """Whether a tool that may reach outside -- by itself, or as the command
     of an external step -- says where its calls go (:data:`DESTINATIONS`)."""

@@ -25,14 +25,11 @@ read by ``outside_request``, the reader the effect receipts use.
 
 from __future__ import annotations
 
-import configparser
 import json
 import logging
-import shlex
-from pathlib import Path
 from typing import Any
 
-from kazma_core.agent.outside_request import address, destinations, file_name, page, words
+from kazma_core.agent.outside_request import address, destinations, file_name, git_pushes, page, remote_pages, words
 
 logger = logging.getLogger(__name__)
 
@@ -84,93 +81,16 @@ def _wrong_destination(wanted: dict[str, set[Any]], called: dict[str, set[Any]])
 
 def _pushed_remotes(text: str) -> list[str]:
     """The remotes a command's ``git push`` segments push to, as written (a
-    name or an address; ``origin`` when a push names none)."""
-    try:
-        lexer = shlex.shlex(text, posix=True, punctuation_chars=";&|")
-        lexer.whitespace_split = True
-        tokens = list(lexer)
-    except ValueError:
-        tokens = text.split()
-    remotes: list[str] = []
-    segment: list[str] = []
-    for token in [*tokens, ";"]:
-        if token and set(token) <= set(";&|"):
-            program = segment[0].replace("\\", "/").rsplit("/", 1)[-1].lower().removesuffix(".exe") if segment else ""
-            if program == "git" and "push" in segment[1:]:
-                rest = [w for w in segment[segment.index("push") + 1:] if not w.startswith("-")]
-                remotes.append(rest[0] if rest else "origin")
-            segment = []
-        else:
-            segment.append(token)
-    return remotes
-
-
-def _git_config(root: Path) -> Path | None:
-    """The config file of the repository at *root*: its ``.git`` folder's, or
-    for a worktree or submodule (``.git`` a file naming the folder) the
-    common folder's."""
-    dot = root / ".git"
-    if dot.is_dir():
-        folder = dot
-    elif dot.is_file():
-        line = dot.read_text(encoding="utf-8", errors="replace").strip()
-        if not line.startswith("gitdir:"):
-            return None
-        folder = (root / line[len("gitdir:"):].strip()).resolve()
-        common = folder / "commondir"
-        if common.is_file():
-            folder = (folder / common.read_text(encoding="utf-8", errors="replace").strip()).resolve()
-    else:
-        return None
-    config = folder / "config"
-    return config if config.is_file() else None
-
-
-def _remote_page(remote: str) -> tuple[str, str] | None:
-    """The page an address of a git remote is (``git@host:owner/repo.git``
-    and ``ssh://`` read as ``https://host/owner/repo``), or None."""
-    url = remote.strip()
-    if url.startswith("ssh://"):
-        url = "https://" + url[len("ssh://"):].split("@", 1)[-1]
-    elif "@" in url and ":" in url and "://" not in url:
-        host_part, _, path = url.split("@", 1)[1].partition(":")
-        url = f"https://{host_part}/{path}"
-    found = page(url)
-    if found is None:
-        return None
-    host, path = found
-    return host.split(":", 1)[0], path.removesuffix(".git")
+    name or an address; ``origin`` when a push names none:
+    ``outside_request.git_pushes``, the reader the receipts use)."""
+    return [remote for remote, _what in git_pushes(text)]
 
 
 def _remote_pages(remotes: list[str]) -> set[tuple[str, str]]:
     """The pages the pushed *remotes* are: an address as written, a name by
-    the workspace's repository config (read-only). Blocking (a file read)."""
-    pages: set[tuple[str, str]] = set()
-    named: list[str] = []
-    for remote in remotes:
-        found = _remote_page(remote)
-        if found is not None:
-            pages.add(found)
-        else:
-            named.append(remote)
-    if not named:
-        return pages
-    try:
-        from kazma_core.workspace.binding import resolve_active_root
-
-        config_path = _git_config(Path(resolve_active_root()))
-        if config_path is None:
-            return pages
-        config = configparser.ConfigParser(strict=False, interpolation=None)
-        config.read(config_path, encoding="utf-8")
-    except (OSError, configparser.Error, RuntimeError, ValueError):
-        logger.warning("[step-proof] the workspace's git remotes could not be read", exc_info=True)
-        return pages
-    for name in named:
-        url = config.get(f'remote "{name}"', "url", fallback="")
-        if url and (found := _remote_page(url)) is not None:
-            pages.add(found)
-    return pages
+    the workspace's repository config (read-only:
+    ``outside_request.remote_pages``). Blocking (a file read)."""
+    return {found for found in remote_pages(remotes).values() if found is not None}
 
 
 def _command_misses(wanted: dict[str, set[Any]], arguments: Any) -> bool:
