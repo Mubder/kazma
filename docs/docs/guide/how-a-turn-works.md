@@ -158,19 +158,36 @@ restarted between those two moments, the next attempt would find a started,
 unfinished receipt. It would not send a second email: the turn stops and says
 the outcome is unknown.
 
-When a call that reaches outside might repeat an earlier one (the same tool to
-the same recipients, chat, page or remote; for a post with no recipient, the
-same task or turn), Kazma never decides. A card asks, bound to that earlier
-receipt, with approvals off and under YOLO too. It says when the earlier one
-ran, which tool and where it went, never what it returned. For an outcome
-nobody knows, the answers are Send it again, It went out and Skip; for one
-done, Do this one too or No. Only that answer, from the person whose task it is
-or the space's owner, lets the call run, and nothing written in the chat is
-read as one. A scheduled job's retry is held with nobody to ask, even reworded.
-A new address runs without a card, two sends the model made in one turn both
-go, and a file write or a test run is always done again, so its result is the
-one on disk now. Text that comes back from outside (a web page, an email you
-received, a document) is fenced as data before the model reads it.
+When a call that reaches outside might repeat an earlier one, Kazma never
+decides: a card asks, bound to that earlier receipt, with approvals off and
+under YOLO too. The card asks in two cases only:
+
+- **The earlier outcome is unknown.** A send cut by a restart, one that timed
+  out, or one whose tool said it may have gone. Every later call of the same
+  tool in that chat asks, wherever it goes and however it is worded, until you
+  answer: Send it again, It went out or Skip. Forgetting that turn, or 90 days
+  passing, removes its words but not the question.
+- **The earlier one was done, and this call can replay the same work.** That
+  means the same turn (also after a restart resumed it), the same step of a long
+  task, a swarm job started again after a restart cut it, or a scheduled job's
+  retry of the same date (held there, with nobody to ask). Within that work, a
+  call to the same person, chat, page or remote asks: Do this one too or No.
+  An address added to cc or one recipient dropped is the same person, and a
+  tool's default (Telegram, the `origin` remote) counts as written.
+
+A new message that continues no long task asks nothing about earlier sends:
+five emails to Bob in five ordinary messages go without a card, and the model
+sees what it sent before in the chat. The card says when the earlier one ran
+and which tool, and where it went when that is where this one goes, never what
+it returned. Only its own answer, from the person whose task it is or the
+space's owner, lets the call run. A chat app's "approve for task" is not an
+answer, and nothing written in the chat is read as one. If the receipts cannot
+be read while the card is made, the call is never run on a plain Approve: the
+card is shown again once they can be read. Two sends the model made in one
+turn, with the first's result in front of it, both go, and a file write or a
+test run is always done again, so its result is the one on disk now. Text that
+comes back from outside (a web page, an email you received, a document) is
+fenced as data before the model reads it.
 
 **Where:** `kazma_core/agent/effect_journal.py`,
 `kazma_core/agent/graph_tool_worker.py`, `kazma_core/safety/side_effects.py`
