@@ -54,7 +54,7 @@ class _Index:
         self.store.held.add(document_id)
         return {"published": True}
 
-    def unindex_document(self, *, tenant_id, library_id, document_id):
+    def unindex_document(self, *, tenant_id, library_id, document_id, generation=None):
         self.calls.append("unindex")
         self.store.held.discard(document_id)
         return 1

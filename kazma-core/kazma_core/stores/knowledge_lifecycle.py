@@ -28,11 +28,14 @@ a library (the Web API, the agent's tool):
   runs is refused before it writes (``CopiesBeingRemoved``). The memory
   copies an older build made are retired by Memory's sweep (M04); nothing
   writes them any more.
-- **A delete acts on the library it read** (recheck 2, X1): the generation
-  read first is carried through the documents it unindexes, the rows it
-  deletes (checked in every batch) and the finished crawls it forgets. A
-  delete delayed past another one, the library made again meanwhile,
-  removed the new library by its id.
+- **A delete acts on the library it read** (recheck 2 and 3, X1): the
+  generation read first is carried through every step and checked where
+  each step writes -- the documents lookup (one read with it), each
+  document's unindex (inside its transaction, through the Documents
+  platform), the rows it deletes (in every batch) and the finished crawls
+  it forgets -- and the delete stops at the first step that finds another
+  library. A delete delayed past another one, the library made again
+  meanwhile, removed the new library by its id.
 
 The Knowledge Library works on a single-operator install (decision D1,
 KB-S04): libraries, chunks and crawl jobs are not separated per user, so an
@@ -117,7 +120,7 @@ def delete_library(library_id: str) -> dict[str, Any]:
     :class:`KnowledgeDocumentsUnavailable` when its documents could not be
     unindexed through the Documents platform.
     """
-    from kazma_core.stores.knowledge import get_knowledge_store
+    from kazma_core.stores.knowledge import KnowledgeLibraryGone, get_knowledge_store
     from kazma_core.stores.knowledge_index import get_knowledge_index
     from kazma_core.stores.knowledge_ingest import clear_fetched_pages
     from kazma_core.web_acquire.crawl_jobs import active_for_library
@@ -125,13 +128,20 @@ def delete_library(library_id: str) -> dict[str, Any]:
     store = get_knowledge_store()
     generation = store.library_generation(library_id)
     if generation is None:
-        return {"deleted": False, "documents": 0, "provenance_removed": True, "complete": True, "pending": []}
+        return _NOT_THIS_LIBRARY | {"documents": 0}
     running = active_for_library(library_id)
     if running:
         raise KnowledgeLibraryBusy(library_id, running)
-    documents = store.library_document_ids(library_id)
+    try:
+        documents = store.library_document_ids(library_id, generation=generation)
+    except KnowledgeLibraryGone:
+        return _NOT_THIS_LIBRARY | {"documents": 0}
     if documents:
-        _unindex_documents(store, library_id, generation, documents)
+        told, still = _unindex_documents(store, library_id, generation, documents)
+        if not still:  # another library of this id now: none of this delete's to touch
+            logger.info("[knowledge] library %s was deleted (or made again) while its delete told the "
+                        "Documents platform; this delete stops", library_id)
+            return _NOT_THIS_LIBRARY | {"documents": told}
     # Owed before anything goes: a process that dies part way leaves the
     # rest to the repair pass, never to no one.
     store.owe_removal(library_id, "fetched_pages", generation)
@@ -152,6 +162,12 @@ def delete_library(library_id: str) -> dict[str, Any]:
                 "removed" if removed else "NOT removed", "?" if crawls is None else crawls)
     return {"deleted": deleted, "documents": len(documents), "provenance_removed": removed,
             "crawl_jobs_removed": crawls, "complete": not pending, "pending": pending}
+
+
+#: A delete whose library is not there, or is no longer the one it read:
+#: nothing of it is this delete's (the delete that removed it owes the rest).
+_NOT_THIS_LIBRARY: dict[str, Any] = {"deleted": False, "provenance_removed": True, "complete": True,
+                                     "pending": []}
 
 
 def finish_owed_removals(index: Any) -> dict[str, Any]:
@@ -224,26 +240,36 @@ def _forget_finished_crawls(store: Any, library_id: str) -> int | None:
 
 
 def _unindex_documents(store: Any, library_id: str, generation: str,
-                       documents: list[tuple[str, str]]) -> None:
-    """Unindex *documents* from the library through the Documents platform,
-    each only while the library is still the one the delete read: one made
-    again meanwhile keeps the documents indexed into it (its own delete
+                       documents: list[tuple[str, str]]) -> tuple[int, bool]:
+    """Unindex *documents* from the library through the Documents platform;
+    returns how many were unindexed, and whether the library is still the
+    one the delete read (False: the delete stops). Each unindex carries *generation* to where it
+    writes (``KnowledgeStore.unindex_document`` checks it inside its
+    transaction): a check made before a document's lookup was no fence --
+    the library deleted and made again while the lookup ran, the document
+    indexed into it, lost the new library's chunks (recheck 3, X1). One
+    made again keeps the documents indexed into it (its own delete
     unindexes them)."""
+    told = 0
     try:
         from kazma_core.documents.ingestion import get_ingestion_service
         from kazma_core.documents.models import DocumentId
 
         service = get_ingestion_service()
         for tenant, document in documents:
-            if store.library_generation(library_id) != generation:
-                return  # deleted by another delete, or made again: not this delete's to tell
             record = service.repository.get_document(tenant_id=tenant, document_id=DocumentId(document))
             if record is None:
                 continue  # the documents store no longer knows it: nothing to tell
-            service.unindex_document(tenant_id=tenant, actor_id=record.owner_id,
-                                     document_id=document, library_id=library_id)
+            service.unindex_document(tenant_id=tenant, actor_id=record.owner_id, document_id=document,
+                                     library_id=library_id, library_generation=generation)
+            told += 1
+            if store.library_generation(library_id) != generation:
+                return told, False
     except Exception as exc:
+        if store.library_generation(library_id) != generation:
+            return told, False  # refused for the library made again: not this delete's to tell
         raise KnowledgeDocumentsUnavailable(
             f"The library holds documents and the Documents platform could not be told: "
             f"{type(exc).__name__}"
         ) from exc
+    return told, True

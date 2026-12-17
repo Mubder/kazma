@@ -630,13 +630,22 @@ class KnowledgeIndex:
         return result
 
     def unindex_document(
-        self, *, tenant_id: str, library_id: str, document_id: str
+        self, *, tenant_id: str, library_id: str, document_id: str,
+        generation: str | None = None,
     ) -> int:
-        """Tombstone one document and remove its physical vector entries."""
+        """Tombstone one document and remove its physical vector entries.
+
+        *generation*, when given, is the library the unindex was asked for:
+        the rows go only while it is still the library of the id, checked
+        inside their transaction (``KnowledgeStore.unindex_document`` raises
+        :class:`~kazma_core.stores.knowledge.KnowledgeLibraryGone`, nothing
+        removed), and the vectors only where the library existing now holds
+        no chunk behind them (:meth:`_retire_vectors`)."""
         identifiers = self._store.unindex_document(
             tenant_id=tenant_id,
             library_id=library_id,
             document_id=document_id,
+            generation=generation,
         )
         self._retire_vectors(library_id, identifiers, f"unindexed document {document_id}")
         return len(identifiers)

@@ -1957,19 +1957,28 @@ class KnowledgeStore:
             for r in rows
         ]
 
-    def library_document_ids(self, library_id: str) -> list[tuple[str, str]]:
+    def library_document_ids(self, library_id: str, *,
+                             generation: str | None = None) -> list[tuple[str, str]]:
         """``(tenant, document)`` for every document with searchable chunks in
         the library: what the Documents platform is told when the library
-        is deleted (KB-E08)."""
+        is deleted (KB-E08). *generation*, when given, is the library the
+        delete read: read in one transaction with the documents, a library
+        made again since raises :class:`KnowledgeLibraryGone` (recheck 3, X1)."""
         with self._lock:
-            rows = self._get_conn().execute(
-                """SELECT DISTINCT l.tenant_id, c.document_id
-                   FROM knowledge_chunks c JOIN knowledge_libraries l ON l.id = c.library_id
-                   WHERE c.library_id = ? AND c.document_id IS NOT NULL
-                     AND c.active = 1 AND c.tombstoned = 0
-                   ORDER BY c.document_id""",
-                (library_id,),
-            ).fetchall()
+            conn = self._get_conn()
+            conn.execute("BEGIN")  # one read: the generation and the documents together
+            try:
+                self._still_generation(conn, library_id, generation)
+                rows = conn.execute(
+                    """SELECT DISTINCT l.tenant_id, c.document_id
+                       FROM knowledge_chunks c JOIN knowledge_libraries l ON l.id = c.library_id
+                       WHERE c.library_id = ? AND c.document_id IS NOT NULL
+                         AND c.active = 1 AND c.tombstoned = 0
+                       ORDER BY c.document_id""",
+                    (library_id,),
+                ).fetchall()
+            finally:
+                conn.execute("ROLLBACK")  # read only: nothing to keep
         return [(str(r[0]), str(r[1])) for r in rows]
 
     # ------------------------------------------------------------------
@@ -2292,9 +2301,18 @@ class KnowledgeStore:
         return [(str(r[0]), str(r[1])) for r in rows]
 
     def unindex_document(
-        self, *, tenant_id: str, library_id: str, document_id: str
+        self, *, tenant_id: str, library_id: str, document_id: str,
+        generation: str | None = None,
     ) -> list[str]:
         """Take one tenant-owned document out of the library: every version.
+
+        *generation* (:meth:`library_generation`), when given, is the library
+        the unindex was asked for, checked inside the transaction that
+        writes (:meth:`_still_generation`, raises
+        :class:`KnowledgeLibraryGone`, nothing written): a library delete
+        paused after its documents lookup, the library deleted and made
+        again with the document indexed into it meanwhile, took the new
+        library's chunks out by its id (recheck 3, X1).
 
         Its rows stay as tombstones -- ids, version, hashes and flags, the
         identifiers a re-index and the documents reconcile match on -- and
@@ -2316,6 +2334,7 @@ class KnowledgeStore:
                 ).fetchone()
                 if library is None:
                     raise PermissionError("knowledge library is unavailable in this tenant")
+                self._still_generation(conn, library_id, generation)
                 rows = conn.execute(
                     """SELECT rowid, id FROM knowledge_chunks
                        WHERE library_id = ? AND document_id = ?

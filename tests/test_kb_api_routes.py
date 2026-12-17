@@ -144,7 +144,7 @@ class _Store:
         self.seen("store.library_exists")
         return lib_id in self.libs
 
-    def library_document_ids(self, lib_id):
+    def library_document_ids(self, lib_id, *, generation=None):
         self.seen("store.library_document_ids")
         return []
 

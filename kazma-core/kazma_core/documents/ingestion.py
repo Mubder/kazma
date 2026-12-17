@@ -2080,7 +2080,11 @@ class DocumentIngestionService:
         actor_id: str,
         document_id: DocumentId | str,
         library_id: str,
+        library_generation: str | None = None,
     ) -> dict[str, Any]:
+        """Take a document out of a library. *library_generation*: the
+        library a Knowledge delete read; a library made again under the id
+        since is not touched (``library_not_found``; recheck 3, X1)."""
         self._require_writes_enabled()
         tenant = _clean(tenant_id, "tenant_id")
         actor = _clean(actor_id, "actor_id")
@@ -2091,6 +2095,7 @@ class DocumentIngestionService:
             actor_id=actor,
             library_id=lib,
             document_id=doc_id,
+            library_generation=library_generation,
         )
         payload = self._result_payload(result)
         self.audit.record(

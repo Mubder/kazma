@@ -1033,12 +1033,14 @@ class DocumentService:
         actor_id: str,
         library_id: str,
         document_id: Any,
+        library_generation: str | None = None,
     ) -> DocumentResult[dict[str, Any]]:
         return self._knowledge().unindex_document(
             tenant_id=tenant_id,
             actor_id=actor_id,
             library_id=library_id,
             document_id=document_id,
+            library_generation=library_generation,
         )
 
     async def search_document(

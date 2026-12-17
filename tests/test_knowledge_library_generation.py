@@ -35,6 +35,7 @@ from kazma_core.stores import knowledge_ingest, knowledge_lifecycle
 from kazma_core.web_acquire import dns_worker
 
 from tests.test_knowledge_every_copy import PAGE, URL, _add_page, _client, _folder, fresh_sweep, kb  # noqa: F401
+from tests.test_knowledge_document_admission import _document_ir, _index, at_share  # noqa: F401
 from tests.test_knowledge_meaning_search import _Client
 
 NEW_PAGE = PAGE.replace("Zephyrine", "Hyacinth")
@@ -316,6 +317,90 @@ def test_negative_control_a_delayed_delete_with_nothing_in_the_way_deletes_every
     assert "kazma_kb_docs" not in _client().collections and not _folder(kb).exists()
     assert crawl_jobs.inspect_jobs(crawl.job_id) is None
     assert kb.store.removals_owed() == []
+
+
+# ── a delete paused in its Documents handoff ─────────────────────────────
+#
+# The generation was checked before each document's lookup, and the unindex
+# then wrote by the library's id: a delete paused in the lookup (or in the
+# unindex's own checks), the library deleted and made again with the same
+# document indexed into it meanwhile, took the new library's chunks out
+# (recheck 3, X1). The generation now goes to where the unindex writes.
+
+
+class _Platform:
+    """The Documents platform as a library delete reaches it
+    (``DocumentIngestionService``): a refusal raises."""
+
+    def __init__(self, adapter) -> None:
+        self.repository = adapter.repository
+        self._adapter = adapter
+
+    def unindex_document(self, **kwargs):
+        from kazma_core.documents.ingestion import DocumentIngestionService
+
+        return DocumentIngestionService._result_payload(self._adapter.unindex_document(**kwargs))
+
+
+@pytest.fixture()
+def library_of_documents(at_share, monkeypatch):
+    """Library "docs" of space tenant-a holding one document, deleted
+    through the lifecycle with the Documents platform above."""
+    from kazma_core.documents import ingestion
+    from kazma_core.spaces import scope
+    from kazma_core.stores import knowledge as kb_module
+    from kazma_core.tenant_context import reset_current_tenant_id, set_current_tenant_id
+    from kazma_core.web_acquire import crawl_jobs
+
+    repository, store, adapter, document, _limit = at_share
+    assert _index(adapter, _document_ir(repository, document, "Old publication", "v1")).ok
+    monkeypatch.setattr(scope, "spaces_enforced", lambda: False)
+    monkeypatch.setattr(kb_module, "get_knowledge_store", lambda: store)
+    monkeypatch.setattr(ki, "get_knowledge_index", lambda: adapter.index)
+    monkeypatch.setattr(crawl_jobs, "active_for_library", lambda *a: [])
+    monkeypatch.setattr(crawl_jobs, "forget_library", lambda *a, **kw: 0)
+    monkeypatch.setattr(knowledge_ingest, "clear_fetched_pages", lambda *a: True)
+    monkeypatch.setattr(adapter.index, "clear_vectors", lambda *a: True)
+    monkeypatch.setattr(ingestion, "get_ingestion_service", lambda: _Platform(adapter))
+    token = set_current_tenant_id("tenant-a")
+    try:
+        yield repository, store, adapter, document
+    finally:
+        reset_current_tenant_id(token)
+
+
+@pytest.mark.parametrize("pause", ["documents_lookup", "unindex_access_check"])
+def test_a_delete_paused_in_its_documents_handoff_never_unindexes_the_library_made_again(
+        library_of_documents, monkeypatch, pause):
+    repository, store, adapter, document = library_of_documents
+    step = {"documents_lookup": "get_document", "unindex_access_check": "has_access"}[pause]
+    real = getattr(repository, step)
+    made: dict[str, str | None] = {}
+
+    def meanwhile(*args, **kwargs):
+        monkeypatch.setattr(repository, step, real)
+        # Delete B, the library made again, the same document indexed into it.
+        assert knowledge_lifecycle.delete_library("docs")["deleted"]
+        store.create_library("docs", "Replacement")
+        assert _index(adapter, _document_ir(repository, document, "Hyacinth publication", "v2")).ok
+        made["generation"] = store.library_generation("docs")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(repository, step, meanwhile)
+    outcome = knowledge_lifecycle.delete_library("docs")  # delete A, paused at *step*
+    assert made, "delete A never reached the pause"
+    assert outcome["deleted"] is False and outcome["complete"]
+    assert store.library_generation("docs") == made["generation"]
+    assert store.fts_search("hyacinth", "docs"), "the new library's document was unindexed"
+    assert "docs" in repository.list_indexed_libraries(tenant_id="tenant-a", document_id=document.id)
+
+
+def test_negative_control_a_delete_with_nothing_in_the_way_unindexes_its_documents(library_of_documents):
+    repository, store, _adapter, document = library_of_documents
+    outcome = knowledge_lifecycle.delete_library("docs")
+    assert outcome["deleted"] is True and outcome["documents"] == 1 and outcome["complete"]
+    assert store.library_generation("docs") is None and not store.fts_search("publication", "docs")
+    assert repository.list_indexed_libraries(tenant_id="tenant-a", document_id=document.id) == ()
 
 
 def test_a_library_made_again_within_one_clock_step_is_another_generation(kb, monkeypatch):

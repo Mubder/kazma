@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from kazma_core.safety.prompt_fence import format_untrusted_block
-from kazma_core.stores.knowledge import KnowledgeStorageFull, KnowledgeStore
+from kazma_core.stores.knowledge import KnowledgeLibraryGone, KnowledgeStorageFull, KnowledgeStore
 from kazma_core.stores.knowledge_index import (
     KnowledgeHit,
     KnowledgeIndex,
@@ -366,11 +366,18 @@ class DocumentKnowledgeAdapter:
         actor_id: str,
         library_id: str,
         document_id: Any,
+        library_generation: str | None = None,
     ) -> DocumentResult[dict[str, Any]]:
+        """Take the document out of the library. *library_generation*
+        (``KnowledgeStore.library_generation``), when given, is the library
+        the caller read -- a library delete -- and the unindex acts only
+        while it is still the library of the id, checked where it writes:
+        one made again meanwhile, the document indexed into it, keeps it
+        (``library_not_found``, nothing written; recheck 3, X1)."""
         with self.publication_lock(tenant_id, document_id):
             return self._unindex_document(
                 tenant_id=tenant_id, actor_id=actor_id, library_id=library_id,
-                document_id=document_id,
+                document_id=document_id, library_generation=library_generation,
             )
 
     def _unindex_document(
@@ -380,6 +387,7 @@ class DocumentKnowledgeAdapter:
         actor_id: str,
         library_id: str,
         document_id: Any,
+        library_generation: str | None = None,
     ) -> DocumentResult[dict[str, Any]]:
         record = self.repository.get_document(
             tenant_id=tenant_id,
@@ -407,11 +415,18 @@ class DocumentKnowledgeAdapter:
                 message="Removing a document from a library needs write access",
                 document_id=document_id,
             )
-        count = self.index.unindex_document(
-            tenant_id=tenant_id,
-            library_id=library_id,
-            document_id=str(record.id),
-        )
+        try:
+            count = self.index.unindex_document(
+                tenant_id=tenant_id,
+                library_id=library_id,
+                document_id=str(record.id),
+                generation=library_generation,
+            )
+        except KnowledgeLibraryGone:
+            # Not the library the caller read: its record of the document's
+            # chunks stays too. A publication of this document waits for
+            # the lock held here, so none lands between the two writes.
+            return _library_not_found(document_id)
         self.repository.tombstone_document_chunks(
             tenant_id=tenant_id,
             document_id=record.id,
