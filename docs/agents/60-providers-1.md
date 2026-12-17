@@ -4,7 +4,8 @@
 - Resolve provider-specific prices with bare defaults. Share `price_for` across page and billing. Preserve whole prices through restore, merge and save (`model_details.owner_details`).
 - Fold retired prices into details once at boot and during restore. Warn on invalid or conflicting entries. Reject writes to retired keys (`tests/test_retired_prices_key_gate.py`).
 - Prefer OpenRouter usage cost, then owner price, local free, matching list or table price, otherwise unknown. Default client prices to None (`model_prices.py`).
-- Share Anthropic and Bedrock tables with details. Match dated variants without conflating newer versions (`model_prices.VENDOR_TABLES`).
+- Keep built-in prices in `model_prices.json`, one dated row per model with its source page, imported by `scripts/model_prices.py`. Match dated ids, never newer versions (`tests/test_catalog_prices_are_sane.py`).
+- Every preset's default model is served, calls tools and has not reached its end date (`tests/test_default_models_are_served.py`).
 - Record provider, known-price flag and unpriced counts. Clear synthetic legacy prices once. Invalidate clients on every model details write (`tests/test_model_prices.py`).
 - Display unknown or lower bounds consistently across traces, chat, dashboard, limits, research and replay. Suppress unverified saved costs (`tests/test_dashboard_total_cost.py`).
 - Pass cached prices through every `cost_from_usage` caller. Use shared cache read and write counts. Default cached input to one tenth (`tests/test_cached_input_price.py`).
