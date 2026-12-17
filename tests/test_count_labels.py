@@ -191,6 +191,8 @@ _NOT_A_COUNT = frozenset({
     # How to check a step whose outcome is unknown, a whole sentence
     # ("{check} أجب بـ: ...", task.effect_uncertain; unknown_outcome.check_line): never a count.
     "check",
+    # Why an email was not sent, a whole sentence ("{why} انسخ ...", sign_in.mail_not_sent_now): never a count.
+    "why",
 })
 
 

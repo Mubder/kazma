@@ -59,8 +59,17 @@ def _signed_in(browser, base: str, name: str, lang: str, *, linked: bool = False
     return pg
 
 
-def _toast(pg) -> str:
-    pg.wait_for_function("() => Alpine.store('toast').items.length > 0", timeout=20000)
+def _toast(pg, says: str) -> str:
+    """Every toast shown, once one *says* it. A member with no second factor
+    is also asked to add one, in a toast of its own (account_notices.js)."""
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+    try:
+        pg.wait_for_function(
+            "(want) => Alpine.store('toast').items.some(t => String(t.message || '').includes(want))",
+            arg=says, timeout=20000)
+    except PlaywrightTimeout:
+        pass  # the assertion below names what was shown instead
     return pg.evaluate("() => Alpine.store('toast').items.map(t => t.message).join(' | ')")
 
 
@@ -86,7 +95,7 @@ def test_a_member_s_reminder_goes_to_their_own_chat(lang):
         try:
             pg = _signed_in(browser, h.base, dana["name"], lang, linked=True)
             pg.locator("#recipe-book-morning_briefing").click()
-            said = _toast(pg)
+            said = _toast(pg, _t("scheduled.recipe_booked", lang))
             assert _t("scheduled.recipe_booked", lang) in said, said
             tasks = pg.evaluate("() => fetch('/api/scheduled/tasks').then(r => r.json())")
             # Booked only with her own address: a member's booking addressed
@@ -96,7 +105,7 @@ def test_a_member_s_reminder_goes_to_their_own_chat(lang):
 
             pg2 = _signed_in(browser, h.base, omar["name"], lang)
             pg2.locator("#recipe-book-morning_briefing").click()
-            refused = _toast(pg2)
+            refused = _toast(pg2, _t("scheduled.err_no_own_address", lang))
             assert _t("scheduled.err_no_own_address", lang) in refused, refused
         finally:
             browser.close()

@@ -2364,8 +2364,8 @@
             <div x-show="loaded && !on && !secret && !recoveryCodes.length" x-cloak data-second-factor-off>
                 <p style="margin:0 0 10px"><span class="badge badge-neutral">{{ t('sign_in.off') }}</span></p>
                 <!-- Its password first: a signed-in device alone turns nothing on. -->
-                <div class="form-group" x-show="passwordKind !== 'none'">
-                    <label for="second-factor-password" x-text="passwordKind === 'secret' ? '{{ t('sign_in.password_secret') }}' : '{{ t('sign_in.password_again') }}'">{{ t('sign_in.password_again') }}</label>
+                <div class="form-group" x-show="passwordKind !== 'none'" x-cloak>
+                    <label for="second-factor-password" x-text="passwordKind === 'secret' ? {{ t('sign_in.password_secret') | tojson | forceescape }} : {{ t('sign_in.password_again') | tojson | forceescape }}">{{ t('sign_in.password_again') }}</label>
                     <input id="second-factor-password" class="form-input" type="password" x-model="password" autocomplete="current-password" style="max-width:280px" @keydown.enter.prevent="begin()">
                 </div>
                 <button type="button" class="btn btn-primary btn-sm" id="second-factor-begin" :disabled="!!busy" @click="begin()">{{ t('sign_in.turn_on') }}</button>
@@ -2843,8 +2843,8 @@
                 <div class="form-group" x-show="!!email.trim()" x-cloak>
                     <label class="form-label" for="invite-language">{{ t('sign_in.invite_language') }}</label>
                     <select class="form-select" id="invite-language" x-model="language">
-                        <option value="en" lang="en" dir="ltr">English</option>
-                        <option value="ar" lang="ar" dir="rtl">العربية</option>
+                        <option value="en" lang="en" dir="ltr" translate="no">English</option>
+                        <option value="ar" lang="ar" dir="rtl" translate="no">العربية</option>
                     </select>
                 </div>
                 <div class="form-group">
@@ -2902,7 +2902,7 @@
                         <label class="form-label" for="access-audience">{{ t('access.audience') }}</label>
                         <input type="text" class="form-input" id="access-audience" x-model="audience" maxlength="80" dir="ltr" translate="no" autocomplete="off" :disabled="on">
                     </div>
-                    <button type="button" class="btn btn-primary" id="access-turn-on" x-show="!on" :disabled="!!busy" @click="save(true)">{{ t('access.turn_on') }}</button>
+                    <button type="button" class="btn btn-primary" id="access-turn-on" x-show="!on" x-cloak :disabled="!!busy" @click="save(true)">{{ t('access.turn_on') }}</button>
                     <button type="button" class="btn btn-secondary" id="access-turn-off" x-show="on" x-cloak :disabled="!!busy" @click="turnOff()">{{ t('access.turn_off') }}</button>
                 </div>
                 <p class="form-hint" x-show="withoutEmail > 0" x-cloak data-access-without-email x-text="withoutText()"></p>

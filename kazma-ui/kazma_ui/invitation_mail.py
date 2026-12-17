@@ -15,8 +15,9 @@ One send per press. How it ended is kept on the invitation
 * ``unknown`` -- the request left and no answer came. It may have arrived,
   so it is never sent again by itself (section 30 G).
 
-The address is in no log line and no answer; a failure is logged by the
-invitation's id and the failure's class.
+The address is in no log line and no answer. A log line names no
+invitation, address or reason either: how a mail ended is kept on its
+invitation, and People shows it.
 """
 
 from __future__ import annotations
@@ -139,7 +140,7 @@ def deliver(invitation_id: str, *, by: str, again: bool = False) -> dict[str, An
     # What stays kept when an error no line below names goes on up: the mail
     # may have left.
     state, reason = "unknown", ""
-    failure = ""
+    raised = False
     address = _public_address()
     try:
         if not address:
@@ -151,18 +152,23 @@ def deliver(invitation_id: str, *, by: str, again: bool = False) -> dict[str, An
             # The owner's mailbox, whichever space the page is in.
             with bind_scope(OWNER_SPACE_ID, OWNER_ACCOUNT_ID):
                 state, reason = _send(begun["to"], subject, body)
-    except ImportError as exc:  # an install without the mail skill
-        state, reason, failure = "not_sent", "no_backend", type(exc).__name__
+    except ImportError:  # an install without the mail skill
+        state, reason, raised = "not_sent", "no_backend", True
     except (RuntimeError, OSError, ValueError, LookupError, httpx.HTTPError) as exc:
         state, reason = _outcome_of(exc)
-        failure = type(exc).__name__
+        raised = True
     finally:
         kept = invitations.end_mail(invitation_id, begun["token"], state, reason)
+    # No line names the invitation or why: how it ended is kept on it, and
+    # People shows it.
     if state == "sent":
-        logger.info("[invite] the mail of invitation %s was sent", invitation_id)
+        logger.info("[invite] an invitation's mail was sent")
         invitations.say_sent(invitation_id, begun["to"])
-    else:
-        logger.warning("[invite] the mail of invitation %s: %s %s %s", invitation_id, state, reason, failure)
+    elif state == "not_sent":
+        logger.warning("[invite] an invitation's mail was not sent%s", ", on an error" if raised else "")
+    else:  # only an error gets here
+        logger.warning("[invite] an invitation's mail may have gone: the send ended in an error, "
+                       "and no answer came")
     if not kept:
-        logger.info("[invite] invitation %s was closed while its mail was sent", invitation_id)
+        logger.info("[invite] an invitation was closed while its mail was sent")
     return {"state": state, "reason": reason, **shown}

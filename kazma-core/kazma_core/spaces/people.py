@@ -469,7 +469,7 @@ def end_sessions(account_id: str, *, by: str) -> int:
     from kazma_core.security.web_sessions import revoke_user_sessions
 
     ended = revoke_user_sessions(user_id=str(account.get("legacy_user_id") or account_id))
-    logger.warning("[people] sessions ended id=%s count=%d by=%s", account_id, ended, by)
+    logger.warning("[people] an admin ended a person's sessions: %d", ended)
     return ended
 
 
@@ -586,7 +586,7 @@ def create_shared_space(name: str, *, kind: str = "sandboxed", project_folder: s
                 raise PeopleRefused(f"folder_{found}", 400, "That folder cannot be this space's project folder.")
             workspace_id = _make_project_workspace(space_id, name, project_folder, by)
         _record_shared_space(space_id, name, kind, by, workspace_id)
-    logger.info("[people] shared space created id=%s kind=%s by=%s", space_id, kind, by)
+    logger.info("[people] shared space created id=%s kind=%s", space_id, kind)
     return next(space for space in list_shared_spaces() if space["id"] == space_id)
 
 
@@ -637,7 +637,7 @@ def record_moved_space(space_id: str, name: str, owner: str, *, by: str) -> None
         _record(reg, "space_imported", owner, by, space=space_id)
 
     _changed(_change)
-    logger.info("[people] space moved in id=%s owner=%s by=%s", space_id, owner, by)
+    logger.info("[people] space moved in id=%s", space_id)
 
 
 def _drop_orphan_rows() -> None:
@@ -757,7 +757,7 @@ def add_member(space_id: str, account_id: str, *, by: str, gender: str | None = 
         _record(reg, "member_added", account_id, by, space=space_id)
 
     _changed(_change)
-    logger.info("[people] member added space=%s id=%s by=%s", space_id, account_id, by)
+    logger.info("[people] member added space=%s", space_id)
 
 
 def leave_space(space_id: str, *, by: str) -> dict[str, Any]:
@@ -773,7 +773,7 @@ def leave_space(space_id: str, *, by: str) -> dict[str, Any]:
         _record(reg, "member_left", by, by, space=space_id)
 
     seq, disconnected = _journal_then(_change, space_id, by)
-    logger.info("[people] member left space=%s id=%s", space_id, by)
+    logger.info("[people] member left space=%s", space_id)
     return {**_after_leaving(space_id, by, seq), "disconnected": disconnected}
 
 
@@ -801,7 +801,7 @@ def remove_member(space_id: str, account_id: str, *, by: str) -> dict[str, Any]:
         if exc.code == "not_yours":
             raise PeopleRefused(exc.code, 403, str(exc)) from exc
         raise
-    logger.info("[people] member removed space=%s id=%s by=%s", space_id, account_id, by)
+    logger.info("[people] member removed space=%s", space_id)
     return {**_after_leaving(space_id, account_id, seq), "disconnected": disconnected}
 
 
@@ -851,8 +851,8 @@ def _journal_entry_forget(space_id: str, account_id: str) -> int:
     try:
         return forget_journal.append("entry", tenant_id=space_id, session_key=entry_id(account_id))
     except (sqlite3.Error, OSError) as exc:
-        logger.warning("[people] the forget of %s in %s could not be journaled: %s",
-                       account_id, space_id, type(exc).__name__)
+        logger.warning("[people] the forget of a person in %s could not be journaled: %s",
+                       space_id, type(exc).__name__)
         raise PeopleRefused(
             "memory_unavailable", 503,
             refused_sentence("settings.people_err.memory_unavailable"),
@@ -901,8 +901,8 @@ def _leave_behind(space_id: str, account_id: str, seq: int | None) -> dict[str, 
     try:
         forgotten = forget.forget_entry(entry_id(account_id), tenant_id=space_id, journal_seq=seq)
     except (sqlite3.Error, OSError) as exc:
-        logger.warning("[people] the facts of %s in %s could not be forgotten: %s",
-                       account_id, space_id, type(exc).__name__, exc_info=True)
+        logger.warning("[people] the facts of a person in %s could not be forgotten: %s",
+                       space_id, type(exc).__name__, exc_info=True)
         raise PeopleRefused(
             "forget_failed", 503,
             "The person is out of the space, but the facts under their entry there "
@@ -953,8 +953,8 @@ def _entry_forgotten(account_id: str, space_id: str) -> bool:
     try:
         return forget.entry_forgotten(entry_id(account_id), tenant_id=space_id)
     except (sqlite3.Error, OSError):
-        logger.warning("[people] whether %s's facts in %s were forgotten could not be read",
-                       account_id, space_id, exc_info=True)
+        logger.warning("[people] whether a person's facts in %s were forgotten could not be read",
+                       space_id, exc_info=True)
         return False
 
 
@@ -1072,7 +1072,7 @@ def create_person(name: str, password: str, *, by: str, email: str = "", email_p
         _record(reg, "account_created", account_id, by)
 
     _changed(_change)
-    logger.info("[people] account created id=%s by=%s", account_id, by)
+    logger.info("[people] account created")
     # Everyone signs in from now on, the owner too (S4-02): the sessions the
     # peer address made for nothing go with the peer trust that made them.
     from kazma_core.security.web_sessions import end_peer_trust_sessions
@@ -1110,7 +1110,7 @@ def set_email(account_id: str, email: object, *, by: str) -> str:
     _changed(_change)
     if changed["it"]:
         departures.signed_out([account_id])
-    logger.warning("[people] email %s id=%s by=%s", "set" if kept else "taken away", account_id, by)
+    logger.warning("[people] a person's email was %s", "set" if kept else "taken away")
     return masked_email(kept)
 
 
@@ -1132,7 +1132,7 @@ def reset_password(account_id: str, password: str, *, by: str) -> None:
 
     reg = _changed(_change)
     _end_sessions(reg, account_id)
-    logger.warning("[people] password reset id=%s by=%s", account_id, by)
+    logger.warning("[people] a person's password was reset")
 
 
 def delete_person(account_id: str, *, by: str) -> None:
@@ -1190,8 +1190,7 @@ def delete_person(account_id: str, *, by: str) -> None:
     try:
         forget(account_id)
     except (SecondFactorUnavailable, sqlite3.Error, OSError, RuntimeError):
-        logger.warning("[people] the second factor of deleted account %s was not removed",
-                       account_id, exc_info=True)
+        logger.warning("[people] the second factor of a deleted account was not removed", exc_info=True)
     _forget_came_through(account_id)
     # The invitation they joined by goes too: it named them.
     from kazma_core.spaces import invitations
@@ -1199,21 +1198,19 @@ def delete_person(account_id: str, *, by: str) -> None:
     try:
         invitations.forget_person(account_id)
     except (RuntimeError, sqlite3.Error, OSError):
-        logger.warning("[people] the invitation of deleted account %s was not removed",
-                       account_id, exc_info=True)
+        logger.warning("[people] the invitation of a deleted account was not removed", exc_info=True)
     # Their profile photo goes too (UI note 7).
     from kazma_core.spaces import photos
 
     try:
         photos.remove_photo(account_id)
     except OSError:
-        logger.warning("[people] the photo of deleted account %s was not removed",
-                       account_id, exc_info=True)
+        logger.warning("[people] the photo of a deleted account was not removed", exc_info=True)
     # Their browsers' push subscriptions go too (2026-12: they stayed listed).
     from kazma_ui.push import forget_account_devices
 
     forget_account_devices(account_id)
-    logger.warning("[people] account deleted id=%s by=%s", account_id, by)
+    logger.warning("[people] account deleted")
     # Every shared space they were in forgets the facts under their entry,
     # as if they had left it (N36); all are tried before a failure is said.
     failed = None
@@ -1239,8 +1236,7 @@ def _forget_came_through(account_id: str) -> None:
         if account_id in _came_through():
             get_config_store().atomic_update(CAME_THROUGH_KEY, _update, category="system")
     except (RuntimeError, sqlite3.Error, OSError):
-        logger.warning("[people] whom Cloudflare named for deleted account %s was not removed",
-                       account_id, exc_info=True)
+        logger.warning("[people] whom Cloudflare named for a deleted account was not removed", exc_info=True)
 
 
 def _checked_limit(raw: Any) -> Any:
@@ -1271,7 +1267,7 @@ def set_daily_limit(account_id: str, raw: dict[str, Any] | None, *, by: str) -> 
         _record(reg, "daily_limit_set", account_id, by)
 
     _changed(_change)
-    logger.info("[people] daily limit set id=%s by=%s", account_id, by)
+    logger.info("[people] a person's daily limit was set")
 
 
 def set_default_daily_limit(raw: dict[str, Any] | None, *, by: str) -> None:
@@ -1288,7 +1284,7 @@ def set_default_daily_limit(raw: dict[str, Any] | None, *, by: str) -> None:
         _record(reg, "default_daily_limit_set", "", by)
 
     _changed(_change)
-    logger.info("[people] the daily limit for people was set by=%s", by)
+    logger.info("[people] the daily limit for people was set")
 
 
 # ── Limits per space (S2-08) ────────────────────────────────────────────
@@ -1321,7 +1317,7 @@ def set_space_limits(space_id: str, raw: dict[str, Any] | None, *, by: str) -> N
         _record(reg, "space_limits_set", "", by, space=space_id)
 
     _changed(_change)
-    logger.info("[people] limits set space=%s by=%s", space_id, by)
+    logger.info("[people] limits set space=%s", space_id)
 
 
 def set_default_space_limits(raw: dict[str, Any] | None, *, by: str) -> None:
@@ -1338,7 +1334,7 @@ def set_default_space_limits(raw: dict[str, Any] | None, *, by: str) -> None:
         _record(reg, "default_space_limits_set", "", by)
 
     _changed(_change)
-    logger.info("[people] the limits for spaces were set by=%s", by)
+    logger.info("[people] the limits for spaces were set")
 
 
 def spaces_usage() -> dict[str, Any]:
@@ -1394,7 +1390,7 @@ def set_features(account_id: str, changes: dict[str, Any], *, by: str) -> None:
         if exc.code in ("unknown_feature", "bad_switch"):
             raise PeopleRefused(exc.code, 400, str(exc)) from exc
         raise
-    logger.info("[people] features set id=%s by=%s", account_id, by)
+    logger.info("[people] a person's features were set")
 
 
 def pause_chat_apps(account_id: str, *, by: str) -> bool:
@@ -1422,7 +1418,7 @@ def pause_chat_apps(account_id: str, *, by: str) -> bool:
 
     _changed(_change)
     if paused["it"]:
-        logger.warning("[people] chat apps switched off with a second-factor reset id=%s by=%s", account_id, by)
+        logger.warning("[people] a person's chat apps were switched off with a second-factor reset")
     return paused["it"]
 
 
@@ -1454,7 +1450,7 @@ def set_tools(account_id: str, off: Any, *, by: str) -> list[str]:
         if exc.code in ("unknown_tool", "bad_tools"):
             raise PeopleRefused(exc.code, 400, str(exc)) from exc
         raise
-    logger.info("[people] tools set id=%s off=%d by=%s", account_id, len(kept), by)
+    logger.info("[people] a person's tools were set off=%d", len(kept))
     return kept
 
 
@@ -1500,7 +1496,7 @@ def set_code_network(account_id: str, allowed: Any, *, by: str) -> None:
         _record(reg, "code_network_set", account_id, by)
 
     _changed(_change)
-    logger.info("[people] code network %s id=%s by=%s", "allowed" if allowed else "off", account_id, by)
+    logger.info("[people] a person's code network is %s", "allowed" if allowed else "off")
 
 
 def set_enabled(account_id: str, enabled: Any, *, by: str) -> None:
@@ -1522,7 +1518,7 @@ def set_enabled(account_id: str, enabled: Any, *, by: str) -> None:
     reg = _changed(_change)
     if not enabled:
         _end_sessions(reg, account_id)
-    logger.warning("[people] account %s id=%s by=%s", "enabled" if enabled else "disabled", account_id, by)
+    logger.warning("[people] an account was %s", "enabled" if enabled else "disabled")
 
 
 def set_models(account_id: str, allowed: Any, default: Any, *, by: str) -> dict[str, Any]:
@@ -1555,8 +1551,8 @@ def set_models(account_id: str, allowed: Any, default: Any, *, by: str) -> dict[
         if exc.code in ("bad_models", "default_not_allowed", "no_models"):
             raise PeopleRefused(exc.code, 400, str(exc)) from exc
         raise
-    logger.info("[people] models set id=%s allowed=%s by=%s", account_id,
-                "every" if kept.get("allowed") is None else len(kept["allowed"]), by)
+    logger.info("[people] a person's models were set allowed=%s",
+                "every" if kept.get("allowed") is None else len(kept["allowed"]))
     return kept
 
 

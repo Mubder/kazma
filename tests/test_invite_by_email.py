@@ -218,6 +218,9 @@ def test_the_press_mails_the_link_from_the_owners_account(app, admin, mailbox, t
     # The address is in no answer and no log line; the admin is told, masked.
     assert EMAIL not in made.text and EMAIL not in admin.get("/api/people/invitations").text
     assert EMAIL not in caplog.text and token not in caplog.text
+    # Nor the invitation's id: a log line says what happened, never to which.
+    assert answer["invitation"]["id"] not in caplog.text
+    assert "an invitation's mail was sent" in caplog.text
     assert told == {f"spaces.invitation_sent.{answer['invitation']['id']}":
                     f"Kazma sent an invitation to {MASKED} from your mail account."}
     [row] = admin.get("/api/people/invitations").json()["invitations"]
