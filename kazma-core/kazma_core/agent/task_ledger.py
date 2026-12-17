@@ -152,6 +152,25 @@ def _default_constraints() -> dict[str, Any]:
 # ── Model ─────────────────────────────────────────────────────────────
 
 
+#: ``LedgerStep.settled_by`` of a step the person decided against.
+SETTLED_BY_PERSON = "person"
+
+#: The reasons a plan saved before ``settled_by`` existed wrote for a step
+#: the person decided against: such a plan is read as settled by them.
+_PERSON_REASONS = ("Skipped by user after uncertain effect.", "read-only lock kept by user")
+_PERSON_DECLINED = "the person declined "
+
+
+def _settled_before(raw: dict[str, Any]) -> str:
+    """``settled_by`` of a step saved before the field, from its reason."""
+    reason = str(raw.get("blocked_reason") or "")
+    if str(raw.get("status") or "").strip().lower() == "blocked" and (
+        reason in _PERSON_REASONS or reason.startswith(_PERSON_DECLINED)
+    ):
+        return SETTLED_BY_PERSON
+    return ""
+
+
 @dataclass
 class LedgerStep:
     text: str
@@ -163,10 +182,18 @@ class LedgerStep:
     evidence: dict[str, Any] = field(default_factory=dict)
     blocked_reason: str = ""
     pending_claim: dict[str, Any] = field(default_factory=dict)
+    #: :data:`SETTLED_BY_PERSON` when the person skipped, declined or kept it
+    #: out (:meth:`TaskLedger.settle_step`): settled, never "next" again.
+    settled_by: str = ""
 
     @property
     def title(self) -> str:
         return self.text
+
+    @property
+    def settled(self) -> bool:
+        """The person decided against this step: it is not work left to do."""
+        return self.status == "blocked" and self.settled_by == SETTLED_BY_PERSON
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -178,6 +205,7 @@ class LedgerStep:
             "opened_at_iter": int(self.opened_at_iter or 0),
             "evidence": dict(self.evidence) if isinstance(self.evidence, dict) else {},
             "blocked_reason": str(self.blocked_reason or ""),
+            "settled_by": str(self.settled_by or ""),
             "result": self.result,
         }
         if self.pending_claim:
@@ -204,6 +232,7 @@ class LedgerStep:
             evidence=dict(ev) if isinstance(ev, dict) else {},
             blocked_reason=str(raw.get("blocked_reason") or ""),
             pending_claim=dict(claim) if isinstance(claim, dict) else {},
+            settled_by=(str(raw.get("settled_by") or "") if "settled_by" in raw else _settled_before(raw)),
         )
 
 
@@ -316,6 +345,29 @@ class TaskLedger:
         if action:
             self.next_action = action[:400]
             self.touch()
+
+    def settle_step(self, step: LedgerStep, reason: str) -> None:
+        """The person skipped, declined or kept out *step*: blocked and
+        settled by them (:attr:`LedgerStep.settled`), so a "continue" never
+        names it as the next step again (:meth:`next_open_action`)."""
+        step.status = "blocked"
+        step.blocked_reason = str(reason or "")[:240]
+        step.settled_by = SETTLED_BY_PERSON
+        step.pending_claim = {}
+        if self.next_action and self.next_action == step.text[:400]:
+            self.next_action = self.next_open_action()
+        self.touch()
+
+    def next_open_action(self) -> str:
+        """The declared next action, unless it names a step the person
+        settled (a plan saved before :attr:`LedgerStep.settled_by` kept it
+        there); then the first step still open, or "" when none is."""
+        named = [s for s in self.steps if s.text[:400] == self.next_action]
+        if not self.next_action or not named or not all(s.settled for s in named):
+            return self.next_action
+        nxt = next((s for s in self.steps if s.status == "running"), None) or next(
+            (s for s in self.steps if s.status == "pending"), None)
+        return nxt.text[:400] if nxt is not None else ""
 
     def mark_step(self, index: int, status: str, result: str = "") -> None:
         if 0 <= index < len(self.steps):
@@ -1516,6 +1568,8 @@ def format_ledger_block(ledger: TaskLedger, *, binding: str = "") -> str:
             for s in ledger.steps[:MAX_STEPS]:
                 mark = {"done": "x", "running": ">", "blocked": "-", "failed": "!"}.get(s.status, " ")
                 suffix = f" [blocked: {s.blocked_reason}]" if s.status == "blocked" and s.blocked_reason else ""
+                if s.settled:
+                    suffix = f" [settled by the person: {s.blocked_reason or 'skipped'}; do not redo it]"
                 lines.append(f"  [{mark}] {s.id} ({s.kind}): {s.text[:140]}{suffix}")
     else:
         if ledger.goal:
@@ -1526,8 +1580,9 @@ def format_ledger_block(ledger: TaskLedger, *, binding: str = "") -> str:
             for i, s in enumerate(ledger.steps[-6:], start=max(0, len(ledger.steps) - 6)):
                 mark = {"done": "x", "running": ">", "failed": "!"}.get(s.status, " ")
                 lines.append(f"  [{mark}] {s.text[:140]}")
-    if ledger.next_action:
-        lines.append(f"NEXT STEP (declared): {ledger.next_action}")
+    next_action = ledger.next_open_action()
+    if next_action:
+        lines.append(f"NEXT STEP (declared): {next_action}")
     for f in ledger.findings[-5:]:
         lines.append(f"  finding: {f[:160]}")
     if binding:
@@ -1577,11 +1632,14 @@ def resolve_continuation(
                 "the next pipeline steps."
             ),
         }
-    if ledger.next_action:
+    # Never a step the person skipped or declined: "continue" goes on with
+    # what is left, and never reopens their decision.
+    next_action = ledger.next_open_action()
+    if next_action:
         return {
             "mode": "bound",
-            "binding": f'"{ledger.next_action}"',
-            "next_action": ledger.next_action,
+            "binding": f'"{next_action}"',
+            "next_action": next_action,
         }
     # Continuation with no declared target: structural clarify. The goal,
     # if present, shapes the question; the supervisor locks tools off so

@@ -117,6 +117,18 @@ def _open_effects(thread_id: str, since: float) -> list[str]:
     return unknown
 
 
+async def _driven_now(thread_id: str) -> bool:
+    """A turn drives *thread_id* now (``task_liveness.task_is_driven``): it
+    was not cut by the restart. A receipt of its call still running reads
+    ``started``, and was parked as an unknown outcome (the run-2 review)."""
+    from kazma_core.agent.task_liveness import task_is_driven
+
+    if await asyncio.to_thread(task_is_driven, thread_id):
+        logger.info("[turn_resume] thread=%s has a turn running now: the start pass leaves it", thread_id[:12])
+        return True
+    return False
+
+
 def _last_user_text(messages: list[Any]) -> str:
     for msg in reversed(messages or []):
         if getattr(msg, "type", "") == "human":
@@ -210,6 +222,8 @@ async def _find_cut_turns(checkpointer: Any, graph: Any, now: float | None = Non
     found: list[CutTurn] = []
     for thread_id, at in recent:
         if (only is not None and thread_id not in only) or (handled and thread_id in handled):
+            continue
+        if await _driven_now(thread_id):
             continue
         snapshot = await _read_for_restart(graph, thread_id, deferred)
         values = getattr(snapshot, "values", None) or {}
@@ -610,6 +624,10 @@ async def _resume_runtime_tasks(
     for led in open_tasks:
         tid = led.thread_id
         if not tid or tid in already_seen or (only is not None and tid not in only):
+            continue
+        if await _driven_now(tid):
+            if handled is not None:
+                handled.add(tid)  # nor does the legacy pass take it
             continue
         # Every ledger read and write below is the asker's. The boot listing
         # above stays cross-space on purpose. An asker who cannot be read is
