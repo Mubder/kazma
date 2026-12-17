@@ -263,7 +263,7 @@
     <div class="card xs-card">
       <h2>{{ t('x_studio.threads') }}</h2>
       <p>{{ t('x_studio.thread_description') }}</p>
-      <p class="xs-reason" aria-live="polite" x-show="composerNotice().problem" x-text="composerNotice().says" x-cloak></p>
+      <p class="xs-reason" aria-live="polite" x-show="composerNotice().problem" x-text="composerNotice().problem ? composerNotice().says : ''" x-cloak></p>
       {{ draft_refused() }}
       <fieldset :disabled="threadBusy" style="border:0;padding:0;min-width:0;">
         <template x-for="(segment, index) in threadSegments" :key="index">

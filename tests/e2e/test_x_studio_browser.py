@@ -24,7 +24,10 @@ def _by_sidebar(page, href: str) -> None:
 
 def _open_studio(page) -> None:
     _by_sidebar(page, "/x")
-    page.wait_for_function("() => Alpine.$data(document.querySelector('.xs-wrap'))?._composerLoaded")
+    page.wait_for_function("""() => {
+        const studio = Alpine.$data(document.querySelector('.xs-wrap'));
+        return studio?._composerLoaded && studio.loadStates.status?.at;  // a later answer replaces the account
+    }""")
 
 
 @pytest.mark.parametrize("language", ["en", "ar"])
