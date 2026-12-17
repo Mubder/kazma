@@ -117,12 +117,10 @@ def svc(tmp_path):
 
 
 def _ready(svc) -> tuple[Path, Path]:
+    """A ready document: its original and its published manifest (the one
+    its ready transition recorded; a different one in its place is damaged)."""
     seeded = seed_document(svc, tenant_id=TENANT, owner="owner", marker="Deadline: 3 March")
     root = svc.storage.root
-    svc.storage.for_space(TENANT).write_manifest(
-        document_id=seeded.document_id, version_id=seeded.version_id,
-        manifest=_manifest(seeded.document_id, seeded.version_id, "Deadline: 3 March"),
-    )
     return root / legacy_blob_rel("originals", seeded.sha256), root / legacy_manifest_rel(
         seeded.document_id, seeded.version_id)
 

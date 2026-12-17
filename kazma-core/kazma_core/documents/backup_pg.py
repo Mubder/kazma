@@ -198,16 +198,27 @@ def _snapshot_references(cur: Any) -> dict[str, Any]:
         if (places := object_places(manifest_rels, row["tenant"], row["doc"], row["ver"])) is not None
     }
     cur.execute(
-        """SELECT DISTINCT j.tenant_id AS tenant, j.document_id AS doc, j.version_id AS ver
+        """SELECT j.tenant_id AS tenant, j.document_id AS doc, j.version_id AS ver,
+                  j.manifest_sha256 AS sha, j.updated_at AS updated_at
            FROM document_jobs j
            JOIN documents d ON d.id = j.document_id AND d.tenant_id = j.tenant_id
            WHERE j.state = 'ready' AND d.deleted_at IS NULL"""
     )
-    required_manifests = {
-        places for row in cur.fetchall()
-        if (places := object_places(manifest_rels, row["tenant"], row["doc"], row["ver"])) is not None
-    }
-    return {"blobs": blobs, "manifests": manifests, "required_manifests": required_manifests}
+    # Each ready version's manifest is required, and must be the bytes its
+    # ready job recorded (recheck 3): a recorded job first, then the newest.
+    required_manifests: set[tuple[str, ...]] = set()
+    recorded: dict[tuple[str, ...], str] = {}
+    rows = sorted(cur.fetchall(), reverse=True,
+                  key=lambda row: (bool(row.get("sha")), str(row.get("updated_at") or "")))
+    for row in rows:
+        places = object_places(manifest_rels, row["tenant"], row["doc"], row["ver"])
+        if places is None or places in required_manifests:
+            continue
+        required_manifests.add(places)
+        if row.get("sha"):
+            recorded[places] = str(row["sha"])
+    return {"blobs": blobs, "manifests": manifests, "required_manifests": required_manifests,
+            "recorded": recorded}
 
 
 def _table_counts(cur: Any) -> dict[str, int]:
@@ -280,10 +291,13 @@ def perform_pg_document_backup(
                 continue
             # A blob is recorded by the catalog's digest (its name), never by
             # a hash of the copy: a copy of an original already damaged on
-            # disk verified, and retention removed the last good backup.
+            # disk verified, and retention removed the last good backup. A
+            # ready version's manifest by the digest its ready job recorded:
+            # a whole replacement is not it (recheck 3).
             digest, intact = copy_object(src, out / rel, rel)
-            checksums[rel] = blob_digest(rel) or digest
-            if not intact:
+            recorded = refs["recorded"].get(places)
+            checksums[rel] = blob_digest(rel) or recorded or digest
+            if not intact or (recorded and digest != recorded):
                 damaged.append(rel)
         if damaged:
             logger.error("[documents.backup_pg] %d stored document file(s) do not match their digest; "

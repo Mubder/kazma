@@ -48,6 +48,11 @@ __all__ = [
     "verify_document_backup",
 ]
 
+#: ``(tenant, document, version)`` -> the SHA-256 its ready job recorded of
+#: the published manifest's bytes ('' for a ready job an older build made,
+#: not yet recorded): what a backup requires, and holds each manifest to.
+ReadyVersions = dict[tuple[str, str, str], str]
+
 _KIND_DIRS = ("quarantine", "originals", "artifacts")
 _COPY_CHUNK = 1 << 20
 
@@ -219,18 +224,108 @@ def promoted_versions_from_postgres(dsn: str) -> set[str]:
         return {str(row[0]) for row in cur.fetchall()}
 
 
-def _ready_versions_from_postgres(dsn: str) -> set[tuple[str, str, str]]:
-    """``(tenant, document, version)`` of every ready job, read from the
-    Postgres queue, for a SQLite catalog beside it: a ready version must have
-    its manifest in the backup, and the queue that says which are ready is
-    not in ``documents.db`` then. A promotion proves only that a source
-    moved, not that it was parsed. Read after the snapshot (a superset: the
-    verification asks only of documents the snapshot holds)."""
+def _ready_versions_from_postgres(dsn: str) -> ReadyVersions:
+    """Every ready version and the digest its ready job recorded of its
+    published manifest (:data:`ReadyVersions`), read from the Postgres queue,
+    for a SQLite catalog beside it: a ready version must have its manifest in
+    the backup, its bytes the recorded ones, and the queue that says which
+    are ready is not in ``documents.db`` then. A promotion proves only that a
+    source moved, not that it was parsed. Read after the snapshot (a
+    superset: the verification asks only of documents the snapshot holds)."""
     import psycopg
+    from psycopg.rows import dict_row
 
-    with psycopg.connect(dsn) as conn, conn.cursor() as cur:
-        cur.execute("SELECT DISTINCT tenant_id, document_id, version_id FROM document_jobs WHERE state = 'ready'")
-        return {(str(row[0]), str(row[1]), str(row[2])) for row in cur.fetchall()}
+    with psycopg.connect(dsn, row_factory=dict_row) as conn, conn.cursor() as cur:
+        cur.execute("SELECT * FROM document_jobs WHERE state = 'ready'")
+        return _one_per_version(cur.fetchall())
+
+
+def _one_per_version(rows: Any) -> ReadyVersions:
+    """:data:`ReadyVersions` of ready job rows (either store's): per version,
+    a recorded job before one an older build made, then the newest -- the
+    order ``jobs.ready_parse`` reads."""
+    ready: ReadyVersions = {}
+    ranked = sorted((dict(row) for row in rows), reverse=True,
+                    key=lambda row: (bool(row.get("manifest_sha256")), str(row.get("updated_at") or "")))
+    for row in ranked:
+        key = (str(row["tenant_id"]), str(row["document_id"]), str(row["version_id"]))
+        ready.setdefault(key, str(row.get("manifest_sha256") or ""))
+    return ready
+
+
+def _snapshot_ready(conn: sqlite3.Connection) -> ReadyVersions | None:
+    """The snapshot's own ready versions, by its own queue, of documents it
+    has not deleted; None when the snapshot holds no queue."""
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='document_jobs'").fetchone():
+        return None
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(document_jobs)")}
+    sha = "j.manifest_sha256" if "manifest_sha256" in columns else "''"
+    conn.row_factory = sqlite3.Row
+    try:
+        return _one_per_version(conn.execute(
+            f"""SELECT j.tenant_id, j.document_id, j.version_id, {sha} AS manifest_sha256, j.updated_at
+               FROM document_jobs j JOIN documents d
+                 ON d.id=j.document_id AND d.tenant_id=j.tenant_id
+               WHERE j.state='ready' AND d.deleted_at IS NULL"""  # noqa: S608 - a fixed column or ''
+        ))
+    finally:
+        conn.row_factory = None
+
+
+def _inventory_rows(ready: ReadyVersions) -> list[list[str]]:
+    """The ready inventory as a backup records it: sorted ``[tenant,
+    document, version, digest]``."""
+    return sorted([t, d, v, sha] for (t, d, v), sha in ready.items())
+
+
+def _inventory_of(rows: Any) -> ReadyVersions:
+    """A recorded ready inventory back (an older build's rows had no digest)."""
+    ready: ReadyVersions = {}
+    for row in rows:
+        tenant, doc, ver, *rest = row
+        ready[(str(tenant), str(doc), str(ver))] = str(rest[0]) if rest else ""
+    return ready
+
+
+def _queue_inventory_digest(stored: dict[str, Any]) -> str:
+    """The digest that binds a backup's queue inventory to its snapshot
+    (recheck 3, D5): over the backend marker, both lists, the count of ready
+    versions and the snapshot's own recorded digest. An inventory emptied,
+    or a marker lost, after the backup was written no longer matches it."""
+    promoted = stored.get("promoted_versions")
+    ready = stored.get("ready_versions")
+    body = {
+        "jobs_backend": stored.get("jobs_backend"),
+        "promoted_versions": sorted(map(str, promoted)) if isinstance(promoted, list) else promoted,
+        "ready_versions": _inventory_rows(_inventory_of(ready)) if isinstance(ready, list) else ready,
+        "ready_count": stored.get("ready_count"),
+        "snapshot_sha256": (stored.get("checksums") or {}).get("documents.db")
+        if isinstance(stored.get("checksums"), dict) else None,
+    }
+    return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def _inventory_problems(stored: dict[str, Any]) -> list[str]:
+    """What is wrong with the queue inventory a backup recorded: the backend
+    marker and the ready inventory are required, the Postgres queue's
+    promotions too, the count must be the inventory's and the binding
+    (:func:`_queue_inventory_digest`) must hold. Fails closed: a backup an
+    older build wrote, with none of these, does not verify."""
+    problems: list[str] = []
+    backend = stored.get("jobs_backend")
+    if backend not in ("sqlite", "postgres"):
+        problems.append("backend_marker_missing")
+    ready = stored.get("ready_versions")
+    if not isinstance(ready, list) or (backend == "postgres" and not isinstance(stored.get("promoted_versions"), list)):
+        problems.append("queue_inventory_missing")
+    elif stored.get("ready_count") != len(ready):
+        problems.append("queue_inventory_mismatch")
+    bound = stored.get("queue_inventory_sha256")
+    if not isinstance(bound, str):
+        problems.append("queue_inventory_missing")
+    elif bound != _queue_inventory_digest(stored):
+        problems.append("queue_inventory_mismatch")
+    return list(dict.fromkeys(problems))
 
 
 def _perform_installed_pg_backup(dest_dir: str | Path | None, *, retention: int) -> dict[str, Any]:
@@ -274,7 +369,7 @@ def perform_document_backup(
     out: Path | None = None
     try:
         promoted: set[str] | None = None
-        ready: set[tuple[str, str, str]] | None = None
+        ready: ReadyVersions | None = None
         jobs_backend = "sqlite"
         if storage_root is None:
             # The path follows where the CATALOG is (DOC-A6, 2026-10-13): the
@@ -327,6 +422,16 @@ def perform_document_backup(
             # After the snapshot: promotions only accumulate (a superset).
             promoted = promoted_versions_from_postgres(dsn)
             ready = _ready_versions_from_postgres(dsn)
+        snapshot = _open_snapshot(db_dest)
+        try:
+            # Each ready version and the digest its ready job recorded: its
+            # manifest is required and must be those bytes (recheck 3).
+            own = _snapshot_ready(snapshot)
+            required_ready = _ready_in_snapshot(snapshot, ready)
+        finally:
+            snapshot.close()
+        if jobs_backend == "sqlite":
+            ready = own or {}
 
         # 2) Copy content referenced by the snapshot (superset-safe).
         refs, versions = _read_references(db_dest, promoted_versions=promoted)
@@ -362,7 +467,10 @@ def perform_document_backup(
             if not src.is_file():
                 continue
             checksums[rel], intact = copy_object(src, out / rel, rel)
-            if not intact:
+            recorded = required_ready.get((str(tenant), str(doc_id), str(ver_id)))
+            if not intact or (recorded and checksums[rel] != recorded):
+                # Whole and self-consistent is not enough: a ready version's
+                # manifest is the bytes its ready job recorded.
                 damaged.append(rel)
             manifests_copied += 1
         if damaged:
@@ -371,24 +479,32 @@ def perform_document_backup(
                          len(damaged), ", ".join(damaged[:5]))
 
         # 3) Verify + write manifest.
+        inventory: dict[str, Any] = {
+            # Where the job queue was: with "postgres" it is not in this
+            # snapshot but in the whole-database dump (pg_shared); the
+            # promotions it held are kept so the backup verifies later.
+            "jobs_backend": jobs_backend,
+            "promoted_versions": sorted(promoted) if promoted is not None else None,
+            # Every ready version that queue held and the digest its ready job
+            # recorded: its manifest is required, and must be those bytes.
+            "ready_versions": _inventory_rows(ready or {}),
+            "ready_count": len(ready or {}),
+            "checksums": checksums,
+        }
+        # Bound to the snapshot: an emptied inventory or a lost marker no
+        # longer verifies (recheck 3, D5).
+        inventory["queue_inventory_sha256"] = _queue_inventory_digest(inventory)
         verification = verify_document_backup(
             backup_dir=out, checksums=checksums, promoted_versions=promoted,
-            damaged_at_backup=damaged, ready_versions=ready,
+            damaged_at_backup=damaged, ready_versions=ready, inventory=inventory,
         )
         manifest = {
             "created_epoch": ts,
             "referenced_blobs": len(refs),
             "copied_blobs": copied,
             "manifests": manifests_copied,
-            "checksums": checksums,
             "verification": verification,
-            # Where the job queue was: with "postgres" it is not in this
-            # snapshot but in the whole-database dump (pg_shared); the
-            # promotions it held are kept so the backup verifies later.
-            "jobs_backend": jobs_backend,
-            "promoted_versions": sorted(promoted) if promoted is not None else None,
-            # The ready versions that queue held: their manifests are required.
-            "ready_versions": sorted(map(list, ready)) if ready is not None else None,
+            **inventory,
             # Originals and manifests that did not match their digest when
             # copied: this backup never verifies, so it never displaces one.
             "damaged_at_backup": damaged,
@@ -506,30 +622,30 @@ def _read_references(
     return sorted(set(refs)), versions
 
 
-def _ready_in_snapshot(
-    conn: sqlite3.Connection, ready_versions: set[tuple[str, str, str]] | None,
-) -> set[tuple[str, str, str]]:
-    """``(tenant, document, version)`` of each ready version of a document
-    the snapshot holds and has not deleted: its manifest is required. Read
-    from the snapshot's own queue, and from the Postgres queue's ready
-    versions recorded beside a SQLite catalog (*ready_versions*): with the
-    queue elsewhere the snapshot has no jobs, and a promotion alone let a
-    backup verify with a ready document's only manifest gone."""
-    ready: set[tuple[str, str, str]] = set()
-    if conn.execute("SELECT 1 FROM sqlite_master WHERE name='document_jobs'").fetchone():
-        ready |= {(str(t), str(d), str(v)) for t, d, v in conn.execute(
-            """SELECT DISTINCT j.tenant_id, j.document_id, j.version_id
-               FROM document_jobs j JOIN documents d
-                 ON d.id=j.document_id AND d.tenant_id=j.tenant_id
-               WHERE j.state='ready' AND d.deleted_at IS NULL"""
-        )}
+def _live_versions(conn: sqlite3.Connection) -> set[tuple[str, str, str]]:
+    """``(tenant, document, version)`` of every version of a document the
+    snapshot has not deleted."""
+    return {(str(t), str(d), str(v)) for t, d, v in conn.execute(
+        """SELECT v.tenant_id, v.document_id, v.id FROM document_versions v
+           JOIN documents d ON d.id=v.document_id AND d.tenant_id=v.tenant_id
+           WHERE d.deleted_at IS NULL"""
+    )}
+
+
+def _ready_in_snapshot(conn: sqlite3.Connection, ready_versions: ReadyVersions | None) -> ReadyVersions:
+    """Each ready version of a document the snapshot holds and has not
+    deleted, and the digest its ready job recorded: its manifest is
+    required, and must be those bytes. Read from the snapshot's own queue,
+    and from the Postgres queue's ready versions recorded beside a SQLite
+    catalog (*ready_versions*): with the queue elsewhere the snapshot has no
+    jobs, and a promotion alone let a backup verify with a ready document's
+    only manifest gone."""
+    ready: ReadyVersions = dict(_snapshot_ready(conn) or {})
     if ready_versions:
-        live = {(str(t), str(d), str(v)) for t, d, v in conn.execute(
-            """SELECT v.tenant_id, v.document_id, v.id FROM document_versions v
-               JOIN documents d ON d.id=v.document_id AND d.tenant_id=v.tenant_id
-               WHERE d.deleted_at IS NULL"""
-        )}
-        ready |= live & set(ready_versions)
+        live = _live_versions(conn)
+        for key, sha in ready_versions.items():
+            if key in live and (key not in ready or (sha and not ready[key])):
+                ready[key] = sha
     return ready
 
 
@@ -537,37 +653,46 @@ def verify_document_backup(
     *, backup_dir: str | Path, checksums: dict[str, str] | None = None,
     promoted_versions: set[str] | None = None,
     damaged_at_backup: list[str] | None = None,
-    ready_versions: set[tuple[str, str, str]] | None = None,
+    ready_versions: ReadyVersions | None = None,
+    inventory: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Verify every referenced blob is present in the backup with right checksum.
 
     If ``checksums`` is not supplied it is read from the backup's
-    ``manifest.json``, with the promotions and ready versions a Postgres
-    queue held at backup time (``promoted_versions``, ``ready_versions``) and
-    the files that did not match their digest when copied
-    (``damaged_at_backup``). A blob's recorded checksum must be the digest
-    it is named by (the catalog's, :func:`damaged_entries`). Returns
-    ``{"ok": bool, "checked": int, "missing": [...], "corrupt": [...]}``.
+    ``manifest.json``, with the queue inventory it recorded -- its backend,
+    the promotions and ready versions a Postgres queue held at backup time
+    (``promoted_versions``, ``ready_versions``), bound to the snapshot
+    (:func:`_queue_inventory_digest`; recheck 3, D5: fails closed when any is
+    missing, or the binding or the snapshot contradicts it) -- and the files
+    that did not match their digest when copied (``damaged_at_backup``).
+    *inventory*: the one the backup is about to record, checked the same
+    way. A blob's recorded checksum must be the digest it is named by (the
+    catalog's, :func:`damaged_entries`); a ready version's manifest must be
+    the bytes its ready job recorded. Returns ``{"ok": bool, "checked": int,
+    "missing": [...], "corrupt": [...], "invalid_inventory": [...]}``.
     """
     out = Path(backup_dir).resolve()
     invalid_inventory: list[str] = []
+    jobs_backend: str | None = None
+    if inventory is not None:
+        invalid_inventory += _inventory_problems(inventory)
+        jobs_backend = inventory.get("jobs_backend")
     if checksums is None:
         manifest_path = out / "manifest.json"
         if manifest_path.is_file():
             try:
                 stored = json.loads(manifest_path.read_text(encoding="utf-8"))
                 checksums = stored["checksums"]
-                if stored.get("jobs_backend") == "postgres" and (
-                        stored.get("promoted_versions") is None or stored.get("ready_versions") is None):
-                    # The queue was elsewhere: which sources left quarantine and
-                    # which versions were ready is known only from what the
-                    # backup recorded of it. Without that the snapshot cannot
-                    # say what is required (recheck 2, D5): unverifiable.
-                    invalid_inventory.append("queue_inventory_missing")
-                if promoted_versions is None and stored.get("promoted_versions") is not None:
+                # The queue was elsewhere, or in the snapshot: which, and what
+                # it held, is known only from what the backup recorded, bound
+                # to its snapshot. Without that the snapshot cannot say what
+                # is required: unverifiable (recheck 2 and 3, D5).
+                invalid_inventory += _inventory_problems(stored)
+                jobs_backend = stored.get("jobs_backend")
+                if promoted_versions is None and isinstance(stored.get("promoted_versions"), list):
                     promoted_versions = {str(v) for v in stored["promoted_versions"]}
-                if ready_versions is None and stored.get("ready_versions") is not None:
-                    ready_versions = {(str(t), str(d), str(v)) for t, d, v in stored["ready_versions"]}
+                if ready_versions is None and isinstance(stored.get("ready_versions"), list):
+                    ready_versions = _inventory_of(stored["ready_versions"])
                 if damaged_at_backup is None:
                     damaged_at_backup = [str(rel) for rel in stored.get("damaged_at_backup") or []]
             except (ValueError, OSError, KeyError, TypeError):
@@ -599,17 +724,32 @@ def verify_document_backup(
                 if (places := object_places(blob_rels, tenant, kind, sha)) is not None
             }
             conn = _open_snapshot(db_path)
+            recorded: dict[tuple[str, ...], str] = {}
             try:
-                for tenant, doc, ver in _ready_in_snapshot(conn, ready_versions):
+                own = _snapshot_ready(conn)
+                if jobs_backend == "sqlite" and own is None and _live_versions(conn):
+                    # Said to be in the snapshot, and the snapshot holds live
+                    # versions and no queue: a lost or wrong marker.
+                    invalid_inventory.append("queue_not_in_snapshot")
+                elif jobs_backend == "sqlite" and ready_versions is not None and own is not None and (
+                        ready_versions != own):
+                    invalid_inventory.append("queue_inventory_mismatch")
+                for (tenant, doc, ver), sha in _ready_in_snapshot(conn, ready_versions).items():
                     places = object_places(manifest_rels, tenant, doc, ver)
                     if places is not None:
                         required.add(places)
+                        if sha:
+                            recorded[places] = sha
             finally:
                 conn.close()
             for candidates in sorted(required):
                 rel = next((c for c in candidates if c in checksums), candidates[0])
                 if rel not in checksums:
                     invalid_inventory.append("required_object_not_checksummed:" + rel)
+                elif candidates in recorded and checksums[rel] != recorded[candidates]:
+                    # Held, whole and consistent with itself, but not the
+                    # parse its ready job recorded (recheck 3).
+                    corrupt.append(rel)
                 if not (out / rel).is_file():
                     missing.append(rel)
         except (sqlite3.Error, OSError, ValueError):
@@ -626,9 +766,10 @@ def verify_document_backup(
         damage = held_object_damage(out, rel, expected)
         if damage == "missing":
             missing.append(rel)
-        elif damage is not None:
+        elif damage is not None and rel not in corrupt:
             corrupt.append(rel)
     corrupt += [rel for rel in [*damaged_entries(checksums), *(damaged_at_backup or [])] if rel not in corrupt]
+    invalid_inventory = list(dict.fromkeys(invalid_inventory))
     return {
         "ok": not missing and not corrupt and not invalid_inventory,
         "checked": len(checksums),
@@ -645,7 +786,11 @@ def _prune_old(dest_dir: Path, *, retention: int) -> int:
     not counted against the retention, but one OLDER than the oldest
     verified backup kept is removed with the rest (2026-11, FA-204): it can
     be no better recovery point than the backups kept, and nothing ever
-    removed it. With no verified backup at all, nothing is removed.
+    removed it -- once the retention's count of verified backups is kept.
+    Before (an upgrade whose rule an older build's backups no longer meet,
+    recheck 3), they stay: the first backup of a new rule never removes
+    every older recovery point at once. With no verified backup at all,
+    nothing is removed.
     """
     parent = dest_dir.resolve()
     folders = [p for p in dest_dir.glob("document-store-*")
@@ -654,7 +799,7 @@ def _prune_old(dest_dir: Path, *, retention: int) -> int:
     dirs = sorted(verified, key=lambda p: p.stat().st_mtime, reverse=True)
     keep = dirs[:max(1, int(retention))]
     stale_dirs = dirs[len(keep):]
-    if keep:
+    if keep and len(keep) >= max(1, int(retention)):
         oldest_kept = min(p.stat().st_mtime for p in keep)
         stale_dirs += [p for p in folders if p not in verified and p.stat().st_mtime < oldest_kept]
     deleted = 0

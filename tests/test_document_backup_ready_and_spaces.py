@@ -106,6 +106,9 @@ def test_control_a_spaces_own_promotion_requires_its_original(svc, tmp_path, mon
 
 def _mixed(svc, monkeypatch, *, keep_manifest: bool):
     seeded = seed_document(svc, tenant_id="default", owner="owner", marker="ready before the backup")
+    # What its ready transition recorded of the published parse: the queue's.
+    recorded = svc.jobs.get(tenant_id="default", job_id=seeded.job_id).manifest_sha256
+    assert recorded
     root = svc.storage.root
     svc.close()
     # The queue is in Postgres: the catalog file holds no jobs.
@@ -119,7 +122,7 @@ def _mixed(svc, monkeypatch, *, keep_manifest: bool):
     monkeypatch.setattr("kazma_core.documents.config.get_document_storage_root", lambda: root)
     monkeypatch.setattr(backup, "promoted_versions_from_postgres", lambda _dsn: {seeded.version_id})
     monkeypatch.setattr(backup, "_ready_versions_from_postgres",
-                        lambda _dsn: {("default", seeded.document_id, seeded.version_id)}, raising=False)
+                        lambda _dsn: {("default", seeded.document_id, seeded.version_id): recorded})
     return seeded
 
 
