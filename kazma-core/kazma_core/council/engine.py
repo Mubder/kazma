@@ -1,0 +1,785 @@
+"""Start, drive, pause, continue, stop and close a council.
+
+One driver per council, in this process (:class:`_Driver`). It asks
+``council.steps.next_step`` for the next step after every change, works it
+out from the stored rows alone, and does it:
+
+* the **opening** (round 1): every active seat answers alone, in parallel,
+  at most :data:`OPENING_AT_ONCE` calls at once and :data:`PER_PROVIDER` per
+  provider (1 for a model on this computer);
+* each later **round**: one seat at a time, in a rotating order;
+* the person's **direct question** to one seat: answered in a second lane,
+  outside the round, while the round goes on (or while it is paused);
+* the **closing**: each active seat's final view, paid for from the start.
+
+Holding a council is one compare-and-set on its row (``store.resume`` and
+``store.create_council``'s token), so two tabs pressing Continue start one
+driver. A Stop pauses it and cuts the turn being written; Continue asks
+that turn again, once. A restart does the same: the turn the dead process
+was writing is cut, the council waits for Continue.
+
+Spending: each call reserves its worst case before it is sent
+(``store.begin_turn``); at the cap the council pauses and asks the person
+(raise it, close now, or stop). The person who started a council pays: their
+daily limit, their allowed models and their own keys apply to every call
+(``resilient_chat`` under their bound scope), and the install's daily limit
+is asked before each call.
+
+Nothing from a council enters memory or lessons: no call here writes to
+either, and no tool is given to a seat.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import threading
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+from kazma_core.council import points, prompts, spend, steps, store
+from kazma_core.council.seat import SeatRefused, bind_seat, call_seat, check_seat, price_of
+
+__all__ = ["CouncilRefused", "INSTALL_COUNCILS", "close", "continue_council", "delete", "read",
+           "listing", "rest", "running", "say", "start", "stop"]
+
+logger = logging.getLogger(__name__)
+
+#: How many councils the install drives at once; a space's own share is the
+#: ``councils`` limit (``spaces.space_limits``).
+INSTALL_COUNCILS = 2
+OPENING_AT_ONCE = 4
+PER_PROVIDER = 2
+LOCAL_AT_ONCE = 1
+MIN_SEATS = 2
+MAX_SEATS = 9
+LETTERS = "ABCDEFGHI"
+SUBJECT_MAX = 4000
+SAY_MAX = 4000
+ROUND_CHOICES = (0, 3, 6, 10)
+#: How long the driver sleeps when nothing wakes it, before looking again.
+_IDLE_LOOK_S = 30.0
+
+
+class CouncilRefused(Exception):
+    """Refused before anything was done. ``code`` is for the page;
+    ``detail`` names a seat or a share where there is one."""
+
+    def __init__(self, code: str, message: str = "", **detail: Any) -> None:
+        super().__init__(message or code)
+        self.code = code
+        self.detail = detail
+
+
+@dataclass
+class _Driver:
+    council_id: str
+    tenant: str
+    asker: str
+    token: str
+    wake: asyncio.Event = field(default_factory=asyncio.Event)
+    task: asyncio.Task[Any] | None = None
+    lanes: dict[str, asyncio.Task[Any]] = field(default_factory=dict)
+    slots: dict[str, asyncio.Semaphore] = field(default_factory=dict)
+    release_share: Callable[[], None] | None = None
+
+
+_DRIVERS: dict[str, _Driver] = {}
+_share_lock = threading.Lock()
+_install_held: set[str] = set()
+_space_held: dict[str, int] = {}
+_person_held: dict[tuple[str, str], int] = {}
+
+
+def running(council_id: str) -> bool:
+    """A driver of this process holds the council now."""
+    d = _DRIVERS.get(council_id)
+    return d is not None and d.task is not None and not d.task.done()
+
+
+def councils_running_in(space_id: str) -> int:
+    """How many councils *space_id* drives now, in this process."""
+    with _share_lock:
+        return _space_held.get(space_id, 0)
+
+
+def _scope() -> tuple[str, str]:
+    from kazma_core.spaces.scope import require_scope
+
+    s = require_scope()
+    return s.space_id, s.asker
+
+
+# ── The share of work ───────────────────────────────────────────────────
+
+
+async def _take_share(council_id: str, space: str, person: str) -> Callable[[], None]:
+    """Count one running council for the install, the space and the person,
+    or refuse: the install drives :data:`INSTALL_COUNCILS`, a space its
+    ``councils`` limit, a person of a shared space half of it."""
+    from kazma_core.spaces.fairness import shares
+    from kazma_core.spaces.identity import IdentityUnavailable
+    from kazma_core.spaces.space_limits import share_refusal
+
+    try:
+        cap = await asyncio.to_thread(shares, "councils", space)
+    except IdentityUnavailable as exc:
+        raise CouncilRefused("unavailable", "Accounts cannot be read right now.") from exc
+    with _share_lock:
+        if len(_install_held) >= INSTALL_COUNCILS:
+            raise CouncilRefused("limit", f"Kazma already runs {INSTALL_COUNCILS} councils at once; "
+                                          "try again when one ends.")
+        held = _space_held.get(space, 0)
+        mine = _person_held.get((space, person), 0)
+        refused = share_refusal("councils", held, cap, person=person,
+                                person_running=mine) if cap is not None else None
+        if refused:
+            raise CouncilRefused("limit", refused)
+        _install_held.add(council_id)
+        _space_held[space] = held + 1
+        _person_held[(space, person)] = mine + 1
+    released = threading.Event()
+
+    def release() -> None:
+        if released.is_set():
+            return
+        released.set()
+        with _share_lock:
+            _install_held.discard(council_id)
+            left = _space_held.get(space, 0) - 1
+            if left > 0:
+                _space_held[space] = left
+            else:
+                _space_held.pop(space, None)
+            left = _person_held.get((space, person), 0) - 1
+            if left > 0:
+                _person_held[(space, person)] = left
+            else:
+                _person_held.pop((space, person), None)
+
+    return release
+
+
+async def _admit(space: str, asker: str) -> None:
+    """Council's admission (Spaces S2-11): a person without the Council
+    switch, or one who may no longer act in the space, starts nothing and
+    continues nothing."""
+    from kazma_core.spaces.features import work_refusal
+    from kazma_core.spaces.identity import IdentityUnavailable
+
+    try:
+        refused = await asyncio.to_thread(work_refusal, "council", asker, space=space)
+    except IdentityUnavailable as exc:
+        raise CouncilRefused("unavailable", "Accounts cannot be read right now.") from exc
+    if refused:
+        raise CouncilRefused("feature_off", refused)
+
+
+def _install_over() -> bool:
+    from kazma_core.agent.turn_token_budget import daily_limit_check
+
+    return bool(daily_limit_check().get("over"))
+
+
+# ── Starting ────────────────────────────────────────────────────────────
+
+
+def split(ref: Any) -> tuple[str, str]:
+    """``(provider, model)`` of a seat chosen as ``{"provider", "model"}`` or
+    as a ``provider:model`` reference; ``("", ...)`` when no provider row has
+    that name. Blocking (the registry)."""
+    if isinstance(ref, dict):
+        return str(ref.get("provider") or "").strip(), str(ref.get("model") or "").strip()
+    from kazma_core.model_refs import split_ref
+    from kazma_core.model_registry import get_model_registry
+
+    names = [str(p.get("name") or "") for p in get_model_registry().list_providers()]
+    return split_ref(str(ref or ""), names)
+
+
+async def _seat_prices(seats: list[tuple[str, str]]) -> list[spend.Price | None]:
+    prices: list[spend.Price | None] = []
+    for provider, model in seats:
+        registry, client = await asyncio.to_thread(bind_seat, provider, model)
+        try:
+            prices.append(price_of(client))
+        finally:
+            await registry.release_client(client)
+    return prices
+
+
+def _bounded_cap(cap_usd: Any, cap_tokens: Any) -> tuple[float, int]:
+    try:
+        usd = float(spend.DEFAULT_CAP_USD if cap_usd in (None, "") else cap_usd)
+        tokens = int(spend.DEFAULT_CAP_TOKENS if cap_tokens in (None, "") else cap_tokens)
+    except (TypeError, ValueError) as exc:
+        raise CouncilRefused("bad_cap") from exc
+    if not (0 < usd <= spend.MAX_CAP_USD) or not (0 < tokens <= spend.MAX_CAP_TOKENS):
+        raise CouncilRefused("bad_cap")
+    return usd, tokens
+
+
+async def start(*, subject: str, seats: list[Any], max_rounds: int = 0, cap_usd: Any = None,
+                cap_tokens: Any = None, sealed_view: str = "") -> str:
+    """Check everything, write the council and start its opening. Returns
+    its id; :class:`CouncilRefused` before anything is written."""
+    space, asker = _scope()
+    subject = str(subject or "").strip()
+    if not subject:
+        raise CouncilRefused("no_subject")
+    if len(subject) > SUBJECT_MAX or len(str(sealed_view or "")) > SUBJECT_MAX:
+        raise CouncilRefused("too_long")
+    chosen = [await asyncio.to_thread(split, s) for s in seats or []]
+    if any(not p or not m for p, m in chosen):
+        raise CouncilRefused("bad_seat")
+    if len(set(chosen)) != len(chosen):
+        raise CouncilRefused("same_model_twice")
+    if not MIN_SEATS <= len(chosen) <= MAX_SEATS:
+        raise CouncilRefused("seat_count")
+    try:
+        rounds = int(max_rounds or 0)
+    except (TypeError, ValueError) as exc:
+        raise CouncilRefused("bad_rounds") from exc
+    if rounds not in ROUND_CHOICES:
+        raise CouncilRefused("bad_rounds")
+    usd, tokens = _bounded_cap(cap_usd, cap_tokens)
+    await _admit(space, asker)
+    for i, (provider, model) in enumerate(chosen):
+        try:
+            await asyncio.to_thread(check_seat, provider, model)
+        except SeatRefused as exc:
+            raise CouncilRefused("seat_refused", exc.code, seat=LETTERS[i], provider=provider,
+                                 model=model, why=exc.code) from exc
+    if await asyncio.to_thread(_install_over):
+        raise CouncilRefused("daily_limit")
+    try:
+        prices = await _seat_prices(chosen)
+    except SeatRefused as exc:
+        raise CouncilRefused("seat_refused", exc.code, why=exc.code) from exc
+    reserve_usd, reserve_tokens = spend.close_reserve(prices, prompts.close_prompt_bound())
+    if usd <= reserve_usd or tokens <= reserve_tokens:
+        raise CouncilRefused("cap_too_low", need_usd=round(reserve_usd, 4), need_tokens=reserve_tokens)
+    council_id = "c" + uuid.uuid4().hex[:12]
+    release = await _take_share(council_id, space, asker)
+    try:
+        language = prompts.language_of(subject)
+        labels = await asyncio.to_thread(_labels, chosen)
+        token = store.new_driver_token()
+        await asyncio.to_thread(
+            store.create_council, tenant=space, asker=asker, council_id=council_id,
+            title=_title(subject), subject=subject, language=language,
+            seats=[{"letter": LETTERS[i], "provider": p, "model": m, "label": labels[i]}
+                   for i, (p, m) in enumerate(chosen)],
+            max_rounds=rounds, cap_usd=usd, cap_tokens=tokens, close_reserve_usd=reserve_usd,
+            close_reserve_tokens=reserve_tokens, sealed_view=str(sealed_view or "").strip(),
+            settings={"stage": 1, "tools": [], "web": False}, driver=token)
+    except BaseException:
+        release()
+        raise
+    _launch(council_id, space, asker, token, release)
+    return council_id
+
+
+def _title(subject: str) -> str:
+    line = subject.strip().splitlines()[0] if subject.strip() else ""
+    return line if len(line) <= 120 else line[:119].rstrip() + "…"
+
+
+def _labels(chosen: list[tuple[str, str]]) -> list[str]:
+    """Each seat's name for the person: the model as its provider lists it."""
+    return [m for _p, m in chosen]
+
+
+def _launch(council_id: str, space: str, asker: str, token: str,
+            release: Callable[[], None] | None) -> _Driver:
+    from kazma_core.background import spawn_background
+
+    d = _Driver(council_id=council_id, tenant=space, asker=asker, token=token, release_share=release)
+    _DRIVERS[council_id] = d
+    d.task = spawn_background(_drive(d), name=f"council:{council_id}")
+    return d
+
+
+# ── Driving ─────────────────────────────────────────────────────────────
+
+
+async def _drive(d: _Driver) -> None:
+    from kazma_core.spaces.scope import bind_scope
+
+    with bind_scope(d.tenant, d.asker):
+        try:
+            await _loop(d)
+        except asyncio.CancelledError:
+            await _cancel_lanes(d)
+            await asyncio.shield(asyncio.to_thread(store.release_driver, d.council_id, d.token,
+                                                   pause_reason="interrupted"))
+            raise
+        except store.NotDriver:
+            await _cancel_lanes(d)
+        except Exception:
+            logger.exception("[council] the driver of %s failed", d.council_id)
+            await _cancel_lanes(d)
+            await asyncio.to_thread(store.release_driver, d.council_id, d.token, pause_reason="error")
+        finally:
+            if _DRIVERS.get(d.council_id) is d:
+                _DRIVERS.pop(d.council_id, None)
+            if d.release_share is not None:
+                d.release_share()
+
+
+async def _cancel_lanes(d: _Driver) -> None:
+    from kazma_core.bounded_cancel import cancel_and_wait
+
+    for name, task in list(d.lanes.items()):
+        if not task.done():
+            await cancel_and_wait(task, what=f"council {d.council_id} {name}", timeout=5.0)
+    d.lanes.clear()
+
+
+def _spawn_lane(d: _Driver, name: str, coro: Any) -> None:
+    from kazma_core.background import spawn_background
+
+    task = spawn_background(coro, name=f"council:{d.council_id}:{name}")
+    task.add_done_callback(lambda _t: d.wake.set())
+    d.lanes[name] = task
+
+
+#: Looks in a row that changed nothing and started nothing before the
+#: driver gives up and pauses the council (a safety valve, never expected).
+_IDLE_LOOKS = 4
+
+
+async def _loop(d: _Driver) -> None:
+    idle = 0
+    while True:
+        for name, task in list(d.lanes.items()):
+            if task.done():
+                d.lanes.pop(name)
+                if not task.cancelled() and task.exception() is not None:
+                    raise task.exception()  # type: ignore[misc]
+        state = await asyncio.to_thread(store.load_state, d.tenant, d.asker, d.council_id)
+        if state is None:
+            return
+        council = state["council"]
+        if council["driver"] != d.token or council["status"] in ("done", "cancelled", "failed"):
+            return
+        if "direct" not in d.lanes:
+            pending = steps.pending_direct(state)
+            if pending:
+                question_id, letter = pending[0]
+                _spawn_lane(d, "direct", _direct(d, question_id, letter))
+        step = None
+        if "round" not in d.lanes and council["status"] in store.LIVE:
+            step = steps.next_step(state)
+            if await _take_step(d, state, step):
+                idle = 0
+                continue
+        if not d.lanes:
+            if council["status"] in store.LIVE:
+                idle += 1
+                if idle >= _IDLE_LOOKS:
+                    raise RuntimeError(f"council {d.council_id} made no progress ({step})")
+                if step is not None and step.kind == "idle":
+                    # A turn left writing with nothing in flight: cut it, so
+                    # it is asked again.
+                    await asyncio.to_thread(store.cut_writing, d.tenant, d.asker, d.council_id,
+                                            note="cut_restart")
+                continue
+            if await asyncio.to_thread(store.let_go_if_idle, d.council_id, d.token):
+                return
+            continue
+        idle = 0
+        d.wake.clear()
+        try:
+            await asyncio.wait_for(d.wake.wait(), timeout=_IDLE_LOOK_S)
+        except asyncio.TimeoutError:
+            pass
+
+
+async def _take_step(d: _Driver, state: dict[str, Any], step: steps.Step) -> bool:
+    """Do *step*. True when the rows changed with nothing left in flight, so
+    the loop looks again at once."""
+    cid, token = d.council_id, d.token
+    if step.kind in ("opening", "close"):
+        _spawn_lane(d, "round", _parallel(d, step))
+        return False
+    if step.kind == "turn":
+        _spawn_lane(d, "round", _turn(d, step.letters[0], step.round, "full"))
+        return False
+    if step.kind == "advance":
+        try:
+            await _admit(d.tenant, d.asker)
+        except CouncilRefused as exc:
+            await asyncio.to_thread(store.pause, cid, exc.code, token=token)
+            return True
+        return await asyncio.to_thread(store.set_round, cid, token, step.round)
+    if step.kind == "closing":
+        return await asyncio.to_thread(store.set_closing, cid, token)
+    if step.kind == "finish":
+        await asyncio.to_thread(store.finish_council, cid, "done", "closed", token=token)
+        return True
+    if step.kind == "pause":
+        return await asyncio.to_thread(store.pause, cid, step.reason, token=token)
+    return False
+
+
+def _slot(d: _Driver, seat: dict[str, Any]) -> asyncio.Semaphore:
+    provider = str(seat["provider"])
+    if provider not in d.slots:
+        d.slots[provider] = asyncio.Semaphore(LOCAL_AT_ONCE if _is_local(provider) else PER_PROVIDER)
+    return d.slots[provider]
+
+
+def _is_local(provider: str) -> bool:
+    from kazma_core.model_registry import get_model_registry
+    from kazma_core.provider_check import exact_row
+
+    try:
+        row = exact_row(get_model_registry(), provider) or {}
+    except Exception:  # an unreadable registry is not a local server
+        return False
+    url = str(row.get("base_url") or "")
+    return any(h in url for h in ("localhost", "127.0.0.1", "[::1]"))
+
+
+async def _parallel(d: _Driver, step: steps.Step) -> None:
+    gate = asyncio.Semaphore(OPENING_AT_ONCE)
+    kind = "opening" if step.kind == "opening" else "close"
+
+    async def one(letter: str) -> None:
+        async with gate:
+            await _turn(d, letter, step.round, kind)
+
+    await asyncio.gather(*(one(letter) for letter in step.letters))
+
+
+async def _direct(d: _Driver, question_id: str, letter: str) -> None:
+    await _turn(d, letter, 0, "direct", question_id=question_id)
+
+
+def _gist(words: str) -> str:
+    for line in (words or "").splitlines():
+        bare = line.strip().strip("#*_>`- ").strip()
+        if bare:
+            return bare if len(bare) <= 200 else bare[:199].rstrip() + "…"
+    return ""
+
+
+def _thinking_shown() -> bool:
+    from kazma_core.agent.show_thinking import show_thinking
+
+    return bool(show_thinking())
+
+
+async def _turn(d: _Driver, letter: str, round_no: int, kind: str, *, question_id: str = "") -> None:
+    """One seat's turn: bind its exact model, build its input, reserve its
+    worst case, ask it, and settle what it said."""
+    from kazma_core.llm_provider import LLMError
+
+    cid, token = d.council_id, d.token
+    state = await asyncio.to_thread(store.load_state, d.tenant, d.asker, cid)
+    if state is None or state["council"]["driver"] != token:
+        return
+    seat = next(s for s in state["seats"] if s["letter"] == letter)
+    if kind == "direct":
+        round_no = int(state["council"]["round"])
+    if await asyncio.to_thread(_install_over):
+        await asyncio.to_thread(store.pause, cid, "daily_limit", token=token)
+        return
+    async with _slot(d, seat):
+        try:
+            registry, client = await asyncio.to_thread(bind_seat, seat["provider"], seat["model"])
+        except SeatRefused as exc:
+            info = await asyncio.to_thread(
+                store.begin_turn, cid, token, kind=kind, round_no=round_no, seat=letter,
+                provider=seat["provider"], model=seat["model"], reserve_usd=0.0, reserve_tokens=0,
+                closing=kind == "close", addressed_to=question_id)
+            if info is not None:
+                await asyncio.to_thread(store.finish_turn, cid, info["id"], state="refused",
+                                        error=exc.code, note="seat_refused", seat_outcome=f"out:{exc.code}")
+            return
+        try:
+            await _ask(d, state, seat, client, round_no, kind, question_id, LLMError)
+        finally:
+            await registry.release_client(client)
+
+
+async def _ask(d: _Driver, state: dict[str, Any], seat: dict[str, Any], client: Any, round_no: int,
+               kind: str, question_id: str, llm_error: type[Exception]) -> None:
+    cid, token, letter = d.council_id, d.token, str(seat["letter"])
+    summaries = points.point_summaries(state["points"], state["positions"], state["seats"])
+    read_up_to = max((int(m["seq"]) for m in state["messages"]), default=0)
+    n = len(state["seats"])
+    if kind == "opening":
+        messages, max_tokens = prompts.opening_messages(state["council"], letter, n), spend.FULL_MAX_TOKENS
+    elif kind == "close":
+        messages, max_tokens = prompts.close_messages(state, summaries, letter), spend.CLOSE_MAX_TOKENS
+    elif kind == "direct":
+        question = next((m["text"] for m in state["messages"] if m["id"] == question_id), "")
+        messages = prompts.direct_messages(state, summaries, letter, question, read_up_to)
+        max_tokens = spend.DIRECT_MAX_TOKENS
+    else:
+        messages = prompts.turn_messages(state, summaries, letter, round_no, read_up_to)
+        max_tokens = spend.FULL_MAX_TOKENS
+    price = price_of(client)
+    usd, tokens = spend.reservation(price, prompts.prompt_chars(messages), max_tokens)
+    info = await asyncio.to_thread(
+        store.begin_turn, cid, token, kind=kind, round_no=round_no, seat=letter,
+        provider=seat["provider"], model=seat["model"], reserve_usd=usd, reserve_tokens=tokens,
+        closing=kind == "close", addressed_to=question_id)
+    if info is None:
+        await asyncio.to_thread(store.pause, cid, "cap", token=token)
+        return
+    try:
+        answer = await call_seat(client, messages, council_id=cid, message_id=info["id"],
+                                 max_tokens=max_tokens,
+                                 work="council_close" if kind == "close" else "council_seat")
+    except asyncio.CancelledError:
+        raise
+    except llm_error as exc:
+        await _settle_error(d, info["id"], exc)
+        return
+    except Exception as exc:  # a fault of the call: the seat missed its turn
+        logger.warning("[council] seat %s of %s failed: %s", letter, cid, type(exc).__name__)
+        await asyncio.to_thread(store.finish_turn, cid, info["id"], state="failed",
+                                error=type(exc).__name__, seat_outcome="miss")
+        return
+    await _settle_answer(d, state, info["id"], kind, answer, price)
+
+
+async def _settle_error(d: _Driver, message_id: str, exc: Exception) -> None:
+    from kazma_core.errors import safe_error
+
+    cid = d.council_id
+    kind = str(getattr(exc, "kind", "") or "")
+    if kind == "daily_limit":
+        await asyncio.to_thread(store.cut_message, cid, message_id, note="daily_limit")
+        await asyncio.to_thread(store.pause, cid, "daily_limit", token=d.token)
+        return
+    detail = safe_error(exc)
+    if kind in ("model_not_allowed", "owner_environment"):
+        await asyncio.to_thread(store.finish_turn, cid, message_id, state="refused", error=detail,
+                                note=kind, seat_outcome=f"out:{kind}")
+    elif "refus" in kind:
+        await asyncio.to_thread(store.finish_turn, cid, message_id, state="refused", error=detail,
+                                note="provider_refused", seat_outcome="miss")
+    else:
+        await asyncio.to_thread(store.finish_turn, cid, message_id, state="failed", error=detail,
+                                note=kind or "no_answer", seat_outcome="miss")
+
+
+async def _settle_answer(d: _Driver, state: dict[str, Any], message_id: str, kind: str,
+                         answer: Any, price: spend.Price | None) -> None:
+    cid = d.council_id
+    if kind in ("opening", "full"):
+        words, items, found = points.parse_positions(answer.text)
+    else:
+        words, items, found = answer.text.strip(), [], True
+    final_kind = None
+    notes = []
+    if kind == "full" and prompts.is_nothing_new(words):
+        final_kind, words = "short", ""
+    elif not found and kind in ("opening", "full"):
+        notes.append("no_positions")
+    if words and len(words) > 40 and prompts.language_of(words) != state["council"]["language"]:
+        notes.append("wrong_language")
+    if answer.finish_reason == "length":
+        notes.append("cut_by_length")
+    cost = answer.cost_usd
+    if cost is None and price is not None:
+        cost = spend.cost_of(price, answer.tokens_in, answer.tokens_out)
+    thinking = answer.thinking if answer.thinking and await asyncio.to_thread(_thinking_shown) else ""
+    await asyncio.to_thread(
+        store.finish_turn, cid, message_id, state="done", kind=final_kind, text=words, gist=_gist(words),
+        thinking=thinking, note=",".join(notes), model_answered=answer.model_answered,
+        tokens_in=answer.tokens_in, tokens_out=answer.tokens_out, cost_usd=cost, items=items,
+        seat_outcome="ok")
+
+
+# ── What the person does ────────────────────────────────────────────────
+
+
+async def _settled_state(council_id: str) -> tuple[str, str, dict[str, Any]]:
+    space, asker = _scope()
+    if not running(council_id):
+        await asyncio.to_thread(store.settle_orphans, space, asker, council_id)
+    state = await asyncio.to_thread(store.load_state, space, asker, council_id)
+    if state is None:
+        raise CouncilRefused("not_found")
+    return space, asker, state
+
+
+async def say(council_id: str, text: str, to: str = "all") -> dict[str, Any]:
+    """Save the person's words at once. To everyone: the next speaker reads
+    them, nobody is interrupted. To one seat: it answers outside the round."""
+    from kazma_core.spaces.scope import require_scope
+
+    text = str(text or "").strip()
+    if not text:
+        raise CouncilRefused("empty")
+    if len(text) > SAY_MAX:
+        raise CouncilRefused("too_long")
+    space, asker, state = await _settled_state(council_id)
+    to = str(to or "all")
+    if to != "all":
+        seat = next((s for s in state["seats"] if s["letter"] == to), None)
+        if seat is None or seat["status"] == "out":
+            raise CouncilRefused("bad_seat")
+    saved = await asyncio.to_thread(store.add_me_message, space, asker, council_id, text=text, to=to,
+                                    author=require_scope().asker)
+    if saved is None:
+        raise CouncilRefused("ended")
+    d = _DRIVERS.get(council_id)
+    if d is not None and running(council_id):
+        d.wake.set()
+    elif to != "all":
+        await _drive_direct_only(council_id, space, asker)
+    return saved
+
+
+async def _drive_direct_only(council_id: str, space: str, asker: str) -> None:
+    """A paused council answers a direct question: a driver that answers it
+    and lets go, leaving the council paused."""
+    token = store.new_driver_token()
+    if not await asyncio.to_thread(store.claim_driver, space, asker, council_id, token):
+        return
+    try:
+        release = await _take_share(council_id, space, asker)
+    except CouncilRefused:
+        await asyncio.to_thread(store.release_driver, council_id, token)
+        return
+    _launch(council_id, space, asker, token, release)
+
+
+async def stop(council_id: str) -> None:
+    """Stop: the council pauses, the turn being written is cut (what it had
+    written is not kept) and that seat speaks again first on Continue."""
+    space, asker, _state = await _settled_state(council_id)
+    await asyncio.to_thread(_pause_owned, space, asker, council_id, "person")
+    d = _DRIVERS.get(council_id)
+    if d is not None and d.task is not None and not d.task.done():
+        from kazma_core.bounded_cancel import cancel_and_wait
+
+        await cancel_and_wait(d.task, what=f"council {council_id}", timeout=10.0)
+    await asyncio.to_thread(store.cut_writing, space, asker, council_id, note="cut_stop")
+
+
+def _pause_owned(space: str, asker: str, council_id: str, reason: str) -> bool:
+    if store.load_state(space, asker, council_id) is None:
+        return False
+    return store.pause(council_id, reason)
+
+
+async def continue_council(council_id: str, *, cap_usd: Any = None, cap_tokens: Any = None,
+                           closing: bool = False) -> None:
+    """Continue a paused council (raising its cap when given). One
+    compare-and-set: a second press, from another tab, is refused ``busy``."""
+    space, asker, state = await _settled_state(council_id)
+    council = state["council"]
+    if council["status"] != "paused":
+        raise CouncilRefused("busy" if council["status"] in store.LIVE else "ended")
+    new_usd = new_tokens = None
+    if cap_usd not in (None, "") or cap_tokens not in (None, ""):
+        new_usd, new_tokens = _bounded_cap(cap_usd if cap_usd not in (None, "") else council["cap_usd"],
+                                           cap_tokens if cap_tokens not in (None, "") else council["cap_tokens"])
+    await _admit(space, asker)
+    if await asyncio.to_thread(_install_over):
+        raise CouncilRefused("daily_limit")
+    existing = _DRIVERS.get(council_id)
+    own = existing.token if existing is not None and running(council_id) else ""
+    if own:
+        if not await asyncio.to_thread(store.resume, space, asker, council_id, own, own=own,
+                                       cap_usd=new_usd, cap_tokens=new_tokens, closing=closing):
+            raise CouncilRefused("busy")
+        existing.wake.set()  # type: ignore[union-attr]
+        return
+    release = await _take_share(council_id, space, asker)
+    token = store.new_driver_token()
+    try:
+        resumed = await asyncio.to_thread(store.resume, space, asker, council_id, token,
+                                          cap_usd=new_usd, cap_tokens=new_tokens, closing=closing)
+    except BaseException:
+        release()
+        raise
+    if not resumed:
+        release()
+        raise CouncilRefused("busy")
+    _launch(council_id, space, asker, token, release)
+
+
+async def close(council_id: str, *, final_views: bool = True) -> None:
+    """Close the council. With *final_views*, each active seat gives its
+    final view (paid from the part kept back); without, it ends here and
+    everything said is kept."""
+    space, asker, state = await _settled_state(council_id)
+    status = state["council"]["status"]
+    if status in ("done", "cancelled", "failed"):
+        raise CouncilRefused("ended")
+    if not final_views:
+        d = _DRIVERS.get(council_id)
+        if d is not None and d.task is not None and not d.task.done():
+            from kazma_core.bounded_cancel import cancel_and_wait
+
+            await asyncio.to_thread(_pause_owned, space, asker, council_id, "person")
+            await cancel_and_wait(d.task, what=f"council {council_id}", timeout=10.0)
+        await asyncio.to_thread(store.finish_council, council_id, "cancelled", "ended_by_person",
+                                tenant=space, asker=asker)
+        return
+    if status == "paused":
+        await continue_council(council_id, closing=True)
+        return
+    await asyncio.to_thread(store.ask_to_close, space, asker, council_id)
+    d = _DRIVERS.get(council_id)
+    if d is not None:
+        d.wake.set()
+
+
+async def rest(council_id: str, letter: str, resting: bool) -> None:
+    """Rest a seat (it stops speaking and costing) or bring it back."""
+    space, asker, _state = await _settled_state(council_id)
+    if not await asyncio.to_thread(store.set_seat, space, asker, council_id, letter, resting=resting):
+        raise CouncilRefused("bad_seat")
+    d = _DRIVERS.get(council_id)
+    if d is not None:
+        d.wake.set()
+
+
+async def delete(council_id: str) -> None:
+    """Delete the council and every row of it. A running one is stopped
+    first."""
+    space, asker = _scope()
+    if await asyncio.to_thread(store.load_state, space, asker, council_id) is None:
+        raise CouncilRefused("not_found")
+    d = _DRIVERS.get(council_id)
+    if d is not None and d.task is not None and not d.task.done():
+        from kazma_core.bounded_cancel import cancel_and_wait
+
+        await asyncio.to_thread(_pause_owned, space, asker, council_id, "person")
+        await cancel_and_wait(d.task, what=f"council {council_id}", timeout=10.0)
+    if not await asyncio.to_thread(store.delete_council, space, asker, council_id):
+        raise CouncilRefused("not_found")
+
+
+async def read(council_id: str, *, after: int = 0) -> dict[str, Any] | None:
+    """The council as the page reads it (``council.view``), or None for one
+    that is not this person's in this space. Writes nothing."""
+    from kazma_core.council import view
+
+    space, asker = _scope()
+    state = await asyncio.to_thread(store.load_state, space, asker, council_id)
+    if state is None:
+        return None
+    shown = await asyncio.to_thread(_thinking_shown)
+    return view.page_state(state, after=after, thinking_shown=shown, running=running(council_id))
+
+
+async def listing() -> list[dict[str, Any]]:
+    """This person's councils in this space, newest first."""
+    from kazma_core.council import view
+
+    space, asker = _scope()
+    rows = await asyncio.to_thread(store.list_councils, space, asker)
+    return [view.list_row(r) for r in rows]
+

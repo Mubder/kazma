@@ -1,0 +1,834 @@
+"""The council store: the only writer to ``council.db``.
+
+A council is several models discussing one subject for one person, with
+the person as the tenth seat ("Me"). Every message is its own row, carrying
+the seat, the provider, the model asked for and the model that answered.
+Progress is never held only in memory: the driver (``council.engine``)
+works out its next step from these rows alone (``council.steps``), so a
+restart loses nothing already said.
+
+Every table carries ``tenant_id`` (the space) and ``asker`` (the person who
+started the council). Every read and write here names both: a council of
+another space, or of another person, answers exactly as an unknown one.
+
+``rev`` is one counter per council. Every change raises it and stamps the
+rows it touched, so the page's live stream sends only rows with a higher
+``rev``; reload, reconnect and restart are one path.
+
+A council is driven by one driver at a time. ``driver`` holds its token,
+``<boot>:<nonce>``: a token from another boot of the server is a driver that
+died with its process. Reads present such a council as paused by the
+restart, with its cut turn marked, and write nothing (a GET is write-free,
+AGENTS.md §35); the next write on the council settles it
+(:func:`settle_orphans`).
+
+Spending is held here too: before a call is sent its worst case is
+reserved in one guarded ``UPDATE`` (:data:`_CAP_GUARD`), so nine calls in
+flight cannot pass the cap together, and the closing's share is kept back
+from the start (``close_reserve_*``).
+
+Blocking: async callers use ``asyncio.to_thread``.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import sqlite3
+import threading
+import time
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+__all__ = [
+    "BOOT", "LIVE", "TABLES", "NotDriver", "add_me_message", "ask_to_close", "begin_turn",
+    "claim_driver", "create_council", "cut_message", "cut_writing", "delete_council", "ensure_store",
+    "finish_council", "finish_turn", "let_go_if_idle", "list_councils", "load_state",
+    "new_driver_token", "pause", "release_driver", "resume", "runs_for_supervision", "set_closing",
+    "set_round", "set_seat", "settle_orphans",
+]
+
+logger = logging.getLogger(__name__)
+
+#: Every table of the store, in the order a delete empties them. A table
+#: added to :data:`_SCHEMA` and not here fails ``tests/test_council_store.py``.
+TABLES = ("council_positions", "council_points", "council_messages", "council_seats", "councils")
+#: A council a driver is working on.
+LIVE = ("running", "closing")
+#: A message that is settled: its seat's turn is taken.
+SETTLED = ("done", "failed", "refused")
+
+#: This process's boot. A driver token of another boot died with its process.
+BOOT = uuid.uuid4().hex[:12]
+
+#: The most councils one person keeps listed at a time on the page.
+LIST_LIMIT = 200
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS councils (
+    id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL DEFAULT 'default',
+    asker TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    subject TEXT NOT NULL DEFAULT '',
+    language TEXT NOT NULL DEFAULT 'en',
+    status TEXT NOT NULL DEFAULT 'running'
+        CHECK (status IN ('running', 'closing', 'paused', 'done', 'cancelled', 'failed')),
+    pause_reason TEXT NOT NULL DEFAULT '',
+    stop_reason TEXT NOT NULL DEFAULT '',
+    closing INTEGER NOT NULL DEFAULT 0,
+    round INTEGER NOT NULL DEFAULT 1,
+    max_rounds INTEGER NOT NULL DEFAULT 0,
+    settings_json TEXT NOT NULL DEFAULT '{}',
+    sealed_view TEXT NOT NULL DEFAULT '',
+    cap_usd REAL NOT NULL DEFAULT 2.0,
+    cap_tokens INTEGER NOT NULL DEFAULT 1000000,
+    spent_usd REAL NOT NULL DEFAULT 0,
+    spent_tokens INTEGER NOT NULL DEFAULT 0,
+    reserved_usd REAL NOT NULL DEFAULT 0,
+    reserved_tokens INTEGER NOT NULL DEFAULT 0,
+    close_reserve_usd REAL NOT NULL DEFAULT 0,
+    close_reserve_tokens INTEGER NOT NULL DEFAULT 0,
+    unpriced INTEGER NOT NULL DEFAULT 0,
+    parent_id TEXT NOT NULL DEFAULT '',
+    branched_at_round INTEGER NOT NULL DEFAULT 0,
+    driver TEXT NOT NULL DEFAULT '',
+    rev INTEGER NOT NULL DEFAULT 0,
+    created_at REAL NOT NULL DEFAULT 0,
+    progress_at REAL NOT NULL DEFAULT 0,
+    ended_at REAL NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_councils_asker ON councils(tenant_id, asker, created_at);
+
+CREATE TABLE IF NOT EXISTS council_seats (
+    council_id TEXT NOT NULL,
+    letter TEXT NOT NULL,
+    tenant_id TEXT NOT NULL DEFAULT 'default',
+    asker TEXT NOT NULL DEFAULT '',
+    provider TEXT NOT NULL DEFAULT '',
+    model TEXT NOT NULL DEFAULT '',
+    label TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'resting', 'out')),
+    out_reason TEXT NOT NULL DEFAULT '',
+    role TEXT NOT NULL DEFAULT 'seat',
+    misses INTEGER NOT NULL DEFAULT 0,
+    rev INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (council_id, letter)
+);
+
+CREATE TABLE IF NOT EXISTS council_messages (
+    id TEXT PRIMARY KEY,
+    council_id TEXT NOT NULL,
+    tenant_id TEXT NOT NULL DEFAULT 'default',
+    asker TEXT NOT NULL DEFAULT '',
+    seq INTEGER NOT NULL DEFAULT 0,
+    round INTEGER NOT NULL DEFAULT 1,
+    kind TEXT NOT NULL DEFAULT 'full'
+        CHECK (kind IN ('opening', 'full', 'short', 'direct', 'me', 'close')),
+    seat TEXT NOT NULL DEFAULT '',
+    author TEXT NOT NULL DEFAULT '',
+    addressed_to TEXT NOT NULL DEFAULT '',
+    text TEXT NOT NULL DEFAULT '',
+    gist TEXT NOT NULL DEFAULT '',
+    parts_json TEXT NOT NULL DEFAULT '[]',
+    thinking TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL DEFAULT 'done'
+        CHECK (state IN ('writing', 'done', 'cut', 'failed', 'refused')),
+    note TEXT NOT NULL DEFAULT '',
+    error TEXT NOT NULL DEFAULT '',
+    provider TEXT NOT NULL DEFAULT '',
+    model_asked TEXT NOT NULL DEFAULT '',
+    model_answered TEXT NOT NULL DEFAULT '',
+    read_up_to INTEGER NOT NULL DEFAULT 0,
+    tokens_in INTEGER NOT NULL DEFAULT 0,
+    tokens_out INTEGER NOT NULL DEFAULT 0,
+    cost_usd REAL NOT NULL DEFAULT 0,
+    cost_known INTEGER NOT NULL DEFAULT 1,
+    reserved_usd REAL NOT NULL DEFAULT 0,
+    reserved_tokens INTEGER NOT NULL DEFAULT 0,
+    created_at REAL NOT NULL DEFAULT 0,
+    done_at REAL NOT NULL DEFAULT 0,
+    rev INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_council_messages_seq ON council_messages(council_id, seq);
+
+CREATE TABLE IF NOT EXISTS council_points (
+    council_id TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    tenant_id TEXT NOT NULL DEFAULT 'default',
+    asker TEXT NOT NULL DEFAULT '',
+    name TEXT NOT NULL DEFAULT '',
+    statement TEXT NOT NULL DEFAULT '',
+    opened_by TEXT NOT NULL DEFAULT '',
+    message_id TEXT NOT NULL DEFAULT '',
+    round INTEGER NOT NULL DEFAULT 1,
+    rev INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (council_id, number, version)
+);
+
+CREATE TABLE IF NOT EXISTS council_positions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    council_id TEXT NOT NULL,
+    tenant_id TEXT NOT NULL DEFAULT 'default',
+    asker TEXT NOT NULL DEFAULT '',
+    point INTEGER NOT NULL DEFAULT 0,
+    version INTEGER NOT NULL DEFAULT 1,
+    seat TEXT NOT NULL DEFAULT '',
+    message_id TEXT NOT NULL DEFAULT '',
+    round INTEGER NOT NULL DEFAULT 1,
+    kind TEXT NOT NULL DEFAULT 'open',
+    stance TEXT NOT NULL DEFAULT 'unsure' CHECK (stance IN ('agree', 'disagree', 'unsure')),
+    why TEXT NOT NULL DEFAULT '',
+    changed_because TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL DEFAULT 0,
+    rev INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_council_positions ON council_positions(council_id, point, version);
+"""
+
+#: The cap's guard on a reservation. A call is reserved only when what is
+#: spent, what is reserved and this call's worst case stay under the cap,
+#: less the closing's share unless this call is the closing. One ``UPDATE``,
+#: so concurrent reservations are serialized by SQLite and cannot pass the
+#: cap together (``tests/test_council_spend.py`` takes it out as a control).
+_CAP_GUARD = (
+    "spent_usd + reserved_usd + :usd <= cap_usd"
+    " - (CASE WHEN :closing THEN 0 ELSE close_reserve_usd END) + 1e-9"
+    " AND spent_tokens + reserved_tokens + :tokens <= cap_tokens"
+    " - (CASE WHEN :closing THEN 0 ELSE close_reserve_tokens END)"
+)
+
+
+class NotDriver(RuntimeError):
+    """The council is driven by another token now (a Stop, a delete, or a
+    second driver): the caller stops without writing."""
+
+
+def _db_path() -> str:
+    from kazma_core.paths import data_dir
+
+    return str(Path(data_dir()) / "council.db")
+
+
+_schema_lock = threading.Lock()
+_schema_ready: set[str] = set()
+
+
+@contextmanager
+def _connection() -> Iterator[sqlite3.Connection]:
+    """A short-lived autocommit connection, opened, used and closed by one
+    call. Grouped writes go through :func:`_immediate`."""
+    from kazma_core.config_store import apply_sqlite_pragmas
+
+    path = _db_path()
+    conn = sqlite3.connect(path, timeout=5.0, isolation_level=None)
+    try:
+        apply_sqlite_pragmas(conn)
+        conn.row_factory = sqlite3.Row
+        if path not in _schema_ready:
+            with _schema_lock:
+                if path not in _schema_ready:
+                    conn.executescript(_SCHEMA)
+                    _schema_ready.add(path)
+        yield conn
+    finally:
+        conn.close()
+
+
+@contextmanager
+def _immediate(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+    """One ``BEGIN IMMEDIATE`` write: committed when the block ends, rolled
+    back when it raises or is left by a cancellation."""
+    conn.execute("BEGIN IMMEDIATE")
+    committed = False
+    try:
+        yield conn
+        conn.execute("COMMIT")
+        committed = True
+    finally:
+        if not committed and conn.in_transaction:
+            conn.execute("ROLLBACK")
+
+
+def ensure_store() -> None:
+    """Make the tables when they are missing (a moved space lands in them:
+    ``spaces.row_stores``)."""
+    with _connection() as conn:
+        conn.executescript(_SCHEMA)
+
+
+def new_driver_token() -> str:
+    return f"{BOOT}:{uuid.uuid4().hex[:8]}"
+
+
+def _ours(token: str) -> bool:
+    return bool(token) and token.startswith(BOOT + ":")
+
+
+def _bump(conn: sqlite3.Connection, council_id: str) -> int:
+    """Raise the council's ``rev`` and return it; the caller stamps the rows
+    it writes in the same transaction with it."""
+    conn.execute("UPDATE councils SET rev = rev + 1, progress_at = ? WHERE id = ?",
+                 (time.time(), council_id))
+    row = conn.execute("SELECT rev FROM councils WHERE id = ?", (council_id,)).fetchone()
+    return int(row["rev"]) if row is not None else 0
+
+
+def _owned(conn: sqlite3.Connection, tenant: str, asker: str, council_id: str) -> sqlite3.Row | None:
+    return conn.execute("SELECT * FROM councils WHERE id = ? AND tenant_id = ? AND asker = ?",
+                        (council_id, tenant, asker)).fetchone()
+
+
+def _next_seq(conn: sqlite3.Connection, council_id: str) -> int:
+    row = conn.execute("SELECT COALESCE(MAX(seq), 0) AS s FROM council_messages WHERE council_id = ?",
+                       (council_id,)).fetchone()
+    return int(row["s"]) + 1
+
+
+# ── Making and reading ──────────────────────────────────────────────────
+
+
+def create_council(*, tenant: str, asker: str, council_id: str, title: str, subject: str,
+                   language: str, seats: list[dict[str, str]], max_rounds: int, cap_usd: float,
+                   cap_tokens: int, close_reserve_usd: float, close_reserve_tokens: int,
+                   sealed_view: str, settings: dict[str, Any], driver: str) -> None:
+    """Write a new council, running and held by *driver*, with its seats."""
+    now = time.time()
+    with _connection() as conn, _immediate(conn):
+        conn.execute(
+            "INSERT INTO councils (id, tenant_id, asker, title, subject, language, status, round, "
+            "max_rounds, settings_json, sealed_view, cap_usd, cap_tokens, close_reserve_usd, "
+            "close_reserve_tokens, driver, rev, created_at, progress_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, 'running', 1, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
+            (council_id, tenant, asker, title, subject, language, int(max_rounds),
+             json.dumps(settings, ensure_ascii=False), sealed_view, float(cap_usd), int(cap_tokens),
+             float(close_reserve_usd), int(close_reserve_tokens), driver, now, now))
+        conn.executemany(
+            "INSERT INTO council_seats (council_id, letter, tenant_id, asker, provider, model, label, rev) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, 1)",
+            [(council_id, s["letter"], tenant, asker, s["provider"], s["model"], s.get("label", ""))
+             for s in seats])
+
+
+def _rows(conn: sqlite3.Connection, sql: str, args: tuple[Any, ...]) -> list[dict[str, Any]]:
+    return [dict(r) for r in conn.execute(sql, args).fetchall()]
+
+
+def _as_read(state: dict[str, Any]) -> dict[str, Any]:
+    """A council whose driver died with its process, as the page and the
+    supervisor read it: paused by the restart, its writing turn cut. Writes
+    nothing; the next write settles it for real (:func:`settle_orphans`)."""
+    council = state["council"]
+    token = str(council.get("driver") or "")
+    if token and not _ours(token):
+        council["orphaned"] = True
+        if council["status"] in LIVE:
+            council["status"] = "paused"
+            council["pause_reason"] = "interrupted"
+        for m in state.get("messages", ()):
+            if m["state"] == "writing":
+                m["state"] = "cut"
+                m["note"] = "cut_restart"
+    return state
+
+
+def load_state(tenant: str, asker: str, council_id: str, *, after: int = 0) -> dict[str, Any] | None:
+    """The council with its seats, points and positions, and its messages
+    with ``rev`` above *after* (all of them for 0); None for a council that
+    is not this person's in this space, exactly as for an unknown one."""
+    with _connection() as conn:
+        council = _owned(conn, tenant, asker, council_id)
+        if council is None:
+            return None
+        state = {
+            "council": dict(council),
+            "seats": _rows(conn, "SELECT * FROM council_seats WHERE council_id = ? ORDER BY letter",
+                           (council_id,)),
+            "messages": _rows(conn, "SELECT * FROM council_messages WHERE council_id = ? AND rev > ? "
+                                    "ORDER BY seq", (council_id, int(after))),
+            "points": _rows(conn, "SELECT * FROM council_points WHERE council_id = ? "
+                                  "ORDER BY number, version", (council_id,)),
+            "positions": _rows(conn, "SELECT * FROM council_positions WHERE council_id = ? ORDER BY id",
+                               (council_id,)),
+        }
+    return _as_read(state)
+
+
+def list_councils(tenant: str, asker: str) -> list[dict[str, Any]]:
+    """This person's councils in this space, newest first, with their seats'
+    letters and names (no messages)."""
+    with _connection() as conn:
+        councils = _rows(conn, "SELECT id, title, subject, language, status, pause_reason, stop_reason, "
+                               "round, cap_usd, spent_usd, spent_tokens, unpriced, driver, created_at, "
+                               "ended_at FROM councils WHERE tenant_id = ? AND asker = ? "
+                               "ORDER BY created_at DESC LIMIT ?", (tenant, asker, LIST_LIMIT))
+        ids = [c["id"] for c in councils]
+        seats: dict[str, list[dict[str, Any]]] = {}
+        if ids:
+            marks = ",".join("?" * len(ids))
+            for s in _rows(conn, f"SELECT council_id, letter, provider, model, label, status "  # nosec B608 - placeholders only
+                                 f"FROM council_seats WHERE council_id IN ({marks}) ORDER BY letter",
+                           tuple(ids)):
+                seats.setdefault(s["council_id"], []).append(s)
+    for c in councils:
+        token = str(c.pop("driver", "") or "")
+        if token and not _ours(token) and c["status"] in LIVE:
+            c["status"], c["pause_reason"] = "paused", "interrupted"
+        c["seats"] = seats.get(c["id"], [])
+    return councils
+
+
+# ── Driving ─────────────────────────────────────────────────────────────
+
+
+def settle_orphans(tenant: str, asker: str, council_id: str) -> bool:
+    """Settle a council whose driver died with its process: a running one
+    pauses (``interrupted``), its writing turn is cut and its reservation
+    released. Returns True when something was settled."""
+    with _connection() as conn, _immediate(conn):
+        council = _owned(conn, tenant, asker, council_id)
+        if council is None:
+            return False
+        token = str(council["driver"] or "")
+        if not token or _ours(token):
+            return False
+        rev = _bump(conn, council_id)
+        _cut(conn, council_id, rev, note="cut_restart")
+        conn.execute(
+            "UPDATE councils SET driver = '', rev = ?, "
+            "pause_reason = CASE WHEN status IN ('running', 'closing') THEN 'interrupted' ELSE pause_reason END, "
+            "status = CASE WHEN status IN ('running', 'closing') THEN 'paused' ELSE status END "
+            "WHERE id = ?", (rev, council_id))
+        return True
+
+
+def _cut(conn: sqlite3.Connection, council_id: str, rev: int, *, note: str) -> int:
+    writing = conn.execute("SELECT id, reserved_usd, reserved_tokens FROM council_messages "
+                           "WHERE council_id = ? AND state = 'writing'", (council_id,)).fetchall()
+    for m in writing:
+        conn.execute("UPDATE councils SET reserved_usd = MAX(0, reserved_usd - ?), "
+                     "reserved_tokens = MAX(0, reserved_tokens - ?) WHERE id = ?",
+                     (float(m["reserved_usd"]), int(m["reserved_tokens"]), council_id))
+        conn.execute("UPDATE council_messages SET state = 'cut', note = ?, reserved_usd = 0, "
+                     "reserved_tokens = 0, cost_known = 0, done_at = ?, rev = ? WHERE id = ?",
+                     (note, time.time(), rev, m["id"]))
+    return len(writing)
+
+
+def cut_writing(tenant: str, asker: str, council_id: str, *, note: str = "cut_stop") -> int:
+    """Mark the council's writing turns cut (a Stop): what they had written
+    is not kept, and each speaks again when the council continues."""
+    with _connection() as conn, _immediate(conn):
+        if _owned(conn, tenant, asker, council_id) is None:
+            return 0
+        rev = _bump(conn, council_id)
+        return _cut(conn, council_id, rev, note=note)
+
+
+def claim_driver(tenant: str, asker: str, council_id: str, token: str) -> bool:
+    """Take an undriven council (a paused one answering a direct question)."""
+    with _connection() as conn, _immediate(conn):
+        if _owned(conn, tenant, asker, council_id) is None:
+            return False
+        cur = conn.execute("UPDATE councils SET driver = ? WHERE id = ? AND driver = '' "
+                           "AND status NOT IN ('done', 'cancelled', 'failed')", (token, council_id))
+        if cur.rowcount == 1:
+            _bump(conn, council_id)
+            return True
+        return False
+
+
+def release_driver(council_id: str, token: str, *, pause_reason: str = "error",
+                   note: str = "cut_stop") -> None:
+    """Let go of the council after a fault or a cancellation. A council left
+    running pauses, so a person decides what happens next, and a turn left
+    writing is cut: nothing is in flight once its driver is gone."""
+    with _connection() as conn, _immediate(conn):
+        cur = conn.execute(
+            "UPDATE councils SET driver = '', "
+            "pause_reason = CASE WHEN status IN ('running', 'closing') THEN ? ELSE pause_reason END, "
+            "status = CASE WHEN status IN ('running', 'closing') THEN 'paused' ELSE status END "
+            "WHERE id = ? AND driver = ?", (pause_reason, council_id, token))
+        if cur.rowcount == 1:
+            rev = _bump(conn, council_id)
+            _cut(conn, council_id, rev, note=note)
+
+
+def let_go_if_idle(council_id: str, token: str) -> bool:
+    """The driver's own end: let go of a council that is not running (paused
+    or ended). False when it runs again (a Continue came in): the driver
+    keeps it and looks again."""
+    with _connection() as conn, _immediate(conn):
+        cur = conn.execute("UPDATE councils SET driver = '' WHERE id = ? AND driver = ? "
+                           "AND status NOT IN ('running', 'closing')", (council_id, token))
+        if cur.rowcount == 1:
+            _bump(conn, council_id)
+            return True
+        row = conn.execute("SELECT driver FROM councils WHERE id = ?", (council_id,)).fetchone()
+        return row is None or str(row["driver"] or "") != token
+
+
+def cut_message(council_id: str, message_id: str, *, note: str) -> None:
+    """Cut one writing turn (its call was refused before it was answered)."""
+    with _connection() as conn, _immediate(conn):
+        m = conn.execute("SELECT reserved_usd, reserved_tokens FROM council_messages WHERE id = ? "
+                         "AND council_id = ? AND state = 'writing'", (message_id, council_id)).fetchone()
+        if m is None:
+            return
+        rev = _bump(conn, council_id)
+        conn.execute("UPDATE councils SET reserved_usd = MAX(0, reserved_usd - ?), "
+                     "reserved_tokens = MAX(0, reserved_tokens - ?) WHERE id = ?",
+                     (float(m["reserved_usd"]), int(m["reserved_tokens"]), council_id))
+        conn.execute("UPDATE council_messages SET state = 'cut', note = ?, reserved_usd = 0, "
+                     "reserved_tokens = 0, done_at = ?, rev = ? WHERE id = ?",
+                     (note, time.time(), rev, message_id))
+
+
+def resume(tenant: str, asker: str, council_id: str, token: str, *, own: str = "",
+           cap_usd: float | None = None, cap_tokens: int | None = None,
+           closing: bool = False) -> bool:
+    """Continue a paused council: one compare-and-set on its status, so two
+    tabs pressing Continue together start one driver. *own* is the token of
+    a driver of this process already holding it (a direct answer), which
+    keeps it. *closing* turns it to its closing."""
+    with _connection() as conn, _immediate(conn):
+        council = _owned(conn, tenant, asker, council_id)
+        if council is None:
+            return False
+        cur = conn.execute(
+            "UPDATE councils SET status = CASE WHEN closing = 1 OR :closing THEN 'closing' ELSE 'running' END, "
+            "closing = CASE WHEN :closing THEN 1 ELSE closing END, pause_reason = '', driver = :token, "
+            "cap_usd = COALESCE(:cap_usd, cap_usd), cap_tokens = COALESCE(:cap_tokens, cap_tokens) "
+            "WHERE id = :id AND status = 'paused' AND (driver = '' OR driver = :own)",
+            {"closing": 1 if closing else 0, "token": token, "own": own or "\x00",
+             "cap_usd": cap_usd, "cap_tokens": cap_tokens, "id": council_id})
+        if cur.rowcount != 1:
+            return False
+        _bump(conn, council_id)
+        return True
+
+
+def pause(council_id: str, reason: str, *, token: str | None = None) -> bool:
+    """Pause a running council (a Stop, the cap, too few seats). With
+    *token*, only while that driver holds it."""
+    with _connection() as conn, _immediate(conn):
+        sql = ("UPDATE councils SET status = 'paused', pause_reason = ? "
+               "WHERE id = ? AND status IN ('running', 'closing')")
+        args: tuple[Any, ...] = (reason, council_id)
+        if token is not None:
+            sql += " AND driver = ?"
+            args += (token,)
+        if conn.execute(sql, args).rowcount != 1:
+            return False
+        _bump(conn, council_id)
+        return True
+
+
+def set_closing(council_id: str, token: str) -> bool:
+    """Turn a running council to its closing (the driver's own step)."""
+    with _connection() as conn, _immediate(conn):
+        cur = conn.execute("UPDATE councils SET status = 'closing', closing = 1 "
+                           "WHERE id = ? AND status = 'running' AND driver = ?", (council_id, token))
+        if cur.rowcount != 1:
+            return False
+        _bump(conn, council_id)
+        return True
+
+
+def ask_to_close(tenant: str, asker: str, council_id: str) -> str:
+    """The person's Close on a running council: it closes after the turn
+    now being written. Returns the council's status after it."""
+    with _connection() as conn, _immediate(conn):
+        council = _owned(conn, tenant, asker, council_id)
+        if council is None:
+            return ""
+        if council["status"] == "running":
+            conn.execute("UPDATE councils SET status = 'closing', closing = 1 WHERE id = ?", (council_id,))
+            _bump(conn, council_id)
+            return "closing"
+        return str(council["status"])
+
+
+def set_round(council_id: str, token: str, round_no: int) -> bool:
+    """Move the council to *round_no*, from the round before it."""
+    with _connection() as conn, _immediate(conn):
+        cur = conn.execute("UPDATE councils SET round = ? WHERE id = ? AND round = ? AND driver = ?",
+                           (int(round_no), council_id, int(round_no) - 1, token))
+        if cur.rowcount != 1:
+            return False
+        _bump(conn, council_id)
+        return True
+
+
+def finish_council(council_id: str, status: str, reason: str, *, token: str | None = None,
+                   tenant: str | None = None, asker: str | None = None) -> bool:
+    """End the council: ``done`` (closed), ``cancelled`` (ended without its
+    closing) or ``failed``. Its driver is let go."""
+    if status not in ("done", "cancelled", "failed"):
+        raise ValueError(f"not an end: {status!r}")
+    with _connection() as conn, _immediate(conn):
+        sql = ("UPDATE councils SET status = ?, stop_reason = ?, pause_reason = '', driver = '', "
+               "ended_at = ? WHERE id = ? AND status NOT IN ('done', 'cancelled', 'failed')")
+        args: tuple[Any, ...] = (status, reason, time.time(), council_id)
+        if token is not None:
+            sql += " AND driver = ?"
+            args += (token,)
+        if tenant is not None:
+            sql += " AND tenant_id = ? AND asker = ?"
+            args += (tenant, asker or "")
+        if conn.execute(sql, args).rowcount != 1:
+            return False
+        rev = _bump(conn, council_id)
+        _cut(conn, council_id, rev, note="cut_stop")
+        return True
+
+
+def begin_turn(council_id: str, token: str, *, kind: str, round_no: int, seat: str, provider: str,
+               model: str, reserve_usd: float, reserve_tokens: int, closing: bool = False,
+               addressed_to: str = "") -> dict[str, Any] | None:
+    """Reserve this call's worst case and write its message as ``writing``.
+
+    None when the reservation would pass the cap (:data:`_CAP_GUARD`):
+    nothing is written and nothing is sent. :class:`NotDriver` when *token*
+    no longer holds the council."""
+    now = time.time()
+    with _connection() as conn, _immediate(conn):
+        cur = conn.execute(
+            "UPDATE councils SET reserved_usd = reserved_usd + :usd, "
+            "reserved_tokens = reserved_tokens + :tokens "
+            f"WHERE id = :id AND driver = :token AND {_CAP_GUARD}",  # nosec B608 - fixed guard text
+            {"usd": float(reserve_usd), "tokens": int(reserve_tokens), "closing": 1 if closing else 0,
+             "id": council_id, "token": token})
+        if cur.rowcount != 1:
+            held = conn.execute("SELECT driver FROM councils WHERE id = ?", (council_id,)).fetchone()
+            if held is None or str(held["driver"] or "") != token:
+                raise NotDriver(council_id)
+            return None
+        rev = _bump(conn, council_id)
+        seq = _next_seq(conn, council_id)
+        row = conn.execute("SELECT tenant_id, asker FROM councils WHERE id = ?", (council_id,)).fetchone()
+        message_id = "m" + uuid.uuid4().hex[:16]
+        conn.execute(
+            "INSERT INTO council_messages (id, council_id, tenant_id, asker, seq, round, kind, seat, "
+            "addressed_to, state, provider, model_asked, read_up_to, reserved_usd, reserved_tokens, "
+            "created_at, rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'writing', ?, ?, ?, ?, ?, ?, ?)",
+            (message_id, council_id, row["tenant_id"], row["asker"], seq, int(round_no), kind, seat,
+             addressed_to, provider, model, seq - 1, float(reserve_usd), int(reserve_tokens), now, rev))
+        return {"id": message_id, "seq": seq, "read_up_to": seq - 1, "rev": rev}
+
+
+def finish_turn(council_id: str, message_id: str, *, state: str, text: str = "", gist: str = "",
+                thinking: str = "", note: str = "", error: str = "", kind: str | None = None,
+                model_answered: str = "", tokens_in: int = 0, tokens_out: int = 0,
+                cost_usd: float | None = None, items: list[dict[str, Any]] | None = None,
+                seat_outcome: str = "ok", out_after: int = 2) -> bool:
+    """Settle a turn: release its reservation, count what it cost, write its
+    words and its positions, and count the seat's misses.
+
+    *cost_usd* None means its price is not known: the call is counted by
+    its tokens only and the total reads "at least". *items* are the parsed
+    positions (``council.points.parse_positions``); the seat on each is the
+    message's own seat, never one the text names. *seat_outcome* is
+    ``ok`` (misses back to 0), ``miss`` (one more; *out_after* in a row and
+    the seat is out) or ``out:<reason>``. Returns False when the message is
+    no longer writing (a Stop cut it): nothing is written."""
+    if state not in ("done", "failed", "refused"):
+        raise ValueError(f"not a settled state: {state!r}")
+    with _connection() as conn, _immediate(conn):
+        msg = conn.execute("SELECT * FROM council_messages WHERE id = ? AND council_id = ?",
+                           (message_id, council_id)).fetchone()
+        if msg is None or msg["state"] != "writing":
+            return False
+        rev = _bump(conn, council_id)
+        known = cost_usd is not None
+        tokens = int(tokens_in) + int(tokens_out)
+        if tokens <= 0 and state == "done":
+            # No usage reported: the reservation is the most it can have cost.
+            tokens = int(msg["reserved_tokens"])
+        conn.execute(
+            "UPDATE councils SET reserved_usd = MAX(0, reserved_usd - ?), "
+            "reserved_tokens = MAX(0, reserved_tokens - ?), spent_usd = spent_usd + ?, "
+            "spent_tokens = spent_tokens + ?, unpriced = MAX(unpriced, ?) WHERE id = ?",
+            (float(msg["reserved_usd"]), int(msg["reserved_tokens"]), float(cost_usd or 0.0), tokens,
+             0 if known or state != "done" else 1, council_id))
+        conn.execute(
+            "UPDATE council_messages SET state = ?, kind = COALESCE(?, kind), text = ?, gist = ?, "
+            "thinking = ?, note = ?, error = ?, model_answered = ?, tokens_in = ?, tokens_out = ?, "
+            "cost_usd = ?, cost_known = ?, reserved_usd = 0, reserved_tokens = 0, done_at = ?, rev = ? "
+            "WHERE id = ?",
+            (state, kind, text, gist, thinking, note, error[:500], model_answered, int(tokens_in),
+             int(tokens_out), float(cost_usd or 0.0), 1 if known else 0, time.time(), rev, message_id))
+        seat = str(msg["seat"])
+        if items:
+            _apply_positions(conn, council_id, msg, items, rev)
+        if seat:
+            _seat_outcome(conn, council_id, seat, seat_outcome, out_after, rev)
+        return True
+
+
+def _seat_outcome(conn: sqlite3.Connection, council_id: str, seat: str, outcome: str,
+                  out_after: int, rev: int) -> None:
+    if outcome == "ok":
+        conn.execute("UPDATE council_seats SET misses = 0, rev = ? WHERE council_id = ? AND letter = ? "
+                     "AND misses != 0", (rev, council_id, seat))
+    elif outcome == "miss":
+        conn.execute("UPDATE council_seats SET misses = misses + 1, rev = ? WHERE council_id = ? "
+                     "AND letter = ?", (rev, council_id, seat))
+        conn.execute("UPDATE council_seats SET status = 'out', out_reason = 'missed' WHERE council_id = ? "
+                     "AND letter = ? AND misses >= ? AND status != 'out'", (council_id, seat, int(out_after)))
+    elif outcome.startswith("out:"):
+        conn.execute("UPDATE council_seats SET status = 'out', out_reason = ?, rev = ? "
+                     "WHERE council_id = ? AND letter = ?", (outcome[4:][:40], rev, council_id, seat))
+
+
+#: The most points a council holds, and a point's name and words.
+MAX_POINTS = 40
+NAME_CHARS = 32
+STATEMENT_CHARS = 300
+WHY_CHARS = 300
+
+
+def _apply_positions(conn: sqlite3.Connection, council_id: str, msg: sqlite3.Row,
+                     items: list[dict[str, Any]], rev: int) -> None:
+    """Write a message's positions. The seat is the message's own; a point
+    is named only by its number, and a rewording is a new version that
+    nobody has agreed to yet."""
+    seat, round_no, now = str(msg["seat"]), int(msg["round"]), time.time()
+    base = (council_id, msg["tenant_id"], msg["asker"])
+
+    def current(number: int) -> int | None:
+        row = conn.execute("SELECT MAX(version) AS v FROM council_points WHERE council_id = ? AND number = ?",
+                           (council_id, number)).fetchone()
+        return int(row["v"]) if row is not None and row["v"] is not None else None
+
+    def position(number: int, version: int, stance: str, why: str) -> None:
+        last = conn.execute("SELECT stance FROM council_positions WHERE council_id = ? AND point = ? "
+                            "AND version = ? AND seat = ? ORDER BY id DESC LIMIT 1",
+                            (council_id, number, version, seat)).fetchone()
+        changed = last is not None and str(last["stance"]) != stance
+        conn.execute(
+            "INSERT INTO council_positions (council_id, tenant_id, asker, point, version, seat, message_id, "
+            "round, kind, stance, why, changed_because, created_at, rev) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)",
+            (*base, number, version, seat, msg["id"], round_no, stance, why[:WHY_CHARS],
+             (why[:WHY_CHARS] if changed else ""), now, rev))
+
+    for item in items:
+        stance, why = str(item.get("stance") or ""), str(item.get("why") or "")
+        if stance not in ("agree", "disagree", "unsure"):
+            continue
+        if item.get("new"):
+            count = conn.execute("SELECT COUNT(DISTINCT number) AS n FROM council_points WHERE council_id = ?",
+                                 (council_id,)).fetchone()
+            if int(count["n"]) >= MAX_POINTS:
+                continue
+            number = int(conn.execute("SELECT COALESCE(MAX(number), 0) + 1 AS n FROM council_points "
+                                      "WHERE council_id = ?", (council_id,)).fetchone()["n"])
+            conn.execute(
+                "INSERT INTO council_points (council_id, number, version, tenant_id, asker, name, statement, "
+                "opened_by, message_id, round, rev) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (council_id, number, msg["tenant_id"], msg["asker"], str(item.get("name") or "")[:NAME_CHARS],
+                 str(item.get("statement") or "")[:STATEMENT_CHARS], seat, msg["id"], round_no, rev))
+            position(number, 1, stance, why)
+            continue
+        number = int(item.get("point") or 0)
+        version = current(number)
+        if version is None:
+            continue
+        if item.get("reword"):
+            old = conn.execute("SELECT name FROM council_points WHERE council_id = ? AND number = ? "
+                               "AND version = ?", (council_id, number, version)).fetchone()
+            version += 1
+            conn.execute(
+                "INSERT INTO council_points (council_id, number, version, tenant_id, asker, name, statement, "
+                "opened_by, message_id, round, rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (council_id, number, version, msg["tenant_id"], msg["asker"], old["name"],
+                 str(item["reword"])[:STATEMENT_CHARS], seat, msg["id"], round_no, rev))
+        position(number, version, stance, why)
+
+
+def add_me_message(tenant: str, asker: str, council_id: str, *, text: str, to: str,
+                   author: str) -> dict[str, Any] | None:
+    """Save the person's words at once: to everyone (``all``), or to one seat
+    (a direct question, answered outside the round). None for a council that
+    is not theirs or has ended."""
+    with _connection() as conn, _immediate(conn):
+        council = _owned(conn, tenant, asker, council_id)
+        if council is None or council["status"] in ("done", "cancelled", "failed"):
+            return None
+        rev = _bump(conn, council_id)
+        seq = _next_seq(conn, council_id)
+        message_id = "m" + uuid.uuid4().hex[:16]
+        conn.execute(
+            "INSERT INTO council_messages (id, council_id, tenant_id, asker, seq, round, kind, author, "
+            "addressed_to, text, state, created_at, done_at, rev) "
+            "VALUES (?, ?, ?, ?, ?, ?, 'me', ?, ?, ?, 'done', ?, ?, ?)",
+            (message_id, council_id, tenant, asker, seq, int(council["round"]), author, to, text,
+             time.time(), time.time(), rev))
+        return {"id": message_id, "seq": seq, "rev": rev}
+
+
+def set_seat(tenant: str, asker: str, council_id: str, letter: str, *, resting: bool) -> bool:
+    """Rest a seat, or bring it back. A seat that is out stays out."""
+    with _connection() as conn, _immediate(conn):
+        council = _owned(conn, tenant, asker, council_id)
+        if council is None or council["status"] in ("done", "cancelled", "failed"):
+            return False
+        want, was = ("resting", "active") if resting else ("active", "resting")
+        cur = conn.execute("UPDATE council_seats SET status = ? WHERE council_id = ? AND letter = ? "
+                           "AND status = ?", (want, council_id, letter, was))
+        if cur.rowcount != 1:
+            return False
+        rev = _bump(conn, council_id)
+        conn.execute("UPDATE council_seats SET rev = ? WHERE council_id = ? AND letter = ?",
+                     (rev, council_id, letter))
+        return True
+
+
+def delete_council(tenant: str, asker: str, council_id: str) -> bool:
+    """Delete the council and every row of it, in every table."""
+    with _connection() as conn, _immediate(conn):
+        if _owned(conn, tenant, asker, council_id) is None:
+            return False
+        for table in TABLES:
+            column = "id" if table == "councils" else "council_id"
+            conn.execute(f"DELETE FROM {table} WHERE {column} = ? AND tenant_id = ? AND asker = ?",  # nosec B608 - fixed names
+                         (council_id, tenant, asker))
+        return True
+
+
+def runs_for_supervision(now: float, window_s: float) -> list[dict[str, Any]]:
+    """The councils the run supervisor lists: those not ended, and those that
+    ended within *window_s*. Read only: a supervisor pass never writes."""
+    import os
+
+    from kazma_core.db.sqlite_session import connect_read_only
+
+    path = _db_path()
+    if not os.path.exists(path):
+        return []
+    conn = connect_read_only(path, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute(
+            "SELECT id, tenant_id, asker, title, status, pause_reason, stop_reason, round, driver, "
+            "created_at, progress_at, ended_at FROM councils WHERE status IN ('running', 'closing', 'paused') "
+            "OR (ended_at > 0 AND ended_at >= ?) ORDER BY created_at DESC LIMIT 100",
+            (now - window_s,)).fetchall()
+    except sqlite3.OperationalError as exc:
+        if "no such table" in str(exc):
+            return []
+        raise
+    finally:
+        conn.close()
+    out = []
+    for r in rows:
+        row = dict(r)
+        token = str(row.get("driver") or "")
+        row["orphaned"] = bool(token) and not _ours(token)
+        out.append(row)
+    return out

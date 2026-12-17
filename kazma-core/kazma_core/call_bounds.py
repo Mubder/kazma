@@ -99,6 +99,11 @@ BOUNDS: dict[str, CallBound] = {
     # The memory tidy-up's proposals (``memory/tidy_propose``): a run the
     # person started and does not wait on call by call.
     "memory_tidy": CallBound("memory_tidy", BACKGROUND_S),
+    # A council seat's turn and its final view (``council/seat``): the
+    # person reads the page, not each call, and a thinking model's turn
+    # passes the client's own 60 s.
+    "council_seat": CallBound("council_seat", BACKGROUND_S),
+    "council_close": CallBound("council_close", BACKGROUND_S),
 }
 
 
