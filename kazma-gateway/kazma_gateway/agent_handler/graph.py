@@ -2002,6 +2002,17 @@ def create_graph_handler(
                     await manager.send(OutboundMessage(target_id=_build_target_id(msg.platform, ctx),
                                                        text="⛔ " + refused, context_metadata=ctx))
                     return
+            # /help: the command list and the Kazma Guide (/help <question>,
+            # /help <n>), in the person's language, answered before any
+            # turn: the question reaches no history or memory.
+            from kazma_gateway.guide_command import try_help_command
+
+            async def _help_reply(text: str) -> None:
+                await _send_model_reply(msg, _store, manager, thread_id, text)
+
+            if await try_help_command(msg, _help_reply, gateway=manager):
+                logger.info("[agent-handler] /help answered (thread=%s)", thread_id[:12])
+                return
             # Build context for the command resolver with real data
             slash_ctx = await _build_slash_ctx(
                 thread_id, msg, manager=manager, graph=graph, config=config
