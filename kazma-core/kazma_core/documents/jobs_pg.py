@@ -229,9 +229,13 @@ class PostgresDocumentJobRepository:
         request_digest: str = "",
         force_ocr: bool = False,
         intake_fence: tuple[str, str] | None = None,
+        successor_of: JobId | str | None = None,
+        admit: Callable[[Any], None] | None = None,
     ) -> DocumentJobRecord:
-        """See ``DocumentJobRepository.enqueue``. The fence takes the admission
-        mutex first, as a takeover does, so the two are serialized."""
+        """See ``DocumentJobRepository.enqueue``. The fence, and a successor's
+        find-or-make, take the admission mutex first, as a takeover and a
+        reservation do, so they are serialized: a second press of Retry
+        waits for the first's transaction and then finds its committed job."""
         tenant = _required(tenant_id, "tenant_id")
         workspace = _required(workspace_id, "workspace_id")
         key = _required(idempotency_key, "idempotency_key")
@@ -239,16 +243,30 @@ class PostgresDocumentJobRepository:
         ver_id = str(VersionId(version_id))
         if isinstance(max_attempts, bool) or int(max_attempts) <= 0:
             raise ValueError("max_attempts must be a positive integer")
+        if successor_of is not None and key != retry_key(successor_of):
+            raise ValueError("a successor's key is its predecessor's retry key")
         identifier = str(JobId(job_id) if job_id else new_job_id())
         now = self._clock()
+
+        def successor(row: dict[str, Any]) -> DocumentJobRecord:
+            if (row["document_id"], row["version_id"]) != (doc_id, ver_id):
+                raise JobConflictError("the retry key is held by a job of another version")
+            return _row_to_record(row)
+
         with self._pool.connection() as conn:
             try:
                 with conn.cursor() as cur:
+                    if successor_of is not None:
+                        cur.execute("SELECT id FROM document_intake_mutex WHERE id = 1 FOR UPDATE")
                     cur.execute(
                         "SELECT * FROM document_jobs WHERE tenant_id = %s AND idempotency_key = %s",
                         (tenant, key),
                     )
                     existing = cur.fetchone()
+                    if existing is not None and successor_of is not None:
+                        found = successor(existing)
+                        conn.commit()
+                        return found
                     if existing is not None:
                         replay = (
                             existing["workspace_id"],
@@ -273,6 +291,8 @@ class PostgresDocumentJobRepository:
                         )
                         if cur.fetchone() is None:
                             raise IntakeFencedError("the intake's reservation was taken over")
+                    if admit is not None:
+                        admit(cur)
                     cur.execute(
                         """
                         INSERT INTO document_jobs (
@@ -304,6 +324,10 @@ class PostgresDocumentJobRepository:
                             raise RuntimeError(
                                 "idempotent enqueue lost the race but no row found"
                             )
+                        if successor_of is not None:
+                            found = successor(existing)
+                            conn.commit()
+                            return found
                         replay = (
                             existing["workspace_id"],
                             existing["document_id"],
@@ -382,15 +406,18 @@ class PostgresDocumentJobRepository:
         return [_row_to_record(row) for row in rows]
 
     def retry_successor(self, *, tenant_id: str, job_id: JobId) -> DocumentJobRecord | None:
-        """The job that retries *job_id* (``jobs.retry_key``), or None."""
+        """The job that retries *job_id* (``jobs.retry_key``), of the same
+        document and version, or None (the SQLite store's twin)."""
         tenant = _required(tenant_id, "tenant_id")
         identifier = str(JobId(job_id))
         with self._pool.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    "SELECT * FROM document_jobs WHERE tenant_id = %s AND (idempotency_key = %s "
-                    "OR idempotency_key LIKE %s) ORDER BY created_at DESC, id LIMIT 1",
-                    (tenant, retry_key(identifier), retry_key(identifier) + ":%"),
+                    "SELECT s.* FROM document_jobs s JOIN document_jobs p ON p.tenant_id = s.tenant_id "
+                    "AND p.id = %s AND p.document_id = s.document_id AND p.version_id = s.version_id "
+                    "WHERE s.tenant_id = %s AND (s.idempotency_key = %s OR s.idempotency_key LIKE %s) "
+                    "ORDER BY s.created_at DESC, s.id LIMIT 1",
+                    (identifier, tenant, retry_key(identifier), retry_key(identifier) + ":%"),
                 )
                 row = cur.fetchone()
             conn.commit()

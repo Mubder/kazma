@@ -555,18 +555,40 @@ class IntakeAdmissionStore:
             )
             return cur.rowcount == 1
 
-    def reserved_job(self, *, tenant_id: str, request_key: str) -> str | None:
-        """The job id an active reservation of *request_key* is to publish,
-        or None: what a request that finds its key reserved answers (a Retry
-        pressed beside another press of it, ``ingestion.retry_job``)."""
-        with self._transaction() as cur:
+    def charge_successor(
+        self, cur: Any, *, tenant_id: str, request_key: str, request_digest: str, job_id: str,
+        config: DocumentConfig,
+    ) -> None:
+        """Admit a Retry's successor inside the job store's own transaction
+        (*cur*), the one that finds or makes it (``jobs.enqueue(successor_of=,
+        admit=)``; recheck 3, Y3 and X11): the queue, tenant and rate budgets
+        are checked, and a closed reservation is written for it -- it counts
+        against the rate window as an upload does, and it names this process
+        as the job's publisher (``reservation_for_job``) for the recovery of
+        an intake a crash cut off. Nothing is held between transactions, so
+        no other press ever answers a job that was not made. The job store
+        serializes (``BEGIN IMMEDIATE``; the Postgres mutex)."""
+        try:
+            now = self._epoch(cur)
+            self._check_budgets(cur, tenant_id, 0, config, now)
             self._execute(
                 cur,
-                "SELECT job_id FROM document_intake_reservations WHERE tenant_id = ? AND request_key = ? AND active = 1",
-                (tenant_id, request_key),
+                """INSERT INTO document_intake_reservations
+                (token, tenant_id, request_key, request_digest, job_id, byte_size, created_epoch, owner,
+                 heartbeat_epoch, lease_seconds, active, publishing)
+                VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 0, 0)""",
+                (uuid.uuid4().hex, tenant_id, request_key, request_digest, job_id, now, current_owner(),
+                 now, int(config.intake_lease_seconds)),
             )
-            row = cur.fetchone()
-        return str(row["job_id"]) if row is not None else None
+        except CapacityError:
+            raise
+        except store_errors() as exc:
+            raise _refuse(
+                "capacity_unavailable",
+                503,
+                "admission_unavailable",
+                "Document admission is unavailable; retry shortly.",
+            ) from exc
 
     def finish(self, token: str) -> None:
         """Release only pre-publication failures or a matching durable job.

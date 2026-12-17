@@ -10,8 +10,8 @@ Recheck 2:
 * X11: a Retry pressed while another press of the same job was between its
   reservation and its job answered CapacityError ("intake already in
   progress"); pressed after, it answered the first press's job. Both answer
-  the same job now: a press that finds the retry reserved answers the job
-  the reservation names.
+  the same job now: Retry finds or makes its one successor in one
+  transaction (recheck 3; ``tests/test_document_retry_one_transaction.py``).
 
 Negative controls: a cancelled job that is not a retry is not retried; a
 full queue is still refused as capacity.
@@ -20,6 +20,7 @@ full queue is still refused as capacity.
 from __future__ import annotations
 
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
@@ -95,25 +96,27 @@ def test_control_a_cancelled_job_that_is_not_a_retry_is_not_retried(svc):
 
 def test_two_retries_at_once_answer_the_same_job(svc, monkeypatch):
     dead = _failed(svc)
-    real = svc.admissions.reserve
+    real = svc.admissions.charge_successor
     reserved, go_on = threading.Event(), threading.Event()
 
-    def reserve_then_wait(*args, **kwargs):
-        token = real(*args, **kwargs)
+    def charge_then_wait(*args, **kwargs):
+        # Inside the first press's transaction: the second press waits for it.
+        real(*args, **kwargs)
         if not reserved.is_set():
             reserved.set()
             assert go_on.wait(10)
-        return token
 
-    monkeypatch.setattr(svc.admissions, "reserve", reserve_then_wait)
-    with ThreadPoolExecutor(1) as pool:
+    monkeypatch.setattr(svc.admissions, "charge_successor", charge_then_wait)
+    with ThreadPoolExecutor(2) as pool:
         first = pool.submit(_retry, svc, dead.id)
         try:
             assert reserved.wait(5)
-            second = _retry(svc, dead.id)
+            second = pool.submit(_retry, svc, dead.id)
+            time.sleep(0.2)  # the second press waits on the first's transaction
         finally:
             go_on.set()
         first_id = first.result(timeout=10)
+        second = second.result(timeout=10)
     assert second == first_id
     assert _retry(svc, dead.id) == first_id
     assert len(_jobs_of(svc, dead.version_id)) == 2
@@ -122,11 +125,13 @@ def test_two_retries_at_once_answer_the_same_job(svc, monkeypatch):
 def test_control_a_full_queue_is_still_refused_as_capacity(svc, monkeypatch):
     dead = _failed(svc)
 
-    def full(**_kwargs):
+    def full(*_args, **_kwargs):
         raise CapacityError("queue_full", "The document processing queue is at capacity; retry shortly.",
                             status=503, retry_after=30, reason="queue_backpressure")
 
-    monkeypatch.setattr(svc.admissions, "reserve", full)
+    monkeypatch.setattr(svc.admissions, "charge_successor", full)
     with pytest.raises(CapacityError) as refused:
         _retry(svc, dead.id)
     assert refused.value.code == "queue_full"
+    # Refused inside the transaction: nothing was made.
+    assert len(_jobs_of(svc, dead.version_id)) == 1

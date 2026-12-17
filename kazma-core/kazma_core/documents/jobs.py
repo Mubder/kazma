@@ -27,13 +27,15 @@ __all__ = [
     "JobLeaseConflictError",
     "JobNotFoundError",
     "QueueStats",
+    "RETRY_KEY_PREFIX",
     "ReadyParse",
     "StaleJobUpdateError",
     "TenantLoad",
-    "is_retry_key",
     "no_attempt_left",
     "ready_parse_of",
+    "reserved_key",
     "retried_clause",
+    "retried_job",
     "retry_key",
 ]
 
@@ -72,29 +74,53 @@ def no_attempt_left(state: object, attempt: int, max_attempts: int) -> bool:
     return value == DocumentJobState.RETRY_WAIT.value and int(attempt) >= int(max_attempts)
 
 
+#: The prefix of a Retry's key, reserved: an upload's own key never takes it
+#: (``ingestion.ingest_stream`` refuses it), so no job is read as a retry
+#: that never was one (recheck 3, Y5).
+RETRY_KEY_PREFIX = "retry:"
+
+
 def retry_key(job_id: object) -> str:
     """The idempotency key of the one job that retries *job_id*: a failed
     job has at most one successor, and a repeated Retry returns it (the
     store's unique key). Builds before 2026-12 made ``retry:<id>:<n>``, a
     new one at every press, so one version was parsed twice."""
-    return f"retry:{job_id}"
+    return f"{RETRY_KEY_PREFIX}{JobId(job_id)}"
 
 
-def is_retry_key(idempotency_key: object) -> bool:
-    """Whether a job with this key is a retry of another (:func:`retry_key`,
-    or an older build's ``retry:<id>:<n>``)."""
-    return str(idempotency_key).startswith("retry:")
+def retried_job(idempotency_key: object) -> str | None:
+    """The id of the job a job with this key retries, or None: the one
+    parser of a retry key (:func:`retry_key`, or an older build's
+    ``retry:<id>:<n>``). The id must be a job id; ``retry:ordinary-import``
+    names no job. Whether that job is a real predecessor -- of the same
+    document and version -- is the caller's to ask (``ingestion``)."""
+    text = str(idempotency_key)
+    if not text.startswith(RETRY_KEY_PREFIX):
+        return None
+    named, separator, count = text[len(RETRY_KEY_PREFIX):].partition(":")
+    if separator and not count.isdigit():
+        return None
+    try:
+        return str(JobId(named))
+    except ValueError:
+        return None
+
+
+def reserved_key(idempotency_key: object) -> bool:
+    """Whether an upload's own key would take the Retry prefix (refused)."""
+    return str(idempotency_key).strip().startswith(RETRY_KEY_PREFIX)
 
 
 def retried_clause(alias: str, *, percent: str = "%") -> str:
     """SQL true when the job *alias* has been retried: another job of its
-    tenant carries its :func:`retry_key` (or an older build's
-    ``retry:<id>:<n>``). One rule for both stores: a dead letter that was
-    retried no longer stands (the successor stands for it, and counts if it
-    fails too), and Retry finds the successor by it. *percent* is ``%%`` in
-    a Postgres statement with parameters."""
+    tenant, document and version carries its :func:`retry_key` (or an older
+    build's ``retry:<id>:<n>``). One rule for both stores: a dead letter that
+    was retried no longer stands (the successor stands for it, and counts if
+    it fails too), and Retry finds the successor by it. *percent* is ``%%``
+    in a Postgres statement with parameters."""
     return (
         f"EXISTS (SELECT 1 FROM document_jobs rs WHERE rs.tenant_id = {alias}.tenant_id"
+        f" AND rs.document_id = {alias}.document_id AND rs.version_id = {alias}.version_id"
         f" AND (rs.idempotency_key = 'retry:' || {alias}.id"
         f" OR rs.idempotency_key LIKE 'retry:' || {alias}.id || ':{percent}'))"
     )
@@ -667,6 +693,8 @@ class DocumentJobRepository:
         request_digest: str = "",
         force_ocr: bool = False,
         intake_fence: tuple[str, str] | None = None,
+        successor_of: JobId | str | None = None,
+        admit: Callable[[sqlite3.Cursor], None] | None = None,
     ) -> DocumentJobRecord:
         """Create a received job, returning the existing row on idempotent replay.
 
@@ -674,6 +702,15 @@ class DocumentJobRepository:
         on that reservation still being active and owned, in this same
         transaction: an intake taken over by lease cannot publish
         (``admission``; raises ``IntakeFencedError``).
+
+        ``successor_of``: the job this one retries; the key must be its
+        :func:`retry_key`. Find or make, in this one transaction (recheck 3,
+        Y3 and X11): the successor already made -- by any press of Retry, by
+        anyone -- is returned as it is, and only a committed job is ever
+        returned; a key held by a job of another document or version is a
+        ``JobConflictError``. ``admit`` runs in the same transaction before a
+        new row is inserted, with a cursor on it (the queue's budgets,
+        ``admission.charge_successor``; what it raises rolls back).
         """
         tenant = _required(tenant_id, "tenant_id")
         workspace = _required(workspace_id, "workspace_id")
@@ -682,6 +719,8 @@ class DocumentJobRepository:
         ver_id = VersionId(version_id)
         if isinstance(max_attempts, bool) or int(max_attempts) <= 0:
             raise ValueError("max_attempts must be a positive integer")
+        if successor_of is not None and key != retry_key(successor_of):
+            raise ValueError("a successor's key is its predecessor's retry key")
         identifier = JobId(job_id) if job_id else new_job_id()
         now = _timestamp(self._clock())
         with self._lock:
@@ -694,6 +733,11 @@ class DocumentJobRepository:
                     """,
                     (tenant, key),
                 ).fetchone()
+                if existing is not None and successor_of is not None:
+                    if (existing["document_id"], existing["version_id"]) != (str(doc_id), str(ver_id)):
+                        raise JobConflictError("the retry key is held by a job of another version")
+                    self._conn.execute("COMMIT")
+                    return _job(existing)
                 if existing is not None:
                     replay_fields = (
                         existing["workspace_id"],
@@ -720,6 +764,8 @@ class DocumentJobRepository:
                     tuple(intake_fence),
                 ).fetchone() is None:
                     raise IntakeFencedError("the intake's reservation was taken over")
+                if admit is not None:
+                    admit(self._conn.cursor())
                 self._conn.execute(
                     """
                     INSERT INTO document_jobs (
@@ -816,14 +862,18 @@ class DocumentJobRepository:
         return [_job(row) for row in rows]
 
     def retry_successor(self, *, tenant_id: str, job_id: JobId) -> DocumentJobRecord | None:
-        """The job that retries *job_id* (:func:`retry_key`), or None."""
+        """The job that retries *job_id* (:func:`retry_key`), or None: a job
+        of the same document and version only (recheck 3, Y5: a key that
+        merely names another job is not its successor)."""
         tenant = _required(tenant_id, "tenant_id")
         identifier = str(JobId(job_id))
         with self._lock:
             row = self._conn.execute(
-                "SELECT * FROM document_jobs WHERE tenant_id = ? AND (idempotency_key = ? "
-                "OR idempotency_key LIKE ?) ORDER BY created_at DESC, id LIMIT 1",
-                (tenant, retry_key(identifier), retry_key(identifier) + ":%"),
+                "SELECT s.* FROM document_jobs s JOIN document_jobs p ON p.tenant_id = s.tenant_id "
+                "AND p.id = ? AND p.document_id = s.document_id AND p.version_id = s.version_id "
+                "WHERE s.tenant_id = ? AND (s.idempotency_key = ? OR s.idempotency_key LIKE ?) "
+                "ORDER BY s.created_at DESC, s.id LIMIT 1",
+                (identifier, tenant, retry_key(identifier), retry_key(identifier) + ":%"),
             ).fetchone()
         return _job(row) if row is not None else None
 
