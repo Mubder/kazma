@@ -31,6 +31,7 @@ import json
 import logging
 import shutil
 import sqlite3
+import stat
 import time
 import uuid
 from collections.abc import Callable, Iterable
@@ -41,13 +42,16 @@ from kazma_core.atomic_files import atomic_write_text
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "authoritative_digests",
+    "check_held_files",
     "copy_object",
-    "damaged_entries",
     "installed_document_backends",
     "is_recorded_digest",
+    "newest_ready",
     "perform_document_backup",
     "promoted_versions_from_postgres",
     "prune_backups",
+    "read_backup_manifest",
     "verify_document_backup",
 ]
 
@@ -115,7 +119,7 @@ def copy_object(src: Path, dst: Path, rel: str) -> tuple[str, bool]:
     return actual, _object_damage(dst, rel, actual) is None
 
 
-def damaged_entries(checksums: dict[str, str]) -> list[str]:
+def _damaged_entries(checksums: dict[str, str]) -> list[str]:
     """Inventory entries whose recorded digest is not the catalog's: a blob
     is named by its digest, so a backup that recorded another one (an older
     build hashed its copy of a damaged original) holds damaged bytes."""
@@ -125,22 +129,34 @@ def damaged_entries(checksums: dict[str, str]) -> list[str]:
             if isinstance(rel, str) and (named := blob_digest(rel)) is not None and expected != named]
 
 
-def held_object_damage(folder: Path, rel: str, expected: str) -> str | None:
+#: What :func:`_held_object_damage` answers for a file that could not be
+#: read (a permission refused, a device error): not damage -- the backup's
+#: standing is unknown until it can be read (recheck 5, A1).
+UNREADABLE = "unreadable"
+
+
+def _held_object_damage(folder: Path, rel: str, expected: str) -> str | None:
     """Why the object a backup holds at *rel* fails, read from the backup
     alone: ``missing``, ``checksum`` (not the bytes it recorded) or the
     stored-object rule's answer (:func:`_object_damage`), so an older backup
-    that copied a damaged manifest by its own digest stops verifying too.
-    The offline verification of both backends asks this."""
+    that copied a damaged manifest by its own digest stops verifying too;
+    :data:`UNREADABLE` when it could not be read at all. The offline
+    verification of both backends asks this."""
     path = folder / rel
-    if not path.is_file():
+    try:
+        if not stat.S_ISREG(path.stat().st_mode):
+            return "missing"
+    except (FileNotFoundError, NotADirectoryError):
         return "missing"
+    except OSError:
+        return UNREADABLE
     try:
         actual = _sha256_file(path)
+        if actual != expected:
+            return "checksum"
+        return _object_damage(path, rel, actual)
     except OSError:
-        return "checksum"
-    if actual != expected:
-        return "checksum"
-    return _object_damage(path, rel, actual)
+        return UNREADABLE
 
 
 def _blob_rel_path(kind: str, sha: str) -> Path:
@@ -240,19 +256,36 @@ def _ready_versions_from_postgres(dsn: str) -> ReadyVersions:
 
     with psycopg.connect(dsn, row_factory=dict_row) as conn, conn.cursor() as cur:
         cur.execute("SELECT * FROM document_jobs WHERE state = 'ready'")
-        return _one_per_version(cur.fetchall())
+        return authoritative_digests(cur.fetchall())
 
 
-def _one_per_version(rows: Any) -> ReadyVersions:
-    """:data:`ReadyVersions` of ready job rows (either store's): per version,
-    a recorded job before one an older build made, then the newest -- the
-    order ``jobs.ready_parse`` reads."""
-    ready: ReadyVersions = {}
+_VERSION_KEYS = ("tenant_id", "document_id", "version_id")
+
+
+def newest_ready(rows: Any, *, keys: tuple[str, str, str] = _VERSION_KEYS) -> dict[tuple[str, str, str], dict]:
+    """Per version, its ONE authoritative job's row among ready job rows
+    (either store's, a backup's or a restored database's): the newest ready
+    one by ``updated_at`` then ``id`` -- the order ``jobs.ready_parse`` reads
+    (recheck 5: an older ready job of the version is never the published one)."""
+    found: dict[tuple[str, str, str], dict] = {}
     ranked = sorted((dict(row) for row in rows), reverse=True,
-                    key=lambda row: (bool(row.get("manifest_sha256")), str(row.get("updated_at") or "")))
+                    key=lambda row: (str(row.get("updated_at") or ""), str(row.get("id") or "")))
     for row in ranked:
-        key = (str(row["tenant_id"]), str(row["document_id"]), str(row["version_id"]))
-        ready.setdefault(key, str(row.get("manifest_sha256") or ""))
+        found.setdefault((str(row[keys[0]]), str(row[keys[1]]), str(row[keys[2]])), row)
+    return found
+
+
+def authoritative_digests(rows: Any, *, keys: tuple[str, str, str] = _VERSION_KEYS,
+                          sha: str = "manifest_sha256") -> ReadyVersions:
+    """:data:`ReadyVersions` of ready job rows: per version its authoritative
+    job's (:func:`newest_ready`) digest when its record is whole
+    (``jobs.publication_of``), else ''."""
+    from .jobs import publication_of
+
+    ready: ReadyVersions = {}
+    for key, row in newest_ready(rows, keys=keys).items():
+        record, _state = publication_of(row.get("published_attempt"), row.get(sha))
+        ready[key] = record.sha256 if record is not None else ""
     return ready
 
 
@@ -263,13 +296,15 @@ def _snapshot_ready(conn: sqlite3.Connection) -> ReadyVersions | None:
         return None
     columns = {row[1] for row in conn.execute("PRAGMA table_info(document_jobs)")}
     sha = "j.manifest_sha256" if "manifest_sha256" in columns else "''"
+    attempt = "j.published_attempt" if "published_attempt" in columns else "NULL"
     conn.row_factory = sqlite3.Row
     try:
-        return _one_per_version(conn.execute(
-            f"""SELECT j.tenant_id, j.document_id, j.version_id, {sha} AS manifest_sha256, j.updated_at
+        return authoritative_digests(conn.execute(
+            f"""SELECT j.id, j.tenant_id, j.document_id, j.version_id, {sha} AS manifest_sha256,
+                      {attempt} AS published_attempt, j.updated_at
                FROM document_jobs j JOIN documents d
                  ON d.id=j.document_id AND d.tenant_id=j.tenant_id
-               WHERE j.state='ready' AND d.deleted_at IS NULL"""  # noqa: S608 - a fixed column or ''
+               WHERE j.state='ready' AND d.deleted_at IS NULL"""  # noqa: S608 - fixed columns or literals
         ))
     finally:
         conn.row_factory = None
@@ -294,7 +329,9 @@ def is_recorded_digest(value: object) -> bool:
     """Whether *value* is a recorded publication digest (the SHA-256 of a
     published manifest's bytes, ``PublishedParse``): '' -- a ready job an
     older build made, not recorded yet -- or anything else proves nothing."""
-    return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+    from .models import is_sha256_hex
+
+    return is_sha256_hex(value)
 
 
 #: The four fields that bind a backup's ready inventory to its snapshot
@@ -366,10 +403,10 @@ def _perform_installed_pg_backup(dest_dir: str | Path | None, *, retention: int)
     report = backup_pg.perform_pg_document_backup(
         dsn=dsn, storage_root=get_document_storage_root(), dest_dir=dest_dir)
     if report.get("path"):
-        # After every run that left a folder, verified or not: the failures
-        # are bounded too (recheck 4, Z1), and never displace a verified one.
+        # After every run that left a folder, verified or not: one rule for
+        # both formats (recheck 5; ``prune_backups``).
         prune_backups(Path(dest_dir), Path(dest_dir).glob("document-pg-*"), retention=retention,
-                      verified=lambda folder: bool(backup_pg.verify_pg_document_backup(folder)["ok"]))
+                      verify=backup_pg.verify_pg_document_backup, kind="Postgres document")
     return report
 
 
@@ -536,8 +573,8 @@ def perform_document_backup(
                 "[documents.backup] %d ready version(s) have no record of their published parse (an older "
                 "build made them ready and the upgrade has not recorded them yet); this backup cannot prove "
                 "it is complete, is not verified, and older backups are kept", len(verification["unrecorded"]))
-        # After every run, verified or not: only a verified backup counts,
-        # and the ones that are not are bounded (recheck 4, Z1).
+        # After every run, verified or not: a backup goes only when enough
+        # newer ones are verified, never an unknown one (recheck 5).
         _prune_old(Path(dest_dir), retention=retention)
         logger.info(
             "[documents.backup] backed up documents.db + %d blob(s) → %s (verified=%s)",
@@ -672,23 +709,56 @@ def _ready_in_snapshot(conn: sqlite3.Connection, ready_versions: ReadyVersions |
     return ready
 
 
+def read_backup_manifest(out: Path) -> tuple[dict[str, Any] | None, str | None]:
+    """``(manifest, None)`` of a backup's ``manifest.json``, or ``(None,
+    why)`` when it cannot be read as an object -- absent, a read refused, or
+    not JSON. Whatever the reason, what the backup is cannot be judged from
+    it: retention keeps it (recheck 5, A1). Both formats ask this."""
+    try:
+        text = (out / "manifest.json").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None, "missing_backup_manifest"
+    except (OSError, UnicodeDecodeError):
+        return None, "unreadable_backup_manifest"
+    try:
+        stored = json.loads(text)
+    except ValueError:
+        return None, "invalid_backup_manifest"
+    if not isinstance(stored, dict):
+        return None, "invalid_backup_manifest"
+    return stored, None
+
+
+def _recorded_ok(stored: dict[str, Any]) -> bool | None:
+    """What the run that wrote a backup recorded of itself: True or False
+    (its own ``verification.ok``, written by that run -- False is its
+    failure marker), None when it recorded neither."""
+    verification = stored.get("verification")
+    if isinstance(verification, dict) and isinstance(verification.get("ok"), bool):
+        return bool(verification["ok"])
+    return None
+
+
 def _recorded_inventory(out: Path) -> dict[str, Any]:
     """What a backup recorded in its ``manifest.json``: its checksums, the
     problems of its queue inventory (:func:`_inventory_problems`), the
-    queue's backend, the promotions and ready versions it held, and the
-    files that did not match their digest when copied. The queue was
-    elsewhere, or in the snapshot: which, and what it held, is known only
-    from what the backup recorded, bound to its snapshot. Without that the
-    snapshot cannot say what is required: unverifiable (recheck 2 and 3,
-    D5)."""
-    found: dict[str, Any] = {"checksums": {}, "problems": [], "jobs_backend": None,
-                             "promoted_versions": None, "ready_versions": None, "damaged_at_backup": []}
-    manifest_path = out / "manifest.json"
-    if not manifest_path.is_file():
-        found["problems"].append("missing_backup_manifest")
+    queue's backend, the promotions and ready versions it held, the files
+    that did not match their digest when copied, and what the run recorded
+    of itself. The queue was elsewhere, or in the snapshot: which, and what
+    it held, is known only from what the backup recorded, bound to its
+    snapshot. Without that the snapshot cannot say what is required:
+    unverifiable (recheck 2 and 3, D5) -- and a manifest that cannot be read
+    makes the backup's standing unknown (``unreadable``; recheck 5, A1)."""
+    found: dict[str, Any] = {"checksums": {}, "problems": [], "jobs_backend": None, "unreadable": [],
+                             "promoted_versions": None, "ready_versions": None, "damaged_at_backup": [],
+                             "recorded_ok": None}
+    stored, why = read_backup_manifest(out)
+    if stored is None:
+        found["problems"].append(str(why))
+        found["unreadable"].append("manifest.json")
         return found
     try:
-        stored = json.loads(manifest_path.read_text(encoding="utf-8"))
+        found["recorded_ok"] = _recorded_ok(stored)
         found["checksums"] = stored["checksums"]
         found["problems"] += _inventory_problems(stored)
         found["jobs_backend"] = stored.get("jobs_backend")
@@ -697,9 +767,20 @@ def _recorded_inventory(out: Path) -> dict[str, Any]:
         if isinstance(stored.get("ready_versions"), list):
             found["ready_versions"] = _inventory_of(stored["ready_versions"])
         found["damaged_at_backup"] = [str(rel) for rel in stored.get("damaged_at_backup") or []]
-    except (ValueError, OSError, KeyError, TypeError, AttributeError):
+    except (ValueError, KeyError, TypeError, AttributeError):
         found.update(checksums={}, problems=["invalid_backup_manifest"])
     return found
+
+
+def _file_presence(path: Path) -> str | None:
+    """``missing``, :data:`UNREADABLE` (its state could not be read), or
+    None when *path* is a file."""
+    try:
+        return None if stat.S_ISREG(path.stat().st_mode) else "missing"
+    except (FileNotFoundError, NotADirectoryError):
+        return "missing"
+    except OSError:
+        return UNREADABLE
 
 
 def verify_document_backup(
@@ -720,12 +801,21 @@ def verify_document_backup(
     that did not match their digest when copied (``damaged_at_backup``).
     *inventory*: the one the backup is about to record, checked the same
     way. A blob's recorded checksum must be the digest it is named by (the
-    catalog's, :func:`damaged_entries`); a ready version's manifest must be
-    the bytes its ready job recorded. Returns ``{"ok": bool, "checked": int,
-    "missing": [...], "corrupt": [...], "invalid_inventory": [...]}``.
+    catalog's, :func:`_damaged_entries`); a ready version's manifest must be
+    the bytes its ready job recorded.
+
+    Two answers, judged apart (recheck 5): ``usable`` -- every file the
+    backup recorded is there and intact by its own checksum, its snapshot
+    among them -- and ``ok`` -- usable AND proven complete (the inventory,
+    each ready version's recorded digest). ``unreadable``: what could not
+    be read at all; the backup's standing is then unknown, never "failed".
+    Returns ``{"ok", "usable", "checked", "missing", "corrupt",
+    "invalid_inventory", "unrecorded", "unreadable", "recorded_ok"}``.
     """
     out = Path(backup_dir).resolve()
     invalid_inventory: list[str] = []
+    unreadable: list[str] = []
+    recorded_ok: bool | None = None
     jobs_backend: str | None = None
     if inventory is not None:
         invalid_inventory += _inventory_problems(inventory)
@@ -734,6 +824,8 @@ def verify_document_backup(
         recorded_here = _recorded_inventory(out)
         checksums = recorded_here["checksums"]
         invalid_inventory += recorded_here["problems"]
+        unreadable += recorded_here["unreadable"]
+        recorded_ok = recorded_here["recorded_ok"]
         jobs_backend = recorded_here["jobs_backend"]
         if promoted_versions is None:
             promoted_versions = recorded_here["promoted_versions"]
@@ -744,163 +836,250 @@ def verify_document_backup(
     if not isinstance(checksums, dict) or not checksums:
         checksums = {}
         invalid_inventory.append("empty_backup_inventory")
-    missing: list[str] = []
-    corrupt: list[str] = []
-    unrecorded: list[str] = []
     if "documents.db" not in checksums:
         invalid_inventory.append("metadata_not_checksummed")
-    # Independently derive required objects from the DB snapshot. An omitted
-    # inventory entry must not make a referenced object optional.
-    db_path = out / "documents.db"
-    if db_path.is_file():
-        try:
-            from .storage import blob_rels, manifest_rels
-
-            refs, _versions = _read_references(db_path, promoted_versions=promoted_versions)
-            # A required object may be held at any of its places: the root
-            # (a backup taken before Spaces was enforced, or by an older
-            # build) or its space's folder (after).
-            required = {
-                places for tenant, sha, kind in refs
-                if (places := object_places(blob_rels, tenant, kind, sha)) is not None
-            }
-            conn = _open_snapshot(db_path)
-            recorded: dict[tuple[str, ...], str] = {}
-            try:
-                own = _snapshot_ready(conn)
-                if jobs_backend == "sqlite" and own is None and _live_versions(conn):
-                    # Said to be in the snapshot, and the snapshot holds live
-                    # versions and no queue: a lost or wrong marker.
-                    invalid_inventory.append("queue_not_in_snapshot")
-                elif jobs_backend == "sqlite" and ready_versions is not None and own is not None and (
-                        ready_versions != own):
-                    invalid_inventory.append("queue_inventory_mismatch")
-                for (tenant, doc, ver), sha in _ready_in_snapshot(conn, ready_versions).items():
-                    places = object_places(manifest_rels, tenant, doc, ver)
-                    if places is not None:
-                        required.add(places)
-                        if is_recorded_digest(sha):
-                            recorded[places] = sha
-                        else:
-                            # Ready with no record of its published parse (an
-                            # older build's job): whatever manifest is held
-                            # cannot be proved the published one, so this
-                            # backup proves nothing complete and never counts
-                            # as verified (recheck 4, Z1).
-                            unrecorded.append(f"{doc}/{ver}")
-            finally:
-                conn.close()
-            for candidates in sorted(required):
-                rel = next((c for c in candidates if c in checksums), candidates[0])
-                if rel not in checksums:
-                    invalid_inventory.append("required_object_not_checksummed:" + rel)
-                elif candidates in recorded and checksums[rel] != recorded[candidates]:
-                    # Held, whole and consistent with itself, but not the
-                    # parse its ready job recorded (recheck 3).
-                    corrupt.append(rel)
-                if not (out / rel).is_file():
-                    missing.append(rel)
-        except (sqlite3.Error, OSError, ValueError):
-            invalid_inventory.append("metadata_snapshot_unreadable")
-    else:
-        missing.append("documents.db")
-    for rel, expected in checksums.items():
-        if not isinstance(rel, str) or not isinstance(expected, str) or len(expected) != 64:
-            invalid_inventory.append("invalid_checksum_entry")
-            continue
-        if not (out / rel).resolve().is_relative_to(out):
-            invalid_inventory.append("unsafe_inventory_path")
-            continue
-        damage = held_object_damage(out, rel, expected)
-        if damage == "missing":
-            missing.append(rel)
-        elif damage is not None and rel not in corrupt:
-            corrupt.append(rel)
-    corrupt += [rel for rel in [*damaged_entries(checksums), *(damaged_at_backup or [])] if rel not in corrupt]
-    if unrecorded:
-        invalid_inventory.append("unrecorded_publication")
-    invalid_inventory = list(dict.fromkeys(invalid_inventory))
+    found = _Findings(invalid=invalid_inventory, unreadable=unreadable)
+    _check_snapshot(out, checksums, found, promoted_versions=promoted_versions,
+                    ready_versions=ready_versions, jobs_backend=jobs_backend)
+    held = check_held_files(out, checksums, damaged_at_backup or [])
+    found.invalid += held["problems"]
+    found.unreadable += held["unreadable"]
+    found.missing += held["missing"]
+    found.corrupt += [rel for rel in held["corrupt"] if rel not in found.corrupt]
+    if found.unrecorded:
+        found.invalid.append("unrecorded_publication")
+    invalid_inventory = list(dict.fromkeys(found.invalid))
+    unreadable = sorted(set(found.unreadable))
+    usable = (not unreadable and not held["damaged"] and not found.snapshot_missing
+              and "documents.db" in checksums
+              and "missing_backup_manifest" not in invalid_inventory
+              and "invalid_backup_manifest" not in invalid_inventory)
     return {
-        "ok": not missing and not corrupt and not invalid_inventory,
+        "ok": usable and not found.missing and not found.corrupt and not invalid_inventory,
+        "usable": usable,
         "checked": len(checksums),
-        "missing": sorted(set(missing))[:50],
-        "corrupt": corrupt[:50],
+        "missing": sorted(set(found.missing))[:50],
+        "corrupt": found.corrupt[:50],
         "invalid_inventory": invalid_inventory[:50],
-        "unrecorded": sorted(set(unrecorded))[:50],
+        "unrecorded": sorted(set(found.unrecorded))[:50],
+        "unreadable": unreadable[:50],
+        "recorded_ok": recorded_ok,
     }
 
 
-#: Failed backups kept beside the verified ones, for the operator to look
+class _Findings:
+    """What one verification of a SQLite backup found, as it goes."""
+
+    def __init__(self, *, invalid: list[str], unreadable: list[str]) -> None:
+        self.invalid = invalid
+        self.unreadable = unreadable
+        self.missing: list[str] = []
+        self.corrupt: list[str] = []
+        self.unrecorded: list[str] = []
+        self.snapshot_missing = False
+
+
+def _check_snapshot(
+    out: Path, checksums: dict[str, str], found: _Findings, *, promoted_versions: set[str] | None,
+    ready_versions: ReadyVersions | None, jobs_backend: str | None,
+) -> None:
+    """What the backup's own snapshot requires, derived from it (an omitted
+    inventory entry must not make a referenced object optional): each
+    required object checksummed, and each ready version's manifest the bytes
+    its authoritative job recorded -- one with no whole record proves
+    nothing complete (recheck 4, Z1). A snapshot that cannot be read is an
+    uncertain verification (``unreadable``), never a failed one (recheck 5)."""
+    db_path = out / "documents.db"
+    presence = _file_presence(db_path)
+    if presence is not None:
+        found.unreadable += ["documents.db"] if presence == UNREADABLE else []
+        if presence == "missing":
+            found.missing.append("documents.db")
+            found.snapshot_missing = True
+        return
+    try:
+        from .storage import blob_rels, manifest_rels
+
+        refs, _versions = _read_references(db_path, promoted_versions=promoted_versions)
+        # A required object may be held at any of its places: the root (a
+        # backup taken before Spaces was enforced, or by an older build) or
+        # its space's folder (after).
+        required = {places for tenant, sha, kind in refs
+                    if (places := object_places(blob_rels, tenant, kind, sha)) is not None}
+        recorded: dict[tuple[str, ...], str] = {}
+        conn = _open_snapshot(db_path)
+        try:
+            own = _snapshot_ready(conn)
+            if jobs_backend == "sqlite" and own is None and _live_versions(conn):
+                # Said to be in the snapshot, and the snapshot holds live
+                # versions and no queue: a lost or wrong marker.
+                found.invalid.append("queue_not_in_snapshot")
+            elif jobs_backend == "sqlite" and ready_versions is not None and own is not None and (
+                    ready_versions != own):
+                found.invalid.append("queue_inventory_mismatch")
+            for (tenant, doc, ver), sha in _ready_in_snapshot(conn, ready_versions).items():
+                places = object_places(manifest_rels, tenant, doc, ver)
+                if places is None:
+                    continue
+                required.add(places)
+                if is_recorded_digest(sha):
+                    recorded[places] = sha
+                else:
+                    found.unrecorded.append(f"{doc}/{ver}")
+        finally:
+            conn.close()
+    except (sqlite3.Error, OSError):
+        # The snapshot hashed as recorded and still could not be read.
+        found.invalid.append("metadata_snapshot_unreadable")
+        found.unreadable.append("documents.db")
+        return
+    except ValueError:
+        found.invalid.append("metadata_snapshot_unreadable")
+        return
+    for candidates in sorted(required):
+        rel = next((c for c in candidates if c in checksums), candidates[0])
+        if rel not in checksums:
+            found.invalid.append("required_object_not_checksummed:" + rel)
+            if _file_presence(out / rel) == "missing":
+                found.missing.append(rel)
+        elif candidates in recorded and checksums[rel] != recorded[candidates]:
+            # Held, whole and consistent with itself, but not the parse its
+            # ready job recorded (recheck 3).
+            found.corrupt.append(rel)
+
+
+def check_held_files(out: Path, checksums: dict[str, Any], damaged_at_backup: list[str]) -> dict[str, list[str]]:
+    """Every file a backup recorded, read from the backup alone (both
+    formats): ``missing``, ``corrupt`` (not its own checksum, or the
+    stored-object rule), ``unreadable`` (could not be read at all),
+    ``problems`` (an entry that is not a path and a digest, or one outside
+    the backup) and ``damaged`` -- what makes the backup not usable: any of
+    those, a blob recorded by a digest other than its name, or a file that
+    did not match its digest when it was copied (recheck 5, A2)."""
+    found: dict[str, list[str]] = {"missing": [], "corrupt": [], "unreadable": [], "problems": [], "damaged": []}
+    for rel, expected in checksums.items():
+        if not isinstance(rel, str) or not isinstance(expected, str) or len(expected) != 64:
+            found["problems"].append("invalid_checksum_entry")
+            found["damaged"].append(str(rel))
+            continue
+        if not (out / rel).resolve().is_relative_to(out):
+            found["problems"].append("unsafe_inventory_path")
+            found["damaged"].append(rel)
+            continue
+        damage = _held_object_damage(out, rel, expected)
+        if damage == UNREADABLE:
+            found["unreadable"].append(rel)
+            continue
+        if damage is not None:
+            found["damaged"].append(rel)
+            found["missing" if damage == "missing" else "corrupt"].append(rel)
+    named = [*_damaged_entries(checksums), *map(str, damaged_at_backup)]
+    found["damaged"] += named
+    found["corrupt"] += [rel for rel in named if rel not in found["corrupt"]]
+    return found
+
+
+#: How retention sees one backup folder (recheck 5; :func:`_standing_of`).
+VERIFIED, USABLE, FAILED, DAMAGED, UNKNOWN = "verified", "usable", "failed", "damaged", "unknown"
+
+#: Positively failed runs kept beside the rest, for the operator to look
 #: into: at most this many, the newest, and none older than
 #: :data:`FAILED_BACKUP_MAX_AGE_S` (recheck 4: a store whose backups kept
-#: failing grew a folder per run, without bound).
+#: failing grew a folder per run, without bound). Never a usable or an
+#: unknown one (recheck 5).
 FAILED_BACKUPS_KEPT = 2
 FAILED_BACKUP_MAX_AGE_S = 14 * 24 * 3600
 
 
-def _written_verified(folder: Path) -> bool:
-    """Whether the build that wrote *folder* verified it (its own
-    ``manifest.json`` says ``verification.ok``): an earlier recovery point,
-    though the rules of this build no longer prove it complete (an older
-    format, recheck 3). Read only to decide how long it is kept."""
-    try:
-        stored = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    verification = stored.get("verification") if isinstance(stored, dict) else None
-    return isinstance(verification, dict) and verification.get("ok") is True
+def _standing_of(verification: dict[str, Any]) -> str:
+    """What one backup is to retention, from its verification (either
+    format's), judged in this order (recheck 5):
+
+    * :data:`UNKNOWN` -- anything could not be read (its manifest, a file,
+      its snapshot): kept, said, judged again at the next run; never a
+      failed run.
+    * :data:`VERIFIED` -- usable and proven complete under these rules.
+    * :data:`USABLE` -- every file it recorded is there and intact by its
+      own checksum, but it cannot prove it is complete (an older format, a
+      ready version with no whole record).
+    * :data:`FAILED` -- not usable, and the run that wrote it recorded that
+      it failed (its own ``verification.ok`` False).
+    * :data:`DAMAGED` -- not usable, with no failure marker of its own (it
+      was whole when written, or its writer said nothing).
+    """
+    if verification.get("unreadable"):
+        return UNKNOWN
+    if verification.get("ok") is True and verification.get("usable", True) is not False:
+        return VERIFIED
+    if verification.get("usable") is True:
+        return USABLE
+    if verification.get("recorded_ok") is False:
+        return FAILED
+    return DAMAGED
 
 
 def prune_backups(
-    dest_dir: Path, folders: Iterable[Path], *, retention: int, verified: Callable[[Path], bool],
-    now: float | None = None,
+    dest_dir: Path, folders: Iterable[Path], *, retention: int, verify: Callable[[Path], dict[str, Any]],
+    now: float | None = None, kind: str = "documents",
 ) -> int:
-    """Remove the backup *folders* of *dest_dir* (one format's) the
-    retention no longer keeps; the one rule of both formats (recheck 4, Z1).
-    Returns how many were removed.
+    """Remove the backup *folders* of *dest_dir* (one format's, *verify* its
+    verification) the retention no longer keeps: the one rule of both
+    formats (recheck 5). Returns how many were removed.
 
-    * **Verified** (*verified*: under this build's rules, which require each
-      ready version's recorded publication): only these count. The newest
-      *retention* are always kept; older ones are removed.
-    * **Earlier recovery points** (verified by the build that wrote them,
-      :func:`_written_verified`, but not under these rules -- an older
-      format, or a ready version with no recorded publication): never
-      counted, so they never displace a verified backup, and kept until
-      *retention* newer verified ones exist; at most *retention* of them.
-      Backups that could not prove they were complete once removed the last
-      good copies (Z1).
-    * **Failed** (never verified): never counted; at most
+    * A backup is removed only when it is positively known to be
+      superseded: at least *retention* NEWER backups are verified under
+      these rules, and it is not the newest usable recovery point (verified
+      or usable). So the newest usable backup is kept until a newer one is
+      verified, and a damaged copy never displaces an intact one (A2).
+    * :data:`UNKNOWN` (an age, a manifest or a file that could not be read,
+      any uncertain verification) is never removed and never counted as a
+      failed run: kept, said, judged again at the next run (A1).
+    * Only a positively failed run (:data:`FAILED`: not usable, its own
+      failure marker) is also bounded: at most
       :data:`FAILED_BACKUPS_KEPT`, none older than
-      :data:`FAILED_BACKUP_MAX_AGE_S`, none older than a full window of
-      verified ones.
+      :data:`FAILED_BACKUP_MAX_AGE_S`.
 
-    A folder whose age cannot be read is left alone.
+    When backups pile up because they cannot be judged or proven complete,
+    retention says so through ``backup.documents_kept`` instead of deleting.
     """
     parent = dest_dir.resolve()
     moment = time.time() if now is None else now
     ages: dict[Path, float] = {}
+    standing: dict[Path, str] = {}
+    unknown: dict[str, str] = {}
     for path in folders:
         try:
-            if path.is_dir() and path.resolve().parent == parent:
-                ages[path] = path.stat().st_mtime
-        except OSError:
+            if not path.is_dir() or path.resolve().parent != parent:
+                continue
+            ages[path] = path.stat().st_mtime
+        except OSError as exc:
+            unknown[path.name] = type(exc).__name__
             continue
+        try:
+            standing[path] = _standing_of(verify(path))
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, sqlite3.Error) as exc:
+            # An uncertain verification is unknown, never a failure.
+            standing[path] = UNKNOWN
+            unknown[path.name] = type(exc).__name__
+        if standing[path] == UNKNOWN:
+            unknown.setdefault(path.name, "unreadable")
 
     def newest_first(paths: Any) -> list[Path]:
         return sorted(paths, key=lambda p: ages[p], reverse=True)
 
     window = max(1, int(retention))
-    good = newest_first(p for p in ages if verified(p))
-    keep, stale = good[:window], good[window:]
-    full_since = min(ages[p] for p in keep) if len(keep) >= window else None
-    rest = set(ages) - set(good)
-    earlier = newest_first(p for p in rest if _written_verified(p))
-    failed = newest_first(rest - set(earlier))
-    stale += [p for n, p in enumerate(earlier)
-              if n >= window or (full_since is not None and ages[p] < full_since)]
+    verified = newest_first(p for p in standing if standing[p] == VERIFIED)
+    usable = newest_first(p for p in standing if standing[p] in (VERIFIED, USABLE))
+    newest_usable = usable[0] if usable else None
+
+    def superseded(path: Path) -> bool:
+        newer = sum(1 for other in verified if ages[other] > ages[path])
+        return newer >= window and path != newest_usable
+
+    stale = [p for p in standing if standing[p] != UNKNOWN and superseded(p)]
+    failed = newest_first(p for p in standing if standing[p] == FAILED and p not in stale)
     stale += [p for n, p in enumerate(failed)
-              if n >= FAILED_BACKUPS_KEPT or moment - ages[p] > FAILED_BACKUP_MAX_AGE_S
-              or (full_since is not None and ages[p] < full_since)]
+              if n >= FAILED_BACKUPS_KEPT or moment - ages[p] > FAILED_BACKUP_MAX_AGE_S]
     deleted = 0
     for folder in stale:
         try:
@@ -908,10 +1087,36 @@ def prune_backups(
             deleted += 1
         except OSError:
             logger.warning("[documents.backup] could not prune %s", folder.name, exc_info=True)
+    _say_what_is_kept(kind, unknown, [p for p in standing if p not in stale and standing[p] != VERIFIED],
+                      window=window)
     return deleted
+
+
+def _say_what_is_kept(kind: str, unknown: dict[str, str], unproven: list[Path], *, window: int) -> None:
+    """Warn of backups retention keeps because it cannot judge them
+    (unknown), and alert when they -- or backups that are not verified --
+    pile up past what the rule itself keeps, instead of deleting them."""
+    for name, why in sorted(unknown.items()):
+        logger.warning("[documents.backup] a %s backup could not be read (%s) and is kept; it is judged again "
+                       "at the next run: %s", kind, why, name)
+    piled = len(unproven) > window + FAILED_BACKUPS_KEPT
+    if not unknown and not piled:
+        return
+    detail = (f"{len(unknown)} {kind} backup(s) could not be read and are kept; "
+              f"{len(unproven)} kept that are not verified (the rule keeps {window} verified and "
+              f"{FAILED_BACKUPS_KEPT} failed ones). Look into the backups folder; a document that needs "
+              "reprocessing keeps every backup from verifying until it is processed again.")
+    logger.warning("[documents.backup] %s", detail)
+    try:
+        from kazma_core.observability.ops_alerts import alert
+
+        alert("backup.documents_kept", "Document backups are kept that cannot be read or proven complete",
+              detail, severity="warn")
+    except (ImportError, OSError, RuntimeError, ValueError):  # an alert never fails a backup
+        logger.warning("[documents.backup] the kept-backups alert was not raised", exc_info=True)
 
 
 def _prune_old(dest_dir: Path, *, retention: int) -> int:
     """The SQLite store's backups by :func:`prune_backups`."""
     return prune_backups(dest_dir, dest_dir.glob("document-store-*"), retention=retention,
-                         verified=lambda folder: bool(verify_document_backup(backup_dir=folder)["ok"]))
+                         verify=lambda folder: verify_document_backup(backup_dir=folder))

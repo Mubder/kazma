@@ -58,11 +58,13 @@ from .backup import (
     _inventory_problems,
     _inventory_rows,
     _queue_inventory_digest,
+    _recorded_ok,
+    authoritative_digests,
+    check_held_files,
     copy_object,
-    damaged_entries,
-    held_object_damage,
     is_recorded_digest,
     object_places,
+    read_backup_manifest,
 )
 from .storage import blob_digest, manifest_rels
 
@@ -94,10 +96,6 @@ DOCUMENT_PG_TABLES = (
 )
 #: The dump's name in a backup, and its checksum's entry.
 _DUMP = "documents.pgdump"
-#: What a backup an older build wrote (or one with a ready version no record
-#: names) fails by, and only by when its files all verify: what
-#: ``restore(accept_unproven_inventory=True)`` may restore.
-_UNPROVEN = frozenset({"backend_marker_missing", "queue_inventory_missing", "unrecorded_publication"})
 _PIN_DIR = ".backup-pins"
 #: A pin older than this was left by a backup that died; it protects nothing.
 _PIN_MAX_AGE_SECONDS = 24 * 3600
@@ -215,29 +213,27 @@ def _snapshot_references(cur: Any) -> dict[str, Any]:
         if (places := object_places(manifest_rels, row["tenant"], row["doc"], row["ver"])) is not None
     }
     cur.execute(
-        """SELECT j.tenant_id AS tenant, j.document_id AS doc, j.version_id AS ver,
-                  j.manifest_sha256 AS sha, j.updated_at AS updated_at
+        """SELECT j.id AS id, j.tenant_id AS tenant, j.document_id AS doc, j.version_id AS ver,
+                  j.published_attempt AS published_attempt, j.manifest_sha256 AS sha,
+                  j.updated_at AS updated_at
            FROM document_jobs j
            JOIN documents d ON d.id = j.document_id AND d.tenant_id = j.tenant_id
            WHERE j.state = 'ready' AND d.deleted_at IS NULL"""
     )
     # Each ready version's manifest is required, and must be the bytes its
-    # ready job recorded (recheck 3): a recorded job first, then the newest.
+    # authoritative job -- its newest ready one -- recorded (recheck 3 and
+    # 5). The ready inventory the backup records (recheck 4, D5): per
+    # version, that digest ('' when its record is not whole).
+    ready = authoritative_digests(cur.fetchall(), keys=("tenant", "doc", "ver"), sha="sha")
     required_manifests: set[tuple[str, ...]] = set()
     recorded: dict[tuple[str, ...], str] = {}
-    # The ready inventory the backup records (recheck 4, D5): per version,
-    # the digest its ready job recorded ('' for one an older build made).
-    ready: dict[tuple[str, str, str], str] = {}
-    rows = sorted(cur.fetchall(), reverse=True,
-                  key=lambda row: (bool(row.get("sha")), str(row.get("updated_at") or "")))
-    for row in rows:
-        places = object_places(manifest_rels, row["tenant"], row["doc"], row["ver"])
-        if places is None or places in required_manifests:
+    for (tenant, doc, ver), sha in sorted(ready.items()):
+        places = object_places(manifest_rels, tenant, doc, ver)
+        if places is None:
             continue
         required_manifests.add(places)
-        ready[(str(row["tenant"]), str(row["doc"]), str(row["ver"]))] = str(row.get("sha") or "")
-        if row.get("sha"):
-            recorded[places] = str(row["sha"])
+        if sha:
+            recorded[places] = sha
     return {"blobs": blobs, "manifests": manifests, "required_manifests": required_manifests,
             "recorded": recorded, "ready": ready}
 
@@ -404,15 +400,20 @@ def verify_pg_document_backup(backup_dir: str | Path) -> dict[str, Any]:
     """Every required object present, every checksum matching, a real dump,
     and the ready inventory bound to the dump with each ready version's
     recorded manifest held (recheck 4, D5). A backup an older build wrote,
-    without the inventory, fails closed (``older_format``)."""
+    without the inventory, fails closed (``older_format``).
+
+    Judged apart, as the SQLite backup's (recheck 5): ``usable`` -- the dump
+    and every file it recorded there and intact by its own checksum --
+    and ``ok`` -- usable and proven complete; ``unreadable`` -- what could not
+    be read (the backup's standing is then unknown, never "failed");
+    ``recorded_ok`` -- what the run that wrote it recorded of itself."""
     out = Path(backup_dir).resolve()
     problems: list[str] = []
-    try:
-        manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
-        if not isinstance(manifest, dict):
-            raise ValueError("not an object")
-    except (OSError, ValueError):
-        return {"ok": False, "problems": ["manifest_unreadable"], "missing": [], "corrupt": []}
+    manifest, why = read_backup_manifest(out)
+    if manifest is None:
+        return {"ok": False, "usable": False, "problems": ["manifest_unreadable", str(why)],
+                "missing": [], "corrupt": [], "unrecorded": [], "unreadable": ["manifest.json"],
+                "recorded_ok": None, "older_format": False}
     if manifest.get("format") != FORMAT:
         problems.append("unknown_format")
     checksums = manifest.get("checksums") or {}
@@ -421,12 +422,10 @@ def verify_pg_document_backup(backup_dir: str | Path) -> dict[str, Any]:
         problems.append("invalid_checksum_inventory")
     if _DUMP not in checksums:
         problems.append("dump_not_checksummed")
-    missing = [rel for rel in manifest.get("required", []) if rel not in checksums]
+    required = manifest.get("required") if isinstance(manifest.get("required"), list) else []
+    missing = [rel for rel in required if rel not in checksums]
     missing += list(manifest.get("missing_at_backup") or [])
-    # Damaged when copied, or recorded by a digest other than the catalog's
-    # (an older build hashed its copy of a damaged original): never verified.
-    corrupt: list[str] = list(dict.fromkeys(
-        [*map(str, manifest.get("damaged_at_backup") or []), *damaged_entries(checksums)]))
+    corrupt: list[str] = []
     unrecorded: list[str] = []
     try:
         problems += _inventory_problems(manifest, snapshot_entry=_DUMP, backend_required="postgres")
@@ -435,35 +434,48 @@ def verify_pg_document_backup(backup_dir: str | Path) -> dict[str, Any]:
         problems.append("queue_inventory_mismatch")
     else:
         missing += lost
-        corrupt += [rel for rel in wrong if rel not in corrupt]
+        corrupt += wrong
     if unrecorded:
         problems.append("unrecorded_publication")
-    for rel, expected in checksums.items():
-        if not (out / rel).resolve().is_relative_to(out):
-            problems.append("unsafe_inventory_path")
-            continue
-        # The bytes it recorded, and the stored-object rule on them: an older
-        # backup that copied a damaged manifest by its own digest fails too.
-        damage = held_object_damage(out, rel, expected)
-        if damage == "missing":
-            missing.append(rel)
-        elif damage is not None and rel not in corrupt:
-            corrupt.append(rel)
+    # The bytes it recorded, and the stored-object rule on them, by the one
+    # rule of both formats (``backup.check_held_files``): damaged when copied,
+    # recorded by a digest other than the catalog's, or not its own bytes.
+    held = check_held_files(out, checksums, [str(rel) for rel in manifest.get("damaged_at_backup") or []])
+    problems += held["problems"]
+    missing += held["missing"]
+    corrupt += [rel for rel in held["corrupt"] if rel not in corrupt]
+    unreadable = list(held["unreadable"])
+    damaged_files = list(held["damaged"])
     dump = out / _DUMP
-    if dump.is_file():
-        with dump.open("rb") as handle:
-            if handle.read(5) != b"PGDMP":
-                problems.append("dump_not_custom_format")
+    if _DUMP in checksums and _DUMP not in damaged_files and _DUMP not in unreadable:
+        try:
+            with dump.open("rb") as handle:
+                if handle.read(5) != b"PGDMP":
+                    problems.append("dump_not_custom_format")
+                    damaged_files.append(_DUMP)
+        except OSError:
+            unreadable.append(_DUMP)
     problems = list(dict.fromkeys(problems))
+    usable = (not unreadable and not damaged_files and _DUMP in checksums
+              and "invalid_checksum_inventory" not in problems and "unknown_format" not in problems)
     return {
-        "ok": not problems and not missing and not corrupt,
+        "ok": usable and not problems and not missing and not corrupt,
+        "usable": usable,
         "problems": problems,
         "missing": sorted(set(missing))[:50],
         "corrupt": corrupt[:50],
         "unrecorded": sorted(set(unrecorded))[:50],
+        "unreadable": sorted(set(unreadable))[:50],
+        "recorded_ok": _recorded_ok(manifest),
         # Written by a build before the ready inventory (none of its fields).
         "older_format": not any(field in manifest for field in INVENTORY_FIELDS),
     }
+
+
+#: What a backup an older build wrote (or one with a ready version no record
+#: names) fails by, and only by when its files all verify: what
+#: ``restore(accept_unproven_inventory=True)`` may restore.
+_UNPROVEN = frozenset({"backend_marker_missing", "queue_inventory_missing", "unrecorded_publication"})
 
 
 def _unproven_only(verification: dict[str, Any]) -> bool:

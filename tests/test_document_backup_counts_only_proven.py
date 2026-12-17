@@ -11,17 +11,19 @@ a Postgres backup made with real ``pg_dump`` recorded none of the ready
 inventory, so a ready manifest removed with its required and checksum
 entries still verified.
 
-The rule now (``backup.prune_backups``, both formats):
+The rule now (``backup.prune_backups``, both formats; recheck 5 made it the
+one below, ``tests/test_document_backup_retention_judged.py``):
 
 * a backup verifies only when every ready version it requires has its
   recorded publication (``unrecorded_publication`` otherwise), and only a
   verified backup counts; the newest *retention* of them are always kept;
-* an earlier recovery point (verified by the build that wrote it, not under
-  these rules: an older format, or an unrecorded ready version) is never
-  counted, and is kept until *retention* newer verified ones exist -- at
-  most *retention* of them;
-* a failed backup is never counted: at most ``FAILED_BACKUPS_KEPT``, none
-  older than ``FAILED_BACKUP_MAX_AGE_S``.
+* any other backup is removed only once *retention* newer ones are
+  verified, and never while it is the newest usable one; one whose files
+  are all intact (an older format, an unrecorded ready version) is never
+  capped -- when such backups pile up, ``backup.documents_kept`` says so;
+* a positively failed run (not usable, its own failure marker) is also
+  capped: at most ``FAILED_BACKUPS_KEPT``, none older than
+  ``FAILED_BACKUP_MAX_AGE_S``; one that cannot be read is never removed.
 
 A Postgres backup records its ready inventory, bound to its dump
 (``queue_inventory_sha256``), and verification requires each ready
@@ -95,7 +97,7 @@ def _held_text(folder: Path, record, job) -> str:
 # ── Z1: an unproven backup never displaces the last good ones ──────────────
 
 
-def test_backups_with_an_unrecorded_ready_version_never_displace_the_last_good_ones(svc, tmp_path):
+def test_backups_with_an_unrecorded_ready_version_never_displace_the_last_good_ones(svc, tmp_path, monkeypatch):
     record, job = _queued(svc)
     _run(svc)
     dest = tmp_path / "backups"
@@ -107,16 +109,21 @@ def test_backups_with_an_unrecorded_ready_version_never_displace_the_last_good_o
     _space.write_manifest(document_id=record.id, version_id=job.version_id,
                           manifest=_manifest(str(record.id), str(job.version_id), "Deadline: 8 March"))
     counts = []
+    raised: list[str] = []
+    monkeypatch.setattr("kazma_core.observability.ops_alerts.alert", lambda key, *_a, **_k: raised.append(key))
     for _ in range(6):
         report = backup.perform_document_backup(storage_root=svc.storage.root, dest_dir=dest, retention=2)
         assert report["ok"] is False, report["verification"]
         assert "unrecorded_publication" in report["verification"]["invalid_inventory"]
         assert report["verification"]["unrecorded"] == [f"{record.id}/{job.version_id}"]
+        assert report["verification"]["usable"] is True
         counts.append(len(_folders(dest)))
         time.sleep(0.01)
-    # The failures are bounded, and the older backups holding the published
-    # parse are both still there.
-    assert counts == [3, 4, 4, 4, 4, 4], counts
+    # Recheck 5: each of these runs holds every file intact (usable), so the
+    # failed-run cap never removes one; they are said instead of deleted.
+    # The older backups holding the published parse are both still there.
+    assert counts == [3, 4, 5, 6, 7, 8], counts
+    assert raised and set(raised) == {"backup.documents_kept"}
     assert all(folder.is_dir() and TEXT in _held_text(folder, record, job) for folder in older)
 
 
@@ -173,29 +180,43 @@ def _left(dest: Path) -> list[str]:
     return sorted(p.name.removeprefix("document-store-") for p in dest.glob("document-store-*"))
 
 
+def _judged(*, backup_dir):
+    """A verification by the folder's name: "good" ones verify, "earlier"
+    ones are an older build's intact copies (usable), the rest are what their
+    own manifest says -- unknown without one."""
+    name = Path(backup_dir).name
+    if "good" in name:
+        return {"ok": True, "usable": True, "recorded_ok": True}
+    stored, _why = backup.read_backup_manifest(Path(backup_dir))
+    if stored is None:
+        return {"ok": False, "usable": False, "unreadable": ["manifest.json"], "recorded_ok": None}
+    return {"ok": False, "usable": "earlier" in name, "recorded_ok": stored["verification"]["ok"]}
+
+
 def test_failed_backups_are_held_to_a_count_and_an_age(tmp_path, monkeypatch):
-    monkeypatch.setattr(backup, "verify_document_backup", lambda *, backup_dir: {"ok": "good" in backup_dir.name})
+    monkeypatch.setattr(backup, "verify_document_backup", _judged)
     day = 86400
     _folder(tmp_path, "good-1", 20 * day, written_ok=True)
     _folder(tmp_path, "failed-old", 15 * day, written_ok=False)
     _folder(tmp_path, "failed-3", 3 * day, written_ok=False)
-    _folder(tmp_path, "failed-2", 2 * day, written_ok=None)  # no manifest: a run cut off
+    _folder(tmp_path, "failed-2", 2 * day, written_ok=None)  # no manifest: unknown (recheck 5)
     _folder(tmp_path, "failed-1", 1 * day, written_ok=False)
     backup._prune_old(tmp_path, retention=3)
     # One verified backup (the window is not full): it is kept; of the failed
-    # ones, the newest two, none older than the age bound.
-    assert _left(tmp_path) == ["failed-1", "failed-2", "good-1"]
+    # runs, the newest two, none older than the age bound. A folder with no
+    # manifest is unknown, never a failed run, and is kept (recheck 5, A1).
+    assert _left(tmp_path) == ["failed-1", "failed-2", "failed-3", "good-1"]
 
 
-def test_earlier_recovery_points_stay_until_the_window_is_full_and_are_bounded(tmp_path, monkeypatch):
-    monkeypatch.setattr(backup, "verify_document_backup", lambda *, backup_dir: {"ok": "good" in backup_dir.name})
+def test_earlier_recovery_points_stay_until_the_window_is_full(tmp_path, monkeypatch):
+    monkeypatch.setattr(backup, "verify_document_backup", _judged)
     for n in range(1, 5):  # four an older build verified, older than any good one
         _folder(tmp_path, f"earlier-{n}", 5000 - n * 100, written_ok=True)
     _folder(tmp_path, "good-1", 100, written_ok=True)
     backup._prune_old(tmp_path, retention=3)
-    # Never counted, never displacing: the newest three of them stay (at most
-    # the window) beside the one verified backup.
-    assert _left(tmp_path) == ["earlier-2", "earlier-3", "earlier-4", "good-1"]
+    # Never counted, never displacing, and -- intact, so usable -- never
+    # capped either (recheck 5): all stay beside the one verified backup.
+    assert _left(tmp_path) == ["earlier-1", "earlier-2", "earlier-3", "earlier-4", "good-1"]
     _folder(tmp_path, "good-2", 50, written_ok=True)
     _folder(tmp_path, "good-3", 10, written_ok=True)
     backup._prune_old(tmp_path, retention=3)
@@ -204,7 +225,7 @@ def test_earlier_recovery_points_stay_until_the_window_is_full_and_are_bounded(t
 
 
 def test_the_newest_verified_backups_are_always_kept(tmp_path, monkeypatch):
-    monkeypatch.setattr(backup, "verify_document_backup", lambda *, backup_dir: {"ok": "good" in backup_dir.name})
+    monkeypatch.setattr(backup, "verify_document_backup", _judged)
     for n in range(1, 4):
         _folder(tmp_path, f"good-{n}", 1000 - n * 100, written_ok=True)
     for n in range(1, 9):  # many newer failures
@@ -240,7 +261,8 @@ def test_postgres_an_unrecorded_ready_version_never_displaces_the_good_backup(pg
         assert bad["ok"] is False and "unrecorded_publication" in bad["verification"]["problems"], bad
         counts.append(len(list(dest.glob("document-pg-*"))))
         time.sleep(0.01)
-    assert counts == [2, 3, 3, 3, 3], counts
+    # Recheck 5: every file of these runs is intact (usable): never capped.
+    assert counts == [2, 3, 4, 5, 6], counts
     assert Path(good["path"]).is_dir() and backup_pg.verify_pg_document_backup(good["path"])["ok"]
 
 

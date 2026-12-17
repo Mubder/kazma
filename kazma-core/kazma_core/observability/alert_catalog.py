@@ -263,6 +263,10 @@ CATALOG: tuple[_Entry, ...] = (
          "فشلت النسخة الأساسية الأسبوعية لقاعدة البيانات", page=_BACKUP),
     _ops("backup.wal_archive_stale", "warn", "The database's WAL archive is not current",
          "أرشيف WAL لقاعدة البيانات غير محدّث", page=_BACKUP),
+    # Document backups retention keeps instead of deleting: unreadable, or
+    # piling up because none can be proven complete (documents/backup.py).
+    _ops("backup.documents_kept", "warn", "Document backups are kept that cannot be read or proven complete",
+         "تُحفظ نسخ احتياطية للمستندات لا يمكن قراءتها أو إثبات اكتمالها", page=_BACKUP),
     # -- scheduled jobs ----------------------------------------------------------------
     _ops("cron.job_failure", "warn", "A scheduled job failed", "فشلت مهمة مجدولة", page="/scheduled"),
     _ops("cron.job_failed", "error", "A scheduled job failed again and stopped", "فشلت مهمة مجدولة مرارًا فتوقفت",
