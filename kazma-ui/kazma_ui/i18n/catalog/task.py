@@ -150,6 +150,26 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "لن أحاول تنفيذه مرة أخرى من تلقاء نفسي. إن طُلب مرة أخرى، فستسألك بطاقة أولًا: "
               "«أرسله مرة أخرى» أو «تم إرساله» أو «تخطَّ».",
     },
+    # A repeat card's answer that ran nothing, by its real cause
+    # (graph_tool_worker._answer_not_taken; the review-6 findings L2, L3).
+    "task.repeat_answer.not_yours": {
+        "en": "Not run: the answer to the card about {tool} did not come from the person whose request it is "
+              "or from this space's owner, so it was not taken. Nothing was done.",
+        "ar": "لم يُنفَّذ: الإجابة عن البطاقة الخاصة بـ {tool} لم تأتِ من صاحب الطلب ولا من مالك هذه المساحة، "
+              "فلم تُعتمد. لم يُنفَّذ شيء.",
+    },
+    "task.repeat_answer.unread": {
+        "en": "Not run: the answer to the card about {tool} could not be checked or kept just now. Nothing was "
+              "done; if it is asked for again, the card asks again.",
+        "ar": "لم يُنفَّذ: تعذّر الآن التحقق من الإجابة عن البطاقة الخاصة بـ {tool} أو حفظها. لم يُنفَّذ شيء، "
+              "وإن طُلب مرة أخرى فستسأل البطاقة من جديد.",
+    },
+    "task.repeat_answer.forgotten": {
+        "en": "Not run: the person chose on its card not to run {tool}. What the card asked about was forgotten "
+              "while it waited, so the answer is kept for this request alone. Nothing was done.",
+        "ar": "لم يُنفَّذ: اختار صاحب الطلب في البطاقة ألّا يُنفَّذ {tool}. ونُسي ما كانت البطاقة تسأل عنه وهي "
+              "تنتظر، فحُفظت الإجابة لهذا الطلب وحده. لم يُنفَّذ شيء.",
+    },
     "task.unknown_outcome.withheld": {
         "en": "I did not start {tool}{target}: it could not be recorded safely first, so nothing was done. "
               "Ask me again in a moment.",

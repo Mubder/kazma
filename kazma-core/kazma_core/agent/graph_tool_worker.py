@@ -873,16 +873,18 @@ def _repeat_unshown(approval: Any, calls: list[PendingToolCall], repeats: dict[s
             if str(tc.get("id") or "") in repeats and not _card_named(approval, tc)]
 
 
-def _keep_repeat_answer(state: Any, call: PendingToolCall, repeat: Any, approval: Any, said: str) -> bool:
+def _keep_repeat_answer(state: Any, call: PendingToolCall, repeat: Any, approval: Any, said: str) -> Any:
     """Record *said* on the receipts the answered card named for *call* --
     the card's own list, carried by its answer, and no other (a card that
     named none was asked again: :func:`_repeat_unshown`) -- as said by who
-    pressed (``answered_by``, stamped by the server). Blocking."""
-    from kazma_core.agent.effect_journal import record_card_answer
+    pressed (``answered_by``, stamped by the server): an
+    ``effect_journal.CardAnswer``, true when taken. Raises ``RepeatUnread``
+    when the receipts cannot be read or written. Blocking."""
+    from kazma_core.agent.effect_journal import CardAnswer, record_card_answer
 
     receipts = _card_named(approval, call)
     if not receipts:
-        return False
+        return CardAnswer(why="not_an_answer")
     answer = approval if isinstance(approval, dict) else {}
     return record_card_answer(state, dict(call), receipts, said, by=str(answer.get("answered_by") or ""))
 
@@ -910,18 +912,43 @@ def _repeat_not_asked(tc: PendingToolCall, *, unread: bool) -> ToolResult:
     )
 
 
-def _answer_not_taken(tc: PendingToolCall) -> ToolResult:
-    """A repeat card answered by someone whose task it is not: nothing was
-    recorded and nothing ran; the person is asked again when it is called."""
+#: Why a repeat card's answer ran nothing, as the person's catalog words
+#: (``task.repeat_answer.*``): by its real cause (the review-6 finding L2).
+_ANSWER_WORDS = {
+    "not_yours": "task.repeat_answer.not_yours",
+    "identity_unavailable": "task.repeat_answer.unread",
+    "unread": "task.repeat_answer.unread",
+    "gone": "task.repeat_answer.forgotten",
+}
+
+
+def _repeat_answer_words(why: str, tool: str, user_text: str) -> str:
+    """Why an answer to the repeat card about *tool* ran nothing, in the
+    language of the message the turn answers (both when it says none)."""
+    from kazma_core import language_lock
+    from kazma_ui.i18n import t
+
+    key = _ANSWER_WORDS.get(why, "task.repeat_answer.not_yours")
+    return language_lock.in_their_language(user_text, t(key, "en", tool=tool), t(key, "ar", tool=tool))
+
+
+def _answer_not_taken(tc: PendingToolCall, why: str, user_text: str) -> ToolResult:
+    """A repeat card's answer that ran nothing, by its real cause: it came
+    from someone whose call it is not (or who answers could not be read),
+    the receipts could not be read or written, or what the card named was
+    forgotten while it waited -- then a "no" or "skip" is kept as the call's
+    own decision. Nothing ran; the person is asked again when it is called
+    (the review-6 findings L2, L3). Blocking (the catalog)."""
+    name = str(tc.get("name") or "")
+    decided = why == "gone"
     return ToolResult(
         tool_call_id=str(tc.get("id") or ""),
-        name=str(tc.get("name") or ""),
-        content=(f"Not run: the answer to the card about '{tc.get('name')}' did not come from the person "
-                 "whose task this is, so it was not taken. Nothing was done."),
-        is_error=True,
+        name=name,
+        content=_repeat_answer_words(why, name, user_text),
+        is_error=not decided,
         duration_ms=0.0,
-        outcome="policy",
-        refused=True,
+        outcome="user_deny" if decided else "policy",
+        refused=not decided,
     )
 
 
@@ -2139,24 +2166,42 @@ async def tool_worker_node(
                     # or the card shown again left unanswered).
                     results.append(_repeat_not_asked(tc, unread=tc_id in _unread))
                     continue
-                _said = _repeat_answer(approval, allow) if tc_id in _repeat else None
+                # A card that named receipts for this call is answered by its
+                # own answers, also when they are gone now (forgotten while it
+                # waited): a "no" is kept as the call's own decision.
+                _said = (_repeat_answer(approval, allow) if tc_id in _repeat or _card_named(approval, tc)
+                         else None)
                 if _said is not None:
                     # The repeat card's answer, kept on the receipts it named,
-                    # from the person whose task it is (or the space's owner).
-                    _kept_ok = await asyncio.to_thread(
-                        _keep_repeat_answer, state, tc, _repeat[tc_id], approval, _said)
-                    if not _kept_ok:
-                        results.append(_answer_not_taken(tc))
+                    # from the person whose call each was (or the space's owner).
+                    from kazma_core.agent.effect_journal import ANSWER_GONE, RepeatUnread
+
+                    try:
+                        _taken = await asyncio.to_thread(
+                            _keep_repeat_answer, state, tc, _repeat.get(tc_id), approval, _said)
+                    except RepeatUnread:
+                        _why = "unread"
+                        results.append(await asyncio.to_thread(_answer_not_taken, tc, _why, _user_text))
                         continue
-                    if _said != "again":
+                    if not _taken and _taken.why == "not_an_answer":
+                        results.append(_repeat_not_asked(tc, unread=False))  # its card named nothing
+                        continue
+                    if _taken.decided or (not _taken and not (_said == "again" and _taken.why == ANSWER_GONE)):
+                        logger.info("[ToolWorker] %s not run: its card's answer %s (%s)", tc["name"], _said,
+                                    _taken.why or "not taken")
+                        results.append(await asyncio.to_thread(_answer_not_taken, tc, _taken.why, _user_text))
+                        continue
+                    if _taken and _said != "again":
                         from kazma_core.agent.effect_journal import answered_note
 
                         logger.info("[ToolWorker] %s not run: the person answered %s", tc["name"], _said)
-                        _note = answered_note(tc["name"], _said, _repeat[tc_id].when)
+                        _note = answered_note(tc["name"], _said, getattr(_repeat.get(tc_id), "when", ""))
                         results.append(ToolResult(
                             tool_call_id=tc_id, name=tc["name"], content=_note["content"], is_error=False,
                             duration_ms=0, outcome="ok" if _said == "went_out" else "user_deny"))
                         continue
+                    # "again": kept on the receipts it named, or nothing left
+                    # to repeat (they were forgotten while the card waited).
                     allow = True
                 elif tc_id in _repeat:
                     allow = False  # no answer to its card: nothing kept, nothing run

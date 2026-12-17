@@ -42,11 +42,20 @@ from tests.test_outside_actions_run_once import (  # noqa: F401 - card_world is 
     _POST,
     _answers,
     _card,
+    _people,
     _press,
     _said_to_model,
     _say,
     card_world,
+    hold_the_step,
 )
+
+
+@pytest.fixture(autouse=True)
+def _steps_hold_their_calls(monkeypatch):
+    """Each turn's state holds its step's calls, as the tool worker's does
+    (``hold_the_step``; the review-6 finding H1)."""
+    hold_the_step(monkeypatch)
 
 
 @pytest.fixture
@@ -858,3 +867,266 @@ async def test_a_call_finishing_after_its_turn_was_forgotten_keeps_no_words(plan
     await run
     [(_tool, state, *_rest, result_json, _space, _thread)] = _receipts(tmp_path)
     assert state == "completed" and "PRIVATE" not in str(result_json)
+
+
+# ── 10. the review-6 findings, each with its control ───────────────────────
+
+
+def _receipt(tmp_path: Any, effect_id: str) -> dict[str, Any]:
+    with closing(sqlite3.connect(str(tmp_path / "tool_effects.db"))) as conn:
+        conn.row_factory = sqlite3.Row
+        row = conn.execute("SELECT * FROM tool_effects WHERE effect_id = ?", (effect_id,)).fetchone()
+    return dict(row) if row else {}
+
+
+def _all_receipts(tmp_path: Any) -> list[dict[str, Any]]:
+    with closing(sqlite3.connect(str(tmp_path / "tool_effects.db"))) as conn:
+        conn.row_factory = sqlite3.Row
+        return [dict(r) for r in conn.execute("SELECT * FROM tool_effects ORDER BY started_at")]
+
+
+async def _cut(executor: Any, state: dict[str, Any], cid: str, args: dict[str, Any], name: str = "email_send"):
+    """*cid* is admitted and its outcome left unknown (it timed out)."""
+    with pytest.raises(journal.EffectUncertain):
+        await journal.execute_effect(executor, state, _call(cid, name), args)
+
+
+# H1 -- the running call's own identity never counts as "covered"
+
+
+@pytest.mark.parametrize("answer", ["again", "skip"])
+async def test_h1_send_it_again_from_the_worker_s_state_settles_the_unknown_outcome(plan, monkeypatch, tmp_path,
+                                                                                   answer):
+    """The review-6 finding H1: the tool worker's state holds the step's
+    calls, so at its own receipt the call answered for read as "covered":
+    "Send it again" ran it, never settled the unknown outcome, and every later
+    call of the tool kept asking. Control: "Skip" answers one call only."""
+    executor = Mock(execute=AsyncMock(side_effect=[TimeoutError(), {"content": "sent"}]))
+    await _cut(executor, _turn("one"), "a", _EMAIL)
+    _restart(monkeypatch)
+    two = _turn("two")
+    card = journal.repeat_of(two, _call("b", "email_send"), _EMAIL)
+    assert two["tool_calls_pending"] == [_call("b", "email_send")]  # as the tool worker holds it
+    assert card is not None and card.kind == "unknown"
+    assert journal.record_card_answer(two, _call("b", "email_send"), card.receipts, answer)
+    out = await _run(executor, two, "b", _EMAIL, "email_send")
+    later = journal.repeat_of(_turn("three"), _call("c", "email_send"), {**_EMAIL, "to": "sara@example.org"})
+    if answer == "again":
+        assert out == {"content": "sent"} and _receipt(tmp_path, card.receipts[0])["answer"] == "again"
+        assert later is None, f"a settled outcome asked a later turn's send elsewhere: {later}"
+    else:
+        assert out["not_run"] and executor.execute.await_count == 1
+        assert later is not None and later.kind == "unknown"
+
+
+@pytest.mark.parametrize("answer", ["again", "skip"])
+def test_h1_on_the_graph_send_it_again_settles_and_a_new_post_elsewhere_runs(card_world, monkeypatch, answer):
+    from kazma_core.agent import graph_tool_worker
+
+    world = card_world
+    monkeypatch.setattr(graph_tool_worker, "_resolve_tool_timeout", lambda *a: 1)
+    world.hang["first"] = True
+    thread = world.thread(f"t-h1-{answer}")
+    graph = world.graph({"Post hello to bob": _POST, "continue": _POST,
+                         "Post hello to sara": [("post_probe", {"to": "sara@example.org", "text": "hi"})]})
+    asyncio.run(_say(graph, thread, "Post hello to bob"))  # hangs: its outcome is unknown
+    asyncio.run(_say(graph, thread, "continue"))
+    card = asyncio.run(_card(graph, thread))
+    assert card is not None and card["effect_card"]["kind"] == "unknown"
+    asyncio.run(_press(graph, thread, approved=answer == "again", effect_answer=answer))
+    asyncio.run(_say(graph, thread, "Post hello to sara"))  # a new turn, no plan, another person
+    again = asyncio.run(_card(graph, thread))
+    if answer == "again":
+        assert again is None and world.ran == ["bob@example.org", "sara@example.org"], (again, world.ran)
+    else:
+        assert again is not None and again["effect_card"]["kind"] == "unknown" and world.ran == []
+
+
+# M1 -- only an outside receipt makes a later call ask
+
+
+async def test_m1_a_local_command_s_unknown_outcome_never_cards_a_later_outside_one(plan, monkeypatch, tmp_path):
+    """The review-6 finding M1: a ``pytest -q`` that timed out carded every
+    later ``git push`` of the chat as a possible repeat."""
+    executor = Mock(execute=AsyncMock(side_effect=[TimeoutError(), {"content": "pushed"}]))
+    await _cut(executor, _turn("one", said="run the tests"), "a", {"command": "pytest -q"}, "shell_exec")
+    _restart(monkeypatch)
+    two, push = _turn("two", said="push it"), {"command": "git push origin main"}
+    assert journal.repeat_of(two, _call("b", "shell_exec"), push) is None
+    assert await _run(executor, two, "b", push, "shell_exec") == {"content": "pushed"}
+    assert [r["reach"] for r in _all_receipts(tmp_path)] == ["local", "outside"]
+
+
+@pytest.mark.parametrize("old", [False, True], ids=["outside-command", "old-schema-row"])
+async def test_m1_control_an_outside_or_old_receipt_still_asks_and_keeps_its_reach(plan, monkeypatch, tmp_path,
+                                                                                  old):
+    executor = Mock(execute=AsyncMock(side_effect=[TimeoutError()]))
+    await _cut(executor, _turn("one"), "a", {"command": "curl -X POST https://api.example.com/x"}, "shell_exec")
+    if old:  # a receipt from before the column: its reach is not known, so it is outside
+        with closing(sqlite3.connect(str(tmp_path / "tool_effects.db"))) as conn, conn:
+            conn.execute("UPDATE tool_effects SET reach = ''")
+    journal.forget_turn_receipts(["t"], "one")  # the guard stays with no words, its reach kept
+    _restart(monkeypatch)
+    card = journal.repeat_of(_turn("two"), _call("b", "shell_exec"), {"command": "git push origin main"})
+    assert card is not None and card.kind == "unknown"
+    [row] = _all_receipts(tmp_path)
+    assert row["reach"] == ("" if old else "outside") and row["request_hash"] == ""
+
+
+# M2 -- a writer is asked about their own receipts; only they or the owner answer
+
+
+async def test_m2_another_writer_is_asked_about_their_own_receipts_and_answers_none_of_another_s(
+        plan, monkeypatch, tmp_path):
+    """The review-6 finding M2: in a shared chat, another member's call was
+    carded about the first member's unknown send, and that member's "It went
+    out" settled it for the first."""
+    from kazma_core.spaces import scope
+
+    _people(monkeypatch, "shared")
+    monkeypatch.setattr(scope, "_enforced", True)
+    executor = Mock(execute=AsyncMock(side_effect=[TimeoutError(), {"content": "sent"}]))
+    with scope.bind_scope("shared", "asker"):
+        await _cut(executor, _turn("one", space="shared"), "a", _EMAIL)
+    _restart(monkeypatch)
+    [first] = _all_receipts(tmp_path)
+    assert first["person"] == "asker"
+    carol = {**_EMAIL, "to": "carol@example.org"}
+    with scope.bind_scope("shared", "member"):
+        two = _turn("two", space="shared")
+        assert journal.repeat_of(two, _call("b", "email_send"), carol) is None  # its own receipts only
+        assert await _run(executor, two, "b", carol, "email_send") == {"content": "sent"}
+        taken = journal.record_card_answer(two, _call("x", "email_send"), [first["effect_id"]], "went_out",
+                                           by="member")
+    assert not taken and taken.why == "not_yours"
+    # A call that names nobody (no one bound) is read against every receipt.
+    nobody = journal.repeat_of(_turn("four", space="shared"), _call("d", "email_send"), carol)
+    assert nobody is not None and nobody.receipts == (first["effect_id"],)
+    journal.forget_turn_receipts(["t"], "one")  # its guard keeps whose it was, as an id: no words
+    assert _receipt(tmp_path, first["effect_id"])["person"] == "asker"
+    with scope.bind_scope("shared", "asker"):
+        three = _turn("three", space="shared")
+        card = journal.repeat_of(three, _call("c", "email_send"), _EMAIL)
+        assert card is not None and card.kind == "unknown" and card.receipts == (first["effect_id"],)
+        # The space's owner answers it too (spaces.approvals.answer_refusal, own=True).
+        assert journal.record_card_answer(three, _call("c", "email_send"), card.receipts, "skip", by="owner")
+
+
+async def test_m2_control_with_spaces_off_every_call_of_the_chat_asks_as_before(plan, monkeypatch):
+    from kazma_core.spaces import scope
+
+    executor = Mock(execute=AsyncMock(side_effect=[TimeoutError()]))
+    with scope.bind_scope("shared", "asker"):
+        await _cut(executor, _turn("one", space="shared"), "a", _EMAIL)
+    _restart(monkeypatch)
+    with scope.bind_scope("shared", "member"):
+        card = journal.repeat_of(_turn("two", space="shared"), _call("b", "email_send"),
+                                 {**_EMAIL, "to": "carol@example.org"})
+    assert card is not None and card.kind == "unknown"
+
+
+# L2 -- an answer whose receipts were forgotten while the card waited
+
+
+async def test_l2_a_no_after_the_receipts_were_forgotten_is_the_call_s_own_decision(plan, monkeypatch):
+    """The review-6 finding L2: the chat was forgotten while the card waited;
+    the No was kept nowhere, and the worker said it came from someone whose
+    task it is not. Now it is the call's own decision: its replay never runs.
+    Control: "Do this one too" has nothing left to repeat, and runs."""
+    executor = Mock(execute=AsyncMock(return_value={"content": "sent"}))
+    await _run(executor, _turn("one"), "a", _EMAIL, "email_send")
+    _restart(monkeypatch)
+    resumed = _turn("one", 2)
+    card = journal.repeat_of(resumed, _call("b", "email_send"), _EMAIL)
+    assert card is not None and card.kind == "done"
+    journal.forget_thread_receipts("t")  # the chat is forgotten while the card waits
+    asked = {**_call("b", "email_send"), "arguments": _EMAIL}  # the call as the tool worker holds it
+    kept = journal.record_card_answer(resumed, asked, card.receipts, "no")
+    assert kept and kept.decided and kept.why == journal.ANSWER_GONE
+    out = await _run(executor, resumed, "b", _EMAIL, "email_send")  # its replay
+    assert out["not_run"] and out["answer"] == "no" and executor.execute.await_count == 1
+    again = journal.record_card_answer(resumed, _call("c", "email_send"), card.receipts, "again")
+    assert not again and again.why == journal.ANSWER_GONE
+    assert await _run(executor, resumed, "c", _EMAIL, "email_send") == {"content": "sent"}
+
+
+@pytest.mark.parametrize(("answer", "runs"), [("no", False), ("again", True)])
+def test_l2_on_the_graph_the_answer_is_worded_by_its_real_cause(card_world, answer, runs):
+    from kazma_ui.i18n import t
+
+    thread = card_world.thread(f"t-l2-{answer}")
+    card_world.long_task(thread)
+    graph = card_world.graph({"Post hello to bob": _POST, "Post it again": _POST})
+    asyncio.run(_say(graph, thread, "Post hello to bob"))
+    asyncio.run(_say(graph, thread, "Post it again"))
+    assert asyncio.run(_card(graph, thread))["effect_card"]["kind"] == "done"
+    journal.forget_thread_receipts(thread)
+    snap = asyncio.run(_press(graph, thread, approved=runs, effect_answer=answer))
+    said = _said_to_model(snap)
+    assert card_world.ran == ["bob@example.org"] * (2 if runs else 1)
+    assert "did not come from the person" not in said
+    if not runs:
+        assert t("task.repeat_answer.forgotten", "en", tool="post_probe") in said
+
+
+# L3 -- every store read on the card path fails closed
+
+
+@pytest.mark.parametrize("store", ["swallowing", "raising"])
+def test_l3_a_plan_store_that_cannot_be_read_is_a_repeat_unread(plan, monkeypatch, tmp_path, store):
+    """The review-6 finding L3: the plan was read outside the card's guard
+    (a crash), and the store's own read swallowed the failure as "no plan"
+    (a call of a plan's step read as a new turn's: not asked)."""
+    plan(tl.LedgerStep("Email the report", id="s1", kind="external", status="running"))
+    journal._EffectJournal(tmp_path / "tool_effects.db").ensure()
+
+    def broken(self: Any, thread_id: str, tenant_id: Any = None, *, strict: bool = False) -> Any:
+        if strict or store == "raising":
+            raise sqlite3.OperationalError("database is locked")
+        return None  # what TaskLedgerStore.active_for answers on a failed read unless strict
+
+    monkeypatch.setattr(tl.TaskLedgerStore, "active_for", broken)
+    for name, args in (("shell_exec", {"command": "git push origin main"}), ("email_send", _EMAIL)):
+        with pytest.raises(journal.RepeatUnread):
+            journal.repeat_of(_turn("two", live=True), _call("b", name), args)
+
+
+async def test_l3_control_a_readable_plan_cards_the_step_s_repeat(plan):
+    plan(tl.LedgerStep("Email the report", id="s1", kind="external", status="running"))
+    executor = Mock(execute=AsyncMock(return_value={"content": "sent"}))
+    await _run(executor, _turn("one", live=True), "a", _EMAIL, "email_send")
+    card = journal.repeat_of(_turn("two", live=True), _call("b", "email_send"), _EMAIL)
+    assert card is not None and card.kind == "done"
+
+
+async def test_l3_an_answer_that_cannot_be_kept_is_a_repeat_unread(plan, monkeypatch):
+    executor = Mock(execute=AsyncMock(side_effect=[TimeoutError()]))
+    await _cut(executor, _turn("one"), "a", _EMAIL)
+    two = _turn("two")
+    card = journal.repeat_of(two, _call("b", "email_send"), _EMAIL)
+
+    def locked(self: Any) -> Any:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(journal._EffectJournal, "_connect", locked)
+    with pytest.raises(journal.RepeatUnread):
+        journal.record_card_answer(two, _call("b", "email_send"), card.receipts, "again")
+
+
+def test_l3_on_the_graph_an_answer_that_cannot_be_kept_is_said_not_a_crash(card_world, monkeypatch):
+    from kazma_ui.i18n import t
+
+    thread = card_world.thread("t-l3")
+    card_world.long_task(thread)
+    graph = card_world.graph({"Post hello to bob": _POST, "Post it again": _POST})
+    asyncio.run(_say(graph, thread, "Post hello to bob"))
+    asyncio.run(_say(graph, thread, "Post it again"))
+    assert asyncio.run(_card(graph, thread)) is not None
+
+    def locked(*_a: Any, **_k: Any) -> int:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(journal._EffectJournal, "record_answer", locked)
+    snap = asyncio.run(_press(graph, thread, approved=True, effect_answer="again"))
+    assert card_world.ran == ["bob@example.org"] and _answers(card_world) == []
+    assert t("task.repeat_answer.unread", "en", tool="post_probe") in _said_to_model(snap)

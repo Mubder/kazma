@@ -40,6 +40,35 @@ from kazma_core.agent import effect_journal as journal
 from kazma_core.agent import task_ledger as tl
 
 
+def hold_the_step(monkeypatch) -> None:
+    """Every call made here from a turn's state (one with a ``turn_uid``)
+    runs with its step's calls held in that state (``tool_calls_pending``),
+    as ``tool_worker_node`` passes it to the receipts -- the review-6 finding
+    H1 hid while these states held none: the running call's own identity
+    counted as "covered" there. A swarm worker's state (no ``turn_uid``) is
+    left as ``swarm.worker`` passes it."""
+
+    def holding(fn: Any, at: int) -> Any:
+        def call(*args: Any, **kwargs: Any) -> Any:
+            state, tc = args[at], args[at + 1]
+            if isinstance(state, dict) and state.get("turn_uid") and isinstance(tc, dict) and tc.get("id"):
+                held = state.setdefault("tool_calls_pending", [])
+                if not any(isinstance(c, dict) and c.get("id") == tc.get("id") for c in held):
+                    held.append(dict(tc))
+            return fn(*args, **kwargs)
+
+        return call
+
+    monkeypatch.setattr(journal, "execute_effect", holding(journal.execute_effect, 1))
+    monkeypatch.setattr(journal, "repeat_of", holding(journal.repeat_of, 0))
+    monkeypatch.setattr(journal, "record_card_answer", holding(journal.record_card_answer, 0))
+
+
+@pytest.fixture(autouse=True)
+def _steps_hold_their_calls(monkeypatch):
+    hold_the_step(monkeypatch)
+
+
 @pytest.fixture
 def plan(tmp_path, monkeypatch):
     """An isolated data folder and plan store; returns a saver of the plan."""
@@ -97,6 +126,22 @@ def _answer(state: dict[str, Any], cid: str, args: dict[str, Any], answer: str, 
 
 
 _EMAIL = {"to": "x@example.org", "subject": "report", "body": "attached"}
+
+
+def _plant(tmp_path: Any, effect_id: str, state: dict[str, Any], args: dict[str, Any], *,
+           result: dict[str, Any] | None = None, tool: str = "email_send") -> None:
+    """Another process's outside call of *tool* in *state*'s turn, as its
+    receipt holds it: started (its outcome unknown), or done with *result*."""
+    fence = journal._fence_of(state, tool, args, outside=True)
+    with contextlib.closing(journal._EffectJournal(tmp_path / "tool_effects.db")._connect()) as conn, conn:
+        conn.execute(
+            "INSERT INTO tool_effects (effect_id, request_hash, thread_id, tool, state, result_json, started_at, "
+            "completed_at, turn_at, process, destination, turn_uid, task, step, reach) VALUES (?, 'h', 't', ?, ?, ?, "
+            "?, ?, ?, 'another-process', ?, ?, ?, ?, 'outside')",
+            (effect_id, tool, "completed" if result is not None else "started",
+             json.dumps(result) if result is not None else None, time.time(),
+             time.time() if result is not None else None, fence.turn_at, fence.destination, fence.turn_uid,
+             fence.task, fence.step))
 _EMAIL_A = {"to": "ali@example.org", "subject": "Agenda", "body": "Here is the agenda for Sunday."}
 _EMAIL_B = {"to": "sara@example.org", "subject": "Invoice", "body": "Your invoice is attached."}
 
@@ -174,9 +219,7 @@ async def test_an_answer_binds_only_the_receipts_its_card_named(plan, monkeypatc
     assert card is not None and card.kind == "unknown" and len(card.receipts) == 1
     assert card.destination == ""  # Ali's send went elsewhere: the card names no place it does not know
     # Meanwhile another send's outcome became unknown: the card did not name it.
-    other = journal._EffectJournal(tmp_path / "tool_effects.db")
-    other.begin("late", "h", "t", "email_send", fence=journal._fence_of(_turn("two"), "email_send", _EMAIL_B,
-                                                                         outside=True))
+    _plant(tmp_path, "late", _turn("two"), _EMAIL_B)
     assert journal.record_card_answer(state, _call("c", "email_send"), card.receipts, "again")
     with pytest.raises(journal.EffectUncertain):  # the late one was never answered
         await _send(executor, state, "c", _EMAIL_B)
@@ -195,10 +238,7 @@ async def test_a_receipt_that_came_after_the_card_asks_again(plan, tmp_path):
     state = _turn("three", said="send it again")
     _answer(state, "c", _EMAIL, "again")
     # Meanwhile the same email went in another turn: the card did not name it.
-    other = journal._EffectJournal(tmp_path / "tool_effects.db")
-    other.begin("late", "h", "t", "email_send", fence=journal._fence_of(_turn("two"), "email_send", _EMAIL,
-                                                                         outside=True))
-    other.finish("late", {"content": "sent"})
+    _plant(tmp_path, "late", _turn("two"), _EMAIL, result={"content": "sent"})
     held = await _send(executor, state, "c", _EMAIL)
     assert held["not_run"] and held["refused"] and executor.execute.await_count == 1
 
@@ -229,20 +269,46 @@ async def test_an_unknown_outcome_from_before_this_build_asks_with_the_card(plan
     assert executor.execute.await_count == 1
 
 
+def _people(monkeypatch, space: str) -> None:
+    """An identity store: *space* shared, ``owner`` its owner, ``asker`` and
+    ``member`` its members, ``approver`` set to approve for the asker."""
+    from kazma_core.spaces import approvals, identity
+
+    registry = {
+        "accounts": {"owner": {"name": "Owner", "role": "admin"}, "asker": {"name": "Asker", "role": "user"},
+                     "member": {"name": "Member", "role": "user"}, "approver": {"name": "Approver", "role": "user"}},
+        "memberships": [{"space": space, "account": "owner", "role": "owner"},
+                        {"space": space, "account": "asker", "role": "member"},
+                        {"space": space, "account": "member", "role": "member"}],
+        "policies": {"asker": {"approvers": ["approver"]}},
+        "spaces": {space: {"kind": "shared"}},
+    }
+    monkeypatch.setattr(identity, "read_registry", lambda: registry)
+    monkeypatch.setattr(identity, "_acts_in", lambda reg, who, where: who in ("owner", "asker", "member"))
+    monkeypatch.setattr(identity, "_enabled_account", lambda reg, who: True)
+    monkeypatch.setattr(approvals, "spaces_enforced", lambda: True)
+
+
 async def test_only_the_person_whose_task_it_is_or_the_owner_answers(unknown, monkeypatch):
-    from kazma_core.spaces import identity, scope
+    """Who answers is the one rule of a repeat card (``spaces.approvals``,
+    own=True): the person whose call it was or the space's owner -- never
+    another member, an approver, or an answer that names nobody."""
+    from kazma_core.spaces import scope
 
-    state = {**_turn("two", said="continue"), "tenant_id": scope.OWNER_SPACE_ID}
-    card = journal.repeat_of(state, _call("b", "email_send"), _EMAIL)
+    home = scope.OWNER_SPACE_ID
+    _people(monkeypatch, home)
+    state = {**_turn("two", said="continue"), "tenant_id": home}
+    with scope.bind_scope(home, "asker"):
+        card = journal.repeat_of(state, _call("b", "email_send"), _EMAIL)
 
-    def answered(by: str) -> bool:
-        with monkeypatch.context() as enforced:
-            enforced.setattr(scope, "spaces_enforced", lambda: True)
-            enforced.setattr(scope, "bound_asker", lambda: "asker")
-            enforced.setattr(identity, "owns_space", lambda who, space: who == "owner")
+    def answered(by: str) -> journal.CardAnswer:
+        with monkeypatch.context() as enforced, scope.bind_scope(home, "asker"):
+            enforced.setattr(scope, "_enforced", True)
             return journal.record_card_answer(state, _call("b", "email_send"), card.receipts, "again", by=by)
 
-    assert not answered("member") and not answered("")
+    assert card is not None and card.kind == "unknown"
+    refused = [answered(who) for who in ("member", "approver", "")]
+    assert not any(refused) and {r.why for r in refused} == {"not_yours"}
     with pytest.raises(journal.EffectUncertain):  # another member's answer was not taken
         await _send(unknown, state, "b", _EMAIL)
     assert answered("owner") and answered("asker")
@@ -859,10 +925,13 @@ def test_another_member_s_answer_is_not_taken(card_world, monkeypatch):
     asyncio.run(_say(graph, thread, "Post hello to bob"))
     asyncio.run(_say(graph, thread, "Post it again"))
     # Who may answer is the rule of test_only_the_person_whose_task_it_is_or_the_owner_answers.
-    monkeypatch.setattr(journal, "_may_answer", lambda space, by: by == "asker")
+    monkeypatch.setattr(journal, "_answer_refusal",
+                        lambda space, person, tool, by: "" if by == "asker" else "not_yours")
     snap = asyncio.run(_press(graph, thread, approved=True, effect_answer="again", by="member"))
     assert card_world.ran == ["bob@example.org"] and _answers(card_world) == []
-    assert "did not come from the person whose task this is" in _said_to_model(snap)
+    from kazma_ui.i18n import t
+
+    assert t("task.repeat_answer.not_yours", "en", tool="post_probe") in _said_to_model(snap)
 
 
 def test_the_card_keeps_no_copy_of_what_a_forgotten_turn_returned(card_world, monkeypatch):

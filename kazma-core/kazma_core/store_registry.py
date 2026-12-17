@@ -734,7 +734,8 @@ SPACE_RULES: dict[str, SpaceRule] = {
         why="a receipt is found by its identity, which is made from the space, the thread, "
             "the turn and the call; the check that an outside action might repeat an earlier "
             "one and the inspection read a thread's receipts in its own space (the space "
-            "column); a repeat card's answers (tool_effect_answers) name receipts by id, hold no "
+            "column); a receipt names whose call it was by account id (person), never words; a "
+            "repeat card's answers (tool_effect_answers) name receipts by id, hold no "
             "words and carry their receipts' space (its space column); a forgotten turn's and "
             "chat's and a deleted chat's results go, an unknown outcome kept with no words",
         content={"tool_effects": ("result_json",)}, today="carries"),
