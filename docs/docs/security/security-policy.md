@@ -56,11 +56,11 @@ Until Spaces is on, anyone the operator lets in (a web login, or an account
 on a chat app's allowlist) acts with the operator's authority. Kazma is not a
 hosted service; it is provided as is, under the [MIT license](https://github.com/KazmaAI/kazma/blob/main/LICENSE).
 
-**Spaces**, which will let an operator share an install with a few people they
-know, each in a space of their own, is being built and is not in any release
-yet. Once it is on, it is a boundary between the people who use an install,
-not against its operator, who can read the disk, the databases and the
-backups. It has not been reviewed independently.
+**Spaces** lets an operator share an install with a few people they know, each
+in a space of their own. It is off until the operator switches it on. Once it
+is on, it is a boundary between the people who use an install, not against its
+operator, who can read the disk, the databases and the backups. It has not
+been reviewed independently.
 
 The whole account, mechanism by mechanism, is the
 [threat model](https://github.com/KazmaAI/kazma/blob/main/docs/THREAT_MODEL.md).
@@ -164,8 +164,10 @@ is released.
 - A weakness already listed in [KNOWN_GAPS](https://github.com/KazmaAI/kazma/blob/main/docs/KNOWN_GAPS.md) counts only
   with a new way past the limit documented there.
 
-**Spaces, once it ships.** Spaces is not in any release yet. From the release
-that ships it, one space reaching another space's data is in scope.
+**Spaces.** Where the operator has switched Spaces on, one space reaching
+another space's data is in scope: through a page, a route, a tool, a command,
+a search, a recall or a chat app. What the person who runs the machine can
+read is not.
 
 **Not a vulnerability under this policy.** Send these as an ordinary issue, or
 to whoever owns the code:
@@ -177,7 +179,8 @@ to whoever owns the code:
   allowed binaries can do, the local fallback once switched on, or an escape
   through the kernel Docker shares (report that to Docker or the kernel).
 - Anything that needs a switch from the weakening list to be set.
-- The operator, or anyone the operator let in; and the older multi-user
+- The operator, or anyone the operator let in, except one space reaching
+  another space's data where Spaces is on; and the older multi-user
   mode's tenancy (tenant ids on secrets, sessions and gates), which the threat
   model says is not a boundary to rely on.
 - Third-party skills, MCP servers and packages, and what they do with the

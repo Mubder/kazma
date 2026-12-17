@@ -436,9 +436,10 @@ kazma uninstall --remove-data
 
 ### 2.19 `kazma spaces` {#kazma-spaces}
 
-Several people on one Kazma ([Spaces](spaces.md)) is not switched on in any
-release yet. This command says what must hold before a second person is
-added, and makes the parts of the move Kazma can make itself.
+Several people on one Kazma ([Spaces](spaces.md)) is off until the owner of
+an install switches it on. This command says what must hold before a second
+person is added, makes the parts of the move Kazma can make itself, and
+switches Spaces on.
 
 | Command | What it does |
 |---|---|

@@ -316,12 +316,32 @@ def test_the_pages_say_what_a_space_key_does_and_the_vault_does_it():
     assert sealing_space("cfg:providers.list.openai.api_key", "s1") is None  # the install's
 
 
-def test_every_spaces_page_says_it_is_not_on_and_keeps_nothing_from_the_operator():
+#: Said while Spaces was being built; each is wrong once it is in a release.
+_BEFORE_THE_RELEASE = ("not switched on in any release", "come in a later stage", "until a later stage",
+                       "long run has not been run")
+
+
+def test_every_spaces_page_says_it_is_off_until_switched_on_and_keeps_nothing_from_the_operator():
+    import re
+
     for name, text in _spaces_pages().items():
-        low = " ".join(text.lower().split())
-        assert "not switched on in any release yet" in low, name
+        low = " ".join(text.lower().replace("*", "").split())
+        assert re.search(r"off until the (operator|owner of an install) switches it on", low), name
+        assert not [old for old in _BEFORE_THE_RELEASE if old in low], name
         assert "reviewed independently" in low, name
         assert "the person who runs the machine" in low or "against the operator" in low, name
+
+
+def test_the_security_policy_takes_reports_about_spaces():
+    """The policy promised reports about one space reaching another "from the
+    release that ships it", and went on saying it was in none after it was."""
+    for name in ("SECURITY.md", "docs/docs/security/security-policy.md", "docs/docs/security/vulnerability-reporting.md"):
+        flat = " ".join((_ROOT / name).read_text(encoding="utf-8").split())
+        assert "one space reaching another space's data is in scope" in flat, name
+        assert "not in any release" not in flat and "once it ships" not in flat, name
+    arabic = " ".join((_ROOT / "SECURITY.ar.md").read_text(encoding="utf-8").split())
+    assert "يدخل في النطاق وصولُ مساحةٍ إلى بيانات مساحة أخرى" in arabic
+    assert "ليست في أي إصدار" not in arabic and "حين تصدر" not in arabic
 
 
 def _writes_of_the_switch() -> list[str]:
@@ -345,7 +365,7 @@ def _writes_of_the_switch() -> list[str]:
 
 @pytest.mark.real_preconditions
 def test_nothing_in_the_product_switches_spaces_on():
-    """The pages say Spaces is not switched on in any release: the one
+    """The pages say Spaces is off until the operator switches it on: the one
     product code that writes the switch (``preconditions.switch_on``, S1-33)
     is refused while a precondition is missing -- here the owner's API token
     -- and Settings' writers and the agent refuse the key. Work with no space
