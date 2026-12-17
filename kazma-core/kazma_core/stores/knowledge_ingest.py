@@ -1675,7 +1675,8 @@ async def ingest_url(
         result.failed_urls.append(url)
         result.errors.append(f"not stored: {url} — {_not_stored_reason(exc, url)}")
         return result
-    if page_url != url and not await asyncio.to_thread(_retire_superseded, index, library_id, [url]):
+    if page_url != url and not await asyncio.to_thread(_retire_superseded, index, library_id, [url], generation,
+                                                       keeper=page_url):
         # Stored where it landed, but the address asked for still holds its
         # old text: said, never a clean add.
         result.errors.append(f"{url}: {_REMOVAL_FAILED}")
@@ -2078,15 +2079,17 @@ def _with_store_retries(action: Any, what: str, library_id: str, url: str) -> An
     return None
 
 
-def _settle_gone_page(index: Any, library_id: str, url: str, fetch: Any) -> str:
+def _settle_gone_page(index: Any, library_id: str, url: str, fetch: Any, generation: str | None = None) -> str:
     """A page the site answered 404 or 410 for: ``removed`` when the library
     held it and the site's answer takes it out (its fetched copy goes too),
     ``pending`` when a 404 waits for a later crawl to confirm it, else
     ``not_held``. ``failed`` when the store would not take it out, even
     tried again: the page is still in the library and the crawl says so
-    (a failed page), never a page kept out by a rule. Blocking."""
+    (a failed page), never a page kept out by a rule. With *generation*
+    (the library the crawl is for), a library deleted since raises
+    ``KnowledgeLibraryGone`` and nothing is touched. Blocking."""
     status = getattr(fetch, "http_status", None)
-    answer = _with_store_retries(lambda: index.page_gone(library_id, url, status),
+    answer = _with_store_retries(lambda: index.page_gone(library_id, url, status, generation=generation),
                                  "taking out a page the site no longer has", library_id, url)
     if answer is None:
         return "failed"
@@ -2095,21 +2098,39 @@ def _settle_gone_page(index: Any, library_id: str, url: str, fetch: Any) -> str:
     return answer["outcome"]
 
 
-def _retire_superseded(index: Any, library_id: str, urls: Any) -> bool:
+def _retire_for(index: Any, library_id: str, urls: Any, keeper: str, generation: str | None = None) -> str:
     """The library's old text under *urls*, whose page it now holds under
-    another address (a redirect, or the same text as another page), leaves
-    the library with its vectors and its fetched copy. True when none of it
-    is left; False when the store would not take one out, even tried again
-    (its old text is still searchable, and the crawl says so). Blocking."""
+    *keeper* (a redirect, or the same text as another page), leaves the
+    library with its vectors and its fetched copy. ``clean`` when none of
+    it is left; ``failed`` when the store would not take one out, even tried
+    again (its old text is still searchable, and the crawl says so);
+    ``keeper_missing`` when the library does not hold *keeper* at the moment
+    of retiring (``KnowledgeStore.retire_page``): nothing more is taken out,
+    the old address may hold the text's only copy. With *generation* (the
+    library the page went into), a library deleted since -- or deleted and
+    made again -- raises ``KnowledgeLibraryGone`` and nothing of the new one
+    is touched. Blocking."""
     clean = True
     for url in urls:
-        answer = _with_store_retries(lambda url=url: index.retire_page(library_id, url),
-                                     "taking out the old text of a page held elsewhere now", library_id, url)
+        answer = _with_store_retries(
+            lambda url=url: index.retire_page(library_id, url, keeper=keeper, generation=generation),
+            "taking out the old text of a page held elsewhere now", library_id, url)
         if answer is None:
             clean = False
+        elif answer["outcome"] == "keeper_missing":
+            return "keeper_missing"
         elif answer["outcome"] == "retired":
             _drop_provenance(library_id, url, getattr(index, "store", None))
-    return clean
+    return "clean" if clean else "failed"
+
+
+def _retire_superseded(index: Any, library_id: str, urls: Any, generation: str | None = None, *,
+                       keeper: str) -> bool:
+    """:func:`_retire_for`, as True when the library holds none of the old
+    text it should not: a keeper it does not hold leaves nothing obsolete
+    (the old address holds the only copy). False when the store would not
+    take one out. Blocking."""
+    return _retire_for(index, library_id, urls, keeper, generation) != "failed"
 
 
 #: Why a page's outcome is a failure although the site answered: the
@@ -2272,7 +2293,7 @@ async def _new_frontier(checkpoint, store, library_id: str, seed_url: str, scope
     return pages
 
 
-async def _excluded_page_reason(index, library_id: str, url: str) -> str:
+async def _excluded_page_reason(index, library_id: str, url: str, generation: str | None = None) -> str:
     """Why an excluded page is excluded; ``removed`` when it was a page the
     library holds that the site no longer has (410 at once, a 404 once a
     later crawl finds it missing again), ``gone_unconfirmed`` for a first
@@ -2283,7 +2304,7 @@ async def _excluded_page_reason(index, library_id: str, url: str) -> str:
     page_reason = _PAGE_REASON.get()
     if page_reason != "gone":
         return page_reason
-    gone = await call(_settle_gone_page, index, library_id, url, _PAGE_FETCH.get())
+    gone = await call(_settle_gone_page, index, library_id, url, _PAGE_FETCH.get(), generation)
     if gone == "failed":
         return "removal_failed"
     if gone == "removed":
@@ -2351,16 +2372,74 @@ async def _record_removal_failed(checkpoint, result: IngestResult, url: str, str
 
 
 async def _obsolete_taken_out(checkpoint, result: IngestResult, index: Any, library_id: str, url: str,
-                              obsolete: list[str], streak: Any) -> bool:
-    """Take *obsolete* addresses' old text out of the library; True when
-    none is left. When the store would not, the page is recorded failed
-    (:func:`_record_removal_failed`) and False."""
+                              obsolete: list[str], streak: Any, *, keeper: str,
+                              generation: str | None) -> str:
+    """Take *obsolete* addresses' old text out of the library, for the page
+    *keeper* that holds it now (:func:`_retire_for`): ``clean``,
+    ``keeper_missing`` (nothing taken out), or ``failed`` -- the page is
+    then recorded failed (:func:`_record_removal_failed`)."""
     from kazma_core.web_acquire.crawl_jobs import call
 
-    if not obsolete or await call(_retire_superseded, index, library_id, obsolete):
-        return True
-    await _record_removal_failed(checkpoint, result, url, streak)
-    return False
+    taken = await call(_retire_for, index, library_id, obsolete, keeper, generation) if obsolete else "clean"
+    if taken == "failed":
+        await _record_removal_failed(checkpoint, result, url, streak)
+    return taken
+
+
+async def _held_elsewhere(checkpoint, result: IngestResult, index: Any, library_id: str, url: str,
+                          seen: tuple[str, str, str | None], stored_as: set[str], streak: Any,
+                          generation: str | None) -> str:
+    """A fetched page whose text this crawl holds already (*seen*, from
+    :func:`_seen_in_this_crawl`: what, the page's identity, the page first
+    holding the text): ``unchanged`` -- the page it landed on is one this
+    crawl stored; ``duplicate`` -- another page holds its text; ``failed``
+    -- an address it makes obsolete could not be taken out; ``store`` --
+    new text, or the page that was to hold it is not in the library (an
+    older resume point named the address asked for, not the page stored):
+    the crawl stores it. The obsolete addresses go first, each for the page
+    holding the text, checked when it is taken out; the page is settled in
+    the journal here, but for ``store``."""
+    from kazma_core.web_acquire.crawl_jobs import call
+
+    what, identity, first = seen
+    if what == "new":
+        return "store"
+    if what == "stored":
+        # The site served a page this crawl holds: it is not refusing (a
+        # duplicate's text is no such proof).
+        streak.stored()
+    keeper = first if what == "duplicate" else identity
+    taken = await _obsolete_taken_out(checkpoint, result, index, library_id, url,
+                                      _obsolete_addresses(what, url, identity, first, stored_as),
+                                      streak if what == "stored" else None, keeper=keeper, generation=generation)
+    if taken != "clean":
+        return "failed" if taken == "failed" else "store"
+    if what == "stored":
+        await call(checkpoint.end_page, url, unchanged=True, streak=streak.counts)
+        return "unchanged"
+    await call(checkpoint.end_page, url, excluded=True, reason="duplicate",
+               error=f"The same text as {first}"[:1000])
+    return "duplicate"
+
+
+def _still_the_library(store: Any, library_id: str, generation: str | None) -> bool:
+    """Whether the library the crawl is for still exists: the same
+    generation, not one deleted and made again under its id since. A crawl
+    asks before each page; one that is gone stops it (KB-E02). Blocking."""
+    return generation is not None and store.library_generation(library_id) == generation
+
+
+async def _crawl_generation(checkpoint, store: Any, library_id: str, saved: dict) -> str | None:
+    """The library a crawl is for (``KnowledgeStore.library_generation``):
+    the one its journal names -- a Resume works for the library the crawl
+    began in, never one made again under its id since -- or the one there
+    now, recorded for a Resume."""
+    from kazma_core.web_acquire.crawl_jobs import call
+
+    generation = saved.get("generation") or await call(store.library_generation, library_id)
+    if generation and not saved.get("generation"):
+        await call(checkpoint.update, lambda row: row.update(generation=generation))
+    return generation
 
 
 def _page_unchanged(n_chunks: int, new: int, unchanged_chunks: int) -> bool:
@@ -2532,7 +2611,9 @@ async def _ingest_site_impl(
     # Each text is stored once: a page whose text another page of this crawl
     # already stored (the same article under several addresses) is a
     # duplicate. Kept in the journal, so a resumed crawl knows them too.
-    texts: dict[str, str] = {page['digest']: page['url'] for page in saved['pages']
+    # The page each text was stored under (a redirect's own address, when
+    # the journal names it): a resumed crawl never takes it for a duplicate.
+    texts: dict[str, str] = {page['digest']: page.get('stored_as') or page['url'] for page in saved['pages']
                              if page.get('digest') and page['status'] == 'completed'}
     stopped = ""  # why the crawl stopped early, if it did
 
@@ -2545,11 +2626,13 @@ async def _ingest_site_impl(
     streak = RefusalStreak(saved.get('refusal_streak'))
     refused = None  # the class of refusal that stopped the crawl, if one did
     feature_off = ""  # why the person's Knowledge stopped the crawl, if it did
+    generation = await _crawl_generation(checkpoint, store, library_id, saved)
     async with _pw_browser_scope():
         for i, url in enumerate(pages):
             # A deleted library stops its crawl before the next fetch: no
-            # more egress, allowance or writes for it (KB-E02).
-            if not await call(store.library_exists, library_id):
+            # more egress, allowance or writes for it (KB-E02); nor for one
+            # made again under its id since.
+            if not await call(_still_the_library, store, library_id, generation):
                 stopped = "the library was deleted; the crawl stopped"
                 break
             # Knowledge's admission, asked before every page (Spaces S2-11):
@@ -2583,7 +2666,7 @@ async def _ingest_site_impl(
                             started_at=started,
                         )
                 if status == "excluded":
-                    page_reason = await _excluded_page_reason(index, library_id, url)
+                    page_reason = await _excluded_page_reason(index, library_id, url, generation)
                     if page_reason == "removal_failed":
                         # Still in the library: said, never an exclusion.
                         failed += 1
@@ -2635,31 +2718,21 @@ async def _ingest_site_impl(
                 # The page is stored under where the fetch landed: two links
                 # that redirect to one page index it once (KB-E14).
                 seen, identity, digest, first = _seen_in_this_crawl(url, text, stored_as, texts)
-                obsolete = _obsolete_addresses(seen, url, identity, first, stored_as)
-                if seen == "stored":
-                    # The site served a page this crawl holds: it is not
-                    # refusing (a duplicate's text is no such proof).
-                    streak.stored()
-                    if not await _obsolete_taken_out(checkpoint, result, index, library_id, url, obsolete, streak):
-                        failed += 1
-                        continue
-                    fetched += 1
-                    result.pages_fetched += 1
-                    await call(checkpoint.end_page, url, unchanged=True, streak=streak.counts)
+                held = await _held_elsewhere(checkpoint, result, index, library_id, url, (seen, identity, first),
+                                             stored_as, streak, generation)
+                if held == "failed":
+                    failed += 1
                     continue
-                if seen == "duplicate":
-                    if not await _obsolete_taken_out(checkpoint, result, index, library_id, url, obsolete, None):
-                        failed += 1
-                        continue
-                    excluded += 1
-                    await call(checkpoint.end_page, url, excluded=True, reason="duplicate",
-                               error=f"The same text as {first}"[:1000])
+                if held != "store":  # settled: a page this crawl stored, or a duplicate
+                    fetched += held == "unchanged"
+                    result.pages_fetched += held == "unchanged"
+                    excluded += held == "duplicate"
                     continue
                 new, unchanged_chunks, n_chunks = await call(
-                    _store_page, index, library_id, identity, text
+                    _store_page, index, library_id, identity, text, generation=generation
                 )
                 stored_as.add(identity)
-                texts[digest] = identity
+                texts[digest or _text_digest(text)] = identity
                 await call(_note_checked, store, library_id, identity)
                 chunks_new += new
                 chunks_skipped += unchanged_chunks
@@ -2669,13 +2742,15 @@ async def _ingest_site_impl(
                 unchanged = _page_unchanged(n_chunks, new, unchanged_chunks)
                 pages_unchanged += int(unchanged)
                 streak.stored()  # a stored page, the site's recovery confirmed
-                if not await _obsolete_taken_out(checkpoint, result, index, library_id, url, obsolete, streak):
+                if await _obsolete_taken_out(checkpoint, result, index, library_id, url,
+                                             _obsolete_addresses("new", url, identity, None, stored_as), streak,
+                                             keeper=identity, generation=generation) == "failed":
                     failed += 1
                     continue
                 fetched += 1
                 result.pages_fetched += 1
-                await call(checkpoint.end_page, url, new=new, skipped=unchanged_chunks,
-                    unchanged=unchanged, digest=digest, streak=streak.counts)
+                await call(checkpoint.end_page, url, new=new, skipped=unchanged_chunks, unchanged=unchanged,
+                           digest=digest or _text_digest(text), stored_as=identity, streak=streak.counts)
             except KnowledgeLibraryGone:
                 failed += 1
                 result.failed_urls.append(url)

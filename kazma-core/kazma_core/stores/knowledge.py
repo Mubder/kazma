@@ -1476,8 +1476,21 @@ class KnowledgeStore:
         return None if row is None else {"gone_since": row[0], "last_seen": row[1],
                                          "last_http": int(row[2]), "sightings": int(row[3])}
 
+    @staticmethod
+    def _still_generation(conn: sqlite3.Connection, library_id: str, generation: str | None) -> None:
+        """Inside the caller's transaction: raise :class:`KnowledgeLibraryGone`
+        when *generation* is given and the library of this id is no longer
+        the one made then (deleted, or deleted and made again). A late
+        cleanup -- a page an add or a crawl takes out -- never touches the
+        library made again under the same id."""
+        if generation is None:
+            return
+        row = conn.execute("SELECT created_at FROM knowledge_libraries WHERE id = ?", (library_id,)).fetchone()
+        if row is None or str(row[0]) != generation:
+            raise KnowledgeLibraryGone(f"knowledge library {library_id!r} was deleted since the work began")
+
     def page_gone(self, library_id: str, source_url: str, http_status: int | None, *,
-                  now: datetime | None = None) -> dict[str, Any]:
+                  now: datetime | None = None, generation: str | None = None) -> dict[str, Any]:
         """A crawl found a page missing (HTTP 404 or 410): record it, or take
         it out of the library, in ONE transaction.
 
@@ -1490,6 +1503,9 @@ class KnowledgeStore:
         leave the table and the keyword index like a replaced page's (their
         words stay in older index segments, unsearchable, until FTS5's own
         merges); the caller drops their vectors (``KnowledgeIndex``).
+        *generation*, when given, is the library the crawl was for: one
+        deleted since raises :class:`KnowledgeLibraryGone` and nothing is
+        touched (:meth:`_still_generation`).
         """
         now = now or datetime.now(UTC)
         stamp = now.isoformat()
@@ -1499,6 +1515,7 @@ class KnowledgeStore:
             try:
                 _fault("gone_begin")
                 conn.execute("BEGIN IMMEDIATE")
+                self._still_generation(conn, library_id, generation)
                 held = conn.execute(
                     """SELECT rowid, id FROM knowledge_chunks
                        WHERE library_id = ? AND source_url = ? AND document_id IS NULL""",
@@ -1557,20 +1574,33 @@ class KnowledgeStore:
         )
         _fault("gone_rows_deleted")
 
-    def retire_page(self, library_id: str, source_url: str, *, now: datetime | None = None) -> dict[str, Any]:
+    def retire_page(self, library_id: str, source_url: str, *, keeper: str, now: datetime | None = None,
+                    generation: str | None = None) -> dict[str, Any]:
         """A web page whose text the library now holds under another address
         (it redirects there, or the site gave it that page's text) leaves
         the library, in ONE transaction, as a removed page does
         (:meth:`page_gone`): its old text must not stay searchable beside
         the page that replaced it. Never a Document's chunks.
 
-        Returns ``{"outcome": "retired" | "not_held", "retired_ids": [...]}``;
-        the caller drops the vectors (``KnowledgeIndex.retire_page``)."""
+        *keeper* is the page that holds the text now. It is read in the same
+        transaction: when the library does not hold it (or it is the page
+        itself), nothing is taken out -- the old address may be the text's
+        only copy (a resumed crawl that took the page a redirect stored
+        for a duplicate of the address it was asked by).
+
+        Returns ``{"outcome": "retired" | "not_held" | "keeper_missing",
+        "retired_ids": [...]}``; the caller drops the vectors
+        (``KnowledgeIndex.retire_page``).
+        *generation*, when given, is the library the page was stored into:
+        one deleted since raises :class:`KnowledgeLibraryGone` and nothing
+        is taken out -- an add whose library was deleted and made again
+        while it stored took the new library's own page at that address."""
         stamp = (now or datetime.now(UTC)).isoformat()
         with self._lock:
             conn = self._get_conn()
             try:
                 conn.execute("BEGIN IMMEDIATE")
+                self._still_generation(conn, library_id, generation)
                 held = conn.execute(
                     """SELECT rowid, id FROM knowledge_chunks
                        WHERE library_id = ? AND source_url = ? AND document_id IS NULL""",
@@ -1579,6 +1609,16 @@ class KnowledgeStore:
                 if not held:
                     conn.execute("COMMIT")
                     return {"outcome": "not_held", "retired_ids": []}
+                kept = keeper != source_url and conn.execute(
+                    """SELECT 1 FROM knowledge_chunks WHERE library_id = ? AND source_url = ?
+                         AND document_id IS NULL AND active = 1 AND tombstoned = 0 LIMIT 1""",
+                    (library_id, keeper),
+                ).fetchone() is not None
+                if not kept:
+                    conn.execute("COMMIT")
+                    logger.info("[KnowledgeStore] kept %s in library %s: the page that was to hold its text "
+                                "(%s) is not in the library", source_url[:120], library_id, keeper[:120])
+                    return {"outcome": "keeper_missing", "retired_ids": []}
                 self._take_out_locked(conn, library_id, source_url, held, stamp)
                 conn.execute("COMMIT")
             finally:

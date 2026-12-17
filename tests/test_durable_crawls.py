@@ -182,6 +182,7 @@ async def test_public_crawl_resume_skips_completed_and_ambiguous_pages_and_reset
 
     class _Library:  # the Knowledge store: the library exists and has room
         def library_exists(self, library_id): return True
+        def library_generation(self, library_id): return 'made-once'
         def ensure_capacity(self, library_id=None): return None
         def crawl_scope(self, library_id): return ''
         def count_chunks(self, library_id): return 0
@@ -189,7 +190,7 @@ async def test_public_crawl_resume_skips_completed_and_ambiguous_pages_and_reset
         def mark_checked(self, library_id, url): return None
     monkeypatch.setattr(ki,'get_knowledge_store',_Library)
     monkeypatch.setattr(ki,'get_knowledge_index',lambda:object())
-    monkeypatch.setattr(ki,'_store_page',lambda *args: (stored.append(args[2]) or 1,0,1))
+    monkeypatch.setattr(ki,'_store_page',lambda *args, **kwargs: (stored.append(args[2]) or 1,0,1))
     monkeypatch.setattr(ki,'_pw_browser_scope',contextlib.nullcontext)
     iterator = ki.ingest_site('lib','https://docs.example/tree/',max_pages=3,job_id='resume')
     async for update in iterator:

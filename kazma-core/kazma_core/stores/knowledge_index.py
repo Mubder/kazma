@@ -404,12 +404,15 @@ class KnowledgeIndex:
             )
         return n
 
-    def page_gone(self, library_id: str, source_url: str, http_status: int | None) -> dict[str, Any]:
+    def page_gone(self, library_id: str, source_url: str, http_status: int | None, *,
+                  generation: str | None = None) -> dict[str, Any]:
         """A crawl found a page missing: :meth:`KnowledgeStore.page_gone`
-        records it or takes it out of the library in one transaction; a page
-        taken out loses its meaning vectors here. A vector this cannot drop
-        is a WARNING; the repair sweep removes vectors whose chunk is gone."""
-        result = self._store.page_gone(library_id, source_url, http_status)
+        records it or takes it out of the library in one transaction
+        (refused when the library is no longer *generation*, when given); a
+        page taken out loses its meaning vectors here. A vector this cannot
+        drop is a WARNING; the repair sweep removes vectors whose chunk is
+        gone."""
+        result = self._store.page_gone(library_id, source_url, http_status, generation=generation)
         retired = result["retired_ids"]
         if retired:
             vs = self._vector_store_for(library_id)
@@ -417,12 +420,15 @@ class KnowledgeIndex:
                 _drop_vectors(vs, retired, f"removed page {source_url[:120]}")
         return result
 
-    def retire_page(self, library_id: str, source_url: str) -> dict[str, Any]:
-        """A page whose text the library now holds under another address:
-        :meth:`KnowledgeStore.retire_page` takes it out in one transaction,
-        and its meaning vectors go here (a vector this cannot drop is a
-        WARNING; the repair sweep removes vectors whose chunk is gone)."""
-        result = self._store.retire_page(library_id, source_url)
+    def retire_page(self, library_id: str, source_url: str, *, keeper: str,
+                    generation: str | None = None) -> dict[str, Any]:
+        """A page whose text the library now holds under *keeper*:
+        :meth:`KnowledgeStore.retire_page` takes it out in one transaction
+        (never when the library does not hold *keeper*; refused when the
+        library is no longer *generation*, when given), and its meaning
+        vectors go here (a vector this cannot drop is a WARNING; the repair
+        sweep removes vectors whose chunk is gone)."""
+        result = self._store.retire_page(library_id, source_url, keeper=keeper, generation=generation)
         retired = result["retired_ids"]
         if retired:
             vs = self._vector_store_for(library_id)
