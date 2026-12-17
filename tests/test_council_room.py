@@ -208,6 +208,12 @@ def _waiting_then_asked(monkeypatch, *, ask_again: bool):
 
         world.before_answer = hold
         cid = await engine.start(subject=SUBJECT, seats=seats_of(world, 2), max_rounds=3)
+        # Both openings in flight: the driver waits for a bell from here on,
+        # so the only look after the next question is the one it rings.
+        for _ in range(500):
+            if len(world.calls) == 2:
+                break
+            await asyncio.sleep(0.01)
         # A question already waiting, for a reason no settled call ends (no
         # free place when it was saved), written through the store: nothing
         # wakes the driver for it, and the second answer's freed room does
@@ -215,9 +221,10 @@ def _waiting_then_asked(monkeypatch, *, ask_again: bool):
         first = await asyncio.to_thread(_saved_waiting, cid, "A", "limit")
         second = await engine.say(cid, "And a second?", to="B")
         st = None
+        wanted = (first, second) if ask_again else (second,)
         for _ in range(500):
             st = await state_of(cid)
-            if [m for m in answers_to(st, second["id"]) if m["state"] == "done"] and not [
+            if all([m for m in answers_to(st, q["id"]) if m["state"] == "done"] for q in wanted) and not [
                     m for m in st["messages"] if m["kind"] == "direct" and m["state"] == "writing"]:
                 break
             await asyncio.sleep(0.01)

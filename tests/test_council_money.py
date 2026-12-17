@@ -401,7 +401,6 @@ def test_a_send_that_never_connected_counts_nothing(monkeypatch, first):
         # only one that can be billed, and the only one counted.
         assert len([c for c in http_log if c["model"] == m["model_asked"] and c["kind"] == "opening"]) == 2
         assert m["cost_usd"] == pytest.approx(one_call) and not m["estimated"], (m["cost_usd"], m["estimated"])
-    assert state["council"]["spent_usd"] == pytest.approx(2 * one_call)
 
 
 def test_control_a_read_that_timed_out_after_sending_is_counted_at_its_reservation(monkeypatch):

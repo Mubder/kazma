@@ -834,18 +834,21 @@ async def say(council_id: str, text: str, to: str = "all") -> dict[str, Any]:
     if saved is None:
         raise CouncilRefused("ended")
     d = _DRIVERS.get(council_id)
-    if d is not None:
-        d.wake.set()
     if to == "all":
+        if d is not None:
+            d.wake.set()
         return saved
     # A driver holding the council answers it, and asks every waiting
-    # question once more: saving the question changed the council's rev, so
-    # that driver looks again before it can let go (``store.let_go_if_idle``).
-    # With none holding it, one is started.
-    if await asyncio.to_thread(store.ask_waiting_again, space, asker, council_id):
-        if d is not None:
+    # question once more, oldest first: they are cleared before it is woken.
+    # Saving the question changed the council's rev, so that driver looks
+    # again before it can let go (``store.let_go_if_idle``). With none
+    # holding it, one is started.
+    held = await asyncio.to_thread(store.ask_waiting_again, space, asker, council_id)
+    if d is not None:
+        if held:
             d.asked.clear()
-            d.wake.set()
+        d.wake.set()
+    if held:
         return saved
     refused = await _drive_direct_only(council_id, space, asker)
     if refused is not None:
