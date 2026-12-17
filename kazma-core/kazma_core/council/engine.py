@@ -388,6 +388,11 @@ _IDLE_LOOKS = 4
 async def _loop(d: _Driver) -> None:
     idle = 0
     while True:
+        # Cleared before this look, never after it: a lane that ends while
+        # this look awaits (its rows, its step) rings the bell for the next
+        # one, instead of being cleared away and waited out for
+        # _IDLE_LOOK_S.
+        d.wake.clear()
         for name, task in list(d.lanes.items()):
             if task.done():
                 d.lanes.pop(name)
@@ -425,7 +430,6 @@ async def _loop(d: _Driver) -> None:
                 return
             continue
         idle = 0
-        d.wake.clear()
         try:
             await asyncio.wait_for(d.wake.wait(), timeout=_IDLE_LOOK_S)
         except asyncio.TimeoutError:

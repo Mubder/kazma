@@ -237,3 +237,49 @@ def test_the_next_press_after_busy_succeeds(monkeypatch, presses):
         return await wait_for(x, ("done",))
 
     assert _run(go())["council"]["status"] == "done"
+
+
+def test_lanes_that_end_while_the_driver_reads_are_seen_at_once(monkeypatch):
+    """Every lane in flight ends while the driver reads the rows (a slow
+    disk): the driver looks again at once. Clearing its bell after that
+    read, as it did, lost the lanes' rings and waited out its idle look
+    (30 s here), which made a council sit "running" with nothing to do."""
+    world = make_world(monkeypatch, 2)
+    monkeypatch.setattr(engine, "_IDLE_LOOK_S", 60.0)
+    real_load = store.load_state
+    ended_during_a_read = {"n": 0}
+
+    def slow_load(tenant, asker, council_id, **kw):
+        # A read lasts until the lanes in flight have ended (at most 0.3 s:
+        # a lane's own read waits that out, itself still in flight).
+        d = engine._DRIVERS.get(council_id)
+        flying = [t for t in (d.lanes.values() if d is not None else ()) if not t.done()]
+        end = time.monotonic() + 0.3
+        while flying and time.monotonic() < end and not all(t.done() for t in flying):
+            time.sleep(0.01)
+        if flying and all(t.done() for t in flying):
+            ended_during_a_read["n"] += 1
+        return real_load(tenant, asker, council_id, **kw)
+
+    async def go():
+        x = await engine.start(subject=SUBJECT, seats=seats_of(world, 2), max_rounds=3)
+        await asyncio.sleep(0)
+        await engine.stop(x)
+        await wait_for(x, ("paused",))
+        # A direct question left waiting (no free place), so that Continue
+        # runs two lanes at once: the direct answer and the round.
+        engine._install_held.update({"held-1", "held-2"})
+        saved = await engine.say(x, "What would change your mind?", to="B")
+        engine._install_held.difference_update({"held-1", "held-2"})
+        assert saved.get("waiting") == "limit", saved
+        monkeypatch.setattr(store, "load_state", slow_load)
+        begun = time.monotonic()
+        await engine.continue_council(x)
+        state = await wait_for(x, ("done",), timeout=45)
+        return time.monotonic() - begun, state
+
+    took, state = _run(go())
+    # Control: the race really happened (every lane in flight ended during a read).
+    assert ended_during_a_read["n"] >= 1, ended_during_a_read
+    assert state["council"]["status"] == "done"
+    assert took < 30, f"the driver waited out its idle look ({took:.1f} s)"
