@@ -130,9 +130,9 @@ async def test_chat_briefing_needs_owner_opt_in_and_cannot_repeat_after_loss(tmp
     with tenant_scope("other"):
         with pytest.raises(governance.PolicyConflict):
             governance.save_policy(controls, expected_revision=0)
-        daily.queue_daily()
+        daily._queue_daily()
     with tenant_scope("default"):
-        daily.queue_daily()
+        daily._queue_daily()
         assert pubs.claim_notification(owner="test") is None
         governance.save_policy(controls, expected_revision=0)
         with tenant_scope("other"):
@@ -140,8 +140,8 @@ async def test_chat_briefing_needs_owner_opt_in_and_cannot_repeat_after_loss(tmp
         assert pubs.claim_notification(owner="test") is None
         assert replies.claim(summon_id="1", parent_id="2", summoner="private-name", target_handle="user",
                              parent_text="private original text")
-        daily.queue_daily()
-        daily.queue_daily()
+        daily._queue_daily()
+        daily._queue_daily()
         if changed == "account":
             cfg.account_id = "722"
         elif changed == "revoked":
@@ -149,7 +149,7 @@ async def test_chat_briefing_needs_owner_opt_in_and_cannot_repeat_after_loss(tmp
         elif changed == "late":
             now[0] += 901
         assert await notifications._drain_store(pubs) == int(changed == "none")
-        daily.queue_daily()
+        daily._queue_daily()
         assert await notifications._drain_store(pubs) == 0
     assert len(messages) == int(changed in ("none", "unconfirmed"))
     for message in messages:

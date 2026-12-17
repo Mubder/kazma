@@ -2135,7 +2135,7 @@ async def test_withdrawal_in_batch_blocks_earlier_mention_even_without_trigger(_
     from types import SimpleNamespace
 
     from kazma_core.x_api import mentions_fire as mf
-    from kazma_core.x_api.consent import recipient_key
+    from kazma_core.x_api.consent import _recipient_key
     from kazma_core.x_api.reply_store import get_reply_store
 
     class Client:
@@ -2155,8 +2155,8 @@ async def test_withdrawal_in_batch_blocks_earlier_mention_even_without_trigger(_
     rows = await mf.poll_once(cfg=replace(_cfg(), trigger="please"))
     assert [row["reason"] for row in rows] == ["recipient opted out", "recipient opted out"]
     store = get_reply_store()
-    assert store.is_suppressed(recipient_key("1", "2"))
-    assert not store.is_suppressed(recipient_key("1", "3"))
+    assert store.is_suppressed(_recipient_key("1", "2"))
+    assert not store.is_suppressed(_recipient_key("1", "3"))
     assert not store.seen("101")
 
 

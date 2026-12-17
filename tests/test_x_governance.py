@@ -83,12 +83,22 @@ def test_controls_are_space_bound_and_resume_cannot_release_old_bookings():
 
 @pytest.mark.parametrize("body", [
     {"quiet_start": "12:30"}, {"quiet_start": "25:00", "quiet_end": "12:00"},
-    {"zone": "../bad"}, {"blackout_start": 10, "blackout_end": 9},
+    {"zone": "../bad"}, {"zone": "America"}, {"blackout_start": 10, "blackout_end": 9},
     {"pause_all": "false"}, {"review_before": 0}, {"level": "publish"},
 ])
 def test_invalid_controls_are_rejected(body):
     with pytest.raises(ValueError):
         gov.Controls.model_validate(body)
+
+
+def test_every_hold_is_worded_in_both_languages():
+    import re
+
+    arabic = re.compile("[\u0600-\u06ff]")
+    for code, (english, translated) in gov._WORDS.items():
+        assert english and not arabic.search(english), code
+        assert arabic.search(translated), code
+        assert english in gov.REASONS[code] and translated in gov.REASONS[code], code
 
 
 async def test_every_http_write_is_refused_while_paused_but_reads_still_work(monkeypatch, tmp_path):

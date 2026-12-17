@@ -144,7 +144,7 @@ class SummonIdBody(BaseModel):
     approval_token: str = Field(default="", max_length=64)
 
 
-class DenyBody(SummonIdBody):
+class _DenyBody(SummonIdBody):
     issue: ReviewIssue = ""
 
 
@@ -480,6 +480,37 @@ def x_reply_history(summon_id: str) -> JSONResponse:
         return _safe_error(exc)
 
 
+def _save_warnings(body: ReplyConfigBody, *, mode: str, policy: str) -> list[str]:
+    """What an operator should know about settings that save as they asked."""
+    from kazma_core.x_api.stance import MODE_AUTO, SUMMON_ANYONE
+
+    # `anyone` + `auto` is the one combination where a stranger's tweet
+    # causes an unattended post under the operator's name. It is their
+    # account and their call, so this warns rather than refuses — but it
+    # says so out loud rather than letting it be discovered in the
+    # replies. The other rails still hold: subject match, three caps, the
+    # follower floor and the content screen.
+    warnings: list[str] = []
+    if body.enabled and mode == MODE_AUTO and not body.stance_check:
+        warnings.append(
+            "Stance check is off. Auto mode will hold drafts for approval; "
+            "mandatory verification and release qualification cannot be disabled."
+        )
+    if body.enabled and policy == SUMMON_ANYONE and mode == MODE_AUTO:
+        warnings.append(
+            "Anyone can summon and replies post unattended. A stranger's "
+            "mention will publish under your name without you reading it. "
+            "Consider 'draft' until you have watched it for a while."
+        )
+    if body.enabled and policy == SUMMON_ANYONE and not body.summoners:
+        warnings.append(
+            "With no handles listed, nobody is a trusted summoner, so the "
+            "emoji tone control is inactive — every reply uses the "
+            "subject's own mood."
+        )
+    return warnings
+
+
 @protected_router.put("", dependencies=[Depends(_csrf)])
 async def x_reply_save(body: ReplyConfigBody) -> JSONResponse:
     try:
@@ -546,31 +577,7 @@ async def x_reply_save(body: ReplyConfigBody) -> JSONResponse:
                 status_code=400,
             )
 
-        # `anyone` + `auto` is the one combination where a stranger's tweet
-        # causes an unattended post under the operator's name. It is their
-        # account and their call, so this warns rather than refuses — but it
-        # says so out loud rather than letting it be discovered in the
-        # replies. The other rails still hold: subject match, three caps, the
-        # follower floor and the content screen.
-        warnings: list[str] = []
-        if body.enabled and mode == MODE_AUTO and not body.stance_check:
-            warnings.append(
-                "Stance check is off. Auto mode will hold drafts for approval; "
-                "mandatory verification and release qualification cannot be disabled."
-            )
-        if body.enabled and policy == SUMMON_ANYONE and mode == MODE_AUTO:
-            warnings.append(
-                "Anyone can summon and replies post unattended. A stranger's "
-                "mention will publish under your name without you reading it. "
-                "Consider 'draft' until you have watched it for a while."
-            )
-        if body.enabled and policy == SUMMON_ANYONE and not body.summoners:
-            warnings.append(
-                "With no handles listed, nobody is a trusted summoner, so the "
-                "emoji tone control is inactive — every reply uses the "
-                "subject's own mood."
-            )
-
+        warnings = _save_warnings(body, mode=mode, policy=policy)
         from kazma_core.x_api.subject_policy import normalize_cards, revise_cards
 
         subjects, _ = normalize_cards(
@@ -948,7 +955,7 @@ async def x_reply_delete(body: SummonIdBody) -> JSONResponse:
 
 
 @protected_router.post("/deny", dependencies=[Depends(_csrf)])
-async def x_reply_deny(body: DenyBody, request: Request) -> JSONResponse:
+async def x_reply_deny(body: _DenyBody, request: Request) -> JSONResponse:
     sid = (body.summon_id or "").strip()
     if not sid:
         return JSONResponse({"ok": False, "error": "summon_id required"}, status_code=400)

@@ -142,7 +142,7 @@ def _daily_key(now: float) -> str:
     return f"daily:{cfg.account_id}:{day.isoformat()}"
 
 
-def queue_daily(*, now: float | None = None) -> None:
+def _queue_daily(*, now: float | None = None) -> None:
     """Owner-only, counts-only notice through the existing X outbox. No X or model request."""
     from kazma_core.observability.alert_card import format_operator_card
     from kazma_core.x_api.notifications import enqueue
@@ -169,6 +169,7 @@ def queue_daily(*, now: float | None = None) -> None:
 
 def current_daily(notice: dict[str, Any]) -> bool:
     from kazma_core.spaces.scope import OWNER_SPACE_ID
+    from kazma_core.x_api.governance import unreadable_errors
     from kazma_core.x_api.ownership import x_work_scope
 
     if notice["tenant_id"] != OWNER_SPACE_ID or notice["attempts"]:
@@ -176,7 +177,7 @@ def current_daily(notice: dict[str, Any]) -> bool:
     try:
         with x_work_scope(OWNER_SPACE_ID)():
             return bool(notice["event_key"] and notice["event_key"] == _daily_key(time.time()))
-    except Exception:
+    except unreadable_errors():
         logger.warning("Could not verify the owner or X briefing approval", exc_info=True)
         return False
 
@@ -192,4 +193,4 @@ def prepare_owner_briefing() -> None:
             or get_current_tenant_id() not in (None, OWNER_SPACE_ID)):
         return
     with x_work_scope(OWNER_SPACE_ID)():
-        queue_daily()
+        _queue_daily()

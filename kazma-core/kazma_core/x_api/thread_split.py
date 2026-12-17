@@ -9,6 +9,16 @@ from kazma_core.x_api.text_length import validate_text
 
 logger = logging.getLogger(__name__)
 
+
+class SplitRefused(ValueError):
+    """The text cannot be split. ``code`` is one of four, which the page words:
+    ``too_short``, ``too_many``, ``unbreakable`` or ``invalid_text``."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
 _ARABIC_DIGITS = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
 
 
@@ -27,14 +37,14 @@ def split_thread(text: str, *, maximum: int, numbering: str) -> list[str]:
     paragraph boundaries in the last third of a segment.
     """
     if numbering not in ("none", "latin", "arabic") or not text.strip() or len(text) > 32000:
-        raise ValueError("invalid_text")
+        raise SplitRefused("invalid_text")
     spans = [m.span() for m in re.finditer(r"\S+", text)]
     for estimate in (9, 25):
         pieces: list[str] = []
         start = 0
         while start < len(spans):
             if len(pieces) >= 25:
-                raise ValueError("too_many")
+                raise SplitRefused("too_many")
             prefix = _label(len(pieces) + 1, estimate, numbering)
             left = spans[start][0]
             # Grow a word window exponentially so no segment repeatedly parses
@@ -53,7 +63,7 @@ def split_thread(text: str, *, maximum: int, numbering: str) -> list[str]:
                 else:
                     high = mid - 1
             if low == start:
-                raise ValueError("unbreakable")
+                raise SplitRefused("unbreakable")
             stop = low
             if stop < len(spans):
                 for index in range(stop, start + (stop - start) * 2 // 3, -1):
@@ -64,9 +74,9 @@ def split_thread(text: str, *, maximum: int, numbering: str) -> list[str]:
             pieces.append(text[left:spans[stop - 1][1]])
             start = stop
         if len(pieces) < 2:
-            raise ValueError("too_short")
+            raise SplitRefused("too_short")
         if len(pieces) <= estimate or numbering == "none":
             result = [_label(i, len(pieces), numbering) + body for i, body in enumerate(pieces, 1)]
             if all(validate_text(part, maximum=maximum).valid for part in result):
                 return result
-    raise ValueError("invalid_text")
+    raise SplitRefused("invalid_text")

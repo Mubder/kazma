@@ -10,9 +10,9 @@ import uuid
 from typing import Any
 
 from kazma_core.x_api.account_binding import credential_revision
-from kazma_core.x_api.client import XApiError, XClient
+from kazma_core.x_api.client import XApiError
 from kazma_core.x_api.config import XConfig
-from kazma_core.x_api.governance import REASONS
+from kazma_core.x_api.governance import REASONS, unreadable_errors
 from kazma_core.x_api.ownership import x_tenant_id
 from kazma_core.x_api.publication_store import get_publication_store
 
@@ -93,6 +93,8 @@ def _finish(cfg: XConfig, claim: dict[str, Any], uploaded: dict[str, Any]) -> di
 
 async def upload(cfg: XConfig, data: bytes, *, media_type: str, category: str, alt_text: str) -> dict[str, Any]:
     """One reservation before any remote effect. Replay a known receipt, never a transfer."""
+    from kazma_core.x_api.client import XClient
+
     alt = alt_text.strip()
     if not data or not alt or len(alt) > 1000:
         raise XApiError("Provide a file and alt text of 1 to 1,000 characters.", outcome="not_sent")
@@ -104,8 +106,9 @@ async def upload(cfg: XConfig, data: bytes, *, media_type: str, category: str, a
         return await asyncio.to_thread(_finish, cfg, claim, result)
     except asyncio.CancelledError:
         raise
-    except Exception as exc:
+    except (XApiError, *unreadable_errors()) as exc:
         # Even a rejected final step may have been preceded by accepted bytes.
+        # Anything else leaves the row unconfirmed, so the file is not sent again.
         logger.warning("X media upload did not yield a usable receipt (%s)", type(exc).__name__)
         raise XApiError(_UNKNOWN, outcome="unknown") from exc
 

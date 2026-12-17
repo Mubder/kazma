@@ -154,7 +154,8 @@ async function reportsFailure(component, key, method) {
 
 (async () => {
   const empty = { logs: { lines: [] }, backupList: { backups: [] }, platformUsers: { users: [] },
-    tenants: { tenants: [] }, emailAccounts: { accounts: [] }, pkg: { core: [], extras: [] } };
+    tenants: { tenants: [] }, emailAccounts: { accounts: [] }, pkg: { core: [], extras: [] },
+    xReplyLibraries: { libraries: [] } };
   for (const key of lists) {
     if (separate.has(key)) continue;
     const method = retries.get(key);

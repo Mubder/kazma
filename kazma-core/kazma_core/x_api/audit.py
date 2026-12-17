@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from kazma_core.config_store import apply_sqlite_pragmas
+from kazma_core.db.pg_helpers import store_errors
 from kazma_core.x_api.ownership import x_tenant_id as _tenant_id
 
 logger = logging.getLogger(__name__)
@@ -358,7 +359,7 @@ def log_policy_hold(code: str, stage: str, operation_id: str) -> None:
                              response_body={"error": REASONS[code], "policy_code": code,
                                             "stage": stage, "receipt": ident}):
             return
-    except Exception:
+    except store_errors():
         logger.warning("[x-audit] failed to append a hold to the primary audit.")
     else:
         logger.warning("[x-audit] no receipt returned for the hold.")
@@ -366,7 +367,7 @@ def log_policy_hold(code: str, stage: str, operation_id: str) -> None:
         tenant = _tenant_id()
         get_publication_store().save_hold(tenant_id=tenant, ident=ident, ts=ts, operation_id=operation_id,
                                           code=code, stage=stage)
-    except Exception:
+    except store_errors():
         logger.error("[x-audit] neither store could confirm the hold receipt. Action remains refused.")
 
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from kazma_core.x_api.consent import asks_for_reply, mention_facts, opts_out, recipient_key
+from kazma_core.x_api.consent import _asks_for_reply, mention_facts, opts_out, _recipient_key
 
 
 @pytest.mark.parametrize("text", [
@@ -13,21 +13,21 @@ from kazma_core.x_api.consent import asks_for_reply, mention_facts, opts_out, re
 ])
 def test_opt_out_precedes_linguistic_routing(text):
     assert opts_out(text)
-    assert not asks_for_reply(text, "kazma")
+    assert not _asks_for_reply(text, "kazma")
 
 
 @pytest.mark.parametrize("text", ["@Kazma could you help me?", "@kazma اشرح لي التسجيل", "@kazma ساعدني"])
 def test_explicit_request_in_original_mention(text):
     assert not opts_out(text)
-    assert asks_for_reply(text, "kazma")
-    assert not asks_for_reply(text, "other")
-    assert not asks_for_reply(text + " @other", "kazma")
-    assert not asks_for_reply(text + " لا ترد", "kazma")
+    assert _asks_for_reply(text, "kazma")
+    assert not _asks_for_reply(text, "other")
+    assert not _asks_for_reply(text + " @other", "kazma")
+    assert not _asks_for_reply(text + " لا ترد", "kazma")
 
 
 @pytest.mark.parametrize("text", ["@kazma", "CC @kazma", "cc @kazma please explain", "@kazma خبر جميل", "@kazma 🙂"])
 def test_tagging_alone_never_grants_permission(text):
-    assert not asks_for_reply(text, "kazma")
+    assert not _asks_for_reply(text, "kazma")
 
 
 @pytest.mark.parametrize("text", ["@kazma how stop notifications?", "@kazma كيف أوقف التنبيهات؟", "طريقة إلغاء الطلب"])
@@ -38,8 +38,8 @@ def test_informational_questions_do_not_permanently_suppress_a_recipient(text):
 def test_permission_follows_ids_and_is_scoped_to_the_posting_account():
     tweet = {"text": "@kazma please help", "author_id": "222"}
     facts = mention_facts(tweet, account_id="111", handle="kazma")
-    assert facts["requested"] and facts["recipient"] == recipient_key("111", "222")
-    assert facts["recipient"] != recipient_key("333", "222")
+    assert facts["requested"] and facts["recipient"] == _recipient_key("111", "222")
+    assert facts["recipient"] != _recipient_key("333", "222")
     assert not mention_facts({"text": tweet["text"]}, account_id="111", handle="kazma")["requested"]
 
 
@@ -204,7 +204,7 @@ def test_account_attestation_does_not_override_recipient_intent_or_withdrawal(mo
         store = XReplyStore(db)
         assert reply_hold(facts, automatic=True)
         assert reply_hold(facts, automatic=False)
-        assert not store.is_suppressed(recipient_key("11", "22"))
+        assert not store.is_suppressed(_recipient_key("11", "22"))
     with tenant_scope("elsewhere"):
         assert not store.is_suppressed(facts["recipient"])
         assert reply_hold(facts, automatic=True)

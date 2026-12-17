@@ -155,7 +155,8 @@ def test_composer_survives_reload_and_mobile_bilingual_layout():
                         page.locator("#xs-operation-search").wait_for()
                         page.locator("#xs-tab-calendar").click()
                         finished = page.locator("#xs-show-finished")
-                        finished.wait_for()  # a hidden control takes no focus
+                        # The panel is drawn a frame after the click, and focus() does not wait for it.
+                        finished.wait_for()
                         finished.focus()
                         page.keyboard.press("Space")
                         assert finished.is_checked()

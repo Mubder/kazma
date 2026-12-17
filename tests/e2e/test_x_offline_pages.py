@@ -21,7 +21,9 @@ def _render(language: str, settings: bool) -> str:
     if settings:
         source = (UI / "templates/settings.html").read_text(encoding="utf-8")
         section = source[source.index('    <div class="x-controls"'):].split("    {% endif %}", 1)[0]
-        template = env.from_string("""{% from 'components/x_reply_style.html' import style_controls with context %}
+        # The page's own macro: the section words a failed list with it.
+        retry = source[source.index("{% macro list_retry("):].split("{% endmacro %}", 1)[0] + "{% endmacro %}"
+        template = env.from_string(retry + """{% from 'components/x_reply_style.html' import style_controls with context %}
             <div id="settings-root" class="settings-shell" x-data="settingsStub()">""" + section + "</div>")
     else:
         template = env.get_template("x_studio.html")
@@ -77,13 +79,13 @@ def _open(browser, language, width, settings, errors):
         };
     }""", {key: value[language] for key, value in TRANSLATIONS.items()
            if key.startswith(("settings.", "x_studio.", "x_dataset.", "common.")) and language in value})
-    scripts = ["settings_core", "settings_integrations"] if settings else ["x_datasets", "x_studio"]
+    scripts = ["settings_core", "settings_hub", "settings_integrations"] if settings else ["x_datasets", "x_studio"]
     for name in ["auth-guard", *scripts]:
         page.add_script_tag(content=(UI / f"static/js/{name}.js").read_text(encoding="utf-8"))
     if settings:
         page.add_script_tag(content="""function settingsStub() {
             const m = KazmaSettingsMixins;
-            return Object.assign(m.core(), m.integrations(), {tab:'x', init() {
+            return Object.assign(m.core(), m.hub(), m.integrations(), {tab:'x', init() {
                 this.xStatus.verified_account_id = '123'; this.xSetupIdentity('123');
             }, _fetch: async url => (await fetch(url)).json()});
         }""")
@@ -206,6 +208,40 @@ def test_job_switch_preserves_limits_and_cannot_activate_auto_on_save():
             assert active.input_value() == "support" and limit.input_value() == "qualified"
             assert not page.evaluate("vm.xReplyHasChanges()")
             assert not errors
+            page.context.close()
+
+
+def test_a_failed_library_read_is_said_and_retried_in_place():
+    with sync_playwright() as playwright, playwright.chromium.launch(
+        headless=True, args=["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]
+    ) as browser:
+        for language, width in (("en", 1280), ("ar", 375)):
+            errors = []
+            page = _open(browser, language, width, True, errors)
+            page.evaluate("""async () => {
+                const original = window.fetch;
+                window.vm = Alpine.$data(document.querySelector('#settings-root'));
+                window.up = false;
+                window.fetch = async (url, opts) => {
+                    if (url === '/api/kb/libraries' && !up) return {ok:false,json:async () => null};
+                    return original(url, opts);
+                };
+                vm.xSetupStep = '';
+                vm.xReply.subjects = [{id:'hours',target:'Harbor',side:'informative',match:['harbor'],
+                    allow_draft:true,libraries:['approved'],reply_style:{}}];
+                vm.xReplyOpen = 0;
+                await vm.loadXReplyLibraries();
+            }""")
+            notice = page.get_by_role("alert").filter(has_text=t("settings.xt.libraries_error", language))
+            notice.wait_for()
+            assert not page.get_by_text(t("settings.xt.no_libraries", language), exact=True).is_visible()
+            assert page.evaluate("vm.xReply.subjects[0].libraries.join()") == "approved"
+            page.evaluate("window.up = true")
+            notice.get_by_role("button", name=t("common.retry", language), exact=True).click()
+            notice.wait_for(state="hidden")
+            assert page.locator('input[type="checkbox"][value="approved"]').is_checked()
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+            assert not errors and not page.evaluate("writes")
             page.context.close()
 
 

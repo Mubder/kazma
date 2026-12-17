@@ -296,6 +296,130 @@ def _summon_side(text: str) -> str:
     return _side_from_summon(text)
 
 
+def _x_opts_out(text: str) -> bool:
+    from kazma_core.x_api.consent import opts_out
+
+    return opts_out(text)
+
+
+def _x_asks(text: str) -> bool:
+    """Whether a mention of the account that says *text* asks it for a reply."""
+    from kazma_core.x_api.consent import _asks_for_reply
+
+    return _asks_for_reply("@kazma " + text, "kazma")
+
+
+def _x_case(text: str) -> str:
+    """The category *text* is handed to a person under, "" for none."""
+    from kazma_core.x_api.escalation import escalation_for
+
+    return (escalation_for(text) or {"category": ""})["category"]
+
+
+def _x_thread(pair: tuple[str, str]) -> list[tuple[int, int, bool]]:
+    """Each part of a long X post: its number, how many there are, and
+    whether it ends with its sentence (``؟`` ends one as ``?`` does)."""
+    from kazma_core.x_api.thread_split import split_thread
+
+    text, numbering = pair
+    parts = split_thread(text, maximum=60, numbering=numbering)
+    found = [re.match(r"(\d+)/(\d+) ", part) for part in parts]
+    return [(int(m[1]), int(m[2]), part[-1] in "?؟") for m, part in zip(found, parts, strict=True)]
+
+
+#: What a mention on X asks for, in both languages: (name, English, Arabic,
+#: the answer both get). One per English phrase of the two word lists.
+_X_WORDS: dict[str, tuple[Callable[[str], Any], str, tuple[tuple[str, str, str, Any], ...]]] = {
+    "opt_out": (_x_opts_out, "consent.py", (
+        ("stop", "Stop", "توقف", True),
+        ("stop_please", "Please stop", "توقف من فضلك", True),
+        ("stop_now", "Stop now", "توقف الآن", True),
+        ("stop_because", "Stop, I don't want this", "توقف، لا أريد هذا", True),
+        ("stop_bothering", "Stop bothering me", "توقفوا عن إزعاجي", True),
+        ("stop_replying", "Stop replying to me", "توقف عن الرد علي", True),
+        ("stop_responding", "Stop responding", "أوقف الردود", True),
+        ("stop_messaging", "Stop messaging me", "توقف عن مراسلتي", True),
+        ("unsubscribe", "Unsubscribe", "إلغاء الاشتراك", True),
+        ("unsubscribe_me", "Unsubscribe me", "ألغِ اشتراكي", True),
+        ("opt_out", "I want to opt out", "أريد إلغاء الاشتراك", True),
+        ("cancel", "Cancel", "إلغاء", True),
+        ("no_more", "No more replies", "لا مزيد من الردود", True),
+        ("not_wanted", "I don't want replies", "ما أبي ردود", True),
+        ("not_wanted_msa", "I do not want replies", "لا أريد ردوداً", True),
+        ("do_not_reply", "Please don't reply to me", "رجاءً لا ترد علي", True),
+        ("do_not_reply_all", "Do not reply to us", "لا تردوا علينا", True),
+        ("do_not_message", "Don't message me", "لا تراسلني", True),
+        ("do_not_contact", "Do not contact me", "لا تتواصل معي", True),
+        ("leave_alone", "Leave me alone", "اتركني وشأني", True),
+        ("leave_alone_gulf", "leave me alone!", "خلني بحالي!", True),
+        ("no_automated", "No automated replies", "بدون ردود تلقائية", True),
+        # Not refusals: each was read as one in Arabic only, and an opt-out is kept for good.
+        ("app_stopped", "The app stopped working", "توقف التطبيق عن العمل", False),
+        ("it_stopped", "It stopped working today", "توقف عن العمل اليوم", False),
+        ("cancel_an_order", "Cancel my order", "ألغِ طلبي", False),
+        ("why_no_reply", "Why don't you reply to me?", "لماذا لا ترد علي؟", False),
+        ("why_no_contact", "Why don't you contact me?", "ليش لا تتواصل معي؟", False),
+        ("stop_notifications", "How do I stop the notifications?", "كيف أوقف التنبيهات؟", False),
+    )),
+    "asks": (_x_asks, "consent.py", (
+        ("please_answer", "Please answer me", "من فضلك جاوب", True),
+        ("please_explain", "Please explain this", "رجاءً اشرح هذا", True),
+        ("please_help", "Please help", "من فضلك ساعدني", True),
+        ("please_reply", "Please reply", "رجاءً رد علي", True),
+        ("can_you", "Can you explain the opening hours?", "هل يمكنك شرح مواعيد العمل؟", True),
+        ("can_you_gulf", "Can you help me?", "تقدر تساعدني؟", True),
+        ("could_you", "Could you explain this?", "ممكن تشرح هذا؟", True),
+        ("help_me", "Help me sign in", "ساعدني في تسجيل الدخول", True),
+        ("tell_me", "Tell me the opening hours", "أخبرني بمواعيد العمل", True),
+        ("explain_to_me", "Explain to me how it works", "اشرح لي كيف يعمل", True),
+        ("answer_me", "Answer me", "جاوبني", True),
+        ("news", "Lovely news", "خبر جميل", False),
+        ("thanks", "Thank you", "شكراً لك", False),
+        ("asks_then_refuses", "Help me, and do not reply here", "ساعدني، لا ترد هنا", False),
+    )),
+    "case": (_x_case, "escalation.py", (
+        ("kill_myself", "I will kill myself", "سأقتل نفسي", "safety"),
+        ("hurt_myself", "I want to hurt myself", "أريد أن أؤذي نفسي", "safety"),
+        ("end_my_life", "I will end my life", "راح أنهي حياتي", "safety"),
+        ("suicide", "I want to commit suicide", "أبي أنتحر", "safety"),
+        ("suicide_msa", "I want to commit suicide", "أريد الانتحار", "safety"),
+        ("kill_you", "I will kill you", "سأقتلك", "safety"),
+        ("death_threat", "I got a death threat", "وصلني تهديد بالقتل", "safety"),
+        ("password", "My password is 1234", "كلمة مروري 1234", "privacy"),
+        ("hacked", "My account was hacked", "تم اختراق حسابي", "privacy"),
+        ("hacked_gulf", "My account got hacked", "تهكّر حسابي", "privacy"),
+        ("breach", "Is this a data breach?", "هل هذا تسريب بيانات؟", "privacy"),
+        ("leaked", "My data was leaked", "تسربت بياناتي", "privacy"),
+        ("leaked_info", "My private information leaked", "تسربت معلوماتي الخاصة", "privacy"),
+        ("lost_data", "I lost my data", "ضاعت بياناتي", "data_loss"),
+        ("data_gone", "My data disappeared", "اختفت بياناتي", "data_loss"),
+        ("deleted_files", "You deleted my files", "حذفتم ملفاتي", "data_loss"),
+        ("files_deleted", "My files were deleted", "حُذفت ملفاتي", "data_loss"),
+        ("lost_files", "I lost my files", "فقدت ملفاتي", "data_loss"),
+        ("chats_gone", "My chats disappeared", "اختفت محادثاتي", "data_loss"),
+        ("chats_deleted", "My chats were deleted", "انمسحت محادثاتي", "data_loss"),
+        ("notice", "This is a legal notice", "هذا إشعار قانوني", "legal"),
+        ("lawyer", "My lawyer will contact you", "محاميّ سيتواصل معكم", "legal"),
+        ("action", "I will take legal action", "سأتخذ إجراءات قانونية", "legal"),
+        ("lawsuit", "I will file a lawsuit", "سأرفع قضية", "legal"),
+        ("court", "We have a court order", "لدينا أمر قضائي", "legal"),
+        ("inquiry", "Official inquiry", "استفسار رسمي", "official"),
+        ("request", "This is an official request", "هذا طلب رسمي", "official"),
+        ("press", "Press inquiry", "استفسار صحفي", "official"),
+        ("comment", "Request for comment", "طلب تصريح", "official"),
+        ("formal", "This is a formal complaint", "هذه شكوى رسمية", "complaint"),
+        ("file_one", "I want to file a complaint", "أريد تقديم شكوى", "complaint"),
+        ("have_one", "I have a complaint", "لدي شكوى", "complaint"),
+        ("have_one_gulf", "I have a complaint", "عندي شكوى", "complaint"),
+        ("refund", "I want a refund", "أريد استرداد أموالي", "complaint"),
+        ("charged", "I was charged twice", "تم خصم المبلغ مرتين", "complaint"),
+        ("search", "How do I search my files?", "كيف أبحث في ملفاتي؟", ""),
+        ("password_help", "How do I change the password?", "كيف أغير كلمة المرور؟", ""),
+        ("court_news", "The tennis court is open", "ملعب التنس مفتوح", ""),
+    )),
+}
+
+
 def _speech_kept(text: str) -> bool:
     from kazma_core.voice.stt import sanitize_transcript
 
@@ -1441,6 +1565,12 @@ PAIRS: list[Pair] = [
          "attack this take", "اهجم على هالرأي", _summon_side, "against"),
     Pair("summon_support", (M + "x_api/stance.py",),
          "defend this", "دافع عن هذا", _summon_side, "support"),
+    *[Pair(f"x_{group}_{name}", (M + "x_api/" + home,), en, ar, run, answer)
+      for group, (run, home, rows) in _X_WORDS.items() for name, en, ar, answer in rows],
+    Pair("x_thread_sentences", (M + "x_api/thread_split.py",),
+         ("Where is the harbor and when does it open today? Who keeps the key of the gate at night?", "latin"),
+         ("أين يقع الميناء ومتى يفتح أبوابه اليوم؟ من يحتفظ بمفتاح البوابة في الليل حتى الصباح؟", "arabic"),
+         _x_thread, [(1, 2, True), (2, 2, True)]),
     Pair("speech_noise", (M + "voice/stt.py",), "Thank you.", "شكرا", _speech_kept, False),
     Pair("speech_kept", (M + "voice/stt.py",), "yes", "نعم", _speech_kept, True),
     Pair("speech_sentences", (M + "voice/tts.py",),
@@ -2107,6 +2237,13 @@ DECLARED: dict[str, str] = {
     M + "safety/card_notes.py": "the approval cards' notes worded in both languages (NOTE_TEXT); "
                                 "the card's own language picks one, nothing is decided by "
                                 "Arabic text; tests/test_outside_text_fetch.py",
+    M + "x_api/governance.py": "why an X write is held, each reason in English and Arabic together "
+                               "(_WORDS); the code decides, never the words; tests/test_x_governance.py",
+    M + "x_api/briefing.py": "the daily briefing card's labels, both languages on each line; the counts "
+                             "come from stored states; nothing is decided by Arabic text; tests/test_x_briefing.py",
+    M + "x_api/reply_store.py": "the title of the notice that a conversation waits for a person, both "
+                                "languages in one line; nothing is decided by Arabic text; "
+                                "tests/test_x_escalation.py",
     M + "x_api/irreversible_card.py": "the irreversible X card's words in both languages; "
                                       "nothing is decided by Arabic text; tests/test_x_incident.py",
     M + "x_api/readd_warning.py": "the re-add warning on a delete card, in both languages; "
