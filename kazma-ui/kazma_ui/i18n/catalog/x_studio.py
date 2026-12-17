@@ -111,6 +111,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "x_studio.upload_expiry": {"en": "Expires", "ar": "تنتهي الصلاحية"},
     "x_studio.upload_unknown": {"en": "Upload unconfirmed. Check X before continuing. Do not repeat the transfer.", "ar": "لم يتأكد الرفع. تحقّق من إكس قبل المتابعة ولا تكرر الرفع."},
     "x_studio.upload_refused": {"en": "Upload held. Check the account, publishing controls and description.", "ar": "أُوقف الرفع. تحقّق من الحساب وضوابط النشر والوصف."},
+    "x_studio.upload_not_sent": {"en": "Nothing was uploaded. Check the connection, the account and the publishing controls, then try again.", "ar": "لم يُرفع شيء. تحقّق من الاتصال والحساب وضوابط النشر، ثم حاول مجددًا."},
+    "x_studio.description_unknown": {"en": "The new description is unconfirmed, so posts with this image are held. Upload the same image with its description again.", "ar": "لم يتأكد الوصف الجديد، لذا تُعلّق المنشورات التي تحمل هذه الصورة. ارفع الصورة نفسها مع وصفها مجددًا."},
     "x_studio.upload_done": {"en": "Upload confirmed. Check the media IDs before posting.", "ar": "تأكد الرفع. تحقّق من معرّفات الوسائط قبل النشر."},
     "x_studio.upload_unattached": {"en": "The draft changed. Check the uploaded image before attaching it.", "ar": "تغيّرت المسودة. تحقّق من الصورة المرفوعة قبل إرفاقها."},
     "x_studio.attach": {"en": "Attach", "ar": "إرفاق"},

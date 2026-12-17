@@ -189,47 +189,119 @@ def proposal_sources(ref: str, text: str) -> dict[str, Any] | None:
     if not refs and not passages and not editorial:
         return None
     try:
-        return {"manifest": _manifest(refs), "subject": review.get("subject_id", ""),
+        # Until 2026-12 a review kept the name, path and length of each
+        # reference document and no version of it: there is nothing to compare.
+        unrecorded = bool(refs) and not any({"content_hash", "modified_at"} & item.keys() for item in refs)
+        return {"manifest": "" if unrecorded else _manifest(refs), "subject": review.get("subject_id", ""),
+                **({"unrecorded": True} if unrecorded else {}),
                 **({"passages": passages} if passages else {}),
                 **({"editorial": editorial} if editorial else {}),
                 "revision": review.get("subject_revision", 0)}
-    except (KeyError, TypeError) as exc:
+    except (AttributeError, KeyError, TypeError) as exc:
         raise ReferenceUnreadable("The draft lacks a source version. Generate a fresh draft.") from exc
 
 
+@dataclass(frozen=True)
+class _SourceReview:
+    """The sources behind a reviewed draft, read again for one publication time.
+
+    ``hold`` stops everyone: a source changed, or cannot be read. The rest is
+    for a person to judge: the oldest source past the age ``limit`` will be
+    ``days`` old, and ``unrecorded`` is a draft whose review kept no version
+    of its reference documents.
+    """
+
+    hold: str = ""
+    days: int = 0
+    limit: int = 0
+    unrecorded: bool = False
+
+    def to_tell(self) -> dict[str, Any]:
+        """What the person sending it is told; empty when there is nothing to say."""
+        return {**({"days": self.days, "limit": self.limit} if self.days else {}),
+                **({"unrecorded": True} if self.unrecorded else {})}
+
+    def hold_unless(self, told: dict[str, Any] | None) -> str:
+        """What stops a send by someone who was *told* this much; nobody, for an unattended one."""
+        from kazma_core.x_api.governance import REASONS
+
+        if self.hold:
+            return self.hold
+        told = told or {}
+        if self.days and not told.get("days"):
+            return REASONS["source_stale"]
+        return REASONS["source_unrecorded"] if self.unrecorded and not told.get("unrecorded") else ""
+
+
 def source_review_hold(basis: dict[str, Any] | None, *, due_at: float = 0) -> str:
+    """Why the saved sources stop a send nobody is watching, or empty.
+
+    What a person was told when they sent or booked the post is kept in
+    *basis* (``told``, :func:`attended_review_hold`) and does not stop it again.
+    """
+    return _review_sources(basis, due_at=due_at).hold_unless((basis or {}).get("told"))
+
+
+def attended_review_hold(basis: dict[str, Any], *, due_at: float = 0) -> str:
+    """The same for a person sending or booking the draft now. Its age, or a
+    version nobody recorded, is written in *basis* to be told to them; only a
+    source that changed or cannot be read still stops it."""
+    found = _review_sources(basis, due_at=due_at)
+    basis.pop("told", None)
+    if told := found.to_tell():
+        basis["told"] = told
+    return found.hold_unless(told)
+
+
+def draft_notice(ref: str, text: str) -> dict[str, str]:
+    """What a person is told before they send a saved draft: ``{"en", "ar"}``, or empty."""
+    from kazma_core.x_api.governance import source_notice
+
+    try:
+        basis = proposal_sources(ref, text)
+    except ReferenceUnreadable:
+        return {}  # posting it says why it is refused
+    found = _review_sources(basis)
+    return {} if found.hold else source_notice(found.to_tell())
+
+
+def _review_sources(basis: dict[str, Any] | None, *, due_at: float = 0) -> _SourceReview:
     """Read only currently approved paths, through the same workspace checks as drafting."""
-    from kazma_core.x_api.evidence import source_hold
+    from kazma_core.x_api.evidence import source_age, source_hold
     from kazma_core.x_api.governance import REASONS
     from kazma_core.x_api.stance import get_reply_config
 
     if basis is None:
-        return ""
+        return _SourceReview()
     cfg = get_reply_config()
     subject = cfg.subject_by_id(basis["subject"]) if basis["subject"] else None
     if basis["subject"] and (not subject or not subject.allow_draft or subject.revision != basis["revision"]):
-        return REASONS["source_policy"]
+        return _SourceReview(hold=REASONS["source_policy"])
     age = subject.evidence_max_age_days if subject else 30
+    unrecorded = bool(basis.get("unrecorded"))
+    aged: list[int] = []
     try:
-        docs = load_references(cfg.drafting_references)
+        docs = () if unrecorded else load_references(cfg.drafting_references)
         if basis.get("editorial"):
             from kazma_core.x_api.editorial import NoteChoice, resolve
 
-            resolve(tuple(NoteChoice.model_validate(item) for item in basis["editorial"]), age, due_at=due_at)
+            resolve(tuple(NoteChoice.model_validate(item) for item in basis["editorial"]), age, due_at=due_at, aged=aged)
         if basis.get("passages"):
             from kazma_core.x_api.passages import PassageChoice, read_passages
 
             choices = [PassageChoice.model_validate(item) for item in basis["passages"]]
-            read_passages(cfg, basis["subject"], choices, due_at=due_at)
+            read_passages(cfg, basis["subject"], choices, due_at=due_at, aged=aged)
     except (OSError, ValueError, PermissionError):
-        return REASONS["source_access"]
-    if ((not docs and not basis.get("passages") and not basis.get("editorial"))
-            or _manifest([doc.summary() for doc in docs]) != basis["manifest"]):
-        return REASONS["source_changed"]
+        return _SourceReview(hold=REASONS["source_access"])
+    if not unrecorded and ((not docs and not basis.get("passages") and not basis.get("editorial"))
+                           or _manifest([doc.summary() for doc in docs]) != basis["manifest"]):
+        return _SourceReview(hold=REASONS["source_changed"])
     now = time.time()
     for doc in docs:
         evidence = doc.evidence()
-        if (source_hold(evidence, max_age_days=age, now=now)
-                or due_at > now and source_hold(evidence, max_age_days=age, now=due_at)):
-            return REASONS["source_stale"]
-    return ""
+        if source_hold(evidence, max_age_days=None, now=now):
+            # No usable date (the file is dated in the future): there is no age to tell.
+            return _SourceReview(hold=REASONS["source_stale"])
+        if days := source_age(evidence, max_age_days=age, now=max(now, due_at)):
+            aged.append(days)
+    return _SourceReview(days=max(aged, default=0), limit=age, unrecorded=unrecorded)

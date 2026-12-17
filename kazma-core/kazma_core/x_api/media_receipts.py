@@ -10,7 +10,7 @@ import uuid
 from typing import Any
 
 from kazma_core.x_api.account_binding import credential_revision
-from kazma_core.x_api.client import XApiError
+from kazma_core.x_api.client import XApiError, XNothingUploaded
 from kazma_core.x_api.config import XConfig
 from kazma_core.x_api.governance import REASONS, unreadable_errors
 from kazma_core.x_api.ownership import x_tenant_id
@@ -34,6 +34,14 @@ _EXPIRED = REASONS["attachment"]
 _MARGIN = 60
 
 
+class DescriptionUnconfirmed(XApiError):
+    """The picture is on X; whether X took its new description is not known."""
+
+    def __init__(self) -> None:
+        super().__init__("X did not confirm the new description, so posts with this picture are held. "
+                         "Set the description again.", outcome="unknown")
+
+
 def _scope(cfg: XConfig) -> tuple[str, str, str]:
     return x_tenant_id(), cfg.account_id, credential_revision(cfg.credentials)
 
@@ -55,12 +63,20 @@ def _start(cfg: XConfig, data: bytes, category: str, alt: str) -> dict[str, Any]
         old = conn.execute("SELECT * FROM x_media_receipts WHERE tenant_id=? AND account_id=? AND digest=? AND category=?",
                            (tenant, account, digest, category)).fetchone()
         if old and old["expires_at"] > now:
-            if old["state"] != "ready":
+            if not old["media_id"]:
                 raise XApiError(_UNKNOWN, outcome="unknown")
-            if old["alt_digest"] != description or old["credential_revision"] != revision or old["expires_at"] <= now + _MARGIN:
+            if old["credential_revision"] != revision or old["expires_at"] <= now + _MARGIN:
                 raise XApiError("Review the existing upload or wait for it to expire.", outcome="not_sent")
-            return {"media_id": old["media_id"], "expires_at": old["expires_at"], "category": category,
-                    "replayed": True}
+            receipt = {"media_id": old["media_id"], "expires_at": old["expires_at"], "category": category}
+            if old["state"] == "ready" and old["alt_digest"] == description:
+                return {**receipt, "replayed": True}
+            # The same picture, described differently: X holds the file, so
+            # only its words are sent. Until X confirms them no post may carry
+            # it: one that went out with the wrong ones cannot be taken back.
+            conn.execute("UPDATE x_media_receipts SET state='unconfirmed', alt_digest=? WHERE id=?",
+                         (description, old["id"]))
+            return {"id": old["id"], "describe": receipt, "alt_digest": description,
+                    "before": old["alt_digest"] if old["state"] == "ready" else ""}
         if old:
             conn.execute("DELETE FROM x_media_receipts WHERE id=?", (old["id"],))
         # Interrupted transfers stay held across restarts. They are never resumed by a worker.
@@ -91,6 +107,41 @@ def _finish(cfg: XConfig, claim: dict[str, Any], uploaded: dict[str, Any]) -> di
     return {**uploaded, "expires_at": until}
 
 
+def _release(claim: dict[str, Any]) -> None:
+    """Nothing of the file reached X: the same file may be sent again."""
+    with get_publication_store()._connection(transaction=True) as conn:
+        conn.execute("DELETE FROM x_media_receipts WHERE id=? AND state='unconfirmed' AND media_id=''", (claim["id"],))
+
+
+def _described(claim: dict[str, Any], alt_digest: str) -> bool:
+    """Make the picture usable again, under the words X is known to hold.
+    False when another change of them came first."""
+    with get_publication_store()._connection(transaction=True) as conn:
+        return conn.execute("UPDATE x_media_receipts SET state='ready', alt_digest=? WHERE id=? AND alt_digest=?",
+                            (alt_digest, claim["id"], claim["alt_digest"])).rowcount == 1
+
+
+async def _describe(cfg: XConfig, claim: dict[str, Any], alt: str) -> dict[str, Any]:
+    """Send the new description of a picture X already holds."""
+    from kazma_core.x_api.client import XClient
+
+    try:
+        await XClient(cfg.credentials).describe_media(claim["describe"]["media_id"], alt)
+    except XApiError as exc:
+        if exc.outcome in ("not_sent", "rejected"):
+            if claim["before"]:
+                await asyncio.to_thread(_described, claim, claim["before"])
+            raise
+        logger.warning("X did not confirm a media description (%s)", type(exc).__name__)
+        raise DescriptionUnconfirmed from exc
+    except unreadable_errors() as exc:
+        logger.warning("A media description could not be sent or kept (%s)", type(exc).__name__)
+        raise DescriptionUnconfirmed from exc
+    if not await asyncio.to_thread(_described, claim, claim["alt_digest"]):
+        raise DescriptionUnconfirmed
+    return claim["describe"]
+
+
 async def upload(cfg: XConfig, data: bytes, *, media_type: str, category: str, alt_text: str) -> dict[str, Any]:
     """One reservation before any remote effect. Replay a known receipt, never a transfer."""
     from kazma_core.x_api.client import XClient
@@ -101,10 +152,15 @@ async def upload(cfg: XConfig, data: bytes, *, media_type: str, category: str, a
     claim = await asyncio.to_thread(_start, cfg, data, category, alt)
     if claim.get("replayed"):
         return claim
+    if claim.get("describe"):
+        return await _describe(cfg, claim, alt)
     try:
         result = await XClient(cfg.credentials).upload_media(data, media_type=media_type, category=category, alt_text=alt)
         return await asyncio.to_thread(_finish, cfg, claim, result)
     except asyncio.CancelledError:
+        raise
+    except XNothingUploaded:
+        await asyncio.to_thread(_release, claim)
         raise
     except (XApiError, *unreadable_errors()) as exc:
         # Even a rejected final step may have been preceded by accepted bytes.

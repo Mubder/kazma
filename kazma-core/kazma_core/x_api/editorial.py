@@ -11,7 +11,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from kazma_core.security.token_shapes import has_token
-from kazma_core.x_api.evidence import source_hold
+from kazma_core.x_api.evidence import source_age, source_hold
 from kazma_core.x_api.ownership import x_config_key
 from kazma_core.x_api.references import ReferenceUnreadable
 
@@ -103,8 +103,14 @@ def approve(change: Approval, revision: int) -> dict[str, Any]:
     return Register(**change.model_dump(), revisions=versions).model_dump()
 
 
-def resolve(choices: tuple[NoteChoice, ...], max_age_days: int, *, due_at: float = 0) -> list[dict[str, Any]]:
-    """Look up the exact approved statements now and at the intended publication time."""
+def resolve(choices: tuple[NoteChoice, ...], max_age_days: int, *, due_at: float = 0,
+            aged: list[int] | None = None) -> list[dict[str, Any]]:
+    """Look up the exact approved statements now and at the intended publication time.
+
+    The dates a person approved always hold. A statement past the subject's
+    evidence age is refused too, unless the caller passes *aged*: its days are
+    added there, to be told to the person sending the post.
+    """
     from kazma_core.x_api.config import get_x_config
 
     if not choices:
@@ -127,7 +133,12 @@ def resolve(choices: tuple[NoteChoice, ...], max_age_days: int, *, due_at: float
                   "content": note.text, "content_hash": hashlib.sha256(note.text.encode()).hexdigest(),
                   "library_id": "operator", "document_id": note.id, "version_id": choice.digest,
                   "truncated": False, "published_at": start, "retrieved_at": now}
-        if note.kind != "preference" and source_hold(source, max_age_days=max_age_days, now=max(now, due_at)):
-            raise ReferenceUnreadable("The approved source exceeds the subject's evidence age.")
+        if note.kind != "preference":
+            at = max(now, due_at)
+            days = 0 if aged is None else source_age(source, max_age_days=max_age_days, now=at)
+            if aged is not None and days:
+                aged.append(days)
+            if source_hold(source, max_age_days=None if days else max_age_days, now=at):
+                raise ReferenceUnreadable("The approved source exceeds the subject's evidence age.")
         result.append(source)
     return result

@@ -35,13 +35,30 @@ def _publication_time(value: Any, *, now: float | None = None) -> float | None:
     return stamp if math.isfinite(stamp) and 0 < stamp <= now else None
 
 
-def source_hold(source: dict[str, Any], *, max_age_days: int = 30, now: float | None = None) -> str:
-    """A stale, shortened or unverifiable passage needs attended factual review."""
+def source_age(source: dict[str, Any], *, max_age_days: int, now: float | None = None) -> int:
+    """How many days old *source* is, once it is past *max_age_days*.
+
+    0 while it is within them, and for a source with no usable date:
+    ``source_hold`` refuses that one whatever the age allowed.
+    """
+    now = time.time() if now is None else now
+    stamp = _publication_time(source.get("published_at"), now=now)
+    if stamp is None or now - stamp <= max_age_days * 86400:
+        return 0
+    return max(int((now - stamp) // 86400), max_age_days + 1)
+
+
+def source_hold(source: dict[str, Any], *, max_age_days: int | None = 30, now: float | None = None) -> str:
+    """A stale, shortened or unverifiable passage needs attended factual review.
+
+    ``max_age_days=None`` asks everything but the age: for a person who was
+    told it (``source_age``).
+    """
     now = time.time() if now is None else now
     stamp = _publication_time(source.get("published_at"), now=now)
     if stamp is None:
         return "Source publication time is missing, invalid or future-dated."
-    if now - stamp > max_age_days * 86400:
+    if max_age_days is not None and now - stamp > max_age_days * 86400:
         return STALE_EVIDENCE
     content = source.get("content")
     if (source.get("truncated") is not False or not isinstance(content, str) or not content

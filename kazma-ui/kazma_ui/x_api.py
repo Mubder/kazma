@@ -42,6 +42,8 @@ class XCredentialsBody(BaseModel):
 class XPreviewBody(BaseModel):
     text: str = Field(default="")
     reply_to_id: str = Field(default="")
+    #: The saved draft in the composer: what to say of its sources before it goes.
+    proposal_id: str = Field(default="", max_length=200)
     split_numbering: str = Field(default="", max_length=12)
 
 
@@ -419,9 +421,13 @@ async def x_preview(body: XPreviewBody) -> JSONResponse:
         from kazma_core.x_api.text_length import validate_text
 
         length = await asyncio.to_thread(validate_text, text.strip(), maximum=cap)
+        from kazma_core.x_api.references import draft_notice
+
+        notice = await asyncio.to_thread(draft_notice, body.proposal_id, text.strip()) if body.proposal_id else {}
         return JSONResponse(
             {
                 "ok": True,
+                **({"notice": notice} if notice else {}),
                 "allow": decision.allow,
                 "reason": decision.reason,
                 "chars": length.weighted,
@@ -470,11 +476,12 @@ def x_queue_action(operation_id: str, action: str, body: _XQueueActionBody) -> J
         return JSONResponse({"ok": False, "code": "tool_off", "error": refused}, status_code=403)
     try:
         from kazma_core.x_api.booking import _parse_when
-        from kazma_core.x_api.publication_service import update_schedule
+        from kazma_core.x_api.publication_service import schedule_notice, update_schedule
 
         due_at = _parse_when(body.when) if action == "reschedule" else None
         changed = update_schedule(operation_id, expected_version=body.expected_version, action=action, due_at=due_at)
-        return JSONResponse({"ok": changed, "error": "" if changed else "Queue revision changed or the action is no longer allowed. Refresh and review again."},
+        return JSONResponse({"ok": changed, "error": "" if changed else "Queue revision changed or the action is no longer allowed. Refresh and review again.",
+                             **(schedule_notice(operation_id) if changed and action == "reschedule" else {})},
                             status_code=200 if changed else 409)
     except ValueError as exc:
         return JSONResponse({"ok": False, "error": validation_error(exc)}, status_code=400)
@@ -635,9 +642,9 @@ def _decode_image(encoded: str) -> tuple[bytes, str]:
 @protected_router.post("/media", dependencies=[Depends(_verify_same_origin)])
 async def x_upload_image(body: _XMediaBody) -> JSONResponse:
     """An attended, separately confirmed transfer. It cannot publish a post."""
-    from kazma_core.x_api.client import XApiError
+    from kazma_core.x_api.client import XApiError, XNothingUploaded
     from kazma_core.x_api.config import get_x_config
-    from kazma_core.x_api.media_receipts import upload
+    from kazma_core.x_api.media_receipts import DescriptionUnconfirmed, upload
 
     refused = await _own_click_refused()
     if refused is not None:
@@ -651,6 +658,10 @@ async def x_upload_image(body: _XMediaBody) -> JSONResponse:
         return JSONResponse({"ok": False, "code": "invalid_image"}, status_code=400)
     try:
         result = await upload(cfg, data, media_type=mime, category="tweet_image", alt_text=body.alt_text)
+    except XNothingUploaded:
+        return JSONResponse({"ok": False, "code": "not_uploaded", "retry_allowed": True}, status_code=409)
+    except DescriptionUnconfirmed:
+        return JSONResponse({"ok": False, "code": "description_unknown", "retry_allowed": True}, status_code=409)
     except XApiError as exc:
         return JSONResponse({"ok": False, "code": exc.outcome, "retry_allowed": False}, status_code=409)
     except store_errors() as exc:
