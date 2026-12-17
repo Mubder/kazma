@@ -173,12 +173,15 @@ class _Family:
 #: with no Google model reads "Google Docs" as it is; one with a Gemini seat
 #: reads the maker hidden too (decided 2026-12: a maker's name names a seat).
 #: A name with spaces matches with a hyphen, a space or nothing between its
-#: parts ("Chat GPT": "ChatGPT", "Chat-GPT"; "Open AI": "OpenAI", "Open-AI").
+#: parts ("Chat GPT": "ChatGPT", "Chat-GPT"; "Code Llama": "CodeLlama").
+#: Hiding is best-effort: a name spelled another way gets through, so the
+#: seats are also told never to name themselves (:data:`_RULES`).
 FAMILIES: tuple[_Family, ...] = (
     _Family(("gpt", "chatgpt", "openai", "o1", "o3", "o4"),
             ("Chat GPT", "GPT", "o1", "o3", "o4", "تشات جي بي تي", "شات جي بي تي", "جي بي تي"),
-            ("Open AI", "أوبن إيه آي", "اوبن ايه اي")),
-    _Family(("claude", "anthropic"), ("Claude", "كلود", "كلاود"), ("Anthropic", "أنثروبيك", "انثروبيك")),
+            ("Open AI", "OpenAI", "أوبن إيه آي", "اوبن ايه اي")),
+    _Family(("claude", "anthropic"), ("Claude", "Opus", "Sonnet", "Haiku", "كلود", "كلاود"),
+            ("Anthropic", "أنثروبيك", "انثروبيك")),
     _Family(("gemini", "gemma", "google", "vertex", "bard"),
             ("Gemini", "Gemma", "Bard", "جيميني", "جيميناي", "جيمناي", "جمناي", "جيمني", "جيما"),
             ("Google DeepMind", "Google", "DeepMind", "جوجل", "غوغل", "قوقل", "ديب مايند")),
@@ -188,7 +191,7 @@ FAMILIES: tuple[_Family, ...] = (
             ("Mistral", "Mixtral", "Codestral", "Magistral", "Ministral", "ميسترال", "ميكسترال"), ("Mistral AI",)),
     _Family(("qwen", "qwq", "dashscope", "alibaba", "tongyi"), ("Qwen", "QwQ", "Tongyi", "كوين", "تونغيي"),
             ("Alibaba Cloud", "Alibaba", "علي بابا")),
-    _Family(("deepseek",), ("Deep Seek", "ديب سيك")),
+    _Family(("deepseek",), ("Deep Seek R1", "Deep Seek", "R1", "ديب سيك")),
     _Family(("kimi", "moonshot"), ("Kimi", "كيمي"), ("Moonshot AI", "Moonshot", "مونشوت")),
     _Family(("glm", "chatglm", "zhipu", "zai"), ("Chat GLM", "GLM"), ("Zhipu", "Z.AI")),
     _Family(("command", "cohere", "aya"), ("Command R", "Command A", "Aya"), ("Cohere", "كوهير")),
@@ -203,20 +206,49 @@ FAMILIES: tuple[_Family, ...] = (
     _Family(("falcon", "tiiuae"), ("Falcon",), ("Technology Innovation Institute", "TII")),
     _Family(("hermes", "nousresearch"), ("Hermes",), ("Nous Research",)),
     _Family(("olmo", "allenai"), ("OLMo",), ("Ai2", "Allen AI")),
+    _Family(("hunyuan", "tencent"), ("Hunyuan", "هونيوان", "هونيان"), ("Tencent", "تينسنت", "تنسنت")),
 )
 
 _TOKEN = re.compile(r"[a-z0-9]+")
 _LEADING_LETTERS = re.compile(r"[a-z]+")
+#: A family's mark found glued to another word in a local id ("codellama",
+#: "tinyllama", "codegemma", "llamaguard"): marks this long or longer, glued
+#: to two letters or more.
+_GLUED_MARK = 4
 #: Ordinary words a proclitic and a name spell: never a name ("كلاما",
 #: speech, is ك and "لاما", Llama's Arabic name).
 _ORDINARY_WORDS = frozenset({"كلاما"})
-#: Family names that are ordinary English words too ("to grok", "granite",
-#: "a falcon"): matched only as written, capitalised, so the word stays.
-_WORD_NAMES = frozenset({"Grok", "Bard", "Meta", "Phi", "Titan", "Sonar", "Granite", "Falcon", "Hermes",
-                         "Command R", "Command A", "Aya", "Mistral"})
-#: An Arabic word may carry a conjunction (و، ف) and a preposition (ب، ل، ك)
-#: before a name, and a tatweel after them before a Latin name ("لـChatGPT").
-_PROCLITICS = "(?:[وف]?[بلك]?ـ?)"
+#: Names that are ordinary English words too ("to grok", "a sonnet", "a
+#: moonshot", "perplexity", "a minimax choice", "open AI models",
+#: "meta-analyses"): hidden only where used as a name (:func:`_used_as_name`).
+_WORD_NAMES = frozenset({"Grok", "Bard", "Meta", "Meta AI", "Phi", "Titan", "Sonar", "Granite", "Falcon",
+                         "Hermes", "Command R", "Command A", "Aya", "Mistral", "Mistral AI", "Opus", "Sonnet",
+                         "Haiku", "Moonshot", "Moonshot AI", "Perplexity", "MiniMax", "Open AI"})
+#: Word names that are English prefixes too: never a name before a hyphen
+#: and a lowercase word ("Meta-analyses"; "Grok-based" is one).
+_PREFIX_WORDS = frozenset({"Meta"})
+#: Names that are a term or an ordinary word in any case or script ("a GLM"
+#: in statistics, "R1" for a first round, "كلاود" for cloud, "ميتا" for
+#: dead): hidden only with a version after them or a self-naming word before
+#: them (:data:`_SELF_NAMING`).
+_TERM_NAMES = frozenset({"GLM", "R1", "كلاود", "ميتا"})
+#: A seat's own model id or provider row that is a plain word this common is
+#: never hidden as itself ("default", "together", "custom", "local"); a plain
+#: word shorter than four letters neither ("jan", the month too).
+_COMMON_WORDS = frozenset({
+    "default", "custom", "local", "together", "main", "home", "work", "test", "proxy", "gateway", "router",
+    "cloud", "server", "model", "models", "chat", "assistant", "fast", "smart", "mini", "large", "small",
+    "free", "premium", "standard", "auto", "best", "latest", "stable", "preview", "private", "public",
+})
+#: Words right before a name that use it as a name: "I am vicuna", "as GLM",
+#: "made by upstage"; Arabic "أنا كلاود", "شركة ميتا".
+_SELF_NAMING = ("I am", "I'm", "I’m", "as", "called", "named", "made by", "built by", "trained by",
+                "developed by", "أنا", "بصفتي", "كوني", "اسمي", "نموذج", "شركة", "صنعتني", "طورتني", "طوّرتني",
+                "دربتني", "درّبتني")
+#: An Arabic word may carry a conjunction (و، ف), a preposition (ب، ل، ك) and
+#: the article (ال, written لل after ل) before a name, and a tatweel after
+#: them before a Latin name ("لـChatGPT", "الـGPT").
+_PROCLITICS = "(?:[وف]?(?:لل|[بك]?ال|[بلك])?ـ?)"
 _SEAT_WORDS = {
     "en": {"one": "Seat {letter}", "maker": "Seat {letter}'s maker", "any": "a seat",
            "any_maker": "a seat's maker"},
@@ -225,10 +257,12 @@ _SEAT_WORDS = {
 }
 
 
-def _families_of(seat: dict[str, Any]) -> list[_Family]:
+def _families_of(seat: dict[str, Any]) -> tuple[list[_Family], list[str]]:
     """The families *seat* belongs to, by whole tokens of its model id and
     its provider row's name, and by the letters a local id glues its
-    version to ("llama3.1:8b", "qwen2.5:7b", "phi4")."""
+    version to ("llama3.1:8b", "qwen2.5:7b", "phi4"); and the names a local
+    id glues a family's mark into ("codellama": "Code Llama", "tinyllama":
+    "Tiny Llama"), which are hidden too."""
     tokens: set[str] = set()
     for field_ in ("model", "label", "provider"):
         for token in _TOKEN.findall(str(seat.get(field_) or "").lower()):
@@ -236,14 +270,38 @@ def _families_of(seat: dict[str, Any]) -> list[_Family]:
             lead = _LEADING_LETTERS.match(token)
             if lead is not None:
                 tokens.add(lead.group(0))
-    return [f for f in FAMILIES if any(m in tokens for m in f.marks)]
+    found: list[_Family] = []
+    glued: list[str] = []
+    for family in FAMILIES:
+        if any(m in tokens for m in family.marks):
+            found.append(family)
+            continue
+        for token in sorted(tokens):
+            name = _glued(token, family.marks)
+            if name:
+                glued.append(name)
+                if family not in found:
+                    found.append(family)
+    return found, glued
+
+
+def _glued(token: str, marks: tuple[str, ...]) -> str:
+    """The name *token* spells when one of *marks* is glued to another word
+    in it ("codellama": "code llama"), or ""."""
+    for mark in marks:
+        if len(mark) < _GLUED_MARK or token == mark:
+            continue
+        if token.endswith(mark) and len(token) - len(mark) >= 2 and token[: -len(mark)].isalpha():
+            return token[: -len(mark)] + " " + mark
+        if token.startswith(mark) and len(token) - len(mark) >= 2 and token[len(mark):].isalpha():
+            return mark + " " + token[len(mark):]
+    return ""
 
 
 def _hidden_as_itself(name: str) -> bool:
     """Whether a seat's model id or its provider row's name is hidden as
-    written: one that is not a plain word ("some-model-7b", "o3", "my-proxy").
-    A plain word ("default", "together", "jan") is an ordinary word too, so
-    it is hidden only through a family it names."""
+    written wherever it appears: one that is not a plain word
+    ("some-model-7b", "o3", "my-proxy")."""
     name = name.strip()
     if not name or name.isalpha():
         return False
@@ -252,63 +310,139 @@ def _hidden_as_itself(name: str) -> bool:
     return any(c.isalpha() for c in name) and any(c.isdigit() for c in name)
 
 
+def _own_name_kind(name: str) -> str:
+    """How a seat's own model id or provider row's name is hidden: ``always``
+    (not a plain word), ``word`` (a plain word that names this seat, such as
+    "zephyr", "vicuna" or "upstage": hidden where used as a name), or ""
+    (an ordinary word: :data:`_COMMON_WORDS`, or under four letters)."""
+    name = name.strip()
+    if _hidden_as_itself(name):
+        return "always"
+    if name.isalpha() and len(name) >= 4 and name.lower() not in _COMMON_WORDS:
+        return "word"
+    return ""
+
+
+def _name_kind(name: str) -> str:
+    """How a family's name is hidden: ``term``, ``word`` or ``always``."""
+    return "term" if name in _TERM_NAMES else "word" if name in _WORD_NAMES else "always"
+
+
+_SELF_NAMING_RE = "|".join(re.escape(w) for w in sorted(_SELF_NAMING, key=len, reverse=True))
+
+
 def _name_pattern(name: str) -> re.Pattern[str]:
-    """*name* as a whole word: a version after it ("GPT-5.1", "Claude 3.5"),
-    a word joined by a hyphen before or after it ("Chat-GPT",
-    "Claude-based"), an acronym's plural ("GPTs"), and Arabic proclitics
-    before it (:data:`_PROCLITICS`) kept apart. A name that is an ordinary
-    word too (:data:`_WORD_NAMES`) matches only as written. Linear: each
-    part is a literal or a single class."""
+    """*name* as a whole word, in any case: a self-naming word before it
+    (``ctx``), Arabic proclitics (``pro``: :data:`_PROCLITICS`), a version
+    after it (``ver``: "GPT-5.1", "Claude 3.5"), a word joined by a hyphen
+    before or after it ("Chat-GPT", "Claude-based") and an acronym's plural
+    ("GPTs"). Whether the match is a name is decided by
+    :func:`_used_as_name`. Linear: each part is a literal, a single class or
+    a bounded run."""
     parts = [re.escape(p) for p in re.split(r"[ -]+", name.strip()) if p]
     plural = "(?:s)?" if name.isascii() and name.replace(" ", "").isupper() else ""
-    return re.compile(r"(?<!\w)(" + _PROCLITICS + r")" + r"[- ]?".join(parts) + r"(?:[- ]?v?\d[\w.-]*)?"
-                      + plural + r"(?!\w)", 0 if name in _WORD_NAMES else re.IGNORECASE)
+    return re.compile(r"(?<!\w)(?P<ctx>(?:" + _SELF_NAMING_RE + r")\s{1,3})?(?P<pro>" + _PROCLITICS + r")"
+                      + r"(?P<name>" + r"[- ]?".join(parts) + r")(?P<ver>[- ]?v?\d[\w.-]*)?" + plural + r"(?!\w)",
+                      re.IGNORECASE)
+
+
+def _used_as_name(m: re.Match[str], kind: str) -> bool:
+    """Whether a match of a name is used as a name. ``always``: yes. A
+    ``word`` name (an ordinary word too) when written capitalised ("Zephyr",
+    "Sonnet"), never as an English prefix before a hyphenated word
+    ("Meta-analyses": :data:`_PREFIX_WORDS`); a ``term`` name never by its
+    look. Either, in any
+    case, with a version after it ("GLM-4.6") or a self-naming word before
+    it ("I am vicuna", "أنا كلاود")."""
+    if kind == "always" or m.group("ver") or m.group("ctx"):
+        return True
+    if kind != "word":
+        return False
+    after = m.string[m.end():m.end() + 2]
+    if after[:1] == "-" and after[1:2].islower() and m.group("name").title() in _PREFIX_WORDS:
+        return False
+    return m.group("name")[:1].isupper()
 
 
 def hide_names(text: str, seats: Iterable[dict[str, Any]], *, reader: str, language: str = "en") -> str:
     """*text* with every other seat's identity replaced, so *reader* never
     learns who said what: the seat's model id and its provider row's name
-    where they are not plain words (:func:`_hidden_as_itself`), its
-    family's names ("Grok", "كلود") and its maker's ("xAI", "Google"), as
-    whole words in either language. A name two other seats share reads
+    (:func:`_own_name_kind`), its family's names ("Grok", "Sonnet",
+    "كلود"), names a local id glues a family into ("CodeLlama") and its
+    maker's ("xAI", "Google"), as whole words in either language. A name
+    that is an ordinary word or a term too is hidden only where it is used
+    as a name (:func:`_used_as_name`). A name two other seats share reads
     "a seat". Names of a family no seat here belongs to stay as written,
-    and so do ordinary words."""
+    and so do ordinary words. Best-effort: a spelling no list holds gets
+    through, so the seats are also told never to name themselves."""
     words = _SEAT_WORDS.get(language, _SEAT_WORDS["en"])
-    ids: dict[str, set[str]] = {}
-    makers: dict[str, set[str]] = {}
+    ids: dict[str, tuple[set[str], str]] = {}
+    makers: dict[str, tuple[set[str], str]] = {}
+
+    def add(table: dict[str, tuple[set[str], str]], name: str, letter: str, kind: str) -> None:
+        name = name.strip()
+        if not name or not kind:
+            return
+        letters, was = table.get(name, (set(), kind))
+        letters.add(letter)
+        table[name] = (letters, kind if _KIND_RANK[kind] > _KIND_RANK[was] else was)
+
     for s in seats:
         letter = str(s["letter"])
         if letter == reader:
             continue
         for name in (str(s.get("label") or ""), str(s.get("model") or "")):
-            if _hidden_as_itself(name):
-                ids.setdefault(name.strip(), set()).add(letter)
-        provider = str(s.get("provider") or "").strip()
-        if _hidden_as_itself(provider):
-            makers.setdefault(provider, set()).add(letter)
-        for family in _families_of(s):
+            add(ids, name, letter, _own_name_kind(name))
+        provider = str(s.get("provider") or "")
+        add(makers, provider, letter, _own_name_kind(provider))
+        families, glued = _families_of(s)
+        for family in families:
             for name in family.names:
-                ids.setdefault(name, set()).add(letter)
+                add(ids, name, letter, _name_kind(name))
             for name in family.makers:
-                makers.setdefault(name, set()).add(letter)
+                add(makers, name, letter, _name_kind(name))
+        for name in glued:
+            add(ids, name, letter, "always")
     out = text or ""
     for table, one, many in ((ids, "one", "any"), (makers, "maker", "any_maker")):
         for name in sorted(table, key=len, reverse=True):
-            letters = table[name]
+            letters, kind = table[name]
             said = (words[one].format(letter=next(iter(letters))) if len(letters) == 1 else words[many])
-            out = _name_pattern(name).sub(lambda m, said=said: _replaced(m, said), out)
+            out = _name_pattern(name).sub(lambda m, said=said, kind=kind: _replaced(m, said, kind), out)
     return out
 
 
-def _replaced(m: re.Match[str], said: str) -> str:
-    """A name's match replaced by *said*: its proclitics kept, an ordinary
-    word left as it is, and a full stop or hyphen the version took given
-    back."""
+#: Which of two ways to hide one name wins: the one that hides more.
+_KIND_RANK = {"term": 0, "word": 1, "always": 2}
+
+
+def _replaced(m: re.Match[str], said: str, kind: str) -> str:
+    """A name's match replaced by *said*: an ordinary word, or a name not
+    used as one, left as it is; the self-naming word and the proclitics
+    kept (in Arabic the article merged with *said*'s own: "بالجيميني" reads
+    "بالمقعد B", "للكلود" "للمقعد B"); and a full stop or hyphen the
+    version took given back."""
     whole = m.group(0)
-    if whole in _ORDINARY_WORDS:
+    ctx = m.group("ctx") or ""
+    if whole[len(ctx):] in _ORDINARY_WORDS or not _used_as_name(m, kind):
         return whole
     tail = whole[len(whole.rstrip(".-")):]
-    return m.group(1) + said + tail
+    return ctx + _attach(m.group("pro") or "", said) + tail
+
+
+def _attach(pro: str, said: str) -> str:
+    """*said* with the proclitics a name carried. Before an Arabic *said*
+    the article is dropped (it has its own, or is a construct that takes
+    none) and a tatweel with it, and ل before its article reads لل."""
+    if not _ARABIC_LETTER.match(said):
+        return pro + said
+    bare = pro.rstrip("ـ")
+    conj = bare[:1] if bare[:1] in ("و", "ف") else ""
+    rest = bare[len(conj):]
+    prep = "ل" if rest == "لل" else rest[:-2] if rest.endswith("ال") else rest
+    if prep == "ل" and said.startswith("ال"):
+        return conj + "ل" + said[1:]
+    return conj + prep + said
 
 
 def _fence(text: str, source: str) -> str:
