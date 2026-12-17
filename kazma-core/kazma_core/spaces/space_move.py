@@ -332,6 +332,8 @@ MOVE_RULES: dict[tuple[str, str], MoveRule] = {
     ("knowledge.db", "knowledge_vector_status"): _out("a coverage record of the old install's vectors"),
     ("knowledge.db", "knowledge_chunks_fts"): _out("the keyword index: written here by Knowledge's code"),
     ("knowledge.db", "knowledge_meta"): _out("the store's own version marks"),
+    ("knowledge.db", "knowledge_removals_due"): _out(
+        "removals the old install owed its own vector store and folders"),
     # documents
     ("documents.db", "documents"): _moves(),
     ("documents.db", "document_blobs"): _moves(),

@@ -1276,9 +1276,17 @@ async def _try_kb_command(
         if not outcome["deleted"]:
             await _reply(f"⚠️ Library `{lib_id}` not found.")
             return True
-        await _reply(f"🗑️ Deleted library `{lib_id}`, its chunks, vectors and fetched pages"
-                     + (f"; {count_noun(outcome['documents'], 'document')} unindexed."
-                        if outcome["documents"] else "."))
+        documents = (f"; {count_noun(outcome['documents'], 'document')} unindexed"
+                     if outcome["documents"] else "")
+        pending = outcome.get("pending") or []
+        if pending:
+            # A copy that could not be removed is said, never "deleted" alone.
+            words = {"vectors": "its meaning vectors", "fetched_pages": "its fetched pages"}
+            await _reply(f"🗑️ Deleted library `{lib_id}` and its chunks{documents}, but "
+                         + " and ".join(words.get(copy, copy) for copy in pending)
+                         + " could not be removed yet; Kazma keeps trying until they are gone.")
+            return True
+        await _reply(f"🗑️ Deleted library `{lib_id}`, its chunks, vectors and fetched pages{documents}.")
         return True
 
     # Unknown subcommand.

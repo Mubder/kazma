@@ -360,14 +360,18 @@ class KnowledgeIndex:
         self._vector_stores[library_id] = vs
         return vs
 
-    def _open_vector_store(self, library_id: str) -> VectorStore:
-        """A (not yet connected) store for the library's collection."""
-        # The library id as a Chroma collection name: the one rule for every
-        # name built from an id (``knowledge.library_name_part``), which keeps
-        # the "." that marks a library of a space other than the owner's.
+    @staticmethod
+    def _collection_name(library_id: str) -> str:
+        """The library id as a Chroma collection name: the one rule for every
+        name built from an id (``knowledge.library_name_part``), which keeps
+        the "." that marks a library of a space other than the owner's."""
         from kazma_core.stores.knowledge import library_name_part
 
-        return VectorStore(collection_name=f"kazma_kb_{library_name_part(library_id)}",
+        return f"kazma_kb_{library_name_part(library_id)}"
+
+    def _open_vector_store(self, library_id: str) -> VectorStore:
+        """A (not yet connected) store for the library's collection."""
+        return VectorStore(collection_name=self._collection_name(library_id),
                            persist_dir=self._persist_dir)
 
     # ------------------------------------------------------------------
@@ -419,6 +423,7 @@ class KnowledgeIndex:
         *,
         force: bool = False,
         on_vectors: Any = None,
+        generation: str | None = None,
     ) -> tuple[int, int]:
         """Publish the pages of a batch of chunks, one transaction per page.
 
@@ -435,7 +440,9 @@ class KnowledgeIndex:
         not be stored raises :class:`KnowledgePublishError` after the other
         pages were published -- it is never counted as unchanged; a library
         that no longer exists raises
-        :class:`~kazma_core.stores.knowledge.KnowledgeLibraryGone`.
+        :class:`~kazma_core.stores.knowledge.KnowledgeLibraryGone`, as does
+        one deleted and made again since *generation*
+        (``KnowledgeStore.library_generation``), when it is given.
         """
         if not chunks:
             return (0, 0)
@@ -455,7 +462,9 @@ class KnowledgeIndex:
         failures: list[tuple[str, BaseException]] = []
         for url, url_chunks in by_url.items():
             try:
-                result = self._store.publish_page(library_id, url, url_chunks, force=force)
+                result = self._store.publish_page(
+                    library_id, url, url_chunks, force=force,
+                    **({"generation": generation} if generation is not None else {}))
             except KnowledgeLibraryGone:
                 raise
             except Exception as exc:
@@ -472,8 +481,14 @@ class KnowledgeIndex:
             new_count += len(result["new_ids"])
             published.append(result)
 
-        if published and self._store.library_exists(library_id):
-            self._write_vectors(library_id, published, on_vectors)
+        if published:
+            # The library the pages went into (publish_page's answer), still
+            # here: a deleted one's crawl must not re-create its collection.
+            made = published[0].get("generation")
+            current = self._store.library_generation(library_id)
+            if current is not None and made in (None, current):
+                written = self._write_vectors(library_id, published, on_vectors)
+                self._unless_gone(library_id, current, written)
 
         logger.info(
             "[KnowledgeIndex] Indexed library=%s: %d new chunks, %d unchanged "
@@ -490,8 +505,10 @@ class KnowledgeIndex:
     #: -- the research/crawl monitor called RFC 9110's 633 chunks a stall.
     _VECTOR_BATCH = 64
 
-    def _write_vectors(self, library_id: str, published: list[dict[str, Any]], on_vectors: Any = None) -> None:
-        """Retire the replaced pages' vectors and embed the new chunks.
+    def _write_vectors(self, library_id: str, published: list[dict[str, Any]],
+                       on_vectors: Any = None) -> list[str]:
+        """Retire the replaced pages' vectors and embed the new chunks;
+        returns the ids it wrote, or tried to.
 
         Best effort: a chunk the vector store did not take is embedded by
         the repair sweep; keyword search reaches it meanwhile.
@@ -500,7 +517,7 @@ class KnowledgeIndex:
         if not vs.available:
             logger.info("[KnowledgeIndex] meaning search unavailable — chunks stored for keyword "
                         "search only until the repair sweep embeds them")
-            return
+            return []
         identity = vs.identity
         retired = [i for page in published for i in page["retired_ids"]]
         if retired:
@@ -510,7 +527,7 @@ class KnowledgeIndex:
             for page in published for chunk in page.get("chunks", []) if chunk.get("content")
         ]
         if not docs:
-            return
+            return []
         step = self._VECTOR_BATCH
         for start in range(0, len(docs), step):
             try:
@@ -518,9 +535,25 @@ class KnowledgeIndex:
             except Exception as exc:
                 logger.warning("[KnowledgeIndex] ChromaDB index failed for library %s: %s; the repair "
                                "sweep embeds them", library_id, exc)
-                return
+                return [d[0] for d in docs[:start + step]]
             if on_vectors is not None:
                 on_vectors(min(start + step, len(docs)), len(docs))
+        return [d[0] for d in docs]
+
+    def _unless_gone(self, library_id: str, generation: str | None, written: list[str]) -> None:
+        """After vectors were written for the library made at *generation*:
+        when it was deleted (or deleted and made again) meanwhile, they are
+        a stale publisher's -- taken out, the removal owed until it is
+        confirmed, and :class:`KnowledgeLibraryGone` raised. A delete takes
+        the catalog first and the vectors after (:meth:`delete_library`), so
+        a write that lands after its drop is seen here."""
+        if generation is None or self._store.library_generation(library_id) == generation:
+            return
+        self._store.owe_removal(library_id, "vectors", generation)
+        if written:
+            _drop_vectors(self._vector_store_for(library_id), written,
+                          f"a page published while library {library_id} was deleted")
+        raise KnowledgeLibraryGone(f"knowledge library {library_id!r} was deleted while the page was stored")
 
     def publish_document_version(
         self,
@@ -541,8 +574,9 @@ class KnowledgeIndex:
             source_sha256=source_sha256,
             chunks=chunks,
         )
+        made = self._store.library_generation(library_id)
         vector = self._vector_store_for(library_id)
-        if vector.available:
+        if made is not None and vector.available:
             identity = vector.identity
             for identifier in result["retired_ids"]:
                 try:
@@ -567,6 +601,7 @@ class KnowledgeIndex:
                             chunk.get("id"),
                             exc,
                         )
+                self._unless_gone(library_id, made, [str(chunk["id"]) for chunk in chunks])
         return result
 
     def unindex_document(
@@ -638,29 +673,52 @@ class KnowledgeIndex:
         return dropped
 
     def delete_library(self, library_id: str) -> bool:
-        """Drop the ChromaDB collection + all SQLite/FTS5 rows for a library.
+        """Delete a library's chunks and keyword rows, then drop its
+        ChromaDB collection; True when the library existed.
+
+        The vectors' removal is owed (``knowledge_removals_due``) before
+        anything goes and cleared only once the collection is confirmed
+        gone: a collection that could not be dropped used to be logged and
+        forgotten, and nothing visited it again (the repair sweep walks the
+        libraries that exist). The catalog goes first, so a page published
+        under the delete is refused, or its vectors seen and taken out
+        (:meth:`_unless_gone`). Callers that answer an operator go through
+        :func:`kazma_core.stores.knowledge_lifecycle.delete_library`, which
+        also stops at a running crawl, tells the Documents platform and
+        removes the fetched pages.
+        """
+        generation = self._store.library_generation(library_id)
+        if generation is not None:
+            self._store.owe_removal(library_id, "vectors", generation)
+        deleted = self._store.delete_library(library_id)
+        if self.drop_vectors(library_id) and generation is not None:
+            self._store.removal_done(library_id, "vectors")
+        return deleted
+
+    def drop_vectors(self, library_id: str) -> bool:
+        """Drop the library's collection; True only when it is confirmed gone.
 
         The collection is opened when this process never used it: dropping
         only a cached one left every library deleted after a restart, before
-        anyone searched it, with its vectors on disk for good. Callers that
-        answer an operator go through
-        :func:`kazma_core.stores.knowledge_lifecycle.delete_library`, which
-        also stops at a running crawl and tells the Documents platform.
+        anyone searched it, with its vectors on disk for good. A store that
+        cannot be opened has dropped nothing, unless its catalog shows the
+        collection is not there (:func:`chroma_local.collection_on_disk`:
+        an install with no vector store at all has nothing to remove).
         """
         vs = self._vector_stores.pop(library_id, None) or self._open_vector_store(library_id)
         try:
             if vs.drop():
                 logger.info("[KnowledgeIndex] dropped the meaning vectors of library %s", library_id)
-        except Exception as exc:
-            # The chunks still go; a collection whose library is gone is
-            # never searched, and the vectors go with a re-created library's
-            # first write (another instance re-opens by name, KB-E12).
-            logger.warning(
-                "[KnowledgeIndex] could not drop the meaning vectors of library %s: %s",
-                library_id,
-                exc,
-            )
-        return self._store.delete_library(library_id)
+                return True
+        except Exception as exc:  # Chroma raises its own types
+            logger.warning("[KnowledgeIndex] could not drop the meaning vectors of library %s (%s: %s); "
+                           "the removal stays owed", library_id, type(exc).__name__, exc)
+            return False
+        if chroma_local.collection_on_disk(self._persist_dir, self._collection_name(library_id)) is False:
+            return True
+        logger.warning("[KnowledgeIndex] the meaning vectors of library %s were not dropped: the vector "
+                       "store cannot be opened; the removal stays owed", library_id)
+        return False
 
     # ------------------------------------------------------------------
     # Search (two-layer RRF)
@@ -1309,6 +1367,10 @@ def repair_metric_lines() -> list[str]:
         "vector catalog after the last repair pass",
         "# TYPE kazma_kb_vector_compaction_pending gauge",
         f"kazma_kb_vector_compaction_pending {int(bool(compaction.get('due') and not compaction.get('compacted')))}",
+        "# HELP kazma_kb_removals_owed Copies of deleted libraries (vectors, fetched pages) still to "
+        "remove after the last repair pass",
+        "# TYPE kazma_kb_removals_owed gauge",
+        f"kazma_kb_removals_owed {len(_removals_owed(report))}",
     ]
     coverage = report.get("coverage") or {}
     if coverage:
@@ -1321,6 +1383,11 @@ def repair_metric_lines() -> list[str]:
             ratio = 1.0 if not chunks else min(1.0, covered / chunks)
             lines.append(f'kazma_kb_vector_coverage_ratio{{library="{_label(library_id)}"}} {ratio:.4f}')
     return lines
+
+
+def _removals_owed(report: dict[str, Any]) -> list[dict[str, Any]]:
+    """The copies of deleted libraries the last pass could not remove."""
+    return list((report.get("removals") or {}).get("owed") or [])
 
 
 def vector_readiness() -> dict[str, Any]:
@@ -1344,8 +1411,11 @@ def vector_readiness() -> dict[str, Any]:
         problems.append("libraries failed to repair: " + ", ".join(sorted(report["failed"])))
     if not fts_ok:
         problems.append("the keyword index did not match the chunks (rebuilt)")
+    owed = _removals_owed(report)
+    if owed:
+        problems.append(f"{len(owed)} copy(ies) of deleted libraries could not be removed yet")
     out.update(missing=int(report["missing"]), bad_passes=int(report["bad_passes"]),
-               checked_at=report["ran_at"])
+               checked_at=report["ran_at"], removals_owed=len(owed))
     if problems:
         return {**out, "status": "degraded", "error": "; ".join(problems)}
     detail = (f"{report['missing']} chunk(s) waiting for a vector" if report["missing"]
@@ -1366,6 +1436,8 @@ def digest_problems() -> dict[str, int]:
         out["knowledge libraries whose vectors could not be repaired"] = len(report["failed"])
     if not bool((report.get("fts") or {}).get("ok", True)):
         out["knowledge keyword index rebuilt after drifting"] = 1
+    if _removals_owed(report):
+        out["copies of deleted knowledge libraries still to remove"] = len(_removals_owed(report))
     return out
 
 
@@ -1401,6 +1473,16 @@ def run_repair_sweep(*, time_budget_s: float = 300.0) -> dict[str, Any]:
     report = index.backfill_vectors(time_budget_s=time_budget_s)
     report["fts"] = fts
     report["keyword_purge"] = purge
+    # The copies deletes still owe (a collection that could not be dropped,
+    # a locked folder), before the dropped collections' folders are released.
+    from kazma_core.stores.knowledge_lifecycle import finish_owed_removals
+
+    try:
+        report["removals"] = finish_owed_removals(index, report)
+    except sqlite3.Error as exc:
+        logger.warning("[knowledge] the removals deletes still owe could not be read (%s); the next pass "
+                       "tries again", exc)
+        report["removals"] = {"finished": 0, "owed": [], "error": f"{type(exc).__name__}: {exc}"}
     # The vectors of collections dropped since (deleted libraries, model
     # switches, rebuilt indexes) leave the disk (KB-Q01).
     report["vector_folders"] = release_dropped_vectors(index._persist_dir)

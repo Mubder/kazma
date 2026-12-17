@@ -69,6 +69,7 @@ __all__ = [
     "KnowledgeStorageFull",
     "KnowledgeStore",
     "KnowledgeUrlRefused",
+    "REMOVAL_COPIES",
     "get_knowledge_store",
     "KnowledgeSpaceFull",
     "KnowledgeSpaceLibraryLimit",
@@ -353,6 +354,15 @@ CREATE TABLE IF NOT EXISTS knowledge_vector_status (
     checked_at  TEXT NOT NULL,
     store_id    TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS knowledge_removals_due (
+    library_id  TEXT NOT NULL,
+    copy        TEXT NOT NULL,
+    generation  TEXT NOT NULL DEFAULT '',
+    since       TEXT NOT NULL,
+    attempts    INTEGER NOT NULL DEFAULT 0,
+    error       TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (library_id, copy)
+);
 CREATE TABLE IF NOT EXISTS knowledge_pages_gone (
     library_id  TEXT NOT NULL,
     source_url  TEXT NOT NULL,
@@ -427,6 +437,15 @@ _FTS_TABLE = "knowledge_chunks_fts"
 _GONE_CONFIRM_S = 3600
 #: The statuses that say a page is no longer on the site.
 _GONE_AT_ONCE = frozenset({410})
+
+#: The copies of a library kept outside knowledge.db (KB-E08): its meaning
+#: vectors and its fetched pages. A delete records each as owed in
+#: ``knowledge_removals_due`` before anything is removed, and clears it only
+#: once that copy is confirmed gone; the repair sweep retries what is left
+#: (``knowledge_lifecycle.finish_owed_removals``). A delete whose collection
+#: could not be dropped or whose folder was locked used to answer "deleted"
+#: and leave the copy for good: no library id was left to repair it by.
+REMOVAL_COPIES = ("vectors", "fetched_pages")
 
 #: Test hook: called with the name of each step of a page publication, a
 #: library delete and its keyword-index purge (fault injection,
@@ -975,6 +994,63 @@ class KnowledgeStore:
             ).fetchone()
         return row is not None
 
+    def library_generation(self, library_id: str) -> str | None:
+        """Which library of this id exists now, whatever its tenant: when it
+        was made (its ``created_at``), or None when there is none. A library
+        deleted and made again under the same id is another generation, so a
+        page admitted for the old one is never published, embedded or kept
+        for the new one (:meth:`publish_page`, ``knowledge_ingest``)."""
+        with self._lock:
+            row = self._get_conn().execute(
+                "SELECT created_at FROM knowledge_libraries WHERE id = ?", (library_id,)
+            ).fetchone()
+        return str(row[0]) if row is not None else None
+
+    # ── copies a delete still owes the removal of (REMOVAL_COPIES) ──────
+
+    def owe_removal(self, library_id: str, copy: str, generation: str) -> None:
+        """Record, before anything is removed, that *copy* of the library
+        made at *generation* must go. Kept until :meth:`removal_done`; a
+        removal already owed keeps when it started."""
+        if copy not in REMOVAL_COPIES:
+            raise ValueError(f"unknown copy {copy!r}")
+        with self._lock:  # autocommit: the statement is its own transaction
+            self._get_conn().execute(
+                """INSERT INTO knowledge_removals_due (library_id, copy, generation, since)
+                   VALUES (?, ?, ?, ?)
+                   ON CONFLICT(library_id, copy) DO UPDATE SET generation = excluded.generation""",
+                (library_id, copy, str(generation), _now_iso()),
+            )
+
+    def removal_done(self, library_id: str, copy: str) -> None:
+        """*copy* of the deleted library is confirmed gone."""
+        with self._lock:
+            self._get_conn().execute(
+                "DELETE FROM knowledge_removals_due WHERE library_id = ? AND copy = ?", (library_id, copy))
+
+    def removal_failed(self, library_id: str, copy: str, error: str) -> int:
+        """Count a failed attempt to remove *copy*; returns the attempts so far."""
+        with self._lock:
+            conn = self._get_conn()
+            conn.execute(
+                "UPDATE knowledge_removals_due SET attempts = attempts + 1, error = ? "
+                "WHERE library_id = ? AND copy = ?", (str(error)[:300], library_id, copy))
+            row = conn.execute(
+                "SELECT attempts FROM knowledge_removals_due WHERE library_id = ? AND copy = ?",
+                (library_id, copy)).fetchone()
+        return int(row[0]) if row is not None else 0
+
+    def removals_owed(self, library_id: str | None = None) -> list[dict[str, Any]]:
+        """The removals still owed (of one library, or of all), oldest first:
+        ``library_id``, ``copy``, ``generation``, ``since``, ``attempts`` and
+        the last ``error``."""
+        sql = ("SELECT library_id, copy, generation, since, attempts, error FROM knowledge_removals_due"
+               + (" WHERE library_id = ?" if library_id is not None else "") + " ORDER BY since, library_id, copy")
+        with self._lock:
+            rows = self._get_conn().execute(sql, (library_id,) if library_id is not None else ()).fetchall()
+        return [{"library_id": str(r[0]), "copy": str(r[1]), "generation": str(r[2]), "since": str(r[3]),
+                 "attempts": int(r[4]), "error": str(r[5] or "")} for r in rows]
+
     def get_library(self, library_id: str) -> dict[str, Any] | None:
         """The library *library_id* names, or None when there is none the
         caller may read. Once Spaces is enforced the id is read in the
@@ -1450,6 +1526,7 @@ class KnowledgeStore:
         chunks: list[dict[str, Any]],
         *,
         force: bool = False,
+        generation: str | None = None,
     ) -> dict[str, Any]:
         """Activate one web page's chunks in ONE transaction (KB-E02).
 
@@ -1468,9 +1545,14 @@ class KnowledgeStore:
         two chunks. A page whose stored ``(id, content_hash)`` sequence
         equals the new one is ``unchanged`` and nothing is written.
 
+        *generation* (:meth:`library_generation`) is the library the page
+        was admitted for: one deleted since and made again under the same id
+        refuses it, as a deleted one does.
+
         Returns ``{"outcome": "unchanged" | "published", "new_ids": [...],
-        "retired_ids": [...]}``. Raises :class:`KnowledgeLibraryGone` when
-        the library no longer exists, :class:`KnowledgeUrlRefused` for a
+        "retired_ids": [...], "generation": ...}``. Raises
+        :class:`KnowledgeLibraryGone` when the library no longer exists (or
+        is another generation), :class:`KnowledgeUrlRefused` for a
         source that is not http(s), :class:`KnowledgeStorageFull` when the
         store is at its quota, and any SQLite error as it is.
         """
@@ -1501,10 +1583,14 @@ class KnowledgeStore:
             try:
                 _fault("begin")
                 conn.execute("BEGIN IMMEDIATE")
-                held = conn.execute("SELECT tenant_id FROM knowledge_libraries WHERE id = ?",
+                held = conn.execute("SELECT tenant_id, created_at FROM knowledge_libraries WHERE id = ?",
                                     (library_id,)).fetchone()
                 if held is None:
                     raise KnowledgeLibraryGone(f"knowledge library {library_id!r} no longer exists")
+                if generation is not None and str(held[1]) != generation:
+                    raise KnowledgeLibraryGone(
+                        f"knowledge library {library_id!r} was deleted and made again since the page was added")
+                made = str(held[1])
                 if writer is not None and (str(held[0] or "") or "default") != writer:
                     # The last line (Spaces S1-13): a page is written only
                     # into a library of the space the work is bound to,
@@ -1523,7 +1609,8 @@ class KnowledgeStore:
                              (library_id, url))
                 if not force and [(r[1], r[2]) for r in existing] == wanted:
                     conn.execute("COMMIT")
-                    return {"outcome": "unchanged", "new_ids": [w[0] for w in wanted], "retired_ids": []}
+                    return {"outcome": "unchanged", "new_ids": [w[0] for w in wanted], "retired_ids": [],
+                            "generation": made}
                 self._fts_delete(conn, [(r[0], r[1]) for r in existing])
                 _fault("fts_deleted")
                 conn.executemany("DELETE FROM knowledge_chunks WHERE rowid = ?", [(r[0],) for r in existing])
@@ -1556,7 +1643,7 @@ class KnowledgeStore:
         new_ids = [w[0] for w in wanted]
         retired = [str(r[1]) for r in existing if str(r[1]) not in set(new_ids)]
         return {"outcome": "published", "new_ids": new_ids, "retired_ids": retired,
-                "chunks": prepared}
+                "chunks": prepared, "generation": made}
 
     @staticmethod
     def _insert_chunk_row(conn: sqlite3.Connection, item: dict[str, Any], library_id: str,
