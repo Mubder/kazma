@@ -635,9 +635,9 @@ def _decode_image(encoded: str) -> tuple[bytes, str]:
 @protected_router.post("/media", dependencies=[Depends(_verify_same_origin)])
 async def x_upload_image(body: _XMediaBody) -> JSONResponse:
     """An attended, separately confirmed transfer. It cannot publish a post."""
-    from kazma_core.x_api.client import XApiError
+    from kazma_core.x_api.client import XApiError, XNothingUploaded
     from kazma_core.x_api.config import get_x_config
-    from kazma_core.x_api.media_receipts import upload
+    from kazma_core.x_api.media_receipts import DescriptionUnconfirmed, upload
 
     refused = await _own_click_refused()
     if refused is not None:
@@ -651,6 +651,10 @@ async def x_upload_image(body: _XMediaBody) -> JSONResponse:
         return JSONResponse({"ok": False, "code": "invalid_image"}, status_code=400)
     try:
         result = await upload(cfg, data, media_type=mime, category="tweet_image", alt_text=body.alt_text)
+    except XNothingUploaded:
+        return JSONResponse({"ok": False, "code": "not_uploaded", "retry_allowed": True}, status_code=409)
+    except DescriptionUnconfirmed:
+        return JSONResponse({"ok": False, "code": "description_unknown", "retry_allowed": True}, status_code=409)
     except XApiError as exc:
         return JSONResponse({"ok": False, "code": exc.outcome, "retry_allowed": False}, status_code=409)
     except store_errors() as exc:

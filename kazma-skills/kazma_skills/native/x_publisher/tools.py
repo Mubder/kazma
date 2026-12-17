@@ -871,7 +871,9 @@ async def x_upload_media(file_path: str, alt_text: str = "", for_dm: bool = Fals
     try:
         uploaded = await upload(cfg, data, media_type=media_type, category=category, alt_text=alt_text)
     except XApiError as exc:
-        if exc.outcome == "not_sent":
+        # An upload that began and stopped comes back "unknown"; these two
+        # mean X holds nothing new, and the same file may be sent again.
+        if exc.outcome in _NOTHING_HAPPENED:
             raise RefusedBeforeEffect(_json({"ok": False, "error": str(exc)})) from exc
         raise
     return _json({"ok": True, **uploaded,

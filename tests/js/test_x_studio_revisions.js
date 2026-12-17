@@ -79,6 +79,13 @@ const deferred = () => {
     expected_account_id:"123",encoded:"AAAA",alt_text:"new"}}]);
   assert.equal(uploader.mediaIds, "55");
   assert.equal(uploader.uploadImage, "");
+  for (const [code, said] of [["not_uploaded", "upload_not_sent"], ["description_unknown", "description_unknown"],
+    ["rejected", "upload_refused"], ["not_sent", "upload_refused"], ["unknown", "upload_unknown"]]) {
+    const failing = Object.assign(xStudioPage(), {status: uploader.status, uploadImage: "data:image/png;base64,AAAA",
+      uploadAlt: "وصف", _mutating: async () => response({ok:false, code}, false)});
+    await failing.sendImage();
+    assert.equal(failing.uploadMessage, "x_studio." + said);
+  }
   uploader.attachReceipt({state:"unconfirmed", media_id:"99", expires_at:Date.now()/1000 + 1200});
   uploader.attachReceipt({state:"ready", media_id:"98", expires_at:0});
   assert.equal(uploader.mediaIds, "55");

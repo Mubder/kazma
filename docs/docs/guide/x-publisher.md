@@ -213,6 +213,10 @@ An upload needs a verified account, publishing permission, a description of
 bound to this space, the file, description, account and credentials. An
 identical request can recover the same receipt. A missing or interrupted
 confirmation stays unavailable. Do not resend it. Check the account on X.
+If the first step never reached X, or X refused it, nothing was uploaded and
+you can upload the image again at once. To correct a description, upload the
+same image with the new one: only the words are sent and the media ID stays.
+Until X confirms them, posts with that image are held.
 The local window ends at the earlier of X expiry or 24 hours, with a minute
 reserved before sending. Attachments are checked again when a booking fires.
 The transfer audit excludes the file bytes and description.
@@ -259,6 +263,9 @@ needs a fresh review. Manually rewritten posts have no saved source binding.
 يتطلب الرفع حسابًا موثّقًا ووصفًا من حرف إلى ألف حرف ومدة صلاحية مؤكدة من
 إكس. الإيصال خاص بالملف والوصف والحساب ومفاتيحه والمساحة. إذا انقطع التأكيد
 فتحّقق من الحساب ولا تكرر الرفع. تُفحص الصلاحية مرة أخرى عند موعد النشر.
+إذا لم تصل الخطوة الأولى إلى إكس أو رفضها فلم يُرفع شيء، ويمكنك الرفع مجددًا
+فورًا. لتصحيح الوصف ارفع الصورة نفسها بوصفها الجديد: تُرسل الكلمات فقط ويبقى
+معرّف الوسائط. تُعلّق المنشورات التي تحمل الصورة حتى يؤكد إكس الوصف.
 
 ## Fail-safes (X rules / ToU)
 

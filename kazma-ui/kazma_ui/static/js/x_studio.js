@@ -910,7 +910,8 @@ function xStudioPage() {
         });
         const data = await response.json();
         if (!response.ok || !data.ok) {
-          const messages = {account_changed: 'review_changed', invalid_image: 'image_format', not_sent: 'upload_refused'};
+          const messages = {account_changed: 'review_changed', invalid_image: 'image_format', not_sent: 'upload_refused',
+            rejected: 'upload_refused', not_uploaded: 'upload_not_sent', description_unknown: 'description_unknown'};
           this.uploadMessage = this.t('x_studio.' + (messages[data.code] || 'upload_unknown'));
           return;
         }

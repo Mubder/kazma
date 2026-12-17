@@ -153,6 +153,11 @@ class XWriteHeld(XApiError):
         super().__init__(message, outcome="not_sent")
 
 
+class XNothingUploaded(XApiError):
+    """The first request of an upload never left, or X refused it: X holds
+    nothing of the file, so the same file may be sent again."""
+
+
 #: An answer from X's OAuth 2.0 token endpoint is a few hundred bytes.
 _MAX_TOKEN_ANSWER = 64 * 1024
 
@@ -503,11 +508,18 @@ class XClient:
             raise XApiError("Shorten alt text to 1,000 characters before uploading.", outcome="not_sent")
         if not data:
             raise XApiError("The file is empty.", outcome="not_sent")
-        started = await self._request(
-            "POST", "/2/media/upload/initialize",
-            json_body={"media_type": media_type, "total_bytes": len(data), "media_category": category},
-            audit_action="media_initialize", max_response=_MAX_READ_RESPONSE_BYTES,
-        )
+        try:
+            started = await self._request(
+                "POST", "/2/media/upload/initialize",
+                json_body={"media_type": media_type, "total_bytes": len(data), "media_category": category},
+                audit_action="media_initialize", max_response=_MAX_READ_RESPONSE_BYTES,
+            )
+        except XApiError as exc:
+            if exc.outcome not in ("not_sent", "rejected"):
+                raise
+            raise XNothingUploaded(str(exc), status=exc.status, transient=exc.transient, outcome=exc.outcome,
+                                   retry_after_seconds=exc.retry_after_seconds,
+                                   rate_limit_reset=exc.rate_limit_reset) from exc
         media = started.get("data") or {}
         media_id = str(media.get("id") or "")
         if not media_id.isascii() or not media_id.isdigit() or len(media_id) > 20:
@@ -542,15 +554,19 @@ class XClient:
         if info.get("state") == "failed":
             error = (info.get("error") or {}).get("message") or "X could not process the file."
             raise XApiError(f"X could not process the upload: {error}", outcome="rejected")
-        if alt_text.strip():
-            await self._request(
-                "POST", "/2/media/metadata",
-                json_body={"id": media_id, "metadata": {"alt_text": {"text": alt_text.strip()}}},
-                audit_action="media_alt_text", max_response=_MAX_READ_RESPONSE_BYTES,
-            )
+        await self.describe_media(media_id, alt_text)
         expiry = (done.get("data") or {}).get("expires_after_secs", media.get("expires_after_secs"))
         return {"media_id": media_id, "media_key": media.get("media_key"), "category": category,
                 "expires_after_secs": expiry if type(expiry) is int and expiry > 0 else None}
+
+    async def describe_media(self, media_id: str, alt_text: str) -> None:
+        """Set the description of an uploaded file. Nothing is transferred or
+        posted, and setting the same words again changes nothing."""
+        await self._request(
+            "POST", "/2/media/metadata",
+            json_body={"id": media_id, "metadata": {"alt_text": {"text": alt_text.strip()}}},
+            audit_action="media_alt_text", max_response=_MAX_READ_RESPONSE_BYTES,
+        )
 
     async def get_account(self, *, auth: str = "user") -> dict[str, Any]:
         """``GET /2/users/me`` with ``public_metrics``: the account's id,
