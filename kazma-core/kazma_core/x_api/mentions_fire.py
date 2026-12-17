@@ -319,8 +319,9 @@ def _failure_advice(exc: BaseException) -> str:
 _TWITTER_EPOCH_MS = 1288834974657
 
 
-def _snowflake_start_time(tweet_id: str) -> str:
+def _snowflake_start_time(tweet_id: str, *, later_s: int = 0) -> str:
     """The second a tweet id was minted in, as X's ``start_time``, or "".
+    *later_s* seconds on, it is an ``end_time`` that still covers the id.
 
     The mentions cursor asks X for mentions FROM this moment instead of
     "after this id". X answers ``since_id=<deleted tweet>`` with
@@ -338,13 +339,61 @@ def _snowflake_start_time(tweet_id: str) -> str:
     if n <= 0:
         return ""
     ms = (n >> 22) + _TWITTER_EPOCH_MS
-    return datetime.fromtimestamp(ms / 1000, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.fromtimestamp(ms / 1000 + later_s, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _id_key(tweet_id: str) -> tuple[int, str]:
     """Order snowflake ids as numbers (they are longer when newer)."""
     s = str(tweet_id or "").strip()
     return (len(s), s)
+
+
+def _reached(posts: list[dict[str, Any]], *, more: bool, since: str, until: str, top: str) -> tuple[str, str]:
+    """``(low, high)``: every mention from *low* to *high* has now been read.
+
+    X answers newest first, so a read that stopped early (*more*) left the
+    older ones unread: *low* is then the oldest post it returned, and the
+    cursor itself when it read all the way down. The stretch an earlier poll
+    had read (*until*..*top*) is joined to it. When this read did not come
+    down to that stretch, everything under *low* counts as unread again: a
+    mention read twice is skipped as handled, one left out is lost.
+    """
+    ids = sorted((str(post["id"]) for post in posts if post.get("id")), key=_id_key)
+    low = ids[0] if more and ids else since
+    high = ids[-1] if ids else since
+    if until and _id_key(low) <= _id_key(top):
+        low, high = min(low, until, key=_id_key), max(high, top, key=_id_key)
+    return max(low, since, key=_id_key), max(high, since, key=_id_key)
+
+
+async def _read_mentions(
+    client: Any, uid: str, *, since_id: str, until: str = "",
+) -> tuple[list[dict[str, Any]], dict[str, Any], int, bool]:
+    """One poll's reads: posts, includes, pages, and whether older ones are left.
+
+    Up to three pages. The cursor is the time the last handled mention was
+    minted (see _snowflake_start_time), never its id. One read per page.
+    With *until*, the poll before stopped early and this one goes on below it.
+    """
+    start_time = _snowflake_start_time(since_id) if since_id else ""
+    reader = getattr(client, "read_mention_pages", None)
+    if reader is None:
+        window = {"start_time": start_time} if start_time else {}
+        tweets, includes = await client.get_mentions(uid, **window)
+        return tweets, includes, 1, False
+    if not until:
+        tweets, includes, pages = await reader(uid, start_time=start_time, max_results=100)
+        return tweets, includes, pages, bool(includes.pop("_kazma_more", False))
+    older = {"start_time": start_time, "end_time": _snowflake_start_time(until, later_s=1), "to_the_end": True}
+    tweets, includes, pages = await reader(uid, max_results=100, **older)
+    more = bool(includes.pop("_kazma_more", False))
+    if more and not any(_id_key(str(t.get("id") or "")) < _id_key(until) for t in tweets):
+        # Three full pages from the one second already read. X keeps 800
+        # mentions, so eight pages pass it: the poller cannot stay stuck here.
+        tweets, includes, again = await reader(uid, max_results=100, max_pages=8, **older)
+        pages += again
+        more = bool(includes.pop("_kazma_more", False))
+    return tweets, includes, pages, more
 
 
 def _index_users(includes: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -536,24 +585,19 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
 
     stored_since = await asyncio.to_thread(store.get_since_id, account_id=uid)
     since_id = "" if ignore_cursor else stored_since
-    start_time = _snowflake_start_time(since_id) if since_id else ""
+    until, top = await asyncio.to_thread(store.unread_mentions, account_id=uid)
+    going_on = bool(until) and not ignore_cursor
     pages = 0
     try:
-        # Up to three pages. The cursor is the time the last handled mention
-        # was minted (see _snowflake_start_time), never its id. One read per page.
-        reader = getattr(client, "read_mention_pages", None)
-        if reader is not None:
-            tweets, includes, pages = await reader(uid, start_time=start_time, max_results=100)
-        elif start_time:
-            tweets, includes = await client.get_mentions(uid, start_time=start_time)
-            pages = 1
-        else:
-            tweets, includes = await client.get_mentions(uid)
-            pages = 1
+        tweets, includes, pages, more = await _read_mentions(
+            client, uid, since_id=since_id, until=until if going_on else "")
+        low, high = _reached(tweets, more=more, since=stored_since, until=until, top=top)
         if since_id:
             # start_time is inclusive and second-grained: drop the boundary
             # mention and anything older in the same second.
             tweets = [t for t in tweets if _id_key(str(t.get("id") or "")) > _id_key(since_id)]
+        if going_on:
+            tweets = [t for t in tweets if _id_key(str(t.get("id") or "")) < _id_key(until)]
     except XApiError as exc:
         _remember_pages(pages)
         if exc.status in (401, 403):
@@ -567,9 +611,22 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
     _remember_pages(pages)
     await _read_usage(client)
 
+    async def _save_place() -> None:
+        """The cursor moves only over mentions that were read."""
+        if _id_key(low) > _id_key(stored_since):
+            logger.info("[x-mentions] more mentions than one poll reads; the next poll goes on below %s", low)
+            await asyncio.to_thread(store.set_unread_mentions, low, high, account_id=uid)
+        elif until or high != stored_since:
+            await asyncio.to_thread(store.set_since_id, high, account_id=uid)
+
+    # Mentions nobody has read yet may hold a withdrawal, so nothing is
+    # published without a person while some are left.
+    unread = going_on or _id_key(low) > _id_key(stored_since)
     if not ignore_cursor:
-        _note_quiet_poll(found_new=bool(tweets))
+        _note_quiet_poll(found_new=bool(tweets) or unread)
     if not tweets:
+        if not ignore_cursor:  # an empty Refresh read nothing
+            await _save_place()
         # The commonest state, and it was invisible. "Polled, nothing new" and
         # "never polled" are different problems with the same silence.
         logger.debug(
@@ -580,9 +637,10 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
 
     users = _index_users(includes)
     results: list[dict[str, Any]] = []
-    newest = since_id
 
     from kazma_core.x_api.consent import mention_facts, opts_out
+    from kazma_core.x_api.context import source_text
+    from kazma_core.x_api.stance import MODE_AUTO, MODE_DRAFT
 
     # Apply withdrawals for the entire batch before any trigger, classifier,
     # draft or send. A later STOP must protect even an earlier pending question.
@@ -590,7 +648,7 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
     for mention in tweets:
         facts = mention_facts(mention, account_id=uid, handle=my_handle)
         facts_by_id[str(mention.get("id") or "")] = facts
-        if facts["recipient"] and opts_out(str(mention.get("text") or "")):
+        if facts["recipient"] and opts_out(source_text(mention)):
             await asyncio.to_thread(store.suppress, facts["recipient"])
 
     # Oldest first, so a partial failure leaves the cursor at the last
@@ -599,9 +657,9 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
         tid = str(tweet.get("id") or "")
         if not tid:
             continue
-        newest = max(newest, tid, key=_id_key)
 
-        text = str(tweet.get("text") or "")
+        text = source_text(tweet)
+        facts = facts_by_id[tid]
         author = users.get(str(tweet.get("author_id") or ""))
         summoner = str((author or {}).get("username") or "").lower()
 
@@ -619,7 +677,7 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
                 lambda: store.claim(
                     summon_id=tid, parent_id="",
                     target_handle="", summoner=summoner,
-                    parent_text="", summon_text=text,
+                    parent_text="", summon_text=text, recipient=facts,
                 )
             )
             if claimed:
@@ -628,7 +686,6 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
         if summoner and summoner == my_handle:
             await _skip("own tweet", persist=False)
             continue
-        facts = facts_by_id[tid]
         if opts_out(text) or (facts["recipient"] and await asyncio.to_thread(store.is_suppressed, facts["recipient"])):
             await _skip("recipient opted out", persist=False)
             continue
@@ -694,7 +751,7 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
                 except XApiError as exc:
                     await _skip(f"parent unreadable: {exc}")
                     continue
-            parent_text = str(((parent or {}).get("note_tweet") or {}).get("text") or (parent or {}).get("text") or "") or text
+            parent_text = source_text(parent or {}) or text
             p_users = _index_users(p_includes)
             p_author = p_users.get(str((parent or {}).get("author_id") or ""))
             parent_handle = str((p_author or {}).get("username") or summoner).lower()
@@ -714,7 +771,7 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
                 parent, p_includes = await _walk_off_ours(
                     client, parent or {}, p_includes, uid, seen=chain,
                 )
-                parent_text = str(((parent or {}).get("note_tweet") or {}).get("text") or (parent or {}).get("text") or "") or text
+                parent_text = source_text(parent or {}) or text
                 p_users = _index_users(p_includes)
                 p_author = p_users.get(str((parent or {}).get("author_id") or ""))
                 parent_handle = str(
@@ -781,6 +838,7 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
             parent_authorized=trusted_parent,
             recipient_facts=facts,
             context=context,
+            force_mode=MODE_DRAFT if unread and cfg.mode == MODE_AUTO else "",
         )
         row = result.to_dict()
         row["mention"] = tid
@@ -789,14 +847,13 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
         if result.action == "awaiting_approval":
             _notify_draft(result, parent_handle=parent_handle, summoner=summoner)
 
-    if newest and newest != since_id:
-        await asyncio.to_thread(store.set_since_id, newest, account_id=uid)
+    await _save_place()
 
     acted = [r for r in results if r.get("action") not in ("skipped", None)]
     logger.info(
         "[x-mentions] cycle done: %d mention(s), %d acted on, %d skipped, "
-        "cursor now %s",
-        len(tweets), len(acted), len(results) - len(acted), newest or since_id,
+        "read up to %s",
+        len(tweets), len(acted), len(results) - len(acted), high,
     )
     return results
 

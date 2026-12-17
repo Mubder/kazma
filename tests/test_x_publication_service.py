@@ -505,8 +505,10 @@ async def test_reply_service_binds_stored_draft_and_atomic_limits(env, tmp_path,
     monkeypatch.setattr(stance, "get_reply_config", lambda: cfg)
     monkeypatch.setattr(reply_store, "get_reply_store", lambda: replies)
     for sid, text in (("first", "First reply"), ("second", "Second reply")):
-        replies.claim(summon_id=sid, parent_id=sid, target_handle="same", summoner="stranger")
         from kazma_core.x_api.approval import capture_basis
+        from kazma_core.x_api.consent import mention_facts
+        replies.claim(summon_id=sid, parent_id=sid, target_handle="same", summoner="stranger",
+                      recipient=mention_facts({"author_id": "22"}, account_id="123", handle="kazma"))
         replies.mark_awaiting(sid, draft=text, subject_id="card", decision={"approval_basis": capture_basis(cfg)})
         assert replies.claim_approval(sid, expected_updated_at=replies.get(sid).updated_at, expected_revision=replies.get(sid).revision)
     outcomes = await asyncio.gather(*(service.publish(text=text, reply_to_id=sid, idempotency_key=sid,

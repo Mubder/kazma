@@ -1091,6 +1091,9 @@ async def handle_summon(
             # impossible once the tweet is deleted.
             parent_text=parent_text,
             summon_text=summon_text,
+            # And who it would go to: a draft that fails has no decision to
+            # keep it in, and their STOP must still stop a later Approve.
+            recipient=recipient_facts,
         )
     )
     if not claimed:
@@ -1133,6 +1136,25 @@ async def handle_summon(
             False, "outcome_unknown" if rec and rec.status in ("sending", "outcome_unknown") else "failed", reason=reason,
             parent_id=parent_id, summon_id=summon_id,
         )
+
+
+def _is_mention(summon_id: str) -> bool:
+    """``/x roast`` rows hold the operator's own words, not the person's."""
+    return not summon_id.lower().startswith("manual:")
+
+
+async def _withdrawn(store: Any, summon_id: str, text: str, facts: dict[str, Any]) -> str:
+    """Why nothing is drafted for this person: they asked for replies to stop,
+    before this mention, since it, or in it. "" when they did not."""
+    from kazma_core.x_api.consent import knows_recipient, opts_out, reply_hold
+    from kazma_core.x_api.governance import REASONS
+
+    if _is_mention(summon_id) and opts_out(text):
+        if await asyncio.to_thread(knows_recipient, facts):
+            await asyncio.to_thread(store.suppress, facts["recipient"])
+        return REASONS["opt_out"]
+    held = await asyncio.to_thread(reply_hold, facts, automatic=False)
+    return held if held == REASONS["opt_out"] else ""
 
 
 def _match_text(parent_text: str, summon_text: str) -> str:
@@ -1186,6 +1208,11 @@ async def _handle_summon_claimed(
     context: ContextSnapshot | None = None,
     summon_context: dict[str, Any] | None = None,
 ) -> SummonResult:
+    withdrawn = await _withdrawn(store, summon_id, summon_text, (summon_context or {}).get("recipient_facts") or {})
+    if withdrawn:
+        await asyncio.to_thread(store.mark_skipped, summon_id, withdrawn)
+        return SummonResult(False, "skipped", reason=withdrawn, parent_id=parent_id, summon_id=summon_id)
+
     rail = await _rail_error(
         cfg,
         parent_id=parent_id,
@@ -1558,6 +1585,54 @@ def _republishable(rec: Any) -> bool:
     return getattr(rec, "publish_outcome", "") in ("rejected", "not_sent")
 
 
+async def _attempts(store: Any, rec: Any) -> list[Any]:
+    """This conversation as it stands, then its earlier attempts, newest first."""
+    from kazma_core.x_api.reply_store import ReplyRecord
+
+    history = await asyncio.to_thread(store.history, rec.summon_id)
+    return [rec, *(ReplyRecord(item["record"]) for item in history)]
+
+
+def _recipient_of(attempts: list[Any]) -> dict[str, Any]:
+    """Who the reply goes to, as the newest attempt that knew it stored it."""
+    from kazma_core.x_api.consent import recipient_facts
+
+    return next((facts for facts in map(recipient_facts, attempts) if facts.get("recipient")), {})
+
+
+async def _learn_recipient(store: Any, rec: Any) -> None:
+    """Find out who a held reply goes to before a person's approval is used.
+
+    Conversations stored by an older version can lack it. The author of the
+    post being answered is then read from X once, by its id, and kept. When X
+    does not give it, nothing is stored and the publication gate
+    (``consent.dispatch_hold``) refuses with what to do.
+    """
+    from kazma_core.x_api.client import XApiError, XClient
+    from kazma_core.x_api.config import get_x_config
+    from kazma_core.x_api.consent import knows_recipient, mention_facts, opts_out
+    from kazma_core.x_api.context import source_text
+
+    facts = _recipient_of(await _attempts(store, rec))
+    if not await asyncio.to_thread(knows_recipient, facts):
+        cfg = await asyncio.to_thread(get_x_config)
+        target = reply_target_id(rec.summon_id, rec.parent_id)
+        if not cfg.credentials.complete() or not cfg.account_id or not (target.isascii() and target.isdigit()):
+            return
+        try:
+            post, _ = await XClient(cfg.credentials).get_tweet(target)
+        except XApiError as exc:
+            logger.warning("[x-reply] could not read who wrote %s: %s", target, exc)
+            return
+        facts = mention_facts(post, account_id=cfg.account_id, handle=cfg.verified_username)
+        if str(post.get("id") or "") != target or not facts["recipient"]:
+            return
+        if _is_mention(rec.summon_id) and opts_out(source_text(post)):
+            await asyncio.to_thread(store.suppress, facts["recipient"])
+    if facts != rec.recipient:
+        await asyncio.to_thread(store.keep_recipient, rec.summon_id, facts)
+
+
 async def approve_summon(summon_id: str, *, approval_token: str = "", actor: str = "operator") -> SummonResult:
     """Publish a draft that was held for approval.
 
@@ -1596,6 +1671,7 @@ async def approve_summon(summon_id: str, *, approval_token: str = "", actor: str
     if hold:
         return SummonResult(False, "failed", reason=hold, parent_id=rec.parent_id, summon_id=summon_id)
 
+    await _learn_recipient(store, rec)
     if not await asyncio.to_thread(store.claim_approval, summon_id, expected_updated_at=rec.updated_at, expected_revision=rec.revision, actor=actor):
         return SummonResult(False, "skipped", reason="approval changed or another action claimed it",
                             parent_id=rec.parent_id, summon_id=summon_id)
@@ -1731,12 +1807,10 @@ async def retry_summon(summon_id: str, *, actor: str = "operator") -> SummonResu
         )
     # Reuse the captured observation, never infer verification from stored text.
     # History also recovers observations lost by older text-only retry versions.
-    decisions = [rec.decision]
-    history = await asyncio.to_thread(store.history, summon_id)
-    decisions.extend(item.get("record", {}).get("decision", {}) for item in history)
+    attempts = await _attempts(store, rec)
     context = None
-    for decision in decisions:
-        saved = decision.get("context", {}) if isinstance(decision, dict) else {}
+    for attempt in attempts:
+        saved = attempt.decision.get("context", {})
         if (not isinstance(saved, dict) or saved.get("source_id") != rec.parent_id
                 or saved.get("text") != rec.parent_text or saved.get("author_handle") != rec.target_handle):
             continue
@@ -1767,7 +1841,7 @@ async def retry_summon(summon_id: str, *, actor: str = "operator") -> SummonResu
         parent_handle=rec.target_handle,
         summoner=rec.summoner,
         summon_text=rec.summon_text,
-        recipient_facts=rec.decision.get("summon_context", {}).get("recipient_facts", {}),
+        recipient_facts=_recipient_of(attempts),
         trusted=True,
         target_followers=None,
         context=context,

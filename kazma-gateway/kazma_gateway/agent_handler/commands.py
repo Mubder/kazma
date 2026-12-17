@@ -2615,15 +2615,19 @@ async def _try_x_command(
 
             parent_text = pasted.strip()
             followers = None
+            who: dict[str, Any] = {}
             if not parent_text:
                 # No pasted text — try to fetch it. Fails cleanly on Free.
                 try:
                     from kazma_core.x_api.client import XClient
                     from kazma_core.x_api.config import get_x_config
+                    from kazma_core.x_api.consent import mention_facts
+                    from kazma_core.x_api.context import source_text
 
                     xcfg = await asyncio.to_thread(get_x_config)
                     tweet, includes = await XClient(xcfg.credentials).get_tweet(parent_id)
-                    parent_text = str(tweet.get("text") or "")
+                    parent_text = source_text(tweet)
+                    who = mention_facts(tweet, account_id=xcfg.account_id, handle=xcfg.verified_username)
                     users = includes.get("users") or []
                     if users and isinstance(users[0], dict):
                         handle = str(users[0].get("username") or handle).lower()
@@ -2655,6 +2659,7 @@ async def _try_x_command(
                 # An emoji anywhere in the command dials the tone, the same
                 # way it would in a real summon on X.
                 summon_text=text,
+                recipient_facts=who,
             )
             if res.action == "awaiting_approval":
                 await _send(

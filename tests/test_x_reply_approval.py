@@ -12,6 +12,7 @@ import pytest
 def env(tmp_path, monkeypatch):
     from kazma_core.x_api.approval import capture_basis
     from kazma_core.x_api.config import XCredentials, get_x_config
+    from kazma_core.x_api.consent import mention_facts
     from kazma_core.x_api.reply_store import reset_reply_store
     from kazma_core.x_api.stance import get_reply_config
 
@@ -20,7 +21,8 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr("kazma_core.x_api.config.get_x_config", lambda: state["cfg"])
     monkeypatch.setattr("kazma_core.x_api.qualification.pipeline_fingerprint", lambda cfg: state["pipeline"])
     store = reset_reply_store(tmp_path / "replies.db")
-    store.claim(summon_id="456", parent_id="789", target_handle="target", summoner="owner")
+    store.claim(summon_id="456", parent_id="789", target_handle="target", summoner="owner",
+                recipient=mention_facts({"author_id": "22"}, account_id="123", handle="kazma"))
     basis = capture_basis(get_reply_config())
     store.mark_awaiting("456", draft="Reviewed candidate", subject_id="card", decision={"approval_basis": basis})
 

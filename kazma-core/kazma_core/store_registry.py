@@ -800,7 +800,7 @@ SPACE_RULES: dict[str, SpaceRule] = {
     "x_replies.db": SpaceRule(
         "row",
         content={
-            "x_replies": ("parent_text", "summon_text", "draft_text", "reason", "decision_json"),
+            "x_replies": ("parent_text", "summon_text", "draft_text", "reason", "decision_json", "recipient_json"),
             "x_reply_history": ("record_json",),
             "x_reply_opt_outs": ("recipient",),
             "x_notification_outbox": ("message",),
