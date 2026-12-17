@@ -164,16 +164,27 @@ under YOLO too. The card asks in two cases only:
 
 - **The earlier outcome is unknown.** A send cut by a restart, one that timed
   out, or one whose tool said it may have gone. Every later call of the same
-  tool in that chat asks, wherever it goes and however it is worded, until you
-  answer: Send it again, It went out or Skip. Forgetting that turn, or 90 days
-  passing, removes its words but not the question.
+  tool in that chat that reaches outside asks, wherever it goes and however it
+  is worded, until you answer: Send it again, It went out or Skip. A command
+  that only ran on this machine, such as a test run that timed out, asks
+  nothing of a later `git push`. Forgetting that turn, or 90 days passing,
+  removes its words but not the question.
 - **The earlier one was done, and this call can replay the same work.** That
   means the same turn (also after a restart resumed it), the same step of a long
   task, a swarm job started again after a restart cut it, or a scheduled job's
   retry of the same date (held there, with nobody to ask). Within that work, a
   call to the same person, chat, page or remote asks: Do this one too or No.
   An address added to cc or one recipient dropped is the same person, and a
-  tool's default (Telegram, the `origin` remote) counts as written.
+  tool's default (Telegram, the `origin` remote) counts as written. The same
+  place written another way is one place: `telegram:42` or `42` on Telegram, a
+  remote by its name or its address (read from the repository's own config),
+  and a command by what it reaches: the remote and branch of its `git push`,
+  the pages it posts to and the addresses it names. Only a command that names
+  none of those is compared by its whole text.
+
+In a chat or group several people write in, once Spaces is enforced, each
+person's calls are asked about their own earlier sends only, and only that
+person or the space's owner answers about them.
 
 A new message that continues no long task asks nothing about earlier sends:
 five emails to Bob in five ordinary messages go without a card, and the model
@@ -181,9 +192,18 @@ sees what it sent before in the chat. The card says when the earlier one ran
 and which tool, and where it went when that is where this one goes, never what
 it returned. Only its own answer, from the person whose task it is or the
 space's owner, lets the call run. A chat app's "approve for task" is not an
-answer, and nothing written in the chat is read as one. If the receipts cannot
-be read while the card is made, the call is never run on a plain Approve: the
-card is shown again once they can be read. Two sends the model made in one
+answer, "always" in `kazma ask` or ACP is not one either (the card asks again),
+and nothing written in the chat is read as one. Send it again settles an
+unknown outcome once that call ran. If the chat is forgotten while the card
+waits, a No or Skip is kept for that call alone, and Do this one too runs it:
+there is nothing left to repeat. If the receipts or the long task's plan
+cannot be read while the card is made or answered, the call is never run on a
+plain Approve: the card is shown again once they can be read. A turn a restart
+cut off whose chat (or the turn) you forgot is closed, never continued. A chat
+whose unknown outcome nobody has answered is not moved to another space or
+forked in Time Travel until its card is answered, since the question stays
+with the chat. A swarm job's Retry is your own new run: its sends are its
+own, never held as repeats of the first run's. Two sends the model made in one
 turn, with the first's result in front of it, both go, and a file write or a
 test run is always done again, so its result is the one on disk now. Text that
 comes back from outside (a web page, an email you received, a document) is
@@ -191,7 +211,9 @@ fenced as data before the model reads it.
 
 **Where:** `kazma_core/agent/effect_journal.py`,
 `kazma_core/agent/graph_tool_worker.py`, `kazma_core/safety/side_effects.py`
-(where each tool's calls go), `kazma_core/agent/tool_registry.py`,
+(where each tool's calls go), `kazma_core/agent/outside_request.py` (the same
+place written another way), `kazma_ui/turn_resume.py` (a cut turn after a
+forget), `kazma_core/agent/tool_registry.py`,
 `kazma_core/safety/prompt_fence.py`.
 
 ## 7. The answer
