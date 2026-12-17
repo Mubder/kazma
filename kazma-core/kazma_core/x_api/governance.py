@@ -231,6 +231,12 @@ _WORDS = {
                   "do not reply.",
                   "تعذّر التحقق من كاتب هذا المنشور، فلا نعرف إن كان قد طلب إيقاف الردود. تأكّد من أن حساب إكس "
                   "يستطيع قراءة المنشورات ثم اعتمد الرد مجددًا. وإن حُذف المنشور فلا ترد عليه."),
+    "reading": ("Kazma is still reading older mentions, in case this person asked to stop. Approve once it has finished.",
+                "ما زال كاظمه يقرأ إشارات أقدم، فربما طلب هذا الشخص إيقاف الردود. اعتمد الرد بعد أن ينتهي."),
+    "reading_stopped": ("Kazma stopped reading older mentions over an hour ago, so it cannot tell whether this person "
+                        "asked to stop. Choose Read the rest now in the X Studio inbox, then approve.",
+                        "توقف كاظمه عن قراءة الإشارات الأقدم منذ أكثر من ساعة، فلا يعرف إن كان هذا الشخص قد طلب إيقاف "
+                        "الردود. اختر «اقرأ الباقي الآن» في وارد استوديو إكس ثم اعتمد الرد."),
     "before_start": ("Older than when you switched this on. Retry drafts a reply.",
                      "أقدم من وقت تشغيلك للردود. إعادة المحاولة تكتب ردًا."),
     "intent": ("No direct request for an automated reply was verified.",

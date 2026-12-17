@@ -160,6 +160,66 @@ def test_an_opt_out_still_in_the_log_beside_the_file_survives(tmp_path, install,
     assert XReplyStore(install / NAME).is_suppressed(SAM)
 
 
+# ── an opt-out lifted or asked since, both ways ───────────────────────────
+
+
+def _lift(store, why="misread") -> None:
+    assert store.lift_opt_out(SAM, seen_at=store.opt_outs({SAM})[SAM]["at"], actor="ops", why=why)
+
+
+def test_a_lifted_opt_out_does_not_come_back_with_an_older_copy(tmp_path, install):
+    store = XReplyStore(install / NAME)
+    store.suppress(SAM, mention_id="7")
+    store.suppress(LEE, mention_id="8")
+    older = _copy(install / NAME, tmp_path / "older.db")
+    _lift(store)
+    assert _import(tmp_path, install, older).ok
+    restored = XReplyStore(install / NAME)
+    assert not restored.is_suppressed(SAM) and restored.is_suppressed(LEE)
+    found = restored.opt_outs({SAM})[SAM]
+    assert (found["state"], found["actor"], found["why"]) == ("lifted", "ops", "misread")
+    # The mention that was judged is read again after a restore: still judged.
+    assert not restored.suppress(SAM, mention_id="7") and not restored.is_suppressed(SAM)
+    assert restored.suppress(SAM, mention_id="9") and restored.is_suppressed(SAM)
+
+
+def test_an_opt_out_asked_again_since_the_copy_is_not_lost(tmp_path, install):
+    store = XReplyStore(install / NAME)
+    store.suppress(SAM, mention_id="7")
+    _lift(store)
+    older = _copy(install / NAME, tmp_path / "older.db")  # it says: lifted
+    store.suppress(SAM, mention_id="9")
+    assert _import(tmp_path, install, older).ok
+    assert XReplyStore(install / NAME).is_suppressed(SAM)
+
+
+def test_a_copy_where_it_was_lifted_later_keeps_that(tmp_path, install):
+    """The bundle can be the newer side: another install went on with the work."""
+    store = XReplyStore(install / NAME)
+    store.suppress(SAM, mention_id="7")
+    other = _copy(install / NAME, tmp_path / "other.db")
+    _lift(XReplyStore(other), why="asked_again")
+    assert _import(tmp_path, install, other).ok
+    restored = XReplyStore(install / NAME)
+    assert not restored.is_suppressed(SAM) and restored.opt_outs({SAM})[SAM]["why"] == "asked_again"
+
+
+def test_a_universal_restore_decides_the_same(tmp_path, install):
+    from kazma_core.backup.restore import _keep_newer_copies
+
+    store = XReplyStore(install / NAME)
+    store.suppress(SAM, mention_id="7")
+    staged = tmp_path / "staged"
+    staged.mkdir()
+    _copy(install / NAME, staged / NAME)
+    _lift(store)
+    store.suppress(LEE, mention_id="8")
+    assert _keep_newer_copies(staged)[1]
+    restored = XReplyStore(staged / NAME)
+    assert not restored.is_suppressed(SAM) and restored.is_suppressed(LEE)
+    assert _keep_newer_copies(staged)[2] == "this install holds nothing newer than the backup"
+
+
 # ── a damaged file in place ───────────────────────────────────────────────
 
 

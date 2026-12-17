@@ -547,6 +547,8 @@ NOT_A_TOOL_DOOR: dict[tuple[str | None, str], str] = {
     ("POST", "/api/x/reply/deny$"): "declining a reply",
     ("POST", "/api/x/reply/handoff$"): "taking or resolving a private X case",
     ("POST", "/api/x/reply/poll$"): "reading new mentions now",
+    ("POST", "/api/x/reply/read-rest$"): "reading the mentions earlier polls left unread",
+    ("POST", "/api/x/reply/opt-out/lift$"): "undoing an opt-out read by mistake; no tool does it",
     ("POST", "/api/x/reply/model-test$"): "testing the reply model",
     ("POST", "/api/x/reply/policy/validate$"): "checking a reply policy",
     ("PUT", "/api/x/reply$"): "the reply bot's settings",

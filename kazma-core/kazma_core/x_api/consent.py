@@ -116,6 +116,33 @@ def knows_recipient(facts: dict[str, Any]) -> bool:
             and facts.get("account_id") == get_x_config().account_id)
 
 
+#: Unread older mentions nobody worked on for this long are not being read.
+_READING_STOPPED_S = 3600.0
+
+
+def reading_state() -> str:
+    """``reading`` while mentions of the connected account are left unread,
+    ``reading_stopped`` once nobody has worked on them for over an hour (or
+    for two polls, when the polls are further apart), else empty."""
+    from kazma_core.x_api.config import get_x_config
+    from kazma_core.x_api.reply_store import get_reply_store
+    from kazma_core.x_api.stance import get_reply_config
+
+    account = get_x_config().account_id
+    idle = get_reply_store().unread_for(account_id=account) if account else None
+    if idle is None:
+        return ""
+    return "reading_stopped" if idle > max(_READING_STOPPED_S, 2.0 * get_reply_config().poll_interval_s) else "reading"
+
+
+def reading_hold() -> str:
+    """Why no reply is approved yet: an older mention may hold a request to stop."""
+    from kazma_core.x_api.governance import REASONS
+
+    state = reading_state()
+    return REASONS[state] if state else ""
+
+
 def reply_hold(facts: dict[str, Any], *, automatic: bool) -> str:
     """Check at drafting and immediately before sending. Missing proof cannot allow
     auto, and a person's approval cannot stand in for a recipient nobody knows."""
@@ -128,7 +155,7 @@ def reply_hold(facts: dict[str, Any], *, automatic: bool) -> str:
         if key and get_reply_store().is_suppressed(key):
             return REASONS["opt_out"]
         if not automatic:
-            return "" if knows_recipient(facts) else REASONS["recipient"]
+            return reading_hold() if knows_recipient(facts) else REASONS["recipient"]
         if not isinstance(key, str) or not re.fullmatch("[0-9a-f]{64}", key) or facts.get("requested") is not True:
             return REASONS["intent"]
         account = get_x_config().account_id
@@ -137,7 +164,7 @@ def reply_hold(facts: dict[str, Any], *, automatic: bool) -> str:
         policy = load_policy()
         if policy.permission_account != account or not policy.disclosure_confirmed:
             return REASONS["permission"]
-        return ""
+        return reading_hold()
     except unreadable_errors():
         logger.warning("Could not check X reply permissions", exc_info=True)
         return REASONS["permission_unknown"]

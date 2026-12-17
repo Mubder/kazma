@@ -313,6 +313,8 @@ def role_allows(role: str, path: str, method: str = "GET") -> bool:
     # can review individual drafts, but only administrators can change that grant.
     if ((path.rstrip("/") in ("/api/x/reply", "/api/x/reply/qualification", "/api/x/governance") and m == "PUT")
             or path.rstrip("/") in ("/api/x/credentials", "/api/x/disconnect", "/api/x/resume")
+            # Letting a person be answered again after they asked to stop.
+            or path.rstrip("/") == "/api/x/reply/opt-out/lift"
             # The whole X API's credentials: the app's Bearer token, the OAuth
             # 2.0 client and Sign in with X (2026-11-17).
             or path.rstrip("/") in ("/api/x/oauth2/start", "/api/x/oauth2/sign-out")

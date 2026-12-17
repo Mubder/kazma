@@ -803,6 +803,7 @@ SPACE_RULES: dict[str, SpaceRule] = {
             "x_replies": ("parent_text", "summon_text", "draft_text", "reason", "decision_json", "recipient_json"),
             "x_reply_history": ("record_json",),
             "x_reply_opt_outs": ("recipient",),
+            "x_reply_opt_out_events": ("recipient", "mention_id", "actor"),
             "x_notification_outbox": ("message",),
         },
         today="apart"),

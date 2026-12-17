@@ -108,6 +108,7 @@ function xStudioPage() {
     briefing: null,
     conversations: [],
     conversationsNext: '',
+    reading: '',
     conversationQuery: '',
     conversationState: '',
     conversationSide: '',
@@ -397,7 +398,10 @@ function xStudioPage() {
         const more = !!(opts && opts.more);
         const url = '/api/x/reply/conversations?limit=30&query=' + encodeURIComponent(this.conversationQuery) + '&state=' + encodeURIComponent(this.conversationState) + '&side=' + encodeURIComponent(this.conversationSide) + '&mood=' + encodeURIComponent(this.conversationMood) + (more && this.conversationsNext ? '&cursor=' + encodeURIComponent(this.conversationsNext) : '');
         const data = await this._readSection('conversations', url, 'rows', null, more);
-        if (data) this.conversationsNext = data.next_cursor || '';
+        if (data) {
+          this.conversationsNext = data.next_cursor || '';
+          this.reading = data.reading || '';
+        }
       } catch (e) {
         if (poll) window.showToast(String(e.message || e), 'error');
         this.conversations = this.conversations || [];
@@ -443,6 +447,55 @@ function xStudioPage() {
         if (!resp.ok || data.ok !== true) {
           window.showToast(this.t(resp.status === 409 ? 'x_studio.case_changed' : 'common.request_failed'), 'error');
         }
+        await this.loadConversations();
+      } catch (error) {
+        window.showToast(String(error.message || this.t('common.request_failed')), 'error');
+      } finally { this.convBusy = ''; }
+    },
+
+    // Older mentions were left unread, so approvals wait: read them now.
+    async readTheRest() {
+      if (this.convLoading) return;
+      this.convLoading = true;
+      try {
+        const resp = await this._mutating('POST', '/api/x/reply/read-rest', {});
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || data.ok !== true) window.showToast(data.error || this.t('x_studio.poll_failed'), 'error');
+        else if (!data.done) window.showToast(this.t('x_studio.read_rest_left'), 'warning');
+      } catch (error) {
+        window.showToast(String(error.message || this.t('x_studio.poll_failed')), 'error');
+      }
+      await this.loadConversations();
+    },
+
+    optOutLifted(row) {
+      const found = row.opt_out || {};
+      return found.state !== 'lifted' ? '' : this.t('x_studio.opt_out_lifted').replace('{who}', found.actor || '?')
+        .replace('{when}', this.convWhen(found.at)).replace('{why}', this.t('x_studio.opt_out_why_' + found.why));
+    },
+
+    // A person asked for replies to stop. Only someone who looked at their
+    // words lets them be answered again; nothing is sent by this.
+    async liftOptOut(row) {
+      const found = row.opt_out || {};
+      const why = row.liftWhy || '';
+      if (this.convBusy || !why || found.state !== 'asked') return;
+      this.convBusy = row.summon_id;
+      try {
+        const words = found.words || this.t('x_studio.opt_out_words_gone');
+        const ok = await window.kazmaConfirm({
+          title: this.t('x_studio.opt_out_confirm').replace('{who}', found.person || '?'),
+          message: [this.convWhen(found.said_at) + '\n' + (window.KazmaBidi ? window.KazmaBidi.markHidden(words)[0] : words),
+            this.t('x_studio.opt_out_warning'), this.t('x_studio.opt_out_why_' + why)].join('\n\n'),
+          confirmText: this.t('x_studio.opt_out_lift'), danger: true,
+        });
+        if (!ok || !window.kazmaInstallSettings()) return;  // an administrator's call
+        const resp = await this._mutating('POST', '/api/x/reply/opt-out/lift',
+          { summon_id: row.summon_id, seen_at: found.at, why });
+        const data = await resp.json().catch(() => ({}));
+        const done = resp.ok && data.ok === true;
+        window.showToast(this.t(done ? 'x_studio.opt_out_done'
+          : (resp.status === 409 ? 'x_studio.opt_out_changed' : 'common.request_failed')), done ? 'success' : 'error');
         await this.loadConversations();
       } catch (error) {
         window.showToast(String(error.message || this.t('common.request_failed')), 'error');

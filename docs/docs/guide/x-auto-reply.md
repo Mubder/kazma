@@ -105,6 +105,22 @@ even after a handle change. The suppression record stores a digest of both X
 IDs and the time. A missing or unreadable identity cannot authorize automation.
 Polling cannot act on requests it has not received yet.
 
+If Kazma read an opt-out by mistake, an administrator can undo it. The
+conversation in the Inbox shows who asked, the words and when. Choose why,
+then **Allow replies again**. Do this only if the person asked to hear from you
+again, or if their words did not mean that. Kazma keeps who decided, when and
+why. Nothing is sent: a held draft still needs your approval. A later request
+to stop counts at once, and restoring an older backup does not change your
+decision. Only a signed-in administrator can do this, not a token, a chat
+command or the agent.
+
+إذا فهم كاظمه كلامًا على أنه طلب إيقاف بالخطأ، يستطيع المسؤول التراجع عنه. تعرض
+المحادثة في الوارد من طلب وكلماته ومتى. اختر السبب ثم **السماح بالرد مجددًا**. افعل
+ذلك فقط إذا طلب الشخص الردود من جديد أو لم تكن كلماته تعني الإيقاف. يحفظ كاظمه من
+قرر ومتى ولماذا. لا يُرسل شيء، وتبقى المسودة المعلّقة بحاجة إلى اعتمادك. أي طلب
+إيقاف لاحق يُحتسب فورًا، واستعادة نسخة أقدم لا تغيّر قرارك. لا يستطيع ذلك إلا مسؤول
+سجّل دخوله، لا رمز وصول ولا أمر في المحادثة ولا الوكيل.
+
 An opt-out also stops a reply you approve yourself, including after **Retry**.
 If Kazma does not know who wrote the post, it reads the post on X once before
 sending. If X does not answer, nothing is sent: check that the account can read
@@ -185,6 +201,9 @@ all of them are read. The first time, polling works down all the mentions X
 still offers, up to 800 in about nine requests over three polls. It respects
 every request to stop in them. Mentions written more than 24 hours before that
 first read are listed in Conversations without a draft; **Retry** drafts one.
+While older mentions are still unread you cannot approve a reply, because one
+of them may ask to stop. Approve again once the Inbox no longer says so. If
+reading stopped for over an hour, choose **Read the rest now**.
 A rate limit waits until reset, and not longer than
 one poll plus a short cushion. It does not count as a broken poll.
 Filtered stream stays off.
@@ -248,7 +267,7 @@ space is refused on save and ignored while drafting.
 
 المحادثة تُقرأ ببحث واحد عندما يُسمح به، وإلا بالمشاركات المقروءة أصلًا. الاسم الذي يظهر في رد سابق فقط لا يضيف بطاقة.
 
-تقرأ مراقبة الإشارات حتى ثلاث صفحات. الصفحة الأقصر من الحجم المطلوب هي النهاية، حتى لو أرسل X رمز الصفحة التالية. إذا وصلت إشارات أكثر مما تقرأه مرة واحدة، تكمل القراءة التالية من حيث توقفت، وتنتظر الردود التلقائية موافقة شخص حتى تُقرأ كلها. في المرة الأولى تُقرأ كل الإشارات التي يتيحها إكس، حتى 800 إشارة في نحو تسعة طلبات على ثلاث قراءات، ويُلتزم بكل طلب إيقاف فيها. أما الإشارات المكتوبة قبل تلك القراءة بأكثر من 24 ساعة فتظهر في المحادثات بلا مسودة، و**إعادة المحاولة** تكتب لها ردًا. انتظار حد المعدل لا يُحسب عطلاً. البث المرشّح يبقى متوقفاً.
+تقرأ مراقبة الإشارات حتى ثلاث صفحات. الصفحة الأقصر من الحجم المطلوب هي النهاية، حتى لو أرسل X رمز الصفحة التالية. إذا وصلت إشارات أكثر مما تقرأه مرة واحدة، تكمل القراءة التالية من حيث توقفت، وتنتظر الردود التلقائية موافقة شخص حتى تُقرأ كلها. في المرة الأولى تُقرأ كل الإشارات التي يتيحها إكس، حتى 800 إشارة في نحو تسعة طلبات على ثلاث قراءات، ويُلتزم بكل طلب إيقاف فيها. أما الإشارات المكتوبة قبل تلك القراءة بأكثر من 24 ساعة فتظهر في المحادثات بلا مسودة، و**إعادة المحاولة** تكتب لها ردًا. وما دامت هناك إشارات أقدم لم تُقرأ فلا يمكن اعتماد رد، فقد يكون فيها طلب إيقاف. اعتمد الرد بعد أن يختفي التنبيه من الوارد، وإن توقفت القراءة أكثر من ساعة فاختر **اقرأ الباقي الآن**. انتظار حد المعدل لا يُحسب عطلاً. البث المرشّح يبقى متوقفاً.
 
 A quote or a photo requires review. Harbor can quote a Northwind post by choosing Quote, checking its destination and confirming. A photo needs alt text and verified media access. The composer has no like, repost or bookmark buttons. Automatic replies do not include quotes or photos.
 

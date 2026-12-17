@@ -896,6 +896,13 @@
       <a href="/settings?tab=x" style="color:var(--accent);">{{ t('x_studio.auto_reply_settings') }}</a>.
     </p>
 
+    <div class="notice" :class="reading === 'reading_stopped' ? 'tone-warning' : 'tone-accent'" role="status"
+         style="flex-wrap:wrap;" x-show="reading" x-cloak>
+      <span x-show="reading !== 'reading_stopped'" x-cloak>{{ t('x_studio.reading') }}</span>
+      <span x-show="reading === 'reading_stopped'" x-cloak>{{ t('x_studio.reading_stopped') }}</span>
+      <button type="button" class="btn btn-secondary btn-sm" x-show="reading === 'reading_stopped'" x-cloak
+              :disabled="convLoading" @click="readTheRest()">{{ t('x_studio.read_rest') }}</button>
+    </div>
     <div class="xs-filters">
       <div class="form-group">
         <label for="xs-conversation-search">{{ t('common.search') }}</label>
@@ -964,6 +971,26 @@
                     x-show="c.escalation.state === 'assigned'" x-cloak @click="handleCase(c, true)">{{ t('x_studio.resolve') }}</button>
           </div>
         </template>
+        <template x-if="c.opt_out && c.opt_out.state === 'asked'">
+          <div class="notice tone-warning" style="flex-wrap:wrap;">
+            <strong x-text="t('x_studio.opt_out_title').replace('{who}', c.opt_out.person || '?')"></strong>
+            <span translate="no" :dir="textDir(c.opt_out.words)" x-show="c.opt_out.words" x-text="c.opt_out.words" x-cloak></span>
+            <span x-show="!c.opt_out.words" x-cloak>{{ t('x_studio.opt_out_words_gone') }}</span>
+            <bdi x-text="convWhen(c.opt_out.said_at)"></bdi>
+            <span style="flex-basis:100%;" x-show="c.opt_out.may_lift" x-cloak><span style="display:flex;flex-wrap:wrap;gap:8px;">
+              <select class="form-select" style="width:auto;max-width:100%" x-model="c.liftWhy" :disabled="!!convBusy"
+                      aria-label="{{ t('x_studio.opt_out_why') }}">
+                <option value="">{{ t('x_studio.opt_out_why') }}</option>
+                {% for why in ['misread', 'asked_again'] %}
+                <option value="{{ why }}">{{ t('x_studio.opt_out_why_' + why) }}</option>
+                {% endfor %}
+              </select>
+              <button type="button" class="btn btn-secondary btn-sm" :disabled="!!convBusy || !c.liftWhy"
+                      @click="liftOptOut(c)">{{ t('x_studio.opt_out_lift') }}</button>
+            </span></span>
+          </div>
+        </template>
+        <p class="xs-meta" x-show="c.opt_out && c.opt_out.state === 'lifted'" x-text="optOutLifted(c)" x-cloak></p>
         <div class="xs-turn" x-show="!c.escalation && !c.reply && c.reason" x-cloak>
           <span class="who">{{ t('x_studio.kazma_no_reply') }}</span>
           <span class="what" translate="no" style="color:var(--text-muted);" translate="no" :dir="textDir(c.reason)" x-text="c.reason"></span>

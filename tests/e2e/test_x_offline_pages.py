@@ -650,3 +650,75 @@ def test_operator_navigation_and_guided_setup_offline():
             assert not page.evaluate("window.writes")
             assert not errors
             page.context.close()
+
+
+# ── the card of a person who asked for replies to stop ────────────────────
+
+#: The Inbox with one person opted out, one let back in, and reading stopped.
+_INBOX = """() => {
+    const original = window.fetch;
+    window.sent = []; window.asked = [];
+    window.kazmaConfirm = async options => { window.asked.push(options); return true; };
+    window.fetch = async (url, options) => {
+        if (options?.method === 'POST' && url.startsWith('/api/x/reply/')) {
+            window.sent.push([url, JSON.parse(options.body || '{}')]);
+            return {ok:true, status:200, json:async () => ({ok:true, done:true})};
+        }
+        if (!url.startsWith('/api/x/reply/conversations?')) return original(url, options);
+        const row = {target:'', at:1900000000, said:'', reply:'', status:'skipped', can_archive:true, checks:[],
+                     reason:'[x.opt_out]'};
+        return {ok:true, json:async () => ({ok:true, reading:'reading_stopped', rows:[
+            {...row, summon_id:'1', summoner:'sam', summon:'stop the clock', opt_out:{state:'asked', at:5.5, said_at:1890000000,
+                words:'stop the clock', person:'sam', may_lift: window.administrator !== false}},
+            {...row, summon_id:'2', summoner:'lee', summon:'hello', opt_out:{state:'lifted', at:1890000000, actor:'rana',
+                why:'asked_again', person:'lee', may_lift:true}}]})};
+    };
+}"""
+
+
+@pytest.mark.parametrize(("language", "width"), [("en", 1280), ("ar", 375)])
+def test_the_card_shows_the_words_asks_and_sends_one_request(language, width):
+    with sync_playwright() as playwright, playwright.chromium.launch(
+        headless=True, args=["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]
+    ) as browser:
+        errors: list[str] = []
+        page = _open(browser, language, width, False, errors, _INBOX)
+        page.locator("#xs-tab-conversations").click()
+        inbox = page.locator("#xs-panel-conversations")
+        card = inbox.locator(".xs-conv").first
+        notice = card.locator(".notice")
+        notice.get_by_text("stop the clock").wait_for()
+        assert t("x_studio.opt_out_title", language).replace("{who}", "sam") in notice.inner_text()
+        lift = notice.get_by_role("button", name=t("x_studio.opt_out_lift", language))
+        assert lift.is_disabled()  # a reason first
+        notice.locator("select").select_option("misread")
+        assert lift.is_enabled()
+        lift.click()
+        page.wait_for_function("window.sent.length === 1")
+        assert page.evaluate("window.sent") == [["/api/x/reply/opt-out/lift",
+                                                 {"summon_id": "1", "seen_at": 5.5, "why": "misread"}]]
+        asked = page.evaluate("window.asked[0]")
+        assert "sam" in asked["title"] and "stop the clock" in asked["message"] and asked["danger"] is True
+        assert t("x_studio.opt_out_warning", language) in asked["message"]
+        lifted = inbox.locator(".xs-conv").nth(1)
+        assert t("x_studio.opt_out_why_asked_again", language) in lifted.inner_text() and "rana" in lifted.inner_text()
+        assert lifted.get_by_role("button", name=t("x_studio.opt_out_lift", language)).count() == 0
+        # Reading stopped: it says so, and one press reads the rest.
+        inbox.get_by_text(t("x_studio.reading_stopped", language)).wait_for()
+        inbox.get_by_role("button", name=t("x_studio.read_rest", language)).click()
+        page.wait_for_function("window.sent.length === 2")
+        assert page.evaluate("window.sent[1][0]") == "/api/x/reply/read-rest"
+        assert inbox.evaluate("panel => panel.scrollWidth <= panel.clientWidth + 1")
+        assert errors == []
+
+
+def test_control_someone_who_may_not_lift_sees_it_and_has_no_button():
+    with sync_playwright() as playwright, playwright.chromium.launch(headless=True) as browser:
+        errors: list[str] = []
+        page = _open(browser, "en", 1280, False, errors, _INBOX.replace("window.sent = [];",
+                                                                        "window.sent = []; window.administrator = false;"))
+        page.locator("#xs-tab-conversations").click()
+        notice = page.locator("#xs-panel-conversations .xs-conv").first.locator(".notice")
+        notice.get_by_text("stop the clock").wait_for()
+        assert not notice.get_by_role("button", name=t("x_studio.opt_out_lift", "en")).is_visible()
+        assert errors == []
