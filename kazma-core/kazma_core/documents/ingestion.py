@@ -69,6 +69,7 @@ from .jobs import (
     InvalidJobTransitionError,
     JobConflictError,
     JobNotFoundError,
+    is_retry_key,
     retry_key,
 )
 from .jobs_pg import (
@@ -134,6 +135,24 @@ __all__ = [
 #: read on its account (``_published_manifest``).
 _ENDED_UNREADY = frozenset({DocumentJobState.CANCELLED, DocumentJobState.DEAD_LETTER,
                             DocumentJobState.REJECTED})
+#: How long a Retry pressed beside another press of the same job waits for
+#: that press's job before answering the job its reservation names.
+_RETRY_IN_PROGRESS_WAIT_S = 1.0
+#: The admission refusals of a reservation already held for the same retry
+#: key: by the same request, or by another person's press of the same Retry.
+_REPLAYED = frozenset({"intake_in_progress", "idempotency_conflict"})
+
+
+def _retryable(job: DocumentJobRecord) -> bool:
+    """Whether Retry makes *job* a successor: a failed job (dead-lettered or
+    rejected), or a retry that was cancelled (recheck 2, X10: a cancelled
+    successor left its failed version with no way on). One rule for the
+    retry chain and a Retry pressed on the job itself."""
+    if job.state in {DocumentJobState.DEAD_LETTER, DocumentJobState.REJECTED}:
+        return True
+    return job.state is DocumentJobState.CANCELLED and is_retry_key(job.idempotency_key)
+
+
 # Deterministic namespace so an idempotency key maps to stable opaque IDs.
 _INGEST_NS = uuid.uuid5(uuid.NAMESPACE_URL, "https://kazma.local/documents/ingest")
 
@@ -2024,18 +2043,17 @@ class DocumentIngestionService:
         # Write access first: a repeated Retry returns the successor only to
         # whoever may retry (cancel and retry need write, §19 B4).
         self._authorize_job_read(tenant, job.document_id, actor_id, permission="write")
-        failed = {DocumentJobState.DEAD_LETTER, DocumentJobState.REJECTED}
         seen = {str(job.id)}
         while (successor := self.jobs.retry_successor(tenant_id=tenant, job_id=job.id)) is not None:
             if str(successor.id) in seen:
                 break
             seen.add(str(successor.id))
             job = successor
-        if len(seen) > 1 and job.state not in failed:
+        if len(seen) > 1 and not _retryable(job):
             return self._job_dict(job)  # already retried: the one successor
-        if job.state not in failed:
+        if not _retryable(job):
             raise InvalidJobTransitionError(
-                "only dead-lettered or rejected jobs can be retried"
+                "only dead-lettered or rejected jobs, or a cancelled retry, can be retried"
             )
         version = self.repository.get_version(
             tenant_id=tenant, version_id=job.version_id
@@ -2058,10 +2076,18 @@ class DocumentIngestionService:
             "max_attempts": job.max_attempts,
         }, sort_keys=True).encode("utf-8")).hexdigest()
         self.capacity.check_intake(tenant_id=tenant)
-        reservation = self.admissions.reserve(
-            tenant_id=tenant, request_key=key, request_digest=digest,
-            job_id=str(identifier), byte_size=0, config=self.config,
-        )
+        try:
+            reservation = self.admissions.reserve(
+                tenant_id=tenant, request_key=key, request_digest=digest,
+                job_id=str(identifier), byte_size=0, config=self.config,
+            )
+        except CapacityError as exc:
+            # Another press of this Retry holds its reservation (recheck 2,
+            # X11): the same answer as that press, never "capacity".
+            pending = self._retry_in_progress(tenant, key, job) if exc.code in _REPLAYED else None
+            if pending is None:
+                raise
+            return pending
         try:
             fresh = self.jobs.enqueue(
                 tenant_id=tenant, workspace_id=job.workspace_id,
@@ -2093,6 +2119,33 @@ class DocumentIngestionService:
             detail={"state": fresh.state.value},
         )
         return self._job_dict(fresh)
+
+    def _retry_in_progress(
+        self, tenant: str, key: str, failed: DocumentJobRecord,
+    ) -> dict[str, Any] | None:
+        """The answer to a Retry of *failed* pressed while another press of
+        it holds the reservation of its successor (*key*): that successor,
+        once its job is there (waited for briefly), else the job its
+        reservation names, so both presses answer the same job. None when no
+        press of it is in progress after all."""
+        deadline = time.monotonic() + _RETRY_IN_PROGRESS_WAIT_S
+        while True:
+            made = self.jobs.get_by_idempotency_key(tenant_id=tenant, idempotency_key=key)
+            if made is not None:
+                return self._job_dict(made)
+            pending = self.admissions.reserved_job(tenant_id=tenant, request_key=key)
+            if pending is None:
+                return None
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(0.05)
+        return {
+            "job_id": pending, "document_id": str(failed.document_id),
+            "version_id": str(failed.version_id), "workspace_id": failed.workspace_id,
+            "state": DocumentJobState.RECEIVED.value, "stage": DocumentJobState.RECEIVED.value,
+            "attempt": 0, "max_attempts": failed.max_attempts, "cancel_requested": False,
+            "error_code": None, "error_message": None, "created_at": None, "updated_at": None,
+        }
 
     # ── Knowledge integration (explicit index/search) ───────────────────
 

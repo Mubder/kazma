@@ -555,6 +555,19 @@ class IntakeAdmissionStore:
             )
             return cur.rowcount == 1
 
+    def reserved_job(self, *, tenant_id: str, request_key: str) -> str | None:
+        """The job id an active reservation of *request_key* is to publish,
+        or None: what a request that finds its key reserved answers (a Retry
+        pressed beside another press of it, ``ingestion.retry_job``)."""
+        with self._transaction() as cur:
+            self._execute(
+                cur,
+                "SELECT job_id FROM document_intake_reservations WHERE tenant_id = ? AND request_key = ? AND active = 1",
+                (tenant_id, request_key),
+            )
+            row = cur.fetchone()
+        return str(row["job_id"]) if row is not None else None
+
     def finish(self, token: str) -> None:
         """Release only pre-publication failures or a matching durable job.
 

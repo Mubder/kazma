@@ -29,6 +29,7 @@ __all__ = [
     "QueueStats",
     "StaleJobUpdateError",
     "TenantLoad",
+    "is_retry_key",
     "no_attempt_left",
     "retried_clause",
     "retry_key",
@@ -75,6 +76,12 @@ def retry_key(job_id: object) -> str:
     store's unique key). Builds before 2026-12 made ``retry:<id>:<n>``, a
     new one at every press, so one version was parsed twice."""
     return f"retry:{job_id}"
+
+
+def is_retry_key(idempotency_key: object) -> bool:
+    """Whether a job with this key is a retry of another (:func:`retry_key`,
+    or an older build's ``retry:<id>:<n>``)."""
+    return str(idempotency_key).startswith("retry:")
 
 
 def retried_clause(alias: str, *, percent: str = "%") -> str:
