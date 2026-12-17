@@ -213,7 +213,9 @@ class XlsxEngine:
             for vc in vcols:
                 data = Reference(sheet, min_col=int(vc), min_row=2, max_row=last_data_row)
                 chart.add_data(data, titles_from_data=True)
-            if kind not in {"pie", "doughnut"} and last_data_row >= 3 and cat_col <= sheet.max_column:
+            # Every kind has its labels, a pie's and a doughnut's too: their
+            # slices were drawn unnamed (1, 2, 3...) with no word of it.
+            if last_data_row >= 3 and cat_col <= sheet.max_column:
                 cats = Reference(sheet, min_col=cat_col, min_row=3, max_row=last_data_row)
                 chart.set_categories(cats)
         sheet.add_chart(chart, f"A{last_data_row + 2}")
