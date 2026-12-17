@@ -1906,7 +1906,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Custom model…",
     },
     "settings.embedder_model_does_not_exist": {
-        "ar": "هذا النموذج غير موجود على Hugging Face، لذلك لا يصنع كاظمه به أي متجهات للبحث. اختر نموذجًا آخر.",
+        "ar": "هذا النموذج غير موجود على Hugging Face، لذلك لا تصنع كاظمه به أي متجهات للبحث. اختر نموذجًا آخر.",
         "en": "This model does not exist on Hugging Face, so Kazma makes no search vectors with it. Choose another model.",
     },
     "settings.embedder_model_hint": {
@@ -7965,7 +7965,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Stored encrypted in the vault. Shown as <code>********</code> when one is set — clearing the box does not delete it.",
     },
     "settings.voice_openai_stopped": {
-        "ar": "أوقفت OpenAI نماذج تحويل النص إلى كلام في 6 يناير 2027 ولا تقدّم بديلًا يستطيع كاظمه استخدامه. تُقرأ الردود الآن بـ:",
+        "ar": "أوقفت OpenAI نماذج تحويل النص إلى كلام في 6 يناير 2027 ولا تقدّم بديلًا تستطيع كاظمه استخدامه. تُقرأ الردود الآن بـ:",
         "en": "OpenAI stopped its text-to-speech models on 6 January 2027 and offers no replacement Kazma can use. Replies are read with:",
     },
     "settings.voice_auto_hint": {

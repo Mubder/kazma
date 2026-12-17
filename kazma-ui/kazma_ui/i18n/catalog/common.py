@@ -2042,7 +2042,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Voice output unavailable (TTS not configured) — silenced until /voice on.",
     },
     "voice.ui.openai_voice_stopped": {
-        "ar": "أوقفت OpenAI نماذج تحويل النص إلى كلام في 6 يناير 2027 ولا تقدّم بديلًا يستطيع كاظمه استخدامه، لذلك تُقرأ الردود الآن بـ {provider}. اختر مزوّد الكلام من الإعدادات ← الصوت.",
+        "ar": "أوقفت OpenAI نماذج تحويل النص إلى كلام في 6 يناير 2027 ولا تقدّم بديلًا تستطيع كاظمه استخدامه، لذلك تُقرأ الردود الآن بـ {provider}. اختر مزوّد الكلام من الإعدادات ← الصوت.",
         "en": "OpenAI stopped its text-to-speech models on 6 January 2027 and offers no replacement Kazma can use, so replies are read with {provider}. Choose a speech provider in Settings → Voice.",
     },
     "voice.ui.voice_replies_enabled": {
