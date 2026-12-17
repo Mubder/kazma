@@ -114,9 +114,9 @@ to stop counts at once, and restoring an older backup does not change your
 decision. Only a signed-in administrator can do this, not a token, a chat
 command or the agent.
 
-إذا فهم كاظمه كلامًا على أنه طلب إيقاف بالخطأ، يستطيع المسؤول التراجع عنه. تعرض
+إذا فهمت كاظمه كلامًا على أنه طلب إيقاف بالخطأ، يستطيع المسؤول التراجع عنه. تعرض
 المحادثة في الوارد من طلب وكلماته ومتى. اختر السبب ثم **السماح بالرد مجددًا**. افعل
-ذلك فقط إذا طلب الشخص الردود من جديد أو لم تكن كلماته تعني الإيقاف. يحفظ كاظمه من
+ذلك فقط إذا طلب الشخص الردود من جديد أو لم تكن كلماته تعني الإيقاف. تحفظ كاظمه من
 قرر ومتى ولماذا. لا يُرسل شيء، وتبقى المسودة المعلّقة بحاجة إلى اعتمادك. أي طلب
 إيقاف لاحق يُحتسب فورًا، واستعادة نسخة أقدم لا تغيّر قرارك. لا يستطيع ذلك إلا مسؤول
 سجّل دخوله، لا رمز وصول ولا أمر في المحادثة ولا الوكيل.
@@ -128,7 +128,7 @@ posts, then approve again. Replies to posts you paste with `/x roast` need that
 read too.
 
 إيقاف الردود يمنع أيضًا الرد الذي تعتمده بنفسك، حتى بعد **إعادة المحاولة**. إذا لم
-يُعرف كاتب المنشور، يقرأ كاظمه المنشور من إكس مرة واحدة قبل الإرسال. وإن لم يجب
+يُعرف كاتب المنشور، تقرأ كاظمه المنشور من إكس مرة واحدة قبل الإرسال. وإن لم يجب
 إكس فلا يُرسل شيء: تأكّد من أن الحساب يستطيع قراءة المنشورات ثم اعتمد الرد مجددًا.
 وكذلك الردود على منشورات تلصقها مع `/x roast`.
 
@@ -279,7 +279,7 @@ Conversations can filter Informative, a composed reply, and Context incomplete. 
 
 Operations health shows how late the last successful mention poll is, and the current mention wait. That wait stays at the configured poll interval until three polls in a row find no new mention, then doubles each time up to one hour. A new mention, Refresh, or a settings save returns it to the configured interval. The block also shows whether the filtered stream is off or not entitled, the share of summons whose context was complete, how often the selected notes answered, and how often a verification check was unknown. If mention polling is on and the heartbeat is late, or if X refuses the poll twice, Kazma sends the existing operations alert. A rate limit does not. When X allows it, Kazma reads tweet usage and shows it beside the local reservation of 500 reads a day.
 
-تعرض صحة التشغيل تأخر آخر قراءة ناجحة للإشارات، والانتظار الحالي لمراقبة الإشارات. يبقى هذا الانتظار عند فاصل الاستطلاع المضبوط حتى تمر ثلاث قراءات بلا إشارة جديدة، ثم يتضاعف في كل مرة حتى ساعة واحدة. إشارة جديدة، أو تحديث، أو حفظ الإعدادات يعيده إلى الفاصل المضبوط. تعرض الصحة أيضًا هل البث المرشّح متوقف أو غير مسموح، ونصيب الإشارات التي اكتمل سياقها، وكم مرة أجابت الملاحظات المحددة، وكم مرة كان التحقق غير معروف. إذا كانت مراقبة الإشارات تعمل ونبضها متأخر، أو إذا رفض X القراءة مرتين، يرسل كاظمه تنبيه التشغيل الموجود. حد المعدل لا يرسله. عندما يسمح X، يقرأ كاظمه استخدام المنشورات ويعرضه بجانب حجز 500 قراءة في اليوم.
+تعرض صحة التشغيل تأخر آخر قراءة ناجحة للإشارات، والانتظار الحالي لمراقبة الإشارات. يبقى هذا الانتظار عند فاصل الاستطلاع المضبوط حتى تمر ثلاث قراءات بلا إشارة جديدة، ثم يتضاعف في كل مرة حتى ساعة واحدة. إشارة جديدة، أو تحديث، أو حفظ الإعدادات يعيده إلى الفاصل المضبوط. تعرض الصحة أيضًا هل البث المرشّح متوقف أو غير مسموح، ونصيب الإشارات التي اكتمل سياقها، وكم مرة أجابت الملاحظات المحددة، وكم مرة كان التحقق غير معروف. إذا كانت مراقبة الإشارات تعمل ونبضها متأخر، أو إذا رفض X القراءة مرتين، ترسل كاظمه تنبيه التشغيل الموجود. حد المعدل لا يرسله. عندما يسمح X، تقرأ كاظمه استخدام المنشورات وتعرضه بجانب حجز 500 قراءة في اليوم.
 
 Each content change increments the card revision. Per-card preview tests an
 unsaved card; complete-policy preview applies routing to all configured cards.

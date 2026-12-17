@@ -31,12 +31,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "يُعدّ تطبيق المحادثة غير المُعدّ في المزوّدون والموصلات ←",
     },
     "settings.alerts.route_telegram": {"en": "Your chat with Kazma", "ar": "محادثتك مع كاظمه"},
-    "settings.alerts.route_group": {"en": "The group Kazma posts to", "ar": "المجموعة التي ينشر فيها كاظمه"},
+    "settings.alerts.route_group": {"en": "The group Kazma posts to", "ar": "المجموعة التي تنشر فيها كاظمه"},
     "settings.alerts.route_alerts_group": {"en": "Your alerts group (below)", "ar": "مجموعة تنبيهاتك (أدناه)"},
     "settings.alerts.group_chat": {"en": "Alerts group (Telegram)", "ar": "مجموعة التنبيهات (Telegram)"},
     "settings.alerts.group_chat_hint": {
         "en": "Where the Telegram (group) route sends Kazma's alerts: the group's chat id, which Kazma posts when you add its bot to the group (it starts with -100). Empty: the swarm's output group. Put the same id in the guard's chat below and in Kazma Watch to get every alert in one place.",
-        "ar": "حيث يرسل مسار Telegram (مجموعة) تنبيهات كاظمه: معرّف محادثة المجموعة، وينشره كاظمه حين تضيف بوته إلى المجموعة (يبدأ بـ ‎-100‎). فارغًا: مجموعة مخرجات السرب. ضع المعرّف نفسه في محادثة الحارس أدناه وفي المراقب لتصلك كل التنبيهات في مكان واحد.",
+        "ar": "حيث يرسل مسار Telegram (مجموعة) تنبيهات كاظمه: معرّف محادثة المجموعة، وتنشره كاظمه حين تضيف بوتها إلى المجموعة (يبدأ بـ ‎-100‎). فارغًا: مجموعة مخرجات السرب. ضع المعرّف نفسه في محادثة الحارس أدناه وفي المراقب لتصلك كل التنبيهات في مكان واحد.",
     },
     # Which Telegram bot sends the alerts (ops_alerts.ALERTS_BOT_KEY).
     "settings.alerts.bot_label": {"en": "Telegram bot that sends them", "ar": "بوت Telegram الذي يرسلها"},
@@ -47,7 +47,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.alerts.bot_alerts_bot": {"en": "A separate bot for alerts", "ar": "بوت منفصل للتنبيهات"},
     "settings.alerts.bot_hint": {
         "en": "A separate bot keeps alerts out of your chats with Kazma. It can be Kazma Watch's bot: then every alert, from Kazma, its guard and Kazma Watch, arrives in one chat. The guard pages with it too.",
-        "ar": "البوت المنفصل يُبعد التنبيهات عن محادثاتك مع كاظمه. ويمكن أن يكون بوت المراقب: فتصلك كل التنبيهات، من كاظمه وحارسه والمراقب، في محادثة واحدة. ويرسل الحارس عبره أيضًا.",
+        "ar": "البوت المنفصل يُبعد التنبيهات عن محادثاتك مع كاظمه. ويمكن أن يكون بوت المراقب: فتصلك كل التنبيهات، من كاظمه وحارسها والمراقب، في محادثة واحدة. ويرسل الحارس عبره أيضًا.",
     },
     "settings.alerts.bot_token": {"en": "Alerts bot token", "ar": "رمز بوت التنبيهات"},
     "settings.alerts.bot_token_hint": {
@@ -86,8 +86,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "With a separate alerts bot, the guard pages from it, to the alerts chat above.",
         "ar": "مع بوت تنبيهات منفصل، يرسل الحارس عبره إلى محادثة التنبيهات أعلاه.",
     },
-    "settings.alerts.route_discord": {"en": "The Discord channel Kazma posts to", "ar": "قناة Discord التي ينشر فيها كاظمه"},
-    "settings.alerts.route_slack": {"en": "The Slack channel Kazma posts to", "ar": "قناة Slack التي ينشر فيها كاظمه"},
+    "settings.alerts.route_discord": {"en": "The Discord channel Kazma posts to", "ar": "قناة Discord التي تنشر فيها كاظمه"},
+    "settings.alerts.route_slack": {"en": "The Slack channel Kazma posts to", "ar": "قناة Slack التي تنشر فيها كاظمه"},
     "settings.alerts.test_alert_failed": {
         "en": "Not delivered to {routes}: its Test button (Providers & Connectors) says why.",
         "ar": "لم يصل إلى {routes}: زر «اختبار» الخاص به (المزوّدون والموصلات) يوضح السبب.",
@@ -104,7 +104,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.alerts.guard_title": {"en": "The guard's pager", "ar": "منبّه الحارس"},
     "settings.alerts.guard_sub": {
         "en": "Pages you on Telegram when Kazma itself is down.",
-        "ar": "يُرسل إليك عبر Telegram حين يتوقف كاظمه نفسه.",
+        "ar": "يُرسل إليك عبر Telegram حين تتوقف كاظمه نفسها.",
     },
     "settings.alerts.guard_bot": {"en": "Bot", "ar": "البوت"},
     "settings.alerts.guard_bot_ready": {"en": "Kazma's Telegram bot", "ar": "بوت كاظمه في Telegram"},
@@ -153,7 +153,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "settings.alerts.guard_test_no_guard": {
         "en": "Kazma was not started by its guard, so nothing can send the test page. Start Kazma through its guard.",
-        "ar": "لم يشغّل الحارسُ كاظمه، فلا شيء يرسل الرسالة التجريبية. شغّل كاظمه عبر حارسه.",
+        "ar": "لم يشغّل الحارسُ كاظمه، فلا شيء يرسل الرسالة التجريبية. شغّل كاظمه عبر حارسها.",
     },
     "settings.alerts.guard_test_silent": {
         "en": "The guard is not running (no heartbeat for a minute).",
@@ -196,7 +196,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.alerts.watch_setup_hint": {
         "en": "No Kazma Watch yet? Run this on the computer Kazma runs on: it puts one on your Cloudflare "
               "account (the free plan is enough) and pairs this install with it.",
-        "ar": "ليس لديك Kazma Watch بعد؟ شغّل هذا الأمر على الجهاز الذي يعمل عليه كاظمه: يضع واحدًا في حسابك على "
+        "ar": "ليس لديك Kazma Watch بعد؟ شغّل هذا الأمر على الجهاز الذي تعمل عليه كاظمه: يضع واحدًا في حسابك على "
               "Cloudflare (تكفي الخطة المجانية) ويربط هذا التثبيت به.",
     },
     "settings.alerts.watch_token": {"en": "Pairing token", "ar": "رمز الربط"},
@@ -337,7 +337,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.alerts.recent_title": {"en": "Recent alerts", "ar": "التنبيهات الأخيرة"},
     "settings.alerts.recent_sub": {
         "en": "The last 7 days, from Kazma, its guard and Kazma Watch.",
-        "ar": "آخر 7 أيام، من كاظمه وحارسه والمراقب.",
+        "ar": "آخر 7 أيام، من كاظمه وحارسها والمراقب.",
     },
     "settings.alerts.refresh": {"en": "Refresh", "ar": "تحديث"},
     "settings.alerts.recent_failed": {

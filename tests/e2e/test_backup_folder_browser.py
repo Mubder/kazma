@@ -126,7 +126,7 @@ def test_the_backup_folder_in_a_browser(tmp_path) -> None:
                 assert ar.evaluate("document.documentElement.dir") == "rtl"
                 assert ar.locator("#backup-folder h3").inner_text() == "نسخة على قرص آخر"
                 _choose_with_the_picker(ar, drive, "KazmaBackups")
-                _save_and_test(ar, ready_words="تنشئ النسخة الاحتياطية التالية", test_words="يستطيع كاظمه الكتابة فيه")
+                _save_and_test(ar, ready_words="تنشئ النسخة الاحتياطية التالية", test_words="تستطيع كاظمه الكتابة فيه")
                 _shot(ar, "ar-ready")
             finally:
                 browser.close()

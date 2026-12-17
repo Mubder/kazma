@@ -137,7 +137,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Ingest single page",
     },
     "knowledge.intro": {
-        "ar": "أشر إلى موقع توثيق (مثل واجهة Meta WhatsApp) ليقوم كاظمه بابتلاع شجرة الصفحات دفعة واحدة. بعدها يستند الوكيل إلى المحتوى ويستشهد بمصادره عند طرح أسئلتك.",
+        "ar": "أشر إلى موقع توثيق (مثل واجهة Meta WhatsApp) لتقوم كاظمه بابتلاع شجرة الصفحات دفعة واحدة. بعدها يستند الوكيل إلى المحتوى ويستشهد بمصادره عند طرح أسئلتك.",
         "en": "Point Kazma at a documentation site (e.g. the Meta WhatsApp Cloud API) and it ingests the whole tree once. The agent then reasons over the corpus and cites sources when you ask questions.",
     },
     "knowledge.keyword_only": {
@@ -482,7 +482,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "knowledge.err.kb_library_limit": {
         "en": "Kazma holds as many libraries as it can. Delete a library you no longer need to add another.",
-        "ar": "بلغ كاظمه الحد الأقصى لعدد المكتبات. احذف مكتبة لم تعد تحتاجها لتضيف أخرى.",
+        "ar": "بلغت كاظمه الحد الأقصى لعدد المكتبات. احذف مكتبة لم تعد تحتاجها لتضيف أخرى.",
     },
     "knowledge.err.kb_space_library_limit": {
         "en": "This space holds as many libraries as its limit allows ({limit}). Delete a library it "
@@ -804,7 +804,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "knowledge.reason.too_large": {
         "en": 'larger than Kazma reads',
-        "ar": 'أكبر مما يقرؤه كاظمه',
+        "ar": 'أكبر مما تقرؤه كاظمه',
     },
     "knowledge.reason.removed": {
         "en": 'the site no longer has it; its text left the library',
@@ -848,7 +848,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "knowledge.reason.unreadable": {
         "en": 'a format Kazma cannot read',
-        "ar": 'صيغة لا يقرؤها كاظمه',
+        "ar": 'صيغة لا تقرؤها كاظمه',
     },
     "knowledge.reason.incomplete": {
         "en": 'the page could not be read completely',
@@ -876,7 +876,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "knowledge.hint.login": {
         "en": 'Kazma does not sign in to sites.',
-        "ar": 'لا يسجل كاظمه الدخول إلى المواقع.',
+        "ar": 'لا تسجل كاظمه الدخول إلى المواقع.',
     },
     "knowledge.hint.gone": {
         "en": 'The link is stale; nothing to fix.',
@@ -900,7 +900,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "knowledge.hint.site_refusing": {
         "en": 'Kazma stops rather than hammer a site that refuses it. Resume later, or open the site in a browser to check it is up.',
-        "ar": 'يتوقف كاظمه بدلاً من إلحاح الطلبات على موقع يرفضه. استأنف لاحقاً، أو افتح الموقع في المتصفح للتحقق من عمله.',
+        "ar": 'تتوقف كاظمه بدلاً من إلحاح الطلبات على موقع يرفضه. استأنف لاحقاً، أو افتح الموقع في المتصفح للتحقق من عمله.',
     },
     "knowledge.hint.server_error": {
         "en": 'Try again later with Refresh.',
@@ -912,15 +912,15 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "knowledge.hint.network": {
         "en": 'Kazma tried again and the connection still failed; check the internet connection, then Refresh.',
-        "ar": 'أعاد كاظمه المحاولة وما زال الاتصال يفشل؛ تحقق من الاتصال بالإنترنت ثم حدّث.',
+        "ar": 'أعادت كاظمه المحاولة وما زال الاتصال يفشل؛ تحقق من الاتصال بالإنترنت ثم حدّث.',
     },
     "knowledge.hint.blocked_address": {
         "en": 'Kazma never crawls private addresses; if the site is public, Refresh once the network is back.',
-        "ar": 'لا يزحف كاظمه إلى العناوين الخاصة أبداً؛ إن كان الموقع عاماً فحدّث عند عودة الشبكة.',
+        "ar": 'لا تزحف كاظمه إلى العناوين الخاصة أبداً؛ إن كان الموقع عاماً فحدّث عند عودة الشبكة.',
     },
     "knowledge.hint.bot_wall": {
         "en": 'Kazma does not solve bot checks.',
-        "ar": 'لا يحل كاظمه فحوص الروبوتات.',
+        "ar": 'لا تحل كاظمه فحوص الروبوتات.',
     },
     "knowledge.hint.no_text": {
         "en": 'The page may be empty or built entirely by scripts.',

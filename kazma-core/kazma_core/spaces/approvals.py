@@ -332,7 +332,7 @@ def own_click_refusal(lang: str = "en") -> str | None:
     names ="، ".join(_name(registry, a) for a in approvers) if lang == "ar" else ", ".join(
         _name(registry, a) for a in approvers)
     if lang == "ar":
-        return (f"منشوراتك على X تحتاج موافقة {names}: اطلب من كاظمه في المحادثة أن ينشر أو يحذف، "
+        return (f"منشوراتك على X تحتاج موافقة {names}: اطلب من كاظمه في المحادثة أن تنشر أو تحذف، "
                 f"فيجيب {names} على البطاقة.")
     return (f"Your posts on X need {names}'s approval: ask Kazma in chat to post or delete it, "
             f"and {names} answers the card.")

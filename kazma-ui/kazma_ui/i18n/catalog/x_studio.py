@@ -403,11 +403,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "x_studio.case_normal": {"en": "Standard priority", "ar": "أولوية عادية"},
     "x_studio.case_due": {"en": "Due", "ar": "الموعد"},
     "x_studio.reading": {
-        "ar": "ما زال كاظمه يقرأ إشارات أقدم، فربما طلب أحد إيقاف الردود. يمكن اعتماد الردود بعد أن ينتهي.",
+        "ar": "ما زالت كاظمه تقرأ إشارات أقدم، فربما طلب أحد إيقاف الردود. يمكن اعتماد الردود بعد أن تنتهي.",
         "en": "Kazma is still reading older mentions, in case someone asked to stop. Replies can be approved once it has finished.",
     },
     "x_studio.reading_stopped": {
-        "ar": "توقف كاظمه عن قراءة الإشارات الأقدم منذ أكثر من ساعة. لا يمكن اعتماد الردود حتى تُقرأ.",
+        "ar": "توقفت كاظمه عن قراءة الإشارات الأقدم منذ أكثر من ساعة. لا يمكن اعتماد الردود حتى تُقرأ.",
         "en": "Kazma stopped reading older mentions over an hour ago. Replies cannot be approved until they are read.",
     },
     "x_studio.read_rest": {"en": "Read the rest now", "ar": "اقرأ الباقي الآن"},
@@ -682,11 +682,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "@{who} summoned",
     },
     "x_studio.kazma_replied": {
-        "ar": "ردّ كاظمه",
+        "ar": "ردّت كاظمه",
         "en": "Kazma replied",
     },
     "x_studio.kazma_no_reply": {
-        "ar": "لم يردّ كاظمه",
+        "ar": "لم تردّ كاظمه",
         "en": "Kazma did not reply",
     },
     "x_studio.status_awaiting_approval": {

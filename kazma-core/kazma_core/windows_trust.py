@@ -81,13 +81,13 @@ WORDS: dict[str, dict[str, str]] = {
         "en": "Smart App Control is on: Windows checks each program and library before it runs, "
               "and Kazma works with it.",
         "ar": "التحكم الذكي في التطبيقات مفعّل: يفحص Windows كل برنامج ومكتبة قبل تشغيلها، "
-              "ويعمل كاظمه معه.",
+              "وتعمل كاظمه معه.",
     },
     "state.evaluation": {
         "en": "Smart App Control is learning how this PC is used before it starts checking files; "
               "Kazma works with it either way.",
         "ar": "التحكم الذكي في التطبيقات يتعرّف على طريقة استخدام هذا الجهاز قبل أن يبدأ فحص الملفات، "
-              "ويعمل كاظمه معه في الحالتين.",
+              "وتعمل كاظمه معه في الحالتين.",
     },
     "state.off": {
         "en": "Smart App Control is not checking files on this PC.",
@@ -100,17 +100,17 @@ WORDS: dict[str, dict[str, str]] = {
     ALTERNATIVE: {
         "en": "{part}: Windows checked it and did not allow it on this PC, so Kazma uses the signed "
               "alternative ({alt}). Everything works.",
-        "ar": "{part}: فحصه Windows ولم يسمح به على هذا الجهاز، فاستخدم كاظمه البديل الموقَّع "
+        "ar": "{part}: فحصه Windows ولم يسمح به على هذا الجهاز، فاستخدمت كاظمه البديل الموقَّع "
               "({alt}). كل شيء يعمل.",
     },
     PREFERRED: {
         "en": "{part}: while Windows checks each file, Kazma uses the signed one ({alt}). Everything works.",
-        "ar": "{part}: بينما يفحص Windows كل ملف، يستخدم كاظمه النسخة الموقَّعة ({alt}). كل شيء يعمل.",
+        "ar": "{part}: بينما يفحص Windows كل ملف، تستخدم كاظمه النسخة الموقَّعة ({alt}). كل شيء يعمل.",
     },
     NOT_NEEDED: {
         "en": "{part}: not needed here: Kazma reaches its own engine through Microsoft's wsl.exe and "
               "the engine's own Docker. Everything works.",
-        "ar": "{part}: لا حاجة إليه هنا: يصل كاظمه إلى محركه عبر wsl.exe من Microsoft "
+        "ar": "{part}: لا حاجة إليه هنا: تصل كاظمه إلى محركها عبر wsl.exe من Microsoft "
               "وDocker الخاص بالمحرك. كل شيء يعمل.",
     },
     WAITS: {

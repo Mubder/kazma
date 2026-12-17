@@ -61,7 +61,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Nothing scheduled. New tasks and X posts appear here — from this page or from chat.",
     },
     "scheduled.hint": {
-        "ar": "كل ما سيشغّله كاظمه أو ينشره مستقبلًا — مهام مجدولة ومنشورات إكس المجدولة. أدرها هنا أو في المحادثة؛ يبقيان متزامنين.",
+        "ar": "كل ما ستشغّله كاظمه أو تنشره مستقبلًا — مهام مجدولة ومنشورات إكس المجدولة. أدرها هنا أو في المحادثة؛ يبقيان متزامنين.",
         "en": "Everything Kazma will run or post in the future — cron tasks and scheduled X posts. Manage them here or in chat; both stay in sync.",
     },
     "scheduled.kind_task": {
@@ -277,7 +277,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Reminder: sends this text as written",
     },
     "scheduled.kind_opt_task": {
-        "ar": "مهمة للوكيل: ينفّذها كاظمه ويرسل الجواب",
+        "ar": "مهمة للوكيل: تنفّذها كاظمه وترسل الجواب",
         "en": "Agent task: Kazma runs it and sends the answer",
     },
     "scheduled.tools_label": {
@@ -499,7 +499,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Could not load X activity",
     },
     "scheduled.x_activity_hint": {
-        "ar": "كل طلب أرسله كاظمه إلى إكس — منشورات وردود وحذف. اضغط صفًا لقراءة النص.",
+        "ar": "كل طلب أرسلته كاظمه إلى إكس — منشورات وردود وحذف. اضغط صفًا لقراءة النص.",
         "en": "Every X API call Kazma made — posts, replies, deletions. Click a row to read the tweet.",
     },
     "scheduled.x_booked": {

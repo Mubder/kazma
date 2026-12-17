@@ -32,7 +32,7 @@ def install_config_error_handler(app: FastAPI) -> None:
         # never kept as plaintext (config_store._vault_scope_refusals): the
         # page says why, in the person's language.
         if current_language() == "ar":
-            detail = ("لم يُحفظ: مفتاح KAZMA_VAULT_KEY ليس مفتاح خزنة هذا التثبيت، فلا يحفظ كاظمه به أي سر "
+            detail = ("لم يُحفظ: مفتاح KAZMA_VAULT_KEY ليس مفتاح خزنة هذا التثبيت، فلا تحفظ كاظمه به أي سر "
                       "ولم يتغيّر شيء. الأمر `kazma vault check-key` يبيّن ما يفتحه المفتاح.")
         else:
             detail = ("Not saved: KAZMA_VAULT_KEY is not this install's vault key, so Kazma saves no secret with "

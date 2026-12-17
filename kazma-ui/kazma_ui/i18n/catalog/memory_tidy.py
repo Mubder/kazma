@@ -8,7 +8,7 @@ from __future__ import annotations
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
     # ── The section ──
-    "memory.tidy.title": {"en": "Let Kazma propose a tidy-up", "ar": "دع كاظمه يقترح ترتيبًا"},
+    "memory.tidy.title": {"en": "Let Kazma propose a tidy-up", "ar": "دع كاظمه تقترح ترتيبًا"},
     "memory.tidy.intro": {
         "en": "Kazma's model reads your memory and proposes clean-ups: what kind each thing is, the main things "
               "in your life, links that are missing, duplicates, clutter and secrets. Nothing changes until you "

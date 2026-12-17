@@ -1144,7 +1144,7 @@ def test_each_chat_apps_card_lists_every_form_and_no_example(mem, platform, lang
     assert "✓ عمر — 1" in text and "○ بعمر — 1" in text
     assert "الكابتن" not in text and "ثمانين" not in text
     # A memory forgotten takes its message's facts: the card says so.
-    assert ("takes with it the facts" if lang == "en" else "الحقائق التي تعلّمها") in text
+    assert ("takes with it the facts" if lang == "en" else "الحقائق التي تعلّمتها") in text
     assert ("deny, and tell Kazma which forms" if lang == "en" else "أي الصيغ يُنسى") in text
 
 

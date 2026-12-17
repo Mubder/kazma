@@ -38,7 +38,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "runs.outcome_expired": {"en": "Expired unanswered", "ar": "انتهت مدته دون رد"},
     "runs.outcome_interrupted": {
         "en": "Kazma stopped while the action ran; check the run before acting again.",
-        "ar": "توقف كاظمه أثناء تنفيذ الإجراء؛ تحقّق من العمل قبل أن تتخذ إجراءً آخر.",
+        "ar": "توقفت كاظمه أثناء تنفيذ الإجراء؛ تحقّق من العمل قبل أن تتخذ إجراءً آخر.",
     },
     "runs.automatic": {"en": "Kazma's automatic first step", "ar": "الخطوة الأولى التلقائية من كاظمه"},
     # What a run judged dead is, for a kind that says it its own way
@@ -103,7 +103,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "runs.message_before_start": {
         "en": "No message: it ended before Kazma started watching",
-        "ar": "بلا رسالة: انتهى قبل أن يبدأ كاظمه المراقبة",
+        "ar": "بلا رسالة: انتهى قبل أن تبدأ كاظمه المراقبة",
     },
     "runs.message_kept_in_space": {
         "en": "No message: it stays in its space",
@@ -117,8 +117,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "runs.runbooks_hint": {
         "en": "Each one is off until you switch it on. Kazma takes at most one such step per piece of "
               "work a day, never on work whose effects are unknown, and then tells you what it did.",
-        "ar": "كل منها متوقف حتى تشغّله. يتخذ كاظمه خطوة واحدة على الأكثر لكل عمل في اليوم، ولا يتخذها "
-              "أبدًا على عمل آثاره غير معروفة، ثم يخبرك بما فعل.",
+        "ar": "كل منها متوقف حتى تشغّله. تتخذ كاظمه خطوة واحدة على الأكثر لكل عمل في اليوم، ولا تتخذها "
+              "أبدًا على عمل آثاره غير معروفة، ثم تخبرك بما فعلت.",
     },
     "runs.runbook.swarm_task.failed": {
         "en": "Retry a failed swarm task that changed nothing outside Kazma",

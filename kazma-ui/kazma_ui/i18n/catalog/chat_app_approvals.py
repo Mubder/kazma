@@ -215,7 +215,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     # Telegram, at most 200 characters with both languages in it.
     "gateway.press.account_disabled": {
         "en": "Your Kazma account is disabled. Ask whoever runs this Kazma.",
-        "ar": "حسابك في كاظمه معطّل. اسأل من يدير كاظمه هذا.",
+        "ar": "حسابك في كاظمه معطّل. اسأل من يدير كاظمه هذه.",
     },
     "gateway.press.chat_apps_off": {
         "en": "Chat apps is off for you. The admin turns it on in Settings → People.",
@@ -275,7 +275,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": ("This approval cannot be answered: the person it is for ({name}) can no longer act in this "
                "space. Kazma closes it as denied, and nothing it asked for runs."),
         "ar": ("لا يمكن الإجابة عن طلب الموافقة هذا: صاحبه ({name}) لم يعد قادرًا على العمل في هذه المساحة. "
-               "يغلقه كاظمه مرفوضًا، ولا يُنفَّذ شيء مما طلبه."),
+               "تغلقه كاظمه مرفوضًا، ولا يُنفَّذ شيء مما طلبه."),
     },
     "gateway.hitl.identity_unavailable": {
         "en": "Approval remains paused: who answers it cannot be read right now. Try again in a moment.",
@@ -352,7 +352,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "gateway.hitl.restart_continues": {
         "en": "↻ Kazma restarted while it worked on your request; it continues now.",
-        "ar": "↻ أُعيد تشغيل كاظمه أثناء عمله على طلبك؛ يتابع الآن.",
+        "ar": "↻ أُعيد تشغيل كاظمه أثناء عملها على طلبك؛ تتابع الآن.",
     },
     "gateway.hitl.continue_failed": {
         "en": "Continuing it failed; send your request again.",
