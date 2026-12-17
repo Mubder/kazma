@@ -176,3 +176,65 @@ def test_the_agents_tool_says_the_search_could_not_run(api):  # noqa: F811
     said = asyncio.run(search(query="توقيع", library="api"))
     assert said.startswith("Error:") and "not an empty result" in said
     assert "No knowledge hits" not in said
+
+
+# ── a model switch never mixes two embedders in one search ───────────────
+
+
+class _Other(_Words):
+    """Another model of the same size: its own name, its own directions."""
+
+    _model_name = "other-embedder"
+
+    def encode(self, text: str) -> list[float]:
+        return list(reversed(super().encode(text)))
+
+
+def test_a_saved_model_reaches_every_library_and_one_search_never_mixes_them(vectors, monkeypatch):
+    from kazma_core.memory import embedder as embedder_module
+
+    store, index = vectors
+    _seed(store, "older")
+    index.backfill_vectors(time_budget_s=30)
+    assert index.search_sync("webhook signatures", "older")  # its store is open, with the first model
+
+    # The owner saves another embedding model (Settings: the shared one is let go).
+    other = _Other()
+    monkeypatch.setattr(vsg, "get_encoder", lambda model_name=None: other)
+    embedder_module.reset_embedder()
+    _seed(store, "newer")
+    index.backfill_vectors(time_budget_s=30)
+    wanted = vsg.embedder_identity(other)
+    assert {index._vector_store_for(lib).identity for lib in ("older", "newer")} == {wanted}
+
+    asked: list[tuple[str, list[float]]] = []
+    for lib in ("older", "newer"):
+        collection = index._vector_store_for(lib)._collection
+        real = collection.query
+
+        def spy(query_embeddings, n_results, where=None, _lib=lib, _real=real):
+            asked.append((_lib, list(query_embeddings[0])))
+            return _real(query_embeddings, n_results, where=where)
+
+        monkeypatch.setattr(collection, "query", spy)
+    question = "webhook signatures"
+    assert index.search_all_sync(question, ["older", "newer"])
+    expected = vsg._unit(other.encode(question))
+    assert [lib for lib, _v in asked] == ["older", "newer"]
+    assert all(vector == pytest.approx(expected) for _lib, vector in asked)
+    # Every vector is the new model's after the pass: nothing of the old one is compared.
+    for lib in ("older", "newer"):
+        tags = {meta.get("model") for _v, _d, meta in index._vector_store_for(lib)._collection.rows.values()}
+        assert tags == {wanted}
+
+
+def test_a_store_keeps_its_model_while_none_was_let_go(vectors, monkeypatch):
+    """The other side: a patched encoder alone (no model saved) changes
+    nothing an open store holds -- a store follows the shared embedder's
+    activation, not every call to it."""
+    store, index = vectors
+    _seed(store, "older")
+    index.backfill_vectors(time_budget_s=30)
+    first = index._vector_store_for("older").identity
+    monkeypatch.setattr(vsg, "get_encoder", lambda model_name=None: _Other())
+    assert index._vector_store_for("older").identity == first

@@ -807,16 +807,19 @@ class KnowledgeIndex:
         embedder made -- a keyword-only candidate is measured by its stored
         vector too -- every meaning score the searches saw (the question's
         background, :func:`_question_background`), and the layers that
-        failed. The question is embedded once, whatever the number of
-        libraries. Raises :class:`KnowledgeSearchUnavailable` when a layer
-        failed and none answered.
+        failed. The question is embedded once per embedder, whatever the
+        number of libraries: each library is searched with a question vector
+        its own embedder made, and only its vectors that embedder made
+        (KB-E03) -- never a vector of one model against another's.
+        Raises :class:`KnowledgeSearchUnavailable` when a layer failed and
+        none answered.
         """
         layers: dict[str, list[tuple[str, float]]] = {}
         sims: dict[str, float] = {}
         dense: list[float] = []
         failed: list[str] = []
         answered = False
-        qvec: list[float] | None = None
+        qvecs: dict[str, list[float] | None] = {}
         for lib_id in library_ids:
             lexical = self._keyword_layer(query, lib_id, limit * _CANDIDATES_PER_HIT, failed)
             answered = answered or lexical is not None
@@ -825,8 +828,9 @@ class KnowledgeIndex:
             vs = self._vector_store_for(lib_id)
             if vs.available:
                 identity = vs.identity
-                if qvec is None:
-                    qvec = vs.encode_query(query)
+                if identity not in qvecs:
+                    qvecs[identity] = vs.encode_query(query)
+                qvec = qvecs[identity]
                 try:
                     if not qvec:
                         raise RuntimeError("the embedder made no vector of the question")

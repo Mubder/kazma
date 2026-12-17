@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from kazma_core.memory import chroma_local
-from kazma_core.memory.embedder import get_embedder
+from kazma_core.memory.embedder import embedder_generation, get_embedder
 
 __all__ = [
     "KEPT_METADATA",
@@ -583,6 +583,8 @@ class VectorStore:
         self._client: Any = None
         self._ready: bool = False
         self._model: Any | None = None
+        #: The embedder generation ``_model`` belongs to (:func:`embedder_generation`).
+        self._model_generation: int | None = None
         self._failed_at: float | None = None
         self._space: str = _SPACE
         self._dim: int | None = None  # the size this collection's vectors are
@@ -628,7 +630,7 @@ class VectorStore:
             return False
         try:
             self._client = _shared_client(self._persist_dir)
-            self._model = get_encoder()
+            self._take_model()
             # Every write and search passes its own vectors, so the collection
             # needs no embedding function (Chroma would otherwise attach its
             # default model, and it is deprecating custom wrappers without a
@@ -665,11 +667,26 @@ class VectorStore:
                            self._collection_name, exc)
             return False
 
+    def _take_model(self) -> None:
+        """Hold the shared embedder of now (its generation read first: a
+        switch in between is taken at the next use)."""
+        generation = embedder_generation()
+        self._model = get_encoder()
+        self._model_generation = generation
+
     @property
     def available(self) -> bool:
-        """Whether the vector store is ready for queries."""
+        """Whether the vector store is ready for queries. A store holding
+        an embedder that was let go since (a saved embedding model) takes
+        the new one here, so every store writes and searches with the one
+        active model -- never one with the old model and one with the new."""
         with _gate(self._key).shared():
-            return self._ensure_client() and self._model is not None
+            if not self._ensure_client():
+                return False
+            if self._model_generation != embedder_generation():
+                self._take_model()
+                self._one_model = self._mixed_seen = None
+            return self._model is not None
 
     @property
     def identity(self) -> str:

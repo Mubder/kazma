@@ -485,9 +485,9 @@ def _spy_where(monkeypatch) -> list[Any]:
     seen: list[Any] = []
     real_query = vsg.VectorStore.query
 
-    def query(self, text, limit=10, where=None, tenant_id=None, *, embedding=None):
+    def query(self, text, limit=10, where=None, tenant_id=None, *, embedding=None, **kw):
         seen.append(where)
-        return real_query(self, text, limit=limit, where=where, tenant_id=tenant_id, embedding=embedding)
+        return real_query(self, text, limit=limit, where=where, tenant_id=tenant_id, embedding=embedding, **kw)
 
     monkeypatch.setattr(vsg.VectorStore, "query", query)
     return seen
