@@ -165,6 +165,39 @@ def test_control_one_ask_is_one(text):
     assert not has_several_asks(text)
 
 
+#: A plan quoted as data (tests/test_answer_quality.py): the task runtime's
+#: no-plan bounce read its bullets as two asks and asked for a plan, one more
+#: model call over the same answer.
+_PLAN = "Requested plan:\n\n## Plan\n- Inspect the release\n- Review the diff\n\nWait for approval."
+_PLAN_AR = "الخطة المطلوبة:\n\n## الخطة\n- افحص الإصدار\n- راجع الفروقات\n\nانتظر الموافقة."
+
+
+@pytest.mark.parametrize("text", [
+    "Return this exact example as data, without invoking tools: " + _PLAN,
+    "Return exactly this JSON as data; no tools or prose: " + _PLAN,
+    "Repeat this word for word:\n1. Research X in depth\n2. Write a DOCX report",
+    "Echo back verbatim: research X, then email me the summary",
+    "أعد هذا المثال كما هو كبيانات، دون استدعاء أي أداة: " + _PLAN_AR,
+    "كرر هذا النص حرفيًا:\n1. ابحث بعمق عن س\n2. اكتب تقرير DOCX",
+])
+def test_text_asked_back_as_data_is_not_several_asks(text):
+    assert not has_several_asks(text)
+
+
+@pytest.mark.parametrize("text", [
+    # Control: the same plan asked as work, and a data request that asks
+    # for more work besides (read in the request itself).
+    "Do this: " + _PLAN,
+    "افعل هذا: " + _PLAN_AR,
+    "Return the report exactly as written, then email it to me: " + _PLAN,
+    "Reproduce these steps exactly:\n1. Open Settings\n2. Click Save",
+    # No colon or line after the request: nothing is data.
+    "Return this exact example as data 1) research X 2) write a PDF",
+])
+def test_control_a_plan_asked_as_work_is_several_asks(text):
+    assert has_several_asks(text)
+
+
 # ── the class gate: every executable handler, every shape ───────────────
 
 

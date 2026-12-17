@@ -49,6 +49,39 @@ _THEN_RE = re.compile(
     r"|لما\s+تخلص|بعد\s+ما\s+تخلص|و?[أا]خير[اًا]+)(?![\w])",
     re.IGNORECASE,
 )
+# A request to hand text back as it is: "Return this exact example as data:
+# <text>", "Repeat this word for word: <text>", "أعد هذا المثال كما هو: <text>".
+# The text after it is the person's data, not their asks: a bulleted plan
+# quoted there was read as two asks, and the task runtime's no-plan bounce
+# sent the model back to plan it (one more model call, the same answer).
+# Both are needed: a verb that hands text back, and a word that says it goes
+# back as it is ("reproduce these steps exactly" is work, so not that verb).
+_HAND_BACK_RE = re.compile(
+    r"\b(?:return|repeat|echo|output|give\s+(?:me\s+)?back|send\s+(?:it\s+)?back|reply\s+with|respond\s+with)\b"
+    r"|(?<![\w])(?:أعد|أعِد|اعد|أرجع|ارجع|كرر|كرّر|ردد|ردّد)(?![\w])",
+    re.IGNORECASE,
+)
+_AS_IT_IS_RE = re.compile(
+    r"\b(?:as\s+(?:data|is|written|given)|verbatim|word\s+for\s+word|unchanged|exact|exactly)\b"
+    r"|(?<![\w])(?:كما\s+(?:هو|هي|ورد|وردت)|حرفي[اًا]*|بالحرف|كبيانات|بنصه|بنصها"
+    r"|(?:بدون|دون|من\s+غير)\s+تغيير)(?![\w])",
+    re.IGNORECASE,
+)
+
+
+def _asking_part(text: str) -> str:
+    """The part of *text* that asks. For a request to hand text back as it
+    is (:data:`_HAND_BACK_RE` and :data:`_AS_IT_IS_RE` in its first line, up
+    to its colon), the request alone: what follows is data. Else all of it."""
+    cut = len(text)
+    for mark in (":", "\n"):
+        at = text.find(mark)
+        if 0 <= at < cut:
+            cut = at
+    lead = text[:cut]
+    if cut < len(text) and _HAND_BACK_RE.search(lead) and _AS_IT_IS_RE.search(lead):
+        return lead
+    return text
 
 
 def has_several_asks(text: str) -> bool:
@@ -57,9 +90,11 @@ def has_several_asks(text: str) -> bool:
     Two list items (at a line's start or numbered inside a sentence), or
     asks chained with "then" / ثم. A false yes only sends the turn to the
     normal loop, which does every kind of work; a false no lets a shortcut
-    end the turn with work undone, so the test leans to yes.
+    end the turn with work undone, so the test leans to yes. Text the
+    person asks to have handed back as it is is data: only the request
+    itself is read (:func:`_asking_part`).
     """
-    t = (text or "").strip()
+    t = _asking_part((text or "").strip())
     if not t:
         return False
     # The larger count, never the sum: "1) x" at a line's start is both.

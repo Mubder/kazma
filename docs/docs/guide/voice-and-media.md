@@ -173,6 +173,11 @@ it and falls back to OpenAI then Groq.
 > If STT is not configured (no key / disabled), an inbound voice note returns
 > a friendly fallback message instead of failing silently.
 
+Once [Spaces](spaces.md) is on, a voice note belongs to its sender's **Images and
+voice** switch (Settings → People), on every chat app: with it off the note is
+not downloaded or transcribed, the sender is told once in their language, and
+no reply of theirs is spoken.
+
 ---
 
 ## Media & attachments
