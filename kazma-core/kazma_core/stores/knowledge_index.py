@@ -858,17 +858,19 @@ class KnowledgeIndex:
             lexical = lexical or []
             semantic: list[tuple[str, float]] = []
             vs = self._vector_store_for(lib_id)
-            if vs.available:
-                identity = vs.identity
+            # One embedder for this library's part: the question is encoded,
+            # filtered and compared with the model pinned, whatever is saved
+            # in Settings meanwhile (KB-E03).
+            pin = vs.pin() if vs.available else None
+            if pin is not None:
+                identity = pin.identity
                 if identity not in qvecs:
-                    qvecs[identity] = vs.encode_query(query)
+                    qvecs[identity] = vs.encode_query(query, pin=pin)
                 qvec = qvecs[identity]
                 try:
                     if not qvec:
                         raise VectorSearchFailed("the embedder made no vector of the question")
-                    semantic = vs.query(
-                        query, limit=limit * _CANDIDATES_PER_HIT, embedding=qvec,
-                        where=self._model_filter(vs, identity), strict=True)
+                    semantic = self._meaning_layer(vs, pin, query, qvec, limit * _CANDIDATES_PER_HIT)
                     answered = True
                 except VectorSearchFailed as exc:
                     logger.info("[KnowledgeIndex] meaning search of %s failed: %s", lib_id, exc)
@@ -892,6 +894,24 @@ class KnowledgeIndex:
                 "Knowledge search could not run: the keyword index could not be read and meaning "
                 "search could not answer")
         return layers, sims, dense, failed
+
+    def _meaning_layer(self, vs: VectorStore, pin: Any, query: str, qvec: list[float], limit: int, *,
+                       also: dict[str, Any] | None = None) -> list[tuple[str, float]]:
+        """One collection's meaning candidates for *qvec*, made by the
+        *pin*'s model and compared only with vectors that model made: the
+        collection unfiltered while it holds that model's vectors alone
+        (:meth:`_model_filter`), read again with the model's filter when a
+        model was saved while it was read -- the new model's vectors may
+        have been written into it meanwhile. *also* narrows it further (a
+        document). Raises ``VectorSearchFailed``."""
+        conditions = [c for c in (self._model_filter(vs, pin.identity), also) if c]
+        where = conditions[0] if len(conditions) == 1 else {"$and": conditions} if conditions else None
+        found = vs.query(query, limit=limit, embedding=qvec, where=where, strict=True)
+        if pin.outdated() and not any("model" in c for c in conditions):
+            narrowed = [{"model": pin.identity}, *conditions]
+            where = narrowed[0] if len(narrowed) == 1 else {"$and": narrowed}
+            found = vs.query(query, limit=limit, embedding=qvec, where=where, strict=True)
+        return list(found)
 
     def _search_libraries(self, query: str, library_ids: list[str], limit: int) -> KnowledgeResults:
         """The candidates of *library_ids* that are about *query*, best first."""
@@ -972,13 +992,14 @@ class KnowledgeIndex:
         answered = False
         semantic: list[tuple[str, float]] = []
         vs = self._vector_store_for(library_id)
-        if vs.available:
-            conditions = [c for c in (self._model_filter(vs, vs.identity),) if c]
-            if document_id is not None:
-                conditions.append({"document_id": document_id})
-            where = conditions[0] if len(conditions) == 1 else {"$and": conditions} if conditions else None
+        pin = vs.pin() if vs.available else None  # one embedder for the question, its filter and its comparison
+        if pin is not None:
             try:
-                semantic = list(vs.query(query, limit=limit * 4, where=where, strict=True))
+                qvec = vs.encode_query(query, pin=pin)
+                if not qvec:
+                    raise VectorSearchFailed("the embedder made no vector of the question")
+                semantic = self._meaning_layer(vs, pin, query, qvec, limit * 4,
+                                               also={"document_id": document_id} if document_id is not None else None)
                 answered = True
             except VectorSearchFailed as exc:
                 logger.info("[KnowledgeIndex] meaning search of %s failed: %s", library_id, exc)
