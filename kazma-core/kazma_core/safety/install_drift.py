@@ -24,7 +24,8 @@ checks could commit its change), a file under its code folders the commit
 does not hold (its own ``.gitignore`` aside), a module or package at its top
 git does not track, a folder a test or lint run leaves there
 (``.pytest_cache``, ``.ruff_cache``, ...), a file of the base interpreter's
-tree that changed since this process first looked, and a file of the
+tree that changed since this process first looked (not its package and
+scripts folders when the server never loads from them), and a file of the
 server's environment (``.venv``) that is not as the record hashed it. Git is
 asked only what the commit holds, with no global or system configuration,
 no index lock and no fsmonitor. A file is read again when its size or time
@@ -519,17 +520,49 @@ def _interpreter_root() -> Path:
     return Path(sys.base_prefix).resolve()
 
 
+def _never_loaded(root: Path) -> set[str]:
+    """Folders of the base interpreter this server never loads from: its
+    package folders when none of them is on ``sys.path`` (an environment that
+    leaves the system's packages out, as the install's ``.venv`` does), and
+    then its scripts folder unless the interpreter itself lives there.
+    Live 2026-12-18: the owner installed a package for his own work into
+    that Python, and the watcher paged a change to Kazma that Kazma never
+    loads."""
+    import os
+    import sys
+    import sysconfig
+
+    def key(path: str) -> str:
+        return os.path.normcase(os.path.abspath(path))
+
+    base = str(root)
+    paths = sysconfig.get_paths(vars={"base": base, "platbase": base,
+                                      "installed_base": base, "installed_platbase": base})
+    on_path = {key(p) for p in sys.path if p}
+    packages = {key(paths[name]) for name in ("purelib", "platlib") if paths.get(name)}
+    if not packages or packages & on_path:
+        return set()
+    scripts = paths.get("scripts")
+    executable = getattr(sys, "_base_executable", "") or sys.executable
+    if scripts and key(scripts) != key(base) and key(os.path.dirname(executable)) != key(scripts):
+        packages.add(key(scripts))
+    return packages
+
+
 def _interpreter_changes() -> set[str]:
     """Files of the base interpreter's tree (its standard library, which the
     server runs) that changed since this process first looked: none are
-    reported on that first look, which is taken as the baseline."""
+    reported on that first look, which is taken as the baseline. Folders the
+    server never loads from (:func:`_never_loaded`) are not watched."""
     import os
 
     global _interpreter_seen
     root = _interpreter_root()
+    skipped = _never_loaded(root)
     now: dict[str, tuple[int, int]] = {}
     for folder, dirs, files in os.walk(root):
-        dirs[:] = [d for d in dirs if d != "__pycache__"]
+        dirs[:] = [d for d in dirs if d != "__pycache__"
+                   and os.path.normcase(os.path.abspath(os.path.join(folder, d))) not in skipped]
         for name in files:
             path = os.path.join(folder, name)
             try:
