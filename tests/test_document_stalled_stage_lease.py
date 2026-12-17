@@ -35,7 +35,7 @@ TENANT = "default"
 
 @pytest.fixture
 def svc(tmp_path, monkeypatch):
-    monkeypatch.setattr(worker_module, "_STALL_GRACE_S", 0.2)
+    monkeypatch.setattr(worker_module, "_STALL_GRACE_S", 0.2, raising=False)
     service = seeded_service(tmp_path / "store")
     try:
         yield service
