@@ -41,6 +41,9 @@ a library (the Web API, the agent's tool):
   (recheck 4, X1). The delete closes the library to new documents before
   it reads them, until its rows are gone: a document published after the
   read was removed with the library and its Documents record left behind.
+  The closure is a row of knowledge.db, so a publication of every process
+  is refused (recheck 5); one a dead process left is cleared once that
+  process is provably gone (``KnowledgeStore.closed_to_documents``).
 
 The Knowledge Library works on a single-operator install (decision D1,
 KB-S04): libraries, chunks and crawl jobs are not separated per user, so an

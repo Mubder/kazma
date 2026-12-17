@@ -217,7 +217,8 @@ STORES: dict[str, Store] = {
         ambiguous_name=True),
     "knowledge.db": Store(
         "the Knowledge Library: libraries, chunks and their keyword index "
-        "(in settings.db until 2026-10-14, Knowledge audit KB-E10)", "bundle"),
+        "(in settings.db until 2026-10-14, Knowledge audit KB-E10), and the closures "
+        "to new documents of the libraries being deleted", "bundle"),
     "rbac.db": Store("roles and permissions", "bundle"),
     "audit.db": Store("the audit log", "bundle", ambiguous_name=True),
     "security_audit.db": Store(
@@ -377,7 +378,9 @@ RETENTION: dict[str, str] = {
                      "old are removed (read_only_mode.drain_inbox)",
     "vault.db": "kept: the install's secrets, until removed",
     "settings.db": "kept: the settings",
-    "knowledge.db": "kept: the libraries, until the owner deletes one (a 1 GiB quota)",
+    "knowledge.db": "kept: the libraries, until the owner deletes one (a 1 GiB quota); a delete's "
+                    "closure to new documents goes with the library's rows, or when the delete stops, "
+                    "or once its process is provably gone (at open and at the next publication)",
     "rbac.db": "kept: roles and permissions",
     "audit.db": "kept: the audit log",
     "security_audit.db": "kept: retired, written by nothing",
@@ -869,7 +872,8 @@ SPACE_RULES: dict[str, SpaceRule] = {
         today="whole"),
     "knowledge.db": SpaceRule(
         "row",
-        why="a chunk belongs to its library, and the library carries the space id",
+        why="a chunk belongs to its library, and the library carries the space id; a delete's "
+            "closure to new documents is ids, a time and the process holding it",
         content={
             "knowledge_libraries": ("name", "description", "seed_url"),
             "knowledge_chunks": (

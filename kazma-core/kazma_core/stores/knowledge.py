@@ -52,6 +52,7 @@ import re
 import sqlite3
 import threading
 import time
+import uuid
 import zlib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -415,6 +416,14 @@ CREATE TABLE IF NOT EXISTS knowledge_pages_gone (
     PRIMARY KEY (library_id, source_url),
     FOREIGN KEY (library_id) REFERENCES knowledge_libraries(id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS knowledge_library_closures (
+    token       TEXT PRIMARY KEY,
+    library_id  TEXT NOT NULL,
+    generation  TEXT NOT NULL,
+    holder      TEXT NOT NULL,
+    since       TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_klc_library ON knowledge_library_closures(library_id, generation);
 """
 
 # The FTS index is derived data and is rebuilt in place by
@@ -508,11 +517,32 @@ def copies_lock(library_id: str) -> Any:
     return _COPIES_LOCKS[digest % len(_COPIES_LOCKS)]
 
 
-#: Library generations a delete in this process has closed to new documents
-#: (:meth:`KnowledgeStore.closed_to_documents`): (database, library,
-#: generation) -> how many deletes hold the closure.
-_CLOSED_TO_DOCUMENTS: dict[tuple[str, str, str], int] = {}
-_CLOSED_TO_DOCUMENTS_LOCK = threading.Lock()
+#: The closures to new documents a delete in this process holds open
+#: (:meth:`KnowledgeStore.closed_to_documents`), by token: added before its
+#: row is written and dropped after the row is removed. The rule is the row
+#: (``knowledge_library_closures``), for every process; this says only
+#: whether a row naming this process is still held, so one whose removal
+#: failed is cleared (:func:`_closure_left_behind`) without a restart.
+_CLOSURES_HELD: set[str] = set()
+_CLOSURES_LOCK = threading.Lock()
+
+
+def _closure_left_behind(token: str, holder: str) -> bool:
+    """Whether the delete that wrote a closure is provably over: its process
+    is gone -- the same install and host, the process ended or its pid now
+    another program's (``documents.admission.owner_state``, which matches
+    the start through ``process_start``) -- or it is this process and no
+    delete here holds it (its removal failed). A holder that cannot be
+    proven gone (another host or install, a process whose start cannot be
+    read) keeps the library closed: a library whose delete may still be
+    running is never opened; that library's next delete clears it."""
+    from kazma_core.documents.admission import owner_state
+
+    state = owner_state(holder)
+    if state == "self":
+        with _CLOSURES_LOCK:
+            return token not in _CLOSURES_HELD
+    return state == "dead"
 
 
 #: The holds of the copies locks this thread has open, innermost last
@@ -747,8 +777,6 @@ class KnowledgeStore:
         self._default = db_path is None
         self._db_path = Path(db_path or _default_db())
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
-        #: This database, as a delete's closure to new documents names it.
-        self._closure_db = str(self._db_path.resolve())
         self._conn: sqlite3.Connection | None = None
         self._lock = threading.Lock()
         #: The last FTS storage failure (a missing, locked or corrupt index),
@@ -763,6 +791,14 @@ class KnowledgeStore:
         except sqlite3.Error:
             logger.warning("[KnowledgeStore] the keyword-index purge a delete left due could not run at "
                            "open; the maintenance pass tries again", exc_info=True)
+        # A delete whose process died left its library closed to new
+        # documents: opened again once that process is provably gone.
+        try:
+            self.clear_closures_left_behind()
+        except sqlite3.Error:
+            logger.warning("[KnowledgeStore] the closures to new documents a stopped delete left could not "
+                           "be checked at open; the next document published into the library checks its own",
+                           exc_info=True)
 
     @property
     def path(self) -> Path:
@@ -1546,6 +1582,10 @@ class KnowledgeStore:
                     if not rows:
                         cur = conn.execute("DELETE FROM knowledge_libraries WHERE id = ?", (library_id,))
                         conn.execute("DELETE FROM knowledge_vector_status WHERE library_id = ?", (library_id,))
+                        # The closures to new documents go with the rows they
+                        # kept documents out of (closed_to_documents): a
+                        # process killed after this commit leaves none.
+                        conn.execute("DELETE FROM knowledge_library_closures WHERE library_id = ?", (library_id,))
                         conn.execute("COMMIT")
                         deleted = cur.rowcount > 0
                         break
@@ -1986,31 +2026,113 @@ class KnowledgeStore:
         removed with the library and its Documents record left behind --
         listed in a library that no longer exists, its own delete refused,
         put back by the restore reconcile into a library made again under
-        the id. Taken under the write lock, so no publication is between
-        the check and the closure; raises :class:`KnowledgeLibraryGone`
-        (nothing closed) when it is no longer that library. Held by this
-        process: one that dies leaves nothing closed."""
-        key = (self._closure_db, library_id, generation)
-        with self._lock:
-            conn = self._get_conn()
-            conn.execute("BEGIN IMMEDIATE")  # after every publication in flight, before any to come
-            try:
-                self._still_generation(conn, library_id, generation)
-                with _CLOSED_TO_DOCUMENTS_LOCK:
-                    _CLOSED_TO_DOCUMENTS[key] = _CLOSED_TO_DOCUMENTS.get(key, 0) + 1
-            finally:
-                conn.execute("ROLLBACK")  # nothing written
+        the id.
+
+        The closure is a row of the database (``knowledge_library_closures``:
+        the library, its generation and the process holding it), written in
+        a ``BEGIN IMMEDIATE`` transaction that checks the generation, so no
+        publication of any process is between the check and the closure;
+        raises :class:`KnowledgeLibraryGone` (nothing closed) when it is no
+        longer that library. Every process's publication reads the row
+        inside its own write transaction (the fifth re-check: a closure kept
+        in the deleting process let another process's publication through).
+        The row goes when the block ends, or with the library's rows in the
+        delete's last transaction (:meth:`delete_library`); one left by a
+        process that died, or by a removal that failed, is cleared once its
+        holder is provably gone (:func:`_closure_left_behind`: at the next
+        open, and by the next publication into the library)."""
+        from kazma_core.documents.admission import current_owner
+
+        token = uuid.uuid4().hex
+        holder = current_owner()  # read before the write lock: it may mint the install id
+        with _CLOSURES_LOCK:
+            _CLOSURES_HELD.add(token)  # before the row: never found unheld while this delete runs
+        closed = False
+        try:
+            with self._lock:
+                conn = self._get_conn()
+                conn.execute("BEGIN IMMEDIATE")  # after every publication in flight, before any to come
+                try:
+                    self._still_generation(conn, library_id, generation)
+                    conn.execute(
+                        """INSERT INTO knowledge_library_closures (token, library_id, generation, holder, since)
+                           VALUES (?, ?, ?, ?, ?)""",
+                        (token, library_id, str(generation), holder, _now_iso()))
+                    conn.execute("COMMIT")
+                    closed = True
+                finally:
+                    if conn.in_transaction:  # refused or failed: nothing closed
+                        conn.execute("ROLLBACK")
+        finally:
+            if not closed:
+                with _CLOSURES_LOCK:
+                    _CLOSURES_HELD.discard(token)
         try:
             yield
         finally:
-            with _CLOSED_TO_DOCUMENTS_LOCK:
-                held = _CLOSED_TO_DOCUMENTS.pop(key, 1) - 1
-                if held > 0:
-                    _CLOSED_TO_DOCUMENTS[key] = held
+            self._open_to_documents(token)
 
-    def _closed_to_documents(self, library_id: str, generation: str) -> bool:
-        with _CLOSED_TO_DOCUMENTS_LOCK:
-            return (self._closure_db, library_id, generation) in _CLOSED_TO_DOCUMENTS
+    def _open_to_documents(self, token: str) -> None:
+        """End one closure: its row first, then the hold. A removal that
+        fails leaves a row this process no longer holds, which the next
+        publication into the library or the next open clears."""
+        try:
+            with self._lock:
+                self._get_conn().execute("DELETE FROM knowledge_library_closures WHERE token = ?", (token,))
+        except sqlite3.Error:
+            logger.warning("[KnowledgeStore] a library delete's closure to new documents could not be removed; "
+                           "the next document published into the library clears it", exc_info=True)
+        finally:
+            with _CLOSURES_LOCK:
+                _CLOSURES_HELD.discard(token)
+
+    def _refuse_if_closed(self, conn: sqlite3.Connection, library_id: str, generation: str) -> None:
+        """Inside the caller's write transaction: raise
+        :class:`KnowledgeLibraryClosing` while a delete of the library made
+        at *generation* holds it closed to new documents
+        (:meth:`closed_to_documents`). Closures whose delete is provably
+        over (:func:`_closure_left_behind`) are removed in that transaction
+        instead, so a delete whose process died does not keep the library
+        closed until the next open."""
+        rows = conn.execute(
+            "SELECT token, holder FROM knowledge_library_closures WHERE library_id = ? AND generation = ?",
+            (library_id, generation)).fetchall()
+        if not rows:
+            return
+        left = [str(r[0]) for r in rows if _closure_left_behind(str(r[0]), str(r[1]))]
+        if len(left) < len(rows):
+            raise KnowledgeLibraryClosing(f"knowledge library {library_id!r} is being deleted")
+        conn.executemany("DELETE FROM knowledge_library_closures WHERE token = ?", [(t,) for t in left])
+        logger.warning("[KnowledgeStore] library %r was closed to new documents by %d delete(s) that ended "
+                       "without opening it again; it is open again", library_id, len(left))
+
+    def clear_closures_left_behind(self) -> int:
+        """Remove every closure to new documents whose delete is provably
+        over (:func:`_closure_left_behind`); run at every open. Returns how
+        many were removed. A closure whose holder may still be running stays."""
+        with self._lock:
+            rows = self._get_conn().execute("SELECT token, holder FROM knowledge_library_closures").fetchall()
+        left = [str(r[0]) for r in rows if _closure_left_behind(str(r[0]), str(r[1]))]
+        if left:
+            # A token is one closure and its holder never comes back, so the
+            # removal needs no transaction with the check.
+            with self._lock:
+                self._get_conn().executemany(
+                    "DELETE FROM knowledge_library_closures WHERE token = ?", [(t,) for t in left])
+            logger.warning("[KnowledgeStore] %d closure(s) to new documents left by a library delete that "
+                           "stopped were removed; those libraries take documents again", len(left))
+        return len(left)
+
+    def library_closures(self, library_id: str | None = None) -> list[dict[str, str]]:
+        """The closures to new documents in the database (of one library, or
+        of all), oldest first: ``library_id``, ``generation``, ``holder``
+        and ``since``."""
+        sql = ("SELECT library_id, generation, holder, since FROM knowledge_library_closures"
+               + (" WHERE library_id = ?" if library_id is not None else "") + " ORDER BY since, token")
+        with self._lock:
+            rows = self._get_conn().execute(sql, (library_id,) if library_id is not None else ()).fetchall()
+        return [{"library_id": str(r[0]), "generation": str(r[1]), "holder": str(r[2]), "since": str(r[3])}
+                for r in rows]
 
     def library_document_ids(self, library_id: str, *,
                              generation: str | None = None) -> list[tuple[str, str]]:
@@ -2267,9 +2389,7 @@ class KnowledgeStore:
                 if library is None:
                     raise PermissionError("knowledge library is unavailable in this tenant")
                 made = str(library[0])
-                if self._closed_to_documents(library_id, made):
-                    raise KnowledgeLibraryClosing(
-                        f"knowledge library {library_id!r} is being deleted")
+                self._refuse_if_closed(conn, library_id, made)
                 existing = conn.execute(
                     """SELECT id, content_hash FROM knowledge_chunks
                        WHERE library_id = ? AND document_id = ? AND version_id = ?

@@ -202,6 +202,9 @@ TABLE_RULES: dict[tuple[str, str], TableRule] = {
     ("knowledge.db", "knowledge_meta"): _keep("the store's own version marks"),
     ("knowledge.db", "knowledge_removals_due"): _keep(
         "removals deleted libraries still owe (ids and a date, no content): the repair pass finishes them"),
+    ("knowledge.db", "knowledge_library_closures"): _keep(
+        "closures to new documents of libraries being deleted (ids, a time and the process holding "
+        "each, no content): they go with the library's rows or when the delete ends"),
     # The space columns added after the first CREATE (S1-13, S1-14).
     ("knowledge.db", "knowledge_libraries"): TableRule("column", column="tenant_id"),
     ("cron.db", "cron_jobs"): TableRule("column", column="tenant_id"),
