@@ -254,14 +254,17 @@ def test_a_tainted_turn_lets_the_task_plan_itself_and_still_asks_for_effects():
     """The memory-poisoning rule asks before every effect once recalled memory
     quotes outside text. ``task_plan`` writes only the task's own record, and
     every long task in such a turn stopped at an approval for its own plan
-    (live burn-in, 2026-12-09). Drafts, the scratchpad and real writes still
-    ask (the controls), and the exemption stays this one tool."""
-    from kazma_core.safety.outside_text_fetch import TASK_BOOKKEEPING, OutsideText, memory_taint_asks
+    (live burn-in, 2026-12-09). Since 2026-12-17 its declared effect says so
+    (``EffectKind.WORKING_STATE``), as the scratchpad's does; drafts, an
+    undeclared tool and real writes still ask (the controls)."""
+    from kazma_core.safety.outside_text_fetch import OutsideText, memory_taint_asks
+    from kazma_core.safety.side_effects import EffectKind, get_effect_profile
 
     seen = OutsideText(read=True, memory=True)
-    assert TASK_BOOKKEEPING == frozenset({"task_plan"})
+    assert get_effect_profile("task_plan").effect is EffectKind.WORKING_STATE
     assert memory_taint_asks("task_plan", {"action": "create", "steps": []}, seen, "plan it") is False
-    for tool in ("update_scratchpad", "x_draft_posts", "file_write", "task_ledger_update"):
+    assert memory_taint_asks("update_scratchpad", {}, seen, "plan it") is False
+    for tool in ("x_draft_posts", "save_proposal", "file_write", "task_ledger_update"):
         assert memory_taint_asks(tool, {}, seen, "plan it") is True, tool
     assert memory_taint_asks("task_plan", {}, OutsideText(), "plan it") is False
 
