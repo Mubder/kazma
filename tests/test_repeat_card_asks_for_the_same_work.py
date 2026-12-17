@@ -1326,3 +1326,70 @@ async def test_l4_a_resumed_turn_s_push_written_another_way_asks(plan, tmp_path,
     card = journal.repeat_of(_turn("one", 2), _call("b", "shell_exec"),
                              {"command": "git push https://github.com/acme/app.git main --quiet"})
     assert card is not None and card.kind == "done"
+
+
+# L5 -- "always" on a repeat card from the CLI or ACP is never a tool grant
+
+
+async def test_l5_always_on_a_repeat_card_stores_no_grant_and_asks_again(monkeypatch):
+    """The review-6 finding L5: ``kazma ask`` and ACP stored a tool grant
+    for "always" on a repeat card, which the web refuses."""
+    from kazma_core.cli import ask
+    from kazma_core.safety import hitl_grants, unasked
+
+    granted: list[str] = []
+    monkeypatch.setattr(hitl_grants, "grant_tool",
+                        lambda thread, name, actor: granted.append(name) or {"active": True})
+    monkeypatch.setattr(unasked, "card_answered", lambda *a, **k: None)
+    events: list[dict[str, Any]] = []
+    always = iter([{"approved": True, "always": True}] * 3)
+    assert await ask._decide_once(lambda p: next(always), _repeat_payload(), events.append) == {"approved": False}
+    assert [e["event"] for e in events] == ["hitl_refused", "hitl_refused"]
+    assert ask._grant_asked_tools("thread-1", _repeat_payload(), actor="cli-allow-always") == [] and granted == []
+    then_once = iter([{"approved": True, "always": True}, {"approved": True}])
+    assert await ask._decide_once(lambda p: next(then_once), _repeat_payload(), events.append) == {"approved": True}
+    # Control: an ordinary card's "always" grants its tool for the chat.
+    plain = {k: v for k, v in _repeat_payload().items() if k != "effect_card"}
+    assert (await ask._decide_once(lambda p: {"approved": True, "always": True}, plain, events.append))["always"]
+    assert ask._grant_asked_tools("thread-1", plain, actor="cli-allow-always") == ["email_send"]
+
+
+def test_l5_run_ask_decides_every_card_through_the_one_rule():
+    import ast
+    import inspect
+
+    from kazma_core.cli import ask as cli_ask
+
+    tree = ast.parse(inspect.getsource(cli_ask._invoke_supervisor).replace("\r\n", "\n").strip("\n"))
+    called = {getattr(n.func, "id", "") for n in ast.walk(tree) if isinstance(n, ast.Call)}
+    assert "_decide_once" in called and "hitl_decide" not in called
+
+
+# L7 -- a swarm Retry is the person's new run, keyed by its own
+
+
+async def test_l7_a_retried_job_keys_its_calls_by_its_own_run(swarm, monkeypatch):
+    """The review-6 finding L7: Retry copied the original's dispatch key, so
+    the retried job's sends read as possible repeats of the original's, on a
+    card no worker can show: the job could never send. Control: a job that
+    kept the original's key is held so."""
+    from kazma_core.swarm.task_control import build_retry_task
+
+    sent: list[str] = []
+
+    async def send(_name: str, args: dict[str, Any]) -> dict[str, Any]:
+        sent.append(args["to"])
+        return {"content": "sent"}
+
+    await journal.execute_effect(swarm.dispatcher, _turn("one"), _call("d1", "dispatch_swarm"), _BRIEF)
+    first = swarm.engine.tasks[-1]
+    await journal.execute_effect(Mock(execute=send), _worker_state(first), _call("w1", "email_send"), _EMAIL)
+    retried = build_retry_task(task_id=first.id, history={first.id: first}, active_tasks={}, task_store=None)
+    assert "effect_scope" not in retried.metadata and retried.metadata["retry_of"] == first.id
+    out = await journal.execute_effect(Mock(execute=send), _worker_state(retried), _call("w1", "email_send"),
+                                       _EMAIL)
+    assert out == {"content": "sent"} and sent == ["bob@example.org", "bob@example.org"]
+    kept_key = SimpleNamespace(id="kept-key", metadata=dict(first.metadata))
+    held = await journal.execute_effect(Mock(execute=send), _worker_state(kept_key), _call("w1", "email_send"),
+                                        _EMAIL)
+    assert held["not_run"] and held["refused"] and len(sent) == 2

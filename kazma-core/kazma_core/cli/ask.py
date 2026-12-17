@@ -351,6 +351,45 @@ def _repeat_answer_of(payload: dict[str, Any], decision: dict[str, Any]) -> dict
     return {"extra": {"answered_by": bound_asker() or ""}, **({"semantic_option": said} if said else {})}
 
 
+#: What ``kazma ask`` and ACP say when "always" answers a repeat card: the web
+#: refuses it the same way (``routes_direct.misc._repeat_answer``).
+_REPEAT_CARD_OWN_ANSWERS = "This card takes its own answers, once. Nothing was decided; it asks again."
+#: How often a repeat card answered "always" is asked again before it is denied.
+_REPEAT_ASKS = 2
+
+
+async def _ask_decider(hitl_decide: Any, payload: dict[str, Any]) -> dict[str, Any]:
+    """The surface's decision on *payload*; a denial when there is none or it fails."""
+    if hitl_decide is None:
+        return {"approved": False}
+    try:
+        maybe = hitl_decide(payload)
+        if asyncio.iscoroutine(maybe):
+            maybe = await maybe
+        return maybe if isinstance(maybe, dict) else {"approved": False}
+    except Exception:
+        logger.warning("[ask] HITL decide failed — denying", exc_info=True)
+        return {"approved": False}
+
+
+async def _decide_once(hitl_decide: Any, payload: dict[str, Any], on_event: Any) -> dict[str, Any]:
+    """The surface's decision on the card *payload*. A repeat card
+    (``effect_card``: it asks before an outside action might repeat an
+    earlier one) takes its own answers, once: "always" is never a tool
+    grant there -- it decides nothing, and the card is asked again; still
+    "always", it is denied (the review-6 finding L5, the web's rule)."""
+    decision = await _ask_decider(hitl_decide, payload)
+    if not isinstance(payload.get("effect_card"), dict):
+        return decision
+    for _ in range(_REPEAT_ASKS):
+        if not decision.get("always"):
+            return decision
+        logger.warning("[ask] \"always\" answered a repeat card: no grant, nothing decided; asked again")
+        _emit(on_event, {"event": "hitl_refused", "tool": payload.get("tool"), "message": _REPEAT_CARD_OWN_ANSWERS})
+        decision = await _ask_decider(hitl_decide, payload)
+    return {"approved": False} if decision.get("always") else decision
+
+
 def _grant_asked_tools(thread_id: str, payload: dict[str, Any], *, actor: str) -> list[str]:
     """Grant, for this chat, the tools an approval asked about; return them.
 
@@ -364,6 +403,8 @@ def _grant_asked_tools(thread_id: str, payload: dict[str, Any], *, actor: str) -
     """
     from kazma_core.safety.hitl_grants import grant_tool, one_time_only, tools_to_grant
 
+    if isinstance(payload.get("effect_card"), dict):
+        return []  # a repeat card takes its own answers, never a grant (_decide_once)
     tools = payload.get("tools") if isinstance(payload.get("tools"), list) else []
     tool = str(payload.get("tool") or "")
     one_time = set(one_time_only(tools, tool))
@@ -759,17 +800,7 @@ async def _invoke_supervisor(
                 "message": hitl_payload.get("message") or "",
                 "args": hitl_payload.get("args") or {},
             })
-            decision = {"approved": False}
-            if hitl_decide is not None:
-                try:
-                    maybe = hitl_decide(hitl_payload)
-                    if asyncio.iscoroutine(maybe):
-                        maybe = await maybe
-                    if isinstance(maybe, dict):
-                        decision = maybe
-                except Exception:
-                    logger.warning("[ask] HITL decide failed — denying", exc_info=True)
-                    decision = {"approved": False}
+            decision = await _decide_once(hitl_decide, hitl_payload, on_event)
             # A forget by text runs only if this surface showed every form it
             # forgets (card_notes.forget_not_shown): the decision says what
             # it showed, and an approval without it is a denial.
