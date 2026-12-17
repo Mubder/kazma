@@ -208,19 +208,19 @@ async def test_a_busy_worker_is_a_passing_failure(target, monkeypatch):
 @pytest.mark.asyncio
 async def test_the_staged_copy_is_removed(target, monkeypatch):
     staged: list[Path] = []
-    original = pdf_source._staged
+    original = pdf_source._new_copy_folder
 
-    def remember(body):
-        path = original(body)
-        staged.append(path)
-        return path
+    def remember():
+        folder = original()
+        staged.append(folder)
+        return folder
 
-    monkeypatch.setattr(pdf_source, "_staged", remember)
+    monkeypatch.setattr(pdf_source, "_new_copy_folder", remember)
     target(_serve(_pdf([FIRST])))
     assert (await fetch_text("https://journal.example/a.pdf", purpose="chat")).ok
     target(_serve(_active_pdf()))
     assert not (await fetch_text("https://journal.example/b.pdf", purpose="chat")).ok
-    assert len(staged) == 2 and not any(path.parent.exists() for path in staged)
+    assert len(staged) == 2 and not any(folder.exists() for folder in staged)
 
 
 @pytest.mark.asyncio

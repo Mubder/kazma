@@ -21,7 +21,10 @@ and estimated when its frontier is persisted, so a crawl too large is refused
 before anything is fetched); this install's jobs together at most
 :data:`_MAX_BYTES`, and a new job is admitted only with room for a full one --
 terminal jobs are evicted, oldest first, by bytes as well as by count, never
-an active one. ``purge_terminal`` is the operator's purge.
+an active one, and never one stopped with work left within its resume window
+(:data:`RESUME_KEPT_S`): a stopped crawl's frontier is its only resume point.
+A journal holding nothing else to evict refuses new work instead.
+``purge_terminal`` is the operator's purge.
 
 Ownership (KB-E07): an owner records its install, host, process id and
 process start time, and a lease renewed by each of its writes. A job owned
@@ -333,8 +336,13 @@ def _valid_optional_fields(row):
     if any(key in row and type(row[key]) is not bool for key in ('metadata_limited', 'sitemap_limited', 'page_capped', 'auto_resumed')):
         return False
     if any(key in row and (type(row[key]) is not int or row[key] < 0)
-           for key in ('excluded', 'removed', 'query_variants_skipped')):
+           for key in ('excluded', 'removed', 'query_variants_skipped', 'retries_used')):
         return False
+    if 'refusal_streak' in row:
+        from kazma_core.web_acquire.page_outcome import valid_streak
+
+        if not valid_streak(row['refusal_streak']):
+            return False
     if 'refusal' in row and not (isinstance(row['refusal'], dict) and isinstance(row['refusal'].get('reason'), str)
                                  and len(row['refusal']['reason']) <= 40
                                  and type(row['refusal'].get('pages')) is int):
@@ -545,17 +553,59 @@ def _owner_gone(row, now):
     return float(owner.get('lease_until') or 0.0) < now
 
 
+def _recover_row(row, now):
+    """End a running job no live owner holds any more; whether it did."""
+    if row['status'] != 'running' or not _owner_gone(row, now):
+        return False
+    # ``process_ended``: a restart, not the owner, stopped it -- a
+    # Knowledge crawl this recent resumes on its own (auto_resume_due).
+    row.update(status='interrupted', owner=None, updated_at=now, interrupted_by='process_ended')
+    _settle_discovery_unknown(row)
+    for page in row['pages']:
+        if page['status'] == 'running':
+            page.update(status='ambiguous', error='Process ended during acquisition/indexing; automatic replay refused.')
+    return True
+
+
 def _recover(jobs):
     now = time.time()
     for row in jobs.values():
-        if row['status'] == 'running' and _owner_gone(row, now):
-            # ``process_ended``: a restart, not the owner, stopped it -- a
-            # Knowledge crawl this recent resumes on its own (auto_resume_due).
-            row.update(status='interrupted', owner=None, updated_at=now, interrupted_by='process_ended')
-            _settle_discovery_unknown(row)
-            for page in row['pages']:
-                if page['status'] == 'running':
-                    page.update(status='ambiguous', error='Process ended during acquisition/indexing; automatic replay refused.')
+        _recover_row(row, now)
+
+
+#: How long a job stopped with work left keeps its place in the journal for
+#: Resume (shown as ``resume_until``). Inside it the job is never evicted to
+#: make room or purged as finished: its frontier is its only resume point.
+#: Past it, it is history like a finished job. An explicit discard (the
+#: library's delete, ``purge_terminal(include_interrupted=True)``) ends it
+#: sooner.
+RESUME_KEPT_S = 30 * 86400
+
+
+def _resume_blocked(row):
+    """The stages that refuse a research pipeline's resume (a failed stage,
+    an uncertain one other than a source's); none for a crawl."""
+    if row.get('kind') != 'research_pipeline':
+        return []
+    return [key for key, effect in (row.get('effects') or {}).items() if effect['status'] == 'failed'
+            or (effect['status'] == 'ambiguous' and not key.startswith('acquire:'))]
+
+
+def _resume_until(row):
+    """Until when an interrupted job keeps its place for Resume; None for a
+    job that cannot resume (finished, refused, or the canary's own, which it
+    removes itself)."""
+    if (row.get('status') != 'interrupted' or row.get('kind', 'site') == 'canary'
+            or _resume_blocked(row)):
+        return None
+    return float(row.get('updated_at') or 0.0) + RESUME_KEPT_S
+
+
+def _waits_for_resume(row, now):
+    """A job stopped before it finished that can resume, still inside its
+    resume window."""
+    until = _resume_until(row)
+    return until is not None and now < until
 
 
 def _terminal_bytes_to_free(jobs, job_id):
@@ -612,13 +662,18 @@ def start(library, seed, policy, *, job_id=None, resume=False, kind=None):
                 and other.get('kind', 'site') in _KB_KINDS and key != job_id for key, other in jobs.items()):
             raise CrawlLibraryBusy(library)
         # Retain a bounded number of outcomes, by count AND bytes, never an
-        # active job: room is kept for this job to grow to its full budget.
-        old = sorted((key for key, other in jobs.items() if other['status'] in _TERMINAL and key != job_id),
+        # active job and never one waiting for Resume: room is kept for this
+        # job to grow to its full budget, or the job is refused.
+        old = sorted((key for key, other in jobs.items() if other['status'] in _TERMINAL and key != job_id
+                      and not _waits_for_resume(other, now)),
             key=lambda key: jobs[key]['updated_at'])
         while old and (len(jobs) >= _MAX_JOBS or _terminal_bytes_to_free(jobs, job_id) > 0):
             del jobs[old.pop(0)]
-        if _terminal_bytes_to_free(jobs, job_id) > 0:
-            raise AcquisitionError(FetchErrorCode.LIMIT, 'Durable crawl registry is full of active work; retry after a job finishes.', transient=True)
+        if (row is None and len(jobs) >= _MAX_JOBS) or _terminal_bytes_to_free(jobs, job_id) > 0:
+            raise AcquisitionError(FetchErrorCode.LIMIT,
+                'The crawl journal is full of running work and stopped crawls waiting for Resume; resume or '
+                'remove one (kazma acquisition purge-finished --include-interrupted), or retry after a job '
+                'finishes.', transient=True)
         if row is None:
             row = dict(job_id=job_id, library_id=library, seed=seed, policy=policy, pages=[], discovered=False,
                 created_at=now, fetched=0, failed=0, ingested=0, skipped=0, pages_unchanged=0, progress={})
@@ -636,6 +691,11 @@ def start(library, seed, policy, *, job_id=None, resume=False, kind=None):
                 row['own_keys_only'] = True
             jobs[job_id] = row
         elif (row.get('kind', 'site') in _KB_KINDS):
+            if row.get('interrupted_by') == 'site_refusing':
+                # The owner's Resume of a crawl the refusing site stopped
+                # asks the site again from a clean run. Any other resume
+                # keeps the run it stopped with, and the retries it spent.
+                row.pop('refusal_streak', None)
             row.pop('interrupted_by', None)
             row.pop('refusal', None)  # the site is asked again (a refusing site stopped it)
             row.pop('notes', None)  # the resumed crawl's own, written when it ends (crawl_verdict)
@@ -669,6 +729,24 @@ class _CrawlJob:
     def __init__(self, job_id, token, created_at):
         self.job_id, self.token = job_id, token
         self.created_at = created_at
+
+    def held_by(self, task):
+        """Bind this job's claim to the task that runs it.
+
+        When the task ends this process no longer holds the claim -- also
+        when it was cancelled before its first step, so its own clean-up
+        never ran (a Stop or the server's drain right after the start): the
+        row still ``running`` is then settled by recovery (:func:`stop`, the
+        next admission) instead of being trusted for the life of the
+        process, which refused every later crawl of the library."""
+        token = self.token
+
+        def release(_task):
+            with _ACTIVE_LOCK:
+                _ACTIVE.discard(token)
+
+        task.add_done_callback(release)
+        return task
 
     def read(self):
         try:
@@ -761,14 +839,18 @@ class _CrawlJob:
         self.update(change)
 
     def end_page(self, url, *, error='', new=0, skipped=0, unchanged=False, excluded=False, reason='',
-                 removed=False, digest=''):
+                 removed=False, digest='', streak=None):
         """Settle one page: stored, ``excluded`` by a rule (robots, scope,
         login, gone -- never a failure), or failed; ``reason`` is the code
         the report words (``page_outcome``). ``removed``: the site no longer
         has a page the library held, and its text was taken out of the
         library (counted apart from ``excluded``). ``digest`` names a stored
-        page's text, so a resumed crawl still stores each text once."""
+        page's text, so a resumed crawl still stores each text once.
+        ``streak``: the crawl's run of refusals after this page
+        (``page_outcome.RefusalStreak``), kept with it in the same write."""
         def change(row):
+            if streak is not None:
+                row['refusal_streak'] = dict(streak)
             page = next(page for page in row['pages'] if page['url'] == url)
             if page['status'] != 'running':
                 raise AcquisitionError(FetchErrorCode.POLICY, 'Page outcome already settled; duplicate completion refused.')
@@ -838,6 +920,15 @@ class _CrawlJob:
                 _ACTIVE.discard(self.token)
 
 
+def run_in_background(job, coro, *, name):
+    """Run a crawl's coroutine as a retained background task that holds
+    *job*'s claim (:meth:`_CrawlJob.held_by`): every surface that starts a
+    crawl in the background starts it here."""
+    from kazma_core.background import spawn_background
+
+    return job.held_by(spawn_background(coro, name=name))
+
+
 async def stop(job_id, *, wait_s=5.0):
     """Stop a crawl as its owner's Stop (long tasks, part 3d).
 
@@ -862,7 +953,9 @@ async def stop(job_id, *, wait_s=5.0):
     def change(row):
         if row is None:
             return True
-        if row['status'] == 'running':
+        # A crawl whose task ended before it ran (its clean-up never ran)
+        # holds no live claim: it is settled here as the owner's Stop.
+        if row['status'] == 'running' and not _recover_row(row, time.time()):
             return False
         if row['status'] == 'interrupted':
             row['interrupted_by'] = 'stopped'
@@ -1231,11 +1324,16 @@ def claim_auto_resume(job_id):
     return _mutate_job(job_id, change)
 
 
-def purge_terminal(*, kinds=None):
+def purge_terminal(*, kinds=None, include_interrupted=False):
     """The operator's purge: remove this install's finished jobs (of
-    *kinds*, every kind when None). Never an active one. Returns how many."""
+    *kinds*, every kind when None). Never an active one, and a job waiting
+    for Resume only when *include_interrupted* (the operator's explicit
+    discard). Returns how many."""
+    now = time.time()
+
     def change(jobs):
         gone = [key for key, row in jobs.items() if row['status'] in _TERMINAL
+                and (include_interrupted or not _waits_for_resume(row, now))
                 and (kinds is None or row.get('kind', 'site') in kinds)]
         for key in gone:
             del jobs[key]
@@ -1272,8 +1370,7 @@ def projection(job_id, *, within=None):
     effects = row.get('effects', {}) if pipeline else {}
     pages = [effect for key, effect in effects.items() if key.startswith('acquire:')] if pipeline else row['pages']
     ambiguous = [page for page in pages if page['status'] == 'ambiguous']
-    blocked = [key for key, effect in effects.items() if effect['status'] == 'failed'
-               or (effect['status'] == 'ambiguous' and not key.startswith('acquire:'))]
+    blocked = _resume_blocked(row)
     stages = {state: sum(effect['status'] == state for effect in effects.values())
               for state in ('running', 'completed', 'failed', 'ambiguous')}
     fetched = sum(page['status'] == 'completed' and bool((page.get('receipt') or {}).get('ok'))
@@ -1292,6 +1389,7 @@ def projection(job_id, *, within=None):
         'pages': [] if pipeline else page_outcomes(row),
         'ingested': row['ingested'], 'skipped': row['skipped'], 'discovered': len(pages),
         'resume_available': status == 'interrupted' and not blocked, 'finished_at': None if status == 'running' else row['updated_at'],
+        'resume_until': _resume_until(row),
         'acquisition': {'durable': True, 'status': status, 'policy': row['policy'],
             'scope': 'this_install',
             'discovery_ambiguous': len((row.get('discovery') or {}).get('ambiguous', [])),

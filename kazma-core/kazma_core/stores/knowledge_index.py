@@ -417,6 +417,19 @@ class KnowledgeIndex:
                 _drop_vectors(vs, retired, f"removed page {source_url[:120]}")
         return result
 
+    def retire_page(self, library_id: str, source_url: str) -> dict[str, Any]:
+        """A page whose text the library now holds under another address:
+        :meth:`KnowledgeStore.retire_page` takes it out in one transaction,
+        and its meaning vectors go here (a vector this cannot drop is a
+        WARNING; the repair sweep removes vectors whose chunk is gone)."""
+        result = self._store.retire_page(library_id, source_url)
+        retired = result["retired_ids"]
+        if retired:
+            vs = self._vector_store_for(library_id)
+            if vs.available:
+                _drop_vectors(vs, retired, f"retired page {source_url[:120]}")
+        return result
+
     def index(
         self,
         library_id: str,

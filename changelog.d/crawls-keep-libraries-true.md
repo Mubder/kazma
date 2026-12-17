@@ -1,0 +1,17 @@
+## Crawls keep what they hold true, and keep their place (2026-12-17)
+
+**Research** · A refresh no longer leaves old text searchable, a stopped crawl keeps its place for Resume, and an error page is never saved as a page.
+
+<details>
+<summary>What changed</summary>
+
+- A page that now redirects to another, or now says what another page says, loses its old text when the library is refreshed.
+- Each refresh checks the stored pages it checked least recently, so a removed page is found even in a large library. Those checks count toward the page limit you set.
+- If a removed page cannot be taken out of the library, the crawl reports it as a failed page instead of hiding it among skipped pages. Kazma tries again in the same crawl, and a later Refresh tries again too.
+- A stopped crawl is never pushed out of the crawl list by newer ones. It waits 30 days for Resume. Resume picks up the retries and the run of refusals where they stopped.
+- A Stop that arrives before a crawl has started still ends it, and the library is free for the next crawl.
+- An error answer, such as an API's "not found", is never saved as a page or kept in the read cache. A saved redirect is checked against the destination's current robots.txt before it is reused.
+- Remote request limits can be set per provider and per space, and a refusal names the limit that ran out.
+- A web PDF's temporary copy is always removed, even when the disk is full or the read is cancelled.
+
+</details>

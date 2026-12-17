@@ -76,11 +76,13 @@ Discovery + fetch caps: `KAZMA_KB_MAX_PAGES` (default 200, hard cap 1000), `KAZM
 | URL **missing** from a later discovery | **Kept.** A sparse, capped or failed discovery never deletes indexed pages; a refresh still asks the site for it (below) |
 | The site answers **410 Gone** for a page the library holds | **Removed** at that crawl: its text, keyword entries, meaning vectors and fetched copy leave the library |
 | The site answers **404** for a page the library holds | Kept for now ("no longer on the site; stays until a later crawl confirms"). Removed when a crawl at least an hour later finds it missing again; a page that answers again is no longer counted missing |
-| The **same text** under another address (a site's root and its index page, `http` and `https`, a `?ref=` tag) | Stored once, under the first address; the other is kept out as a duplicate |
+| The **same text** under another address (a site's root and its index page, `http` and `https`, a `?ref=` tag) | Stored once, under the first address; the other is kept out as a duplicate, and any old text the library held under it leaves the library |
+| A page the library holds now **redirects** to another page | Stored under the page it lands on; the old text under its own address leaves the library |
+| A page the library could not take out (the store refused, even tried again) | Counted as **failed** ("its old text could not be taken out"), never kept out: the crawl ends partial, and a later Refresh tries again |
 | Many addresses of one page that differ only after `?` (a calendar's months, a catalogue's filters) | At most 5 per page are crawled, so the page cap is spent on pages |
 | A page that **fails** | Counted as failed; the crawl ends partial and says so |
 
-A **Refresh** asks the site again for the pages the library holds that discovery did not list (up to 200 a refresh, pages already found missing first), so a page that left the sitemap is still checked. Only the site's own answer for a page takes it out, never its absence from a list. A Document's chunks are never touched by a crawl.
+A **Refresh** asks the site again for the pages the library holds that discovery did not list, so a page that left the sitemap is still checked. Pages already found missing come first, but take at most half of those places; the rest go to the pages a crawl asked about least recently, so each Refresh moves on through a large library instead of asking for the same oldest pages every time. These checks count toward the page cap with what discovery found: they take what discovery leaves, and at least a quarter of the cap when discovery fills it (at most 200 a refresh). Only the site's own answer for a page takes it out, never its absence from a list. A Document's chunks are never touched by a crawl.
 
 Agent tool `knowledge_ingest_site` is capped lower (default 5, at most 15 pages) than Web crawls — use `/knowledge` or `/kb crawl` for large trees.
 
@@ -88,10 +90,11 @@ Agent tool `knowledge_ingest_site` is capped lower (default 5, at most 15 pages)
 
 Every site crawl and refresh is a job in the **crawl journal** (`web_acquire.crawl_jobs`), the one source of crawl state: the Web page, `/kb status` and `kazma acquisition status` all read it.
 
-- **One row per job.** A page update writes only its own job, so a large finished crawl never makes the next one fail with "journal is busy". Each job is bounded (4 MiB) and the journal as a whole (16 MiB, at most 24 jobs, at most 4 running). Finished jobs are evicted oldest first, by count **and** by bytes, so a new crawl always has room; a running job is never evicted. `kazma acquisition purge-finished` removes this install's finished jobs by hand.
+- **One row per job.** A page update writes only its own job, so a large finished crawl never makes the next one fail with "journal is busy". Each job is bounded (4 MiB) and the journal as a whole (16 MiB, at most 24 jobs, at most 4 running). Finished jobs are evicted oldest first, by count **and** by bytes; a running job is never evicted, and neither is a stopped one waiting for Resume: its pending pages are its only resume point. It keeps its place for 30 days after it stopped (`resume_until` in the job's status), then it is history like a finished one. A journal holding nothing else to evict refuses a new crawl and says so. `kazma acquisition purge-finished` removes this install's finished jobs by hand, and stopped ones too with `--include-interrupted`.
 - **One crawl per library.** A second crawl of a library that is being crawled is refused (`library_busy`); deleting a library while it is crawled is refused too (`crawl_owns_library`).
 - **Owners are proven, never guessed.** A running job names its install, host, process and a lease the crawl renews (5 minutes). After a restart, a job whose process is gone on this host is marked interrupted; a job owned by another host is taken over only once its lease has lapsed, and the old owner's next write is refused. Jobs are this install's own (`crawl_journal_scope: this_install` in `kazma acquisition status`): the Knowledge Library is single-install.
-- **Resume is explicit.** An interrupted job resumes from the page, through `POST /api/kb/jobs/{job_id}/resume` (the one resume path). Pages whose outcome was uncertain are fetched again; completed pages are not.
+- **Resume is explicit.** An interrupted job resumes from the page, through `POST /api/kb/jobs/{job_id}/resume` (the one resume path). Pages whose outcome was uncertain are fetched again; completed pages are not. A resumed crawl keeps the retries it had left (20 a crawl) and its run of refusals: a site that refused nine pages in a row before the stop stops it at the next refusal. Only Resume of a crawl the refusing site stopped asks the site again from a clean run.
+- **A Stop always lands.** A Stop that comes before the crawl's task has started ends the crawl as stopped, and the library is free for another crawl.
 
 ### Recall + inject (one hybrid stack)
 
@@ -277,7 +280,7 @@ Every page a crawl reaches ends one of these ways:
 - **Stored** (or **Unchanged**, when the library already holds the same text).
 - **Kept out** by a rule: robots.txt asks crawlers to stay out, the page is outside the crawl's scope, behind a sign-in, no longer on the site (404/410), larger than Kazma reads (a page is stored whole, up to a million characters; a part is never stored), or the same text as another page of the crawl (stored once).
 - **Removed**: the library held the page and the site no longer has it (410 at once, a 404 when a later crawl confirms it): its text left the library.
-- **Failed**: the site had an error, refused the page, the connection failed, the address is on a private network, a bot check stood in the way, or the page had no readable text.
+- **Failed**: the site had an error, refused the page, the connection failed, the address is on a private network, a bot check stood in the way, the page had no readable text, or the library could not take out the old text of a page the site no longer has.
 
 A crawl is **Completed** (green) when nothing failed, **Finished with failures** (yellow) when a page failed or is uncertain, **Stored nothing** (yellow) when every page was kept out, and **Failed** (red) when the crawl itself could not run. The page cap, a link walk stopped at its depth, a very large sitemap read in part, pages removed and duplicates are notes on a completed crawl, never failures. The job card counts the pages each way and lists the ones that were not stored, failures first, each with what to do.
 

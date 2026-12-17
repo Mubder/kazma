@@ -749,6 +749,10 @@ class KnowledgeStore:
                 ("source_sha256", "TEXT"),
                 ("active", "INTEGER NOT NULL DEFAULT 1"),
                 ("tombstoned", "INTEGER NOT NULL DEFAULT 0"),
+                # When a crawl last asked the site for this web page (a
+                # refresh asks the least recently asked first,
+                # ``web_pages_due``); NULL: never since it was stored.
+                ("checked_at", "TEXT"),
             ),
         )
         conn.execute(
@@ -1373,25 +1377,43 @@ class KnowledgeStore:
 
     def web_page_urls(self, library_id: str, *, limit: int | None = None) -> list[str]:
         """The web pages a library holds (not Documents), in the order a
-        refresh revisits them: pages an earlier crawl found missing first
-        (they wait for their confirming visit), then the least recently
-        stored. A refresh revisits them, so a page the site removed is seen
-        even when it left the sitemap (``knowledge_ingest``)."""
+        refresh revisits them (:meth:`web_pages_due`)."""
+        urls = [url for url, _waiting in self.web_pages_due(library_id)]
+        return urls if limit is None else urls[:max(0, int(limit))]
+
+    def web_pages_due(self, library_id: str) -> list[tuple[str, bool]]:
+        """The web pages a library holds (not Documents), with whether each
+        waits for a crawl to confirm it gone: those first (oldest record
+        first), then every other page by when a crawl last asked the site
+        for it -- never asked since it was stored counts from its storing --
+        so each refresh moves on to the pages it asked about least recently.
+        Ordered by storing time alone, every refresh asked for the same
+        oldest pages and a removed page past them was never asked about."""
         with self._lock:
             conn = self._get_conn()
             rows = conn.execute(
-                """SELECT c.source_url, MIN(c.created_at) AS stored_at, g.gone_since
+                """SELECT c.source_url, MAX(COALESCE(c.checked_at, c.created_at)) AS asked_at, g.gone_since
                    FROM knowledge_chunks c
                    LEFT JOIN knowledge_pages_gone g
                      ON g.library_id = c.library_id AND g.source_url = c.source_url
                    WHERE c.library_id = ? AND c.document_id IS NULL AND c.source_url != ''
                      AND c.active = 1 AND c.tombstoned = 0
                    GROUP BY c.source_url
-                   ORDER BY (g.gone_since IS NULL), g.gone_since, stored_at, c.source_url""",
+                   ORDER BY (g.gone_since IS NULL), g.gone_since, asked_at, c.source_url""",
                 (library_id,),
             ).fetchall()
-        urls = [str(r[0]) for r in rows if _is_web_url(str(r[0]))]
-        return urls if limit is None else urls[:max(0, int(limit))]
+        return [(str(r[0]), r[2] is not None) for r in rows if _is_web_url(str(r[0]))]
+
+    def mark_checked(self, library_id: str, source_url: str, *, now: datetime | None = None) -> None:
+        """Record that a crawl asked the site for this web page just now
+        (:meth:`web_pages_due`). Nothing when the library does not hold it."""
+        stamp = (now or datetime.now(UTC)).isoformat()
+        with self._lock:  # autocommit: the statement is its own transaction
+            self._get_conn().execute(
+                """UPDATE knowledge_chunks SET checked_at = ?
+                   WHERE library_id = ? AND source_url = ? AND document_id IS NULL""",
+                (stamp, library_id, source_url),
+            )
 
     def gone_record(self, library_id: str, source_url: str) -> dict[str, Any] | None:
         """What a crawl recorded of a page it found missing, or None."""
@@ -1456,18 +1478,7 @@ class KnowledgeStore:
                     )
                     conn.execute("COMMIT")
                     return {"outcome": "pending", "retired_ids": []}
-                self._fts_delete(conn, [(r[0], r[1]) for r in held])
-                _fault("gone_fts_deleted")
-                conn.executemany("DELETE FROM knowledge_chunks WHERE rowid = ?", [(r[0],) for r in held])
-                conn.execute("DELETE FROM knowledge_pages_gone WHERE library_id = ? AND source_url = ?",
-                             (library_id, source_url))
-                conn.execute(
-                    "UPDATE knowledge_libraries SET chunk_count = "
-                    "(SELECT COUNT(*) FROM knowledge_chunks WHERE library_id = ? AND active = 1 "
-                    "AND tombstoned = 0), updated_at = ? WHERE id = ?",
-                    (library_id, stamp, library_id),
-                )
-                _fault("gone_rows_deleted")
+                self._take_out_locked(conn, library_id, source_url, held, stamp)
                 conn.execute("COMMIT")
             finally:
                 # Whatever ended the transaction early (a fault, a refusal,
@@ -1477,6 +1488,55 @@ class KnowledgeStore:
         logger.info("[KnowledgeStore] took %d chunk(s) of %s out of library %s: the site no longer has it "
                     "(HTTP %s)", len(held), source_url[:120], library_id, status or "?")
         return {"outcome": "removed", "retired_ids": [str(r[1]) for r in held]}
+
+    def _take_out_locked(self, conn: sqlite3.Connection, library_id: str, source_url: str,
+                         held: list[Any], stamp: str) -> None:
+        """Inside the caller's transaction: a web page's chunks leave the
+        table and the keyword index, its missing-page record goes, and the
+        library's count follows."""
+        self._fts_delete(conn, [(r[0], r[1]) for r in held])
+        _fault("gone_fts_deleted")
+        conn.executemany("DELETE FROM knowledge_chunks WHERE rowid = ?", [(r[0],) for r in held])
+        conn.execute("DELETE FROM knowledge_pages_gone WHERE library_id = ? AND source_url = ?",
+                     (library_id, source_url))
+        conn.execute(
+            "UPDATE knowledge_libraries SET chunk_count = "
+            "(SELECT COUNT(*) FROM knowledge_chunks WHERE library_id = ? AND active = 1 "
+            "AND tombstoned = 0), updated_at = ? WHERE id = ?",
+            (library_id, stamp, library_id),
+        )
+        _fault("gone_rows_deleted")
+
+    def retire_page(self, library_id: str, source_url: str, *, now: datetime | None = None) -> dict[str, Any]:
+        """A web page whose text the library now holds under another address
+        (it redirects there, or the site gave it that page's text) leaves
+        the library, in ONE transaction, as a removed page does
+        (:meth:`page_gone`): its old text must not stay searchable beside
+        the page that replaced it. Never a Document's chunks.
+
+        Returns ``{"outcome": "retired" | "not_held", "retired_ids": [...]}``;
+        the caller drops the vectors (``KnowledgeIndex.retire_page``)."""
+        stamp = (now or datetime.now(UTC)).isoformat()
+        with self._lock:
+            conn = self._get_conn()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                held = conn.execute(
+                    """SELECT rowid, id FROM knowledge_chunks
+                       WHERE library_id = ? AND source_url = ? AND document_id IS NULL""",
+                    (library_id, source_url),
+                ).fetchall()
+                if not held:
+                    conn.execute("COMMIT")
+                    return {"outcome": "not_held", "retired_ids": []}
+                self._take_out_locked(conn, library_id, source_url, held, stamp)
+                conn.execute("COMMIT")
+            finally:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+        logger.info("[KnowledgeStore] took %d chunk(s) of %s out of library %s: its text is held under "
+                    "another address now", len(held), source_url[:120], library_id)
+        return {"outcome": "retired", "retired_ids": [str(r[1]) for r in held]}
 
     def list_source_content_hashes(
         self, library_id: str, source_url: str

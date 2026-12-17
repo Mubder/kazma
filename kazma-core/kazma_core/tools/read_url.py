@@ -298,6 +298,22 @@ def _cache_result_get(url: str) -> FetchResult | None:
     return replace(result, cache_hit=True, attempts=(), meta=dict(result.meta))
 
 
+async def _reusable_cached(url: str) -> FetchResult | None:
+    """The cached reading of *url*, when it may be reused now.
+
+    A reading that followed a redirect holds its destination's text, cached
+    under the address asked for too: the destination's robots.txt rules are
+    checked again before it is reused (``require_robots`` raises when they
+    now refuse it), as a new fetch checks them at the hop. The address asked
+    for is checked by the caller."""
+    cached = _cache_result_get(url)
+    if cached is not None and cached.final_url and cached.final_url != url:
+        from kazma_core.web_acquire.robots import require_robots
+
+        await require_robots(cached.final_url)
+    return cached
+
+
 def _cache_put(url: str, text: str) -> None:
     _cache_result_put(url, FetchResult(ok=True, url=url, text=text, char_count=len(text)))
 
@@ -877,7 +893,7 @@ async def fetch_result(
                          attempts=tuple(trace.attempts),
                          usage=provider_usage._summary([(i, attempt.usage) for i, attempt in enumerate(trace.attempts) if attempt.remote]))
         result.meta = {**result.meta, "profile": trace.profile}
-        if scope_check is None and result.ok and not result.cache_hit and not result.truncated:
+        if scope_check is None and result.page_ok and not result.cache_hit and not result.truncated:
             _cache_result_put(trace.url, result)
             if result.final_url:
                 _cache_result_put(result.final_url, result)
@@ -915,7 +931,7 @@ async def _bounded_fetch_result(
                     from kazma_core.web_acquire.robots import require_robots
 
                     await require_robots(url)  # enforce current rules before cache reuse or admission
-                    cached = _cache_result_get(url)
+                    cached = await _reusable_cached(url)
                     if cached is not None:
                         return cached
                     from kazma_core.web_acquire import resources
@@ -945,7 +961,7 @@ async def _fetch_full_text_impl(url: str) -> FetchResult:
         acquisition_policy()
     except AcquisitionPolicyError as exc:
         return _failed_exception(exc, url)
-    cached = _cache_result_get(url)
+    cached = await _reusable_cached(url)
     if cached is not None:
         return cached
 

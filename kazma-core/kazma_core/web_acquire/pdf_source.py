@@ -21,10 +21,10 @@ the reader asks ``reads_pdfs`` for the running fetch's profile.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import shutil
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -99,11 +99,48 @@ class PdfText:
                 "text_cut": self.cut}
 
 
-def _staged(body: bytes) -> Path:
-    folder = Path(tempfile.mkdtemp(prefix="kazma-web-pdf-"))
-    path = folder / "source.pdf"
-    path.write_bytes(body)
-    return path
+#: The temporary folders a staged web PDF is read from.
+_COPY_PREFIX = "kazma-web-pdf-"
+#: A staged copy older than this belongs to no read in flight (a read ends
+#: within the fetch deadline, 300 s at most): one a process that ended left
+#: behind is removed when the next PDF is staged.
+_STALE_COPY_S = 3600.0
+
+
+def _remove_copy(folder: Path) -> bool:
+    """Remove a staged copy's folder; a failure is said (WARNING), never
+    swallowed, and the next staging sweeps it once it is stale."""
+    try:
+        shutil.rmtree(folder)
+        return True
+    except FileNotFoundError:
+        return True
+    except OSError as exc:
+        logger.warning("[pdf_source] a web PDF's temporary copy was not removed (%s): %s",
+                       type(exc).__name__, folder)
+        return False
+
+
+def _sweep_stale_copies() -> None:
+    """Remove staged copies a read that ended long ago left behind."""
+    cutoff = time.time() - _STALE_COPY_S
+    try:
+        folders = list(Path(tempfile.gettempdir()).glob(_COPY_PREFIX + "*"))
+    except OSError:
+        return
+    for folder in folders:
+        try:
+            stale = folder.is_dir() and folder.stat().st_mtime < cutoff
+        except OSError:
+            continue
+        if stale:
+            _remove_copy(folder)
+
+
+def _new_copy_folder() -> Path:
+    """A new private folder for one staged PDF (the stale ones swept first)."""
+    _sweep_stale_copies()
+    return Path(tempfile.mkdtemp(prefix=_COPY_PREFIX))
 
 
 async def read_pdf_text(body: bytes, *, max_chars: int) -> PdfText:
@@ -114,19 +151,33 @@ async def read_pdf_text(body: bytes, *, max_chars: int) -> PdfText:
     document limits, ``unsupported_content`` when the worker refuses or
     cannot read the PDF (active content, encryption, damage),
     ``empty_extract`` for a scan, ``storage_error`` when it cannot be staged.
+
+    The private copy is owned here from the moment its folder exists: the
+    write is joined even when the read is cancelled (``crawl_jobs.call``),
+    and the folder is removed whatever the outcome -- a full disk, a
+    cancellation by the read's deadline, the worker's failure.
     """
     from kazma_core.documents.errors import DocumentLimitError, DocumentParseError
     from kazma_core.documents.service import DocumentService
+    from kazma_core.web_acquire.crawl_jobs import call
+
+    def refused(exc: OSError) -> AcquisitionError:
+        return AcquisitionError(FetchErrorCode.STORAGE,
+                                f"The PDF could not be staged for reading ({type(exc).__name__}).")
 
     try:
-        path = await asyncio.to_thread(_staged, bytes(body))
+        folder = await call(_new_copy_folder)
     except OSError as exc:
-        raise AcquisitionError(FetchErrorCode.STORAGE,
-                               f"The PDF could not be staged for reading ({type(exc).__name__}).") from exc
+        raise refused(exc) from exc
+    path = folder / "source.pdf"
     try:
-        service = await asyncio.to_thread(DocumentService)
+        try:
+            await call(path.write_bytes, bytes(body))
+        except OSError as exc:
+            raise refused(exc) from exc
+        service = await call(DocumentService)
         document = await service.parse_transient(path, approved_path=path, allow_ocr=False)
-        scanned = await asyncio.to_thread(service.pages_needing_ocr, document)
+        scanned = await call(service.pages_needing_ocr, document)
         total = len(document.pages)
         # A scan by what it holds: no text on any page. A page OCR would
         # read better (thin, mangled) still gives what it has.
@@ -157,6 +208,6 @@ async def read_pdf_text(body: bytes, *, max_chars: int) -> PdfText:
         raise AcquisitionError(FetchErrorCode.INTERNAL,
                                f"The document worker failed on this PDF ({type(exc).__name__}).") from exc
     finally:
-        await asyncio.to_thread(shutil.rmtree, path.parent, True)
+        await call(_remove_copy, folder)
     return PdfText(text=read.text, pages=total, scanned_pages=len(scanned),
                    cut=bool(read.continuation["has_more"]))
