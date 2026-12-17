@@ -74,6 +74,92 @@ def test_negative_control_a_report_with_no_outline_section_has_no_body():
     assert rub.checks["has_body"] is False
 
 
+#: The same five findings, word for word, in each language: only how each
+#: paragraph's label is written changes.
+FINDINGS = {
+    "en": ("Solar panel efficiency", [
+        ("Efficiency", "Solar panel efficiency is the share of sunlight a module converts into electricity, "
+                       "and commercial silicon panels reach about twenty two percent of it."),
+        ("Heat", "Hot cells in summer lose voltage, so leaving an air gap between the roof and the panels "
+                 "limits how far the output of each panel falls."),
+        ("Dust", "Dust blocks part of the light that reaches the panel surface, and how fast it settles "
+                 "differs between cities and desert sites near sand sources."),
+        ("Measurement", "Field output can be compared with rated panel capacity once readings are "
+                        "corrected for irradiance and temperature, so sites are compared fairly."),
+        ("Development", "Tandem cells raise the share of light converted with two layers that absorb "
+                        "different wavelengths, though their long term durability is still studied."),
+    ]),
+    "ar": ("كفاءة الألواح الشمسية", [
+        ("الكفاءة", "تقيس كفاءة الألواح الشمسية نسبة الطاقة التي تتحول من ضوء الشمس إلى كهرباء، وتبلغ هذه "
+                    "النسبة في ألواح السيليكون التجارية نحو اثنين وعشرين في المئة."),
+        ("الحرارة", "تؤدي زيادة حرارة الخلايا في أشهر الصيف إلى انخفاض الجهد الكهربائي، لذلك يفيد ترك مسافة "
+                    "للتهوية بين السقف والألواح في الحد من تراجع الإنتاج."),
+        ("الغبار", "يحجب الغبار جزءاً من الإشعاع الواصل إلى سطح اللوح، ويختلف معدل التراكم بين المدن والمناطق "
+                   "الصحراوية القريبة من مصادر الرمال."),
+        ("القياس", "يمكن مقارنة الإنتاج الفعلي بالقدرة الاسمية بعد تصحيح القراءات تبعاً للإشعاع ودرجة "
+                   "الحرارة حتى تكون المقارنة بين مواقع التركيب عادلة."),
+        ("التطوير", "ترفع الخلايا الترادفية نسبة تحويل الضوء باستخدام طبقتين تمتصان أطوالاً موجية مختلفة، "
+                    "لكن متانتها على المدى الطويل ما زالت موضع دراسة."),
+    ]),
+}
+LABELS = {
+    "plain": lambda label: f"{label} - ",
+    "bold": lambda label: f"**{label}:** ",
+    "bold_line": lambda label: f"**{label}:**\n",
+}
+
+
+def _labelled(language: str, style: str) -> tuple[str, str]:
+    from kazma_core.tools.research_synthesize import report_words
+
+    topic, findings = FINDINGS[language]
+    words = report_words(language)
+    sections = [s.removeprefix("##").strip() for s in words["outline"].splitlines() if s.startswith("##")]
+    lines = [f"# {words['report']}: {topic}", f"# {words['synthesis']}",
+             f"**{words['question']}:** {topic}\n**{words['loaded']}:** 2/2", f"## {sections[0]}"]
+    for number, (label, prose) in enumerate(findings):
+        if number == 1:
+            lines.append(f"## {sections[2]}")
+        lines.append(LABELS[style](label) + prose + f" (https://solar.example/{'ab'[number % 2]}).")
+    lines.append(f"## {words['sources']}\n\n1. https://solar.example/a\n2. https://solar.example/b")
+    return "\n\n".join(lines), topic
+
+
+@pytest.mark.parametrize("language", ["en", "ar"])
+@pytest.mark.parametrize("style", ["bold", "bold_line"])
+def test_labelled_analysis_is_read_whatever_its_label_s_formatting(language, style):
+    # A bold label ("**Heat:**") made the whole paragraph a report field: the
+    # analysis vanished, and with it the topic and the citations.
+    plain_text, topic = _labelled(language, "plain")
+    text, _topic = _labelled(language, style)
+    plain = score_report_markdown(plain_text, min_sources=2, min_chars=300, topic=topic)
+    labelled = score_report_markdown(text, min_sources=2, min_chars=300, topic=topic)
+    assert plain.ok and plain.checks["answers_topic"], plain.to_dict()
+    assert labelled.meta["paragraphs"] == plain.meta["paragraphs"] == 5, labelled.to_dict()
+    assert labelled.checks == plain.checks and labelled.score == plain.score, labelled.to_dict()
+
+
+@pytest.mark.parametrize("language", ["en", "ar"])
+def test_negative_control_the_report_s_own_fields_are_still_not_analysis(language):
+    from kazma_core.tools.research_synthesize import report_words
+
+    words = report_words(language)
+    topic, findings = FINDINGS[language]
+    # A question field as long as a paragraph is still the report's field.
+    question = f"**{words['question']}:** " + " ".join([topic] * 12)
+    text = (f"# {words['report']}: {topic}\n\n# {words['synthesis']}\n\n{question}\n\n"
+            f"## {words['sources']}\n\n1. https://solar.example/a\n")
+    rub = score_report_markdown(text, min_sources=2, min_chars=100, topic=topic)
+    assert rub.meta["paragraphs"] == 0 and rub.checks["answers_topic"] is False, rub.to_dict()
+
+
+def test_topic_words_in_a_citation_s_address_do_not_answer_the_topic():
+    # The analysis is about castles; its links name the topic in their paths.
+    text = _report(UNRELATED).replace("castles.example/", "castles.example/solar/panel/efficiency/")
+    rub = score_report_markdown(text, min_sources=2, min_chars=300, topic=TOPIC)
+    assert rub.checks["answers_topic"] is False, rub.to_dict()
+
+
 @pytest.mark.asyncio
 async def test_a_session_keeps_the_run_s_own_rubric(tmp_path: Path, monkeypatch):
     from unittest.mock import patch

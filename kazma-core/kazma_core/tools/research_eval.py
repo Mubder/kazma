@@ -55,7 +55,6 @@ GOLDEN_TOPICS: list[dict[str, str]] = [
 ]
 
 
-_URL = re.compile(r"https?://[^\s\)\]\>\"']+")
 # From the start of a path-character run, committed to its first "research/":
 # a later one ends in the same run, so it cites a file only when the first
 # does. Tried from every "research/" of a run, the old pattern read the rest
@@ -77,24 +76,60 @@ def _split_sources(text: str) -> tuple[str, str]:
     return body, section
 
 
-#: A line that labels a value (``**Question:** ...``, ``**Sources loaded:**``):
-#: the report's own fields, never its analysis.
-_FIELD_LINE = re.compile(r"^\*\*[^*\n]{1,40}:\*\*")
+#: A line that begins with a bold label (``**Heat:** ...``): the label, and
+#: what follows it on the line.
+_LABEL_LINE = re.compile(r"^\*\*([^*\n]{1,40}):\*\*\s*(.*)$")
+
+
+def _report_fields() -> frozenset[str]:
+    """The labels of the fields the synthesis writes in its header, in every
+    language a report is written in (``research_synthesize.REPORT_WORDS``):
+    the question, the sources loaded, the sources shortened."""
+    from kazma_core.tools.research_synthesize import REPORT_WORDS
+
+    return frozenset(words[key].casefold() for words in REPORT_WORDS.values()
+                     for key in ("question", "loaded", "shortened"))
 
 
 def _paragraphs(body: str) -> list[str]:
-    """The body's paragraphs of prose: no heading, field, code, table or
-    short line."""
+    """The body's paragraphs of prose: no heading, code, table or short line,
+    and none of the report's own header fields.
+
+    A field is the synthesis's own (``**Question:** ...``), above the first
+    section: a line that only begins with a bold label is analysis, its
+    label's prose kept. Every such line was dropped as a field, so an
+    analysis written as labelled paragraphs ("**Heat:** ...", in English or
+    Arabic) had no paragraphs, no topic and no citations."""
     body = re.sub(r"```.*?```", "", body, flags=re.S)
+    fields = _report_fields()
+    in_header = True
     out: list[str] = []
     for block in re.split(r"\n\s*\n", body):
-        lines = [line for line in block.strip().splitlines()
-                 if line.strip() and not line.lstrip().startswith(("#", "|", "---"))
-                 and not _FIELD_LINE.match(line.strip())]
-        para = " ".join(line.strip() for line in lines)
+        lines: list[str] = []
+        for raw in block.strip().splitlines():
+            line = raw.strip()
+            if line.startswith("##"):
+                in_header = False
+            if not line or line.startswith(("#", "|", "---")):
+                continue
+            label = _LABEL_LINE.match(line)
+            if label is not None:
+                if in_header and label.group(1).strip().casefold() in fields:
+                    continue  # the report's own field, never its analysis
+                line = f"{label.group(1).strip()}: {label.group(2)}".rstrip()
+            lines.append(line)
+        para = " ".join(lines)
         if len(para) >= _SUBSTANTIVE_CHARS:
             out.append(para)
     return out
+
+
+def _without_addresses(text: str) -> str:
+    """*text* without its links and cited files: the words of the analysis,
+    never the topic a citation's address spells out."""
+    for url in _urls(text):
+        text = text.replace(url, " ")
+    return _FILE_REF.sub(" ", text)
 
 
 def _normal(text: str) -> str:
@@ -181,7 +216,7 @@ def score_report_markdown(
     # ── content (FA-235) ─────────────────────────────────────────────
     body, sources_section = _split_sources(text)
     paragraphs = _paragraphs(body)
-    cited = [p for p in paragraphs if _URL.search(p) or _FILE_REF.search(p)]
+    cited = [p for p in paragraphs if _urls(p) or _FILE_REF.search(p)]
     checks["cited_paragraphs"] = bool(paragraphs) and len(cited) >= 0.5 * len(paragraphs)
     listed = {_url_key(u) for u in _urls(sources_section)}
     in_body = {_url_key(u) for u in _urls(body)}
@@ -196,9 +231,9 @@ def score_report_markdown(
 
         # The analysis itself answers the topic: its prose paragraphs, never
         # the title or the question field, which repeat the topic in every
-        # report whatever its body says.
+        # report whatever its body says, nor the addresses it cites.
         terms = content_terms(topic)
-        analysis = "\n\n".join(paragraphs)
+        analysis = _without_addresses("\n\n".join(paragraphs))
         checks["answers_topic"] = not terms or coverage(terms, analysis, asked=topic) >= 0.5
     else:
         checks["answers_topic"] = True  # nothing to compare: not held against the report
