@@ -451,25 +451,41 @@ Side paths: `retry_wait` (transient / lease recovery), `cancelled`, `dead_letter
   progress for twice the worker timeout plus the lease no longer has its lease
   renewed: the job is taken over and the worker moves on (a long OCR keeps its
   lease while each run ends).
-- **A parse is readable once its job is ready.** It is staged for its job's
-  attempt and published as the version's manifest only after the ready
-  transition; a cancelled or failed run is never read or indexed, nor is a
-  parse an older version wrote in place for a run that was cancelled or
-  failed. What is published is what was verified: the bytes are checked
-  again as they are published (by the worker, or by the first read after a
-  crash cut the publication short, however many readers arrive at once), and
-  a parse changed since is set aside, never shown. The worker waits a few
-  seconds at most for the publication. Garbage collection removes a staged
-  parse once its run can no longer be shown (cancelled or failed), after the
-  grace period.
+- **A parse is readable once its job is ready, and only the one it recorded.**
+  A parse is staged for its job's attempt. The transition to `ready` records,
+  in the same transaction, which parse is the version's: the attempt and the
+  SHA-256 of the exact manifest bytes the verification approved
+  (`document_jobs.published_attempt`, `manifest_sha256`). A manifest is read
+  only when its bytes hash to that record, so a cancelled or failed run, a
+  run still going, a parse changed after its verification, a different
+  whole parse put in its place, and an older attempt's draft are never read
+  or indexed. A read asks one query of the queue for the record; a queue that
+  cannot be read answers `repository_unavailable` (503). When a crash cut
+  the publication short, the first read (however many arrive at once)
+  publishes exactly the recorded attempt if its bytes still match; a staged
+  file that does not is set aside, and the document reads as not ready until
+  it is processed again. The worker waits a few seconds at most for the
+  publication. Garbage collection removes a staged parse once its run can no
+  longer be shown (cancelled or failed), and a ready job's staged attempts
+  other than the recorded one, after the grace period.
+- **After an upgrade.** A version an older Kazma made ready, with its parse
+  written in place, has its record made once from that parse when the
+  workers start (or at its first read) -- only when its job is ready and the
+  parse is whole and the version's own. A parse an older Kazma wrote in place
+  for any other job is never read until a job of this version publishes one.
 - **Retry** with exponential backoff (configurable). Only a retry spends an
   attempt: a job its validation moved forward is always parsed.
 - **Dead-letter** after max attempts (`documents.workers.max_attempts`, default
   3) for operator review. Retry on a failed job makes its one successor (a
-  second Retry returns it, and two presses at once answer the same job);
-  once retried, the failure no longer counts on the Documents page or the
-  Dashboard, and the Dashboard counts every failure. A retry that was
-  cancelled can be retried again: Retry makes it a successor of its own.
+  second Retry returns it, and two presses at once answer the same job):
+  it finds or makes the successor in one transaction keyed by
+  `retry:<job id>`, with the queue's budgets checked inside it, so Retry
+  never answers a job that was not made. Once retried, the failure no longer
+  counts on the Documents page or the Dashboard, and the Dashboard counts
+  every failure. A retry that was cancelled can be retried again: Retry
+  makes it a successor of its own. `retry:` is reserved: an upload's own
+  idempotency key may not begin with it (`invalid_request`), and a job is a
+  retry only when its key names a real job of the same document and version.
 - **Nothing is ready with nothing in it.** A scan with no text that OCR could
   not read fails with `ocr_unavailable` (retried, then a failure with Retry).
   What a read left out (pages OCR did not read, a sheet cut at its row limit,
@@ -590,9 +606,18 @@ backup (the `native_backup` task).
   damaged), as it is copied and again whenever a backup is verified later
   (both stores, the migration export and import, and a restore): a file
   damaged on disk fails the backup by name, and the older backups that hold
-  the good copy are kept. With a SQLite catalog beside a Postgres queue, the
-  queue's ready versions and promotions are recorded and the ready versions'
-  manifests required; a backup missing that record cannot be verified.
+  the good copy are kept. A ready version's manifest must also be the bytes
+  its ready job recorded: a different whole parse in its place fails the
+  backup (both stores). Every backup records where its job queue was
+  (`jobs_backend`) and the ready versions with their recorded digests
+  (`ready_versions`; with the queue on Postgres, its promotions too), bound
+  to its snapshot by `queue_inventory_sha256` (the backend, both lists, the
+  count and the snapshot's own digest). Verification fails when any of these
+  is missing, the binding does not hold, or the snapshot contradicts it (a
+  queue said to be in the snapshot that is not there). A backup an older
+  Kazma wrote without them does not verify; retention keeps such older
+  backups until it holds its full count of newer verified ones, then removes
+  them like any unverified folder older than those.
 - **Postgres store** (`documents/backup_pg.py`, taken automatically when the
   installed metadata or jobs are on Postgres): one exported `REPEATABLE READ`
   snapshot serves both the `pg_dump --snapshot` of the document tables and the
