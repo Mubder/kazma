@@ -280,6 +280,39 @@ def _tell_paused_once(told: dict[str, float], key: str, now: float) -> bool:
     return True
 
 
+def _code_answer(verdict: str) -> Response:
+    """The answer to a right password whose code is missing, wrong or paused
+    (:func:`_second_factor_verdict`)."""
+    if verdict == "second_factor_paused":
+        return _JSONResponse(
+            {"detail": "Too many wrong codes: codes for this account are not checked for a "
+                       "while. Try again later.",
+             "error": verdict, "second_factor_required": True},
+            status_code=429, headers={"Retry-After": "900"})
+    return _JSONResponse(
+        {"detail": "Enter the code from your authenticator app."
+         if verdict == "second_factor_required" else "That code is not right.",
+         "error": verdict, "second_factor_required": True},
+        status_code=401)
+
+
+def _pass_refuses(request: Request, principal: dict[str, Any] | None) -> bool:
+    """Whether Cloudflare's pass on this request is another person's than
+    the session's (``member_gate.pass_refuses``). Blocking."""
+    from kazma_core.spaces.identity import IdentityUnavailable
+
+    from kazma_ui import member_gate, space_binding
+
+    # First: with the check off no account is read, and an account store
+    # that is away signs nobody out of a page that asks only this.
+    if not member_gate.checks_passes():
+        return False
+    try:
+        return member_gate.pass_refuses(space_binding.account_of(principal), request.headers)
+    except IdentityUnavailable:
+        return True
+
+
 def register_auth_routes(self: Any) -> None:
     """Register the auth routes onto ``self.app``."""
     @self.app.get("/api/auth/status")
@@ -325,6 +358,9 @@ def register_auth_routes(self: Any) -> None:
                 "multi_user": multi_user,
             }
         ok = is_authenticated(request, expected)
+        principal = get_request_principal(request) if ok else None
+        if ok and _pass_refuses(request, principal):
+            ok = False  # as every other route: the session is nobody's here
         if not ok:
             # Before sign-in only what the sign-in page needs (FA-219): the
             # proxy check named the trusted proxies and the peer seen, and the
@@ -335,7 +371,6 @@ def register_auth_routes(self: Any) -> None:
                 "mode": "secret",
                 "oidc": oidc,
             }
-        principal = get_request_principal(request)
         return {
             "auth_enabled": True,
             "authenticated": ok,
@@ -375,12 +410,29 @@ def register_auth_routes(self: Any) -> None:
     _LOGIN_WINDOW_S = 300.0
     _LOGIN_MAX_FAILS = 10
 
-    def _is_account(name: str) -> bool:
-        """Whether *name* is a local account. Blocking (the identity store);
-        a store that cannot answer says no (the decoy table counts it)."""
+    def _account_name(typed: str) -> str:
+        """The name of the local account *typed* (a name, or an account's
+        email) signs in to, in lower case, or "" for none. Blocking (the
+        identity store); a store that cannot answer says none (the decoy
+        table counts it)."""
         from kazma_core.security.platform_rbac import get_user
 
-        return get_user(name) is not None
+        user = get_user(typed)
+        return user.username.lower()[:200] if user is not None else ""
+
+    async def _not_their_pass(user_id: str, pass_: Any) -> bool:
+        """Whether a right password is refused for the pass it came with
+        (``member_gate.sign_in_refused``). Accounts that cannot be read
+        refuse: the next check, of the second factor, could not say either."""
+        from kazma_core.spaces.identity import IdentityUnavailable
+
+        from kazma_ui.member_gate import sign_in_refused
+
+        try:
+            return await asyncio.to_thread(sign_in_refused, user_id, pass_)
+        except IdentityUnavailable:
+            logger.warning("[auth] whose pass a sign-in came with cannot be checked", exc_info=True)
+            return True
 
     def _too_many() -> Response:
         return _JSONResponse(
@@ -454,6 +506,7 @@ def register_auth_routes(self: Any) -> None:
             undeclared_forwarding,
             verify_secret,
         )
+        from kazma_ui.member_gate import asked
 
         if undeclared_forwarding(request):
             return _JSONResponse({"error": "undeclared_proxy"}, status_code=403)
@@ -522,24 +575,29 @@ def register_auth_routes(self: Any) -> None:
         # (2026-12).
         from kazma_core.spaces.scope import spaces_enforced
 
+        # The window is the typed word's, not the account's: an account's name
+        # and its email each have one. Counted together, a window filled with
+        # a name's failures would pause the one email that is the same
+        # person's at once, and so say whose it is.
         account_key = named if named and spaces_enforced() else ""
+        account_name = ""  # whose it is, once it is an account's
         account_slot: tuple[dict[str, list[float]], str] | None = None
         if account_key:
-            real = await asyncio.to_thread(_is_account, account_key)
-            table = _login_failures_account if real else _login_failures_unknown
+            account_name = await asyncio.to_thread(_account_name, account_key)
+            table = _login_failures_account if account_name else _login_failures_unknown
             account_recent = _reserve(table, account_key, now, ACCOUNT_WINDOW_S, name="account")
             if len(account_recent) >= ACCOUNT_MAX_FAILS and not await asyncio.to_thread(
-                    _known_address, account_key, client_ip):
+                    _known_address, account_name or account_key, client_ip):
                 logger.warning("[auth] sign-ins to one account paused after %d failures (from %s)",
                                len(account_recent), client_ip)
                 _release(_login_failures, client_ip, now)
                 _release(_login_failures_user, user_key, now)
-                if _tell_paused_once(_paused_told, account_key, now):
-                    await asyncio.to_thread(_note_paused, account_key)
+                if _tell_paused_once(_paused_told, account_name or account_key, now):
+                    await asyncio.to_thread(_note_paused, account_name or account_key)
                 return _too_many()
             account_recent.append(now)
             account_slot = (table, account_key)
-            if not real:
+            if not account_name:
                 account_key = ""  # nothing of a name with no account is kept or released
 
         # Path A: multi-user local username + password (Phase 4.4). Off the
@@ -547,6 +605,10 @@ def register_auth_routes(self: Any) -> None:
         # (0.2 s) froze every chat stream per attempt (audit AUD-002).
         if username and password:
             try:
+                # What Cloudflare's pass says, where the install checks it:
+                # read before the password is, so it takes as long whoever
+                # signs in. The install's secret (Path B) never asks.
+                pass_ = await asyncio.to_thread(asked, request.headers)
                 pu = await _checked(username, password)
                 if pu is _BUSY:
                     # Nothing was checked, so nothing failed: every slot
@@ -559,7 +621,10 @@ def register_auth_routes(self: Any) -> None:
                         _release(*account_slot, now)
                     return _busy()
                 if pu is not None:
-                    authenticated = True
+                    # A member's pass must name them (never asked of the
+                    # admin). Refused, this attempt is a wrong password's in
+                    # every way: its answer, its count and what the page says.
+                    authenticated = not await _not_their_pass(str(pu.user_id or ""), pass_)
                     session_user = pu.username
                     session_role = pu.role
                     session_uid = pu.user_id
@@ -600,18 +665,8 @@ def register_auth_routes(self: Any) -> None:
                 {"detail": "Sign-in cannot be checked right now. Try again.",
                  "error": "second_factor_unavailable"},
                 status_code=503, headers={"Retry-After": "5"})
-        if verdict == "second_factor_paused":
-            return _JSONResponse(
-                {"detail": "Too many wrong codes: codes for this account are not checked for a "
-                           "while. Try again later.",
-                 "error": verdict, "second_factor_required": True},
-                status_code=429, headers={"Retry-After": "900"})
         if verdict is not None:
-            return _JSONResponse(
-                {"detail": "Enter the code from your authenticator app."
-                 if verdict == "second_factor_required" else "That code is not right.",
-                 "error": verdict, "second_factor_required": True},
-                status_code=401)
+            return _code_answer(verdict)
 
         # Success — clear failures for this IP and this username
         _login_failures.pop(client_ip, None)
@@ -621,7 +676,7 @@ def register_auth_routes(self: Any) -> None:
             # This attempt did not fail; an address it signs in from passes
             # the account's pause (S4-02).
             _release(_login_failures_account, account_key, now)
-            await asyncio.to_thread(_remember_address, account_key, client_ip)
+            await asyncio.to_thread(_remember_address, account_name, client_ip)
 
         resp = _JSONResponse({
             "status": "ok",
@@ -644,6 +699,9 @@ def register_auth_routes(self: Any) -> None:
                 user_id=session_uid,
                 tenant_id=session_tenant,
                 device=device_of(request.headers.get("user-agent")),
+                # A code that came this far was right: a wrong one, or one
+                # missing where one is needed, was answered above.
+                second_factor=bool(str(body.get("code") or "").strip()),
             )
             # When the person last signed in, for People (Spaces S2-10).
             from kazma_core.spaces.people import note_sign_in

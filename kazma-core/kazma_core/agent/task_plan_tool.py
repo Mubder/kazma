@@ -55,7 +55,7 @@ def _persist(store: Any, led: TaskLedger) -> None:
     existed (2026-12).
 
     The plan is the model's words, written unasked even after recalled
-    outside memory (``outside_text_fetch.TASK_BOOKKEEPING``): the record
+    outside memory (``side_effects.EffectKind.WORKING_STATE``): the record
     keeps what this turn had read from outside, and shows it every turn the
     plan is shown (``memory.outside_source.note_stamp``, 2026-12)."""
     from kazma_core.memory.outside_source import note_stamp

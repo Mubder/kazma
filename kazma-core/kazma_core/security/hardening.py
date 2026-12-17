@@ -20,6 +20,8 @@ from the answer the rest of Kazma uses for that property:
 * ``check_audit_logging`` -- the approval registry is on and readable.
 * ``check_permission_escalation`` -- calls in product code that run a shell
   or evaluate code, against the reviewed list below.
+* ``check_cloudflare_pass`` -- whether Kazma checks Cloudflare Access's
+  signed pass on members' requests, and whether its keys can be read;
 * ``check_tool_integrity`` -- whether Kazma's tools run at Windows' Low
   integrity level (the switch and this machine's marker agree), the folders
   labelled for them, the secrets they must not read, and a probe that
@@ -259,6 +261,7 @@ class SecurityHardeningRunner:
         "check_searxng_secret",
         "check_windows_file_check",
         "check_tool_integrity",
+        "check_cloudflare_pass",
     ]
 
     def __init__(self, project_root: str | Path | None = None) -> None:
@@ -819,6 +822,22 @@ class SecurityHardeningRunner:
         return HardeningCheck(name="check_tool_integrity", passed=passed,
                               severity="high" if state.on is not False or state.armed else "info",
                               message=message, recommendation=fix)
+
+    async def check_cloudflare_pass(self) -> HardeningCheck:
+        """Cloudflare Access's signed pass (``security.cloudflare_access``):
+        whether Kazma checks it on members' requests, and whether the keys it
+        is checked with can be read. Off is information; on, keys that cannot
+        be read are a finding (every member is refused)."""
+        return await asyncio.to_thread(self._cloudflare_pass)
+
+    def _cloudflare_pass(self) -> HardeningCheck:
+        from kazma_core.security import cloudflare_access
+
+        found = cloudflare_access.report()
+        return HardeningCheck(
+            name="check_cloudflare_pass", passed=found.good,
+            severity="high" if found.on else "info", message=found.says,
+            recommendation=found.fix or "Keep it on while Kazma is behind Cloudflare Access")
 
     async def check_secret_file_access(self) -> HardeningCheck:
         """Only Kazma's account can read Kazma's secret files: the restic
