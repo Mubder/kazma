@@ -639,20 +639,26 @@ _NOT_SENT_KINDS = ("daily_limit", "model_not_allowed", "owner_environment", "own
 ATTEMPTS = 2
 
 
-def _not_sent(exc: BaseException) -> bool:
-    """A failure that certainly never reached the provider."""
-    import httpx
+def _refused_before_sending(exc: BaseException) -> bool:
+    """Kazma's own refusal of the call (:data:`_NOT_SENT_KINDS`)."""
+    return str(getattr(exc, "kind", "") or "") in _NOT_SENT_KINDS
 
-    if str(getattr(exc, "kind", "") or "") in _NOT_SENT_KINDS:
-        return True
-    return isinstance(exc, (httpx.ConnectError, ConnectionRefusedError))
+
+def _not_sent(exc: BaseException) -> bool:
+    """A failure that certainly never reached the provider: Kazma refused
+    the call, or its connection never opened (``llm_provider.never_connected``,
+    also when the client wrapped that error)."""
+    from kazma_core.llm_provider import never_connected
+
+    return _refused_before_sending(exc) or never_connected(exc)
 
 
 def _passing(exc: BaseException, llm_error: type[Exception]) -> bool:
-    """A failure worth one more attempt: time, the network, a transient
-    provider error."""
+    """A failure worth one more attempt: time, the network (a connection
+    that never opened too: it cost nothing), a transient provider error.
+    Kazma's own refusals are not."""
     if isinstance(exc, llm_error):
-        return bool(getattr(exc, "transient", False)) and not _not_sent(exc)
+        return bool(getattr(exc, "transient", False)) and not _refused_before_sending(exc)
     return isinstance(exc, _CALL_FAULTS)
 
 

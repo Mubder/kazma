@@ -47,6 +47,7 @@ __all__ = [
     "ToolCall",
     "cost_from_usage",
     "hoist_system_messages",
+    "never_connected",
     "retry_after_seconds",
 ]
 
@@ -455,7 +456,28 @@ def _may_send_again(failed: BaseException | None = None) -> bool:
 
     if not sends_once():
         return True
-    return isinstance(failed, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout))
+    return never_connected(failed)
+
+
+#: A send whose connection never opened: nothing reached the provider.
+_NEVER_CONNECTED = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, ConnectionRefusedError)
+
+
+def never_connected(failed: BaseException | None) -> bool:
+    """Whether *failed* is a send whose connection never opened, so nothing
+    reached the provider: the transport error itself, or the one an error
+    was raised from (``__cause__``, as :class:`LLMError` wraps it). The
+    first transport error in that chain decides: a read that timed out
+    after the request left may have been sent."""
+    for _hop in range(8):
+        if failed is None:
+            return False
+        if isinstance(failed, _NEVER_CONNECTED):
+            return True
+        if isinstance(failed, (httpx.TransportError, OSError)):
+            return False
+        failed = failed.__cause__
+    return False
 
 
 @dataclass

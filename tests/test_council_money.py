@@ -17,6 +17,11 @@ its worst case (its reservation), and corrected only by a real usage report.
   (control: counting a cut call as $0, the old rule, lets the loop past it).
 * A reply with no usage is counted at its reservation, marked an estimate,
   never as an exact $0 (control: a reply with usage is exact).
+* A send whose connection never opened (``ConnectError``,
+  ``ConnectTimeout``, ``PoolTimeout``) counts nothing, also when the client
+  wrapped it (``__cause__``); the next attempt is the only one counted
+  (control: a read that timed out after the request left may have been
+  sent, and is counted at its reservation).
 * The page's total and each seat's cost are the store's, and a priced seat
   with a cut turn never reads "no price".
 * Continue refuses a raised cap that leaves no room for the closing; the
@@ -29,13 +34,15 @@ HTTP transport: no provider is called.
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import httpx
 import pytest
 from kazma_core.council import engine, spend, store, view
 from kazma_core.llm_provider import LLMError
 
-from tests._council_world import default_answer, kind_of, make_world, seats_of, wait_for
+from tests._council_world import default_answer, kind_of, make_world, real_client, seats_of, wait_for
 
 SUBJECT = "Should a small clinic move its booking to a cloud service?"
 
@@ -349,3 +356,121 @@ def test_the_estimate_refuses_a_model_the_person_may_not_use(monkeypatch):
     assert refused.value.refs == ["prov1:model-1"]
     got = choice.estimate_choice(["prov0:model-0"], ["prov0:model-0", "prov1:model-1"])  # control
     assert got["adds"]["prov1:model-1"] is None and got["rounds"]["3"]["usd"] > 0
+
+
+# ── 4. A send that never connected counts nothing ───────────────────────
+
+
+_NEVER_CONNECTED = [httpx.ConnectError("[WinError 10061] connection refused"),
+                    httpx.ConnectTimeout("connect timed out"), httpx.PoolTimeout("no free connection")]
+
+
+def _first_post_fails(monkeypatch, first: BaseException) -> tuple[dict, list]:
+    world = make_world(monkeypatch, 2)
+    http_log: list = []
+
+    def answer(call_no, cap, kind, round_no):
+        return default_answer("m", kind, round_no), "stop", {"prompt_tokens": 400, "completion_tokens": 300}
+
+    # A direct client (no gateway): each model's first post fails.
+    monkeypatch.setattr(world, "get_client_by_provider",
+                        lambda provider, model=None: real_client(provider, str(model), http_log, answer=answer,
+                                                                 first_post=first))
+
+    async def go():
+        cid = await engine.start(subject=SUBJECT, seats=seats_of(world, 2), max_rounds=3, cap_usd=2.0)
+        for _ in range(500):
+            st = await _state(cid)
+            if sum(1 for m in st["messages"] if m["kind"] == "opening" and m["state"] == "done") == 2:
+                break
+            await asyncio.sleep(0.01)
+        await engine.stop(cid)
+        return await wait_for(cid, ("paused",))
+
+    return _run(go()), http_log
+
+
+@pytest.mark.parametrize("first", _NEVER_CONNECTED, ids=lambda e: type(e).__name__)
+def test_a_send_that_never_connected_counts_nothing(monkeypatch, first):
+    state, http_log = _first_post_fails(monkeypatch, first)
+    one_call = (400 * 10.0 + 300 * 40.0) / 1e6
+    openings = [m for m in state["messages"] if m["kind"] == "opening" and m["state"] == "done"]
+    assert len(openings) == 2
+    for m in openings:
+        # Two posts: the first never left this machine; the second is the
+        # only one that can be billed, and the only one counted.
+        assert len([c for c in http_log if c["model"] == m["model_asked"] and c["kind"] == "opening"]) == 2
+        assert m["cost_usd"] == pytest.approx(one_call) and not m["estimated"], (m["cost_usd"], m["estimated"])
+    assert state["council"]["spent_usd"] == pytest.approx(2 * one_call)
+
+
+def test_control_a_read_that_timed_out_after_sending_is_counted_at_its_reservation(monkeypatch):
+    state, _log = _first_post_fails(monkeypatch, httpx.ReadTimeout("read timed out"))
+    one_call = (400 * 10.0 + 300 * 40.0) / 1e6
+    openings = [m for m in state["messages"] if m["kind"] == "opening" and m["state"] == "done"]
+    assert len(openings) == 2
+    assert all(m["cost_usd"] > one_call * 3 and m["estimated"] for m in openings)
+
+
+@pytest.mark.parametrize("first", _NEVER_CONNECTED, ids=lambda e: type(e).__name__)
+def test_a_gateway_send_that_never_connected_goes_direct_once_and_is_counted_once(monkeypatch, first):
+    import kazma_core.llm_gateway as gateway
+
+    world = make_world(monkeypatch, 2)
+    http_log: list = []
+
+    def answer(call_no, cap, kind, round_no):
+        return default_answer("m", kind, round_no), "stop", {"prompt_tokens": 400, "completion_tokens": 300}
+
+    monkeypatch.setattr(gateway, "resolve_generic_egress",
+                        lambda base, key: ("http://127.0.0.1:4000/v1", "demo-gateway-key", True))
+    monkeypatch.setattr(gateway, "get_litellm_gateway", lambda: SimpleNamespace(fallback_direct=True))
+    monkeypatch.setattr(world, "get_client_by_provider",
+                        lambda provider, model=None: real_client(provider, str(model), http_log, answer=answer,
+                                                                 first_post=first))
+
+    async def go():
+        cid = await engine.start(subject=SUBJECT, seats=seats_of(world, 2), max_rounds=3, cap_usd=2.0)
+        for _ in range(500):
+            st = await _state(cid)
+            if sum(1 for m in st["messages"] if m["kind"] == "opening" and m["state"] == "done") == 2:
+                break
+            await asyncio.sleep(0.01)
+        await engine.stop(cid)
+        return await wait_for(cid, ("paused",))
+
+    state = _run(go())
+    openings = [m for m in state["messages"] if m["kind"] == "opening" and m["state"] == "done"]
+    one_call = (400 * 10.0 + 300 * 40.0) / 1e6
+    assert len(openings) == 2
+    for m in openings:
+        assert len([c for c in http_log if c["model"] == m["model_asked"] and c["kind"] == "opening"]) == 2
+        assert m["cost_usd"] == pytest.approx(one_call) and not m["estimated"]
+
+
+def test_never_connected_reads_the_error_a_failure_was_raised_from():
+    from kazma_core.council.engine import _not_sent
+    from kazma_core.llm_provider import _may_send_again, never_connected
+
+    def wrapped(cause: BaseException) -> LLMError:
+        try:
+            raise LLMError(f"LLM call failed (network): {cause}", transient=True) from cause
+        except LLMError as exc:
+            return exc
+
+    for cause in _NEVER_CONNECTED + [ConnectionRefusedError("refused")]:
+        assert never_connected(cause) and _not_sent(wrapped(cause)), cause
+    # Control: a read that timed out, a reset and a plain error may have been sent.
+    for cause in (httpx.ReadTimeout("x"), httpx.ReadError("x"), TimeoutError("x"), ValueError("x")):
+        assert not never_connected(cause) and not _not_sent(wrapped(cause)), cause
+    # The first transport error decides: a read timeout raised while handling a
+    # refused connection (a gateway, then the direct send) may have been sent.
+    try:
+        try:
+            raise httpx.ConnectError("gateway refused")
+        except httpx.ConnectError:
+            raise httpx.ReadTimeout("the direct send timed out")  # noqa: B904 - its context, not its cause
+    except httpx.ReadTimeout as read:
+        assert not _not_sent(wrapped(read))
+    # Outside a council's bound the client may always send again.
+    assert _may_send_again(httpx.ReadTimeout("x")) and _may_send_again()
