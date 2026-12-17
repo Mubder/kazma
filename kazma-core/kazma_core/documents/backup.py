@@ -45,7 +45,6 @@ __all__ = [
     "installed_document_backends",
     "perform_document_backup",
     "promoted_versions_from_postgres",
-    "ready_versions_from_postgres",
     "verify_document_backup",
 ]
 
@@ -195,7 +194,7 @@ def promoted_versions_from_postgres(dsn: str) -> set[str]:
         return {str(row[0]) for row in cur.fetchall()}
 
 
-def ready_versions_from_postgres(dsn: str) -> set[tuple[str, str, str]]:
+def _ready_versions_from_postgres(dsn: str) -> set[tuple[str, str, str]]:
     """``(tenant, document, version)`` of every ready job, read from the
     Postgres queue, for a SQLite catalog beside it: a ready version must have
     its manifest in the backup, and the queue that says which are ready is
@@ -302,7 +301,7 @@ def perform_document_backup(
         if jobs_backend == "postgres":
             # After the snapshot: promotions only accumulate (a superset).
             promoted = promoted_versions_from_postgres(dsn)
-            ready = ready_versions_from_postgres(dsn)
+            ready = _ready_versions_from_postgres(dsn)
 
         # 2) Copy content referenced by the snapshot (superset-safe).
         refs, versions = _read_references(db_dest, promoted_versions=promoted)

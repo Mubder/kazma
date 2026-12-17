@@ -41,7 +41,7 @@ def _pages(value: Any) -> set[int]:
         return set()
 
 
-def has_text(ir: DocumentIR) -> bool:
+def _has_text(ir: DocumentIR) -> bool:
     return any(str(block.text or "").strip() for page in ir.pages for block in page.blocks)
 
 
@@ -55,7 +55,7 @@ def read_gaps(ir: DocumentIR) -> dict[str, Any]:
     warnings = [str(item) for item in (ir.metadata or {}).get("warnings") or []]
     unread = sorted(_pages(ocr.get("failed_pages")) | _pages(ocr.get("deferred_pages")))
     status = str(ocr.get("status") or "") or None
-    text = has_text(ir)
+    text = _has_text(ir)
     return {
         "complete": not warnings and not unread and status not in {"unavailable", "failed", "partial"}
         and (text or not ir.pages),
@@ -73,7 +73,7 @@ def unreadable_scan(ir: DocumentIR) -> str | None:
     image-only document read with OCR turned off. A document whose OCR ran
     and found no words (a photograph) is not unreadable: it was read.
     """
-    if not ir.pages or has_text(ir):
+    if not ir.pages or _has_text(ir):
         return None
     ocr = _ocr(ir)
     status = str(ocr.get("status") or "")

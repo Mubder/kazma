@@ -64,7 +64,6 @@ __all__ = [
     "manifest_rel",
     "manifest_rels",
     "parse_staged_manifest_name",
-    "staged_manifest_name",
     "space_folder",
     "writes_folder",
     "StorageQuotaExceeded",
@@ -486,7 +485,7 @@ class SpaceStorage:
         """Atomically write deterministic JSON for one document version.
 
         *attempt* ``(job id, attempt)``: written STAGED for that attempt of
-        that job (:func:`staged_manifest_name`), where no reader of the
+        that job (:func:`_staged_manifest_name`), where no reader of the
         document looks; :meth:`publish_staged_manifest` makes it the
         version's manifest once the job is ready. Without, the version's
         manifest itself.
@@ -506,7 +505,7 @@ class SpaceStorage:
 
         manifest_dir = self.root / "manifests" / str(doc_id)
         manifest_dir.mkdir(parents=True, exist_ok=True)
-        name = f"{ver_id}.json" if attempt is None else staged_manifest_name(ver_id, *attempt)
+        name = f"{ver_id}.json" if attempt is None else _staged_manifest_name(ver_id, *attempt)
         target = manifest_dir / name
         temp_path: Path | None = None
         try:
@@ -601,7 +600,7 @@ class SpaceStorage:
 _STAGED_SUFFIX = ".staged.json"
 
 
-def staged_manifest_name(version_id: Any, job_id: Any, attempt: int) -> str:
+def _staged_manifest_name(version_id: Any, job_id: Any, attempt: int) -> str:
     """The file name of one attempt's staged manifest (beside the version's)."""
     return f"{_path_part(version_id)}.{_path_part(job_id)}.{int(attempt)}{_STAGED_SUFFIX}"
 

@@ -118,7 +118,7 @@ def _mixed(svc, monkeypatch, *, keep_manifest: bool):
     monkeypatch.setattr("kazma_core.db.backend.get_database_url", lambda: "postgresql://stand-in/db")
     monkeypatch.setattr("kazma_core.documents.config.get_document_storage_root", lambda: root)
     monkeypatch.setattr(backup, "promoted_versions_from_postgres", lambda _dsn: {seeded.version_id})
-    monkeypatch.setattr(backup, "ready_versions_from_postgres",
+    monkeypatch.setattr(backup, "_ready_versions_from_postgres",
                         lambda _dsn: {("default", seeded.document_id, seeded.version_id)}, raising=False)
     return seeded
 
