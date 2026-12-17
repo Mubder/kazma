@@ -151,7 +151,8 @@ def next_step(state: dict[str, Any]) -> Step:
 
 def _waiting(m: dict[str, Any]) -> bool:
     """A question a driver could not answer, marked so (``store.WAITING``):
-    no driver starts it again until one takes the council anew."""
+    not started again until the store clears the mark (a driver taking the
+    council, the person's next question, or room freed: ``store.FOR_ROOM``)."""
     return any(n.startswith("waiting_") for n in str(m.get("note") or "").split(","))
 
 

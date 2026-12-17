@@ -12,8 +12,10 @@ out from the stored rows alone, and does it:
   outside the round, while the round goes on (or while it is paused). The
   lane leaves every question answered, being answered, or marked as
   waiting with its reason (``store.mark_waiting``); it never pauses the
-  council, and no driver starts a waiting question again until a driver
-  takes the council anew;
+  council. A waiting question is asked again, once, when a driver takes the
+  council anew and when the person asks another; one waiting for room
+  (the cap) also when a call settles for less than it reserved and at each
+  new round (``store.FOR_ROOM``);
 * the **closing**: each active seat's final view, paid for from the start.
   It finishes once no answer to the person is being written, and it never
   waits for a free place among the councils at once.
@@ -459,7 +461,11 @@ async def _loop(d: _Driver) -> None:
                 continue
             # Let go only of the council as this look saw it: a question
             # saved since (its rev) is looked at first.
-            if await asyncio.to_thread(store.let_go_if_idle, d.council_id, d.token, int(council["rev"])):
+            # Its place among the councils is given back as it lets go, so
+            # a question saved the moment the row reads undriven is never
+            # refused for the place this ending driver still held.
+            if await asyncio.to_thread(store.let_go_if_idle, d.council_id, d.token, int(council["rev"]),
+                                       release=d.release_share):
                 return
             continue
         idle = 0
@@ -565,10 +571,13 @@ async def _round_turn(d: _Driver, letter: str, round_no: int, kind: str) -> None
 async def _direct(d: _Driver, question_id: str, letter: str) -> None:
     """The person's direct question. A call refused before it was sent
     leaves the question marked as waiting, with the reason; it never pauses
-    the council (the round's own calls pause it when they are refused)."""
+    the council (the round's own calls pause it when they are refused). A
+    question the lane marked has its reason said, so the store may ask it
+    again (``store.FOR_ROOM``) and this driver starts it again then."""
     refused = await _turn(d, letter, 0, "direct", question_id=question_id)
     if refused:
         await asyncio.to_thread(store.mark_waiting, d.council_id, question_id, refused)
+        d.asked.discard(question_id)
 
 
 def _gist(words: str) -> str:
@@ -585,11 +594,14 @@ def _thinking_shown() -> bool:
     return bool(show_thinking())
 
 
-def _at_cap(kind: str) -> str:
-    """Why a call refused for the cap is refused: in the closing it means a
-    provider charged past a call's worst case and ate the share kept for
-    it."""
-    return "overrun" if kind == "close" else "cap"
+async def _at_cap(d: _Driver, kind: str) -> str:
+    """Why a call refused for the cap is refused: ``overrun`` when a
+    provider charged past a call's worst case and that ate the closing's
+    share, else ``cap`` (``store.cap_reason``). A direct question waits for
+    room (``cap``) either way."""
+    if kind == "direct":
+        return "cap"
+    return await asyncio.to_thread(store.cap_reason, d.council_id)
 
 
 async def _turn(d: _Driver, letter: str, round_no: int, kind: str, *, question_id: str = "") -> str:
@@ -621,7 +633,7 @@ async def _turn(d: _Driver, letter: str, round_no: int, kind: str, *, question_i
             except store.NotNow:
                 return ""
             if info is None:
-                return _at_cap(kind)
+                return await _at_cap(d, kind)
             await asyncio.to_thread(store.finish_turn, cid, info["id"], state="refused", sent=False,
                                     error=exc.code, note="seat_refused", seat_outcome=f"out:{exc.code}")
             return ""
@@ -693,7 +705,7 @@ async def _ask(d: _Driver, state: dict[str, Any], seat: dict[str, Any], client: 
         # closing since this turn began: nothing is sent.
         return ""
     if info is None:
-        return _at_cap(kind)
+        return await _at_cap(d, kind)
     work = "council_close" if kind == "close" else "council_seat"
     for attempt in range(1, ATTEMPTS + 1):
         try:
@@ -713,9 +725,16 @@ async def _ask(d: _Driver, state: dict[str, Any], seat: dict[str, Any], client: 
                     # it continues (its failed attempt is counted already).
                     await asyncio.to_thread(store.cut_message, cid, info["id"], note="cut_stop")
                     return ""
+                if again == "cap":
+                    # No room to ask it again: the turn is kept unsettled
+                    # (cut, its failed attempt counted already) and asked
+                    # again once the cap has room; the caller pauses the
+                    # round or marks the question.
+                    await asyncio.to_thread(store.cut_message, cid, info["id"], note="cut_no_room")
+                    return await _at_cap(d, kind)
                 await asyncio.to_thread(store.finish_turn, cid, info["id"], state="failed", sent=False,
                                         error=type(exc).__name__, note="no_answer", seat_outcome="miss")
-                return _at_cap(kind) if again == "cap" else ""
+                return ""
             return await _settle_error(d, info["id"], exc)
         await _settle_answer(d, state, info["id"], kind, answer, price)
         return ""
@@ -819,10 +838,14 @@ async def say(council_id: str, text: str, to: str = "all") -> dict[str, Any]:
         d.wake.set()
     if to == "all":
         return saved
-    # A driver holding the council answers it: saving the question changed
-    # the council's rev, so that driver looks again before it can let go
-    # (``store.let_go_if_idle``). With none holding it, one is started.
-    if await asyncio.to_thread(_held_by_a_driver, space, asker, council_id):
+    # A driver holding the council answers it, and asks every waiting
+    # question once more: saving the question changed the council's rev, so
+    # that driver looks again before it can let go (``store.let_go_if_idle``).
+    # With none holding it, one is started.
+    if await asyncio.to_thread(store.ask_waiting_again, space, asker, council_id):
+        if d is not None:
+            d.asked.clear()
+            d.wake.set()
         return saved
     refused = await _drive_direct_only(council_id, space, asker)
     if refused is not None:
@@ -832,11 +855,6 @@ async def say(council_id: str, text: str, to: str = "all") -> dict[str, Any]:
         await asyncio.to_thread(store.mark_waiting, council_id, saved["id"], refused.code)
         return {**saved, "waiting": refused.code, "note": str(refused)}
     return saved
-
-
-def _held_by_a_driver(space: str, asker: str, council_id: str) -> bool:
-    state = store.load_state(space, asker, council_id)
-    return bool(state and state["council"].get("driver") and not state["council"].get("orphaned"))
 
 
 async def _drive_direct_only(council_id: str, space: str, asker: str) -> CouncilRefused | None:

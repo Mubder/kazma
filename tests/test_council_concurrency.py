@@ -13,6 +13,11 @@
   gets a running driver or is told busy, and the next press succeeds
   (control: the old resume, which also took a council no driver held,
   answers OK with nothing running).
+* A driver gives its place back as it lets go: a question saved the moment
+  the row reads undriven is answered, never refused for the place that
+  ending driver still held (control: with the place given back only after
+  the driver ended, the question waits for a place that was free a moment
+  later).
 """
 
 from __future__ import annotations
@@ -24,7 +29,7 @@ import time
 import pytest
 from kazma_core.council import engine, store
 
-from tests._council_world import make_world, seats_of, wait_for
+from tests._council_world import answers_to, make_world, seats_of, state_of, wait_for
 
 SUBJECT = "Should a small clinic move its booking to a cloud service?"
 
@@ -284,3 +289,75 @@ def test_lanes_that_end_while_the_driver_reads_are_seen_at_once(monkeypatch):
     assert ended_during_a_read["n"] >= 1, ended_during_a_read
     assert state["council"]["status"] == "done"
     assert took < 30, f"the driver waited out its idle look ({took:.1f} s)"
+
+
+# ── A question saved as the driver lets go finds its place free ──
+
+
+def _saved_as_the_driver_lets_go(monkeypatch, *, release_early: bool):
+    world = make_world(monkeypatch, 4)
+    assert engine.INSTALL_COUNCILS == 2
+
+    async def go():
+        loop = asyncio.get_running_loop()
+        # Council X, paused after its opening.
+        x = await engine.start(subject=SUBJECT, seats=seats_of(world, 2), max_rounds=6)
+        for _ in range(500):
+            st = await state_of(x)
+            if sum(1 for m in st["messages"] if m["kind"] == "opening" and m["state"] == "done") == 2:
+                break
+            await asyncio.sleep(0.01)
+        await engine.stop(x)
+        await wait_for(x, ("paused",))
+        # Council Y runs, held in its opening: one of the install's two places.
+        gate = asyncio.Event()
+
+        async def hold(client, kind, round_no):
+            if client.config.model in ("model-2", "model-3"):
+                await gate.wait()
+
+        world.before_answer = hold
+        y = await engine.start(subject=SUBJECT, seats=seats_of(world, 4)[2:], max_rounds=6)
+        real = store.let_go_if_idle
+        second: dict = {}
+
+        def let_go(council_id, token, seen_rev, *, release=None):
+            done = real(council_id, token, seen_rev, release=release if release_early else None)
+            if done and council_id == x and not second:
+                # The person's next question lands the moment the row is let
+                # go, while the ending driver has not finished ending.
+                second["saved"] = asyncio.run_coroutine_threadsafe(
+                    engine.say(x, "And a second question?", to="B"), loop).result(timeout=10)
+            return done
+
+        monkeypatch.setattr(store, "let_go_if_idle", let_go)
+        await engine.say(x, "First question?", to="A")
+        st = None
+        for _ in range(500):
+            st = await state_of(x)
+            q2 = second.get("saved")
+            if q2 and not engine.running(x) and (
+                    [m for m in answers_to(st, q2["id"]) if m["state"] == "done"]
+                    or "waiting_" in next(m for m in st["messages"] if m["id"] == q2["id"])["note"]):
+                break
+            await asyncio.sleep(0.01)
+        gate.set()
+        await wait_for(y, ("paused", "done"))
+        return second["saved"], st
+
+    return _run(go())
+
+
+def test_a_question_saved_as_the_driver_lets_go_finds_its_place_free(monkeypatch):
+    saved, st = _saved_as_the_driver_lets_go(monkeypatch, release_early=True)
+    q2 = next(m for m in st["messages"] if m["id"] == saved["id"])
+    assert "waiting" not in saved and q2["note"] == "", (saved, q2["note"])
+    assert [m["state"] for m in answers_to(st, saved["id"])] == ["done"]
+
+
+def test_control_with_the_place_given_back_late_the_question_waits_for_it(monkeypatch):
+    saved, st = _saved_as_the_driver_lets_go(monkeypatch, release_early=False)
+    q2 = next(m for m in st["messages"] if m["id"] == saved["id"])
+    assert saved.get("waiting") == "limit" and q2["note"] == "waiting_limit"
+    assert answers_to(st, saved["id"]) == []
+

@@ -159,24 +159,24 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "council.paused.overrun": {"en": "Paused: a model cost more than expected", "ar": "متوقف: كلّف نموذج أكثر من المتوقع"},
     "council.direct_waiting.limit": {
-        "en": "Not answered yet: Kazma runs as many councils at once as it may. It is answered when this council continues.",
-        "ar": "لم يُجَب بعد: تشغّل كاظمه أقصى عدد من المجالس في وقت واحد. ويُجاب حين يتابع هذا المجلس.",
+        "en": "Not answered yet: Kazma runs as many councils at once as it may. It is answered when this council continues, or when you ask another question once a place is free.",
+        "ar": "لم يُجَب بعد: تشغّل كاظمه أقصى عدد من المجالس في وقت واحد. ويُجاب حين يتابع هذا المجلس، أو حين تطرح سؤالًا آخر بعد أن يفرغ مكان.",
     },
     "council.direct_waiting.cap": {
-        "en": "Not answered yet: the cap leaves no room for it. Raise the cap to have it answered.",
-        "ar": "لم يُجَب بعد: لا يتسع السقف له. ارفع السقف ليُجاب.",
+        "en": "Not answered yet: the cap had no room for it just then. It is asked again as other answers finish and free room, at each new round and when you ask another question; if the council pauses at its cap, raise the cap to have it answered.",
+        "ar": "لم يُجَب بعد: لم يتسع السقف له حينها. ويُطرح مرة أخرى كلما انتهت إجابات أخرى وأفسحت مجالًا، وعند كل جولة جديدة، وحين تطرح سؤالًا آخر؛ وإن توقف المجلس عند سقفه فارفع السقف ليُجاب.",
     },
     "council.direct_waiting.daily_limit": {
-        "en": "Not answered yet: the daily limit was reached. It is answered when the council continues and the limit allows it.",
-        "ar": "لم يُجَب بعد: بُلغ الحد اليومي. ويُجاب حين يتابع المجلس ويسمح الحد بذلك.",
+        "en": "Not answered yet: the daily limit was reached. It is asked again when the council continues or when you ask another question, once the limit allows it.",
+        "ar": "لم يُجَب بعد: بُلغ الحد اليومي. ويُطرح مرة أخرى حين يتابع المجلس أو حين تطرح سؤالًا آخر، متى سمح الحد بذلك.",
     },
     "council.direct_waiting.unavailable": {
-        "en": "Not answered yet: accounts could not be read. It is answered when the council continues.",
-        "ar": "لم يُجَب بعد: تعذّرت قراءة الحسابات. ويُجاب حين يتابع المجلس.",
+        "en": "Not answered yet: accounts could not be read. It is asked again when the council continues or when you ask another question.",
+        "ar": "لم يُجَب بعد: تعذّرت قراءة الحسابات. ويُطرح مرة أخرى حين يتابع المجلس أو حين تطرح سؤالًا آخر.",
     },
     "council.direct_waiting.error": {
-        "en": "Not answered yet: it could not be asked. It is asked again when the council continues.",
-        "ar": "لم يُجَب بعد: تعذّر طرحه. ويُطرح مرة أخرى حين يتابع المجلس.",
+        "en": "Not answered yet: it could not be asked. It is asked again when the council continues or when you ask another question.",
+        "ar": "لم يُجَب بعد: تعذّر طرحه. ويُطرح مرة أخرى حين يتابع المجلس أو حين تطرح سؤالًا آخر.",
     },
     "council.direct_unanswered_ended": {"en": "Not answered: the council ended first.",
                                         "ar": "لم يُجَب: انتهى المجلس قبل ذلك."},
@@ -229,6 +229,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "was not sent: it was refused before it left Kazma, so nothing was counted.",
         "ar": "لم يُرسَل: رُفض قبل أن يغادر كاظمه، فلم يُحسب شيء.",
     },
+    "council.cut_no_room": {
+        "en": "did not answer, and the cap had no room to ask it again. Its call may have cost something, so it is counted at the most it could have cost. It is asked again when the council continues.",
+        "ar": "لم يُجب، ولم يتسع السقف لطرحه مرة أخرى. وقد تكون مكالمته كلّفت شيئًا، فتُحسب بأقصى ما قد تكلّفه. ويُطرح مرة أخرى عند متابعة المجلس.",
+    },
     "council.cut_restart": {
         "en": "was cut off by a restart. What it had written is not kept; the call may have cost something, so it is counted at the most it could have cost. It speaks again when you continue.",
         "ar": "قطعته إعادة تشغيل. لا يُحفظ ما كتبه؛ وقد تكون المكالمة كلّفت شيئًا، فتُحسب بأقصى ما قد تكلّفه. ويتحدث مرة أخرى عند متابعتك.",
@@ -268,12 +272,16 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "council.cap.head": {"en": "The council is paused: it has reached its cap.",
                          "ar": "توقف المجلس مؤقتًا: بلغ سقف الإنفاق."},
     "council.cap.lead": {
-        "en": "Nothing is running and nothing is being spent. {keep} is kept back for each model's final view: closing with them needs no free place and no more of the cap.",
-        "ar": "لا شيء يعمل الآن ولا يُنفق شيء. وحُجز {keep} لرأي كل نموذج الأخير: فالإنهاء بها لا يحتاج إلى مكان شاغر ولا إلى مزيد من السقف.",
+        "en": "Nothing is running and nothing is being spent. {keep} is kept back for each model's final view: closing with them needs no free place, and no more of the cap unless a final view has to be asked twice.",
+        "ar": "لا شيء يعمل الآن ولا يُنفق شيء. وحُجز {keep} لرأي كل نموذج الأخير: فالإنهاء بها لا يحتاج إلى مكان شاغر، ولا إلى مزيد من السقف إلا إذا لزم طرح رأي أخير مرتين.",
     },
     "council.cap.lead_busy": {
-        "en": "Nothing new starts. The answers asked for before the pause are finishing, and they are counted. {keep} is kept back for each model's final view: closing with them needs no free place and no more of the cap.",
-        "ar": "لا يبدأ شيء جديد. وتكتمل الإجابات التي طُلبت قبل التوقف، وتُحسب. وحُجز {keep} لرأي كل نموذج الأخير: فالإنهاء بها لا يحتاج إلى مكان شاغر ولا إلى مزيد من السقف.",
+        "en": "Nothing new starts. The answers asked for before the pause are finishing, and they are counted. {keep} is kept back for each model's final view: closing with them needs no free place, and no more of the cap unless a final view has to be asked twice.",
+        "ar": "لا يبدأ شيء جديد. وتكتمل الإجابات التي طُلبت قبل التوقف، وتُحسب. وحُجز {keep} لرأي كل نموذج الأخير: فالإنهاء بها لا يحتاج إلى مكان شاغر، ولا إلى مزيد من السقف إلا إذا لزم طرح رأي أخير مرتين.",
+    },
+    "council.cap.lead_short": {
+        "en": "What is still kept back no longer pays for every model's final view: a final view whose first call was counted has to be asked again. Raise the cap to go on and close with final views, or end here without them.",
+        "ar": "لم يعد المحجوز يكفي لرأي كل نموذج الأخير: فرأي أخير حُسبت مكالمته الأولى يلزم طرحه مرة أخرى. ارفع السقف لتتابع وتُنهي بالآراء الأخيرة، أو أنهِ الآن من دونها.",
     },
     "council.cap.unpriced": {"en": "{names}: no price on record, counted in tokens only.",
                              "ar": "لا سعر معروف لـ {names}، فيُحسب بالرموز فقط."},
