@@ -193,5 +193,96 @@ def settled_turns(state: dict[str, Any]) -> list[tuple[int, str, str]]:
             if m["seat"] and m["state"] in ("done", "failed", "refused")]
 
 
-__all__ = ["LLMError", "ScriptedClient", "World", "default_answer", "kind_of", "make_world", "seats_of",
-           "settled_turns", "wait_for"]
+async def state_of(council_id: str) -> dict[str, Any]:
+    """The council's rows, read off the loop for the bound person."""
+    from kazma_core.council import store
+    from kazma_core.spaces.scope import require_scope
+
+    s = require_scope()
+    return await asyncio.to_thread(store.load_state, s.space_id, s.asker, council_id)
+
+
+async def paused_after_opening(world: World, n: int = 2, *, subject: str = "", **kw: Any) -> str:
+    """A council of *n* seats whose opening is answered, stopped by its
+    person and let go by its driver."""
+    from kazma_core.council import engine
+
+    cid = await engine.start(subject=subject or "Should a small clinic move its booking to a cloud service?",
+                             seats=seats_of(world, n), max_rounds=6, **kw)
+    for _ in range(500):
+        st = await state_of(cid)
+        done = [m for m in st["messages"] if m["kind"] == "opening" and m["state"] == "done"]
+        if len(done) == n and all(m["state"] != "writing" for m in st["messages"]):
+            break
+        await asyncio.sleep(0.01)
+    await engine.stop(cid)
+    await wait_for(cid, ("paused",))
+    return cid
+
+
+def count_calls(monkeypatch, module: Any, name: str) -> dict[str, int]:
+    """Count the calls to ``module.name`` from here on: ``{"n": calls}``."""
+    real = getattr(module, name)
+    seen = {"n": 0}
+
+    def counted(*a: Any, **kw: Any) -> Any:
+        seen["n"] += 1
+        return real(*a, **kw)
+
+    monkeypatch.setattr(module, name, counted)
+    return seen
+
+
+def question_to(state: dict[str, Any], letter: str) -> dict[str, Any]:
+    """The person's last direct question to *letter*."""
+    return [m for m in state["messages"] if m["kind"] == "me" and m["addressed_to"] == letter][-1]
+
+
+def answers_to(state: dict[str, Any], question_id: str) -> list[dict[str, Any]]:
+    """The direct answers to one question."""
+    return [m for m in state["messages"] if m["kind"] == "direct" and m["addressed_to"] == question_id]
+
+
+def real_client(provider: str, model: str, http_log: list[dict[str, Any]], *, answer: Callable[..., Any],
+                price: tuple[float, float] = (10.0, 40.0), first_post: BaseException | None = None,
+                before: Callable[..., Any] | None = None) -> Any:
+    """A real ``LLMProvider`` over a stand-in HTTP transport, never a
+    provider. *answer(call_no, cap, kind, round)* gives ``(content,
+    finish_reason, usage or None)``; *first_post* is raised by the model's
+    first post (after it is logged: it may have reached the provider);
+    *before(kind)* is awaited before each answer."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    from kazma_core.llm_provider import LLMConfig, LLMProvider
+
+    cfg = LLMConfig(base_url=f"https://{provider}.example.invalid/v1", api_key="demo-key-not-real",
+                    model=model, max_tokens=8192, input_cost_per_1m=price[0], output_cost_per_1m=price[1])
+    client = LLMProvider(cfg)
+
+    class FakeHTTP:
+        async def post(self, url: str, json: dict[str, Any]) -> Any:
+            mine = [c for c in http_log if c["model"] == model]
+            cap = int(json.get("max_tokens") or json.get("max_completion_tokens") or 0)
+            kind, round_no = kind_of(json["messages"])
+            http_log.append({"model": model, "max_tokens": cap, "kind": kind})
+            if first_post is not None and not mine:
+                raise first_post
+            if before is not None:
+                await before(kind)
+            content, finish, usage = answer(len(mine) + 1, cap, kind, round_no)
+            r = MagicMock()
+            r.raise_for_status = MagicMock()
+            r.status_code = 200
+            body: dict[str, Any] = {"choices": [{"message": {"content": content}, "finish_reason": finish}]}
+            if usage is not None:
+                body["usage"] = usage
+            r.json = MagicMock(return_value=body)
+            return r
+
+    client._get_client = AsyncMock(return_value=FakeHTTP())
+    return client
+
+
+__all__ = ["LLMError", "ScriptedClient", "World", "answers_to", "count_calls", "default_answer", "kind_of",
+           "make_world", "paused_after_opening", "question_to", "real_client", "seats_of", "settled_turns",
+           "state_of", "wait_for"]

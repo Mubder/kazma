@@ -148,14 +148,17 @@ def create_council_router(templates: Jinja2Templates) -> APIRouter:
     async def stream_council(council_id: str, request: Request, after: int = 0) -> Response:
         from kazma_core.council import live
 
-        first = await engine.read(council_id, after=max(0, int(after)))
-        if first is None:
+        # This read only answers "no such council"; the stream's first state
+        # is read after it subscribes (``council.live``).
+        if await engine.read(council_id, after=max(0, int(after))) is None:
             return _not_found()
 
         async def frames() -> AsyncGenerator[str, None]:
             rev = max(0, int(after))
-            state: dict[str, Any] | None = first
             with live.subscribe(council_id) as bell:
+                # Subscribed before it reads: a change after this read rings
+                # the bell, and one before it is in what it reads.
+                state = await engine.read(council_id, after=rev)
                 while True:
                     if state is None:
                         yield sse_frame("gone", {"id": council_id})
@@ -172,8 +175,10 @@ def create_council_router(templates: Jinja2Templates) -> APIRouter:
                     try:
                         await asyncio.wait_for(bell.wait(), timeout=_HEARTBEAT_S)
                     except asyncio.TimeoutError:
+                        # Read again on every heartbeat: a change whose bell
+                        # never rang here (another process wrote it) is sent
+                        # within one heartbeat.
                         yield sse_frame("heartbeat", {"rev": rev})
-                        continue
                     bell.clear()
                     state = await engine.read(council_id, after=rev)
 

@@ -3,7 +3,9 @@ to a council (``council.store``), from whatever thread wrote it.
 
 A stream subscribes before it reads, clears its bell, reads the rows with a
 higher ``rev``, and waits; a write in between rings it, so no change is
-missed and nothing polls.
+missed. The bell rings only in the process that wrote: a stream reads
+again at every heartbeat too, so a write from elsewhere reaches it within
+one (``kazma_ui.council_api``).
 """
 
 from __future__ import annotations
