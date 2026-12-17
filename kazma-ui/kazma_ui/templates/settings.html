@@ -167,6 +167,12 @@
                                         </span>
                                     </div>
 
+                                    <!-- A chosen model its provider shut down: said, never changed. -->
+                                    <p class="pc-note" id="provider-stopped-models" x-show="(selectedHubProvider().stopped_models || []).length" x-cloak>
+                                        {{ t('settings.hub.models_stopped') }}
+                                        <bdi dir="ltr" translate="no" x-text="(selectedHubProvider().stopped_models || []).join(', ')"></bdi>
+                                    </p>
+
                                     <dl class="pc-dt">
                                         <dt>{{ t('settings.api_style') }}</dt>
                                         <dd translate="no" x-text="(selectedHubProvider().capabilities || {}).api_style || 'openai'"></dd>
@@ -344,6 +350,7 @@
                                 <span class="mc-chip" x-text="defaultModelDetail() ? modelDetailFact(defaultModelDetail(), 'vision') : ''"></span>
                                 <span class="mc-chip" x-text="defaultModelDetail() ? modelDetailFact(defaultModelDetail(), 'tools') : ''"></span>
                                 <span class="mc-chip" x-text="defaultModelDetail() ? modelDetailFact(defaultModelDetail(), 'price') : ''"></span>
+                                <span class="mc-chip" id="default-model-end" x-show="modelEndLine(defaultModelDetail())" x-text="modelEndLine(defaultModelDetail())" x-cloak></span>
                             </div>
                         </div>
                         <div class="mc-default-pick">
@@ -420,6 +427,7 @@
                                             <span class="mc-tag" x-show="m.ref === defaultModelRef" x-cloak>{{ t('settings.models_tag_default') }}</span>
                                             <span class="mc-tag tag-yours" x-show="modelDetailChanged(m)" x-cloak>{{ t('settings.model_details_source_owner') }}</span>
                                         </span>
+                                        <span class="mc-src model-detail-end" x-show="modelEndLine(m)" x-text="modelEndLine(m)" x-cloak></span>
                                     </div>
                                     <div class="mc-cell mc-num" role="cell" data-label="{{ t('settings.models_col_window') }}">
                                         <span x-text="modelDetailCell(m, 'context_window')"></span>
@@ -1114,7 +1122,7 @@
                 </template>
                 <div class="form-group">
                     <label for="provider-models" x-text="hubEditingProvider.form === 'azure' ? t('settings.hub.azure_deployments') : t('settings.models_comma')"></label>
-                    <input type="text" class="form-input" id="provider-models" x-model="hubEditingProvider.models" placeholder="gpt-5-mini, gpt-5">
+                    <input type="text" class="form-input" id="provider-models" x-model="hubEditingProvider.models" placeholder="gpt-6.1-terra, gpt-6.2-sol">
                 </div>
 
                 <!-- Advanced (providers stages 2 and 4) -->
@@ -1315,7 +1323,7 @@
                 </div>
                 <div class="form-group">
                     <label for="f-hub-editing-profile-model">{{ t('settings.model_name') }}</label>
-                    <input id="f-hub-editing-profile-model" type="text" class="form-input" x-model="hubEditingProfile.model" placeholder="gpt-4o-mini">
+                    <input id="f-hub-editing-profile-model" type="text" class="form-input" x-model="hubEditingProfile.model" placeholder="gpt-6.1-terra">
                 </div>
                 <div class="modal-actions">
                     <button class="btn btn-secondary" @click="hubProfileModal = false">{{ t('settings.cancel') }}</button>
@@ -1621,7 +1629,7 @@
                 <div class="form-row two-col-grid">
                     <div class="form-group">
                         <label for="failover-chain">{{ t('settings.nonstop_failover_chain') }}</label>
-                        <input type="text" class="form-input" id="failover-chain" dir="ltr" translate="no" x-model="nonstop.failover_chain" placeholder="gpt-4o, claude-sonnet-4.5, deepseek-chat">
+                        <input type="text" class="form-input" id="failover-chain" dir="ltr" translate="no" x-model="nonstop.failover_chain" placeholder="gpt-6.1-terra, claude-sonnet-5-5, deepseek-flash">
                         {#- Each backup with the provider that would serve it
                             (kazma_core.failover_backup): a backup nothing can
                             call is said, and the save refuses it. -#}

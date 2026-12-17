@@ -45,7 +45,10 @@ logger = logging.getLogger(__name__)
 
 
 # Per-kind model-id preference patterns (case-insensitive fnmatch globs).
-# Order within a list = preference order. Curated from common model families.
+# Curated from common model families, at one level: GPT's Terra stands where
+# gpt-4o did and its Luna where the minis did, never the flagship, so a worker
+# with no model of its own is not handed the dearest one. A name no pattern
+# knows goes to the model in use.
 _PREFERENCE_PATTERNS: dict[TaskProfile, tuple[str, ...]] = {
     TaskProfile.CODING: (
         "*-coder*", "*-code*", "codestral*", "deepseek*", "*-coder-*",
@@ -53,20 +56,20 @@ _PREFERENCE_PATTERNS: dict[TaskProfile, tuple[str, ...]] = {
     ),
     TaskProfile.REASONING: (
         "o1*", "o3*", "*-reasoner*", "claude-3*", "claude-sonnet*",
-        "gpt-4o*", "gemini-2*", "deepseek-r1*", "qwq*",
+        "gpt-4o*", "gpt-*-terra*", "gemini-2*", "gemini-3*", "deepseek-r1*", "qwq*",
     ),
     TaskProfile.FAST: (
         "*-mini*", "*-flash*", "*-nano*", "*-haiku*", "*-small*",
-        "gpt-4o-mini", "gemini-1.5-flash*",
+        "gpt-*-luna*",
     ),
     # VISION uses the vision_capability allow-list, not patterns.
     TaskProfile.VISION: (),
     TaskProfile.GENERAL: (
-        "gpt-4o*", "claude-3*", "claude-sonnet*", "gemini*", "deepseek*",
+        "gpt-4o*", "gpt-*-terra*", "claude-3*", "claude-sonnet*", "gemini*", "deepseek*",
         "llama*", "qwen*",
     ),
     TaskProfile.DEFAULT: (
-        "gpt-4o*", "claude-3*", "gemini*", "deepseek*", "llama*", "qwen*",
+        "gpt-4o*", "gpt-*-terra*", "claude-3*", "claude-sonnet*", "gemini*", "deepseek*", "llama*", "qwen*",
     ),
 }
 

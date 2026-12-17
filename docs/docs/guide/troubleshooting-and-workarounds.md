@@ -167,10 +167,10 @@ registry.set_active_provider(
     provider="deepseek",
     base_url="https://api.deepseek.com/v1",
     api_key="sk-...",
-    model="deepseek-chat",
+    model="deepseek-flash",
 )
 # or, within the active provider only:
-registry.set_active_model("deepseek-reasoner")
+registry.set_active_model("deepseek-v4-pro")
 ```
 Verify persistence via `get_config_store().get("registry.active_provider")` / `...active_model`.
 

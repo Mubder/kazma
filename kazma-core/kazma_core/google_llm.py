@@ -25,7 +25,7 @@ Typical usage (integrated with Kazma provider system)::
     from kazma_core.model_registry import get_model_registry
 
     registry = get_model_registry()
-    registry.set_active_provider("google", model="gemini-2.5-flash")
+    registry.set_active_provider("google", model="gemini-3.8-flash")
     provider = registry.get_client()
     response = await provider.chat([{"role": "user", "content": "Hello"}])
 """
@@ -38,6 +38,7 @@ from typing import Any
 import httpx
 
 from kazma_core.llm_provider import LLMConfig, LLMProvider
+from kazma_core.providers import GEMINI_MODELS
 from kazma_core.call_bounds import bound_request
 from kazma_core.http_tls import shared_ssl_context
 
@@ -68,7 +69,8 @@ def _import_vertexai() -> Any:
 
 # ── Defaults ────────────────────────────────────────────────────────
 _DEFAULT_LOCATION: str = "us-central1"
-_DEFAULT_MODEL: str = "gemini-2.5-flash"
+#: What :data:`_DEFAULT_LOCATION` serves: no region serves a 3.x model.
+_DEFAULT_MODEL: str = GEMINI_MODELS[0]
 _DEFAULT_TEMPERATURE: float = 0.2
 
 
@@ -86,7 +88,8 @@ class GoogleGeminiClient:
         project_id: GCP project ID (required).
         location: Vertex AI region.  Defaults to ``us-central1``.
         default_model: Model identifier used when no model override is
-            passed to ``generate_text``.  Defaults to ``gemini-2.5-flash``.
+            passed to ``generate_text``.  Defaults to the first model a
+            region serves (``providers.GEMINI_MODELS``).
     """
 
     def __init__(

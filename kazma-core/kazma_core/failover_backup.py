@@ -85,7 +85,7 @@ def suggest_backups(registry: Any, limit: int = 4, *, beside: str = "") -> list[
     use -- or than *beside*, a provider about to be the default -- whose last
     check did not fail: ``{"provider", "display_name", "model"}``, the
     provider's own chosen models first."""
-    from kazma_core.providers import default_model_for
+    from kazma_core.providers import default_model_for_row
 
     chosen = next((r for r in registry.list_providers() or [] if str(r.get("name") or "") == beside), None) if beside else None
     own = _vendor(chosen) if chosen else _active_vendor(registry)
@@ -99,7 +99,7 @@ def suggest_backups(registry: Any, limit: int = 4, *, beside: str = "") -> list[
         if str(entry.get("health") or "").lower() in _FAILED_HEALTH:
             continue
         visible = registry.get_visible_models(name) or []
-        model = (visible[0] if visible else "") or registry.probe_model_for(name) or default_model_for(name)
+        model = (visible[0] if visible else "") or registry.probe_model_for(name) or default_model_for_row(entry, name)
         # Only a model the runtime would send to THIS provider: a chain entry
         # is a bare id, and an id no provider lists goes to the one in use.
         owner = registry.find_provider_for_model(model) if model else None

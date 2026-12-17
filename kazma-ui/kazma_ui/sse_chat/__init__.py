@@ -2452,9 +2452,9 @@ def create_sse_chat_router(
         """Switch the active provider profile at runtime.
 
         Request body:
-            {"provider": "openai", "model": "gpt-4o-mini", "api_key": "sk-..."}
+            {"provider": "openai", "model": "gpt-6.1-terra", "api_key": "sk-..."}
             {"provider": "lm-studio", "base_url": "http://localhost:1234/v1", "model": "local-model"}
-            {"provider": "custom", "base_url": "http://my-server:8080/v1", "model": "gpt-4o", "api_key": "sk-..."}
+            {"provider": "custom", "base_url": "http://my-server:8080/v1", "model": "my-model", "api_key": "sk-..."}
 
         Returns:
             The normalized provider profile.

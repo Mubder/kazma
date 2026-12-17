@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import time
+from collections.abc import Mapping
 from typing import Any
 
 import httpx
@@ -70,7 +71,7 @@ _ANTHROPIC_VERSION = "2023-06-01"
 
 #: The price this client charges a model at when none is configured: the
 #: one table Model details reads too (kazma_core.model_prices.VENDOR_TABLES).
-_MODEL_COSTS: dict[str, tuple[float, float]] = VENDOR_TABLES["anthropic"]
+_MODEL_COSTS: Mapping[str, tuple[float, float]] = VENDOR_TABLES["anthropic"]
 
 
 class AnthropicProvider(LLMProvider):
@@ -770,15 +771,14 @@ class AnthropicProvider(LLMProvider):
         else unknown. An unlisted model was priced as Sonnet ($3 / $15)."""
         from kazma_core.model_prices import table_price
 
-        inp, outp = self.config.input_cost_per_1m, self.config.output_cost_per_1m
+        inp, outp, cached = self.config.call_price()
         if inp is None or outp is None:
             found = table_price(_MODEL_COSTS, model)
             if found is None:
                 return 0.0, False
             inp, outp = found
         return cost_from_usage(
-            usage, input_cost_per_1m=inp, output_cost_per_1m=outp,
-            cached_input_cost_per_1m=self.config.cached_input_cost_per_1m), True
+            usage, input_cost_per_1m=inp, output_cost_per_1m=outp, cached_input_cost_per_1m=cached), True
 
     async def close(self) -> None:
         if self._http is not None:

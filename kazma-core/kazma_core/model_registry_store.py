@@ -311,10 +311,10 @@ def default_provider_entries() -> list[dict[str, Any]]:
         project_id = ""
         location = "us-central1"
         if key == "google":
-            from kazma_core.providers import GEMINI_MODELS
+            from kazma_core.providers import AI_STUDIO_MODELS, GEMINI_MODELS
 
-            models = list(GEMINI_MODELS)
             project_id = detect_gcp_project_id()
+            models = list(GEMINI_MODELS if project_id else AI_STUDIO_MODELS)
         # Auto-enable a provider if its API key is in the environment.
         env_key = f"{key.upper()}_API_KEY"
         api_key_val = os.environ.get(env_key, "")
@@ -390,10 +390,10 @@ def seed_missing_presets(
             "health": "unknown",
         }
         if key == "google":
-            from kazma_core.providers import GEMINI_MODELS
+            from kazma_core.providers import AI_STUDIO_MODELS, GEMINI_MODELS
 
-            entry["models"] = list(GEMINI_MODELS)
             pid = detect_gcp_project_id()
+            entry["models"] = list(GEMINI_MODELS if pid else AI_STUDIO_MODELS)
             entry["project_id"] = pid
             entry["location"] = "us-central1"
             entry["google_mode"] = "vertex_ai" if pid else "ai_studio"

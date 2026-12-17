@@ -198,7 +198,7 @@ def normalize_model_name(model: str, base_url: str = "") -> str:
     routes correctly. For Ollama, prefix with 'ollama/'.
 
     Args:
-        model: The raw model name (e.g. "gpt-4o-mini", "llama3.2", "local-model").
+        model: The raw model name (e.g. "gpt-6.1-terra", "llama3.2", "local-model").
         base_url: The provider base_url (used to detect provider type).
 
     Returns:
@@ -207,7 +207,7 @@ def normalize_model_name(model: str, base_url: str = "") -> str:
     if not model:
         return model
 
-    # Already prefixed (e.g. "openai/gpt-4o-mini", "ollama/llama3.2")
+    # Already prefixed (e.g. "openai/gpt-6.1-terra", "ollama/llama3.2")
     if "/" in model:
         return model
 

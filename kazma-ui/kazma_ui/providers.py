@@ -432,6 +432,8 @@ def create_providers_router(config_store: ConfigStore) -> APIRouter:
         registry = get_model_registry()
         providers = []
         all_rows = registry.list_providers()
+        active = getattr(registry, "get_active_profile", None)
+        in_use = (active() if callable(active) else None) or {}
         for p in all_rows:
             entry = _mask_provider_entry(p)
             name = p.get("name", "")
@@ -450,6 +452,14 @@ def create_providers_router(config_store: ConfigStore) -> APIRouter:
                 entry["all_models"] = chat_models(entry.get("models", []))
             entry["selected_models"] = chat_models(selected)
             entry["visible_models"] = registry.get_visible_models(name)
+            # The models chosen or typed for it, and the default when it is its
+            # own, that it no longer serves: said on its page, never changed
+            # (the choice is the owner's).
+            from kazma_core.model_details import stopped_models
+
+            own = [str(in_use.get("model") or "")] if in_use.get("provider") == name else []
+            chosen = entry["selected_models"] or chat_models(entry.get("models", []))
+            entry["stopped_models"] = stopped_models(p, list(dict.fromkeys([*own, *chosen])))
             if speech_hidden:
                 entry["speech_models_omitted"] = len(speech_hidden)
             # What the provider layer *declares* about this provider, so the

@@ -472,6 +472,10 @@ class LLMConfig:
     # The price of input served from the provider's cache; None: a tenth of
     # the input price (``cost_from_usage``).
     cached_input_cost_per_1m: float | None = None
+    # The price its maker announced for a later day (a price list row's
+    # ``then``, kazma_core.model_prices). A client is kept for weeks: it
+    # charges the new price from that day (``call_price``).
+    next_price: dict[str, Any] | None = None
     # LiteLLM router support
     router: str | None = None
     fallback_model: str | None = None
@@ -529,6 +533,7 @@ class LLMConfig:
             input_cost_per_1m=d.get("input_cost_per_1m", cls.input_cost_per_1m),
             output_cost_per_1m=d.get("output_cost_per_1m", cls.output_cost_per_1m),
             cached_input_cost_per_1m=d.get("cached_input_cost_per_1m", cls.cached_input_cost_per_1m),
+            next_price=d.get("next_price"),
             router=d.get("router", cls.router),
             fallback_model=d.get("fallback_model", cls.fallback_model),
             api_version=str(d.get("api_version", cls.api_version) or ""),
@@ -536,6 +541,15 @@ class LLMConfig:
             key_switch=d.get("key_switch"),
             auth_header=str(d.get("auth_header", "") or ""),
         )
+
+    def call_price(self) -> tuple[float | None, float | None, float | None]:
+        """What a call costs today, per million tokens: input, output and
+        cached input, each None when not known."""
+        from kazma_core.model_prices import price_on
+
+        today = price_on({"input_per_1m": self.input_cost_per_1m, "output_per_1m": self.output_cost_per_1m,
+                          "cached_input_per_1m": self.cached_input_cost_per_1m, "then": self.next_price})
+        return today["input_per_1m"], today["output_per_1m"], today["cached_input_per_1m"]
 
 
 # ── Response types ────────────────────────────────────────────────────
@@ -2639,12 +2653,11 @@ class LLMProvider:
         reported = reported_cost(usage, self.config.base_url or "")
         if reported is not None:
             return reported, True
-        inp, outp = self.config.input_cost_per_1m, self.config.output_cost_per_1m
+        inp, outp, cached = self.config.call_price()
         if inp is None or outp is None:
             return 0.0, False
         return cost_from_usage(
-            usage, input_cost_per_1m=inp, output_cost_per_1m=outp,
-            cached_input_cost_per_1m=self.config.cached_input_cost_per_1m), True
+            usage, input_cost_per_1m=inp, output_cost_per_1m=outp, cached_input_cost_per_1m=cached), True
 
     async def _retry_direct_after_gateway_fail(
         self, payload: dict[str, Any], exc: BaseException
