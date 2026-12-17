@@ -418,7 +418,11 @@ class TestToolRegistryHitlFlag:
         The _hitl_approved key in LLM args is always stripped and never
         honored — only the ContextVar set by graph_builder is trusted.
         """
-        from kazma_core.agent.tool_registry import CallAuthority, LocalToolRegistry, _hitl_approved_ctx
+        from kazma_core.agent.tool_registry import (
+            LocalToolRegistry,
+            _hitl_approved_ctx,
+            call_authority,
+        )
         import tempfile
         from pathlib import Path
 
@@ -429,15 +433,15 @@ class TestToolRegistryHitlFlag:
         try:
             # Set the ContextVar (as the tool worker does after interrupt()
             # approval): an authority for this one call (SW-S01).
-            token = _hitl_approved_ctx.set(CallAuthority("file_write"))
-            try:
+            arguments = {"path": path, "content": "approved test"}
+            with call_authority(
+                _hitl_approved_ctx, "file_write", arguments, "file-write-1"
+            ):
                 # _hitl_approved in args should be stripped, not honored
                 result = await registry.execute(
                     "file_write",
                     {"path": path, "content": "approved test", "_hitl_approved": True},
                 )
-            finally:
-                _hitl_approved_ctx.reset(token)
             assert result["is_error"] is False
             assert "bytes" in result["content"]
         finally:

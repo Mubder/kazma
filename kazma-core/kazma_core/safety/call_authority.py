@@ -9,24 +9,31 @@ copies the context, so the swarm task ``dispatch_swarm`` started inside that
 step ran its worker's danger tools (``file_write``, ``git_push``,
 ``vault_retrieve``, ``send_message``) with no card on any surface.
 
-Now the authority names the one tool call it covers and is consumed by its
-first execution (:func:`claim_call_authority`): work that call starts -- a
-detached task, a thread, another tool, the same tool again -- finds it spent
-and goes to the bus. Detached starters also run with none at all
-(:func:`detached_context`), so an authority a path never consumed cannot
-travel either.
+Now the authority names the one tool call it covers, binds the arguments the
+graph classified or the human approved, and is consumed by its first execution
+(:func:`claim_call_authority`): work that call starts -- a detached task, a
+thread, another tool, the same tool again -- finds it spent and goes to the
+bus. A hook or resolver that changes the arguments invalidates the authority,
+so the changed call reaches the bus too. Detached starters also run with none
+at all (:func:`detached_context`), so an authority a path never consumed
+cannot travel either.
 """
 
 from __future__ import annotations
 
 import contextvars
+import hashlib
+import hmac
+import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from typing import Any
 
 __all__ = [
     "CallAuthority",
+    "call_arguments_digest",
     "call_authority",
     "claim_call_authority",
     "claimed_tool",
@@ -46,14 +53,19 @@ class CallAuthority:
     covered -- ``dispatch_swarm``, which the graph never gates -- started the
     swarm task with ``asyncio.create_task``, which copies the context, and
     the swarm worker's danger tools skipped the bus with no card anywhere.
-    Now the graph binds an authority to the tool it decided about, the first
-    execution of that tool consumes it (:func:`claim_call_authority`), and
-    anything after -- the work that call starts, detached or not, sharing
-    this same object through every context copy -- reaches the bus.
+    Now the graph binds an authority to the tool and canonical arguments it
+    decided about, the first matching execution consumes it
+    (:func:`claim_call_authority`), and anything after -- the work that call
+    starts, detached or not, sharing this same object through every context
+    copy -- reaches the bus. An argument mismatch consumes and invalidates the
+    authority before the changed call asks again.
     """
 
     tool: str
+    call_id: str | None = None
+    arguments_digest: str | None = None
     consumed: bool = False
+    invalidated: bool = False
 
 
 #: Set by the graph's interrupt() gate around ONE approved call. This is the
@@ -71,16 +83,60 @@ _hitl_approved_ctx: ContextVar[CallAuthority | None] = ContextVar("_hitl_approve
 #: a graph call starts.
 _graph_hitl_gate_ctx: ContextVar[CallAuthority | None] = ContextVar("_graph_hitl_gate", default=None)
 
+#: The graph call currently entering an executor. This is set only by
+#: :func:`call_authority`, alongside the authority it identifies, so a token
+#: for one call id cannot be claimed by another call with equal name/arguments.
+_current_call_id_ctx: ContextVar[str | None] = ContextVar("_current_tool_call_id", default=None)
 
-def claim_call_authority(var: ContextVar[CallAuthority | None], tool_name: str) -> bool:
-    """True once: for the first execution of the tool *var*'s authority
-    names, which consumes it. Every later execution in any copy of this
-    context -- detached work the call started, another tool, the same tool
-    again -- answers False and goes to the bus."""
+
+def call_arguments_digest(arguments: dict[str, Any] | None) -> str | None:
+    """Return a canonical digest for the real call arguments.
+
+    ``None`` means the value could not be represented canonically; callers
+    then fail closed by declining authority. The digest stores no argument
+    text and sorted keys keep a no-op rewrite from causing a second card.
+    """
+    try:
+        canonical = json.dumps(
+            arguments or {},
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+            default=str,
+        )
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def claim_call_authority(
+    var: ContextVar[CallAuthority | None],
+    tool_name: str,
+    arguments: dict[str, Any],
+) -> bool:
+    """True once for the named tool with the exact authorized arguments.
+
+    A call of another tool leaves the authority for its intended call. The
+    intended tool always consumes it: matching arguments claim it, while
+    changed or non-canonical arguments invalidate it and must ask again.
+    """
     auth = var.get()
     if not isinstance(auth, CallAuthority) or auth.consumed or auth.tool != tool_name:
         return False
+    digest = call_arguments_digest(arguments)
+    call_id = _current_call_id_ctx.get()
     auth.consumed = True
+    if (
+        not auth.call_id
+        or not call_id
+        or auth.call_id != call_id
+        or auth.arguments_digest is None
+        or digest is None
+        or not hmac.compare_digest(auth.arguments_digest, digest)
+    ):
+        auth.invalidated = True
+        return False
     return True
 
 
@@ -93,19 +149,30 @@ def claimed_tool(var: ContextVar[CallAuthority | None]) -> str | None:
     (:func:`detached_context`); a caller compares the tool it names, so
     another tool the call awaits does not pass for it."""
     auth = var.get()
-    if isinstance(auth, CallAuthority) and auth.consumed:
+    if isinstance(auth, CallAuthority) and auth.consumed and not auth.invalidated:
         return auth.tool
     return None
 
 
 @contextmanager
-def call_authority(var: ContextVar[CallAuthority | None], tool_name: str) -> Iterator[CallAuthority]:
-    """Bind *var*'s authority to one call of *tool_name* for this block."""
-    auth = CallAuthority(str(tool_name))
+def call_authority(
+    var: ContextVar[CallAuthority | None],
+    tool_name: str,
+    arguments: dict[str, Any],
+    call_id: str,
+) -> Iterator[CallAuthority]:
+    """Bind *var* to one call's id, tool name and canonical arguments."""
+    auth = CallAuthority(
+        tool=str(tool_name),
+        call_id=str(call_id),
+        arguments_digest=call_arguments_digest(arguments),
+    )
     token = var.set(auth)
+    call_token = _current_call_id_ctx.set(str(call_id))
     try:
         yield auth
     finally:
+        _current_call_id_ctx.reset(call_token)
         var.reset(token)
 
 
@@ -116,6 +183,7 @@ def detached_context() -> contextvars.Context:
     ctx = contextvars.copy_context()
     ctx.run(_hitl_approved_ctx.set, None)
     ctx.run(_graph_hitl_gate_ctx.set, None)
+    ctx.run(_current_call_id_ctx.set, None)
     return ctx
 
 
@@ -125,8 +193,10 @@ def without_call_authority() -> Iterator[None]:
     (``SwarmEngine.dispatch`` awaited from a tool) rather than started."""
     approved = _hitl_approved_ctx.set(None)
     graph = _graph_hitl_gate_ctx.set(None)
+    call_id = _current_call_id_ctx.set(None)
     try:
         yield
     finally:
+        _current_call_id_ctx.reset(call_id)
         _graph_hitl_gate_ctx.reset(graph)
         _hitl_approved_ctx.reset(approved)

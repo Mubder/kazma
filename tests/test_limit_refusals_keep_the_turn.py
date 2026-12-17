@@ -107,7 +107,7 @@ def _calls(registry: LocalToolRegistry, calls: list[tuple[str, dict[str, Any]]],
         try:
             out = []
             for n, (name, args) in enumerate(calls, 1):
-                with call_authority(_graph_hitl_gate_ctx, name):
+                with call_authority(_graph_hitl_gate_ctx, name, args, f"call-{n}"):
                     out.append(await execute_effect(
                         registry, _state(turn, bound.space_id if bound else OWNER_SPACE_ID),
                         {"id": f"call-{n}", "name": name, "arguments": args}, args))

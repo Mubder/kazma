@@ -2465,7 +2465,11 @@ class UnifiedToolExecutor:
                 from kazma_core.agent.tool_registry import _hitl_approved_ctx, claim_call_authority
 
                 # This call's approval only (SW-S01): never the work it starts.
-                _hitl_already_approved = claim_call_authority(_hitl_approved_ctx, tool_name)
+                # The hook has already produced the final MCP arguments, so a
+                # rewrite invalidates the graph approval and reaches the bus.
+                _hitl_already_approved = claim_call_authority(
+                    _hitl_approved_ctx, tool_name, arguments
+                )
                 _unasked_by: str | None = None
                 _tid = ""
                 if not _hitl_already_approved:

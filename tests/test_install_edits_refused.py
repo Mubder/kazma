@@ -3375,9 +3375,9 @@ async def test_switch_on_a_call_without_its_own_card_is_still_refused(install, s
 async def test_switch_on_a_call_approved_on_its_card_changes_the_install(install, switch_on):
     from kazma_core.safety.call_authority import _hitl_approved_ctx, call_authority, claim_call_authority
 
-    with call_authority(_hitl_approved_ctx, "file_write"):
+    with call_authority(_hitl_approved_ctx, "file_write", {}, "write-1"):
         # The registry consumes the graph's approval when the call starts.
-        assert claim_call_authority(_hitl_approved_ctx, "file_write")
+        assert claim_call_authority(_hitl_approved_ctx, "file_write", {})
         said = await _file_write(install)
     assert "return 2" in _target(install).read_text(encoding="utf-8"), said
 
@@ -3393,11 +3393,11 @@ async def test_switch_on_a_chat_approved_call_passes_the_registry_too(install, s
     )
 
     args = {"path": str(_target(install)), "content": "def parse():\n    return 2\n"}
-    with call_authority(_graph_hitl_gate_ctx, "file_write"):
+    with call_authority(_graph_hitl_gate_ctx, "file_write", args, "write-1"):
         unasked = await _in(install, _registry().execute("file_write", dict(args)))
     assert "own card in a chat" in str(unasked) and "swarm board" not in str(unasked), unasked
     assert _target(install).read_text(encoding="utf-8") == ORIGINAL
-    with call_authority(_hitl_approved_ctx, "file_write"):
+    with call_authority(_hitl_approved_ctx, "file_write", args, "write-2"):
         approved = await _in(install, _registry().execute("file_write", dict(args)))
     assert "return 2" in _target(install).read_text(encoding="utf-8"), approved
 

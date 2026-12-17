@@ -199,7 +199,7 @@ class TestTheGraphIsNotOverruled:
         """A recorded approval skips the ASK. It must not invent a yes."""
         src = _MANAGER.read_text(encoding="utf-8")
         # The approval of THIS call, consumed by it (SW-S01), never a flag.
-        assert "_hitl_already_approved = claim_call_authority(_hitl_approved_ctx, tool_name)" in src
+        assert "_hitl_approved_ctx, tool_name, arguments" in src
         assert "if not _hitl_already_approved and not _server_trusted:" in src
         assert "force_hitl = False" not in src
         assert "approved = True" not in src.split("force_hitl = not mcp_safe_allowlisted", 1)[-1][:500]
@@ -218,9 +218,9 @@ class TestTheGraphIsNotOverruled:
             _ROOT / "kazma-core" / "kazma_core" / "agent" / "tool_registry.py"
         ).read_text(encoding="utf-8")
         manager = _MANAGER.read_text(encoding="utf-8")
-        assert "claim_call_authority(_hitl_approved_ctx, tool_name)" in registry
-        assert "claim_call_authority(_hitl_approved_ctx, tool_name)" in manager
-        assert "claim_call_authority(_graph_hitl_gate_ctx, tool_name)" in registry
+        assert "_hitl_approved_ctx, tool_name, arguments" in registry
+        assert "_hitl_approved_ctx, tool_name, arguments" in manager
+        assert "_graph_hitl_gate_ctx, tool_name, arguments" in registry
         assert "_graph_hitl_gate_ctx" not in manager
 
 

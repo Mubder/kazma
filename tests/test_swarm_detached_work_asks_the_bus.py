@@ -245,7 +245,7 @@ def test_work_a_covered_call_starts_asks_the_bus(monkeypatch, starter, authority
     var = _graph_hitl_gate_ctx if authority == "graph" else _hitl_approved_ctx
 
     async def turn() -> None:
-        with call_authority(var, "covered_tool"):
+        with call_authority(var, "covered_tool", {}, "covered-1"):
             await reg.execute("covered_tool", {})
 
     asyncio.run(turn())
@@ -279,8 +279,9 @@ def test_the_covered_call_itself_is_not_asked_twice(monkeypatch, authority):
     var = _graph_hitl_gate_ctx if authority == "graph" else _hitl_approved_ctx
 
     async def turn() -> None:
-        with call_authority(var, "file_write"):
-            await reg.execute("file_write", {"path": "covered.txt", "content": "x"})
+        args = {"path": "covered.txt", "content": "x"}
+        with call_authority(var, "file_write", args, "write-1"):
+            await reg.execute("file_write", args)
             await reg.execute("file_write", {"path": "again.txt", "content": "x"})
 
     asyncio.run(turn())
