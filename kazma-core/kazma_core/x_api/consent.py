@@ -30,14 +30,20 @@ _JOINED_NOT = re.compile(r" لا(ترد|تردوا|تردون|تراسلني|ت�
 #: "Why don't you reply?" asks for an answer. English puts "you" between the
 #: words of "don't reply"; Arabic keeps "لا ترد" together.
 _WHY_NOT = re.compile(r" (?:لماذا|لم|ليش|ليه)(?: انت| انتم| انتو)? لا(?= )")
+#: "How do I cancel my subscription?" asks for an answer too, in either language.
+_HOW_TO = re.compile(r" (?:how to|how (?:do|can|could|would) (?:i|we)|كيف|كيف (?:يمكنني|اقدر|استطيع)|كيفية|طريقة)"
+                     r" (?:cancel|unsubscribe|الغاء|الغي)(?= )")
 _REFUSALS = (
     "opt out", "no more replies", "stop responding", "stop replying", "stop messaging",
     "do not reply", "don t reply", "dont reply", "do not contact", "don t contact", "dont contact",
     "do not message", "don t message", "dont message", "do not want replies", "don t want replies", "dont want replies",
     "leave me alone", "do not respond", "don t respond", "dont respond", "no automated replies",
+    "unsubscribe me", "want to unsubscribe", "like to unsubscribe", "cancel my subscription", "cancel the subscription",
+    "cancel this subscription", "end my subscription",
     "لا ترد", "لا تردوا", "لا تردون", "لا تراسلني", "لا تراسلوني", "لا تتواصل", "لا تتواصلوا",
     "وقف الردود", "اوقف الردود", "اوقفوا الردود", "توقف عن الرد", "توقفوا عن الرد", "توقف عن مراسلتي",
     "توقفوا عن مراسلتي", "توقف عن التواصل", "الغاء الاشتراك", "الغ الاشتراك", "الغاء اشتراكي", "الغ اشتراكي",
+    "الغي الاشتراك", "الغي اشتراكي", "الغوا الاشتراك", "الغوا اشتراكي", "انهاء اشتراكي",
     "ما ابي ردود", "لا اريد ردود", "لا اريد ردودا", "لا مزيد من الردود", "بدون ردود تلقائية", "لا ردود تلقائية",
     "اتركني وشاني", "اتركوني وشاني", "خلني بحالي", "خلوني بحالي",
 )
@@ -59,7 +65,7 @@ def _words(text: str) -> list[str]:
 def opts_out(text: str) -> bool:
     """Honor a refusal even if the account's normal trigger is missing."""
     message = " " + " ".join(word for word in _words(text) if not word.startswith("@")) + " "
-    message = _WHY_NOT.sub("", _JOINED_NOT.sub(r" لا \1", message))
+    message = _HOW_TO.sub("", _WHY_NOT.sub("", _JOINED_NOT.sub(r" لا \1", message)))
     words = _COURTESY.sub("", message).split()
     if words and words[0] in _STOP_ALONE and (
             len(words) == 1 or words[1] in _STOP_GOES_ON or " ".join(words[1:3]) in _STOP_GOES_ON):
