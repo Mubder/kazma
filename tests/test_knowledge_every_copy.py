@@ -182,6 +182,23 @@ def test_a_library_made_again_keeps_its_own_pages_while_the_old_ones_go(kb, monk
     assert kb.index.search_sync("token hour", "docs")
 
 
+def test_a_library_still_there_is_left_whole_and_a_dead_deletes_debt_cleared(kb, monkeypatch):
+    """A removal owed for a library that still exists is a delete in flight
+    (left alone), or one whose process died before the rows went (cleared
+    once old): never a reason to remove a live library's copies."""
+    _add_page(kb)
+    made = kb.store.library_generation("docs")
+    kb.store.owe_removal("docs", "fetched_pages", made)  # a delete stopped right after this
+    kb.store.owe_removal("docs", "vectors", made)
+    assert knowledge_lifecycle.finish_owed_removals(kb.index, {}) == {"finished": 0, "owed": []}
+    assert len(kb.store.removals_owed("docs")) == 2
+    monkeypatch.setattr(knowledge_lifecycle, "_IN_FLIGHT_S", 0.0)
+    assert knowledge_lifecycle.finish_owed_removals(kb.index, {})["finished"] == 2
+    assert kb.store.removals_owed() == []
+    assert any(_folder(kb).iterdir()) and "kazma_kb_docs" in _client().collections
+    assert kb.index.search_sync("zephyrine gateway", "docs")
+
+
 def test_the_page_answers_an_incomplete_delete(kb, monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient

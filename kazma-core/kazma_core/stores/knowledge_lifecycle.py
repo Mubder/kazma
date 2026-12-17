@@ -33,6 +33,7 @@ install with platform users refuses every Knowledge surface with
 from __future__ import annotations
 
 import logging
+import sqlite3
 from typing import Any
 
 __all__ = [
@@ -140,14 +141,32 @@ def delete_library(library_id: str) -> dict[str, Any]:
             "crawl_jobs_removed": crawls, "complete": not pending, "pending": pending}
 
 
+#: How long a removal of a library that still exists is taken for a delete
+#: in flight; owed longer, its delete died before the library's rows went.
+_IN_FLIGHT_S = 3600.0
+
+
+def _owed_since_long_ago(since: str) -> bool:
+    from datetime import UTC, datetime
+
+    try:
+        started = datetime.fromisoformat(since)
+    except ValueError:
+        return True
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=UTC)
+    return (datetime.now(UTC) - started).total_seconds() >= _IN_FLIGHT_S
+
+
 def finish_owed_removals(index: Any, report: dict[str, Any] | None = None) -> dict[str, Any]:
     """Remove the copies deletes still owe; run by every repair pass after
     the vector backfill (whose *report* it reads). Blocking.
 
     For each owed copy, by what exists now under the library's id:
 
-    - the same library (the delete never finished: its process died before
-      the rows went): nothing is owed, the library is still here;
+    - the same library: a delete still running (left alone), or one whose
+      process died before the rows went (owed for longer than
+      :data:`_IN_FLIGHT_S`): nothing is owed, the library is still here;
     - none: the collection is dropped, the folder removed;
     - another library made since under the same id: its collection and
       folder are its own now, so only what it does not hold goes -- vectors
@@ -171,16 +190,21 @@ def finish_owed_removals(index: Any, report: dict[str, Any] | None = None) -> di
         error = ""
         try:
             if current is not None and current == row["generation"]:
+                if not _owed_since_long_ago(row["since"]):
+                    continue  # the delete that owes it is still running
                 done = True
             elif copy == "vectors":
-                done = (index.drop_vectors(library_id) if current is None
-                        else library_id in coverage and library_id not in failed_libraries)
-                error = "" if done else "the vector store could not drop the collection yet"
+                if current is None:
+                    done = index.drop_vectors(library_id)
+                    error = "" if done else "the vector store could not drop the collection yet"
+                else:
+                    done = library_id in coverage and library_id not in failed_libraries
+                    error = "" if done else "waiting for the repair pass to measure the library made again"
             else:
                 done = (delete_provenance(library_id) if current is None
                         else reconcile_provenance(store, library_id))
                 error = "" if done else "the fetched pages could not be removed yet"
-        except Exception as exc:  # one copy's failure never stops the others
+        except (sqlite3.Error, OSError) as exc:  # one copy's failure never stops the others
             done, error = False, f"{type(exc).__name__}: {exc}"
         if done:
             store.removal_done(library_id, copy)

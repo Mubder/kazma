@@ -556,6 +556,12 @@ def get_encoder(model_name: str | None = None) -> Any | None:
     return get_embedder()
 
 
+class VectorSearchFailed(RuntimeError):
+    """A meaning search that could not run (the collection or the embedder
+    failed), raised only to a caller that asked ``strict``: it must tell
+    "no match" from "could not search"."""
+
+
 # ── VectorStore ────────────────────────────────────────────────────────────
 
 
@@ -999,7 +1005,7 @@ class VectorStore:
         if not embedding:
             logger.warning("[VectorStore] Query skipped — empty embedding")
             if strict:
-                raise RuntimeError("the embedder made no vector of the question")
+                raise VectorSearchFailed("the embedder made no vector of the question")
             return []
         # Build combined where filter
         filters: dict[str, Any] = {}
@@ -1014,7 +1020,7 @@ class VectorStore:
                       filters: dict[str, Any], *, strict: bool = False) -> list[tuple[str, float]]:
         if not self._ensure_client():
             if strict:
-                raise RuntimeError(f"the vector store of {self._collection_name} could not be opened")
+                raise VectorSearchFailed(f"the vector store of {self._collection_name} could not be opened")
             return []
         for attempt in (0, 1):
             try:
@@ -1056,7 +1062,7 @@ class VectorStore:
                     continue
                 logger.warning("[VectorStore] Query failed: %s", exc)
                 if strict:
-                    raise
+                    raise VectorSearchFailed(f"{type(exc).__name__}: {exc}") from exc
                 return []
         return []
 

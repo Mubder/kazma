@@ -50,6 +50,7 @@ from typing import Any
 
 from kazma_core.memory import chroma_local
 from kazma_core.memory.vector_store_global import (
+    VectorSearchFailed,
     VectorStore,
     compact_vectors,
     index_reloads,
@@ -486,9 +487,12 @@ class KnowledgeIndex:
             # here: a deleted one's crawl must not re-create its collection.
             made = published[0].get("generation")
             current = self._store.library_generation(library_id)
-            if current is not None and made in (None, current):
-                written = self._write_vectors(library_id, published, on_vectors)
-                self._unless_gone(library_id, current, written)
+            if current is None or made not in (None, current):
+                # Deleted (or deleted and made again) since the pages went
+                # in: they went with it, and nothing is said stored.
+                raise KnowledgeLibraryGone(f"knowledge library {library_id!r} was deleted while the page was stored")
+            written = self._write_vectors(library_id, published, on_vectors)
+            self._unless_gone(library_id, current, written)
 
         logger.info(
             "[KnowledgeIndex] Indexed library=%s: %d new chunks, %d unchanged "
@@ -840,12 +844,12 @@ class KnowledgeIndex:
                 qvec = qvecs[identity]
                 try:
                     if not qvec:
-                        raise RuntimeError("the embedder made no vector of the question")
+                        raise VectorSearchFailed("the embedder made no vector of the question")
                     semantic = vs.query(
                         query, limit=limit * _CANDIDATES_PER_HIT, embedding=qvec,
                         where=self._model_filter(vs, identity), strict=True)
                     answered = True
-                except Exception as exc:  # the collection or the embedder: Chroma raises its own types
+                except VectorSearchFailed as exc:
                     logger.info("[KnowledgeIndex] meaning search of %s failed: %s", lib_id, exc)
                     failed.append(f"meaning:{lib_id}")
                 if qvec and (semantic or lexical):
@@ -955,7 +959,7 @@ class KnowledgeIndex:
             try:
                 semantic = list(vs.query(query, limit=limit * 4, where=where, strict=True))
                 answered = True
-            except Exception as exc:  # the collection: Chroma raises its own types
+            except VectorSearchFailed as exc:
                 logger.info("[KnowledgeIndex] meaning search of %s failed: %s", library_id, exc)
                 failed.append(f"meaning:{library_id}")
         lexical = self._keyword_layer(query, library_id, limit * 4, failed, document_id=document_id)

@@ -958,6 +958,28 @@ async def _kb_crawl_outcome(job_id: str) -> dict[str, Any] | None:
     return await asyncio.to_thread(projection, job_id)
 
 
+def _kb_partial_note(hits: Any) -> str:
+    """A line for a search a layer of which failed while another answered:
+    said, never a sure "nothing" (``KnowledgeResults.partial``)."""
+    if getattr(hits, "partial", False):
+        return "\n⚠️ Part of the search could not run, so matches may be missing."
+    return ""
+
+
+def _kb_deleted_text(lib_id: str, outcome: dict[str, Any]) -> str:
+    """The reply for a deleted library: a copy that could not be removed
+    yet is named, never "deleted" alone (``knowledge_lifecycle``)."""
+    documents = (f"; {count_noun(outcome['documents'], 'document')} unindexed"
+                 if outcome["documents"] else "")
+    pending = outcome.get("pending") or []
+    if not pending:
+        return f"🗑️ Deleted library `{lib_id}`, its chunks, vectors and fetched pages{documents}."
+    words = {"vectors": "its meaning vectors", "fetched_pages": "its fetched pages"}
+    left = " and ".join(words.get(copy, copy) for copy in pending)
+    return (f"🗑️ Deleted library `{lib_id}` and its chunks{documents}, but {left} could not be "
+            "removed yet; Kazma keeps trying until they are gone.")
+
+
 def _kb_outcome_text(lib_id: str, job: dict[str, Any] | None, verb: str) -> str:
     """The reply for a finished crawl, from the journal's own record."""
     if job is None:
@@ -1230,9 +1252,7 @@ async def _try_kb_command(
         except Exception as exc:
             await _reply(f"⚠️ Search failed: {exc}")
             return True
-        # A layer that should have answered failed: said, never a sure "nothing".
-        partial = ("\n⚠️ Part of the search could not run, so matches may be missing."
-                   if getattr(hits, "partial", False) else "")
+        partial = _kb_partial_note(hits)
         if not hits:
             await _reply(f"🔍 No hits in `{lib_id}` for: {query}" + partial)
             return True
@@ -1276,17 +1296,7 @@ async def _try_kb_command(
         if not outcome["deleted"]:
             await _reply(f"⚠️ Library `{lib_id}` not found.")
             return True
-        documents = (f"; {count_noun(outcome['documents'], 'document')} unindexed"
-                     if outcome["documents"] else "")
-        pending = outcome.get("pending") or []
-        if pending:
-            # A copy that could not be removed is said, never "deleted" alone.
-            words = {"vectors": "its meaning vectors", "fetched_pages": "its fetched pages"}
-            await _reply(f"🗑️ Deleted library `{lib_id}` and its chunks{documents}, but "
-                         + " and ".join(words.get(copy, copy) for copy in pending)
-                         + " could not be removed yet; Kazma keeps trying until they are gone.")
-            return True
-        await _reply(f"🗑️ Deleted library `{lib_id}`, its chunks, vectors and fetched pages{documents}.")
+        await _reply(_kb_deleted_text(lib_id, outcome))
         return True
 
     # Unknown subcommand.

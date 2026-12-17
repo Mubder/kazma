@@ -1405,12 +1405,14 @@ def _drop_provenance(library_id: str, url: str, store: Any = None) -> None:
     except OSError as exc:
         logger.warning("[kb_ingest] the fetched copy of removed page %s was not deleted (%s); the repair "
                        "sweep removes it", url[:120], exc)
+        import sqlite3
+
         try:
             store = store or _knowledge_store()
             made = store.library_generation(library_id)
             if made is not None:
                 store.owe_removal(library_id, "fetched_pages", made)
-        except Exception:  # the WARNING above already says the copy stayed
+        except (sqlite3.Error, OSError):  # the WARNING above already says the copy stayed
             logger.debug("[kb_ingest] the owed removal was not recorded", exc_info=True)
 
 
