@@ -43,7 +43,6 @@ __all__ = [
     "CitationReview",
     "Flagged",
     "ReadSource",
-    "address_text",
     "page_identity",
     "review_citations",
     "split_sources",
@@ -83,7 +82,7 @@ def urls_in_text(text: str) -> list[str]:
     return urls_in_prose(text)
 
 
-def address_text(text: str) -> str:
+def _address_text(text: str) -> str:
     """The one normal form of an address's text, for both sides of every
     comparison: escapes decoded (a separator's kept), compatibility forms
     composed (Arabic presentation forms are their letters) and typographic
@@ -116,7 +115,7 @@ def page_identity(url: str) -> str:
     """The page an address names, for comparing two exact addresses: the
     scheme and host in lower case (a host in its DNS form), no default port,
     no fragment, an empty path as ``/``, and the path and query in their
-    normal text (:func:`address_text`). Nothing else is merged: ``www.``, a
+    normal text (:func:`_address_text`). Nothing else is merged: ``www.``, a
     trailing slash and the query can each name another page, and the run
     has no evidence that they do not. Prose punctuation is the reader's to
     take off (:func:`urls_in_text`), never this rule's: a receipt's address
@@ -126,13 +125,13 @@ def page_identity(url: str) -> str:
         parts = urlsplit(raw)
         port = parts.port
     except ValueError:
-        return address_text(raw).casefold()
+        return _address_text(raw).casefold()
     scheme = parts.scheme.lower()
     host = _host(parts.hostname or "")
     if port is not None and (scheme, port) not in (("http", 80), ("https", 443)):
         host = f"{host}:{port}"
     path = parts.path or ("/" if host else "")
-    return urlunsplit((scheme, host, address_text(path), address_text(parts.query), ""))
+    return urlunsplit((scheme, host, _address_text(path), _address_text(parts.query), ""))
 
 
 def _sources_heading() -> re.Pattern[str]:

@@ -14,13 +14,13 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlparse
 
-__all__ = ["SearchResult", "extract_urls_from_search", "search", "trim_prose_url", "urls_in_prose"]
+__all__ = ["SearchResult", "extract_urls_from_search", "search", "urls_in_prose"]
 
 logger = logging.getLogger(__name__)
 
 #: An address in running text, up to a space or a mark no address holds
 #: unescaped. Brackets and apostrophes stay in (``Mercury_(planet)``,
-#: ``O'Brien``): what ends its sentence comes off after (:func:`trim_prose_url`).
+#: ``O'Brien``): what ends its sentence comes off after (:func:`_trim_prose_url`).
 _PROSE_URL_RE = re.compile(r"https?://[^\s<>\"`]+", re.I)
 #: A Markdown link's destination, ``[label](address)``: the address may hold
 #: balanced parentheses, two levels deep.
@@ -57,7 +57,7 @@ _CLOSERS = {")": "(", "]": "["}
 _SENTENCE_END = ".,;:!?'\"*`،؛؟»’”›"
 
 
-def trim_prose_url(raw: str) -> str:
+def _trim_prose_url(raw: str) -> str:
     """A URL found in running text, without the punctuation that ends its
     sentence: a trailing ``.``/``,``/``;``/``:``/``!``/``?``/quote (Arabic
     ones too), and a closing bracket only when it closes nothing inside the
@@ -80,7 +80,7 @@ def urls_in_prose(text: str) -> list[str]:
     """The addresses in running text, in order, each exactly as written: a
     Markdown link's destination whole, and a bare address with its interior
     brackets and apostrophes, less the punctuation that ends its sentence
-    (:func:`trim_prose_url`). The one reader of addresses out of prose -- a
+    (:func:`_trim_prose_url`). The one reader of addresses out of prose -- a
     search page with no result lines, a report's citations, a page's text.
 
     The old pattern stopped at the first ``)``, ``]`` or ``'``: before any
@@ -95,7 +95,7 @@ def urls_in_prose(text: str) -> list[str]:
         # address itself then ends at its "]" and is read on its own.
         masked[link.start():link.end()] = " " * (link.end() - link.start())
     for bare in _PROSE_URL_RE.finditer("".join(masked)):
-        url = trim_prose_url(bare.group(0))
+        url = _trim_prose_url(bare.group(0))
         if len(url) > len("https://"):
             found.append((bare.start(), url))
     return [url for _start, url in sorted(found, key=lambda item: item[0])]

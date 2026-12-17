@@ -12,7 +12,7 @@ from __future__ import annotations
 import pytest
 
 from kazma_core.web_acquire.rank import rank_by_coverage, rank_urls
-from kazma_core.web_acquire.serp import extract_urls_from_search, trim_prose_url
+from kazma_core.web_acquire.serp import _trim_prose_url, extract_urls_from_search
 
 PLANET = "https://en.wikipedia.org/wiki/Mercury_(planet)"
 NESTED = "https://example.org/a_(b_(c))"
@@ -47,7 +47,7 @@ def test_prose_punctuation_is_trimmed_but_balanced_brackets_stay(prose, url):
     import re
 
     found = re.search(r"https?://\S+", prose).group(0)
-    assert trim_prose_url(found) == url
+    assert _trim_prose_url(found) == url
 
 
 def test_negative_control_the_old_trim_cut_the_closing_parenthesis():
