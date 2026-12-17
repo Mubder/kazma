@@ -125,7 +125,8 @@ async def serve_voice_websocket(
     from kazma_ui.live_connections import socket_watched
 
     # Closed when its person leaves the space (the S2-12 review, finding 7).
-    with space_binding.bound_to(binding), socket_watched(binding.asker, binding.space_id, websocket):
+    with space_binding.bound_to(binding), socket_watched(binding.asker, binding.space_id, websocket,
+                                                          until=binding.until):
         await handle_voice_websocket(
             websocket, graph_getter=graph_getter, agent_getter=agent_getter
         )

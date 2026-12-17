@@ -390,6 +390,20 @@ def _database_service_rows() -> list[tuple[str, str]]:
     return out
 
 
+def _cloudflare_pass_rows() -> list[tuple[str, str]]:
+    """Cloudflare Access's signed pass (``security.cloudflare_access``):
+    whether Kazma checks it on members' requests, and, where it does, whether
+    the keys it is checked with can be read from here, now: the one
+    connection doctor opens. Off is information."""
+    from kazma_core.security import cloudflare_access
+
+    try:
+        found = cloudflare_access.report()
+    except (RuntimeError, OSError):  # the settings store away: its own row says so
+        return [_line(WARN, "whether Cloudflare's pass is checked could not be read", "")]
+    return [_line((OK if found.on else INFO) if found.good else BAD, found.says, found.fix)]
+
+
 def _second_lock_rows() -> list[tuple[str, str]]:
     """Spaces' second lock on Postgres (S4-01): whether it is asked for
     (``KAZMA_PG_ROW_SECURITY``), whether its role exists and every Kazma
@@ -539,6 +553,7 @@ def report_sections() -> list[tuple[str, list[tuple[str, str]]]]:
     lock = _second_lock_rows()
     if lock:
         sections.append(("Spaces' second lock (Postgres)", lock))
+    sections.append(("Cloudflare's signed pass", _cloudflare_pass_rows()))
     sections.append(("The cloud profile", _cloud_profile_rows()))
     return sections
 
