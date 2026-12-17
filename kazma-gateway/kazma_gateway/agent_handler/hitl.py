@@ -947,7 +947,7 @@ def _approval_prompt(
         if not chat_approve:
             labels_multi["approve"] = False
             labels_multi["task"] = False
-        markup_multi = approval_markup(
+        markup_multi = _repeat_markup(plat_multi, request_id, text_multi, payload, labels_multi) or approval_markup(
             plat_multi, request_id, details=text_multi, **labels_multi,
         )
         return {"text": text_multi, "markup": markup_multi, "platform": plat_multi}
@@ -982,8 +982,28 @@ def _approval_prompt(
     if not chat_approve:
         labels["approve"] = False
         labels["task"] = False
-    markup = approval_markup(plat, request_id, details=text, **labels)
+    markup = _repeat_markup(plat, request_id, text, payload, labels) or approval_markup(
+        plat, request_id, details=text, **labels)
     return {"text": text, "markup": markup, "platform": plat}
+
+
+def _repeat_markup(platform: str, request_id: str, text: str, payload: dict[str, Any],
+                   labels: dict[str, Any]) -> Any:
+    """A repeat card's buttons (``effect_journal.repeat_of``): one per answer
+    it takes -- Send it again / It went out / Skip, or Do this one too / No --
+    each sent as ``hitl opt <card> <answer>`` and read by the resume
+    (``commitment.resume.build_resume_command``). None for any other card. A
+    card whose approve the chat cannot show (a cut command) offers the other
+    answers only."""
+    effect = payload.get("effect_card")
+    if not isinstance(effect, dict):
+        return None
+    from kazma_gateway.adapters.markup import semantic_markup
+    from kazma_gateway.approval_words import repeat_options
+
+    options = [o for o in repeat_options(lang_of(payload), effect)
+               if o["id"] != "again" or labels.get("approve", True) is not False]
+    return semantic_markup(platform, request_id, text, options, **button_labels(lang_of(payload))) if options else None
 
 
 _SAID_BEFORE = "_kazma_said_before_resume"
@@ -1250,6 +1270,21 @@ def _approval_card_is_stale(msg: IncomingMessage, requested_gate: str, pending: 
     interactive = bool(context.get("callback_query_id") or context.get("interaction"))
     live_gate = str(pending.get("interrupt_id") or "")
     return bool((requested_gate and requested_gate != live_gate) or (interactive and not requested_gate))
+
+
+def _repeat_choice(pending: Any, option: str | None, approved: bool) -> tuple[bool, dict[str, Any] | None]:
+    """A repeat card's answer from a chat app (``effect_journal.repeat_of``):
+    ``(approved, the resume's extra)``. Its option "again" is its approve and
+    every other its no, recorded as said by who pressed -- the linked account
+    bound here: only the person whose task it is, or the space's owner,
+    answers it. Any other card: *approved* as it was, no extra."""
+    effect = pending.get("effect_card") if isinstance(pending, dict) else None
+    if not isinstance(effect, dict):
+        return approved, None
+    from kazma_core.spaces.scope import bound_asker
+
+    chosen = option in (effect.get("answers") or ())
+    return (option == "again") if chosen else approved, {"answered_by": bound_asker() or ""}
 
 
 def _approves_no_named_card(approved: bool, semantic_option: str | None, requested_gate: str) -> bool:
@@ -1827,6 +1862,8 @@ async def _handle_hitl_resume_here(
                     context_metadata=ctx,
                 ))
                 return True
+            # A repeat card's option is its approve ("again") or its no.
+            approved, _repeat_extra = _repeat_choice(pending, semantic_option, approved)
             if _approves_no_named_card(approved, semantic_option, requested_gate):
                 logger.warning("[HITL] an approve naming no card refused for thread=%s", target_thread[:12])
                 await manager.send(OutboundMessage(
@@ -1934,6 +1971,7 @@ async def _handle_hitl_resume_here(
                 pending,
                 approved=approved,
                 semantic_option=semantic_option,
+                extra=_repeat_extra,
                 scope="task" if is_task_grant else "once",
                 reason=action,
                 interrupt_id=str((pending or {}).get("interrupt_id") or ""),

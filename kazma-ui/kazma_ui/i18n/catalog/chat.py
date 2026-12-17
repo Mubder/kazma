@@ -1453,8 +1453,44 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "You asked to re-add or schedule posts; this deletes published ones.",
     },
     "chat.hitl_note_already_done": {
-        "ar": "تم هذا من قبل في {when}{said}. هل تريد تنفيذه مرة أخرى؟",
-        "en": "This was already done at {when}{said}. Do it again?",
+        "en": "Already done at {when}: {tool}{where}. Do this one too?",
+        "ar": "تم هذا من قبل في {when}: {tool}{where}. هل تنفّذ هذا أيضًا؟",
+    },
+    "chat.hitl_note_repeat_unknown": {
+        "en": "Tried at {when}: {tool}{where}, and whether it happened is unknown. Send it again, say it went "
+              "out, or skip it.",
+        "ar": "جرت محاولة في {when}: {tool}{where}، ولا يُعرف إن تمت. أرسله مرة أخرى، أو قل إنه تم إرساله، أو تخطَّه.",
+    },
+    "chat.hitl_note_note_where": {
+        "en": " to {destination}",
+        "ar": " إلى {destination}",
+    },
+    # The answers of a repeat card (effect_journal.CARD_ANSWERS), its buttons
+    # on the chat page and in the chat apps.
+    "chat.hitl_effect_again": {
+        "ar": "أرسله مرة أخرى",
+        "en": "Send it again",
+    },
+    "chat.hitl_effect_too": {
+        "ar": "نفّذ هذا أيضًا",
+        "en": "Do this one too",
+    },
+    "chat.hitl_effect_went_out": {
+        "ar": "تم إرساله",
+        "en": "It went out",
+    },
+    "chat.hitl_effect_skip": {
+        "ar": "تخطَّ",
+        "en": "Skip",
+    },
+    "chat.hitl_effect_no": {
+        "ar": "لا",
+        "en": "No",
+    },
+    "chat.hitl_effect_tip": {
+        "ar": "قد يكرر هذا شيئًا تم من قبل، ولا يقرر كاظمه ذلك: لا يجيب هنا إلا صاحب المهمة أو مالك المساحة.",
+        "en": "This may repeat something done before, and Kazma does not decide that: only the person whose "
+              "task it is, or this space's owner, answers here.",
     },
     "chat.hitl_note_forget_mentions_forms": {
         "ar": "نسيان كل ما يذكر “{text}”. ما سينساه نهائيًا: {total}. كل صيغ الكلمات في الذاكرة (✓ تُنسى، ○ تبقى):",

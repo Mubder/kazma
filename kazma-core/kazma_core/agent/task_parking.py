@@ -29,7 +29,6 @@ from kazma_core.agent.task_ledger import TaskLedger, get_ledger_store
 logger = logging.getLogger(__name__)
 
 __all__ = [
-    "effect_answer",
     "notices_reach_person",
     "notify_approval_parked",
     "notify_origin",
@@ -66,11 +65,11 @@ _SKIP_PHRASES = frozenset({
 })
 
 
-def effect_answer(user_text: str) -> str | None:
+def _effect_answer(user_text: str) -> str | None:
     """``"retry"``, ``"done"`` or ``"skip"`` when *user_text* is one of the
-    answers to an unknown outcome (EN and AR), else None. The one reading of
-    those answers: the parked question takes it, and the effect receipts let
-    a "retry" run a call whose outcome was unknown (``effect_journal.Fence``)."""
+    answers to a parked task's unknown-outcome question (EN and AR), else
+    None. It moves the plan only: the action itself runs again only on the
+    person's answer to its card (``effect_journal.repeat_of``)."""
     phrase = _answer_phrase(str(user_text or "").strip())
     if not phrase:
         return None
@@ -415,7 +414,7 @@ def _apply_effect_uncertain_answer(ledger: TaskLedger, user_text: str, *,
 
     if another_persons_task(ledger, caller):
         return None
-    decision = effect_answer(user_text)
+    decision = _effect_answer(user_text)
     if decision is None:
         return None
 

@@ -282,6 +282,7 @@
       // Always-HITL tools (X ToU fail-safes) re-prompt even under YOLO —
       // hide the button so YOLO never reads as "approve once".
       var yoloOk = item.yolo_allowed !== false && !forgetCard;
+      var effectCard = (item.effect_card && typeof item.effect_card === 'object') ? item.effect_card : null;
       // An always-ask card names the public action it approves (header and
       // button, catalog chat.hitl_public_<tool>[_btn], the chat card's words):
       // live 2026-10-16 an x_post card was approved as part of reading.
@@ -318,6 +319,12 @@
             '</div>'
           : '') +
         '  <div class="hitl-approval-actions">' +
+        // A card that asks before an outside action might repeat an earlier
+        // one (effect_journal.repeat_of): its own answers, once, never a grant.
+        (effectCard ? effectButtonsHtml(effectCard, threadId) +
+          '    <span class="hitl-approval-status" style="display:none;"></span>' +
+          '  </div>' +
+        '</div>' :
         (forgetCard ? '' :
         '    <button class="btn btn-sm btn-success hitl-approve-btn" data-thread-id="' + threadId + '" data-scope="once">' +
         '      ' + safeIcon('check') + ' ' + (publicButton ? escapeHtml(publicButton) : t('dashboard.hitl_once', 'Once')) +
@@ -338,7 +345,7 @@
         '    </button>' +
         '    <span class="hitl-approval-status" style="display:none;"></span>' +
         '  </div>' +
-        '</div>'
+        '</div>')
       );
     }).join('');
 
@@ -356,6 +363,12 @@
     list.querySelectorAll('.hitl-deny-btn').forEach(function (btn) {
       btn.addEventListener('click', function () {
         submitApproval(btn.getAttribute('data-thread-id'), false, btn, 'once', '');
+      });
+    });
+    list.querySelectorAll('.hitl-effect-btn').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var answer = btn.getAttribute('data-answer') || '';
+        submitApproval(btn.getAttribute('data-thread-id'), answer === 'again', btn, 'once', '', answer);
       });
     });
     // Phase 3: wire semantic per-option buttons
@@ -411,7 +424,27 @@
     });
   }
 
-  async function submitApproval(threadId, approve, btn, scope, tool) {
+  /** A repeat card's answers, each a button that sends it (the route checks
+   *  it against the card): Send it again / It went out / Skip about an
+   *  unknown outcome, Do this one too / No about one done. */
+  function effectButtonsHtml(effect, threadId) {
+    var unknown = effect.kind === 'unknown';
+    var words = {
+      again: unknown ? t('chat.hitl_effect_again', 'Send it again') : t('chat.hitl_effect_too', 'Do this one too'),
+      went_out: t('chat.hitl_effect_went_out', 'It went out'),
+      skip: t('chat.hitl_effect_skip', 'Skip'),
+      no: t('chat.hitl_effect_no', 'No'),
+    };
+    return (Array.isArray(effect.answers) ? effect.answers : []).filter(function (a) {
+      return Object.prototype.hasOwnProperty.call(words, a);
+    }).map(function (a) {
+      var cls = a === 'again' ? 'btn-success' : (a === 'went_out' ? 'btn-primary' : 'btn-danger');
+      return '    <button class="btn btn-sm ' + cls + ' hitl-effect-btn" data-thread-id="' + threadId +
+        '" data-answer="' + escapeHtml(a) + '">' + escapeHtml(words[a]) + '</button>';
+    }).join('');
+  }
+
+  async function submitApproval(threadId, approve, btn, scope, tool, effectAnswer) {
     var card = btn.closest('.hitl-approval-card');
     var statusEl = card ? card.querySelector('.hitl-approval-status') : null;
     var buttons = card ? card.querySelectorAll('button') : [];
@@ -431,6 +464,7 @@
       scope: scope,
       tool: tool,
     };
+    if (effectAnswer) payload.effect_answer = effectAnswer;
     // Bind the decision to THIS gate (stale-card protection, audit M-W1).
     var interruptId = card ? (card.getAttribute('data-interrupt-id') || '') : '';
     var gateId = card ? (card.getAttribute('data-gate-id') || '') : '';

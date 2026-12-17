@@ -57,6 +57,9 @@ class GateWhose:
     space_id: str
     asker: str
     tools: tuple[str, ...]
+    #: A repeat card (``effect_card``): the asker's own, and the space's
+    #: owners' (``spaces.approvals``).
+    own: bool = False
 
 
 def _row(gate_id: str) -> Any | None:
@@ -101,7 +104,7 @@ def whose_card(thread_id: str, gate_id: str = "", payload: dict[str, Any] | None
         tools = tool_names([*tools, *item_tools])
     if found is not None and getattr(found, "tool", ""):
         tools = tool_names(tools, str(found.tool))
-    return GateWhose(space_id=space, asker=asker, tools=tools)
+    return GateWhose(space_id=space, asker=asker, tools=tools, own=isinstance(card.get("effect_card"), dict))
 
 
 def refusal_for_card(thread_id: str, gate_id: str = "", payload: dict[str, Any] | None = None,
@@ -125,7 +128,7 @@ def refusal_for_card(thread_id: str, gate_id: str = "", payload: dict[str, Any] 
         from kazma_core.spaces.approvals import IDENTITY_UNAVAILABLE
 
         return IDENTITY_UNAVAILABLE, None
-    return answer_refusal(whose.space_id, whose.asker, whose.tools, caller=caller), whose
+    return answer_refusal(whose.space_id, whose.asker, whose.tools, caller=caller, own=whose.own), whose
 
 
 def answerable(items: list[dict[str, Any]], *, caller: str | None = None) -> list[dict[str, Any]]:

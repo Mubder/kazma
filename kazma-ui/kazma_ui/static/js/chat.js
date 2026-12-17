@@ -4687,15 +4687,32 @@
     tool: 'btn-primary hitl-approve-tool',
     yolo: 'btn-warning hitl-approve-yolo',
     deny: 'btn-danger hitl-deny',
+    // A repeat card's third answer (effect_journal.UNKNOWN_ANSWERS): the
+    // action happened; nothing runs.
+    went_out: 'btn-primary hitl-went-out',
   };
 
   function _hitlButtonHtml(kind, label, hint) {
     var text = escapeHtml(String(label || ''));
     // Deny answers once, as Approve once does (submitApproval('deny', 'once')).
-    var scope = kind === 'deny' ? 'once' : kind;
+    var scope = (kind === 'deny' || kind === 'went_out') ? 'once' : kind;
     return '<button class="btn btn-sm ' + _HITL_BUTTON_CLASS[kind] + '" data-scope="' + escapeHtml(scope) + '"' +
       ' aria-label="' + text + '"' +
       (hint ? ' title="' + escapeHtml(String(hint)) + '"' : '') + '>' + text + '</button>';
+  }
+
+  /** A repeat card's answers (effect_journal.repeat_of): an unknown outcome
+   *  takes Send it again / It went out / Skip, one done Do this one too / No.
+   *  Drawn with the card's own buttons (_hitlButtonHtml): Approve once is
+   *  "again", Deny the card's no. */
+  function _hitlEffectButtonsHtml(effect) {
+    if (effect && effect.kind === 'unknown') {
+      return _hitlButtonHtml('once', ti('hitl_effect_again', 'Send it again'), '') +
+        _hitlButtonHtml('went_out', ti('hitl_effect_went_out', 'It went out'), '') +
+        _hitlButtonHtml('deny', ti('hitl_effect_skip', 'Skip'), '');
+    }
+    return _hitlButtonHtml('once', ti('hitl_effect_too', 'Do this one too'), '') +
+      _hitlButtonHtml('deny', ti('hitl_effect_no', 'No'), '');
   }
 
   function _hitlCardNoteHtml(note) {
@@ -4718,15 +4735,25 @@
     } else if (note.code === 'readd_deletes') {
       return '<p class="hitl-jail-note" dir="auto">' + escapeHtml(tiFmt('hitl_note_readd_deletes',
         'You asked to re-add or schedule posts; this deletes published ones.', {})) + '</p>';
-    } else if (note.code === 'already_done') {
-      // An action done before in this chat (effect_journal.done_before): when
-      // it ran and, briefly, what it returned; the time and the result read
-      // in their own direction.
-      var said = String(note.said || '').trim();
-      return '<p class="hitl-jail-note" dir="auto">' + escapeHtml(tiFmt('hitl_note_already_done',
-        'This was already done at {when}{said}. Do it again?', { when: mark, said: said ? ' (' + '\u0002' + ')' : '' }))
+    } else if (note.code === 'already_done' || note.code === 'repeat_unknown') {
+      // An action outside Kazma to the same place, done or tried earlier in
+      // this chat (effect_journal.repeat_of): when, which tool, where --
+      // never what it returned. The time, the tool and the place are
+      // content, each read in its own direction.
+      var place = String(note.destination || '').trim();
+      var toolMark = '\u0002';
+      var placeMark = '\u0003';
+      var where = place ? tiFmt('hitl_note_note_where', ' to {destination}', { destination: placeMark }) : '';
+      var line = note.code === 'already_done'
+        ? tiFmt('hitl_note_already_done', 'Already done at {when}: {tool}{where}. Do this one too?',
+          { when: mark, tool: toolMark, where: where })
+        : tiFmt('hitl_note_repeat_unknown',
+          'Tried at {when}: {tool}{where}, and whether it happened is unknown. Send it again, say it went out, or skip it.',
+          { when: mark, tool: toolMark, where: where });
+      return '<p class="hitl-jail-note" dir="auto">' + escapeHtml(line)
         .replace(mark, function () { return '<bdi dir="ltr">' + escapeHtml(String(note.when || '')) + '</bdi>'; })
-        .replace('\u0002', function () { return '<bdi dir="auto">' + escapeHtml(said) + '</bdi>'; }) + '</p>';
+        .replace(toolMark, function () { return '<bdi dir="ltr" translate="no"><code>' + escapeHtml(String(note.tool || '')) + '</code></bdi>'; })
+        .replace(placeMark, function () { return '<bdi dir="auto" translate="no">' + escapeHtml(place) + '</bdi>'; }) + '</p>';
     } else if (note.code === 'git_programs') {
       value = (Array.isArray(note.items) ? note.items : []).map(String).join('; ');
       text = tiFmt('hitl_note_git_programs',
@@ -7068,6 +7095,9 @@
     // grants cannot skip the tool -- live 2026-10-16 that click published a
     // post the owner read as "it will still ask me". The route refuses it too.
     var alwaysAsk = data.always_ask === true;
+    // A card that asks before an outside action might repeat an earlier one
+    // (effect_journal.repeat_of): its own answers, never a grant.
+    var effectCard = (data.effect_card && typeof data.effect_card === 'object') ? data.effect_card : null;
     // An always-ask card names the public action it approves, in its header
     // and on its button ("Post now", never "Approve once"), and shows the
     // text it publishes first, so it cannot be read as one more step of the
@@ -7097,7 +7127,9 @@
         '</div>' +
         (messageHtml ? '<p class="hitl-message" dir="auto">' + messageHtml + '</p>' : '') +
         '<p class="hitl-scope-hint" style="font-size:0.72rem;color:var(--text-muted);margin-top:6px;">' +
-          (publicAction
+          (effectCard
+            ? escapeHtml(ti('hitl_effect_tip', 'This may repeat something done before, and Kazma does not decide that: only the person whose task it is, or this space\'s owner, answers here.'))
+            : publicAction
             ? escapeHtml(ti('hitl_public_note', 'This is a public action and asks you every time. Read the text above before you answer.'))
             : yoloOk
             ? ti('hitl_tip_yolo', 'Tip: <strong>Allow tool</strong> stops repeat prompts for this tool only. ' +
@@ -7105,7 +7137,9 @@
             : ti('hitl_tip_always', 'This tool <strong>always requires approval</strong> (safety fail-safe) — YOLO and session grants cannot skip it.')) +
         '</p>' +
       '</div>' +
-      '<div class="hitl-approval-actions" style="flex-wrap:wrap;gap:6px;">' +
+      (effectCard
+        ? '<div class="hitl-approval-actions" style="flex-wrap:wrap;gap:6px;">' + _hitlEffectButtonsHtml(effectCard)
+        : '<div class="hitl-approval-actions" style="flex-wrap:wrap;gap:6px;">' +
         _hitlButtonHtml('once',
           publicAction ? publicAction.button : ti('hitl_approve_once', 'Approve once'),
           ti('hitl_approve_once_title', 'This call only')) +
@@ -7129,7 +7163,7 @@
           ? _hitlButtonHtml('yolo',
               ti('hitl_yolo', 'YOLO session'), ti('hitl_yolo_title', 'Skip all danger tools for this session'))
           : '') +
-        _hitlButtonHtml('deny', ti('hitl_deny', 'Deny'), '') +
+        _hitlButtonHtml('deny', ti('hitl_deny', 'Deny'), '')) +
       '</div>';
     _markHitlWaiting(card, _hitlWaitingFor(data, _pageAccount()));
     // Attach only — TurnView's next pass moves it to its declared slot.
@@ -7185,7 +7219,7 @@
       scrollToBottom();
     }
 
-      function submitApproval(action, scope) {
+      function submitApproval(action, scope, effectAnswer) {
       scope = scope || 'once';
       var hitlState = action === 'deny' ? 'denied' : 'approved';
       var confirmedLabel = scope === 'yolo'
@@ -7238,6 +7272,9 @@
       // receipt the server gave where it delivered them (the route refuses a
       // forget without one).
       if (data.forget_receipt) payload.forget_receipt = data.forget_receipt;
+      // A repeat card's answer, as its button said it (the route checks it
+      // against the card): only that answer lets the call run.
+      if (effectAnswer) payload.effect_answer = effectAnswer;
 
       _pinLiveAssistantBubble();
 
@@ -7424,10 +7461,13 @@
     var toolBtn = card.querySelector('.hitl-approve-tool');
     var yoloBtn = card.querySelector('.hitl-approve-yolo');
     var denyBtn = card.querySelector('.hitl-deny');
-    if (onceBtn) onceBtn.addEventListener('click', function() { submitApproval('approve', 'once'); });
+    var wentOutBtn = card.querySelector('.hitl-went-out');
+    var denyAnswer = effectCard ? (effectCard.kind === 'unknown' ? 'skip' : 'no') : '';
+    if (onceBtn) onceBtn.addEventListener('click', function() { submitApproval('approve', 'once', effectCard ? 'again' : ''); });
     if (toolBtn) toolBtn.addEventListener('click', function() { submitApproval('approve', 'tool'); });
     if (yoloBtn) yoloBtn.addEventListener('click', function() { submitApproval('approve', 'yolo'); });
-    if (denyBtn) denyBtn.addEventListener('click', function() { submitApproval('deny', 'once'); });
+    if (wentOutBtn) wentOutBtn.addEventListener('click', function() { submitApproval('deny', 'once', 'went_out'); });
+    if (denyBtn) denyBtn.addEventListener('click', function() { submitApproval('deny', 'once', denyAnswer); });
     return card;
   }
 

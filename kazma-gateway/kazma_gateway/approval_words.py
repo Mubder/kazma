@@ -36,6 +36,7 @@ __all__ = [
     "count",
     "install_word",
     "lang_of",
+    "repeat_options",
     "say",
     "say_key",
     "word",
@@ -125,6 +126,26 @@ def button_labels(lang: str, public_tool: str = "") -> dict[str, str]:
         "heading_label": word("gateway.hitl.slack_heading", one),
         "details_cut_label": word("gateway.hitl.details_cut", one),
     }
+
+#: A repeat card's answers and the words of their buttons (``chat.hitl_effect_*``,
+#: the chat page's): "again" reads "Send it again" about an unknown outcome
+#: and "Do this one too" about one done.
+_REPEAT_WORDS = {"went_out": "chat.hitl_effect_went_out", "skip": "chat.hitl_effect_skip",
+                 "no": "chat.hitl_effect_no"}
+
+
+def repeat_options(lang: str, effect: dict[str, Any]) -> list[dict[str, str]]:
+    """The option buttons of a repeat card (``effect_card``), in the card's
+    language (the install's for a card with none)."""
+    one = _button_lang(lang)
+    again = "chat.hitl_effect_again" if effect.get("kind") == "unknown" else "chat.hitl_effect_too"
+    out = []
+    for answer in effect.get("answers") or ():
+        key = again if answer == "again" else _REPEAT_WORDS.get(str(answer))
+        if key:
+            out.append({"id": str(answer), "label": word(key, one)})
+    return out
+
 
 def button_words(labels: dict[str, Any]) -> dict[str, str]:
     """*labels* as an adapter's builder reads them: each one given as it is,

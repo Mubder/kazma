@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import sqlite3
 import time
 from typing import Any
 
@@ -940,21 +939,6 @@ async def supervisor_node(
         # clarifying question (tools are filtered out below) so a misread
         # costs a question, never an action (2026-08-27 git-commit incident).
         _ledger_clarify = False
-        if iteration == 0 and (last_user_content or "").strip():
-            # The person's answer to an unknown outcome (retry, done, skip),
-            # kept on the receipts it answers: only it lets the same action
-            # run again (effect_journal.record_unknown_answer, §30 G).
-            from kazma_core.agent.effect_journal import record_unknown_answer
-            from kazma_core.agent.plan_fence import latest_person_text as _persons_text
-            from kazma_core.spaces.scope import space_of_state as _space_of
-
-            if _persons_text(messages) == last_user_content:
-                try:
-                    await asyncio.to_thread(record_unknown_answer, str(state.get("thread_id") or ""),
-                                            _space_of(state), last_user_content)
-                except (sqlite3.Error, OSError):
-                    logger.warning("[Supervisor] the answer to an unknown outcome could not be kept",
-                                   exc_info=True)
         if iteration == 0:
             try:
                 _thread_id = str(state.get("thread_id", "") or "")
