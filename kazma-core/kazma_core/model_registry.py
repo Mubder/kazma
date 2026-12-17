@@ -914,14 +914,13 @@ class ModelRegistry:
 
         fields: dict[str, Any] = {"base_url": base_url, "api_key": api_key, "model": model}
         row = entry if entry is not None else (self.get_provider(provider_name) or {})
-        from kazma_core.model_details import details_for
+        from kazma_core.model_details import catalog_preset, details_for
 
         if row.get("api_keys"):
             # A key that fails for its key gives way to the next (stage 4).
             fields["key_switch"] = lambda failed, exc, _p=provider_name: self.switch_provider_key(_p, failed, exc)
 
-        preset_id = str(row.get("preset") or "").strip().lower()
-        known = details_for(provider_name, str(model or ""), preset=preset_id, store=self._config_store)
+        known = details_for(provider_name, str(model or ""), preset=catalog_preset(row), store=self._config_store)
         # A model that writes less than the default limit is asked for no
         # more (a provider refuses a request over its model's limit).
         if known.max_output and known.max_output < LLMConfig.max_tokens:
@@ -1320,7 +1319,7 @@ class ModelRegistry:
         """What is known about *model* (a bare name or ``provider:model``):
         its provider's row decides whose list and catalog apply
         (kazma_core.model_details). Blocking: off the loop."""
-        from kazma_core.model_details import ModelDetails, details_for
+        from kazma_core.model_details import ModelDetails, catalog_preset, details_for
 
         named, bare = self.split_model_ref(model)
         row = self.get_provider(named) if named else self.find_provider_for_model(bare)
@@ -1329,8 +1328,7 @@ class ModelRegistry:
         if not bare:
             return ModelDetails()
         name = str((row or {}).get("name") or named or "")
-        preset = str((row or {}).get("preset") or "").strip().lower()
-        return details_for(name, bare, preset=preset, store=self._config_store)
+        return details_for(name, bare, preset=catalog_preset(row), store=self._config_store)
 
     def _prune_stale_selected_models(self, provider_name: str, discovered_ids: list[str]) -> None:
         """Prune any models in selected_models that are no longer discovered or manual."""

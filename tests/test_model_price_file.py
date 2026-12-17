@@ -430,6 +430,41 @@ def test_a_price_that_ended_with_no_next_one_stays_and_says_so(gemini, clock):
     assert _details("google", "gemini-3.6-flash").as_dict()["price_ended"] == ""
 
 
+def test_a_google_row_is_priced_by_the_api_it_calls(monkeypatch):
+    """Google sells one model on two APIs at two prices. A Google row signed
+    in with Application Default Credentials calls Agent Platform."""
+    monkeypatch.setattr(model_details, "CATALOG", model_details._catalog_of([
+        _row("google", "gemini-3.8-flash", (0.75, 3.75, 0.075)), _row("vertex_key", "gemini-3.8-flash", (1.5, 7.5, 0.15))]))
+    rows = {
+        ("gemini-3.8-flash", 0.75): [{"name": "google"}, {"name": "google", "google_mode": "ai_studio"},
+                                     {"name": "Mine", "preset": "google"}],
+        ("google/gemini-3.8-flash", 1.5): [{"name": "google", "google_mode": "vertex_ai"}, {"preset": "vertex_key"},
+                                           {"name": "Mine", "preset": "google", "google_mode": "vertex_ai"}],
+    }
+    for (model, price), kinds in rows.items():
+        for row in kinds:
+            known = model_details.details_for("x", model, preset=model_details.catalog_preset(row), store=_NoSettings())
+            assert known.input_per_1m == price, row
+    assert model_details.catalog_preset(None) == "" and model_details.catalog_preset({"name": "Groq"}) == "groq"
+
+
+def test_both_google_apis_have_prices_for_the_models_kazma_offers():
+    """The models the two Google presets list when an install is made."""
+    from kazma_core.providers import GEMINI_MODELS, vertex_key_models
+
+    unpriced = [m for m in [*vertex_key_models("global"), *GEMINI_MODELS]
+                if model_details._catalog("vertex_key", m).get("input_per_1m") is None]
+    assert unpriced == ["gemini-2.0-flash"], "Agent Platform retired that one before the list was read"
+
+
+def test_one_model_name_has_each_providers_own_price():
+    """GLM-5.3 at its maker and at a host: two lines, two prices."""
+    zai, host = (model_details._catalog("zai", "glm-5.3"), model_details._catalog("deepinfra", "zai-org/GLM-5.3"))
+    assert zai["source"].startswith("https://docs.z.ai/") and host["source"].startswith("https://deepinfra.com/")
+    assert None not in (zai["input_per_1m"], host["input_per_1m"])
+    assert model_details._catalog("deepinfra", "glm-5.3") == model_details._catalog("zai", "zai-org/GLM-5.2-x") == {}
+
+
 def test_your_own_price_has_no_day_and_no_next_one(gemini, clock):
     """The owner's price is the price whatever the maker announced."""
     class Mine(_NoSettings):

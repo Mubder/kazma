@@ -474,7 +474,7 @@ def test_a_fold_past_the_cap_keeps_every_price_and_says_so(store, caplog):
 # ── a dated id the client prices from its own table (2026-12-06) ────────
 
 
-def test_a_dated_anthropic_id_shows_the_price_the_client_charges(store):
+def test_a_dated_anthropic_id_shows_the_price_the_client_charges(store, monkeypatch):
     """The bug: Anthropic's client charged ``claude-sonnet-4-20250514`` from
     its own table ($3 / $15) while Model details found no exact catalog id
     and said "Not known". Both now read one table."""
@@ -490,9 +490,15 @@ def test_a_dated_anthropic_id_shows_the_price_the_client_charges(store):
     charged = client._anthropic_cost(model, {"input_tokens": M, "output_tokens": M})
     assert charged == (pytest.approx(shown.input_per_1m + shown.output_per_1m), True)
     # A dated id of a catalogued model (vision, tools and price), and the
-    # control: a newer version is never priced as the older one.
+    # control: a newer version is never priced as the older one, here in a
+    # list that does not name it.
     dated = details_for("anthropic", "claude-sonnet-4-5-20250929", preset="anthropic", store=store)
     assert (dated.input_per_1m, dated.vision) == (3.0, True)
+    from kazma_core import model_details
+
+    older = {name: row for name, row in model_details.CATALOG["anthropic"].items() if name != "claude-opus-4-5"}
+    assert older["claude-opus-4"]["input_per_1m"] == 15.0
+    monkeypatch.setattr(model_details, "CATALOG", {"anthropic": older})
     assert details_for("anthropic", "claude-opus-4-5", preset="anthropic", store=store).input_per_1m is None
 
 

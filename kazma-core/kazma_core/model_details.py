@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -54,6 +55,7 @@ __all__ = [
     "RETIRED_PRICES_KEY",
     "ModelDetails",
     "apply_row_changes",
+    "catalog_preset",
     "details_for",
     "merge_entry",
     "fold_retired_prices",
@@ -167,6 +169,20 @@ def _catalog_of(rows: list[dict[str, Any]]) -> dict[str, dict[str, dict[str, Any
 #: Each row's facts as the list states them: a price with an announced next
 #: one (``then``) is read for a day by ``price_on``.
 CATALOG: dict[str, dict[str, dict[str, Any]]] = _catalog_of(SHIPPED_PRICES)
+
+
+def catalog_preset(row: Mapping[str, Any] | None) -> str:
+    """The preset whose catalog rows a provider *row* is priced by: its own
+    (the row's name when it records none), but Google's Agent Platform
+    (``vertex_key``) for a Google row signed in with Application Default
+    Credentials. That row calls Agent Platform, whose prices are not AI
+    Studio's, the ``google`` rows: Gemini 3.8 Flash is $1.50 there and $0.75
+    here until the end of 2026."""
+    row = row or {}
+    preset = str(row.get("preset") or row.get("name") or "").strip().lower()
+    if preset == "google" and str(row.get("google_mode") or "").strip().lower() == "vertex_ai":
+        return "vertex_key"
+    return preset
 
 
 def _catalog(preset: str, model: str) -> dict[str, Any]:
@@ -433,9 +449,9 @@ def _store_get(store: Any, key: str) -> Any:
 
 
 def details_for(provider: str, model: str, *, preset: str = "", store: Any = None) -> ModelDetails:
-    """What is known about *model* served by *provider* (a row name; its
-    *preset* when the row was made from one under another name). Reads the
-    settings store: off the event loop."""
+    """What is known about *model* served by *provider* (a row name; the
+    *preset* its prices are listed under: :func:`catalog_preset` of the
+    row). Reads the settings store: off the event loop."""
     name = str(model or "").strip()
     prov = str(provider or "").strip()
     out = ModelDetails()

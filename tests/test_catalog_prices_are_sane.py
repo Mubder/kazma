@@ -52,7 +52,9 @@ def _wrong(name: str, inp: float, out: float, cached: float | None) -> str | Non
 
 def test_deepseek_flash_has_its_published_price() -> None:
     entry = model_details.CATALOG["deepseek"]["deepseek-flash"]
-    assert (entry["input_per_1m"], entry["output_per_1m"], entry["cached_input_per_1m"]) == (0.30, 1.2, 0.006)
+    if entry["read_on"] <= "2026-12-17":  # a later reading of the page may find another price
+        assert (entry["input_per_1m"], entry["output_per_1m"], entry["cached_input_per_1m"]) == (0.30, 1.2, 0.006)
+    assert entry["cached_input_per_1m"] < entry["input_per_1m"] < entry["output_per_1m"]
     legacy = model_details.CATALOG["deepseek"]["deepseek-v4-flash"]
     assert legacy["input_per_1m"] == entry["input_per_1m"]
 

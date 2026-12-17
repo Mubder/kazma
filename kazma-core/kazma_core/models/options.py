@@ -75,7 +75,7 @@ def model_options(registry: Any, *, details: bool = True) -> dict[str, Any]:
     it ("not served at this location"). Blocking (settings and the vault):
     off the event loop."""
     from kazma_core.agent.chat_reasoning import chat_levels
-    from kazma_core.model_details import details_for
+    from kazma_core.model_details import catalog_preset, details_for
     from kazma_core.model_refs import format_ref
     from kazma_core.models.modality import row_is_speech
     from kazma_core.provider_check import credentials_problem
@@ -107,7 +107,8 @@ def model_options(registry: Any, *, details: bool = True) -> dict[str, Any]:
                 "efforts": chat_levels(str(row.get("base_url") or "")),
             }
             if details:
-                known = details_for(name, model, preset=preset, store=getattr(registry, "_config_store", None))
+                known = details_for(name, model, preset=catalog_preset(row),
+                                    store=getattr(registry, "_config_store", None))
                 option.update({
                     "context_window": known.context_window, "vision": known.vision, "tools": known.tools,
                     "priced": local or known.input_per_1m is not None,

@@ -30,8 +30,9 @@ One model per line, sorted, in US dollars per million tokens:
 | `read_on`, `source` | the day the price was read, and the page |
 | `then` | the next price its maker announced, and its first day (`from`): from that day, in UTC, it is the price |
 | `valid_until` | the last day of a price whose next one is not known. The price stays in use and Model details says it ended |
-| `retired` | `true` once nobody serves the model. The line stays: old calls are still shown |
-| `deprecated_on`, `note` | where they apply |
+| `retired` | `true` once the maker has shut the model down. The line stays, so an old call keeps its price |
+| `deprecated_on` | the day the maker stops serving the model, or stopped |
+| `note` | what a reader must know of the price |
 
 A file that breaks any rule is refused whole when Kazma starts: every list
 price is then unknown, and the log says why.
@@ -73,7 +74,7 @@ price is then unknown, and the log says why.
 
    The import never removes a model. One that a full reading did not name is
    listed: open the page, and if the maker has shut the model down, add
-   `"retired": true` to its line by hand.
+   `"retired": true` to its line by hand, with the day in `deprecated_on`.
 
 4. **Open the pull request.** On a branch from `main`:
 
@@ -119,6 +120,11 @@ price is then unknown, and the log says why.
   called missing.
 - `openrouter` and `agrees` may hold what OpenRouter listed, and whether it was
   the same. `agrees: false` is printed, and changes nothing.
+
+Google has two presets with prices of their own: `google` is AI Studio, and
+`vertex_key` is Agent Platform. A Google provider signed in with Application
+Default Credentials calls Agent Platform, so it is priced by the `vertex_key`
+lines.
 
 A preset added to Kazma needs its sites in `SITES` in
 `scripts/model_prices.py`.
