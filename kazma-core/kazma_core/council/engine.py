@@ -468,7 +468,14 @@ async def _parallel(d: _Driver, step: steps.Step) -> None:
         async with gate:
             await _turn(d, letter, step.round, kind)
 
-    await asyncio.gather(*(one(letter) for letter in step.letters))
+    # A task group: the first fault ends the step and cancels the other
+    # seats' turns with it, so none goes on writing for a driver that ended.
+    try:
+        async with asyncio.TaskGroup() as group:
+            for letter in step.letters:
+                group.create_task(one(letter), name=f"council:{d.council_id}:{kind}:{letter}")
+    except BaseExceptionGroup as failed:
+        raise failed.exceptions[0] from None
 
 
 async def _direct(d: _Driver, question_id: str, letter: str) -> None:
