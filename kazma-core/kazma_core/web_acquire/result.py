@@ -120,7 +120,7 @@ class FetchResult:
         minimum and drew claims from it."""
         if not self.ok:
             return self.error or "Acquisition failed."
-        if self.http_status is not None and self.http_status >= 400:
+        if not self.page_ok:  # the one rule for "the site served a page"
             return f"The server answered HTTP {self.http_status}; an error response is not a source."
         if not (self.text or "").strip():
             return "The page had no readable text."
