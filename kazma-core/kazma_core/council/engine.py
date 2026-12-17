@@ -683,6 +683,14 @@ async def stop(council_id: str) -> None:
 
         await cancel_and_wait(d.task, what=f"council {council_id}", timeout=10.0)
     await asyncio.to_thread(store.cut_writing, space, asker, council_id, note="cut_stop")
+    if not running(council_id):
+        # No driver of this process holds it now: whatever token the row
+        # still names is let go, so Continue can take it.
+        state = await asyncio.to_thread(store.load_state, space, asker, council_id)
+        token = str((state or {}).get("council", {}).get("driver") or "")
+        if token:
+            store.forget_token(token)
+            await asyncio.to_thread(store.settle_orphans, space, asker, council_id)
 
 
 def _pause_owned(space: str, asker: str, council_id: str, reason: str) -> bool:

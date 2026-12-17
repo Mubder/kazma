@@ -181,8 +181,13 @@ def open_council_by_sidebar(pg, harness: Harness, council_id: str | None) -> Non
     pg.wait_for_function("location.pathname === '/council'", timeout=15000)
     pg.wait_for_function("!!document.querySelector('#council-root .saved-list, #council-root .none')", timeout=20000)
     if council_id:
+        # Opening a council changes only the hash: the page is not loaded
+        # again (a reload flashed "loading" between two copies of its script).
+        pg.evaluate("document.querySelector('#council-root').dataset.before = 'list'")
         pg.locator(f"#council-root li[data-council='{council_id}'] a.sv-open").click()
         pg.wait_for_function("!!document.querySelector('#council-root .cbar')", timeout=20000)
+        kept = pg.evaluate("document.querySelector('#council-root').dataset.before || ''")
+        assert kept == "list", "opening a council from the list loaded the page again"
 
 
 #: Nothing on the page scrolls sideways but a wide table, inside its own box.

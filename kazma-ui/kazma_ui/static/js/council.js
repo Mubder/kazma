@@ -138,7 +138,7 @@
     });
     es.addEventListener('gone', function () {
       stopListening();
-      if (S.id === id) location.hash = '';
+      if (S.id === id) go('');
     });
     es.addEventListener('ended', function () { stopListening(); });
     window.__kazmaEventSources = window.__kazmaEventSources || [];
@@ -919,6 +919,20 @@
   }
 
   /* ── Where the page is ─────────────────────────────────────────── */
+  /* Move inside the page: /council, /council#new, /council#<id>. The URL
+     changes through history.pushState, which fires no popstate: the shell's
+     navigation answers a popstate (a hash set directly fires one) by loading
+     the page again, which flashed "loading" between two copies of this
+     script. Back and Forward still work: the shell loads /council again and
+     route() reads the hash it lands on. */
+  function go(h) {
+    var url = location.pathname + location.search + (h ? '#' + h : '');
+    if (url !== location.pathname + location.search + location.hash) {
+      try { history.pushState(history.state, '', url); } catch (e) { location.hash = h; return; }
+    }
+    route();
+  }
+
   function route() {
     var h = decodeURIComponent(location.hash.slice(1));
     stopListening();
@@ -953,8 +967,8 @@
     return active().filter(function (x) { return x !== k; }).length;
   }
   var DO = {
-    home: function () { location.hash = ''; },
-    new: function () { S.form = freshForm(); S.est = null; if (S.list.limits.cap_usd) S.form.cap = Number(S.list.limits.cap_usd) || 2; location.hash = 'new'; },
+    home: function () { go(''); },
+    new: function () { S.form = freshForm(); S.est = null; if (S.list.limits.cap_usd) S.form.cap = Number(S.list.limits.cap_usd) || 2; go('new'); },
     tab: function (d) { S.tab = d.to; S.tabChosen = true; S.work = null; paint('#cn-tab-' + d.to); atNow(); },
     work: function (d) { S.work = S.work === d.k ? null : d.k; paint(S.work ? '#cn-work-h' : null); var w = document.getElementById('cn-work'); if (w) w.scrollTop = 0; },
     unwork: function () { var k = S.work; S.work = null; paint('[data-do="work"][data-k="' + k + '"]'); },
@@ -985,7 +999,7 @@
         });
         f.busy = false;
         S.list.loaded = false;
-        location.hash = out.id;
+        go(out.id);
       } catch (err) {
         f.busy = false;
         f.error = errText(err);
@@ -998,7 +1012,7 @@
       if (!ok) return;
       await act(`/api/council/${encodeURIComponent(id)}`, 'DELETE', undefined, function () {
         toast(W('council.deleted'), 'success');
-        if (S.view === 'council') location.hash = '';
+        if (S.view === 'council') go('');
         else loadList();
       });
     },
@@ -1077,6 +1091,13 @@
   }
 
   root.addEventListener('click', function (e) {
+    /* A link to one council (#id) stays on this page (go). */
+    var a = e.target.closest('a[href^="#"]');
+    if (a && root.contains(a) && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      go(a.getAttribute('href').slice(1));
+      return;
+    }
     var b = e.target.closest('[data-do]');
     if (b && root.contains(b) && !b.disabled && DO[b.dataset.do]) DO[b.dataset.do](b.dataset, b, e);
   });
