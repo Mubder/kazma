@@ -2,7 +2,7 @@
   "schema_version": 1,
   "about": "Every documentation page of this repository and where kazma.ai publishes it, or why it does not. How to use it: docs/docs/ops/website-sync.md. A page added, moved or deleted here needs its entry in the same commit (tests/test_website_pages.py).",
   "site": {
-    "repository": "Mubder/KazmaAI",
+    "repository": "KazmaAI/KazmaAI",
     "docs_dir": "src/content/docs",
     "arabic_dir": "src/content/docs/ar",
     "sidebar_file": "astro.config.mjs",

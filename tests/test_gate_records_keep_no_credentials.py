@@ -75,7 +75,7 @@ def _assert_no_secret(path: Path) -> list[dict]:
 
 
 def _graph_payload(iid: str = "intr-1", args: dict | None = None) -> dict:
-    from kazma_core.agent.graph_helpers import _format_hitl_message
+    from kazma_core.agent.graph_helpers import _hitl_message_parts
 
     call = dict(args if args is not None else ARGS)
     return {
@@ -89,7 +89,7 @@ def _graph_payload(iid: str = "intr-1", args: dict | None = None) -> dict:
             {"id": "c1", "name": "http_request", "args": call},
             {"id": "c2", "name": "vault_store", "args": {"name": "k", "value": SECRET}},
         ],
-        "message": _format_hitl_message("http_request", call),
+        "message": "\n".join(_hitl_message_parts("http_request", call)),
         "yolo_allowed": True,
         "always_ask": False,
     }

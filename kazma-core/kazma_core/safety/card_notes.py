@@ -183,7 +183,8 @@ def _budgets(lang: str) -> list[tuple[str, int]]:
 def card_fields(card: Any) -> dict[str, Any]:
     """What every surface that carries an approval card carries of it beside
     its tool and arguments: its notes (a forget by text's forms above all),
-    their language and the jail note -- the live chat frame, the pending list
+    their language, the jail note and what its message says beyond the call
+    (``message_note``, "" for nothing more) -- the live chat frame, the pending list
     and its checkpoint fallback alike. The chat's live frame copied a fixed
     set of fields and dropped them: a forget card drew no form there, and its
     approval could only be refused (the recall fixes' recheck, 2026-12-03).
@@ -198,6 +199,8 @@ def card_fields(card: Any) -> dict[str, Any]:
         out["card_lang"] = str(card["card_lang"])
     if isinstance(card.get("jail_note"), str) and card["jail_note"]:
         out["jail_note"] = card["jail_note"]
+    if isinstance(card.get("message_note"), str):
+        out["message_note"] = card["message_note"]
     return out
 
 

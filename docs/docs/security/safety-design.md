@@ -17,9 +17,9 @@ What each mechanism does **not** stop is on its own page, the
 to be read alongside this one. In short: Kazma protects one operator from the
 agent -- its mistakes, and the untrusted pages, documents and messages it
 reads. It does not protect an install from its own operator. Spaces (section
-10), once it is switched on, will keep the people who use an install apart
-from each other; it is not switched on in any release yet, and it keeps
-nothing from the person who runs the machine. No independent security review
+10) keeps the people who use an install apart from each other; it is off
+until the operator switches it on, and it keeps nothing from the person who
+runs the machine. No independent security review
 of Kazma has been done yet.
 
 ## The principles
@@ -315,9 +315,8 @@ learned from the turns taken back.
 ## 10. People apart: Spaces
 
 Spaces lets an install be shared by a few people, each in a space of their
-own ([the guide](../guide/spaces)). It is being built and is not switched on
-in any release yet; the switch is written only by Kazma's own code, never as
-a setting. How it is built:
+own ([the guide](../guide/spaces)). It is off until the operator switches it
+on; the switch is written only by Kazma's own code, never as a setting. How it is built:
 
 - **No default space.** Work names the space it acts in and the person it
   acts for, bound together; code that needs a space and has none bound is

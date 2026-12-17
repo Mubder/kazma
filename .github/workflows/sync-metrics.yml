@@ -2,7 +2,7 @@
 #
 # Generates METRICS.md and metrics.json at the head of main, then
 # scripts/sync_site_metrics.py makes ONE open pull request on the private
-# website repo (Mubder/KazmaAI) carry them, and fails unless it does. Merging
+# website repo (KazmaAI/KazmaAI) carry them, and fails unless it does. Merging
 # that pull request deploys the site (Cloudflare Pages); nothing here merges,
 # and nothing here writes to this repository (contents: read -- main is
 # protected, and GitHub will not let the Actions app bypass a ruleset on a
@@ -23,7 +23,7 @@
 # --require-collected fails a run without the count, and the sync script
 # reads the pull request back.
 #
-# Requires the WEBSITE_TOKEN secret: a fine-grained PAT for Mubder/KazmaAI with
+# Requires the WEBSITE_TOKEN secret: a fine-grained PAT for KazmaAI/KazmaAI with
 # Contents and Pull requests read & write. Without it the run fails.
 # Details and the metrics.json layout: docs/docs/ops/website-metrics.md.
 

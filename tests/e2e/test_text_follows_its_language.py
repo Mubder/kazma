@@ -567,3 +567,75 @@ def test_a_reload_whose_saved_cursor_lagged_draws_each_reply_as_it_ended(
         finally:
             context.close()
             browser.close()
+
+
+#: Arabic with a clock time, a range, a date beside it, a ratio and an address.
+_CLOCKS = (("الموعد الساعة 9:00 صباحًا", ["9:00"]), ("من 9:00 إلى 17:30", ["17:30", "9:00"]),
+           ("الساعة 14:30 يوم 22/12", ["22/12", "14:30"]), ("النسبة 3:4 تقريبًا", ["3:4"]),
+           ("العنوان http://10.0.0.5:8080 داخلي", ["http://10.0.0.5:8080"]))
+#: The Latin letters, digits and their marks as they stand on the screen, left to right.
+_AS_SEEN = """(id) => {
+  const walk = document.createTreeWalker(document.getElementById(id), NodeFilter.SHOW_TEXT), seen = [];
+  for (let n; (n = walk.nextNode());) for (let i = 0; i < n.length; i++) {
+    if (!/[A-Za-z0-9:/.]/.test(n.data[i])) continue;
+    const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1);
+    seen.push([r.getBoundingClientRect().left, n.data[i]]);
+  }
+  return seen.sort((a, b) => a[0] - b[0]).map((c) => c[1]).join('');
+}"""
+
+
+def test_a_clock_time_in_arabic_reads_the_right_way_round() -> None:
+    """"14:30" was cut at its colon into two islands, and the line put the
+    second first: every time in an Arabic answer read "30:14" (2026-12-17)."""
+    from pathlib import Path
+
+    from playwright.sync_api import sync_playwright
+
+    script = (Path(__file__).resolve().parents[2] / "kazma-ui/kazma_ui/static/js/bidi.js").read_text(encoding="utf-8")
+    lines = "".join(f'<p id="t{i}">{text}</p>' for i, (text, _seen) in enumerate(_CLOCKS))
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            pg = browser.new_page()
+            pg.set_content(f'<html dir="rtl" lang="ar"><body>{lines}</body></html>')
+            pg.add_script_tag(content=script)
+            for i, (text, want) in enumerate(_CLOCKS):
+                pg.evaluate("([id, text]) => window.KazmaBidi.apply(document.getElementById(id), text)", [f"t{i}", text])
+                assert pg.evaluate(_AS_SEEN, f"t{i}") == "".join(want), text
+        finally:
+            browser.close()
+
+
+def test_an_arabic_value_in_an_approvals_details_reads_in_its_own_order() -> None:
+    """The details box reads left to right, so "ملاحظات إصدار tasks-api v0.4"
+    stood with its last words on the right, where an Arabic reader starts."""
+    import html
+    import json
+    from pathlib import Path
+
+    from playwright.sync_api import sync_playwright
+
+    script = (Path(__file__).resolve().parents[2] / "kazma-ui/kazma_ui/static/js/bidi.js").read_text(encoding="utf-8")
+    shown = html.escape(json.dumps({"subject": "ملاحظات إصدار tasks-api v0.4"}, ensure_ascii=False, indent=2))
+    where = """() => {
+      const walk = document.createTreeWalker(document.querySelector('pre'), NodeFilter.SHOW_TEXT);
+      const at = {};
+      for (let n; (n = walk.nextNode());) for (const word of ['ملاحظات', 'tasks']) {
+        const i = n.data.indexOf(word); if (i < 0) continue;
+        const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + word.length);
+        at[word] = r.getBoundingClientRect().left;
+      }
+      return at['ملاحظات'] > at['tasks'];
+    }"""
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            pg = browser.new_page()
+            pg.set_content(f'<html dir="rtl" lang="ar"><body><pre dir="ltr">{shown}</pre></body></html>')
+            pg.add_script_tag(content=script)
+            assert not pg.evaluate(where), "the control: as it was, the first words are on the left"
+            pg.evaluate("() => { const b = document.querySelector('pre'); b.innerHTML = KazmaBidi.jsonValues(b.innerHTML.replace(/\"/g, '&quot;')); }")
+            assert pg.evaluate(where)
+        finally:
+            browser.close()

@@ -46,7 +46,7 @@
         text = String(args);
       }
       var shown = cardMarks(text);
-      return hiddenMarksNote(shown[1]) + '<pre>' + escapeHtml(shown[0]) + '</pre>';
+      return hiddenMarksNote(shown[1]) + '<pre>' + jsonValues(escapeHtml(shown[0])) + '</pre>';
     }
     // AUD-120: the count is said in its plural form, in the page's language
     // ("3 file(s):" was English on every page); the header is its own row.
@@ -97,6 +97,12 @@
   function cardMarks(text) {
     var kb = window.KazmaBidi;
     return (kb && typeof kb.markHidden === 'function') ? kb.markHidden(text) : [String(text == null ? '' : text), 0];
+  }
+
+  // Each Arabic value of a card's details in its own direction.
+  function jsonValues(html) {
+    var kb = window.KazmaBidi;
+    return (kb && typeof kb.jsonValues === 'function') ? kb.jsonValues(html) : html;
   }
 
   function hiddenMarksNote(count) {
@@ -229,11 +235,20 @@
       if (toolName === 'undefined' || toolName === 'null') toolName = 'unknown';
       var message = item.message != null ? String(item.message) : '';
       if (message === 'undefined' || message === 'null') message = '';
-      var messageLines = message ? linesHtml(message) : '';
-      message = escapeHtml(message);
       var rawArgs = item.arguments || item.args || {};
       var toolRaw = item.tool_name || item.tool || '';
       var argsHtml = _hitlPatchArgsHtml(toolRaw, rawArgs, item.login_lines);
+      // What is left to say beside the details (KazmaBidi.cardText), and
+      // Kazma's warnings about the call: of several calls they were in the
+      // chat's card alone.
+      var said = window.KazmaBidi && window.KazmaBidi.cardText
+        ? window.KazmaBidi.cardText({ message: message, message_note: item.message_note }, toolRaw, rawArgs) : message;
+      var saidLines = said ? said.split('\n') : [];
+      String(item.jail_note || '').split('\n').forEach(function (line) {
+        if (line && saidLines.indexOf(line) === -1) saidLines.push(line);
+      });
+      var messageLines = saidLines.length ? linesHtml(saidLines.join('\n')) : '';
+      message = escapeHtml(message);
       var icon = safeIcon('wrench');
       // Phase 3: semantic clarify/confirm → render per-option buttons
       var _kind = item.kind || 'security';

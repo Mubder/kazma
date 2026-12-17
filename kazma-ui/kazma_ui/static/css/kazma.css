@@ -3107,6 +3107,13 @@ textarea {
 
 /* ── HITL approval card (in-chat danger-tool gate) ─────────────── */
 .hitl-approval-body p { margin: var(--sp-1) 0; word-break: break-word; }
+/* Give the isolated tool expression its own line under an Arabic label.
+   Continuations then wrap from the same LTR start, even on a phone. */
+.hitl-message:dir(rtl) > bdi[dir="ltr"] {
+  display: block;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
 .hitl-approval-body code {
   background: var(--surface-sunken);
   padding: 1px 4px;
@@ -5666,15 +5673,8 @@ details.kazma-working > summary {
 [dir="rtl"] .chat-main {
   order: 0;
 }
-[dir="rtl"] .message {
-  flex-direction: row-reverse;
-}
-[dir="rtl"] .message-user {
-  flex-direction: row-reverse;
-}
-[dir="rtl"] .message-assistant {
-  flex-direction: row-reverse;
-}
+/* A flex row already starts on the right in RTL. Keep the assistant
+   avatar at inline-start, alongside the first item in the turn header. */
 /* No alignment here: a reply is laid out the same in either UI -- each
    paragraph by its own language (the renderer's per-block dir). */
 [dir="rtl"] .message-user .message-text {
@@ -7002,6 +7002,8 @@ canvas { display: block; border-radius: 4px; }
   max-height: 320px;
   overflow-y: auto;
 }
+/* An Arabic value (KazmaBidi.jsonValues) keeps the box's own type. */
+.hitl-approval-args bdi { font: inherit; }
 .hitl-approval-args pre {
   margin: 0;
   font-family: var(--font-mono);

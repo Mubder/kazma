@@ -371,8 +371,14 @@ def _compact_value(key: str, value: Any) -> str:
     return s if len(s) <= 80 else s[:79] + "…"
 
 
-def _format_hitl_message(tool: str, args: Any) -> str:
-    """Build the single-line ``Agent wants to run: <tool>(...)`` summary.
+def _hitl_message_parts(tool: str, args: Any) -> tuple[str, str]:
+    """The ``Agent wants to run: <tool>(...)`` line and, apart from it, what
+    Kazma adds about the call ("" for nothing).
+
+    Apart, because the line holds the model's own words (its arguments): a
+    card that shows the arguments may leave the line out, and one that worked
+    out where the line ends by reading it could be left showing the rest of a
+    two-line argument as if Kazma had said it.
 
     Kept compact (≈240 chars of args) so the approval card never shows the
     full body of e.g. a ``file_write`` ``content`` blob. Built from the
@@ -392,9 +398,7 @@ def _format_hitl_message(tool: str, args: Any) -> str:
         note = jail_note_for_tool(tool)
     except Exception:
         note = ""
-    if note:
-        return f"{base}\n{note}"
-    return base
+    return base, note
 
 
 # ══════════════════════════════════════════════════════════════════════════
