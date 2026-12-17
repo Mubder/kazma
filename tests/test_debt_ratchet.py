@@ -148,7 +148,9 @@ STRUCTURAL_BASELINE = {
     # The chat capacity snapshot now asks plan_mode_enabled directly.
     # Web and gateway now ask has_hard_steer before queuing another pause.
     # 486 since 2026-12-17: Telegram's unused transcription calls are gone.
-    "module_local_public_symbols": 486,
+    # 485 since 2026-12-18: the Kazma Guide's core (lane A) adds none, and its
+    # move of the shared cosine helpers left one more name with a caller.
+    "module_local_public_symbols": 485,
     "patched_value_imports": 71,
     "sleep_then_assert": 50,
     "bare_module_attr_assignments": 0,
