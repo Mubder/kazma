@@ -153,9 +153,16 @@ to sign in with. They are told when you change it.
 
 **When someone loses their phone**, choose **Reset second factor** on People. It
 signs them out everywhere first, the lost phone too, and only their password in
-a new sign-in can set up the next one. **A linked chat app keeps answering**
-after a reset, and after you take someone off Cloudflare's list: switch **Chat
-apps** off for them on People, or disable the person, to stop it.
+a new sign-in can set up the next one. Turning a second factor on always asks
+for the account's password again (the owner types the install's secret), so a
+device that is merely signed in turns nothing on.
+
+The reset also offers, ticked, to switch off their **Chat apps** until they sign
+in again: a lost phone may still have their chat app, and it answers with no
+password or code. They are told when they next sign in, and you switch it back
+on; nothing does that by itself. **A linked chat app keeps answering** if you
+leave it unticked, and after you take someone off Cloudflare's list: switch
+**Chat apps** off for them on People, or disable the person, to stop it.
 
 ### Check Cloudflare's signed pass
 

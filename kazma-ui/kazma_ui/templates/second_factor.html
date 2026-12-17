@@ -74,7 +74,12 @@
     <div id="err" class="login-error" role="alert"></div>
     <div id="factor-start">
       <p>{{ t('second_factor.intro') }}</p>
-      <button type="button" class="btn btn-primary login-submit" id="factor-begin">{{ t('second_factor.start') }}</button>
+      {# The password again: the session alone turns nothing on. #}
+      <form id="factorPasswordForm" autocomplete="on">
+        <label for="factor-password">{{ t('sign_in.password_again') }}</label>
+        <input id="factor-password" class="form-input" type="password" autocomplete="current-password" required>
+        <button type="submit" class="btn btn-primary login-submit" id="factor-begin">{{ t('second_factor.start') }}</button>
+      </form>
     </div>
     <div id="factor-setup" hidden>
       <p>{{ t('sign_in.scan_or_type') }}</p>
@@ -103,6 +108,8 @@
       var err = document.getElementById('err');
       var words = {
         wrong_code: {{ t('sign_in.err_wrong_code') | tojson }},
+        wrong_password: {{ t('sign_in.err_wrong_password') | tojson }},
+        no_password: {{ t('sign_in.err_no_password') | tojson }},
         nothing_begun: {{ t('sign_in.err_nothing_begun') | tojson }},
         begun_too_long_ago: {{ t('sign_in.err_too_long_ago') | tojson }},
         no_vault: {{ t('sign_in.err_no_vault') | tojson }},
@@ -145,10 +152,13 @@
       document.getElementById('sign-in-language').addEventListener('click', function (e) {
         window.kazmaSignInLanguage.switchTo(e.currentTarget.getAttribute('data-lang'), {}, false);
       });
-      document.getElementById('factor-begin').addEventListener('click', async function (e) {
-        var btn = e.currentTarget;
+      document.getElementById('factorPasswordForm').addEventListener('submit', async function (e) {
+        e.preventDefault();
+        var btn = document.getElementById('factor-begin');
+        var typed = document.getElementById('factor-password');
         btn.disabled = true;
-        var got = await post('/api/account/second-factor/begin');
+        var got = await post('/api/account/second-factor/begin', { password: typed.value });
+        typed.value = '';
         btn.disabled = false;
         if (!got) return;
         document.getElementById('factor-secret').textContent = got.secret || '';

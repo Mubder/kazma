@@ -135,8 +135,10 @@ def _code(secret: str, offset: int = 0) -> str:
     return totp._code_at(secret, int(time.time() // totp.PERIOD) + offset)
 
 
-def _set_up(client: TestClient) -> str:
-    secret = client.post("/api/account/second-factor/begin").json()["secret"]
+def _set_up(client: TestClient, password: str = PASSWORD) -> str:
+    begun = client.post("/api/account/second-factor/begin", json={"password": password})
+    assert begun.status_code == 200, begun.text
+    secret = begun.json()["secret"]
     confirmed = client.post("/api/account/second-factor/confirm", json={"code": _code(secret)})
     assert confirmed.status_code == 200, confirmed.text
     return secret
@@ -347,7 +349,7 @@ def test_once_the_owner_has_a_second_factor_its_code_is_needed(app, mailbox) -> 
     assert _invite(here).status_code == 200, "before it, a session on this computer does, and the page says so"
     owner = _client(app)
     assert owner.post("/api/auth/login", json={"secret": SECRET}).status_code == 200
-    secret = _set_up(owner)
+    secret = _set_up(owner, SECRET)
     sent = len(mailbox.sent)
     invitation = invitations.list_invitations()[0]["id"]
     person = people.create_person("dana", PASSWORD, by=OWNER_ACCOUNT_ID)["id"]
@@ -548,7 +550,7 @@ def test_which_link_proves_the_email(app, admin, mailbox) -> None:
 
 def _enrols(client: TestClient) -> bool:
     """Whether *client* can put an authenticator of its own on the account."""
-    begun = client.post("/api/account/second-factor/begin")
+    begun = client.post("/api/account/second-factor/begin", json={"password": PASSWORD})
     if begun.status_code != 200:
         return False
     body = {"code": _code(begun.json()["secret"], 1)}
@@ -610,7 +612,7 @@ def test_an_old_session_never_sets_up_the_next_one(app, admin, mailbox, monkeypa
         assert admin.post(f"/api/people/{person}/second-factor/reset").status_code == 200
     assert phone.get("/second-factor").status_code == 200, "the planted session is live: the control"
     assert not _enrols(phone), "an old session set up the next second factor"
-    refused = phone.post("/api/account/second-factor/begin")
+    refused = phone.post("/api/account/second-factor/begin", json={"password": PASSWORD})
     assert refused.status_code == 403 and refused.json()["error"] == "fresh_sign_in"
 
 
@@ -679,6 +681,78 @@ def test_a_changed_email_ends_what_they_have_open(app, admin, closed) -> None:
     assert closed == [(person, False)], "a live connection outlived the email it was let in by"
     people.set_email(person, "dana.new@example.com", by=OWNER_ACCOUNT_ID)
     assert len(closed) == 1, "the control: nothing changed, nothing closed"
+
+
+def test_turning_one_on_asks_for_the_password(app, admin, mailbox) -> None:
+    """Whoever holds a signed-in device of a person with no second factor
+    would put an authenticator of their own on the account: the step asks
+    for the password, on My account and on the setup page alike."""
+    dana_id = people.create_person("dana", PASSWORD, by=OWNER_ACCOUNT_ID)["id"]
+    held = _signed_in(app, "192.0.2.73", "", name="dana")
+    for typed in ({}, {"password": ""}, {"password": "not-the-password"}, {"password": SECRET}):
+        refused = held.post("/api/account/second-factor/begin", json=typed)
+        assert refused.status_code == 403 and refused.json()["error"] == "wrong_password", (typed, refused.text)
+    assert not _enrols_without_password(held), "a session alone put an authenticator on"
+    assert not second_factor.factor_on(dana_id)
+    _set_up(held)  # the control: with the password
+    assert second_factor.factor_on(dana_id)
+    # The setup page of a member who must have one asks it too.
+    joined = _joined(app, admin, mailbox)
+    assert joined.post("/api/account/second-factor/begin", json={"password": "wrong-one"}).status_code == 403
+    assert _set_up(joined)
+    # The owner's password is the install's secret; a program sending it
+    # with the request needs no other.
+    owner = _client(app, "203.0.113.20")
+    assert owner.post("/api/auth/login", json={"secret": SECRET}).status_code == 200
+    assert owner.post("/api/account/second-factor/begin", json={"password": PASSWORD}).status_code == 403
+    program = _client(app, "203.0.113.21").post("/api/account/second-factor/begin", headers={"X-Kazma-Secret": SECRET})
+    assert program.status_code == 200, program.text
+
+
+def _enrols_without_password(client: TestClient) -> bool:
+    begun = client.post("/api/account/second-factor/begin")
+    return begun.status_code == 200
+
+
+def test_one_with_no_password_of_their_own_is_told_why(app) -> None:
+    """None exists today: an account whose sign-in keeps no password."""
+    person = people.create_person("noor", PASSWORD, by=OWNER_ACCOUNT_ID)["id"]
+    noor = _signed_in(app, "192.0.2.74", "", name="noor")
+
+    def _no_password(reg: dict[str, Any]) -> None:
+        reg["accounts"][person]["sign_in"] = {"kind": "local", "password_hash": ""}
+
+    identity.update_registry(_no_password)
+    refused = noor.post("/api/account/second-factor/begin", json={"password": PASSWORD})
+    assert refused.status_code == 409 and refused.json()["error"] == "no_password", refused.text
+    assert "password" in refused.json()["message"]
+
+
+@pytest.mark.real_features
+def test_a_reset_for_a_lost_phone_can_switch_their_chat_apps_off(app, admin, mailbox) -> None:
+    """The lost phone may still have their chat app, linked and answering.
+    Ticked, the reset switches Chat apps off, recorded as the reset's, and
+    they are told; nothing switches it on again by itself."""
+    from kazma_core.spaces import features
+
+    joined = _joined(app, admin, mailbox)
+    _set_up(joined)
+    person = _account()["id"]
+    people.set_features(person, {"chat_apps": True}, by=OWNER_ACCOUNT_ID)
+    assert admin.post(f"/api/people/{person}/second-factor/reset", json={"chat_apps": True}).status_code == 200
+    assert not features.chat_apps_on(identity.read_registry(), person), "their chat apps go on answering"
+    events = [e for e in identity.read_registry()["events"] if e.get("account") == person][-3:]
+    assert any(e["kind"] == "chat_apps_paused" and e.get("detail") == "second_factor_reset" for e in events)
+    back = _signed_in(app, "192.0.2.75", "")
+    secret = _set_up(back)
+    told = [n["kind"] for n in back.get("/api/account/notices").json()["notices"]]
+    assert "chat_apps_paused" in told and "second_factor_reset" in told
+    assert not features.chat_apps_on(identity.read_registry(), person), "switched on again by itself"
+    # Unticked: as before.
+    people.set_features(person, {"chat_apps": True}, by=OWNER_ACCOUNT_ID)
+    assert admin.post(f"/api/people/{person}/second-factor/reset", json={"chat_apps": False}).status_code == 200
+    assert features.chat_apps_on(identity.read_registry(), person), "the control: unticked, untouched"
+    assert secret
 
 
 # ── Signing in with it ────────────────────────────────────────────────────

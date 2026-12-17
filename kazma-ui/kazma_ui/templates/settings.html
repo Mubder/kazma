@@ -2362,7 +2362,12 @@
             <p class="form-hint">{{ t('sign_in.intro') }}</p>
             <div x-show="failed" x-cloak class="notice tone-danger">{{ t('sign_in.load_failed') }}</div>
             <div x-show="loaded && !on && !secret && !recoveryCodes.length" x-cloak data-second-factor-off>
-                <span class="badge badge-neutral">{{ t('sign_in.off') }}</span>
+                <p style="margin:0 0 10px"><span class="badge badge-neutral">{{ t('sign_in.off') }}</span></p>
+                <!-- Its password first: a signed-in device alone turns nothing on. -->
+                <div class="form-group" x-show="passwordKind !== 'none'">
+                    <label for="second-factor-password" x-text="passwordKind === 'secret' ? '{{ t('sign_in.password_secret') }}' : '{{ t('sign_in.password_again') }}'">{{ t('sign_in.password_again') }}</label>
+                    <input id="second-factor-password" class="form-input" type="password" x-model="password" autocomplete="current-password" style="max-width:280px" @keydown.enter.prevent="begin()">
+                </div>
                 <button type="button" class="btn btn-primary btn-sm" id="second-factor-begin" :disabled="!!busy" @click="begin()">{{ t('sign_in.turn_on') }}</button>
             </div>
             <div x-show="secret" x-cloak data-second-factor-setup>

@@ -171,6 +171,12 @@ def test_an_invitation_a_second_factor_and_a_session_ended(lang):
             panel = gp.locator("#second-factor")
             panel.wait_for(state="visible", timeout=20000)
             assert _t("sign_in.title", lang) in panel.locator("h3").inner_text()
+            gp.fill("#second-factor-password", "not-the-password")
+            gp.click("#second-factor-begin")
+            problem = gp.locator("[data-second-factor-problem]")
+            problem.wait_for(state="visible", timeout=20000)
+            assert problem.inner_text().strip() == _t("sign_in.err_wrong_password", lang)
+            gp.fill("#second-factor-password", PASSWORD)
             gp.click("#second-factor-begin")
             key = gp.locator("[data-second-factor-secret]")
             key.wait_for(state="visible", timeout=20000)
@@ -374,6 +380,7 @@ def test_an_invitation_by_email_joins_with_a_second_factor(lang, monkeypatch):
             assert gp.locator("h1").inner_text().strip() == _t("second_factor.title", other)
             gp.goto(f"{h.base}/chat", wait_until="domcontentloaded")
             assert gp.evaluate("() => location.pathname") == "/second-factor", "the chat opened without one"
+            gp.fill("#factor-password", PASSWORD)
             gp.click("#factor-begin")
             gp.locator("#factorForm").wait_for(state="visible", timeout=20000)
             secret = gp.locator("#factor-secret").inner_text().strip()
@@ -401,6 +408,29 @@ def test_an_invitation_by_email_joins_with_a_second_factor(lang, monkeypatch):
             fp.fill("#code", _code(secret, 1))
             fp.click("#btnCode")
             fp.wait_for_function("() => location.pathname !== '/login'", timeout=20000)
+
+            # ── Her phone is lost: the reset offers, ticked, to stop her
+            # chat apps too ────────────────────────────────────────────────
+            from kazma_core.spaces import identity
+
+            pg.goto(f"{h.base}/chat?space=default", wait_until="domcontentloaded")
+            pg.wait_for_function("() => !!window.kazmaSpace", timeout=20000)
+            _soft_nav(pg, "/settings")
+            _settings_loaded(pg)
+            _open_tab(pg, "settings.tab_people", lang)
+            person = pg.evaluate("(n) => fetch('/api/people').then(r => r.json())"
+                                 ".then(d => d.people.find(p => p.name === n))", f"sara-{lang}")
+            pg.locator(f"[data-person-reset-second-factor='{person['id']}']").click()
+            box = pg.locator(".modal-checkbox input")
+            box.wait_for(state="visible", timeout=20000)
+            assert box.is_checked(), "the chat apps are not offered ticked"
+            assert _t("sign_in.reset_chat_apps", lang) in pg.locator(".modal-checkbox").inner_text()
+            pg.locator(".modal-footer button", has_text=_t("sign_in.reset", lang)).first.click()
+            pg.wait_for_function(
+                "(id) => fetch('/api/people').then(r => r.json()).then(d => d.people.find(p => p.id === id))"
+                ".then(p => p.second_factor === false)", arg=person["id"], timeout=20000)
+            kinds = [e["kind"] for e in identity.read_registry()["events"] if e.get("account") == person["id"]]
+            assert "chat_apps_paused" in kinds and kinds[-1] == "second_factor_reset", kinds
         finally:
             browser.close()
             scope.set_enforced(False)

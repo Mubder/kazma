@@ -60,6 +60,8 @@
             no_such_session: say('sign_in.err_no_session', 'That session has ended already.'),
             second_factor_paused: say('sign_in.err_paused', 'Too many wrong codes: codes are not checked for a while. Try again later.'),
             session_only: say('sign_in.err_session_only', "This is done from a signed-in admin's session, never with the install's secret or a token."),
+            wrong_password: say('sign_in.err_wrong_password', 'That password is not right.'),
+            no_password: say('sign_in.err_no_password', 'Your account has no password of its own, so Kazma cannot ask for it. Ask the admin to set one (People, Reset password).'),
             code_session_only: say('sign_in.err_code_session_only', 'Sign out, then sign in with your password and your code: this needs both.'),
             fresh_sign_in: say('sign_in.err_fresh_sign_in', 'Your second factor was taken off since you signed in here. Sign out, sign in with your password, then turn a new one on.'),
             own_in_my_account: say('sign_in.err_own_in_my_account', 'Your own second factor is turned off in My account, with a code.'),
@@ -118,6 +120,10 @@
             busy: false,
             secret: '',
             uri: '',
+            // Turning it on asks the account's password again ("secret" for
+            // the owner: the install's secret is theirs; "none": no password).
+            password: '',
+            passwordKind: 'password',
             code: '',
             offCode: '',
             recoveryCodes: [],
@@ -139,6 +145,7 @@
                 this.email = got.body.email || '';
                 this.required = !!got.body.required;
                 this.cameThrough = got.body.came_through || '';
+                this.passwordKind = got.body.password_kind || 'password';
                 this.loaded = true;
             },
 
@@ -179,8 +186,9 @@
             async begin() {
                 this.busy = true;
                 this.problem = '';
-                const got = await post('/api/account/second-factor/begin');
+                const got = await post('/api/account/second-factor/begin', { password: this.password });
                 this.busy = false;
+                this.password = '';
                 if (!got.ok) { this.problem = refusal(got.body); return; }
                 this.secret = got.body.secret || '';
                 this.uri = got.body.uri || '';
@@ -557,16 +565,22 @@
             },
 
             async resetSecondFactor() {
-                const ok = await window.kazmaConfirm({
+                // A lost phone may still have their chat app, linked and
+                // acting as them: offered ticked, said why.
+                const answer = await window.kazmaConfirm({
                     title: say('sign_in.reset_title', "Reset {name}'s second factor?", { name: iso(this.person.name) }),
                     message: this.person.second_factor_required
                         ? say('sign_in.reset_confirm_required', 'They are signed out everywhere. Their password then opens one page only, where they set up a new one. They are told the next time they sign in.')
                         : say('sign_in.reset_confirm', 'They are signed out everywhere and sign in with their password alone until they turn a new one on. They are told the next time they sign in.'),
                     confirmText: say('sign_in.reset', 'Reset second factor'),
                     danger: true,
+                    checkbox: say('sign_in.reset_chat_apps', 'Also switch off their chat apps until they sign in again')
+                        + '. ' + say('sign_in.reset_chat_apps_why', 'A lost phone may still have them, and they answer with no password or code.'),
+                    checkboxChecked: true,
                 });
-                if (!ok) return;
-                const got = await post('/api/people/' + encodeURIComponent(this.person.id) + '/second-factor/reset');
+                if (!answer || !answer.ok) return;
+                const got = await post('/api/people/' + encodeURIComponent(this.person.id) + '/second-factor/reset',
+                    { chat_apps: !!answer.checked });
                 if (!got.ok) { toast(refusal(got.body), 'error'); return; }
                 this.person.second_factor = false;
                 toast(say('sign_in.reset_done', 'Their second factor is off.'), 'success');

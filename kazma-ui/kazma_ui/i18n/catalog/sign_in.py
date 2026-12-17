@@ -314,6 +314,33 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "This is done from a signed-in admin's session, never with the install's secret or a token.",
         "ar": "يُنفَّذ هذا من جلسة مسؤول مسجّل الدخول، لا بسرّ التثبيت ولا برمز.",
     },
+    "sign_in.password_again": {"en": "Your password, to turn it on", "ar": "كلمة مرورك، للتفعيل"},
+    "sign_in.password_secret": {
+        "en": "The install's secret (KAZMA_SECRET), to turn it on",
+        "ar": "سرّ التثبيت (KAZMA_SECRET)، للتفعيل",
+    },
+    "sign_in.err_wrong_password": {"en": "That password is not right.", "ar": "كلمة المرور هذه غير صحيحة."},
+    "sign_in.err_no_password": {
+        "en": "Your account has no password of its own, so Kazma cannot ask for it. Ask the admin to set one "
+              "(People, Reset password).",
+        "ar": "ليس لحسابك كلمة مرور خاصة به، فلا يستطيع كاظمه طلبها. اطلب من المسؤول تعيين واحدة "
+              "(الأشخاص، إعادة تعيين كلمة المرور).",
+    },
+    "sign_in.reset_chat_apps": {
+        "en": "Also switch off their chat apps until they sign in again",
+        "ar": "أوقف تطبيقات المحادثة لديه أيضًا حتى يسجّل الدخول من جديد",
+    },
+    "sign_in.reset_chat_apps_why": {
+        "en": "A lost phone may still have them, and they answer with no password or code.",
+        "ar": "قد تبقى على الهاتف المفقود، وهي تجيب دون كلمة مرور أو رمز.",
+    },
+    "sign_in.notice_chat_apps_title": {"en": "Your chat apps were switched off", "ar": "أُوقفت تطبيقات المحادثة لديك"},
+    "sign_in.notice_chat_apps_body": {
+        "en": "On {when}, when your second factor was reset, your chat apps were switched off too, in case a lost "
+              "phone still had them. Ask the admin to switch them on again.",
+        "ar": "في {when}، عند إعادة ضبط عامل التحقق الثاني لديك، أُوقفت تطبيقات المحادثة أيضًا، تحسّبًا لبقائها على "
+              "هاتف مفقود. اطلب من المسؤول إعادة تشغيلها.",
+    },
     "sign_in.err_code_session_only": {
         "en": "Sign out, then sign in with your password and your code: this needs both.",
         "ar": "سجّل الخروج، ثم سجّل الدخول بكلمة مرورك ورمزك: يحتاج هذا إلى كليهما.",

@@ -93,6 +93,14 @@
                     { when: when }),
             };
         }
+        if (notice.kind === 'chat_apps_paused') {
+            return {
+                title: say('sign_in.notice_chat_apps_title', 'Your chat apps were switched off'),
+                message: say('sign_in.notice_chat_apps_body',
+                    'On {when}, when your second factor was reset, your chat apps were switched off too, in case a lost phone still had them. Ask the admin to switch them on again.',
+                    { when: when }),
+            };
+        }
         if (notice.kind === 'email_set') {
             return {
                 title: say('sign_in.notice_email_title', 'Your email was changed'),

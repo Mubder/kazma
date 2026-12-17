@@ -5,8 +5,11 @@ My account (the person's own, ``account`` routes):
 
 * ``GET /api/account/second-factor`` -- whether the caller has one, since
   when, how many recovery codes are left;
-* ``POST /api/account/second-factor/begin`` -- a new secret (shown once, as
-  text and an ``otpauth://`` link), pending until confirmed;
+* ``POST /api/account/second-factor/begin`` -- ``{"password"}``: a new
+  secret (shown once, as text and an ``otpauth://`` link), pending until
+  confirmed. The account's password is asked again (:func:`_not_their_password`):
+  a session alone would let whoever holds a signed-in device put an
+  authenticator of their own on the account;
 * ``POST /api/account/second-factor/confirm`` -- ``{"code"}``: turn it on;
   answers ten recovery codes, shown once; every other session of the
   account ends (this one stays);
@@ -151,6 +154,51 @@ def _not_the_owner(request: Request) -> JSONResponse | None:
     except (second_factor.SecondFactorUnavailable, IdentityUnavailable):
         return _unavailable()
     return JSONResponse({"ok": False, "error": "code_session_only"}, status_code=403) if on else None
+
+
+def _password_kind(account_id: str) -> str:
+    """What turning a second factor on asks of *account_id*: ``secret`` (the
+    owner: the install's secret is their password), ``password`` (a person
+    with one of their own), or ``none``."""
+    from kazma_core.spaces import identity
+    from kazma_core.spaces.scope import OWNER_ACCOUNT_ID
+
+    if account_id == OWNER_ACCOUNT_ID:
+        return "secret"
+    account = identity.read_registry()["accounts"].get(account_id) or {}
+    sign_in = account.get("sign_in") or {}
+    has = sign_in.get("kind") == "local" and bool(sign_in.get("password_hash"))
+    return "password" if has else "none"
+
+
+def _not_their_password(request: Request, account_id: str, typed: str) -> JSONResponse | None:
+    """Why the password typed to turn a second factor on is not the
+    account's, or None. The install's secret sent with the request is that
+    password already (a program's call, with no session). A person with no password of their
+    own cannot be asked, and is refused with why. Each wrong one is said like
+    a refused sign-in. Blocking (a full password check)."""
+    if not _session_of(request):
+        # No session: the install's secret came with the request (a token
+        # was refused already, ``_own_refused``).
+        return None
+    kind = _password_kind(account_id)
+    if kind == "none":
+        return JSONResponse({"ok": False, "error": "no_password",
+                             "message": "Your account has no password of its own, so Kazma cannot ask for it. "
+                                        "Ask the admin to set one (People, Reset password)."}, status_code=409)
+    if kind == "secret":
+        right = bool(typed) and auth.verify_secret(typed, auth.get_kazma_secret())
+    else:
+        from kazma_core.security.platform_rbac import authenticate_local_user
+        from kazma_core.spaces import identity
+
+        account = identity.read_registry()["accounts"].get(account_id) or {}
+        user = authenticate_local_user(str(account.get("name") or ""), typed) if typed else None
+        right = user is not None and user.user_id == str(account.get("legacy_user_id") or account_id)
+    if right:
+        return None
+    logger.warning("[auth] a wrong password was typed to turn on the second factor of account %s", account_id)
+    return JSONResponse({"ok": False, "error": "wrong_password"}, status_code=403)
 
 
 def _reset_refusal(request: Request, account_id: str, by: str) -> JSONResponse | None:
@@ -303,16 +351,18 @@ def create_sign_in_router() -> APIRouter:
             held["auto_login_here"] = owner and not auth.everyone_signs_in()
             held["install_secret"] = owner
             held.update(_kept_of(account, request))
+            held["password_kind"] = _password_kind(account)
         except (second_factor.SecondFactorUnavailable, IdentityUnavailable):
             return _unavailable()
         return JSONResponse({"ok": True, **held})
 
-    def _begin(request: Request) -> JSONResponse:
+    def _begin(request: Request, body: dict[str, Any]) -> JSONResponse:
         account = _own_account(request)
         if (refused := _own_refused(account)) is not None:
             return refused
         try:
-            if (refused := _old_sign_in(request, account)) is not None:
+            if (refused := _old_sign_in(request, account)
+                    or _not_their_password(request, account, str(body.get("password") or ""))) is not None:
                 return refused
             made = second_factor.begin(account, _label_of(account))
         except second_factor.SecondFactorRefused as exc:
@@ -321,9 +371,13 @@ def create_sign_in_router() -> APIRouter:
             return _unavailable()
         return JSONResponse({"ok": True, **made})
 
-    @router.post("/api/account/second-factor/begin")
-    def begin_second_factor(request: Request) -> JSONResponse:
-        return _begin(request)
+    @router.post("/api/account/second-factor/begin",
+                 dependencies=[Depends(rate_limit("second_factor", 10))])
+    async def begin_second_factor(request: Request) -> JSONResponse:
+        body = await _body(request)
+        if body is None:
+            return invalid_json_response()
+        return await asyncio.to_thread(_begin, request, body)
 
     def _confirm(request: Request, body: dict[str, Any]) -> JSONResponse:
         account = _own_account(request)
@@ -436,15 +490,20 @@ def create_sign_in_router() -> APIRouter:
             logger.warning("[people] a session ended was not recorded", exc_info=True)
         return JSONResponse({"ok": True})
 
-    @router.post("/api/people/{account_id}/second-factor/reset")
-    def reset_second_factor(account_id: str, request: Request) -> JSONResponse:
+    def _reset(request: Request, account_id: str, body: dict[str, Any]) -> JSONResponse:
         if (refused := _admin_refused(request)) is not None:
             return refused
         by = space_binding.account_of(auth.get_request_principal(request)) or ""
         if (refused := _reset_refusal(request, account_id, by)) is not None:
             return refused
         try:
+            if body.get("chat_apps") is True and second_factor.factor_on(account_id):
+                # First, so a chat app on the lost phone is stopped before
+                # anything else changes.
+                people.pause_chat_apps(account_id, by=by)
             second_factor.reset(account_id, by=by)
+        except people.PeopleRefused as exc:
+            return _refused(exc)
         except second_factor.SecondFactorRefused as exc:
             return _refused(exc)
         except (RuntimeError, OSError):
@@ -453,6 +512,14 @@ def create_sign_in_router() -> APIRouter:
             logger.warning("[auth] a second factor was not reset", exc_info=True)
             return _unavailable()
         return JSONResponse({"ok": True})
+
+    @router.post("/api/people/{account_id}/second-factor/reset")
+    async def reset_second_factor(account_id: str, request: Request) -> JSONResponse:
+        """``{"chat_apps": true}`` also switches their Chat apps off."""
+        body = await _body(request)
+        if body is None:
+            return invalid_json_response()
+        return await asyncio.to_thread(_reset, request, account_id, body)
 
     # ── People: invitations ──────────────────────────────────────────────
 

@@ -80,6 +80,7 @@ __all__ = [
     "mark_seen",
     "note_key_changed",
     "notices_for",
+    "pause_chat_apps",
     "remove_member",
     "reset_password",
     "set_daily_limit",
@@ -120,9 +121,13 @@ _KINDS += ("second_factor_on", "second_factor_off", "second_factor_reset", "invi
 #: Invitations by email: one mailed (or tried), one that ran out unused, and
 #: a person's email set by the admin. The address is in no event.
 _KINDS += ("invitation_mailed", "invitation_expired", "email_set")
+#: A person's Chat apps switched off by the reset of their second factor (a
+#: lost phone may still have their chat app): told, never undone by itself.
+_KINDS += ("chat_apps_paused",)
 #: The events a person is told about, when someone else made them.
 _TOLD = ("password_reset", "member_added", "member_removed", "sessions_ended", "chat_linked",
-         "second_factor_reset", "session_ended", "sign_in_paused", "second_factor_paused", "email_set")
+         "second_factor_reset", "session_ended", "sign_in_paused", "second_factor_paused", "email_set",
+         "chat_apps_paused")
 #: On an account (True): it must have a second factor before anything but
 #: setting one up answers it. Set at the join by an email invitation.
 SECOND_FACTOR_REQUIRED = "second_factor_required"
@@ -1390,6 +1395,35 @@ def set_features(account_id: str, changes: dict[str, Any], *, by: str) -> None:
             raise PeopleRefused(exc.code, 400, str(exc)) from exc
         raise
     logger.info("[people] features set id=%s by=%s", account_id, by)
+
+
+def pause_chat_apps(account_id: str, *, by: str) -> bool:
+    """Switch a person's Chat apps off as part of resetting their second
+    factor: the lost phone may still have their chat app, linked and acting
+    as them. One step, recorded as the reset's (``chat_apps_paused``) and told
+    to them; only the admin switches it on again. False when it was off
+    already. Refused: the owner."""
+    _require_enforced()
+    from kazma_core.spaces import features
+
+    paused = {"it": False}
+
+    def _change(reg: dict[str, Any]) -> None:
+        _person(reg, account_id)
+        paused["it"] = features.chat_apps_on(reg, account_id)
+        if not paused["it"]:
+            return
+        try:
+            checked = features.checked_change(account_id, {"chat_apps": False}, reg)
+        except features.FeatureRefused as exc:
+            raise identity.IdentityError(exc.code, str(exc)) from exc
+        features.apply_change(reg, account_id, checked)
+        _record(reg, "chat_apps_paused", account_id, by, detail="second_factor_reset")
+
+    _changed(_change)
+    if paused["it"]:
+        logger.warning("[people] chat apps switched off with a second-factor reset id=%s by=%s", account_id, by)
+    return paused["it"]
 
 
 def set_tools(account_id: str, off: Any, *, by: str) -> list[str]:
