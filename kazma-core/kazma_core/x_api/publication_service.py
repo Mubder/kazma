@@ -6,6 +6,7 @@ import asyncio
 import functools
 import json
 import logging
+import re
 import time
 import uuid
 from dataclasses import replace
@@ -71,8 +72,11 @@ def queue_inventory(*, limit: int = 50, cursor: str = "", include_finished: bool
     items = []
     for row in page.pop("rows"):
         bound = row["account_id"] == cfg.account_id and row["credential_revision"] == credential_revision(cfg.credentials)
+        # Everyone in a shared space reads this queue. A plan is its author's
+        # (their composer report has it): its objective and cost stay out.
+        plan = json.loads(row["metadata"]).get("campaign")
         items.append({**{key: row[key] for key in keys},
-                      "campaign": json.loads(row["metadata"]).get("campaign"),
+                      "campaign": {"occasion": plan.get("occasion", "")} if plan else None,
                       "kind": row["kind"], "quote_tweet_id": _quote_from_row(row), "media_ids": _media_ids(row),
                       "can_reschedule": bound and cfg.can_post() and row["state"] in ("scheduled", "deferred", "awaiting_approval"),
                       "can_cancel": row["state"] in ("scheduled", "deferred", "awaiting_approval"),
@@ -352,25 +356,36 @@ _CHECK_SETTLE_S = 60.0
 _SNOWFLAKE_EPOCH_MS = 1288834974657
 
 
-def _post_text(post: dict[str, Any]) -> str:
+#: The link X puts after the words of a post that carries a photo, a GIF or
+#: a video, and where it leads when X says so.
+_TRAILING_LINK = re.compile(r"(?:^|\s)(https://t\.co/[A-Za-z0-9]{1,40})\s*$")
+_MEDIA_PAGE = re.compile(r"https://(?:www\.)?(?:x|twitter)\.com/[^/\s]+/status/[0-9]+/(?:photo|video)/[0-9]+$")
+
+
+def _post_text(post: dict[str, Any], *, media_link: bool = True) -> str:
     """A post's text as it was written: the long-form text when there is
     one, every t.co link back to the address written, entities unescaped,
-    whitespace runs as one space."""
+    whitespace runs as one space. ``media_link=False`` leaves out the one link
+    X appended for the media; a link known to lead anywhere else is the
+    writer's own, and stays."""
     import html
 
     note = post.get("note_tweet") if isinstance(post.get("note_tweet"), dict) else {}
     source = note if note.get("text") else post
     text = str(source.get("text") or "")
-    for url in ((source.get("entities") or {}).get("urls") or []):
-        if isinstance(url, dict) and url.get("url") and url.get("expanded_url"):
-            text = text.replace(str(url["url"]), str(url["expanded_url"]))
+    urls = [url for url in ((source.get("entities") or {}).get("urls") or [])
+            if isinstance(url, dict) and url.get("url") and url.get("expanded_url")]
+    last = None if media_link else _TRAILING_LINK.search(text)
+    if last and all(url.get("media_key") or _MEDIA_PAGE.match(str(url["expanded_url"]))
+                    for url in urls if url["url"] == last.group(1)):
+        text = text[:last.start()]
+    for url in urls:
+        text = text.replace(str(url["url"]), str(url["expanded_url"]))
     return " ".join(html.unescape(text).split())
 
 
 def _same_post(post: dict[str, Any], row: dict[str, Any]) -> bool:
     """Filter candidates for human review. Similarity never proves delivery."""
-    import re
-
     refs = post.get("referenced_tweets", [])
     if not isinstance(refs, list) or any(not isinstance(ref, dict) for ref in refs):
         return False
@@ -391,8 +406,11 @@ def _same_post(post: dict[str, Any], row: dict[str, Any]) -> bool:
     if not isinstance(keys, list) or [str(key).split("_")[-1] for key in keys] != _media_ids(row):
         return False
     want = " ".join(str(row["text"]).split())
-    got = _post_text(post)
-    return got == want or (bool(row["reply_to_id"]) and re.sub(r"^(?:@\w+\s+)+", "", got) == want)
+    # X shows a post with media with one more link after its words.
+    shown = [_post_text(post), *([_post_text(post, media_link=False)] if _media_ids(row) else [])]
+    if row["reply_to_id"]:
+        shown += [re.sub(r"^(?:@\w+\s+)+", "", text) for text in shown]
+    return want in shown
 
 
 def _post_time(tweet_id: str) -> float:

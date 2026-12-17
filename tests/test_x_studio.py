@@ -269,7 +269,11 @@ def test_campaign_resumes_only_unbooked_slots_and_preserves_reviewed_terms(clien
     report = get()["campaign_report"]
     assert report[key]["state"] == "cancelled" and report[key]["booked"]["unit_cents"] == 25
     assert report[slots[1]["id"]]["booked"]["unit_cents"] == 90
-    assert client.get("/api/x/queue?include_finished=true").json()["count"] == 2
+    queue = client.get("/api/x/queue?include_finished=true")
+    assert queue.json()["count"] == 2
+    # Everyone in the space reads the queue. The plan's goal and cost are its author's.
+    assert [item["campaign"] for item in queue.json()["items"]] == [{"occasion": "Opening"}] * 2
+    assert plan["objective"] not in queue.text and "unit_cents" not in queue.text
 
 
 def test_post_now_csrf_required(client) -> None:
