@@ -143,7 +143,7 @@ def test_control_a_run_to_ready_is_read_and_leaves_no_staged_parse(svc):
 
 def test_a_publication_cut_short_is_made_at_the_first_read(svc, monkeypatch):
     record, job = _queued(svc)
-    monkeypatch.setattr(svc, "_publish_manifest", lambda _job: (_ for _ in ()).throw(OSError("crash")))
+    monkeypatch.setattr(svc, "_publish_manifest", lambda *_a: (_ for _ in ()).throw(OSError("crash")))
     _run(svc)
     assert svc.jobs.get(tenant_id=TENANT, job_id=job.id).state is DocumentJobState.READY
     monkeypatch.undo()

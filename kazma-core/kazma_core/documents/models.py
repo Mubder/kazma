@@ -31,7 +31,6 @@ __all__ = [
     "VersionId",
     "checked_manifest",
     "ir_digest",
-    "manifest_ir",
     "new_artifact_id",
     "new_blob_id",
     "new_document_id",
@@ -549,7 +548,7 @@ class ManifestDamaged(ValueError):
         self.code = code
 
 
-def manifest_ir(
+def _manifest_ir(
     manifest: Mapping[str, Any], *, document_id: Any = None, version_id: Any = None,
 ) -> DocumentIR:
     """The IR of a version manifest, checked against the digest it carries
@@ -579,7 +578,7 @@ def checked_manifest(
     data: bytes, *, document_id: Any, version_id: Any, sha256: str | None = None,
 ) -> tuple[dict[str, Any], DocumentIR]:
     """``(manifest, IR)`` of a stored manifest's bytes, by the one rule
-    (:func:`manifest_ir`) for the version it must be of; *sha256*, the
+    (:func:`_manifest_ir`) for the version it must be of; *sha256*, the
     digest of the bytes a verification read, when the bytes must be those.
     Raises :class:`ManifestDamaged`."""
     if sha256 is not None and hashlib.sha256(data).hexdigest() != sha256:
@@ -590,4 +589,4 @@ def checked_manifest(
         raise ManifestDamaged("manifest_unreadable") from exc
     if not isinstance(manifest, dict) or not manifest:
         raise ManifestDamaged("manifest_unreadable")
-    return manifest, manifest_ir(manifest, document_id=document_id, version_id=version_id)
+    return manifest, _manifest_ir(manifest, document_id=document_id, version_id=version_id)

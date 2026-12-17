@@ -84,8 +84,8 @@ from .models import (
     JobId,
     ManifestDamaged,
     VersionId,
+    checked_manifest,
     ir_digest,
-    manifest_ir,
     new_document_id,
     new_version_id,
 )
@@ -130,6 +130,10 @@ __all__ = [
     "set_ingestion_service",
 ]
 
+#: A job that ended without becoming ready: its version's manifest is not
+#: read on its account (``_published_manifest``).
+_ENDED_UNREADY = frozenset({DocumentJobState.CANCELLED, DocumentJobState.DEAD_LETTER,
+                            DocumentJobState.REJECTED})
 # Deterministic namespace so an idempotency key maps to stable opaque IDs.
 _INGEST_NS = uuid.uuid5(uuid.NAMESPACE_URL, "https://kazma.local/documents/ingest")
 
@@ -277,6 +281,7 @@ class DocumentIngestionService:
             audit=self.audit,
             config=initial,
             policy=self._policy,
+            jobs=self.jobs,
         )
         self._manager: DocumentWorkerManager | None = None
         self._intake_sweeper: asyncio.Task[None] | None = None
@@ -1473,22 +1478,35 @@ class DocumentIngestionService:
         self, job: DocumentJobRecord, context: StageContext
     ) -> StageResult:
         context.raise_if_cancelled()
-        staged, manifest = self._read_manifest(job)
-        if manifest is None:
+        space = self.storage.for_space(job.tenant_id)
+        staged = space.staged_manifest_bytes(document_id=job.document_id, version_id=job.version_id,
+                                             job_id=str(job.id), attempt=int(job.attempt))
+        data = staged
+        if data is None:
+            # A parse an earlier build wrote in place, as the version's manifest.
+            in_place = space.locate_manifest(document_id=job.document_id, version_id=job.version_id)
+            try:
+                data = in_place.read_bytes()
+            except FileNotFoundError:
+                data = None
+        if data is None:
             raise TransientDocumentError(
                 "manifest_missing", "Verification could not load the document IR"
             )
         try:
-            manifest_ir(manifest)
+            checked_manifest(data, document_id=job.document_id, version_id=job.version_id)
         except ManifestDamaged as exc:
             message = ("Document IR hash failed verification" if exc.code == "ir_hash_mismatch"
                        else "Document IR failed verification")
             raise PermanentDocumentError(exc.code, message) from exc
         # Readers see this parse once the job is ready, never before: a parse
         # cancelled, failed or still unverified was read and indexed when it
-        # was written where the version's manifest is (2026-12).
+        # was written where the version's manifest is (2026-12). What is
+        # published is the bytes verified here (recheck 2, X6).
+        verified = hashlib.sha256(staged).hexdigest() if staged is not None else None
         return StageResult(DocumentJobState.READY, stage="ready",
-                           after_commit=(lambda: self._publish_manifest(job)) if staged else None)
+                           after_commit=(lambda: self._publish_manifest(job, verified))
+                           if staged is not None else None)
 
     def _parse_to_manifest(
         self, job: DocumentJobRecord, *, force_ocr: bool, context: StageContext | None = None,
@@ -3546,36 +3564,63 @@ class DocumentIngestionService:
             return True, staged
         return False, space.read_manifest(document_id=job.document_id, version_id=job.version_id)
 
-    def _publish_manifest(self, job: DocumentJobRecord) -> bool:
+    def _publish_manifest(self, job: DocumentJobRecord, verified_sha256: str | None = None) -> bool:
         """Make *job*'s verified parse the version's manifest (once it is
-        ready). Blocking."""
+        ready), by the one publication rule
+        (``SpaceStorage.publish_staged_manifest``); *verified_sha256*, the
+        digest of the bytes its verification read. Blocking."""
         return self.storage.for_space(job.tenant_id).publish_staged_manifest(
             document_id=job.document_id, version_id=job.version_id,
-            job_id=str(job.id), attempt=int(job.attempt),
+            job_id=str(job.id), attempt=int(job.attempt), verified_sha256=verified_sha256,
         )
+
+    def _version_jobs(
+        self, tenant: str, document_id: DocumentId, version_id: VersionId,
+    ) -> list[DocumentJobRecord]:
+        """Every job of one version (a document's jobs, newest first)."""
+        found: list[DocumentJobRecord] = []
+        for job_id in self.jobs.document_job_ids(tenant_id=tenant, document_id=document_id):
+            job = self.jobs.get(tenant_id=tenant, job_id=job_id)
+            if job is not None and str(job.version_id) == str(version_id):
+                found.append(job)
+        return found
 
     def _published_manifest(
         self, tenant: str, document_id: DocumentId, version_id: VersionId,
     ) -> dict[str, Any] | None:
         """The manifest every reader of a document reads (content, index,
-        conversion, the index's repair): the version's published one. A
-        ready job whose publication a crash interrupted (between the ready
-        transition and the rename) is published here; a staged parse of a
-        job that is not ready is never read."""
+        conversion, the index's repair): the version's published one.
+
+        * A ready job whose publication a crash interrupted (between the
+          ready transition and the publication) is published here, by the
+          one publication rule: what was verified, once, whoever of several
+          readers gets there first (recheck 2, X6 and X7). A parse that fails
+          its check there is set aside and never read.
+        * Never a version's manifest while every job of the version ended
+          without becoming ready (cancelled, failed or rejected): a parse an
+          earlier build wrote in place before its job ended stayed readable
+          and indexable (recheck 2, D4). A staged parse of a job that is not
+          ready is never read.
+        """
+        jobs = self._version_jobs(tenant, document_id, version_id)
+        ready = next((job for job in jobs if job.state is DocumentJobState.READY), None)
+        if ready is None and jobs and all(job.state in _ENDED_UNREADY for job in jobs):
+            return None
         space = self.storage.for_space(tenant)
         manifest = space.read_manifest(document_id=document_id, version_id=version_id)
-        if manifest is not None:
+        if manifest is not None or ready is None:
             return manifest
-        for job_id, _attempt, _path in space.staged_manifests(document_id=document_id, version_id=version_id):
-            try:
-                job = self.jobs.get(tenant_id=tenant, job_id=JobId(job_id))
-            except ValueError:
-                continue
-            if (job is not None and job.state is DocumentJobState.READY
-                    and str(job.version_id) == str(version_id) and self._publish_manifest(job)):
-                logger.info("[documents.ingestion] a ready version's manifest was published at its first read")
-                return space.read_manifest(document_id=document_id, version_id=version_id)
-        return None
+        try:
+            published = self._publish_manifest(ready)
+        except ManifestDamaged as exc:
+            logger.error("[documents.ingestion] a ready version's parse failed its check when it was "
+                         "published (%s) and was set aside; the document reads as not ready job=%s",
+                         exc.code, ready.id)
+            return None
+        if not published:
+            return None
+        logger.info("[documents.ingestion] a ready version's manifest was published at its first read")
+        return space.read_manifest(document_id=document_id, version_id=version_id)
 
     def _transition(
         self,

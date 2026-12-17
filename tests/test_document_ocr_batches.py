@@ -227,8 +227,22 @@ def _ingestion_with(ir: DocumentIR):
         id = "v"
         tenant_id = "default"
 
+    class _Jobs:
+        """The version's one job, ready: a read stands on a ready job."""
+
+        def document_job_ids(self, *, tenant_id, document_id):
+            return ["j"]
+
+        def get(self, *, tenant_id, job_id):
+            from types import SimpleNamespace
+
+            from kazma_core.documents.models import DocumentJobState
+
+            return SimpleNamespace(id="j", version_id="v", state=DocumentJobState.READY, attempt=1)
+
     svc = DocumentIngestionService.__new__(DocumentIngestionService)
     svc.storage = _Storage()
+    svc.jobs = _Jobs()
     return svc, _Version()
 
 

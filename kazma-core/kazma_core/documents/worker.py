@@ -114,6 +114,16 @@ _MIN_STALL_S = 600.0
 _STALL_GRACE_S = 5.0
 
 
+def _said_after_commit(run: asyncio.Future, job_id: object) -> None:
+    """Say how a stage's post-commit work ended, when it failed."""
+    if run.cancelled():
+        return
+    exc = run.exception()
+    if exc is not None:
+        logger.error("Document stage's work after its transition failed job=%s error_type=%s; "
+                     "the next read repairs it", job_id, type(exc).__name__)
+
+
 @dataclass(frozen=True, slots=True)
 class StageResult:
     """The canonical state reached by a successful stage handler.
@@ -614,13 +624,18 @@ class DocumentWorker:
                 return
 
     async def _after_commit(self, work: Callable[[], object], job: DocumentJobRecord) -> None:
-        """Run a stage's post-commit work; a failure is said, never raised
-        (the transition stands; the next reader repairs what it left)."""
-        try:
-            await asyncio.to_thread(work)
-        except (OSError, ValueError) as exc:
-            logger.error("Document stage's work after its transition failed job=%s error_type=%s; "
-                         "the next read repairs it", job.id, type(exc).__name__)
+        """Run a stage's post-commit work, waiting :data:`_STALL_GRACE_S` at
+        most; a failure is said, never raised (the transition stands; the
+        next reader repairs what it left, by the same rule). The job is
+        already ready and its lease gone: a hung disk under the publication
+        held the worker's slot for as long as it hung (recheck 2, X8). Left
+        running, the work is said when it ends; its thread cannot be killed."""
+        run = asyncio.ensure_future(asyncio.to_thread(work))
+        run.add_done_callback(lambda ended: _said_after_commit(ended, job.id))
+        done, _pending = await asyncio.wait({run}, timeout=_STALL_GRACE_S)
+        if not done:
+            logger.warning("Document stage's work after its transition still runs after %.1fs job=%s; "
+                           "the worker moves on and the next read finishes it", _STALL_GRACE_S, job.id)
 
     async def _stage_or_stall(
         self, stage_run: asyncio.Future, heartbeat: asyncio.Task, job: DocumentJobRecord,

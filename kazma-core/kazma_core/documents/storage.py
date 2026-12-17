@@ -522,14 +522,8 @@ class SpaceStorage:
         manifest_dir.mkdir(parents=True, exist_ok=True)
         name = f"{ver_id}.json" if attempt is None else _staged_manifest_name(ver_id, *attempt)
         target = manifest_dir / name
-        temp_path: Path | None = None
+        temp_path = _durable_temp(manifest_dir, payload)
         try:
-            descriptor, temp_name = tempfile.mkstemp(prefix=".manifest-", dir=manifest_dir)
-            temp_path = Path(temp_name)
-            with os.fdopen(descriptor, "wb") as handle:
-                handle.write(payload)
-                handle.flush()
-                os.fsync(handle.fileno())
             with self._lock:
                 os.replace(temp_path, target)
                 temp_path = None
@@ -555,18 +549,23 @@ class SpaceStorage:
         self, *, document_id: DocumentId, version_id: VersionId,
     ) -> list[tuple[str, int, Path]]:
         """``(job id, attempt, path)`` of every staged manifest of a version,
-        in each place its manifest can be."""
+        in each place its manifest can be: the folder's own files only, never
+        one a link or a junction leads to (``real_paths.own_files``)."""
+        from kazma_core.workspace.real_paths import own_files
+
         prefix = f"{VersionId(version_id)}."
         found: list[tuple[str, int, Path]] = []
         for rel in manifest_rels(self.tenant_id, str(DocumentId(document_id)), str(VersionId(version_id))):
             folder = (self.install.root / rel).parent
+            if not folder.is_dir():
+                continue
             try:
-                entries = list(folder.iterdir()) if folder.is_dir() else []
+                entries = list(own_files(folder, keep=lambda path: path.name.startswith(prefix)))
             except OSError:
                 continue
             for path in entries:
                 parsed = parse_staged_manifest_name(path.name)
-                if parsed is not None and path.name.startswith(prefix) and path.is_file():
+                if parsed is not None:
                     found.append((parsed[1], parsed[2], path))
         return found
 
@@ -587,22 +586,69 @@ class SpaceStorage:
         path = self._staged_for(document_id=document_id, version_id=version_id, job_id=job_id, attempt=attempt)
         return _manifest_object(path) if path is not None else None
 
+    def staged_manifest_bytes(
+        self, *, document_id: DocumentId, version_id: VersionId, job_id: str, attempt: int,
+    ) -> bytes | None:
+        """The bytes of what :meth:`_staged_for` names (what a verification
+        reads, and takes the digest of), or None."""
+        path = self._staged_for(document_id=document_id, version_id=version_id, job_id=job_id, attempt=attempt)
+        try:
+            return path.read_bytes() if path is not None else None
+        except FileNotFoundError:
+            return None
+
     def publish_staged_manifest(
         self, *, document_id: DocumentId, version_id: VersionId, job_id: str, attempt: int,
+        verified_sha256: str | None = None,
     ) -> bool:
-        """Make the staged manifest of *job_id* (:meth:`_staged_for`) the
-        version's manifest, atomically, and drop the version's other staged
-        ones. False when there is none to publish. Called once the job is
-        ready: no reader sees a parse before it was verified, and a parse
-        that was cancelled or failed is never seen."""
+        """Make the staged parse of *job_id* (:meth:`_staged_for`) the
+        version's manifest once its job is ready: the one publication rule,
+        for the worker after the ready transition and for the first reader
+        that finds the publication cut short. True when the version has its
+        manifest.
+
+        * What is published is what was checked (recheck 2, X6): the staged
+          bytes are read once, checked by the manifest rule
+          (``models.checked_manifest``: whole, its IR matching the digest it
+          carries, this document's and version's) and, from the worker,
+          against the digest of the bytes it verified (*verified_sha256*);
+          those bytes are written as the version's manifest. A parse that
+          fails is set aside (never published by a later reader either) and
+          ``ManifestDamaged`` is raised.
+        * Idempotent (X7): a publisher that finds the staged parse gone --
+          another reader, or the worker, moved it -- answers whether the
+          version has its manifest now. The move is made under the store's
+          lock, once.
+        """
+        from .models import ManifestDamaged, checked_manifest
+
         doc_id, ver_id = DocumentId(document_id), VersionId(version_id)
         source = self._staged_for(document_id=doc_id, version_id=ver_id, job_id=job_id, attempt=attempt)
         if source is None:
-            return False
+            return self.locate_manifest(document_id=doc_id, version_id=ver_id).is_file()
         target = source.parent / f"{ver_id}.json"
-        with self._lock:
-            os.replace(source, target)
-            _sync_directory(target.parent)
+        try:
+            data = source.read_bytes()
+        except FileNotFoundError:
+            return target.is_file()
+        try:
+            checked_manifest(data, document_id=doc_id, version_id=ver_id, sha256=verified_sha256)
+        except ManifestDamaged:
+            with self._lock:
+                _set_aside(source)
+            raise
+        temp_path = _durable_temp(source.parent, data)
+        try:
+            with self._lock:
+                if not source.is_file():
+                    return target.is_file()  # published by another, meanwhile
+                os.replace(temp_path, target)
+                temp_path = None
+                source.unlink(missing_ok=True)
+                _sync_directory(target.parent)
+        finally:
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
         for _job, _n, leftover in self.staged_manifests(document_id=doc_id, version_id=ver_id):
             try:
                 leftover.unlink()
@@ -613,6 +659,36 @@ class SpaceStorage:
 
 #: How a staged manifest is named: ``<version>.<job>.<attempt>.staged.json``.
 _STAGED_SUFFIX = ".staged.json"
+#: A staged parse that failed its check at publication: never published,
+#: swept by garbage collection after its grace period like any leftover.
+_SET_ASIDE_SUFFIX = ".damaged.json"
+
+
+def _set_aside(staged: Path) -> None:
+    """Rename a staged parse that failed its check out of the staged names,
+    so no reader publishes it; said by the caller."""
+    try:
+        staged.replace(staged.with_name(staged.name[: -len(_STAGED_SUFFIX)] + _SET_ASIDE_SUFFIX))
+    except FileNotFoundError:
+        return  # set aside or published by another, meanwhile
+
+
+def _durable_temp(folder: Path, payload: bytes) -> Path:
+    """*payload* written and synced to a new temporary file in *folder* (to
+    be renamed into place); removed again if the write fails."""
+    descriptor, temp_name = tempfile.mkstemp(prefix=".manifest-", dir=folder)
+    temp_path = Path(temp_name)
+    written = False
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        written = True
+    finally:
+        if not written:
+            temp_path.unlink(missing_ok=True)
+    return temp_path
 
 
 def _staged_manifest_name(version_id: Any, job_id: Any, attempt: int) -> str:
