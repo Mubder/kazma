@@ -49,8 +49,6 @@ logger = logging.getLogger(__name__)
 _URL_IN_TEXT = re.compile(r"https?://[^\s<>\"'`]+", re.I)
 #: A source file a passage may cite instead of a link.
 _SOURCE_FILE = re.compile(r"(?<![\w-])(?:digest-)?(src-\d+)\.md\b")
-#: The Sources heading, in either language.
-_SOURCES_HEADING = re.compile(r"^##\s+(sources|المصادر)\b.*$", re.I | re.M)
 #: Where a section ends: the next second-level heading or a rule.
 _SECTION_END = re.compile(r"^(?:##\s|---\s*$)", re.M)
 #: A passage with fewer content words than this is not judged by its words.
@@ -92,6 +90,15 @@ def page_identity(url: str) -> str:
     return urlunsplit((scheme, host, path, parts.query, ""))
 
 
+def _sources_heading() -> re.Pattern[str]:
+    """The Sources heading in every language a report is written in: the
+    report's own word for it (``research_synthesize.REPORT_WORDS``)."""
+    from kazma_core.tools.research_synthesize import REPORT_WORDS
+
+    names = "|".join(sorted({re.escape(words["sources"]) for words in REPORT_WORDS.values()}))
+    return re.compile(rf"^##\s+({names})\b.*$", re.I | re.M)
+
+
 def split_sources(text: str) -> tuple[str, str, str]:
     """``(body, sources section, rest)``: the body is everything before the
     last Sources heading (in either language), the section runs from that
@@ -99,7 +106,7 @@ def split_sources(text: str) -> tuple[str, str, str]:
     follows (the claims and the pipeline log). Without the heading, the
     whole text is body."""
     text = text or ""
-    found = list(_SOURCES_HEADING.finditer(text))
+    found = list(_sources_heading().finditer(text))
     if not found:
         return text, "", ""
     cut = found[-1]

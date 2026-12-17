@@ -71,7 +71,7 @@ def _doors(path: Path) -> dict[str, object]:
     from kazma_core.agent.tool_scope import _workspace_scope_error
     from kazma_core.safety.commitment.authorize import _exec_names_kazma_store
     from kazma_core.tools.read_url import _load_research_body
-    from kazma_core.tools.research_eval import score_report_file
+    from kazma_core.tools.research_eval import _score_report_file
     from kazma_core.tools.research_synthesize import _resolve_under_workspace
     from kazma_core.tools.send_message import _file_attachment
     from kazma_core.workspace.path_policy import check_path_access, code_mentions_control_plane
@@ -91,7 +91,7 @@ def _doors(path: Path) -> dict[str, object]:
         "before_the_card_shell": _exec_names_kazma_store({}, f'type "{path}"'),
         "research_reader": _refused_text(_load_research_body(str(path))),
         "research_synthesize": _refused_text(_resolve_under_workspace(str(path))),
-        "research_score": None if score_report_file(path).checks.get("file_readable", True)
+        "research_score": None if _score_report_file(path).checks.get("file_readable", True)
         else "refused",
         "document_tools": doc,
         "chat_attachment": _refused_text(attachment),

@@ -912,6 +912,23 @@ def _complete_cancellation(session_id: str) -> ResearchSession | None:
     return final
 
 
+def _summary_fields(result: str) -> tuple[str, int, float | None, bool | None]:
+    """``(report path, sources, rubric score, rubric ok)`` from a run's
+    summary. The rubric is the run's own (``**Rubric:** 85/100 (pass)``):
+    the session never scores the report again -- rescored without the topic
+    or the run's minimum, it gave the topic check full credit and could
+    disagree with the run's own verdict."""
+    import re
+
+    text = result or ""
+    report = re.search(r"\*\*Report:\*\*\s*`([^`]+)`", text)
+    sources = re.search(r"\*\*Sources acquired:\*\*\s*(\d+)", text)
+    rubric = re.search(r"\*\*Rubric:\*\*\s*(\d+(?:\.\d+)?)/100\s*\(([^)]+)\)", text)
+    return (report.group(1) if report else "", int(sources.group(1)) if sources else 0,
+            float(rubric.group(1)) if rubric else None,
+            ("pass" in rubric.group(2).lower()) if rubric else None)
+
+
 #: What a session says when a restart, not its owner, stopped it.
 _STOPPED_BY_RESTART = ("Kazma stopped while this research ran. Resume it from the Research page; "
                        "a step whose outcome is unknown is never repeated.")
@@ -1090,34 +1107,12 @@ async def start_deep_research(
                     # for good, and the retry after a fix was refused).
                     await _refused_before_work(sess, result)
                     return
-            report_path = ""
-            sources = 0
-            m = re.search(r"\*\*Report:\*\*\s*`([^`]+)`", result or "")
-            if m:
-                report_path = m.group(1)
-            m2 = re.search(r"\*\*Sources acquired:\*\*\s*(\d+)", result or "")
-            if m2:
-                sources = int(m2.group(1))
+            report_path, sources, rubric_score, rubric_ok = _summary_fields(result)
             cur = await call(get_session, sess.id)
             if not report_path and cur and cur.report_path:
                 report_path = cur.report_path
             if not sources and cur and cur.sources:
                 sources = cur.sources
-            # The run's own rubric, from its summary: **Rubric:** 85/100 (pass).
-            # The session never scores the report again: rescored without
-            # the topic or the run's minimum, it gave the topic check full
-            # credit and could disagree with the run's own verdict.
-            rubric_score: float | None = None
-            rubric_ok: bool | None = None
-            m3 = re.search(
-                r"\*\*Rubric:\*\*\s*([\d.]+)/100\s*\(([^)]+)\)", result or ""
-            )
-            if m3:
-                try:
-                    rubric_score = float(m3.group(1))
-                except ValueError:
-                    rubric_score = None
-                rubric_ok = "pass" in (m3.group(2) or "").lower()
             if outputs_lost is not None:
                 await call(update_session,
                     sess.id,

@@ -40,6 +40,8 @@ def test_ranking_keeps_each_result_address_exactly():
     (f"(see {PLANET})", PLANET),
     ("(see https://example.org/page)", "https://example.org/page"),
     ("Read https://example.org/page, then stop.", "https://example.org/page"),
+    ("اقرأ https://example.org/page، ثم توقف.", "https://example.org/page"),
+    ("هل قرأت https://en.wikipedia.org/wiki/Mercury_(planet)؟", PLANET),
 ])
 def test_prose_punctuation_is_trimmed_but_balanced_brackets_stay(prose, url):
     import re

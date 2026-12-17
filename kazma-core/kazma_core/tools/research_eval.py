@@ -22,7 +22,6 @@ __all__ = [
     "GOLDEN_TOPICS",
     "RubricScore",
     "score_report_markdown",
-    "score_report_file",
     "evaluate_report_path",
 ]
 
@@ -245,7 +244,7 @@ def score_report_markdown(
     )
 
 
-def score_report_file(path: str | Path, **kwargs: Any) -> RubricScore:
+def _score_report_file(path: str | Path, **kwargs: Any) -> RubricScore:
     p = Path(path)
     # Kazma's own databases are refused here as at every other door
     # (store_registry, AGENTS.md section 37): on an install whose workspace
@@ -282,7 +281,7 @@ def evaluate_report_path(
     min_chars: int = 1500,
 ) -> dict[str, Any]:
     """Score a report and return a UI/API-friendly dict (R4)."""
-    rub = score_report_file(path, min_sources=min_sources, min_chars=min_chars)
+    rub = _score_report_file(path, min_sources=min_sources, min_chars=min_chars)
     d = rub.to_dict()
     d["path"] = str(path)
     d["grade"] = (
