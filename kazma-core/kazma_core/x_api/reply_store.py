@@ -1058,7 +1058,14 @@ _store_lock = threading.Lock()
 
 
 def keep_reply_protections(installed: Path, current: Path) -> int:
-    """Merge opt-outs and expired identities into a staged restore without copying text."""
+    """Merge opt-outs and expired identities into a staged restore without copying text.
+
+    An expired conversation was settled here before it expired, so the older
+    copy takes its final outcome (status, post id, times) and expires too: a
+    reply the backup still held as unconfirmed, or as a draft, was resolved
+    since. A post the older copy confirmed stays one. Anything it holds that
+    has not expired here is left as it is.
+    """
     from contextlib import closing
 
     from kazma_core.db.sqlite_session import NotReadableError, connect_read_only
@@ -1087,25 +1094,24 @@ def keep_reply_protections(installed: Path, current: Path) -> int:
                                  "ON CONFLICT(tenant_id,recipient) DO NOTHING", (tenant, key, created))
                 count = conn.total_changes
                 if expired:
-                    for tenant, ident, at in source.execute(
-                            "SELECT tenant_id, summon_id, retired_at FROM x_replies WHERE retired_at IS NOT NULL"):
-                        previous = conn.execute("SELECT status, retired_at, publish_outcome FROM x_replies "
+                    for tenant, ident, at, *final in source.execute(
+                            "SELECT tenant_id, summon_id, retired_at, status, publish_outcome, tweet_id, "
+                            "created_at, updated_at FROM x_replies WHERE retired_at IS NOT NULL"):
+                        previous = conn.execute("SELECT retired_at FROM x_replies "
                                                 "WHERE tenant_id=? AND summon_id=?", (tenant, ident)).fetchone()
                         if previous and previous["retired_at"] is not None:
                             continue
-                        if previous and (previous["status"] in (STATUS_UNKNOWN, STATUS_SENDING)
-                                         or previous["publish_outcome"] == "unknown"):
-                            raise ValueError("An expired conversation conflicts with an unresolved X receipt.")
-                        if previous:
-                            conn.execute("UPDATE x_replies SET status='skipped' WHERE tenant_id=? AND summon_id=? "
-                                         "AND status<>'posted'", (tenant, ident))
-                        else:
-                            conn.execute("INSERT INTO x_replies(tenant_id,summon_id,status,created_at,updated_at) "
-                                         "VALUES(?,?,'skipped',?,?)", (tenant, ident, at, at))
+                        conn.execute("INSERT INTO x_replies(tenant_id,summon_id,status,publish_outcome,tweet_id,"
+                                     "created_at,updated_at) VALUES(?,?,?,?,?,?,?) "
+                                     "ON CONFLICT(tenant_id,summon_id) DO UPDATE SET status=excluded.status,"
+                                     "publish_outcome=excluded.publish_outcome,tweet_id=excluded.tweet_id,"
+                                     "updated_at=excluded.updated_at "
+                                     "WHERE x_replies.status<>'posted' OR excluded.status='posted'",
+                                     (tenant, ident, *final))
                         target._retire(conn, tenant, ident, at)
                         count += 1
             if conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]:
-                raise ValueError("Cannot checkpoint the restored X protections.")
+                raise sqlite3.OperationalError("Cannot checkpoint the restored X protections.")
             return count
 
 

@@ -97,11 +97,23 @@ automatic replies. The quality report is a separate requirement.
 
 The mentions reader accepts only a conservative set of direct requests for
 automatic replies, such as “@account please explain …” or “@account اشرح لي …”.
-It processes STOP and توقف before the normal trigger across the fetched batch.
+It processes STOP and توقف before the normal trigger across the fetched batch,
+with or without words like “please” and “من فضلك”, and reads a long post whole.
 An opt-out suppresses further mention replies for that account and recipient,
 even after a handle change. The suppression record stores a digest of both X
 IDs and the time. A missing or unreadable identity cannot authorize automation.
 Polling cannot act on requests it has not received yet.
+
+An opt-out also stops a reply you approve yourself, including after **Retry**.
+If Kazma does not know who wrote the post, it reads the post on X once before
+sending. If X does not answer, nothing is sent: check that the account can read
+posts, then approve again. Replies to posts you paste with `/x roast` need that
+read too.
+
+إيقاف الردود يمنع أيضًا الرد الذي تعتمده بنفسك، حتى بعد **إعادة المحاولة**. إذا لم
+يُعرف كاتب المنشور، يقرأ كاظمه المنشور من إكس مرة واحدة قبل الإرسال. وإن لم يجب
+إكس فلا يُرسل شيء: تأكّد من أن الحساب يستطيع قراءة المنشورات ثم اعتمد الرد مجددًا.
+وكذلك الردود على منشورات تلصقها مع `/x roast`.
 
 The publication ledger reserves one reply per mention and account. A new
 draft or key cannot bypass an existing reservation or uncertain outcome.
@@ -166,7 +178,9 @@ the summon.
 
 Mention polling reads up to three pages, 100 posts when X accepts that
 page size. A page shorter than the size asked for is the end, even when
-X sends a next token. A rate limit waits until reset, and not longer than
+X sends a next token. When more mentions came than one poll reads, the next
+poll goes on where it stopped, and automatic replies wait for a person until
+all of them are read. A rate limit waits until reset, and not longer than
 one poll plus a short cushion. It does not count as a broken poll.
 Filtered stream stays off.
 
@@ -229,7 +243,7 @@ space is refused on save and ignored while drafting.
 
 المحادثة تُقرأ ببحث واحد عندما يُسمح به، وإلا بالمشاركات المقروءة أصلًا. الاسم الذي يظهر في رد سابق فقط لا يضيف بطاقة.
 
-تقرأ مراقبة الإشارات حتى ثلاث صفحات. الصفحة الأقصر من الحجم المطلوب هي النهاية، حتى لو أرسل X رمز الصفحة التالية. انتظار حد المعدل لا يُحسب عطلاً. البث المرشّح يبقى متوقفاً.
+تقرأ مراقبة الإشارات حتى ثلاث صفحات. الصفحة الأقصر من الحجم المطلوب هي النهاية، حتى لو أرسل X رمز الصفحة التالية. إذا وصلت إشارات أكثر مما تقرأه مرة واحدة، تكمل القراءة التالية من حيث توقفت، وتنتظر الردود التلقائية موافقة شخص حتى تُقرأ كلها. انتظار حد المعدل لا يُحسب عطلاً. البث المرشّح يبقى متوقفاً.
 
 A quote or a photo requires review. Harbor can quote a Northwind post by choosing Quote, checking its destination and confirming. A photo needs alt text and verified media access. The composer has no like, repost or bookmark buttons. Automatic replies do not include quotes or photos.
 
@@ -386,6 +400,10 @@ Sending remains an explicit action. Scheduled work binds the account and exact
 payload. Local clock changes with missing/ambiguous civil times are refused;
 use an explicit UTC offset where supported. A schedule missed by more than
 five minutes is held for review and rescheduling instead of catching up on boot.
+
+A restore or an import keeps the opt-outs recorded here since the copy was
+made. If `x_replies.db` is damaged, the import stops and names the file. You
+can move it aside and import again, but that loses the opt-outs only it held.
 
 A migration restore pauses publishing. Verify the account, explicitly resume
 new publishing in Studio, then separately review old held work. Resume never

@@ -728,6 +728,25 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "نسخة الاسترجاع مفقودة في {path}",
         "en": "Missing recovery copy at {path}",
     },
+    "settings.migrate.damaged": {
+        "ar": "الملف {path} تالف ولا يمكن قراءته، ولم يتغير شيء. انقل الملف إلى مكان آخر ثم أعد المحاولة.",
+        "en": "{path} is damaged and cannot be read. Nothing was changed. Move that file aside and run this again.",
+    },
+    "settings.migrate.damaged_opt_outs": {
+        "ar": "الملف {path} تالف ولا يمكن قراءته، ولم يتغير شيء. انقل الملف إلى مكان آخر ثم أعد المحاولة. "
+              "نقله يُفقد ما يحفظه وحده: من طلبوا إيقاف ردود إكس، والمحادثات التي انتهت مدة حفظها. "
+              "وقد يرد كاظمه عليهم من جديد.",
+        "en": "{path} is damaged and cannot be read. Nothing was changed. Move that file aside and run this again. "
+              "Moving it aside loses what only that file holds: who asked for X replies to stop, and which "
+              "conversations expired. Kazma could then reply to them again.",
+    },
+    "settings.migrate.damaged_forgets": {
+        "ar": "الملف {path} تالف ولا يمكن قراءته، ولم يتغير شيء. انقل الملف إلى مكان آخر ثم أعد المحاولة. "
+              "نقله يُفقد سجل ما طلبت نسيانه هنا بعد تلك النسخة، وقد يعود ما نُسي مع الذاكرة المستعادة.",
+        "en": "{path} is damaged and cannot be read. Nothing was changed. Move that file aside and run this again. "
+              "Moving it aside loses the forgets made here since that copy, so what was forgotten could come "
+              "back with the restored memory.",
+    },
     "settings.migrate.remove_failed": {
         "ar": "تعذّر حذف {path}",
         "en": "Could not remove {path}",
