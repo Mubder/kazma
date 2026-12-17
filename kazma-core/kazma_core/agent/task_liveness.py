@@ -46,6 +46,7 @@ __all__ = [
     "take_unread_of_ended_task",
     "task_is_driven",
     "unless_driven",
+    "watching",
 ]
 
 #: The stop reason of a task ended because no turn drove it any more.
@@ -53,19 +54,28 @@ TURN_GONE = "turn_gone"
 
 #: thread id -> how many drives of it are in progress in this process.
 _drives: dict[str, int] = {}
+#: thread id -> how many drives of it have started (never goes down): a
+#: reader that saw no drive knows whether one started since (:func:`watching`).
+_started: dict[str, int] = {}
+#: thread id -> 1 while a start-pass reader marks it (:func:`watching`).
+_parking: dict[str, int] = {}
+#: Guards the three tables. Held for a few dictionary steps only, never
+#: across I/O: every turn start of every chat takes it (§26 E).
 _lock = threading.Lock()
 
 
 @contextmanager
 def driving(thread_id: str) -> Iterator[None]:
     """Hold *thread_id* as driven for the block: a turn runs its graph, or
-    the start pass waits to continue its task. Nestable; no I/O."""
+    the start pass waits to continue its task. Nestable; no I/O, and never
+    waits on a reader of the thread (:func:`watching`)."""
     tid = str(thread_id or "").strip()
     if not tid:
         yield
         return
     with _lock:
         _drives[tid] = _drives.get(tid, 0) + 1
+        _started[tid] = _started.get(tid, 0) + 1
     try:
         yield
     finally:
@@ -77,19 +87,53 @@ def driving(thread_id: str) -> Iterator[None]:
                 _drives.pop(tid, None)
 
 
-def unless_driven(thread_id: str, act: Callable[[], T]) -> T | None:
-    """Run *act* unless a turn drives *thread_id* or is registered for it
-    (then None), holding the lock :func:`driving` takes: no drive of the
-    thread starts while *act* runs. The start pass reads a thread's receipts
-    and parks its task inside it, so a turn that starts meanwhile is never
-    parked on its own call's receipt (the run-3 review). *act* must not take
-    this lock again (it is not reentrant) and must be short: a drive waits
-    for it. Blocking."""
+@contextmanager
+def watching(thread_id: str) -> Iterator[Callable[[], bool] | None]:
+    """Mark *thread_id* as read by the start pass for the block, and yield
+    ``still()`` -- whether no turn has driven or registered for it since --
+    or None when one drives it now or another reader marks it (the pass
+    leaves it: one park per thread).
+
+    The mark and the checks are a few steps under the lock; the reads and
+    writes the block does run outside it, so a turn starting in any chat
+    never waits on them (the run-4 review: a park that waited on a busy plan
+    store froze every chat's turn start). Whatever the block writes on what
+    it read, it writes only after ``still()`` said True, inside its own
+    write transaction: a turn that started meanwhile is never parked on its
+    own call's receipt (the run-3 review). No I/O of its own."""
     tid = str(thread_id or "").strip()
+    seen = 0
     with _lock:
-        if not tid or _drives.get(tid, 0) > 0 or _turn_registered(tid):
+        busy = not tid or _drives.get(tid, 0) > 0 or _parking.get(tid, 0) > 0 or _turn_registered(tid)
+        if not busy:
+            seen = _started.get(tid, 0)
+            _parking[tid] = 1
+    if busy:
+        yield None
+        return
+
+    def still() -> bool:
+        with _lock:
+            quiet = _drives.get(tid, 0) == 0 and _started.get(tid, 0) == seen
+        return quiet and not _turn_registered(tid)
+
+    try:
+        yield still
+    finally:
+        with _lock:
+            _parking.pop(tid, None)
+
+
+def unless_driven(thread_id: str, act: Callable[[Callable[[], bool]], T]) -> T | None:
+    """Run ``act(still)`` unless a turn drives *thread_id* or is registered
+    for it (then None), the thread marked as read meanwhile
+    (:func:`watching`): *act* reads, and writes what it read only while
+    ``still()`` holds, inside its write. No lock is held while it runs.
+    Blocking."""
+    with watching(thread_id) as still:
+        if still is None:
             return None
-        return act()
+        return act(still)
 
 
 def driven_threads() -> frozenset[str]:

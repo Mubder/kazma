@@ -360,10 +360,13 @@ def _park_task_effect_uncertain(
     *,
     tool_name: str = "",
     step_id: str = "",
+    unless: Any = None,
 ) -> tuple[TaskLedger | None, str]:
     """Park *thread_id*'s runtime task with ``waiting_on.kind == 'effect_uncertain'`` (§30 G).
 
     Never retries the uncertain effect. Returns ``(ledger, question_text)``.
+    *unless*: asked inside the plan's write; False writes nothing (a turn
+    started on the thread meanwhile: ``task_liveness.watching``).
     """
     if not thread_id:
         return None, ""
@@ -382,8 +385,9 @@ def _park_task_effect_uncertain(
         "step_id": str(step_id or ""),
     }
     led.touch()
-    if not store.save(led):
-        logger.warning("[tasks] task changed before the uncertain operation could be parked")
+    if not store.save(led, unless=unless):
+        logger.warning("[tasks] task changed (or a turn started on it) before the uncertain operation "
+                       "could be parked")
         return None, ""
     from kazma_core.agent.plan_card import notify_plan
 

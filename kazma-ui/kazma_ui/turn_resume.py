@@ -225,14 +225,26 @@ async def _find_cut_turns(checkpointer: Any, graph: Any, now: float | None = Non
             continue
         if await _driven_now(thread_id):
             continue
-        snapshot = await _read_for_restart(graph, thread_id, deferred)
-        values = getattr(snapshot, "values", None) or {}
-        if not _runnable(snapshot, values):
-            continue
-        archived_chat = await asyncio.to_thread(_chat_archived, thread_id)
-        routing = values.get("_gateway") or {}
-        platform = str(routing.get("platform") or "web").lower()
-        unknown = await asyncio.to_thread(_open_effects, thread_id, _created_epoch(values.get("created_at")))
+        # The same protection as the runtime pass: the thread is marked as
+        # read, and what was read is dropped if a turn started on it
+        # meanwhile -- its own call's receipt reads "started" (task_liveness).
+        from kazma_core.agent.task_liveness import watching
+
+        with watching(thread_id) as still:
+            if still is None:
+                continue
+            snapshot = await _read_for_restart(graph, thread_id, deferred)
+            values = getattr(snapshot, "values", None) or {}
+            if not _runnable(snapshot, values):
+                continue
+            archived_chat = await asyncio.to_thread(_chat_archived, thread_id)
+            routing = values.get("_gateway") or {}
+            platform = str(routing.get("platform") or "web").lower()
+            unknown = await asyncio.to_thread(_open_effects, thread_id, _created_epoch(values.get("created_at")))
+            if not still():
+                logger.info("[turn_resume] thread=%s: a turn started while the start pass read it; it is left",
+                            thread_id[:12])
+                continue
         turn = CutTurn(thread_id=thread_id, at=at, next=tuple(snapshot.next), platform=platform,
                        target=str(routing.get("delivery_target") or ""),
                        user_text=_last_user_text(values.get("messages") or []), unknown=unknown)
@@ -518,16 +530,22 @@ async def _continue_running_task(
     from kazma_ui.hitl_answerers import as_the_asker
 
     # Check effect journal FIRST: any 'started' receipt -> park effect_uncertain, never re-run.
-    # The read and the park are one step under the drive lock
-    # (task_liveness.unless_driven): a turn that starts meanwhile is not
-    # parked on its own call's receipt, and one that started before is left.
+    # The thread is marked as read (task_liveness.unless_driven), never under
+    # a lock every turn start takes: the receipts are read, and the park is
+    # written only if no turn started on the thread since, inside the plan's
+    # write. A turn that starts meanwhile is not parked on its own call's
+    # receipt, and one that started before is left.
     since = float(led.task_created_at or 0.0) or _created_epoch(values.get("created_at"))
 
-    def _read_and_park() -> tuple[list[str], Any, str]:
+    def _read_and_park(still: Any) -> tuple[list[str], Any, str] | None:
         found = _open_effects(tid, since)
+        if not still():
+            return None                  # its own turn's receipts, perhaps
         if not found or identity_unread:
             return found, None, ""
-        held, asked = _park_task_effect_uncertain(tid, found[0], tool_name=found[0])
+        held, asked = _park_task_effect_uncertain(tid, found[0], tool_name=found[0], unless=still)
+        if held is None and not still():
+            return None
         return found, held, asked
 
     from kazma_core.agent.task_liveness import unless_driven

@@ -42,6 +42,7 @@ import re
 import sqlite3
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -742,8 +743,12 @@ class TaskLedgerStore:
             finally:
                 conn.close()
 
-    def save(self, ledger: TaskLedger) -> bool:
+    def save(self, ledger: TaskLedger, *, unless: Callable[[], bool] | None = None) -> bool:
         """Write *ledger*'s whole row; False when nothing was written.
+
+        *unless*: asked inside the write transaction, before the write; when
+        it says False nothing is written (the start pass parks a task only
+        while no turn has started on it: ``task_liveness.watching``).
 
         A copy read from the store is written back only while its row is as
         it was read: the same ``stop_gen``, not forgotten, and not stopped
@@ -777,6 +782,10 @@ class TaskLedgerStore:
                     "WHERE thread_id = ?",
                     (tid,),
                 ).fetchone()
+                if unless is not None and not unless():
+                    conn.rollback()
+                    logger.info("[task-ledger] thread %s was not written: a turn started on it meanwhile", tid)
+                    return False
                 if ledger._read_stop_gen is not None and _moved_since_read(ledger, stored):
                     conn.rollback()
                     logger.info(
