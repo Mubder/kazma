@@ -1,0 +1,8 @@
+{
+ "version": 1,
+ "about": "The Kazma Guide's held-out (sealed) questions: written by someone who has seen neither the examples (kazma_core/guide/examples.json) nor the development set (second_set.json), from the topic titles, their one-line summaries and the four style definitions only. Scored only by python scripts/guide_bench.py sealed --look \"why\"; CI checks their shape (tests/test_guide_sealed.py) and never scores them. None written yet.",
+ "author": "",
+ "created": "",
+ "brief": "",
+ "questions": []
+}

@@ -1,0 +1,151 @@
+"""Typed-question suggestions are on only through a passing decided held-out look.
+
+``guide.release.suggestions_on(model)`` is the one switch: true only when the
+newest decided look for that model, at Kazma's pinned revision, met every
+target (plan §4.9) and measured the routing Kazma ships -- its routing
+digest (topic ids, examples, thresholds, router version) equal to now. The
+shipped ``looks.json`` holds no decided look, so every model shows the
+menu. Negative controls: changing one example (a copy), a look that misses
+one style's target, an undecided look, another revision and a model with no
+thresholds each keep suggestions off. A gate over the source: product code
+that routes a question asks the release gate first.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+from pathlib import Path
+
+import pytest
+
+from kazma_core.guide import release
+from kazma_core.guide.topics import THRESHOLDS, examples
+from kazma_core.memory.embedder import DEFAULT_MODEL, DEFAULT_MODEL_REVISION, LIGHT_MODEL, LIGHT_MODEL_REVISION
+
+ROOT = Path(__file__).resolve().parents[1]
+GUIDE = ROOT / "kazma-core" / "kazma_core" / "guide"
+
+
+def _passing_style(in_scope: int = 78, off: int = 20) -> dict:
+    return {"in_scope": in_scope, "right": in_scope - 1, "wrong": 1, "off": off, "abstained": off}
+
+
+def _look(model: str = DEFAULT_MODEL, revision: str = DEFAULT_MODEL_REVISION, **over) -> dict:
+    look = {"decided": True, "model": model, "revision": revision, "routing_digest": release.routing_digest(),
+            "sealed_sha256": "0" * 64, "styles": {s: _passing_style() for s in ("en", "ar-msa", "ar-kw", "mixed")}}
+    look.update(over)
+    return look
+
+
+def test_the_shipped_looks_release_nothing() -> None:
+    data = json.loads(release.LOOKS_PATH.read_text(encoding="utf-8"))
+    assert data["version"] == 1 and isinstance(data["looks"], list)
+    assert not release.suggestions_on(DEFAULT_MODEL) and not release.suggestions_on(LIGHT_MODEL)
+
+
+@pytest.mark.parametrize("model, revision", [(DEFAULT_MODEL, DEFAULT_MODEL_REVISION),
+                                             (LIGHT_MODEL, LIGHT_MODEL_REVISION)])
+def test_a_passing_decided_look_for_the_shipped_routing_turns_them_on(model, revision) -> None:
+    assert release.suggestions_on(model, recorded=[_look(model, revision)])
+    assert release.suggestions_on(model, revision, recorded=[_look(model, revision)])
+
+
+def test_control_one_changed_example_keeps_them_off() -> None:
+    rows = [dict(r) for r in examples()]
+    rows[0]["text"] += " please"
+    changed = release.routing_digest(rows=rows)
+    assert changed != release.routing_digest()
+    assert not release.suggestions_on(DEFAULT_MODEL, recorded=[_look()], digest=changed)
+
+
+def test_control_changed_thresholds_keep_them_off() -> None:
+    from kazma_core.guide.topics import Thresholds
+
+    moved = {**THRESHOLDS, DEFAULT_MODEL: Thresholds(THRESHOLDS[DEFAULT_MODEL].evidence + 0.01,
+                                                     THRESHOLDS[DEFAULT_MODEL].margin)}
+    assert not release.suggestions_on(DEFAULT_MODEL, recorded=[_look()], digest=release.routing_digest(thresholds=moved))
+
+
+@pytest.mark.parametrize("style, field, value", [
+    ("ar-kw", "right", 60),       # 60/78 right: below 90%
+    ("mixed", "wrong", 5),        # 5/78 confidently wrong: above 3%
+    ("ar-msa", "abstained", 15),  # 15/20 off-topic left unanswered: below 90%
+    ("ar-msa", "right", 72),      # 92%: below 95%, and more than 5 points below English
+])
+def test_control_a_look_missing_one_styles_target_keeps_them_off(style, field, value) -> None:
+    look = _look()
+    look["styles"][style][field] = value
+    assert release.look_problems(look), look["styles"][style]
+    assert not release.suggestions_on(DEFAULT_MODEL, recorded=[look])
+
+
+def test_control_a_missing_style_keeps_them_off() -> None:
+    look = _look()
+    del look["styles"]["mixed"]
+    assert not release.suggestions_on(DEFAULT_MODEL, recorded=[look])
+
+
+def test_control_undecided_other_revision_or_other_model_keep_them_off() -> None:
+    assert not release.suggestions_on(DEFAULT_MODEL, recorded=[_look(decided=False)])
+    assert not release.suggestions_on(DEFAULT_MODEL, "0123abcd", recorded=[_look(revision="0123abcd")])
+    assert not release.suggestions_on(DEFAULT_MODEL, recorded=[_look(model=LIGHT_MODEL)])
+    assert not release.suggestions_on("intfloat/multilingual-e5-large",
+                                      recorded=[_look(model="intfloat/multilingual-e5-large")])
+
+
+def test_the_newest_decided_look_decides() -> None:
+    failing = _look()
+    failing["styles"]["en"]["wrong"] = 10
+    assert not release.suggestions_on(DEFAULT_MODEL, recorded=[_look(), failing])
+    assert release.suggestions_on(DEFAULT_MODEL, recorded=[failing, _look()])
+
+
+def test_the_wilson_interval() -> None:
+    lo, hi = release.wilson(74, 78)
+    assert 0.87 < lo < 0.89 and 0.97 < hi < 0.99
+    assert release.wilson(0, 0) == (0.0, 0.0)
+
+
+# ── nothing routes around the gate ───────────────────────────────────────
+
+
+def routes_without_the_gate(source: str) -> bool:
+    """Whether *source* routes a question (calls ``decide``) without asking
+    ``suggestions_on`` anywhere in the module."""
+    tree = ast.parse(source)
+    names = {getattr(n.func, "id", getattr(n.func, "attr", "")) for n in ast.walk(tree) if isinstance(n, ast.Call)}
+    return "decide" in names and "suggestions_on" not in names
+
+
+def test_product_code_that_routes_asks_the_release_gate() -> None:
+    offenders = []
+    for path in [*(ROOT / "kazma-core").rglob("*.py"), *(ROOT / "kazma-ui").rglob("*.py"),
+                 *(ROOT / "kazma-gateway").rglob("*.py")]:
+        if path.parent == GUIDE and path.name == "router.py" or "tests" in path.parts:
+            continue
+        text = path.read_text(encoding="utf-8")
+        reaches_the_router = path.parent == GUIDE or "guide.router" in text or "guide import router" in text
+        if reaches_the_router and routes_without_the_gate(text):
+            offenders.append(str(path.relative_to(ROOT)))
+    assert offenders == [], f"routes a Help question without guide.release.suggestions_on: {offenders}"
+    assert not routes_without_the_gate((GUIDE / "understanding.py").read_text(encoding="utf-8"))
+    assert "decide" in (GUIDE / "understanding.py").read_text(encoding="utf-8"), "the gate reads the router's caller"
+
+
+def test_control_the_gate_sees_a_route_around_it() -> None:
+    assert routes_without_the_gate("from kazma_core.guide.router import decide\ndef go(s, t):\n    return decide(s, t)\n")
+    assert not routes_without_the_gate("def go(s, t, m):\n    if suggestions_on(m):\n        return decide(s, t)\n")
+
+
+def test_understanding_asks_the_gate_with_the_running_model(monkeypatch) -> None:
+    from kazma_core.guide import understanding
+    from kazma_core.memory import embedder as emb
+
+    asked = []
+    monkeypatch.setattr(emb, "get_embedding_config", lambda: {"provider": "local", "model": LIGHT_MODEL})
+    monkeypatch.setattr(emb, "get_embedder_status", lambda: {"config": {}, "active": None})
+    monkeypatch.setattr(emb, "get_embedding_model_name", lambda: LIGHT_MODEL)
+    monkeypatch.setattr(release, "suggestions_on", lambda model, revision="": asked.append(model) or False)
+    assert understanding.model_state() == ("", "not_released")
+    assert asked == [LIGHT_MODEL]

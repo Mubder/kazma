@@ -24,9 +24,10 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Sequence
+from operator import mul
 from typing import Any
 
-__all__ = ["QUESTION_MAX_CHARS", "bounded_question", "cosine", "embedder_problem"]
+__all__ = ["QUESTION_MAX_CHARS", "bounded_question", "cosine", "dot", "embedder_problem", "norm"]
 
 logger = logging.getLogger(__name__)
 
@@ -44,17 +45,27 @@ def bounded_question(text: str, max_chars: int = QUESTION_MAX_CHARS) -> str:
     return q[:head] + " " + q[-(max_chars - head):]
 
 
+def dot(a: Sequence[float], b: Sequence[float]) -> float:
+    """The dot product of two vectors of one size."""
+    return sum(map(mul, a, b))
+
+
+def norm(a: Sequence[float]) -> float:
+    """A vector's length."""
+    return math.sqrt(dot(a, a))
+
+
 def cosine(a: Sequence[float], b: Sequence[float]) -> float | None:
     """The cosine of two vectors, exactly; None when either is empty, zero
-    or of another size (a vector of another model)."""
+    or of another size (a vector of another model). A matcher comparing one
+    vector with many divides each by its norm once and takes :func:`dot`
+    (``guide.router.ExampleSet``): the same number."""
     if not a or not b or len(a) != len(b):
         return None
-    dot = sum(x * y for x, y in zip(a, b))
-    na = math.sqrt(sum(x * x for x in a))
-    nb = math.sqrt(sum(y * y for y in b))
+    na, nb = norm(a), norm(b)
     if not na or not nb:
         return None
-    return dot / (na * nb)
+    return dot(a, b) / (na * nb)
 
 
 def embedder_problem(embedder: Any) -> str:
