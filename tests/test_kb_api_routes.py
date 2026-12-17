@@ -60,6 +60,27 @@ class _Store:
         self.seen("store.get_library")
         return self.libs.get(lib_id)
 
+    # Which library of this id exists now (its created_at), as the real store
+    # answers before a delete records what it owes.
+    def library_generation(self, lib_id):
+        self.seen("store.library_generation")
+        lib = self.libs.get(lib_id)
+        return None if lib is None else str(lib.get("created_at") or "made")
+
+    # What a delete owes and has finished, as the real store records it.
+    def owe_removal(self, lib_id, copy, generation):
+        self.seen("store.owe_removal")
+        self.__dict__.setdefault("owed", {})[(lib_id, copy)] = generation
+
+    def removal_done(self, lib_id, copy):
+        self.seen("store.removal_done")
+        self.__dict__.setdefault("owed", {}).pop((lib_id, copy), None)
+
+    def removals_owed(self, lib_id=None):
+        self.seen("store.removals_owed")
+        return [{"library_id": k[0], "copy": k[1]} for k in self.__dict__.get("owed", {})
+                if lib_id is None or k[0] == lib_id]
+
     # How the store names a library in the caller's space (Spaces S1-13), as
     # an install that does not enforce Spaces answers: the slug, and the id.
     def library_id_for(self, raw):
