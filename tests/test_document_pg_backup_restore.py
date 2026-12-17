@@ -346,3 +346,62 @@ def test_a_ready_manifest_removed_with_its_entries_fails_verification(tmp_path, 
     assert checked["ok"] is False and any(rel.endswith(m.split("manifests/", 1)[1]) for m in checked["missing"]
                                           if "manifests/" in m), checked
 
+
+def test_a_current_backup_missing_part_of_its_inventory_is_never_restored(tmp_path, databases):
+    """Recheck 5, A6: a real backup lost its ready manifest with its two
+    entries, then ``ready_versions`` and ``queue_inventory_sha256``, keeping
+    ``jobs_backend`` and ``ready_count``. ``--accept-unproven-inventory``
+    restored it and reported success with a ready job whose file was not
+    there. It is a current backup, not an older build's: always refused."""
+    import psycopg
+
+    from kazma_core.documents.backup_pg import restore_pg_document_backup, verify_pg_document_backup
+
+    tenant, source_root, ids = _prepare(tmp_path, databases)
+    report = _run("_backup", databases["source"], str(source_root), str(tmp_path / "backups"),
+                  tenant, ids["ready"][0], True)
+    assert report["ok"], report
+    folder = Path(report["path"])
+    path = folder / "manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    rel = next(r for r in manifest["required"] if "manifests/" in r and ids["ready"][0] in r)
+    (folder / rel).unlink()
+    manifest["required"].remove(rel)
+    del manifest["checksums"][rel]
+    del manifest["ready_versions"], manifest["queue_inventory_sha256"]
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    checked = verify_pg_document_backup(folder)
+    assert checked["ok"] is False and checked["older_format"] is False, checked
+    target = tmp_path / "target"
+    with pytest.raises(RuntimeError, match="failed verification"):
+        restore_pg_document_backup(folder, target_dsn=databases["target"], storage_root=target,
+                                   accept_unproven_inventory=True)
+    assert not target.exists()
+    with psycopg.connect(databases["target"]) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' "
+                            "AND table_name = 'document_jobs'").fetchone()[0] == 0
+
+
+def test_a_restore_whose_ready_version_lost_its_file_reports_failure(tmp_path, databases, monkeypatch):
+    """Recheck 5, A6: after any restore the restored ready versions are
+    checked against the files put back. A file the backup recorded and held
+    but that the restore could not keep (here: removed right after it is
+    copied) fails the restore instead of reporting success."""
+    from kazma_core.documents import backup_pg
+
+    tenant, source_root, ids = _prepare(tmp_path, databases)
+    report = _run("_backup", databases["source"], str(source_root), str(tmp_path / "backups"),
+                  tenant, ids["ready"][0], True)
+    assert report["ok"], report
+    real = backup_pg.copy_object
+
+    def copied_then_lost(src, dst, rel):
+        result = real(src, dst, rel)
+        if "manifests/" in rel and ids["ready"][0] in rel:
+            dst.unlink()
+        return result
+
+    monkeypatch.setattr(backup_pg, "copy_object", copied_then_lost)
+    with pytest.raises(RuntimeError, match="do not match the files"):
+        backup_pg.restore_pg_document_backup(report["path"], target_dsn=databases["target"],
+                                             storage_root=tmp_path / "target")

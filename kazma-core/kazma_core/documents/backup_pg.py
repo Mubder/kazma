@@ -63,6 +63,7 @@ from .backup import (
     check_held_files,
     copy_object,
     is_recorded_digest,
+    newest_ready,
     object_places,
     read_backup_manifest,
 )
@@ -472,20 +473,30 @@ def verify_pg_document_backup(backup_dir: str | Path) -> dict[str, Any]:
     }
 
 
-#: What a backup an older build wrote (or one with a ready version no record
-#: names) fails by, and only by when its files all verify: what
-#: ``restore(accept_unproven_inventory=True)`` may restore.
-_UNPROVEN = frozenset({"backend_marker_missing", "queue_inventory_missing", "unrecorded_publication"})
+#: What a restore takes only when the operator asks
+#: (``accept_unproven_inventory``), and only from a backup whose every file
+#: verifies: one an older build wrote, with NONE of the inventory fields; or
+#: one whose inventory is whole and bound but names a ready version with no
+#: whole record (the store held an older build's job, or one that needs
+#: reprocessing: no backup of it ever verifies otherwise).
+_LEGACY_ONLY = frozenset({"backend_marker_missing", "queue_inventory_missing"})
 
 
 def _unproven_only(verification: dict[str, Any]) -> bool:
-    """Whether a backup fails only because it cannot prove it is complete
-    (an older build's, without the ready inventory, or a ready version with
-    no recorded publication): every file it holds verified, nothing is
-    missing or damaged."""
+    """Whether a backup fails only because it cannot prove it is complete,
+    in one of the two ways :data:`_LEGACY_ONLY` names (recheck 5, A6): every
+    file it holds verified, nothing missing, damaged or unreadable, and
+    either it is an older build's (none of the inventory fields) or its
+    inventory is whole and bound and only a publication is unrecorded. A
+    current backup with any inventory field missing or inconsistent is
+    never one."""
     problems = set(verification.get("problems") or [])
-    return (not verification.get("missing") and not verification.get("corrupt")
-            and bool(problems) and problems <= _UNPROVEN)
+    if (verification.get("missing") or verification.get("corrupt") or verification.get("unreadable")
+            or not verification.get("usable") or not problems):
+        return False
+    if verification.get("older_format"):
+        return problems <= _LEGACY_ONLY
+    return problems == {"unrecorded_publication"}
 
 
 # ── restore ────────────────────────────────────────────────────────────────
@@ -506,9 +517,15 @@ def restore_pg_document_backup(
 
     ``accept_unproven_inventory``: the operator's choice to restore a backup
     whose files all verify but which cannot prove it holds every ready
-    version (an older build's, without the ready inventory, or one with a
-    ready version no publication record names; recheck 4). Never a backup
-    with a missing or damaged file.
+    version -- only an older build's (NONE of the inventory fields), or one
+    whose inventory is whole and bound but names a ready version with no
+    whole record (:func:`_unproven_only`; recheck 5, A6). Never a backup with
+    a missing, damaged or unreadable file, and never a current backup with
+    any inventory field missing or inconsistent.
+
+    After every restore the restored ready versions are checked against the
+    files put back (:func:`_restored_ready_mismatch`): a mismatch is a
+    failure (raised), never a success (recheck 5, A6).
 
     ``replace_document_tables`` (DOC-A10, 2026-10-13) is the drilled order for
     restoring BOTH Postgres backups into one database: the whole-database dump
@@ -599,6 +616,11 @@ def restore_pg_document_backup(
                 cur.execute("SELECT DISTINCT tenant_id, document_id, version_id FROM document_chunks")
                 reindex = [{k: str(v) for k, v in row.items()} for row in cur.fetchall()]
         conn.commit()
+    mismatch = _restored_ready_mismatch(target_dsn, root)
+    if mismatch:
+        raise RuntimeError(
+            f"restored ready versions do not match the files put back ({len(mismatch)}): "
+            f"{', '.join(mismatch[:5])}; the restore is not complete")
     timings["total_seconds"] = round(time.monotonic() - started, 3)
     return {
         "ok": True,
@@ -611,3 +633,55 @@ def restore_pg_document_backup(
         "replaced_document_tables": replaced,
         "timings": timings,
     }
+
+
+def _restored_ready_mismatch(target_dsn: str, root: Path) -> list[str]:
+    """``document/version`` of each restored ready version whose files were
+    not put back (recheck 5, A6): its authoritative (newest) ready job's
+    recorded parse must be in place, or staged at its recorded attempt; one
+    with no whole record must have a parse in place or staged by that job.
+    Read from the restored database, so a ready job the backup's inventory
+    did not name is checked too."""
+    import psycopg
+    from psycopg.rows import dict_row
+
+    from .jobs import publication_of
+    from .storage import ContentAddressedStorage, manifest_rels
+
+    with psycopg.connect(target_dsn, row_factory=dict_row) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT COUNT(*) AS n FROM information_schema.columns "
+                "WHERE table_schema = current_schema() AND table_name = 'document_jobs' "
+                "AND column_name = 'manifest_sha256'"
+            )
+            columns = ("j.published_attempt AS published_attempt, j.manifest_sha256 AS sha"
+                       if int(cur.fetchone()["n"]) else "NULL AS published_attempt, '' AS sha")
+            cur.execute(
+                f"""SELECT j.id AS id, j.tenant_id AS tenant, j.document_id AS doc, j.version_id AS ver,
+                          j.updated_at AS updated_at, {columns}
+                   FROM document_jobs j
+                   JOIN documents d ON d.id = j.document_id AND d.tenant_id = j.tenant_id
+                   WHERE j.state = 'ready' AND d.deleted_at IS NULL"""  # noqa: S608 - fixed columns
+            )
+            rows = cur.fetchall()
+        conn.rollback()
+    newest = newest_ready(rows, keys=("tenant", "doc", "ver"))
+    store = ContentAddressedStorage(root)
+    mismatch: list[str] = []
+    for (tenant, doc, ver), row in sorted(newest.items()):
+        space = store.for_space(tenant)
+        try:
+            record, _state = publication_of(row.get("published_attempt"), row.get("sha"))
+            places = [root / rel for rel in manifest_rels(tenant, doc, ver)]
+            staged = [path for job, n, path in space.staged_manifests(document_id=doc, version_id=ver)
+                      if job == str(row.get("id")) and (record is None or n == record.attempt)]
+            if record is not None:
+                held = any(record.holds(path.read_bytes()) for path in [*places, *staged] if path.is_file())
+            else:
+                held = any(path.is_file() for path in [*places, *staged])
+        except (OSError, ValueError):
+            held = False
+        if not held:
+            mismatch.append(f"{doc}/{ver}")
+    return mismatch
