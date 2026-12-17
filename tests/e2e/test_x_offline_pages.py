@@ -720,5 +720,5 @@ def test_control_someone_who_may_not_lift_sees_it_and_has_no_button():
         page.locator("#xs-tab-conversations").click()
         notice = page.locator("#xs-panel-conversations .xs-conv").first.locator(".notice")
         notice.get_by_text("stop the clock").wait_for()
-        assert not notice.get_by_role("button", name=t("x_studio.opt_out_lift", "en")).is_visible()
+        assert not notice.get_by_role("button", name=t("x_studio.opt_out_lift", "en")).is_visible()  # never shown
         assert errors == []
