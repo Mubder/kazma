@@ -57,6 +57,11 @@ class PlanMessage:
         # The turn's start: a task that finished in it still shows its end.
         self.since = float(since)
         self.target = str(self.ctx.get("chat_id") or self.ctx.get("channel_id") or "")
+        # Whose turn it is, once Spaces is enforced: a resume's card is theirs.
+        from kazma_core.spaces.scope import current_scope, spaces_enforced
+
+        bound = current_scope() if spaces_enforced() else None
+        self.whose = (bound.space_id, bound.asker) if bound is not None and bound.asker else None
         self.mouth = PlanMouth(edits=self.platform != "whatsapp")
         self._lock = asyncio.Lock()
 
@@ -97,8 +102,31 @@ class _Carry:
     def __init__(self, plan: PlanMessage) -> None:
         self.plan = plan
 
+    async def _dropped(self) -> bool:
+        """Whether the chat gets nothing more of the turn (its person
+        unlinked, disabled, out of the space or with Chat apps off while it
+        runs): the adapter sends and edits the card itself, past the check
+        the gateway makes on a reply. Accounts that cannot be read: not now."""
+        from kazma_core.spaces.chat_apps import nothing_more_for
+        from kazma_core.spaces.identity import IdentityUnavailable
+
+        from kazma_gateway.gateway import dropped_for_its_person
+
+        target = _build_target_id(self.plan.platform, self.plan.ctx)
+        if dropped_for_its_person(target):
+            return True
+        if self.plan.whose is None:
+            return False
+        try:
+            return await asyncio.to_thread(nothing_more_for, *self.plan.whose, target)
+        except IdentityUnavailable:
+            logger.warning("[agent-handler] whether a plan card is still its person's cannot be read; not sent")
+            return True
+
     async def send(self, text: str) -> str:
         plan = self.plan
+        if await self._dropped():
+            return ""
         adapter = plan.manager.adapter_named(plan.platform)
         if plan.platform != "whatsapp" and adapter is not None and hasattr(adapter, "plan_send"):
             sent = str(await adapter.plan_send(plan.target, text) or "")
@@ -117,6 +145,8 @@ class _Carry:
 
     async def edit(self, message_id: str, text: str) -> bool:
         plan = self.plan
+        if await self._dropped():
+            return False
         adapter = plan.manager.adapter_named(plan.platform)
         if adapter is None or not hasattr(adapter, "plan_edit"):
             return False

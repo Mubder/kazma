@@ -3693,8 +3693,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "إنشاء الصور وقراءتها، والتحدث بالصوت.",
     },
     "settings.feature_means.chat_apps": {
-        "en": "Talking to Kazma from chat apps (Telegram, WhatsApp, Slack, Discord).",
-        "ar": "التحدث مع كاظمه من تطبيقات المحادثة (تيليجرام وواتساب وسلاك وديسكورد).",
+        "en": "Talking to Kazma from chat apps (Telegram, WhatsApp, Slack, Discord), linked in My account. "
+              "Off, they cannot link one, Kazma does not answer the ones they linked, and reminders meant "
+              "for them wait; the links are kept.",
+        "ar": "التحدث مع كاظمه من تطبيقات المحادثة (تيليجرام وواتساب وسلاك وديسكورد)، ويربطها من حسابي. "
+              "عند تعطيلها لا يمكنه ربط تطبيق، ولا يرد كاظمه على ما ربطه، وتنتظر التذكيرات المرسلة إليها؛ "
+              "ويبقى الربط محفوظًا.",
     },
     "settings.feature_means.development": {
         "en": "The Workspace and the IDE, and the host's tools: files, git, running programs.",

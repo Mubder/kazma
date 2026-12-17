@@ -8,6 +8,9 @@
  * send the bot and how long it works, and reads the links again every few
  * seconds while it does, so the new link appears the moment the bot takes
  * the code. The code is never kept by the page after it runs out.
+ *
+ * Switched off in People (`allowed` is false), the panel says so and offers
+ * no code; the links made before are still listed, each with Unlink.
  */
 (function () {
     'use strict';
@@ -22,6 +25,7 @@
         return {
             links: [],
             platforms: [],
+            allowed: true,
             linksLoaded: false,
             failed: false,
             busy: false,
@@ -53,6 +57,8 @@
                     if (!resp.ok || !body || !body.ok) throw new Error('not ok');
                     this.links = Array.isArray(body.links) ? body.links : [];
                     this.platforms = Array.isArray(body.platforms) ? body.platforms : [];
+                    this.allowed = body.allowed !== false;
+                    if (!this.allowed) this.clearCode();
                     this.failed = false;
                     this.linksLoaded = true;
                 } catch (e) {
@@ -86,6 +92,10 @@
                     });
                     const body = await resp.json().catch(function () { return null; });
                     if (!resp.ok || !body || !body.ok) {
+                        if (body && body.error === 'chat_apps_off') {
+                            await this.load();  // the panel's own words say it
+                            return;
+                        }
                         this.codeProblem = this.refusal(body && body.error);
                         return;
                     }
