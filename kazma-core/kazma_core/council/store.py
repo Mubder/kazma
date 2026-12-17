@@ -477,7 +477,7 @@ def load_state(tenant: str, asker: str, council_id: str, *, after: int = 0) -> d
     is not this person's in this space, exactly as for an unknown one."""
     with _connection() as conn:
         council = conn.execute(
-            f"SELECT *, {_CLOSE_USED_USD} AS close_used_usd, {_CLOSE_USED_TOKENS} AS close_used_tokens "  # nosec B608
+            f"SELECT *, {_CLOSE_USED_USD} AS close_used_usd, {_CLOSE_USED_TOKENS} AS close_used_tokens "  # nosec B608 - fixed subqueries
             "FROM councils WHERE id = ? AND tenant_id = ? AND asker = ?", (council_id, tenant, asker)).fetchone()
         if council is None:
             return None
@@ -650,7 +650,7 @@ def _unwait(conn: sqlite3.Connection, council_id: str, rev: int, reasons: tuple[
                            "AND note LIKE 'waiting\\_%' ESCAPE '\\'", (rev, council_id))
         return cur.rowcount
     marks = ",".join("?" * len(reasons))
-    cur = conn.execute(f"UPDATE council_messages SET note = '', rev = ? WHERE council_id = ? "  # nosec B608
+    cur = conn.execute(f"UPDATE council_messages SET note = '', rev = ? WHERE council_id = ? "  # nosec B608 - placeholders only
                        f"AND kind = 'me' AND note IN ({marks})", (rev, council_id, *(WAITING + r for r in reasons)))
     return cur.rowcount
 
@@ -770,7 +770,7 @@ def resume(tenant: str, asker: str, council_id: str, token: str, *, own: str = "
             "closing = CASE WHEN :closing THEN 1 ELSE closing END, pause_reason = '', driver = :token, overran = 0, "
             "cap_usd = COALESCE(:cap_usd, cap_usd), cap_tokens = COALESCE(:cap_tokens, cap_tokens) "
             "WHERE id = :id AND status = 'paused' AND driver = :held AND (:stops IS NULL OR stops = :stops) "
-            f"AND COALESCE(:cap_usd, cap_usd) >= spent_usd + reserved_usd + {SHARE_LEFT_USD} - :eps "  # nosec B608
+            f"AND COALESCE(:cap_usd, cap_usd) >= spent_usd + reserved_usd + {SHARE_LEFT_USD} - :eps "  # nosec B608 - fixed numbers
             f"AND COALESCE(:cap_tokens, cap_tokens) >= spent_tokens + reserved_tokens + {SHARE_LEFT_TOKENS}",
             {"closing": 1 if closing else 0, "token": token, "held": own or "",
              "cap_usd": cap_usd, "cap_tokens": cap_tokens, "id": council_id,

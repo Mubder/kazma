@@ -120,13 +120,13 @@ def price_of(client: Any) -> Price | None:
     if call_price is None:
         return None
     try:
-        price_in, price_out, _cached = call_price()
+        price_in, price_out, cached = call_price()
     except (ValueError, TypeError, KeyError):  # a price that cannot be read is not known
         logger.warning("[council] a seat's price could not be read", exc_info=True)
         return None
     if price_in is None or price_out is None:
         return None
-    return Price(float(price_in), float(price_out))
+    return Price(float(price_in), float(price_out), None if cached is None else float(cached))
 
 
 def _known_cost(response: Any) -> float | None:

@@ -71,10 +71,13 @@ _ARABIC = 1.33
 
 @dataclass(frozen=True)
 class Price:
-    """Dollars per million tokens, in and out."""
+    """Dollars per million tokens, in and out, and for input read from the
+    provider's cache where it is known (None: the cost rule's share of the
+    input price)."""
 
     input_per_1m: float
     output_per_1m: float
+    cached_input_per_1m: float | None = None
 
 
 def _worst_tokens(chars: int) -> int:
@@ -83,10 +86,17 @@ def _worst_tokens(chars: int) -> int:
 
 
 def cost_of(price: Price | None, tokens_in: int, tokens_out: int) -> float | None:
-    """What a call cost, or None when its price is not known."""
+    """What a call cost, or None when its price is not known: the one cost
+    rule (``llm_provider.cost_from_usage``) over the tokens counted. A
+    council counts no cached tokens, so every prompt token is at the input
+    price: its worst case."""
     if price is None:
         return None
-    return (max(0, tokens_in) * price.input_per_1m + max(0, tokens_out) * price.output_per_1m) / 1_000_000
+    from kazma_core.llm_provider import cost_from_usage
+
+    usage = {"prompt_tokens": max(0, int(tokens_in)), "completion_tokens": max(0, int(tokens_out))}
+    return cost_from_usage(usage, input_cost_per_1m=price.input_per_1m, output_cost_per_1m=price.output_per_1m,
+                           cached_input_cost_per_1m=price.cached_input_per_1m)
 
 
 def thinking_outside(model: str) -> int:

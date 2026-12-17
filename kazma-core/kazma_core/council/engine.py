@@ -1081,9 +1081,14 @@ def _listed(space: str, asker: str) -> list[dict[str, Any]]:
 
 
 def _provider_labels() -> dict[str, str]:
-    """Each provider row's name as the pages show it. Blocking."""
+    """Each provider row's name as the pages show it, as the model list
+    labels it (``models.options``: its display name, else its name).
+    Blocking."""
     from kazma_core.model_registry import get_model_registry
 
-    rows = get_model_registry().list_providers()
-    return {str(p.get("name") or ""): str(p.get("display_name") or p.get("name") or "") for p in rows}
+    labels: dict[str, str] = {}
+    for row in get_model_registry().list_providers():
+        name = str(row.get("name") or "")
+        labels[name] = str(row.get("display_name") or name)
+    return labels
 
