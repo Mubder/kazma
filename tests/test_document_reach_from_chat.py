@@ -369,3 +369,57 @@ def test_the_listing_the_description_promises_names_each_document_with_its_id(no
     older = next(i for i, row in enumerate(lines) if "groceries.txt" in row)
     assert DOC_ID in lines[mine] and mine < older
     assert "secret-plan.md" not in text
+
+
+# ── the oldest of many, and a picture by its name (2026-12) ────────────────
+#
+# With 13 uploads the note names the newest 12 and sent the model to
+# document_status "to list them all"; it listed the newest eight, with no way
+# to the rest: the oldest was in neither answer. And a question naming
+# receipt.png (or إيصال.jpg) never brought the note: the name matcher was a
+# hand-kept list without pictures.
+
+
+def _many(library, count: int) -> list[str]:
+    rows = [{"document_id": f"doc-{n:02d}", "title": f"upload-{n:02d}.pdf", "state": "ready",
+             "created_at": f"2026-11-{n + 1:02d}T09:00:00"} for n in range(count)]
+    library.rows["space-a"] = rows
+    return [row["document_id"] for row in rows]  # oldest first
+
+
+@pytest.mark.parametrize("question", ["Of my documents, what deadline is in the oldest one?",
+                                      "ما الموعد في أقدم ملف من ملفاتي؟"], ids=["en", "ar"])
+def test_the_oldest_of_many_is_reached_the_way_the_note_says(library, question):
+    from kazma_skills.native.document_platform.tools import document_status
+
+    ids = _many(library, 13)
+    note = chat_reach.documents_note(question)
+    assert note and ids[0] not in note.split("</kazma:data>")[0]  # the note names the newest 12
+    told = note.split("</kazma:data>")[-1]
+    assert "page=" in told and "query=" in told
+    pages = []
+    text = asyncio.run(document_status())
+    pages.append(text)
+    while (more := re.search(r"document_status\(page=(\d+)\)", text)) is not None:
+        text = asyncio.run(document_status(page=int(more.group(1))))
+        pages.append(text)
+    assert any(ids[0] in page for page in pages), "the oldest is listed on some page"
+    assert ids[0] in pages[-1], "the oldest are on the last page"
+    assert ids[0] in asyncio.run(document_status(query="upload-00"))
+
+
+def test_control_one_page_lists_at_most_a_page(library):
+    from kazma_skills.native.document_platform import tools
+
+    ids = _many(library, tools.STATUS_PAGE + 5)
+    first = asyncio.run(tools.document_status())
+    assert ids[-1] in first and ids[0] not in first  # newest first; the oldest further on
+    assert "page 1 of 2" in first
+
+
+@pytest.mark.parametrize("name", ["receipt.png", "إيصال.jpg", "scan.tiff"])
+def test_a_picture_named_by_its_file_name_brings_the_note(library, name):
+    library.rows["space-a"].append({"document_id": "doc-pic", "title": name, "state": "ready",
+                                    "created_at": "2026-12-08T00:00:00"})
+    note = chat_reach.documents_note(f"what does {name} say?")
+    assert note and "doc-pic" in note
