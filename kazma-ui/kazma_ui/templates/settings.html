@@ -2370,7 +2370,12 @@
             <p class="form-hint">{{ t('sign_in.intro') }}</p>
             <div x-show="failed" x-cloak class="notice tone-danger">{{ t('sign_in.load_failed') }}</div>
             <div x-show="loaded && !on && !secret && !recoveryCodes.length" x-cloak data-second-factor-off>
-                <span class="badge badge-neutral">{{ t('sign_in.off') }}</span>
+                <p style="margin:0 0 10px"><span class="badge badge-neutral">{{ t('sign_in.off') }}</span></p>
+                <!-- Its password first: a signed-in device alone turns nothing on. -->
+                <div class="form-group" x-show="passwordKind !== 'none'" x-cloak>
+                    <label for="second-factor-password" x-text="passwordKind === 'secret' ? {{ t('sign_in.password_secret') | tojson | forceescape }} : {{ t('sign_in.password_again') | tojson | forceescape }}">{{ t('sign_in.password_again') }}</label>
+                    <input id="second-factor-password" class="form-input" type="password" x-model="password" autocomplete="current-password" style="max-width:280px" @keydown.enter.prevent="begin()">
+                </div>
                 <button type="button" class="btn btn-primary btn-sm" id="second-factor-begin" :disabled="!!busy" @click="begin()">{{ t('sign_in.turn_on') }}</button>
             </div>
             <div x-show="secret" x-cloak data-second-factor-setup>
@@ -2408,6 +2413,8 @@
                 </div>
                 <button type="button" class="btn btn-secondary" id="second-factor-turn-off" :disabled="!!busy" @click="turnOff()">{{ t('sign_in.turn_off') }}</button>
             </div>
+            <p class="form-hint" x-show="loaded && email" x-cloak style="margin-top:12px" data-my-email x-text="emailText()"></p>
+            <p class="form-hint" x-show="loaded && cameThrough" x-cloak style="margin-top:12px" data-my-came-through x-text="throughText()"></p>
             <div x-show="loaded && lastPause" x-cloak class="notice tone-warning" style="margin-top:12px" data-second-factor-paused x-text="pausedText()"></div>
             <p class="form-hint" x-show="loaded && installSecret" x-cloak style="margin-top:12px" data-install-secret-note>{{ t('sign_in.install_secret_note') }}</p>
             <div x-show="problem" x-cloak class="notice tone-warning" style="margin-top:12px" data-second-factor-problem x-text="problem"></div>
@@ -2797,6 +2804,19 @@
                           :aria-expanded="open ? 'true' : 'false'" :aria-label="window.t('sign_in.people_sessions_of', {name: p.name})">{{ t('sign_in.people_sessions') }}</button>
                   <button type="button" class="btn btn-sm btn-warning" :data-person-reset-second-factor="p.id" x-show="!p.owner && person.second_factor === true" x-cloak
                           @click="resetSecondFactor()" :aria-label="window.t('sign_in.reset_of', {name: p.name})">{{ t('sign_in.reset') }}</button>
+                  <!-- The email they sign in with, masked, whether they proved
+                       it is theirs, and whom Cloudflare's pass last named:
+                       a line of its own, so none of it is cut. -->
+                  <div style="grid-column:1 / -1;display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center" x-show="!p.owner" x-cloak>
+                    <span class="form-hint" style="margin:0" :data-person-email="p.id">
+                      <span>{{ t('sign_in.people_email') }}</span>
+                      <bdi translate="no" dir="ltr" x-show="person.email" x-cloak x-text="person.email"></bdi>
+                      <span x-text="emailText()"></span>
+                    </span>
+                    <span class="form-hint" style="margin:0" :data-person-came-through="p.id" x-show="throughText()" x-cloak x-text="throughText()"></span>
+                    <button type="button" class="btn btn-sm btn-ghost" :data-person-set-email="p.id"
+                            @click="setEmail()" :aria-label="window.t('sign_in.people_set_email_of', {name: p.name})">{{ t('sign_in.people_set_email') }}</button>
+                  </div>
                   <div x-show="open" x-cloak style="flex-basis:100%" :data-person-session-list="p.id">
                     <div x-show="sessionsFailed" x-cloak class="notice tone-danger">{{ t('sign_in.sessions_failed') }}</div>
                     <div x-show="sessionsLoaded && sessions.length === 0" x-cloak class="empty-state" style="padding:8px">{{ t('settings.no_active_sessions') }}</div>
@@ -2818,18 +2838,31 @@
         <div class="settings-group mb-6" id="people-invitations" x-data="invitationsPanel()">
             <h3>{{ t('sign_in.invitations_title') }}</h3>
             <p class="form-hint">{{ t('sign_in.invitations_help') }}</p>
+            <p class="form-hint" x-show="loaded && noFactor" x-cloak data-invite-no-factor>{{ t('sign_in.owner_no_factor') }}</p>
             <div class="form-row" style="align-items:flex-end">
                 <div class="form-group">
                     <label class="form-label" for="invite-name">{{ t('sign_in.invite_name') }}</label>
                     <input type="text" class="form-input" id="invite-name" x-model="name" maxlength="64">
                 </div>
                 <div class="form-group">
+                    <label class="form-label" for="invite-email">{{ t('sign_in.invite_email') }}</label>
+                    <input type="email" class="form-input" id="invite-email" x-model="email" maxlength="254" dir="ltr" translate="no" autocomplete="off">
+                </div>
+                <div class="form-group" x-show="!!email.trim()" x-cloak>
+                    <label class="form-label" for="invite-language">{{ t('sign_in.invite_language') }}</label>
+                    <select class="form-select" id="invite-language" x-model="language">
+                        <option value="en" lang="en" dir="ltr" translate="no">English</option>
+                        <option value="ar" lang="ar" dir="rtl" translate="no">العربية</option>
+                    </select>
+                </div>
+                <div class="form-group">
                     <label class="form-label" for="invite-hours">{{ t('sign_in.invite_hours') }}</label>
                     <input type="number" min="1" max="72" step="1" class="form-input" id="invite-hours" x-model="hours" style="max-width:120px">
                 </div>
-                <button type="button" class="btn btn-primary" id="invite-make" :disabled="!!busy" @click="make()">{{ t('sign_in.invite_make') }}</button>
+                <button type="button" class="btn btn-primary" id="invite-make" :disabled="!!busy" @click="make()" x-text="email.trim() ? '{{ t('sign_in.invite_send') }}' : '{{ t('sign_in.invite_make') }}'">{{ t('sign_in.invite_make') }}</button>
             </div>
             <div x-show="problem" x-cloak class="notice tone-warning" data-invite-problem x-text="problem"></div>
+            <div x-show="mailText()" x-cloak class="notice" :class="mailState === 'sent' ? 'tone-success' : 'tone-warning'" role="status" :data-invite-mail="mailState" x-text="mailText()"></div>
             <div x-show="link" x-cloak class="notice tone-info" data-invite-link-box style="margin-top:12px">
                 <div style="flex:1;min-width:0">
                     <div style="font-weight:600;margin-bottom:6px">{{ t('sign_in.invite_link_once') }}</div>
@@ -2844,14 +2877,45 @@
             <div class="account-list-table" x-show="loaded && list.length > 0" x-cloak style="margin-top:12px">
               <template x-for="inv in list" :key="inv.id">
                 <div class="account-list-row" :data-invitation="inv.id">
-                  <span class="account-list-name"><bdi translate="no" x-text="inv.name || '—'"></bdi></span>
-                  <span class="account-list-meta"><span class="badge" :class="inv.status === 'open' ? 'badge-success' : 'badge-neutral'" :data-invitation-status="inv.status" x-text="statusText(inv)"></span>
+                  <span class="account-list-name"><bdi translate="no" x-text="inv.name || inv.email || '—'"></bdi>
+                    <bdi class="account-list-meta" translate="no" dir="ltr" data-invitation-email x-show="inv.name && inv.email" x-cloak x-text="inv.email"></bdi></span>
+                  <span class="account-list-meta" style="white-space:normal"><span class="badge" :class="inv.status === 'open' ? 'badge-success' : 'badge-neutral'" :data-invitation-status="inv.status" x-text="statusText(inv)"></span>
                     <span x-show="inv.status === 'open'" x-cloak x-text="untilText(inv)"></span></span>
-                  <span class="account-list-actions"><button type="button" class="btn btn-sm btn-ghost" x-show="inv.status === 'open'" x-cloak :data-revoke-invitation="inv.id" @click="revoke(inv)">{{ t('sign_in.revoke') }}</button></span>
+                  <span class="account-list-actions"><button type="button" class="btn btn-sm btn-ghost" x-show="inv.can_resend" x-cloak :disabled="!!busy" :data-resend-invitation="inv.id" @click="resend(inv)"
+                          :aria-label="window.t('sign_in.resend_to', {email: inv.email})">{{ t('sign_in.resend') }}</button>
+                    <button type="button" class="btn btn-sm btn-ghost" x-show="inv.status === 'open'" x-cloak :data-revoke-invitation="inv.id" @click="revoke(inv)"
+                          :aria-label="window.t('sign_in.revoke_of', {who: inv.name || inv.email || '—'})">{{ t('sign_in.revoke') }}</button></span>
+                  <!-- How its email went, and why not: a line of its own, so it is never cut. -->
+                  <span class="form-hint" style="grid-column:1 / -1;margin:0" x-show="mailNote(inv)" x-cloak :data-invitation-mail="inv.mail.state" x-text="mailNote(inv)"></span>
                 </div>
               </template>
             </div>
             <div x-show="loaded && !failed && list.length === 0" x-cloak class="empty-state" style="padding:12px">{{ t('sign_in.invitations_none') }}</div>
+        </div>
+        <!-- Cloudflare Access's signed pass (security/cloudflare_access.py):
+             compared with each member's email, off unless turned on here. -->
+        <div class="settings-group mb-6" id="people-access-check" x-data="accessCheckPanel()">
+            <h3>{{ t('access.title') }}</h3>
+            <p class="form-hint">{{ t('access.help') }}</p>
+            <div x-show="failed" x-cloak class="notice tone-danger">{{ t('sign_in.err_unavailable') }}</div>
+            <div x-show="loaded" x-cloak>
+                <p style="margin:0 0 10px"><span class="badge" :class="on ? 'badge-success' : 'badge-neutral'" :data-access-check="on ? 'on' : 'off'" x-text="stateText()"></span>
+                    <span class="form-hint" data-access-keys x-text="keysText()"></span></p>
+                <div class="form-row" style="align-items:flex-end">
+                    <div class="form-group">
+                        <label class="form-label" for="access-team">{{ t('access.team') }}</label>
+                        <input type="text" class="form-input" id="access-team" x-model="team" maxlength="120" dir="ltr" translate="no" autocomplete="off" placeholder="name.cloudflareaccess.com" :disabled="on">
+                    </div>
+                    <div class="form-group" style="flex:2">
+                        <label class="form-label" for="access-audience">{{ t('access.audience') }}</label>
+                        <input type="text" class="form-input" id="access-audience" x-model="audience" maxlength="80" dir="ltr" translate="no" autocomplete="off" :disabled="on">
+                    </div>
+                    <button type="button" class="btn btn-primary" id="access-turn-on" x-show="!on" x-cloak :disabled="!!busy" @click="save(true)">{{ t('access.turn_on') }}</button>
+                    <button type="button" class="btn btn-secondary" id="access-turn-off" x-show="on" x-cloak :disabled="!!busy" @click="turnOff()">{{ t('access.turn_off') }}</button>
+                </div>
+                <p class="form-hint" x-show="withoutEmail > 0" x-cloak data-access-without-email x-text="withoutText()"></p>
+                <div x-show="problem" x-cloak class="notice tone-warning" data-access-problem x-text="problem"></div>
+            </div>
         </div>
         <!-- Shared spaces (Spaces S2-12): the admin makes a plain shared
              space (the default) or one with a project folder, the one kind

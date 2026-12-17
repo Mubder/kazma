@@ -17,8 +17,10 @@ from kazma_skills.native.email_manager.models import (
     CategorizeRequest,
     EmailMessage,
     ListQuery,
+    ProviderRefused,
     SendRequest,
     SendResult,
+    SignInLost,
 )
 from kazma_core.http_tls import shared_ssl_context
 
@@ -111,7 +113,11 @@ class GmailApiBackend:
                     # waited to acquire the lock. Only refresh ourselves if the
                     # token hasn't already changed.
                     if self.access_token == token_before:
-                        await self._refresh()
+                        try:
+                            await self._refresh()
+                        except (RuntimeError, OSError, httpx.HTTPError) as exc:
+                            # The 401 was the answer: the request was not taken.
+                            raise SignInLost(str(exc)) from exc
                 r = await client.request(
                     method, url, headers=self._headers(), json=json_body, params=params
                 )
@@ -124,10 +130,12 @@ class GmailApiBackend:
                 ):
                     from kazma_skills.native.email_manager.oauth_gmail import SCOPE_FIX_HINT
 
-                    raise RuntimeError(
+                    raise SignInLost(
                         f"Gmail API 403 insufficient scopes on {method} {path}. {SCOPE_FIX_HINT}"
                     )
-                raise RuntimeError(f"Gmail API {method} {path} → {r.status_code}: {body}")
+                refused = SignInLost if r.status_code == 401 else ProviderRefused
+                raise (refused if r.status_code < 500 else RuntimeError)(
+                    f"Gmail API {method} {path} → {r.status_code}: {body}")
             if r.status_code == 204 or not r.content:
                 return {}
             return r.json()

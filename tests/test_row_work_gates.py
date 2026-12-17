@@ -790,6 +790,7 @@ BINDERS: dict[str, str] = {
     "kazma-ui/kazma_ui/chat_delete.py": "the deleted chat's own scope",
     "kazma-ui/kazma_ui/chat_move.py": "a chat move's two spaces, whose rule was asked",
     "kazma-ui/kazma_ui/health.py": "the owner's: the recall canary's",
+    "kazma-ui/kazma_ui/invitation_mail.py": "the owner's: an invitation is mailed from the owner's account",
     "kazma-ui/kazma_ui/hitl_answerers.py": "the card's own space and its answerer",
     "kazma-ui/kazma_ui/hitl_timeout.py": "the timed-out card's own space",
     "kazma-ui/kazma_ui/kb_api.py": "the resumed crawl's own space and asker (work_scope)",

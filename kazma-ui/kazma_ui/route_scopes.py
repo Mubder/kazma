@@ -133,6 +133,8 @@ ROUTE_SCOPE_RULES: tuple[tuple[Pattern, str], ...] = (
     # ``oauth_sign_in.attempt_scope``). Classed ``space`` it was refused for
     # anyone in two spaces ("must say which space").
     ("/api/x/oauth2/callback$", ACCOUNT),
+    # Where a member who must have a second factor sets it up (member_gate).
+    ("/second-factor$", ACCOUNT),
     # The spaces the person is a member of (the space switcher reads it).
     ("/api/account", ACCOUNT),
     # Password, sessions and API tokens.

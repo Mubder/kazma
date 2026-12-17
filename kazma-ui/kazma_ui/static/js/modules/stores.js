@@ -79,13 +79,14 @@ export function registerStores() {
             inputType: 'text',
             // Checkbox support (for kazmaConfirm's `checkbox` option). When
             // `checkbox` is a label, the modal renders a checkbox bound to
-            // `checkboxValue`, unticked by default.
+            // `checkboxValue`, unticked unless `checkboxChecked` says so.
             checkbox: '',
             checkboxValue: false,
 
             /**
              * Open a modal.
-             * @param {Object} opts - { title, body, size, actions, onClose, input, inputValue, inputType, checkbox }
+             * @param {Object} opts - { title, body, size, actions, onClose, input, inputValue, inputType, checkbox,
+             *   checkboxChecked }
              *   onClose is invoked when the modal is dismissed via overlay
              *   click or Escape (i.e. without an explicit action button).
              */
@@ -100,7 +101,7 @@ export function registerStores() {
                 this._inputGiven = this.inputValue;
                 this.inputType = opts.inputType || 'text';
                 this.checkbox = opts.checkbox || '';
-                this.checkboxValue = false;
+                this.checkboxValue = !!(opts.checkbox && opts.checkboxChecked);
                 this._onClose = opts.onClose || null;
                 this.open = true;
                 if (typeof document !== 'undefined' && document.documentElement) {
@@ -187,13 +188,15 @@ export function registerStores() {
             /**
              * Promise-based confirm dialog — replaces native window.confirm.
              * Resolves true on Confirm, false on Cancel / overlay / Escape.
-             * With `checkbox` (a label) it also shows that checkbox, unticked,
+             * With `checkbox` (a label) it also shows that checkbox, unticked
+             * (ticked with `checkboxChecked`),
              * and resolves `{ ok, checked }` instead: `checked` is the box as
              * it was when Confirm was pressed (false on Cancel).
              * `item` is what the question is about, as its owner named it (a
              * chat's title, a task's words): shown on a line of its own, in
              * its own direction, escaped and cut at CONFIRM_ITEM_MAX.
-             * @param {Object} opts - { title, message, item, confirmText, cancelText, danger, checkbox }
+             * @param {Object} opts - { title, message, item, confirmText, cancelText, danger, checkbox,
+             *   checkboxChecked }
              * @returns {Promise<boolean|{ok: boolean, checked: boolean}>}
              */
             confirmAsync(opts = {}) {
@@ -225,6 +228,7 @@ export function registerStores() {
                         body: `${opts.item ? confirmItemHtml(opts.item) : ''}<p class="confirm-message">${escapedMsg}</p>`,
                         size: 'sm',
                         checkbox: opts.checkbox || '',
+                        checkboxChecked: !!opts.checkboxChecked,
                         onClose: function () { settle(answer(false)); },
                         actions: [
                             {

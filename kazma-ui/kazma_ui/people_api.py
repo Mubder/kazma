@@ -498,7 +498,8 @@ def create_people_router() -> APIRouter:
         if account is None or not spaces_enforced():
             return JSONResponse({"ok": True, "notices": []})
         try:
-            return JSONResponse({"ok": True, "notices": people.notices_for(account)})
+            return JSONResponse({"ok": True, "notices": people.notices_for(account),
+                                 "ask_second_factor": people.asked_for_second_factor(account)})
         except IdentityUnavailable:
             return _unavailable()
 

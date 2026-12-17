@@ -677,7 +677,9 @@ ALWAYS_ON: dict[str, AlwaysOn] = {
                 "/api/settings/shortcuts", "/api/nav-menu$", "/api/push",
                 "/api/notifications/turn-complete$", "/api/alerts", "/api/problems",
                 # The build the install runs, for the page's update notice.
-                "/api/build$"),
+                "/api/build$",
+                # Where a member who must have a second factor sets it up.
+                "/second-factor$"),
     ),
 }
 
