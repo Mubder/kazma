@@ -156,16 +156,26 @@ Before `email_send` runs, the effect journal writes a receipt for this exact
 call. After it runs, the result is recorded before the graph moves on. If Kazma
 restarted between those two moments, the next attempt would find a started,
 unfinished receipt. It would not send a second email: the turn stops and says
-the outcome is unknown, and the same email waits until you answer retry, done
-or skip. When the same email is asked for again in a chat where it already
-went, Kazma shows a card that says when it went and asks whether to send it
-again; a scheduled job's retry never sends it twice. A file write or a test
-run is always done again, so its result is the one on disk now. Text that comes back from outside (a web
-page, an email you received, a document) is fenced as data before the model
-reads it.
+the outcome is unknown.
+
+When a call that reaches outside might repeat an earlier one (the same tool to
+the same recipients, chat, page or remote; for a post with no recipient, the
+same task or turn), Kazma never decides. A card asks, bound to that earlier
+receipt, with approvals off and under YOLO too. It says when the earlier one
+ran, which tool and where it went, never what it returned. For an outcome
+nobody knows, the answers are Send it again, It went out and Skip; for one
+done, Do this one too or No. Only that answer, from the person whose task it is
+or the space's owner, lets the call run, and nothing written in the chat is
+read as one. A scheduled job's retry is held with nobody to ask, even reworded.
+A new address runs without a card, two sends the model made in one turn both
+go, and a file write or a test run is always done again, so its result is the
+one on disk now. Text that comes back from outside (a web page, an email you
+received, a document) is fenced as data before the model reads it.
 
 **Where:** `kazma_core/agent/effect_journal.py`,
-`kazma_core/agent/tool_registry.py`, `kazma_core/safety/prompt_fence.py`.
+`kazma_core/agent/graph_tool_worker.py`, `kazma_core/safety/side_effects.py`
+(where each tool's calls go), `kazma_core/agent/tool_registry.py`,
+`kazma_core/safety/prompt_fence.py`.
 
 ## 7. The answer
 
