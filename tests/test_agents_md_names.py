@@ -129,6 +129,8 @@ NOT_CODE: dict[str, str] = {
     "auth.oidc.pending": "a settings key",
     "ensureProgressPanel": "named as deleted",
     "tokenAccum": "named as the dual paint that must not come back",
+    "spend.stopped": "the benchmark spend guard's stopped (scripts/bench_spend_proxy.py), named through its "
+                     "receiver: not kazma_core.council.spend",
 }
 
 _SPAN = re.compile(r"`([^`\n]+)`")
