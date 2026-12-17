@@ -345,9 +345,36 @@ def _md_to_sections(md: str) -> list[dict[str, str]]:
     return [s for s in sections if s.get("body") or s.get("heading")]
 
 
-#: Where the Word generator says it saved the file: the whole rest of its
-#: line (a folder name may hold spaces).
-_SAVED_TO = re.compile(r"^\s*Saved to:\s*(.+?)\s*$", re.M)
+def _saved_path(message) -> str | None:
+    """Where the Word generator says it saved the file: the whole rest of
+    its ``Saved to:`` line (a folder name may hold spaces), or None. Read
+    line by line: the pattern that searched the message grew with the
+    square of its blank lines."""
+    if not isinstance(message, str):
+        return None
+    for line in message.splitlines():
+        label, sep, rest = line.strip().partition("Saved to:")
+        if sep and not label and rest.strip():
+            return rest.strip()
+    return None
+
+
+def _publish_word_copy(src: Path, dest: Path) -> None:
+    """Copy *src* to *dest* through a staging name beside it, flushed and
+    then moved into place: *dest* is the whole copy or is not there. A copy
+    cut short (a full disk) was left under the final name, a truncated file
+    the Research page listed as the report's Word copy. Blocking."""
+    import tempfile
+
+    descriptor, staging = tempfile.mkstemp(prefix=".kazma-report-", suffix=".docx.part", dir=dest.parent)
+    os.close(descriptor)
+    try:
+        shutil.copyfile(src, staging)
+        with open(staging, "rb+") as stream:
+            os.fsync(stream.fileno())
+        os.replace(staging, dest)
+    finally:
+        Path(staging).unlink(missing_ok=True)
 
 
 async def _export_docx(title: str, report_md: str, dest_dir: Path) -> dict[str, str | None]:
@@ -358,7 +385,8 @@ async def _export_docx(title: str, report_md: str, dest_dir: Path) -> dict[str, 
     the report stays complete in Markdown); a failure became ``None`` and the
     run said nothing of the copy it was asked for, and a saved path with a
     space in it was taken for the generator's whole message and failed the
-    finished run."""
+    finished run. The copy is published whole or not at all
+    (:func:`_publish_word_copy`)."""
     try:
         from kazma_skills.native.document_generator.tools import generate_docx
     except ImportError as exc:
@@ -370,14 +398,14 @@ async def _export_docx(title: str, report_md: str, dest_dir: Path) -> dict[str, 
         from kazma_core.errors import described_error
 
         return dict(path=None, error=described_error("the Word generator failed", exc, level=logging.WARNING))
-    found = _SAVED_TO.search(msg) if isinstance(msg, str) else None
-    src = Path(found.group(1)) if found else None
+    saved = _saved_path(msg)
+    src = Path(saved) if saved else None
     if src is None or not await call(src.is_file):
         logger.warning("[research_pipeline] the Word generator named no file it saved")
         return dict(path=None, error="the Word generator did not save a file")
     dest = dest_dir / "report.docx"
     try:
-        await asyncio.to_thread(shutil.copyfile, src, dest)  # off the loop (FA-139)
+        await call(_publish_word_copy, src, dest)  # off the loop, joined (FA-139)
     except OSError as exc:
         logger.warning("[research_pipeline] the Word copy could not be kept with the report: %s", type(exc).__name__)
         return dict(path=None, error=f"the Word file could not be kept with the report ({type(exc).__name__})")
