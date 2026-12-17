@@ -451,6 +451,7 @@ def test_a_long_page_reports_indexing_progress_the_monitor_sees(journal, monkeyp
         available, identity = True, 'fixture-embedder'
         def index_many(self, docs):
             calls.append(len(docs))
+            return len(docs)  # the store's contract: how many it made
     index = KnowledgeIndex.__new__(KnowledgeIndex)
     monkeypatch.setattr(index, '_vector_store_for', lambda library_id: Vectors(), raising=False)
     monkeypatch.setattr(index, '_chunk_vector_metadata', lambda *a: {}, raising=False)
