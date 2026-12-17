@@ -69,6 +69,7 @@ __all__ = [
     "chat_place",
     "groups_bound_to",
     "is_space_command",
+    "nothing_more_for",
     "space_command",
 ]
 
@@ -406,6 +407,23 @@ def group_no_longer_theirs(reg: dict[str, Any], asker: str, target: Any) -> bool
     if str(asker or "") not in (reg.get("accounts") or {}) or features.chat_apps_on(reg, asker):
         return False
     return str(target or "").strip() in _bindings()["group"]
+
+
+def nothing_more_for(space_id: str, account_id: str, target: Any) -> bool:
+    """Whether work of *account_id* in *space_id* is said in the chat *target*
+    no more: they may no longer act in the space (``identity.left_here``), or
+    it is a group and their Chat apps is off (:func:`group_no_longer_theirs`).
+    Asked where something is sent with no one's scope bound (a scheduled
+    result's later try) or past the gateway's own check (the live plan card).
+    False, and nothing read, while Spaces is not enforced and for work no
+    person asked for. Raises ``IdentityUnavailable``: never sent on a guess.
+    Blocking."""
+    from kazma_core.spaces import identity
+
+    if not spaces_enforced() or not account_id:
+        return False
+    reg = identity.read_registry()
+    return identity.left_here(reg, space_id, account_id) or group_no_longer_theirs(reg, account_id, target)
 
 
 # ── /space ──────────────────────────────────────────────────────────────

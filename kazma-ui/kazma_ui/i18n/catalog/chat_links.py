@@ -22,7 +22,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "chat_links.switched_off": {
         "en": "Chat apps is off for you, so no chat app can be linked and Kazma does not answer the ones "
               "you linked. They are kept. The admin turns it on in Settings → People.",
-        "ar": "ميزة تطبيقات المحادثة غير مفعّلة لك، فلا يمكن ربط تطبيق ولا يرد كاظمه على ما ربطته من قبل. "
+        "ar": "ميزة «تطبيقات المحادثة» غير مفعّلة لك، فلا يمكن ربط تطبيق ولا يرد كاظمه على ما ربطته من قبل. "
               "يبقى ربطها محفوظًا. يفعّلها المسؤول من الإعدادات ← الأشخاص.",
     },
     "chat_links.none": {

@@ -751,6 +751,189 @@ def test_her_turn_s_reply_to_the_group_is_dropped(garden, tmp_path) -> None:
     assert telegram.delivered == ["telegram:-100200"] * 2
 
 
+GROUP = "telegram:-100200"
+
+
+@pytest.fixture
+def group_gateway(garden, tmp_path, monkeypatch) -> SimpleNamespace:
+    """The garden's group behind a real gateway, and ``send_message`` (a
+    reminder's, a task notice's way out) going through it."""
+    import importlib
+
+    from kazma_gateway.agent_handler.graph import make_gateway_send_handler
+
+    telegram = _FakeTelegram()
+    manager = GatewayManager()
+    manager.add_adapter(telegram)
+    manager.set_outbox(ChatOutbox(tmp_path / "group_outbox.db"))
+    messages = importlib.import_module("kazma_core.tools.send_message")
+    monkeypatch.setitem(messages._message_backends, "telegram", make_gateway_send_handler(
+        manager, SimpleNamespace(get=AsyncMock(return_value=None))))
+    return SimpleNamespace(garden=garden, telegram=telegram, manager=manager, space=garden.space)
+
+
+async def _a_job_for_the_group(w: Any, tmp_path: Any, person: dict[str, Any], meanwhile: Any) -> tuple[str, list[str]]:
+    """*person*'s task for the group fires, *meanwhile* runs while it works,
+    and every later pass is made too: how its delivery ended, and what the
+    group was sent."""
+    import kazma_core.cron.scheduler as sm
+
+    people.set_features(person["id"], {"scheduled": True}, by=OWNER_ACCOUNT_ID)
+    store = sm.SQLiteCronStore(db_path=str(tmp_path / "cron.db"))
+    await store.init()
+    sched = sm.CronScheduler(store=store, graph_builder=lambda: None)
+
+    async def produce(*_a: Any, **_k: Any) -> Any:
+        await asyncio.to_thread(meanwhile)
+        return sm.FireResult(success=True, outcome="delivering", result_text="x", body="the weekly report")
+
+    sched._produce = produce
+    try:
+        with scope.bind_scope(w.space, person["id"]):
+            await store.insert(sm.ScheduledJob(
+                job_id="cron-group", timing="2026-11-23T09:00", prompt="weekly report", platform="telegram",
+                thread_id="t", next_run=(datetime.now(UTC) - timedelta(seconds=5)).isoformat(),
+                kind="task", delivery_target=GROUP, tenant_id=w.space, creator=person["id"]))
+        sched._running = True
+        await sched._poll_once()
+        await asyncio.gather(*list(sched._exec_tasks), return_exceptions=True)
+        conn = sqlite3.connect(str(tmp_path / "cron.db"))
+        try:
+            with conn:
+                conn.execute("UPDATE cron_deliveries SET next_attempt = 0")
+            await sched._poll_once()  # a retry is made by a pass that binds no one
+            state = conn.execute("SELECT state FROM cron_deliveries").fetchone()[0]
+        finally:
+            conn.close()
+        return state, list(w.telegram.delivered)
+    finally:
+        await store.close()
+
+
+async def test_a_result_for_the_group_is_dropped_when_she_is_switched_off_meanwhile(group_gateway, tmp_path) -> None:
+    w = group_gateway
+    ended = await _a_job_for_the_group(w, tmp_path, w.garden.dana.person,
+                                       lambda: _switch(w.garden.dana.person, False))
+    assert ended == ("dropped", []), "her result reached the group"
+
+
+async def test_another_member_s_result_reaches_the_group(group_gateway, tmp_path) -> None:
+    w = group_gateway
+    ended = await _a_job_for_the_group(w, tmp_path, w.garden.rami, lambda: _switch(w.garden.dana.person, False))
+    assert ended == ("delivered", [GROUP])
+
+
+async def test_a_result_for_the_group_waits_while_the_accounts_cannot_be_read(group_gateway, tmp_path,
+                                                                              monkeypatch) -> None:
+    w = group_gateway
+
+    def away(*_a: Any) -> bool:
+        raise identity.IdentityUnavailable("away")
+
+    monkeypatch.setattr(chat_apps, "nothing_more_for", away)
+    ended = await _a_job_for_the_group(w, tmp_path, w.garden.dana.person, lambda: None)
+    assert ended == ("pending", []), "sent on a guess, or given up"
+
+
+def test_the_live_plan_card_stops_in_the_group_too(group_gateway) -> None:
+    from kazma_gateway.agent_handler.plan_message import PlanMessage, _Carry
+
+    w = group_gateway
+    shown: list[str] = []
+    w.telegram.plan_send = AsyncMock(side_effect=lambda _to, text: shown.append(text) or "7")
+    w.telegram.plan_edit = AsyncMock(side_effect=lambda _to, _id, text: shown.append(text) or True)
+
+    def carry_of(account: str) -> Any:
+        with scope.bind_scope(w.space, account):
+            return _Carry(PlanMessage(w.manager, platform="telegram", thread_id="gw-g", lang="en", since=0.0,
+                                      ctx={"chat_id": -100200, "chat_type": "supergroup"}))
+
+    hers, his = carry_of(w.garden.dana.id), carry_of(w.garden.rami["id"])
+    assert asyncio.run(hers.send("her plan")) == "7"
+    _switch(w.garden.dana.person, False)
+    assert asyncio.run(hers.send("her plan")) == "" and asyncio.run(hers.edit("7", "step 2")) is False
+    assert asyncio.run(his.send("his plan")) == "7"
+    assert shown == ["her plan", "his plan"] and w.telegram.delivered == []
+
+
+def test_a_long_task_s_notice_reaches_the_group_no_more(group_gateway) -> None:
+    from kazma_core.agent import task_parking
+    from kazma_core.agent.task_ledger import TaskLedger
+
+    w = group_gateway
+
+    def notify(account: str) -> bool:
+        ledger = TaskLedger(thread_id="gw-telegram-grp", goal="a goal", tenant_id=w.space, task_id="t1",
+                            asker=account, origin={"platform": "telegram", "chat": GROUP})
+        return asyncio.run(task_parking.notify_origin(ledger, "paused"))
+
+    _switch(w.garden.dana.person, False)
+    assert notify(w.garden.dana.id) is False and w.telegram.delivered == [], "her notice reached the group"
+    assert notify(w.garden.rami["id"]) is True and w.telegram.delivered == [GROUP]
+
+
+def test_a_swarm_route_to_her_chat_sends_nothing_past_the_gateway(gateway, monkeypatch) -> None:
+    """The swarm's Telegram output posts to the Bot API itself when the
+    gateway did not send: a chat the gateway drops is not tried again."""
+    import httpx
+
+    from kazma_gateway.agent_handler.swarm_output import TelegramSwarmOutputTarget
+
+    posted: list[Any] = []
+
+    class _Client:
+        def __init__(self, *_a: Any, **_k: Any) -> None:
+            return None
+
+        async def __aenter__(self) -> _Client:
+            return self
+
+        async def __aexit__(self, *_exc: Any) -> None:
+            return None
+
+        async def post(self, _url: str, json: Any = None, **_k: Any) -> Any:
+            posted.append(json)
+            return httpx.Response(200, json={"ok": True}, request=httpx.Request("POST", "https://example.invalid"))
+
+    monkeypatch.setattr(httpx, "AsyncClient", _Client)
+    _switch(gateway.dana.person, False)
+    chat = int(gateway.dana.ids["telegram"])
+    for route in ({"chat_id": chat}, {"chat_id": chat, "bot_token": "demo-swarm-bot-token"}):
+        assert asyncio.run(TelegramSwarmOutputTarget().send(gateway.manager, "result", {
+            "platform": "telegram", **route})) is False
+    assert posted == [] and gateway.telegram.delivered == []
+
+
+async def test_a_job_that_would_not_run_anyway_says_its_own_reason(garden, tmp_path) -> None:
+    """Taken out of the space, or Scheduled off: turning Chat apps on would
+    not make the job run, so it is not said to wait for that."""
+    import kazma_core.cron.scheduler as sm
+
+    _switch(garden.dana.person, False)
+    store = sm.SQLiteCronStore(db_path=str(tmp_path / "cron.db"))
+    await store.init()
+    sched = sm.CronScheduler(store=store, graph_builder=lambda: None)
+
+    async def said() -> str:
+        with scope.bind_scope(garden.space, garden.rami["id"]):
+            [listed] = await sched.list_jobs(tenant_id=garden.space, scoped=True)
+        return str(listed.get("paused", ""))
+
+    try:
+        with scope.bind_scope(garden.space, garden.dana.id):
+            await store.insert(sm.ScheduledJob(
+                job_id="cron-w", timing="2026-11-23T09:00", prompt="weekly report", platform="telegram",
+                thread_id="t", next_run=(datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+                kind="task", delivery_target=GROUP, tenant_id=garden.space, creator=garden.dana.id))
+        assert await said() == "", "Scheduled is off for her"
+        people.set_features(garden.dana.id, {"scheduled": True}, by=OWNER_ACCOUNT_ID)
+        assert await said() == OFF
+        people.remove_member(garden.space, garden.dana.id, by=OWNER_ACCOUNT_ID)
+        assert await said() == "", "she is no longer in the space"
+    finally:
+        await store.close()
+
+
 # ── the admin, and an install without Spaces ────────────────────────────
 
 

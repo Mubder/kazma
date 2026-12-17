@@ -775,13 +775,13 @@ class CronScheduler:
         zone, zone_name = await self._zone(zone, zone_name)
         # A paused job says why (S2-07): its person is disabled, or their
         # Chat apps is off.
-        paused = await self._paused_accounts() if any(j.creator for j in jobs) else {}
+        why_paused = await self._why_paused() if any(j.creator for j in jobs) else None
         out = []
         for job in jobs:
             d = job.to_dict()
             d.update(_fire_times_in_zone(job.next_run, zone, zone_name))
-            if job.creator and job.creator in paused and job.status.value in ("pending", "running"):
-                d["paused"] = paused[job.creator]
+            if why_paused is not None and job.status.value in ("pending", "running") and why_paused(job):
+                d["paused"] = why_paused(job)
             out.append(d)
         return out
 
@@ -1024,7 +1024,7 @@ class CronScheduler:
         settings = None
         held = 0
         waiting = 0
-        paused: dict[str, str] | None = None
+        why_paused: Callable[[ScheduledJob], str] | None = None
         from kazma_core.db import availability
         from kazma_core.spaces.scope import spaces_enforced
 
@@ -1059,9 +1059,9 @@ class CronScheduler:
                 # A job whose person is disabled waits (S2-07), and one whose
                 # person's Chat apps is off: not claimed, so not fired; past
                 # its window it is missed, with the reason.
-                if paused is None:
-                    paused = await self._paused_accounts()
-                if job.creator in paused:
+                if why_paused is None:
+                    why_paused = await self._why_paused()
+                if why_paused(job):
                     waiting += 1
                     continue
             # Every due job of the pass is started; the semaphore holds all
@@ -1082,28 +1082,30 @@ class CronScheduler:
         await self._drain_deliveries()
         await self._drain_alerts()
 
-    async def _paused_accounts(self) -> dict[str, str]:
-        """The accounts whose jobs wait, each with why (a key of
-        ``_PAUSES``), read once a pass: disabled (S2-07), or Chat apps off --
-        a job is said in a chat app. None when the identity store cannot
-        answer -- the fire's own binding decides then."""
+    async def _why_paused(self) -> Callable[[ScheduledJob], str]:
+        """What says why a job waits ("", or a key of ``_PAUSES``), with the
+        accounts read once a pass: its person is disabled (S2-07), or their
+        Chat apps is off. Nothing waits when the identity store cannot answer
+        -- the fire's own binding decides then."""
         from kazma_core.spaces import identity
-        from kazma_core.spaces.features import chat_apps_on
         from kazma_core.spaces.scope import spaces_enforced
 
-        def read() -> dict[str, str]:
-            waiting = dict.fromkeys(identity.disabled_accounts(), "creator_disabled")
-            if spaces_enforced():
-                registry = identity.read_registry()
-                for account in registry["accounts"]:
-                    if account not in waiting and not chat_apps_on(registry, account):
-                        waiting[account] = "chat_apps_off"
-            return waiting
+        def read() -> tuple[frozenset[str], dict[str, Any] | None]:
+            return identity.disabled_accounts(), identity.read_registry() if spaces_enforced() else None
 
         try:
-            return await asyncio.to_thread(read)
+            disabled, registry = await asyncio.to_thread(read)
         except identity.IdentityUnavailable:
-            return {}
+            disabled, registry = frozenset(), None
+
+        def why(job: ScheduledJob) -> str:
+            if not job.creator:
+                return ""
+            if job.creator in disabled:
+                return "creator_disabled"
+            return "chat_apps_off" if registry is not None and _waits_for_chat_apps(registry, job) else ""
+
+        return why
 
     def _exec_done(self, job_id: str) -> Callable[[asyncio.Task], None]:
         def done(t: asyncio.Task) -> None:
@@ -1482,12 +1484,17 @@ class CronScheduler:
             # it once its lease lapses.
             self._sending.add(int(row["id"]))
             try:
-                if _dropped_for_its_person(str(row.get("target") or "")):
+                gone = await self._no_longer_for_its_chat(row)
+                if gone:
                     # Its chat's person was unlinked, deleted or disabled
-                    # (S3-07): ended quietly, recorded dropped -- never
-                    # retried for two hours and paged (the stage 3 review, L8).
+                    # (S3-07), or the job's person is no longer said in that
+                    # group: ended quietly, recorded dropped -- never retried
+                    # for two hours and paged (the stage 3 review, L8).
                     receipt = SendResult.refused("the chat is no longer linked")
                     dropped = True
+                elif gone is None:
+                    receipt = SendResult.refused("waiting for the accounts store")
+                    dropped = False
                 else:
                     receipt = await self._send(row)
                     dropped = False
@@ -1505,6 +1512,32 @@ class CronScheduler:
                     row["job_id"], row["body"], receipt)
             logger.info("[cron] outcome job=%s outcome=delivery_%s status=-", row["job_id"], res["state"])
         return delivered
+
+    async def _no_longer_for_its_chat(self, row: dict[str, Any]) -> bool | None:
+        """Whether the delivery *row* is dropped: its chat is revoked
+        (:func:`_dropped_for_its_person`), or the job's person is no longer
+        said there (``chat_apps.nothing_more_for``). Asked of the job: a later
+        try is made by a pass that binds no one, so the gateway cannot tell
+        whose it is. None when the accounts cannot be read: it waits."""
+        from kazma_core.spaces.scope import spaces_enforced
+
+        target = str(row.get("target") or "")
+        if _dropped_for_its_person(target):
+            return True
+        if not spaces_enforced():
+            return False
+        job = await self._store.get(str(row.get("job_id") or ""))
+        if job is None or not job.creator:
+            return False
+        from kazma_core.spaces import chat_apps
+        from kazma_core.spaces.identity import IdentityUnavailable
+
+        try:
+            return await asyncio.to_thread(chat_apps.nothing_more_for, str(job.tenant_id or ""), job.creator, target)
+        except IdentityUnavailable:
+            logger.warning("[CronScheduler] whether job %s is still said in its chat cannot be read; it waits",
+                           row.get("job_id"))
+            return None
 
     async def _send(self, row: dict[str, Any]) -> SendResult:
         """One attempt. An exception alone cannot establish nondelivery."""
@@ -1617,6 +1650,20 @@ def _dropped_for_its_person(target: str) -> bool:
     from kazma_core.spaces.chat_links import address_revoked
 
     return address_revoked(target)
+
+
+def _waits_for_chat_apps(registry: dict[str, Any], job: ScheduledJob) -> bool:
+    """Whether *job* waits for its person's Chat apps and nothing else: a job
+    of someone no longer in its space, or with Scheduled off, would not run
+    with the switch on either, and its fire says that reason
+    (:func:`_fire_binding`, in this order). Pure."""
+    from kazma_core.spaces import features, identity
+
+    who = str(job.creator or "")
+    return (who in (registry.get("accounts") or {})
+            and not features.chat_apps_on(registry, who)
+            and "scheduled" in features.grants_of(registry, who).on
+            and not identity.left_here(registry, str(job.tenant_id or ""), who))
 
 
 #: Why a booking is refused once Spaces is enforced (code ``no_own_address``).

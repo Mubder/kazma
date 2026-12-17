@@ -347,7 +347,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     # ... and a job whose person's Chat apps the admin switched off.
     "scheduled.paused_chat_apps_off": {
-        "ar": "متوقفة مؤقتًا: ميزة تطبيقات المحادثة غير مفعّلة للشخص الذي حجزها، فلا تعمل حتى يفعّلها المسؤول.",
+        "ar": "متوقفة مؤقتًا: ميزة «تطبيقات المحادثة» غير مفعّلة للشخص الذي حجزها، فلا تعمل حتى يفعّلها المسؤول.",
         "en": "Paused: Chat apps is off for the person who booked it, so it does not run until the admin turns it on.",
     },
     "scheduled.edit_pending": {
@@ -411,7 +411,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Kazma has no chat-app address of yours to send this job's messages to. Link a chat app of your own (Settings → My account → Chat apps), then book it again.",
     },
     "scheduled.err_chat_apps_off": {
-        "ar": "ميزة تطبيقات المحادثة غير مفعّلة لك، والمهمة المجدولة تُقال في تطبيق محادثة. يفعّلها المسؤول من الإعدادات ← الأشخاص، ثم احجزها مرة أخرى.",
+        "ar": "ميزة «تطبيقات المحادثة» غير مفعّلة لك، والمهمة المجدولة تُقال في تطبيق محادثة. يفعّلها المسؤول من الإعدادات ← الأشخاص، ثم احجزها مرة أخرى.",
         "en": "Chat apps is off for you, and a scheduled job is said in a chat app. The admin turns it on in Settings → People; then book it again.",
     },
     "scheduled.err_not_yours": {

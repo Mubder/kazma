@@ -388,7 +388,7 @@ SWITCH_DOORS: dict[str, tuple[str, ...]] = {
         "kazma-core/kazma_core/spaces/chat_apps.py::chat_is_the_askers",
         "kazma-core/kazma_core/spaces/chat_apps.py::group_no_longer_theirs",
         "kazma-core/kazma_core/cron/scheduler.py::_fire_binding",
-        "kazma-core/kazma_core/cron/scheduler.py::CronScheduler._paused_accounts",
+        "kazma-core/kazma_core/cron/scheduler.py::_waits_for_chat_apps",
     ),
 }
 
