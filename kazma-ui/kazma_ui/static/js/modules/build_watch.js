@@ -68,7 +68,8 @@ export function startBuildWatch() {
 
     document.addEventListener('visibilitychange', () => { check(); });
     setInterval(() => { check(); }, CHECK_EVERY_MS);
-    const watcher = { check, outdated, pageBuild };
+    // due: soft navigation loads a page of another build whole (nav.js).
+    const watcher = { check, outdated, pageBuild, due: buildNoticeDue };
     window.KazmaBuildWatch = watcher;
     return watcher;
 }

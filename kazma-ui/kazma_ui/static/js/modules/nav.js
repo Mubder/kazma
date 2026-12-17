@@ -688,6 +688,17 @@ export function initSoftNav() {
             }
 
             const doc = new DOMParser().parseFromString(html, 'text/html');
+            // A page another build rendered: this tab's shell scripts
+            // (base.html) are not run again on a soft swap, so the new
+            // page's scripts would call helpers this tab never loaded
+            // (error_words.js, 2026-12-17). Load the page whole.
+            const watch = window.KazmaBuildWatch;
+            const incoming = doc.querySelector('meta[name="kazma-build"]');
+            if (watch && typeof watch.due === 'function' && incoming &&
+                watch.due(watch.pageBuild, incoming.getAttribute('content'))) {
+                window.location.href = url;
+                return;
+            }
             const newBody = doc.querySelector('.page-body');
             const oldBody = document.querySelector('.page-body');
             const newMain = doc.querySelector('#main-content');

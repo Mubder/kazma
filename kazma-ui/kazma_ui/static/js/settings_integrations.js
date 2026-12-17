@@ -2091,7 +2091,7 @@
                 // Warnings are advisory (e.g. anyone + auto, a reference
                 // file that is missing): the save succeeded, the operator
                 // should know. Kept on the page beside Save, not only toasted.
-                this.xReplyWarnings = window.kazmaErrorLines(data.warnings || []);
+                this.xReplyWarnings = (Array.isArray(data.warnings) ? data.warnings : []).filter(w => typeof w === 'string' && w);
                 this.xReplyWarnings.forEach(function (w) { showToast(w, 'warning'); });
                 if (data.poller_running) {
                     showToast(_k('settings.int.auto_reply_saved_mentions_poller', 'Auto-reply saved. Mentions poller is live.'), 'success');
