@@ -9559,7 +9559,7 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
 #chat-details-trigger { display:flex; flex-wrap:nowrap; justify-content:flex-start; gap:6px;
   width:100%; padding:4px 6px; font:inherit; text-align:start; }
 .shell-header #chat-details-trigger .mobile-thread-name {
-  display:block; position:static; font:inherit; text-align:match-parent; min-width:0; white-space:nowrap;
+  display:block; position:static; font:inherit; text-align:-webkit-match-parent; text-align:match-parent; min-width:0; white-space:nowrap;
   text-overflow:ellipsis; overflow:hidden;
 }
 #chat-details-trigger .ki { font-size:15px; flex:none; color:var(--text-muted); }
@@ -9583,7 +9583,7 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
 .sidebar .shell-spaces .shell-identity { border:1px solid var(--border); }
 .identity-label { flex:1; min-width:0; }
 .identity-label bdi, .identity-label small {
-  display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:match-parent;
+  display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:-webkit-match-parent; text-align:match-parent;
 }
 .identity-label bdi { font-weight:600; }
 .identity-label small { font-size:.8rem; color:var(--text-secondary); }
