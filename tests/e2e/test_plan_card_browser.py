@@ -253,8 +253,35 @@ def test_the_plan_card_shows_each_step(harness: Harness, lang: str) -> None:
             assert _BOLD[lang] in (bold.first.text_content() or "")
             # Nothing runs under the finished turn.
             assert page.locator(".task-plan-step[data-status='running']").count() == 0
+            # The header counts only the tools on screen: the turn's one tool
+            # call is task_plan, drawn as this card and never as a row, so the
+            # header names no tools ("5 tools" over 2 rows, live 9 Dec).
+            seen = _header_tools(page)
+            assert seen["shown"] == 0, seen
+            assert seen["header"] and not any(word in seen["meta"] for word in _TOOL_WORDS[lang]), seen
         finally:
             browser.close()
+
+
+#: The tool count's words in the header (the catalog's chat.count_tools forms).
+_TOOL_WORDS = {"en": ("tool",), "ar": ("أداة", "أداتان", "أدوات")}
+
+
+def _header_tools(page) -> dict[str, Any]:
+    """The last turn's tools on screen (rows, and tools folded under a plan
+    step) and its header's counts line."""
+    return page.evaluate(
+        """() => {
+          const b = document.querySelectorAll('.message-assistant');
+          const last = b[b.length - 1];
+          const meta = last.querySelector('.turn-header-meta');
+          return {
+            shown: last.querySelectorAll('.turn-tool, .task-plan-tool').length,
+            header: !!meta,
+            meta: ((meta || {}).textContent || '').trim(),
+          };
+        }"""
+    )
 
 
 def _declined_turn(page, lang: str) -> dict[str, Any]:
