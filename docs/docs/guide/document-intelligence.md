@@ -467,12 +467,22 @@ Side paths: `retry_wait` (transient / lease recovery), `cancelled`, `dead_letter
   it is processed again. The worker waits a few seconds at most for the
   publication. Garbage collection removes a staged parse once its run can no
   longer be shown (cancelled or failed), and a ready job's staged attempts
-  other than the recorded one, after the grace period.
-- **After an upgrade.** A version an older Kazma made ready, with its parse
-  written in place, has its record made once from that parse when the
-  workers start (or at its first read) -- only when its job is ready and the
-  parse is whole and the version's own. A parse an older Kazma wrote in place
-  for any other job is never read until a job of this version publishes one.
+  other than the recorded one, after the grace period. The record is written
+  once and whole: on SQLite a trigger refuses any change to either field once
+  one is set, and a first record that is not a SHA-256 with an attempt that
+  is a non-negative integer or none.
+- **After an upgrade.** A version an older Kazma made ready has its record
+  made once from the parse that Kazma left when the workers start (or at its
+  first read) -- only when its job is ready and the parse is whole and the
+  version's own: the parse written in place, or, when a crash cut that
+  Kazma's publication short, the job's own staged parse its verification
+  read, which is then published. Until it is recorded, garbage collection
+  keeps a ready job's staged parse (it may be the version's only one), and
+  lets it go once another job of the version is recorded. The upgrade goes
+  through the unrecorded jobs a page at a time: one it cannot record is
+  passed over, counted in a warning, reads as not ready, and is tried again
+  at its first read and at the next start. A parse an older Kazma wrote for
+  any other job is never read until a job of this version publishes one.
 - **Retry** with exponential backoff (configurable). Only a retry spends an
   attempt: a job its validation moved forward is always parsed.
 - **Dead-letter** after max attempts (`documents.workers.max_attempts`, default
@@ -614,10 +624,23 @@ backup (the `native_backup` task).
   to its snapshot by `queue_inventory_sha256` (the backend, both lists, the
   count and the snapshot's own digest). Verification fails when any of these
   is missing, the binding does not hold, or the snapshot contradicts it (a
-  queue said to be in the snapshot that is not there). A backup an older
-  Kazma wrote without them does not verify; retention keeps such older
-  backups until it holds its full count of newer verified ones, then removes
-  them like any unverified folder older than those.
+  queue said to be in the snapshot that is not there). A backup verifies only
+  when every ready version it requires has its recorded digest: one with a
+  ready version an older Kazma made and the upgrade has not recorded yet
+  (`unrecorded_publication`, with the versions listed) cannot prove it is
+  complete and is not verified. A backup an older Kazma wrote without the
+  inventory does not verify either.
+- **Retention** (both stores, after every backup, verified or not). Only a
+  backup that verifies under these rules counts, and the newest
+  `retention` of them are always kept (the scheduled backup keeps 5); older
+  verified ones are removed. A backup the Kazma that wrote it verified but
+  these rules no longer can (an older format, or an unrecorded ready
+  version) is never counted, so it never displaces a verified one: it is
+  kept until `retention` newer verified backups exist, and at most
+  `retention` of them are kept. A failed backup is never counted either: at
+  most the newest 2 are kept, none older than 14 days, and none older than a
+  full window of verified ones. A store whose backups keep failing holds at
+  most those 2 beside the backups it already had.
 - **Postgres store** (`documents/backup_pg.py`, taken automatically when the
   installed metadata or jobs are on Postgres): one exported `REPEATABLE READ`
   snapshot serves both the `pg_dump --snapshot` of the document tables and the
@@ -625,8 +648,18 @@ backup (the `native_backup` task).
   collection and copied with checksums. A restore goes only into an **empty**
   database and storage root, re-checks every table's row count against the
   snapshot, expires the dead source's leases and rolls back intakes it had not
-  finished. Operator commands: `scripts/document_pg_backup.py`
-  (`backup`, `verify`, `restore`, `index`).
+  finished. The backup records the snapshot's ready versions and their
+  recorded digests (`jobs_backend`, `ready_versions`, `ready_count`), bound
+  to the dump's checksum by `queue_inventory_sha256`; verification requires
+  each ready version's manifest in the backup's required list and checksums
+  by that digest, so a ready manifest removed together with its entries is
+  found missing. The dump itself is not read by verification: the binding
+  catches an inventory edited or emptied without a matching dump, not one
+  rewritten whole. A backup an older Kazma wrote without the inventory
+  (`older_format`), or with an unrecorded ready version, is refused by
+  `restore` unless `--accept-unproven-inventory` is given, and then only
+  when every file it holds verifies. Operator commands:
+  `scripts/document_pg_backup.py` (`backup`, `verify`, `restore`, `index`).
 - **Knowledge index:** library chunks and vectors are a separate store and are
   not in either backup. After a restore the service re-publishes every
   document the store records as indexed, at the next worker start (see
