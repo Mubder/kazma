@@ -12,32 +12,41 @@ logger = logging.getLogger(__name__)
 
 _WORDS = re.compile(r"@[a-z0-9_]{1,15}|[\w]+", re.IGNORECASE)
 _FOLD = str.maketrans("أإآى", "اااي")
-_STOP = frozenset(("stop", "unsubscribe", "توقف", "توقفي", "توقفوا", "اوقف", "اوقفي", "اوقفوا", "الغاء", "الغ", "وقف"))
-# Said before a request in either language: "please stop", "من فضلك توقف".
-_COURTESY = frozenset(("please", "kindly", "رجاء", "الرجاء", "فضلا", "لطفا", "ارجوك", "ارجوكم", "ارجو", "نرجو", "يرجي",
-                       "بليز", "لوسمحت"))
-_COURTESY_PAIRS = frozenset((("من", "فضلك"), ("من", "فضلكم"), ("لو", "سمحت"), ("لو", "سمحتم"), ("لو", "سمحتوا"),
-                             ("اذا", "سمحت"), ("اذا", "سمحتم")))
-# Before a definite noun these speak of that noun: "توقف التطبيق" says the app stopped,
-# "أوقف الموسيقى" asks for the music to stop. Only these still mean this account's replies,
-# or are no noun at all ("توقف الآن" is "stop now").
-_STOPS_ITS_NOUN = frozenset(("توقف", "توقفوا", "اوقف", "اوقفي", "اوقفوا"))
-_STILL_US = frozenset((
-    "الرد", "الردود", "الرسائل", "الرسايل", "المراسلة", "المراسله", "التعليق", "التعليقات", "السبام", "البوت",
-    "التغريد", "التغريدات", "المنشن", "التواصل", "الازعاج", "الاعلان", "الاعلانات", "الهراء",
-    "الان", "الحين", "اليوم", "الي", "الا", "اللي", "الله",
-))
+_STOP = frozenset(("stop", "unsubscribe"))
+#: First in the message, these ask to stop when they stand alone or one of
+#: ``_STOP_GOES_ON`` follows. Arabic puts the verb first, so before a noun they
+#: say something else: "توقف التطبيق" is "the app stopped", "الغ الطلب" is
+#: "cancel the order", "توقف عن العمل" is "it stopped working".
+_STOP_ALONE = frozenset(("cancel", "توقف", "توقفي", "توقفوا", "التوقف", "وقف", "وقفي", "وقفوا", "اوقف", "اوقفي", "اوقفوا",
+                         "الغاء", "الغ"))
+_STOP_GOES_ON = frozenset(("لا", "ما", "الان", "فورا", "حالا", "خلاص", "بس", "كفاية", "هذا", "ارسال", "مراسلتي", "ازعاجي",
+                           "عن الرد", "عن الردود", "عن ارسال", "عن الارسال", "عن مراسلتي", "عن التواصل",
+                           "عن ازعاجي", "عن الكتابة", "الحين", "الرد", "الردود", "ردودك", "الرسائل", "رسائلك",
+                           "المراسلة", "الازعاج", "السبام", "الاعلانات", "عن المراسلة", "عن الازعاج"))
+_COURTESY = re.compile(r" (?:please|kindly|رجاء|الرجاء|فضلا|لطفا|بليز|ارجوك|ارجوكم|ارجو|نرجو|يرجي|من فضلك|من فضلكم"
+                       r"|لو سمحت|لو سمحتم|لو سمحتوا|لوسمحت|اذا سمحت|اذا سمحتم)(?= )")
+#: "لاترد" is "لا ترد" written as one word.
+_JOINED_NOT = re.compile(r" لا(ترد|تردوا|تردون|تراسلني|تراسلوني|تتواصل|تتواصلوا)(?= )")
+#: "Why don't you reply?" asks for an answer. English puts "you" between the
+#: words of "don't reply"; Arabic keeps "لا ترد" together.
+_WHY_NOT = re.compile(r" (?:لماذا|لم|ليش|ليه)(?: انت| انتم| انتو)? لا(?= )")
 _REFUSALS = (
     "opt out", "no more replies", "stop responding", "stop replying", "stop messaging",
-    "do not reply", "don t reply", "dont reply", "do not contact", "don t contact",
-    "leave me alone", "do not respond", "don t respond", "no automated replies",
-    "لا ترد", "لا تردون", "لا تراسلني", "لا تتواصل", "وقف الردود", "اوقف الردود",
-    "الغاء الاشتراك", "الغ الاشتراك", "ما ابي ردود", "توقف عن الرد",
-    "لاترد", "لاتردون", "لاتردوا", "لا تردوا", "لاتراسلني", "لاتتواصل",
+    "do not reply", "don t reply", "dont reply", "do not contact", "don t contact", "dont contact",
+    "do not message", "don t message", "dont message", "do not want replies", "don t want replies", "dont want replies",
+    "leave me alone", "do not respond", "don t respond", "dont respond", "no automated replies",
+    "لا ترد", "لا تردوا", "لا تردون", "لا تراسلني", "لا تراسلوني", "لا تتواصل", "لا تتواصلوا",
+    "وقف الردود", "اوقف الردود", "اوقفوا الردود", "توقف عن الرد", "توقفوا عن الرد", "توقف عن مراسلتي",
+    "توقفوا عن مراسلتي", "توقف عن التواصل", "الغاء الاشتراك", "الغ الاشتراك", "الغاء اشتراكي", "الغ اشتراكي",
+    "ما ابي ردود", "لا اريد ردود", "لا اريد ردودا", "لا مزيد من الردود", "بدون ردود تلقائية", "لا ردود تلقائية",
+    "اتركني وشاني", "اتركوني وشاني", "خلني بحالي", "خلوني بحالي",
 )
 _REQUESTS = (
     "please answer", "please explain", "please help", "please reply", "can you", "could you",
-    "help me", "tell me", "اشرح لي", "جاوبني", "ممكن تشرح", "ساعدني", "وضح لي",
+    "help me", "tell me", "answer me", "explain to me",
+    "رجاء جاوب", "رجاء اشرح", "رجاء ساعدني", "رجاء رد", "من فضلك جاوب", "من فضلك اشرح", "من فضلك ساعدني", "من فضلك رد",
+    "هل يمكنك", "هل تستطيع", "هل تقدر", "تقدر تساعدني", "تقدر تشرح", "ممكن تشرح", "ممكن تساعدني", "ممكن تجاوبني",
+    "ساعدني", "اخبرني", "قل لي", "جاوبني", "اشرح لي", "وضح لي",
 )
 
 
@@ -47,30 +56,18 @@ def _words(text: str) -> list[str]:
     return _WORDS.findall(clean)
 
 
-def _says_stop(words: list[str]) -> bool:
-    """A leading "stop", after any courtesy words, that is not about something else."""
-    at = 0
-    while at < len(words):
-        if words[at] in _COURTESY:
-            at += 1
-        elif tuple(words[at:at + 2]) in _COURTESY_PAIRS:
-            at += 2
-        else:
-            break
-    said, follows = " ".join(words[at:at + 1]), " ".join(words[at + 1:at + 2])
-    if said not in _STOP and not (at and said == "التوقف"):
-        return False
-    return said not in _STOPS_ITS_NOUN or not follows.startswith("ال") or follows in _STILL_US | _COURTESY
-
-
 def opts_out(text: str) -> bool:
     """Honor a refusal even if the account's normal trigger is missing."""
-    words = [word for word in _words(text) if not word.startswith("@")]
-    message = " " + " ".join(words) + " "
-    return _says_stop(words) or any(" " + phrase + " " in message for phrase in _REFUSALS)
+    message = " " + " ".join(word for word in _words(text) if not word.startswith("@")) + " "
+    message = _WHY_NOT.sub("", _JOINED_NOT.sub(r" لا \1", message))
+    words = _COURTESY.sub("", message).split()
+    if words and words[0] in _STOP_ALONE and (
+            len(words) == 1 or words[1] in _STOP_GOES_ON or " ".join(words[1:3]) in _STOP_GOES_ON):
+        return True
+    return bool(words and words[0] in _STOP) or any(" " + phrase + " " in message for phrase in _REFUSALS)
 
 
-def asks_for_reply(text: str, handle: str) -> bool:
+def _asks_for_reply(text: str, handle: str) -> bool:
     """Conservative subset of summons. A tag, a quote or a bystander's request alone never qualifies."""
     account = "@" + handle.lstrip("@").casefold()
     words = _words(text)
@@ -81,7 +78,7 @@ def asks_for_reply(text: str, handle: str) -> bool:
     return any(request.startswith(phrase + " ") for phrase in _REQUESTS)
 
 
-def recipient_key(account_id: str, author_id: str) -> str:
+def _recipient_key(account_id: str, author_id: str) -> str:
     """Account-specific suppression key with no handle or message content."""
     if not all(s.isascii() and s.isdigit() and len(s) <= 20 for s in (account_id, author_id)):
         return ""
@@ -92,9 +89,9 @@ def mention_facts(tweet: dict[str, Any], *, account_id: str, handle: str) -> dic
     """Use only the inbound X resource, never the surrounding transcript."""
     from kazma_core.x_api.context import source_text
 
-    key = recipient_key(account_id, str(tweet.get("author_id") or ""))
+    key = _recipient_key(account_id, str(tweet.get("author_id") or ""))
     return {"account_id": account_id, "recipient": key,
-            "requested": bool(key and asks_for_reply(source_text(tweet), handle))}
+            "requested": bool(key and _asks_for_reply(source_text(tweet), handle))}
 
 
 def recipient_facts(record: Any) -> dict[str, Any]:
@@ -117,7 +114,7 @@ def reply_hold(facts: dict[str, Any], *, automatic: bool) -> str:
     """Check at drafting and immediately before sending. Missing proof cannot allow
     auto, and a person's approval cannot stand in for a recipient nobody knows."""
     from kazma_core.x_api.config import get_x_config
-    from kazma_core.x_api.governance import REASONS, load_policy
+    from kazma_core.x_api.governance import REASONS, load_policy, unreadable_errors
     from kazma_core.x_api.reply_store import get_reply_store
 
     try:
@@ -135,7 +132,7 @@ def reply_hold(facts: dict[str, Any], *, automatic: bool) -> str:
         if policy.permission_account != account or not policy.disclosure_confirmed:
             return REASONS["permission"]
         return ""
-    except Exception:
+    except unreadable_errors():
         logger.warning("Could not check X reply permissions", exc_info=True)
         return REASONS["permission_unknown"]
 
@@ -153,7 +150,7 @@ def dispatch_hold(record: Any, *, automatic: bool) -> str:
     reason = reply_hold(recipient_facts(record), automatic=automatic)
     if reason or not automatic:
         return reason
-    if not asks_for_reply(record.summon_text, get_x_config().verified_username):
+    if not _asks_for_reply(record.summon_text, get_x_config().verified_username):
         return REASONS["intent"]
     ids = decision.get("subject_ids")
     held = hold_reason(Action(automatic_reply=True, subjects=tuple(ids) if isinstance(ids, list) else ()))

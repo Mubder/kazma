@@ -13,11 +13,12 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
+from kazma_core.db.pg_helpers import store_errors
 from kazma_core.errors import described_error, refused_sentence, validation_error
 from kazma_core.settings_validation import SettingRejected
 from kazma_core.x_api.campaign import Campaign
 from kazma_core.x_api.editorial import NoteChoice
-from kazma_core.x_api.governance import Controls, PolicyConflict, load_policy, save_policy
+from kazma_core.x_api.governance import Controls, PolicyConflict, save_policy
 from kazma_core.x_api.passages import PassageChoice
 from pydantic import BaseModel, Field
 
@@ -183,6 +184,7 @@ def _status_payload() -> dict[str, Any]:
     from kazma_core.spaces.scope import OWNER_SPACE_ID
     from kazma_core.x_api.ai_budget import budget_status
     from kazma_core.x_api.config import get_x_config
+    from kazma_core.x_api.governance import load_policy
     from kazma_core.x_api.ledger import get_ledger
     from kazma_core.x_api.publication_store import get_publication_store
 
@@ -266,7 +268,7 @@ async def x_post_metrics(body: _MetricsBody) -> JSONResponse:
     except XApiError as exc:
         code = "denied" if exc.status in (401, 403) else "unavailable"
         return JSONResponse({"ok": False, "code": code}, status_code=409)
-    except Exception as exc:
+    except store_errors() as exc:
         return _safe_error(exc)
 
 
@@ -276,7 +278,7 @@ def x_briefing() -> JSONResponse:
 
     try:
         return JSONResponse({"ok": True, "briefing": briefing()})
-    except Exception as exc:
+    except store_errors() as exc:
         return _safe_error(exc)
 
 
@@ -306,7 +308,7 @@ def x_governance(body: _ControlUpdate) -> JSONResponse:
     except PolicyConflict:
         return JSONResponse({"ok": False, "code": "conflict", "error": "Refresh X controls before saving."},
                             status_code=409)
-    except Exception as exc:
+    except store_errors() as exc:
         logger.warning("Could not save X publishing controls", exc_info=True)
         return _safe_error(exc)
     return JSONResponse({"ok": True, "governance": policy.model_dump()})
@@ -402,17 +404,16 @@ async def x_preview(body: XPreviewBody) -> JSONResponse:
         cfg = await asyncio.to_thread(get_x_config)
         text = body.text or ""
         from kazma_core.x_api.capabilities import public_char_cap
-        from kazma_core.x_api.thread_split import split_thread
+        from kazma_core.x_api.thread_split import SplitRefused, split_thread
 
         cap = await asyncio.to_thread(public_char_cap, cfg.max_chars)
         if body.split_numbering:
             try:
                 pieces = await asyncio.to_thread(split_thread, text, maximum=cap, numbering=body.split_numbering)
-            except ValueError as exc:
-                code = str(exc)
-                if code not in {"too_short", "too_many", "unbreakable", "invalid_text"}:
-                    code = "invalid_text"
-                return JSONResponse({"ok": False, "code": code, "error": "Cannot split this text."}, status_code=422)
+            except SplitRefused as exc:
+                return JSONResponse({"ok": False, "code": exc.code, "error": "Cannot split this text."}, status_code=422)
+            except ValueError:
+                return JSONResponse({"ok": False, "code": "invalid_text", "error": "Cannot split this text."}, status_code=422)
             return JSONResponse({"ok": True, "segments": pieces, "max_chars": cap})
         decision = await asyncio.to_thread(evaluate_post, text, cfg=cfg, reply_to_id=body.reply_to_id or "")
         from kazma_core.x_api.text_length import validate_text
@@ -493,7 +494,7 @@ def x_source_passages(library: str = "", subject_id: str = "", offset: int = 0) 
         return JSONResponse({"ok": True, **page}, headers={"Cache-Control": "no-store"})
     except ReferenceUnreadable:
         return JSONResponse({"ok": False, "code": "source_unavailable"}, status_code=404)
-    except Exception as exc:
+    except store_errors() as exc:
         return _safe_error(exc)
 
 
@@ -652,7 +653,7 @@ async def x_upload_image(body: _XMediaBody) -> JSONResponse:
         result = await upload(cfg, data, media_type=mime, category="tweet_image", alt_text=body.alt_text)
     except XApiError as exc:
         return JSONResponse({"ok": False, "code": exc.outcome, "retry_allowed": False}, status_code=409)
-    except Exception as exc:
+    except store_errors() as exc:
         return _safe_error(exc)
     return JSONResponse({"ok": True, "media_id": result["media_id"], "expires_at": result["expires_at"]})
 

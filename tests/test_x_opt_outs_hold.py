@@ -24,7 +24,7 @@ from kazma_core.x_api import mentions_fire
 from kazma_core.x_api import reply as reply_mod
 from kazma_core.x_api.client import XApiError, XClient
 from kazma_core.x_api.config import XConfig, XCredentials
-from kazma_core.x_api.consent import asks_for_reply, opts_out, recipient_key
+from kazma_core.x_api.consent import _asks_for_reply, _recipient_key, opts_out
 from kazma_core.x_api.governance import REASONS
 from kazma_core.x_api.reply_store import reset_reply_store
 from kazma_core.x_api.stance import MODE_AUTO, MODE_DRAFT, SUMMON_ANYONE, ReplyConfig, Subject
@@ -145,7 +145,7 @@ async def approve(x, ident):
 
 
 def suppressed(x, author: str = SAM) -> bool:
-    return x.store.is_suppressed(recipient_key(ACCOUNT, author))
+    return x.store.is_suppressed(_recipient_key(ACCOUNT, author))
 
 
 # ── the first attempt ended without a decision ────────────────────────────
@@ -227,7 +227,7 @@ async def _stored_before(x, ident: str, text: str = "@KazmaAI please explain Har
 
 async def test_an_older_conversation_reads_its_author_again_before_it_is_sent(x):
     asked = await _stored_before(x, x.say(at(10), "@KazmaAI please explain Harbor"))
-    x.store.suppress(recipient_key(ACCOUNT, SAM))
+    x.store.suppress(_recipient_key(ACCOUNT, SAM))
     refused = await approve(x, asked)
     assert not refused.ok and refused.reason == REASONS["opt_out"]
     assert x.lookups == [asked] and x.posted == []
@@ -261,7 +261,7 @@ async def test_a_stop_filed_for_the_account_connected_before_is_looked_up_again(
     await poll(x)
     x.account = replace(x.account, account_id="404")
     assert (await reply_mod.retry_summon(asked)).action == "awaiting_approval"
-    x.store.suppress(recipient_key("404", SAM))
+    x.store.suppress(_recipient_key("404", SAM))
     refused = await approve(x, asked)
     assert not refused.ok and refused.reason == REASONS["opt_out"]
     assert x.lookups == [asked] and x.posted == []
@@ -318,7 +318,7 @@ async def test_the_roast_command_keeps_the_author_and_the_whole_post(x, monkeypa
     assert await _try_x_command(message, store, SimpleNamespace(send=send, adapters=[]), "gw-tg-42")
     assert captured, sent
     assert captured["parent_text"] == "Harbor is open all night"
-    assert captured["recipient_facts"]["recipient"] == recipient_key(ACCOUNT, SAM)
+    assert captured["recipient_facts"]["recipient"] == _recipient_key(ACCOUNT, SAM)
 
 
 # ── what counts as stop, in both languages ────────────────────────────────
@@ -339,6 +339,8 @@ SAME_MEANING = [
     ("do not reply", "لاترد", True),
     ("please don't reply to me", "من فضلك لاترد علي", True),
     ("please do not reply", "لو سمحت لا ترد", True),
+    ("why don't you reply to me?", "ليش لاترد علي؟", False),
+    ("please stop replying", "الرجاء التوقف عن الرد", True),
     ("how do I stop the notifications?", "كيف أوقف التنبيهات؟", False),
     ("please explain how to stop the notifications", "من فضلك اشرح لي كيف أوقف التنبيهات", False),
     ("the app stopped working", "توقف التطبيق عن العمل", False),
@@ -402,7 +404,7 @@ def test_the_whole_post_decides_whether_a_reply_was_asked_for():
 
     long = {"author_id": SAM, "text": "@KazmaAI please explain…",
             "note_tweet": {"text": "@KazmaAI please explain, or do not reply"}}
-    assert asks_for_reply(long["text"], "KazmaAI")
+    assert _asks_for_reply(long["text"], "KazmaAI")
     assert not mention_facts(long, account_id=ACCOUNT, handle="KazmaAI")["requested"]
 
 

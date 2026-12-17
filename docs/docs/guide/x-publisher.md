@@ -460,7 +460,7 @@ a different machine cannot know about later opt-outs from an unavailable
 installation. Reconcile those records before resuming replies.
 
 عند استعادة نسخة احتياطية شاملة أو استيراد حزمة ترحيل فوق تثبيت قائم،
-يحتفظ كاظمة بطلبات إيقاف الردود الأحدث في مساحاتها الأصلية. إذا لم يتوفر
+يحتفظ كاظمه بطلبات إيقاف الردود الأحدث في مساحاتها الأصلية. إذا لم يتوفر
 التثبيت الأصلي، فراجع طلبات الإيقاف اللاحقة قبل استئناف الردود.
 
 In **Activity**, a publishing control can record a hold before there is

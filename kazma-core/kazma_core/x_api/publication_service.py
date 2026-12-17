@@ -14,7 +14,7 @@ from typing import Any
 from kazma_core.x_api.account_binding import credential_revision, record_account
 from kazma_core.x_api.client import XApiError, XWriteHeld
 from kazma_core.x_api.config import XConfig
-from kazma_core.x_api.governance import REASONS, record_hold
+from kazma_core.x_api.governance import REASONS, record_hold, unreadable_errors
 from kazma_core.x_api.ownership import x_tenant_id
 from kazma_core.x_api.publication_store import (
     PublicationConflictError,
@@ -589,11 +589,180 @@ def _result(row: dict[str, Any], *, repair_needed: bool = False) -> tuple[bool, 
         "repair_needed": repair_needed}
 
 
-async def _dispatch_operation(ident: str, *, cfg: XConfig | None = None) -> tuple[bool, dict[str, Any]]:
-    """An operation identity and exact account binding precede every network write."""
-    from kazma_core.x_api.governance import action_for, hold_reason
+async def _settled(store: Any, ident: str, tenant: str) -> tuple[bool, dict[str, Any]]:
+    """Bring the views up to date, then answer with the operation as stored."""
+    await asyncio.to_thread(_project_pending)
+    return _result(await asyncio.to_thread(store.get, ident, tenant_id=tenant))
+
+
+async def _hold_unclaimed(store: Any, ident: str, tenant: str, reason: str) -> tuple[bool, dict[str, Any]]:
+    """Stop an operation nothing has claimed. A booking waits for review."""
+    await asyncio.to_thread(store.hold, ident, tenant_id=tenant, reason=reason)
+    return await _settled(store, ident, tenant)
+
+
+async def _end_claim(store: Any, ident: str, tenant: str, owner: str, *, reason: str, outcome: str = "not_sent",
+                     **how: Any) -> tuple[bool, dict[str, Any]]:
+    """End this claim without a confirmed post: not sent, refused, or unknown."""
+    await asyncio.to_thread(store.fail, ident, owner=owner, outcome=outcome, reason=reason, **how)
+    return await _settled(store, ident, tenant)
+
+
+async def _check_before_claim(store: Any, row: dict[str, Any], tenant: str, action: Any,
+                              cfg: XConfig | None) -> XConfig | tuple[bool, dict[str, Any]]:
+    """The controls, the booked time, the account, the schedule switch, then
+    the posting policy. Answers the account to send as, or the result when one
+    of them stopped the operation: nothing is claimed then."""
+    from kazma_core.x_api.governance import hold_reason
     from kazma_core.x_api.policy import evaluate_delete, evaluate_post
     from kazma_core.x_api.schedule import x_schedule_enabled
+
+    ident = row["id"]
+    held = await asyncio.to_thread(hold_reason, action, stage="claim", operation_id=ident)
+    if held:
+        return await _hold_unclaimed(store, ident, tenant, held)
+    if row["origin"] == "schedule" and time.time() - row["due_at"] > 300:
+        reason = await asyncio.to_thread(record_hold, REASONS["missed_time"], "claim", ident)
+        return await _hold_unclaimed(store, ident, tenant, reason)
+    cfg = cfg or await asyncio.to_thread(_config)
+    if not cfg.account_id or row["account_id"] != cfg.account_id or row["credential_revision"] != credential_revision(cfg.credentials):
+        reason = await asyncio.to_thread(record_hold, REASONS["identity_changed"], "claim", ident)
+        return await _hold_unclaimed(store, ident, tenant, reason)
+    if row["origin"] == "schedule" and not x_schedule_enabled():
+        reason = await asyncio.to_thread(record_hold, REASONS["schedule_off"], "claim", ident)
+        return False, {"posted": False, "operation_id": ident, "outcome": "not_sent", "error": reason}
+    policy = await asyncio.to_thread(evaluate_delete, cfg=cfg) if row["kind"] == "delete" else await asyncio.to_thread(
+        evaluate_post, row["text"], cfg=cfg, reply_to_id=row["reply_to_id"], check_history=False)
+    if not policy.allow:
+        await asyncio.to_thread(record_hold, REASONS["post_policy"], "claim", ident)
+        return await _hold_unclaimed(store, ident, tenant, policy.reason)
+    return cfg
+
+
+async def _reply_hold_before_send(row: dict[str, Any], *, automatic: bool) -> str:
+    """Why the stored reply behind this claim may not be sent, or empty when it may."""
+    from kazma_core.x_api.approval import binding_hold, evidence_binding_hold
+    from kazma_core.x_api.reply_store import get_reply_store
+
+    replies = await asyncio.to_thread(get_reply_store)
+    rec = await asyncio.to_thread(replies.get, json.loads(row["metadata"])["summon_id"])
+    hold = REASONS["claim"] if rec is None else await asyncio.to_thread(binding_hold, rec.decision.get("approval_basis"))
+    if not hold:
+        hold = await asyncio.to_thread(evidence_binding_hold, rec.decision)
+    if not hold:
+        from kazma_core.x_api.consent import dispatch_hold
+
+        hold = await asyncio.to_thread(dispatch_hold, rec, automatic=automatic)
+    return hold
+
+
+async def _post_hold_before_send(store: Any, row: dict[str, Any], tenant: str, owner: str,
+                                 live: XConfig) -> tuple[str, str]:
+    """The posting policy and the caps, read again for a claimed post or repost:
+    the category and the reason it may not be sent, both empty when it may."""
+    from kazma_core.x_api.policy import evaluate_post
+
+    ident = row["id"]
+    policy_ok = True
+    reason = REASONS["claim"]
+    code = "claim"
+    if row["kind"] == "post":
+        live_policy = await asyncio.to_thread(
+            evaluate_post, row["text"], cfg=live, reply_to_id=row["reply_to_id"], check_history=False)
+        policy_ok = bool(live_policy.allow)
+        if not live_policy.allow:
+            code = "post_policy"
+            reason = live_policy.reason
+    try:
+        caps_ok = await asyncio.to_thread(store.validate_claim_caps, ident, tenant_id=tenant, owner=owner,
+                                         max_day=live.max_posts_per_day, max_month=live.max_posts_per_month,
+                                         reply_limits=await asyncio.to_thread(_reply_limits) if json.loads(row["metadata"]).get("summon_id") else {})
+    except PublicationPolicyError as exc:
+        caps_ok = False
+        code = "reservation"
+        reason = str(exc)
+    return ("", "") if policy_ok and caps_ok else (code, reason)
+
+
+async def _check_before_send(store: Any, row: dict[str, Any], tenant: str, owner: str, action: Any,
+                             cfg: XConfig) -> tuple[bool, dict[str, Any]] | None:
+    """Everything read again on the owned claim, immediately before X is asked:
+    the sources, the audience, the account, the reply, the policy and caps,
+    then the controls last. Answers the result when the claim was ended here,
+    and raises ``XWriteHeld`` for a hold the caller ends."""
+    from kazma_core.x_api.governance import hold_reason
+
+    ident = row["id"]
+    # Re-read live posting policy after claim, immediately before dispatch.
+    live = await asyncio.to_thread(_config)
+    from kazma_core.x_api.references import source_review_hold
+
+    metadata = json.loads(row["metadata"])
+    stale = await asyncio.to_thread(source_review_hold, metadata.get("source_review"))
+    if stale:
+        raise XWriteHeld(await asyncio.to_thread(record_hold, stale, "dispatch", ident))
+    expected_audience = metadata.get("expected_audience")
+    if expected_audience and expected_audience != live.audience:
+        raise XWriteHeld(await asyncio.to_thread(record_hold, REASONS["audience"], "dispatch", ident))
+    if not live.can_post() or (live.account_id and live.account_id != cfg.account_id) or credential_revision(live.credentials) != credential_revision(cfg.credentials):
+        reason = await asyncio.to_thread(record_hold, REASONS["identity_changed"], "dispatch", ident)
+        return await _end_claim(store, ident, tenant, owner, reason=reason)
+    if row["kind"] in ("post", "repost"):
+        if row["kind"] == "post" and json.loads(row["metadata"]).get("summon_id"):
+            hold = await _reply_hold_before_send(row, automatic=action.automatic_reply)
+            if hold:
+                await asyncio.to_thread(record_hold, hold, "reply", ident)
+                return await _end_claim(store, ident, tenant, owner, reason=hold)
+        code, reason = await _post_hold_before_send(store, row, tenant, owner, live)
+        if code:
+            await asyncio.to_thread(record_hold, REASONS[code], "dispatch", ident)
+            return await _end_claim(store, ident, tenant, owner, reason=reason)
+    held = await asyncio.to_thread(hold_reason, action, stage="dispatch", operation_id=ident)
+    if held:
+        raise XWriteHeld(held)
+    return None
+
+
+def _retry_at(exc: XApiError, row: dict[str, Any], attempts: int) -> float | None:
+    """When a booked post X did not take is tried again, or None for never."""
+    from kazma_core.x_api.scheduled_fire import _parse_retry_wait
+
+    defer = time.time() + _parse_retry_wait(exc) if exc.status == 429 and row["origin"] == "schedule" and attempts < 8 else None
+    if (defer is None and exc.outcome == "not_sent" and row["origin"] == "schedule"
+            and attempts < _NOT_SENT_ATTEMPTS):
+        # Provably unsent (the connection never opened): try again in a
+        # minute, a bounded number of times, inside the missed-fire window.
+        # It became failed_permanent at once (Scheduled audit SCH-E13).
+        defer = time.time() + _NOT_SENT_RETRY_S
+    return defer
+
+
+async def _record_sent(store: Any, row: dict[str, Any], tenant: str, owner: str, tweet_id: str) -> tuple[bool, dict[str, Any]]:
+    """Store X's confirmation of a send that has happened. Never sends."""
+    ident = row["id"]
+    try:
+        confirmed = await asyncio.to_thread(store.confirm, ident, owner=owner, tweet_id=tweet_id)
+    except Exception:
+        logger.exception("[x-publication] X confirmed %s but operation %s needs durable-result repair", tweet_id, ident)
+        confirmed = False
+    if not confirmed:
+        # No second send. Preserve the known result for the caller even when the
+        # DB refused its confirmation; API audit can assist later reconciliation.
+        field = "deleted" if row["kind"] == "delete" else "posted"
+        return True, {field: True, "operation_id": ident, "tweet_id": tweet_id, "text": row["text"],
+                      "url": f"https://x.com/i/web/status/{tweet_id}", "outcome": "confirmed", "repair_needed": True}
+    repair = await asyncio.to_thread(_project_pending)
+    return _result(await asyncio.to_thread(store.get, ident, tenant_id=tenant), repair_needed=bool(repair["failed"]))
+
+
+async def _dispatch_operation(ident: str, *, cfg: XConfig | None = None) -> tuple[bool, dict[str, Any]]:
+    """An operation identity and exact account binding precede every network write.
+
+    The order is the safety: check, claim (stored as sending before any
+    request), check again on the claim, send once, store the result. The
+    steps below are functions so each can be read; none may move past another.
+    """
+    from kazma_core.x_api.governance import action_for
 
     tenant = await asyncio.to_thread(x_tenant_id)  # a settings read (audit 2026-10-26 AUD-111)
     store = await asyncio.to_thread(get_publication_store)
@@ -610,32 +779,10 @@ async def _dispatch_operation(ident: str, *, cfg: XConfig | None = None) -> tupl
         ok, result = _result(row, repair_needed=bool(repair.get("failed")))
         return ok, {**result, "replayed": True}
     action = action_for(row)
-    held = await asyncio.to_thread(hold_reason, action, stage="claim", operation_id=ident)
-    if held:
-        await asyncio.to_thread(store.hold, ident, tenant_id=tenant, reason=held)
-        await asyncio.to_thread(_project_pending)
-        return _result(await asyncio.to_thread(store.get, ident, tenant_id=tenant))
-    if row["origin"] == "schedule" and time.time() - row["due_at"] > 300:
-        reason = await asyncio.to_thread(record_hold, REASONS["missed_time"], "claim", ident)
-        await asyncio.to_thread(store.hold, ident, tenant_id=tenant, reason=reason)
-        await asyncio.to_thread(_project_pending)
-        return _result(await asyncio.to_thread(store.get, ident, tenant_id=tenant))
-    cfg = cfg or await asyncio.to_thread(_config)
-    if not cfg.account_id or row["account_id"] != cfg.account_id or row["credential_revision"] != credential_revision(cfg.credentials):
-        reason = await asyncio.to_thread(record_hold, REASONS["identity_changed"], "claim", ident)
-        await asyncio.to_thread(store.hold, ident, tenant_id=tenant, reason=reason)
-        await asyncio.to_thread(_project_pending)
-        return _result(await asyncio.to_thread(store.get, ident, tenant_id=tenant))
-    if row["origin"] == "schedule" and not x_schedule_enabled():
-        reason = await asyncio.to_thread(record_hold, REASONS["schedule_off"], "claim", ident)
-        return False, {"posted": False, "operation_id": ident, "outcome": "not_sent", "error": reason}
-    policy = await asyncio.to_thread(evaluate_delete, cfg=cfg) if row["kind"] == "delete" else await asyncio.to_thread(
-        evaluate_post, row["text"], cfg=cfg, reply_to_id=row["reply_to_id"], check_history=False)
-    if not policy.allow:
-        await asyncio.to_thread(record_hold, REASONS["post_policy"], "claim", ident)
-        await asyncio.to_thread(store.hold, ident, tenant_id=tenant, reason=policy.reason)
-        await asyncio.to_thread(_project_pending)
-        return _result(await asyncio.to_thread(store.get, ident, tenant_id=tenant))
+    checked = await _check_before_claim(store, row, tenant, action, cfg)
+    if isinstance(checked, tuple):
+        return checked
+    cfg = checked
     owner = uuid.uuid4().hex
     try:
         claimed = await asyncio.to_thread(store.claim, ident, owner=owner, tenant_id=tenant, account_id=cfg.account_id,
@@ -643,75 +790,15 @@ async def _dispatch_operation(ident: str, *, cfg: XConfig | None = None) -> tupl
             reply_limits=await asyncio.to_thread(_reply_limits) if json.loads(row["metadata"]).get("summon_id") else {})
     except PublicationPolicyError as exc:
         await asyncio.to_thread(record_hold, REASONS["reservation"], "claim", ident)
-        await asyncio.to_thread(store.hold, ident, tenant_id=tenant, reason=str(exc))
-        await asyncio.to_thread(_project_pending)
-        return _result(await asyncio.to_thread(store.get, ident, tenant_id=tenant))
+        return await _hold_unclaimed(store, ident, tenant, str(exc))
     if claimed is None:
         ok, result = _result(await asyncio.to_thread(store.get, ident, tenant_id=tenant))
         return ok, {**result, "replayed": True}
     client = _client(cfg)
     try:
-        # Re-read live posting policy after claim, immediately before dispatch.
-        live = await asyncio.to_thread(_config)
-        from kazma_core.x_api.references import source_review_hold
-
-        metadata = json.loads(row["metadata"])
-        stale = await asyncio.to_thread(source_review_hold, metadata.get("source_review"))
-        if stale:
-            raise XWriteHeld(await asyncio.to_thread(record_hold, stale, "dispatch", ident))
-        expected_audience = metadata.get("expected_audience")
-        if expected_audience and expected_audience != live.audience:
-            raise XWriteHeld(await asyncio.to_thread(record_hold, REASONS["audience"], "dispatch", ident))
-        if not live.can_post() or (live.account_id and live.account_id != cfg.account_id) or credential_revision(live.credentials) != credential_revision(cfg.credentials):
-            reason = await asyncio.to_thread(record_hold, REASONS["identity_changed"], "dispatch", ident)
-            await asyncio.to_thread(store.fail, ident, owner=owner, outcome="not_sent", reason=reason)
-            await asyncio.to_thread(_project_pending)
-            return _result(await asyncio.to_thread(store.get, ident, tenant_id=tenant))
-        if row["kind"] in ("post", "repost"):
-            if row["kind"] == "post" and json.loads(row["metadata"]).get("summon_id"):
-                from kazma_core.x_api.approval import binding_hold, evidence_binding_hold
-                from kazma_core.x_api.reply_store import get_reply_store
-
-                replies = await asyncio.to_thread(get_reply_store)
-                rec = await asyncio.to_thread(replies.get, json.loads(row["metadata"])["summon_id"])
-                hold = REASONS["claim"] if rec is None else await asyncio.to_thread(binding_hold, rec.decision.get("approval_basis"))
-                if not hold:
-                    hold = await asyncio.to_thread(evidence_binding_hold, rec.decision)
-                if not hold:
-                    from kazma_core.x_api.consent import dispatch_hold
-
-                    hold = await asyncio.to_thread(dispatch_hold, rec, automatic=action.automatic_reply)
-                if hold:
-                    await asyncio.to_thread(record_hold, hold, "reply", ident)
-                    await asyncio.to_thread(store.fail, ident, owner=owner, outcome="not_sent", reason=hold)
-                    await asyncio.to_thread(_project_pending)
-                    return _result(await asyncio.to_thread(store.get, ident, tenant_id=tenant))
-            policy_ok = True
-            reason = REASONS["claim"]
-            code = "claim"
-            if row["kind"] == "post":
-                live_policy = await asyncio.to_thread(
-                    evaluate_post, row["text"], cfg=live, reply_to_id=row["reply_to_id"], check_history=False)
-                policy_ok = bool(live_policy.allow)
-                if not live_policy.allow:
-                    code = "post_policy"
-                    reason = live_policy.reason
-            try:
-                caps_ok = await asyncio.to_thread(store.validate_claim_caps, ident, tenant_id=tenant, owner=owner,
-                                                 max_day=live.max_posts_per_day, max_month=live.max_posts_per_month,
-                                                 reply_limits=await asyncio.to_thread(_reply_limits) if json.loads(row["metadata"]).get("summon_id") else {})
-            except PublicationPolicyError as exc:
-                caps_ok = False
-                code = "reservation"
-                reason = str(exc)
-            if not policy_ok or not caps_ok:
-                await asyncio.to_thread(record_hold, REASONS[code], "dispatch", ident)
-                await asyncio.to_thread(store.fail, ident, owner=owner, outcome="not_sent", reason=reason)
-                await asyncio.to_thread(_project_pending)
-                return _result(await asyncio.to_thread(store.get, ident, tenant_id=tenant))
-        held = await asyncio.to_thread(hold_reason, action, stage="dispatch", operation_id=ident)
-        if held:
-            raise XWriteHeld(held)
+        stopped = await _check_before_send(store, row, tenant, owner, action, cfg)
+        if stopped is not None:
+            return stopped
         tweet_id = await _send(client, row)
         if not tweet_id.isascii() or not tweet_id.isdigit():
             raise XApiError("X returned no valid confirmation identifier; verify on X before any resend.", outcome="unknown")
@@ -720,41 +807,15 @@ async def _dispatch_operation(ident: str, *, cfg: XConfig | None = None) -> tupl
         await asyncio.shield(asyncio.to_thread(_project_pending))
         raise
     except XWriteHeld as exc:
-        await asyncio.to_thread(store.fail, ident, owner=owner, outcome="not_sent", reason=str(exc),
-                                review=action.scheduled)
-        await asyncio.to_thread(_project_pending)
-        return _result(await asyncio.to_thread(store.get, ident, tenant_id=tenant))
+        return await _end_claim(store, ident, tenant, owner, reason=str(exc), review=action.scheduled)
     except XApiError as exc:
-        from kazma_core.x_api.scheduled_fire import _parse_retry_wait
-
-        defer = time.time() + _parse_retry_wait(exc) if exc.status == 429 and row["origin"] == "schedule" and claimed["attempts"] < 8 else None
-        if (defer is None and exc.outcome == "not_sent" and row["origin"] == "schedule"
-                and claimed["attempts"] < _NOT_SENT_ATTEMPTS):
-            # Provably unsent (the connection never opened): try again in a
-            # minute, a bounded number of times, inside the missed-fire window.
-            # It became failed_permanent at once (Scheduled audit SCH-E13).
-            defer = time.time() + _NOT_SENT_RETRY_S
-        await asyncio.to_thread(store.fail, ident, owner=owner, outcome=exc.outcome, reason=str(exc), defer_until=defer)
-        await asyncio.to_thread(_project_pending)
-        return _result(await asyncio.to_thread(store.get, ident, tenant_id=tenant))
+        return await _end_claim(store, ident, tenant, owner, reason=str(exc), outcome=exc.outcome,
+                                defer_until=_retry_at(exc, row, claimed["attempts"]))
     except Exception:
         logger.exception("[x-publication] send outcome unknown for %s", ident)
-        await asyncio.to_thread(store.fail, ident, owner=owner, outcome="unknown", reason="X request failed. Details are in the server log. Verify on X before any resend.")
-        await asyncio.to_thread(_project_pending)
-        return _result(await asyncio.to_thread(store.get, ident, tenant_id=tenant))
-    try:
-        confirmed = await asyncio.to_thread(store.confirm, ident, owner=owner, tweet_id=tweet_id)
-    except Exception:
-        logger.exception("[x-publication] X confirmed %s but operation %s needs durable-result repair", tweet_id, ident)
-        confirmed = False
-    if not confirmed:
-        # No second send. Preserve the known result for the caller even when the
-        # DB refused its confirmation; API audit can assist later reconciliation.
-        field = "deleted" if row["kind"] == "delete" else "posted"
-        return True, {field: True, "operation_id": ident, "tweet_id": tweet_id, "text": row["text"],
-                      "url": f"https://x.com/i/web/status/{tweet_id}", "outcome": "confirmed", "repair_needed": True}
-    repair = await asyncio.to_thread(_project_pending)
-    return _result(await asyncio.to_thread(store.get, ident, tenant_id=tenant), repair_needed=bool(repair["failed"]))
+        return await _end_claim(store, ident, tenant, owner, outcome="unknown",
+                                reason="X request failed. Details are in the server log. Verify on X before any resend.")
+    return await _record_sent(store, row, tenant, owner, tweet_id)
 
 
 def _studio_review_problem(meta: dict[str, Any], cfg: XConfig, text: str) -> str:
@@ -1086,7 +1147,7 @@ async def _retain_reply_history() -> None:
     try:
         replies = await asyncio.to_thread(get_reply_store)
         tenants = await asyncio.to_thread(replies.history_tenants)
-    except Exception:
+    except unreadable_errors():
         logger.warning("Could not check X reply history retention", exc_info=True)
         return
     for tenant in tenants:
@@ -1099,7 +1160,7 @@ async def _retain_reply_history() -> None:
                     linked = await asyncio.to_thread(lambda: DatasetStore().expire_linked_cases())
                     if linked:
                         logger.info("Expired %d linked X evaluation cases", linked)
-        except Exception:
+        except unreadable_errors():
             logger.warning("Could not expire X history in a Space", exc_info=True)
 
 

@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from kazma_core.db.pg_helpers import store_errors
 from kazma_core.x_api.ownership import x_config_key
 
 logger = logging.getLogger(__name__)
@@ -52,7 +53,8 @@ class Controls(BaseModel):
             raise ValueError("Choose distinct X subject identifiers.")
         try:
             ZoneInfo(self.zone)
-        except (ZoneInfoNotFoundError, ValueError) as exc:
+        except (ZoneInfoNotFoundError, OSError, ValueError) as exc:
+            # "America" is a folder of zones: opening it is refused by the system.
             raise ValueError("Choose a known time zone.") from exc
         if bool(self.quiet_start) != bool(self.quiet_end) or (self.quiet_start and self.quiet_start == self.quiet_end):
             raise ValueError("Quiet hours require two different times.")
@@ -80,6 +82,18 @@ class Policy(Controls):
 
 class PolicyConflict(ValueError):
     """The form was opened against an older policy."""
+
+
+def unreadable_errors() -> tuple[type[BaseException], ...]:
+    """What reading a saved control, booking or decision back can raise.
+
+    The store's own errors, then a value that is there but not as written: a
+    missing key or row (``LookupError``), a list where a mapping belongs
+    (``AttributeError``), a time no clock can show (``ArithmeticError``). A
+    check that catches these refuses the write. Anything else is a mistake in
+    the code: it is raised, and no write follows that either.
+    """
+    return (*store_errors(), LookupError, AttributeError, ArithmeticError)
 
 
 def load_policy() -> Policy:
@@ -286,7 +300,7 @@ def record_hold(reason: str, stage: str, operation_id: str = "") -> str:
 def hold_reason(action: Action, *, stage: str = "", operation_id: str = "") -> str:
     try:
         code = decide(load_policy(), action, now=time.time())
-    except Exception:
+    except unreadable_errors():
         logger.warning("Could not verify X publishing controls", exc_info=True)
         code = "unavailable"
     reason = REASONS[code] if code else ""
@@ -351,6 +365,6 @@ def _transport_problem(signed_revision: str) -> str:
             return REASONS["unavailable"]
         return (binding_hold(record.decision.get("approval_basis")) or evidence_binding_hold(record.decision)
                 or dispatch_hold(record, automatic=action.automatic_reply))
-    except Exception:
+    except unreadable_errors():
         logger.warning("Could not verify X write permission", exc_info=True)
         return REASONS["unavailable"]

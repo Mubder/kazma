@@ -340,7 +340,7 @@
           <bdi x-text="subjectsError"></bdi>
           <button type="button" class="btn btn-secondary btn-sm" @click="loadSubjects()">{{ t('common.retry') }}</button>
         </div>
-        <a class="btn btn-secondary btn-sm" href="/settings?tab=x&amp;setup=sources" x-show="!draftLibraries.length">{{ t('x_studio.approve_library') }}</a>
+        <a class="btn btn-secondary btn-sm" href="/settings?tab=x&amp;setup=sources" x-show="subjectsLoaded && !draftLibraries.length" x-cloak>{{ t('x_studio.approve_library') }}</a>
         <div x-show="draftLibraries.length">
           <label for="xs-library">{{ t('x_studio.approved_library') }}</label>
           <select id="xs-library" class="form-select" :disabled="generateBusy" x-model="sourceLibrary" @change="readSourcePage($event.target.value)">
@@ -357,7 +357,7 @@
         <p role="status" x-show="sourceBusy">{{ t('common.loading') }}</p>
         <template x-if="sourcePage">
           <div>
-            <p x-show="!sourcePage.passages.length">{{ t('x_studio.no_passages') }}</p>
+            <p x-show="!sourceBusy && !sourceError && !sourcePage.passages.length">{{ t('x_studio.no_passages') }}</p>
             <template x-for="p in sourcePage.passages" :key="p.digest">
               <details class="xs-source">
                 <summary>
