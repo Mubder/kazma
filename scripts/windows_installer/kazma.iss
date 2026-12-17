@@ -146,7 +146,7 @@ begin
       'of all in Arabic, and shows more unrelated ones beside them. You can change it later in Settings ' +
       '→ Memory → Model size; the memories kept by then are redone with the new model. {suggestion}'
   else if Key = 'explanation.ar' then
-    Result := 'نموذج الذاكرة: يتذكّر كاظمه محادثاتك ويجد ما تدور حوله بنموذج يعمل على هذا الجهاز. القياسي ' +
+    Result := 'نموذج الذاكرة: تتذكّر كاظمه محادثاتك وتجد ما تدور حوله بنموذج يعمل على هذا الجهاز. القياسي ' +
       '({standard_label}) يجد أكثر، بالإنجليزية وبالعربية، ويحتاج نحو {standard_ram} من الذاكرة ' +
       'العشوائية (RAM) وتنزيل {standard_disk}. والخفيف ({light_label}) يحتاج نحو {light_ram} من الذاكرة ' +
       'العشوائية وتنزيل {light_disk}، لكنه يجد ذكريات أقل قليلًا، ولا سيما بالعربية، ويُظهر معها ذكريات ' +
@@ -334,8 +334,8 @@ begin
     'Your projects folder', 'Where Kazma creates and clones your projects',
     'Kazma''s workspace is the folder where it creates and clones your projects. ' +
     'It must be outside Kazma''s own install.' + #13#10 +
-    'مساحة عمل كاظمه هي المجلد الذي يُنشئ فيه مشاريعك ويستنسخها إليه. ' +
-    'ويجب أن يكون خارج مجلد تثبيت كاظمه نفسه.' + #13#10#13#10 +
+    'مساحة عمل كاظمه هي المجلد الذي تُنشئ فيه مشاريعك وتستنسخها إليه. ' +
+    'ويجب أن يكون خارج مجلد تثبيت كاظمه نفسها.' + #13#10#13#10 +
     'Press Browse to choose another folder. / اضغط Browse لاختيار مجلد آخر.',
     False, 'kazma-workspace');
   WorkspacePage.Add('Projects folder / مجلد المشاريع:');
@@ -362,9 +362,9 @@ begin
     Result := 'It must be a folder, not the top of a drive. / يجب أن يكون مجلدًا، لا جذر قرص كامل.'
   else if SameOrInside(Folder, AppDir) then
     Result := 'It is inside Kazma''s own install (' + AppDir + '): Kazma''s tools would work in its running code. / ' +
-      'إنه داخل مجلد تثبيت كاظمه نفسه: ستعمل أدوات كاظمه داخل شيفرته العاملة.'
+      'إنه داخل مجلد تثبيت كاظمه نفسها: ستعمل أدوات كاظمه داخل شيفرتها العاملة.'
   else if SameOrInside(AppDir, Folder) then
-    Result := 'Kazma''s own install (' + AppDir + ') is inside it. / مجلد تثبيت كاظمه نفسه موجود داخله.';
+    Result := 'Kazma''s own install (' + AppDir + ') is inside it. / مجلد تثبيت كاظمه نفسها موجود داخله.';
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;

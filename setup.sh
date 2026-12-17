@@ -222,8 +222,8 @@ echo
 # languages): `kazma setup install` asks for it below, once.
 echo -e "  Kazma's workspace is the folder where it creates and clones your projects."
 echo -e "  It must be outside Kazma's own install (default: ~/kazma-workspace)."
-echo -e "  مساحة عمل كاظمه هي المجلد الذي يُنشئ فيه مشاريعك ويستنسخها إليه."
-echo -e "  ويجب أن يكون خارج مجلد تثبيت كاظمه نفسه."
+echo -e "  مساحة عمل كاظمه هي المجلد الذي تُنشئ فيه مشاريعك وتستنسخها إليه."
+echo -e "  ويجب أن يكون خارج مجلد تثبيت كاظمه نفسها."
 echo
 # The memory model (kazma_core.memory.embedding_profiles.EXPLANATION, both
 # languages, with what suits this PC): `kazma setup install` says it in full

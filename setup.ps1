@@ -293,8 +293,8 @@ Write-Host ""
 # languages): `kazma setup install` asks for it below, once.
 Write-Kazma "  Kazma's workspace is the folder where it creates and clones your projects."
 Write-Kazma "  It must be outside Kazma's own install (default: %USERPROFILE%\kazma-workspace)."
-Write-Kazma "  مساحة عمل كاظمه هي المجلد الذي يُنشئ فيه مشاريعك ويستنسخها إليه."
-Write-Kazma "  ويجب أن يكون خارج مجلد تثبيت كاظمه نفسه."
+Write-Kazma "  مساحة عمل كاظمه هي المجلد الذي تُنشئ فيه مشاريعك وتستنسخها إليه."
+Write-Kazma "  ويجب أن يكون خارج مجلد تثبيت كاظمه نفسها."
 Write-Host ""
 # The memory model (kazma_core.memory.embedding_profiles.EXPLANATION, both
 # languages, with what suits this PC): `kazma setup install` says it in full

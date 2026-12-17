@@ -43,7 +43,7 @@ __all__ = ["NOTE_TEXT", "card_fields", "card_language", "forget_card_fits", "for
 NOTE_TEXT: dict[str, dict[str, str]] = {
     "outside_fetch": {
         "en": "This address came from text Kazma read, not from you or a search result: {host}",
-        "ar": "هذا العنوان جاء من نص قرأه كاظمه، لا منك ولا من نتيجة بحث: {host}",
+        "ar": "هذا العنوان جاء من نص قرأته كاظمه، لا منك ولا من نتيجة بحث: {host}",
     },
     "outside_memory": {
         "en": "Kazma's memory in this turn quotes a page, a file or a forwarded message you shared before, so every action asks you first.",
@@ -90,7 +90,7 @@ NOTE_TEXT: dict[str, dict[str, str]] = {
     "forget_kind_prefixed": {"en": "with a prefix", "ar": "مع سابقة"},
     "forget_kind_article": {"en": "with or without the article", "ar": "مع أل التعريف أو دونها"},
     "forget_kind_attached": {"en": "inside a handle or beside digits", "ar": "داخل معرّف أو بجانب أرقام"},
-    "forget_kind_id": {"en": "in a name or id Kazma keeps", "ar": "في اسم أو معرّف يحفظه كاظمه"},
+    "forget_kind_id": {"en": "in a name or id Kazma keeps", "ar": "في اسم أو معرّف تحفظه كاظمه"},
     "forget_kind_other_alphabet": {"en": "the name in the other alphabet", "ar": "الاسم بالحروف الأخرى"},
     "forget_forms_more": {"en": "Forms not listed here: {more}.", "ar": "صيغ لم تُذكر هنا: {more}."},
     "forget_own_only": {
@@ -106,7 +106,7 @@ NOTE_TEXT: dict[str, dict[str, str]] = {
     },
     "forget_turn_facts": {
         "en": "Each memory forgotten takes with it the facts its message taught.",
-        "ar": "كل ذكرى تُنسى تُنسى معها الحقائق التي تعلّمها كاظمه من رسالتها.",
+        "ar": "كل ذكرى تُنسى تُنسى معها الحقائق التي تعلّمتها كاظمه من رسالتها.",
     },
     "forget_examples_web": {
         "en": "Examples of each form are on this card in Kazma's web chat.",
