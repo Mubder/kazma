@@ -6,19 +6,29 @@ is held for reconciliation. This cannot make an external API atomic and
 does not authorize whole-agent retries or repeat an unknown effect.
 
 A call that acts outside (``side_effects.reach``) and might repeat something
-earlier is never decided here (:meth:`_EffectJournal._earlier`): an earlier
-receipt of the same tool to the same destination (``side_effects.
-DESTINATIONS``; for a tool that names none, the same task or turn) that the
-state the model works from does not hold. The person is asked on one card,
-always shown, bound to exactly those receipts (:func:`repeat_of`,
-``graph_tool_worker``): "again", "it went out" or "skip" for an unknown
-outcome; "again" or "no" for one done. Their answer is recorded on those
-receipts for that call (:func:`record_card_answer`), and only it lets the
-call run; nothing the person writes in the chat is read as one. Where no
-card can be shown the call is held, unrun and unsettled. A scheduled fire's
-retry of the same occurrence is held with no one to ask. Two calls the model
-made in one turn with the first's result in front of it are its own
-(:data:`SEEN_KEY`); local writes and commands always run again.
+earlier is never decided here (:meth:`_EffectJournal._earlier`, the rule of
+:meth:`Fence.asks`); the person is asked on one card, always shown, bound to
+exactly the earlier receipts (:func:`repeat_of`, ``graph_tool_worker``):
+
+* **Unknown outcome** -- a started receipt, a result its tool reported
+  unknown, a delegated job a restart cut: every later call of the same tool
+  in the thread and space asks, wherever it goes and however it is worded,
+  until the card is answered ("again", "it went out" or "skip"). Forgetting
+  its turn and the retention prune leave it as a receipt with no words
+  (:data:`_TOMBSTONE`).
+* **Done** -- asked only where a call can replay the same work: its own turn
+  (resumed after a restart too), the same plan task and step, a re-run of the
+  same delegated job, to a place sharing a mark
+  (``outside_request.same_destination``): "again" or "no". A new turn that
+  continues no plan asks nothing: the model sees the earlier result.
+
+The person's answer is recorded on those receipts for that call
+(:func:`record_card_answer`), and only it lets the call run; nothing the
+person writes in the chat is read as one. Where no card can be shown the
+call is held, unrun and unsettled. A scheduled fire's retry of the same
+occurrence is held with no one to ask. Two calls the model made in one turn
+with the first's result in front of it are its own (:data:`SEEN_KEY`);
+local writes and commands always run again.
 """
 
 from __future__ import annotations
@@ -28,6 +38,7 @@ import hashlib
 import json
 import logging
 import sqlite3
+import threading
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -65,13 +76,43 @@ CREATE TABLE IF NOT EXISTS tool_effect_answers (
     answer TEXT NOT NULL,
     answered_by TEXT NOT NULL DEFAULT '',
     answered_at REAL NOT NULL,
+    space TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (effect_id, for_call)
 );
 """
 
+#: The result an unknown outcome keeps once its turn is forgotten or it
+#: outlives the retention prune: that its outcome is unknown, and no word of
+#: what it was asked or returned (:meth:`_EffectJournal._tombstone`). It
+#: keeps its tool, its times, its space and its thread: the same tool still
+#: asks until the card is answered.
+_TOMBSTONE = json.dumps({"effect_uncertain": True, "forgotten": True})
+#: What a tombstoned call that finishes after all keeps: done, no words.
+_FORGOTTEN_DONE = json.dumps({"forgotten": True})
+
+#: Files whose schema this process made (:meth:`_EffectJournal._connect`),
+#: by their path and SQLite schema version: a file whose schema is not the
+#: one made here (new, deleted, restored older) is made again. Made once,
+#: under :data:`_MAKING`: two first calls at once both asked for WAL on a
+#: new file, and one was refused ("database is locked").
+_MADE: set[tuple[str, int]] = set()
+_MAKING = threading.Lock()
+#: How often a new file's WAL is asked for while another process holds it.
+_WAL_TRIES = 20
+
 #: This process, kept on each receipt: a delegated job started by another
 #: process may have died with it (:func:`_job_stands`).
 _PROCESS = uuid.uuid4().hex
+
+#: The state keys of a delegated job's worker (``swarm.worker``): the
+#: dispatch its calls are keyed by (:func:`delegation_scope`; its receipts'
+#: plan task) and the swarm job it runs in. A re-run of the same dispatch
+#: reads what an earlier run did as the same work.
+EFFECT_SCOPE_KEY = "effect_scope"
+EFFECT_JOB_KEY = "effect_job"
+
+#: The dispatch a delegation call now running is keyed by (:func:`delegation_scope`).
+_DELEGATION_SCOPE: ContextVar[str] = ContextVar("kazma_delegation_scope", default="")
 
 #: What a person answers on a repeat card (``graph_tool_worker``): about an
 #: earlier action whose outcome is unknown, "again" (run this call once),
@@ -99,8 +140,10 @@ _DELEGATIONS = frozenset({"dispatch_swarm", "start_deep_research"})
 class Fence:
     """What an outside call is read against: the turn it runs in (its
     ``created_at``), its process, its scheduled occurrence, where it goes
-    (``outside_request.destination_key``), the plan task the turn drives, and
-    the receipts the state the model works from holds (:func:`_seen_receipts`)."""
+    (``outside_request.destination_key``), the plan task and step the turn
+    drives (for a delegated job's worker: the dispatch it runs for, and its
+    swarm job), and the receipts the state the model works from holds
+    (:func:`_seen_receipts`)."""
 
     turn_at: str
     process: str
@@ -109,33 +152,59 @@ class Fence:
     seen: frozenset[str] = frozenset()
     task: str = ""
     turn_uid: str = ""
+    step: str = ""
+    job: str = ""
 
-    def same_place(self, turn_at: str, occurrence: str, destination: str, task: str) -> bool:
-        """Whether an earlier receipt went where this call goes.
+    def asks(self, *, unknown: bool, turn_at: str, occurrence: str, destination: str, task: str, step: str,
+             job: str) -> bool:
+        """Whether this call might repeat an earlier receipt of its tool in
+        the thread and space -- the one rule of when the card asks.
 
-        * A scheduled fire: only an attempt of the same occurrence, to the
-          same destination (a call naming none: the same tool in it), whatever
-          its text -- a reworded retry goes to the same place.
-        * A person's turn: the same destination; for a call naming none, the
-          same tool in the same turn or the same plan task.
+        * A scheduled fire: only an attempt of the same occurrence; one done
+          to a place sharing a mark (a reworded retry goes to the same
+          place; a call naming none: the same tool), one of unknown outcome
+          wherever it went.
+        * A person's turn, an earlier outcome unknown: always -- wherever
+          either goes, in any turn.
+        * A person's turn, an earlier one done: only the same work -- the
+          same turn (resumed after a restart too), or the same plan task and
+          step (a re-run of the same delegated job) -- to a place sharing a
+          mark; a call that names none is compared by its tool.
         """
+        from kazma_core.agent.outside_request import same_destination
+
         if self.occurrence:
-            return occurrence == self.occurrence and (not self.destination or destination == self.destination)
+            return occurrence == self.occurrence and (
+                unknown or not self.destination or same_destination(self.destination, destination))
         if occurrence:
             return False
-        if self.destination:
-            return destination == self.destination
-        return turn_at == self.turn_at or bool(self.task and task == self.task)
+        if unknown:
+            return True
+        same_work = turn_at == self.turn_at or self._same_task(task, step, job)
+        return same_work and same_destination(self.destination, destination)
+
+    def _same_task(self, task: str, step: str, job: str) -> bool:
+        """The same plan task and step; for a delegated job's worker
+        (:attr:`job`), an earlier run of the same dispatch -- never the job's
+        own other workers (a handoff carries the work on)."""
+        if not self.task or task != self.task:
+            return False
+        if self.job:
+            return job != self.job
+        return not self.step or not step or step == self.step
 
 
 @dataclass(frozen=True)
 class Earlier:
-    """An earlier receipt a call might repeat: when it ran, and whether its
-    outcome is unknown."""
+    """An earlier receipt a call might repeat: when it ran, whether its
+    outcome is unknown, and (a delegation's) the dispatch its job's calls
+    were keyed by."""
 
     effect_id: str
     at: float
     unknown: bool
+    scope: str = ""
+    destination: str = ""
 
 
 @dataclass(frozen=True)
@@ -338,6 +407,11 @@ def _effect_identity(state: dict[str, Any], call: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(parts, ensure_ascii=False).encode()).hexdigest()
 
 
+def _schema_mark(conn: sqlite3.Connection, path: Path) -> tuple[str, int]:
+    """*path* and the schema of the file it names now (:data:`_MADE`)."""
+    return str(path), int(conn.execute("PRAGMA schema_version").fetchone()[0])
+
+
 class _EffectJournal:
     """Short-lived connections; atomic insert admits exactly one caller."""
 
@@ -349,80 +423,145 @@ class _EffectJournal:
         conn = sqlite3.connect(self.path, timeout=_CONNECT_TIMEOUT_S)
         ready = False
         try:
+            if _schema_mark(conn, self.path) not in _MADE:
+                with _MAKING:
+                    if _schema_mark(conn, self.path) not in _MADE:
+                        self._make(conn)
+                        _MADE.add(_schema_mark(conn, self.path))
             apply_sqlite_pragmas(conn)
             # The admission/result fence must survive a power loss after commit,
             # not only a process crash. Reject a volume that cannot provide WAL.
             if str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower() != "wal":
                 raise sqlite3.OperationalError("Effect receipts require WAL support")
             conn.execute("PRAGMA synchronous=FULL")
-            conn.executescript(_SCHEMA)
-            from kazma_core.db.sqlite_columns import add_missing_columns
-
-            # The turn and the space are stamped on the write. A read never
-            # adds them: a file that lacks them is not readable as one turn.
-            add_missing_columns(conn, "tool_effects", (
-                ("turn_id", "TEXT NOT NULL DEFAULT ''"),
-                ("space", "TEXT NOT NULL DEFAULT ''"),
-                # The turn's start, the process and the scheduled occurrence
-                # of the call (:class:`Fence`). A receipt from before has none.
-                ("turn_at", "TEXT NOT NULL DEFAULT ''"),
-                ("process", "TEXT NOT NULL DEFAULT ''"),
-                ("occurrence", "TEXT NOT NULL DEFAULT ''"),
-                ("destination", "TEXT NOT NULL DEFAULT ''"),
-                # The chat turn (``turn_uid``): a forgotten turn's results go
-                # with it (:func:`forget_turn_receipts`).
-                ("turn_uid", "TEXT NOT NULL DEFAULT ''"),
-                # An unknown outcome the person settled on its card: "went_out"
-                # (done from then on), or "again" once the call they said it
-                # for ran.
-                ("answer", "TEXT NOT NULL DEFAULT ''"),
-                # The plan task the turn drove (:class:`Fence`): for a tool
-                # that names no destination, the same task is the same place.
-                ("task", "TEXT NOT NULL DEFAULT ''"),
-            ))
             ready = True
             return conn
         finally:
             if not ready:
                 conn.close()
 
+    @staticmethod
+    def _make(conn: sqlite3.Connection) -> None:
+        """The file's WAL, tables and columns, once per file in this process
+        (:data:`_MADE`). Another process may hold a new file while it asks
+        for WAL itself: asked again, briefly, before it is refused."""
+        for attempt in range(_WAL_TRIES):
+            try:
+                mode = str(conn.execute("PRAGMA journal_mode=WAL").fetchone()[0]).lower()
+            except sqlite3.OperationalError:
+                mode = ""
+            if mode == "wal":
+                break
+            time.sleep(0.02 * (attempt + 1))
+        conn.executescript(_SCHEMA)
+        from kazma_core.db.sqlite_columns import add_missing_columns
+
+        # The turn and the space are stamped on the write. A read never
+        # adds them: a file that lacks them is not readable as one turn.
+        add_missing_columns(conn, "tool_effects", (
+            ("turn_id", "TEXT NOT NULL DEFAULT ''"),
+            ("space", "TEXT NOT NULL DEFAULT ''"),
+            # The turn's start, the process and the scheduled occurrence
+            # of the call (:class:`Fence`). A receipt from before has none.
+            ("turn_at", "TEXT NOT NULL DEFAULT ''"),
+            ("process", "TEXT NOT NULL DEFAULT ''"),
+            ("occurrence", "TEXT NOT NULL DEFAULT ''"),
+            ("destination", "TEXT NOT NULL DEFAULT ''"),
+            # The chat turn (``turn_uid``): a forgotten turn's results go
+            # with it (:func:`forget_turn_receipts`).
+            ("turn_uid", "TEXT NOT NULL DEFAULT ''"),
+            # An unknown outcome the person settled on its card: "went_out"
+            # (done from then on), or "again" once the call they said it
+            # for ran.
+            ("answer", "TEXT NOT NULL DEFAULT ''"),
+            # The plan task and step the turn drove (:class:`Fence`); for a
+            # delegated job's worker, the dispatch it runs for.
+            ("task", "TEXT NOT NULL DEFAULT ''"),
+            ("step", "TEXT NOT NULL DEFAULT ''"),
+            # A worker's call: the swarm job it ran in. A delegation's: the
+            # dispatch its job's calls are keyed by (:func:`delegation_scope`).
+            ("job", "TEXT NOT NULL DEFAULT ''"),
+            ("scope", "TEXT NOT NULL DEFAULT ''"),
+        ))
+        # A repeat card's answers are its space's (Spaces S1-27: a space's
+        # count, export and erase find them by it).
+        add_missing_columns(conn, "tool_effect_answers", (("space", "TEXT NOT NULL DEFAULT ''"),))
+
+    def ensure(self) -> None:
+        """Make the file's tables, as the first call does. Blocking."""
+        with closing(self._connect()):
+            pass
+
     def prune_completed(self, *, days: int, now: float | None = None) -> int:
-        """Remove completed receipts past *days* (2026-11, FA-141), and the
-        answers given about them. A started receipt -- an effect whose
-        outcome is unknown -- is never removed."""
+        """Remove receipts past *days* (2026-11, FA-141) and the answers given
+        about them; returns how many went. An unknown outcome no card has
+        answered is never removed: it stays, its words taken
+        (:meth:`_tombstone`), and the same tool still asks."""
         cutoff = (now if now is not None else time.time()) - days * 86400
         with closing(self._connect()) as conn:
             with conn:
-                cur = conn.execute(
-                    "DELETE FROM tool_effects WHERE state = 'completed' AND completed_at < ?", (cutoff,)
-                )
-                conn.execute("DELETE FROM tool_effect_answers WHERE effect_id NOT IN "
-                             "(SELECT effect_id FROM tool_effects)")
-                return int(cur.rowcount or 0)
+                conn.execute("BEGIN IMMEDIATE")
+                rows = conn.execute(
+                    "SELECT effect_id, state, result_json, answer FROM tool_effects "
+                    "WHERE COALESCE(completed_at, started_at) < ?", (cutoff,)).fetchall()
+                return self._take(conn, rows)
 
     def forget_thread(self, thread_id: str, *, turn_uid: str = "") -> int:
-        """Remove the completed receipts -- each holds what its call returned,
-        when, and where it went -- of a thread that never runs again or whose
-        past was forgotten, or of its turn *turn_uid* when given, with the
-        answers given about them. A started one holds no words, only that an
-        outcome is unknown, and stays: the same action still asks first."""
+        """Remove the receipts -- each holds what its call returned, when,
+        and where it went -- of a thread that never runs again or whose past
+        was forgotten, or of its turn *turn_uid* when given, with the answers
+        given about them; returns how many went. An unknown outcome no card
+        has answered stays with no words (:meth:`_tombstone`): the same tool
+        still asks first."""
         if not self.path.exists():
             return 0
-        where, args = "state = 'completed' AND thread_id = ?", [thread_id]
+        where, args = "thread_id = ?", [thread_id]
         if turn_uid:
             where += " AND turn_uid = ?"
             args.append(turn_uid)
         with closing(self._connect()) as conn:
             with conn:
-                conn.execute("DELETE FROM tool_effect_answers WHERE effect_id IN "
-                             "(SELECT effect_id FROM tool_effects WHERE " + where + ")", args)
-                cur = conn.execute("DELETE FROM tool_effects WHERE " + where, args)
-                return int(cur.rowcount or 0)
+                conn.execute("BEGIN IMMEDIATE")
+                rows = conn.execute("SELECT effect_id, state, result_json, answer FROM tool_effects WHERE "
+                                    + where, args).fetchall()
+                return self._take(conn, rows)
+
+    @staticmethod
+    def _take(conn: sqlite3.Connection, rows: list[Any]) -> int:
+        """Delete *rows* (``effect_id, state, result_json, answer``) and the
+        answers about them; an unknown outcome no card answered is kept as a
+        tombstone instead. Inside the caller's write transaction."""
+        gone: list[str] = []
+        kept: list[str] = []
+        for effect_id, state, result_json, answer in rows:
+            unknown = state != "completed" or _uncertain(result_json)
+            (kept if unknown and answer not in ("again", "went_out") else gone).append(str(effect_id))
+        for part in (gone[i:i + 400] for i in range(0, len(gone), 400)):
+            marks = ", ".join("?" for _ in part)
+            conn.execute("DELETE FROM tool_effect_answers WHERE effect_id IN (" + marks + ")", part)
+            conn.execute("DELETE FROM tool_effects WHERE effect_id IN (" + marks + ")", part)
+        _EffectJournal._tombstone(conn, kept)
+        return len(gone)
+
+    @staticmethod
+    def _tombstone(conn: sqlite3.Connection, receipts: list[str]) -> None:
+        """Take every word from the unknown outcomes *receipts*: what was
+        asked (its request and destination), what came back, and the turn it
+        was asked in. Kept: the tool, the times, the space, the thread, and
+        how it is read against a later call -- the same tool asks until the
+        card is answered (§15 I: forgetting takes the words; the guard stays)."""
+        for part in (receipts[i:i + 400] for i in range(0, len(receipts), 400)):
+            marks = ", ".join("?" for _ in part)
+            conn.execute("DELETE FROM tool_effect_answers WHERE effect_id IN (" + marks + ")", part)
+            conn.execute(
+                "UPDATE tool_effects SET request_hash = '', destination = '', turn_uid = '', turn_id = '', "
+                "result_json = CASE WHEN state = 'completed' THEN ? ELSE NULL END WHERE effect_id IN ("
+                + marks + ")", (_TOMBSTONE, *part))
 
     def begin(
         self, effect_id: str, request_hash: str, thread_id: str, tool: str,
         *, turn_id: str = "", space: str = "", fence: Fence | None = None, outside: bool = False,
-        jobs: dict[str, bool] | None = None,
+        jobs: dict[str, str] | None = None, admitted: dict[str, str] | None = None,
     ) -> dict[str, Any] | None:
         """Admit the call (None), or answer it without dispatch.
 
@@ -434,8 +573,11 @@ class _EffectJournal:
         is settled: an unknown outcome raises, a done one is held
         (:func:`_held_note`). A scheduled fire's retry of the same occurrence
         is held with no one to ask. *fence* is the call's turn, process,
-        occurrence, task and destination, kept on its receipt; *jobs* the
-        delegated jobs read before this transaction (:func:`_job_states`).
+        occurrence, plan task and step and destination, kept on its receipt;
+        *jobs* the delegated jobs read before this transaction
+        (:func:`_job_states`). A delegation admitted puts in *admitted* the
+        dispatch its job's calls are keyed by (``scope``): its own receipt,
+        or -- run again over an unknown outcome -- the earlier one's.
         """
         with closing(self._connect()) as conn:
             with conn:
@@ -445,7 +587,8 @@ class _EffectJournal:
                 own = conn.execute("SELECT 1 FROM tool_effects WHERE effect_id = ?", (effect_id,)).fetchone()
                 now = time.time()
                 context = (fence.turn_at, fence.process, fence.occurrence, fence.destination,
-                           fence.turn_uid, fence.task) if fence else ("", _PROCESS, "", "", "", "")
+                           fence.turn_uid, fence.task, fence.step, fence.job) if fence else (
+                    "", _PROCESS, "", "", "", "", "", "")
                 earlier: list[Earlier] = []
                 if own is None and outside and fence is not None:
                     earlier = self._earlier(conn, thread_id, tool, space, fence, own=effect_id, jobs=jobs or {})
@@ -457,8 +600,8 @@ class _EffectJournal:
                         conn.execute(
                             "INSERT INTO tool_effects (effect_id, request_hash, thread_id, tool, state, "
                             "result_json, started_at, completed_at, turn_id, space, turn_at, process, "
-                            "occurrence, destination, turn_uid, task) "
-                            "VALUES (?, ?, ?, ?, 'completed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            "occurrence, destination, turn_uid, task, step, job) "
+                            "VALUES (?, ?, ?, ?, 'completed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                             (effect_id, request_hash, thread_id, tool, json.dumps(note, ensure_ascii=False),
                              now, now, turn_id or "", space or "", *context),
                         )
@@ -469,19 +612,30 @@ class _EffectJournal:
                         "UPDATE tool_effects SET answer = 'again' WHERE effect_id = ? AND answer = ''",
                         [(e.effect_id,) for e in earlier if e.unknown],
                     )
+                # A delegation run again over a job whose outcome is unknown
+                # keys its job's calls by the first dispatch: its worker reads
+                # what the first one did as the same work.
+                rerun = next((e for e in earlier if e.unknown), None)
+                scope = (rerun.scope or rerun.effect_id) if rerun is not None else effect_id
                 cur = conn.execute(
                     "INSERT OR IGNORE INTO tool_effects "
                     "(effect_id, request_hash, thread_id, tool, state, started_at, turn_id, space, "
-                    "turn_at, process, occurrence, destination, turn_uid, task) "
-                    "VALUES (?, ?, ?, ?, 'started', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (effect_id, request_hash, thread_id, tool, now, turn_id or "", space or "", *context),
+                    "turn_at, process, occurrence, destination, turn_uid, task, step, job, scope) "
+                    "VALUES (?, ?, ?, ?, 'started', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (effect_id, request_hash, thread_id, tool, now, turn_id or "", space or "", *context,
+                     scope if tool in _DELEGATIONS else ""),
                 )
                 if cur.rowcount == 1:
+                    if admitted is not None and tool in _DELEGATIONS:
+                        admitted["scope"] = scope
                     return None
                 row = conn.execute(
                     "SELECT request_hash, state, result_json FROM tool_effects WHERE effect_id = ?",
                     (effect_id,),
                 ).fetchone()
+                if row is not None and not row[0]:
+                    # Its turn was forgotten with its outcome unknown (_tombstone).
+                    raise EffectUncertain(unknown_effect_note("replay"), kind="replay")
                 if row is None or row[0] != request_hash:
                     raise EffectUncertain(
                         "The tool-call identity is bound to a different request; dispatch was withheld.",
@@ -516,40 +670,39 @@ class _EffectJournal:
     @staticmethod
     def _earlier(
         conn: sqlite3.Connection, thread_id: str, tool: str, space: str, fence: Fence, *,
-        own: str, jobs: dict[str, bool],
+        own: str, jobs: dict[str, str],
     ) -> list[Earlier]:
-        """The earlier receipts of *tool* in the thread an outside call might
-        repeat, newest first: each went where it goes (:meth:`Fence.same_place`),
-        and the state the model works from holds none of them.
+        """The earlier receipts of *tool* in the thread and space an outside
+        call might repeat, newest first (:meth:`Fence.asks`), that the state
+        the model works from holds none of.
 
-        * Its outcome unknown: it might have happened. "went_out" made it
-          done; "again" settled it once the call it was said for ran. A
-          "skip" answered one call: the next one is asked again.
+        * Its outcome unknown -- started, a result its tool reported unknown,
+          or a delegated job a restart cut (*jobs*: ``unknown``): it might
+          have happened. "went_out" made it done; "again" settled it once the
+          call it was said for ran. A "skip" answered one call: the next one
+          is asked again.
         * Done: it stands, unless it started a delegated job of another
-          process that is gone (*jobs*), or the person already said "again"
-          about it for a call this state holds.
+          process that is gone (*jobs*: ``gone``), or the person already said
+          "again" about it for a call this state holds.
         * A known failure, or a call that ran nothing, is no earlier action.
         * A receipt from before this was recorded (no turn, no process): only
-          an unknown outcome of the same tool asks.
+          an unknown outcome asks.
         """
         spaces = _spaces(space)
         rows = conn.execute(
             "SELECT effect_id, state, result_json, started_at, completed_at, turn_at, process, occurrence, "
-            "destination, answer, task FROM tool_effects WHERE thread_id = ? AND tool = ? AND effect_id != ? "
-            "AND space IN (" + ", ".join("?" for _ in spaces) + ") ORDER BY started_at DESC",
+            "destination, answer, task, step, job, scope FROM tool_effects WHERE thread_id = ? AND tool = ? "
+            "AND effect_id != ? AND space IN (" + ", ".join("?" for _ in spaces) + ") ORDER BY started_at DESC",
             (thread_id, tool, own, *spaces),
         ).fetchall()
         found: list[Earlier] = []
         for (effect_id, state, result_json, started_at, completed_at, turn_at, process, occurrence,
-             destination, answer, task) in rows:
+             destination, answer, task, step, job, scope) in rows:
             eid = str(effect_id)
             if eid in fence.seen:
                 continue
             old = not turn_at and not process
             if old and fence.occurrence:
-                continue
-            if not old and not fence.same_place(str(turn_at or ""), str(occurrence or ""),
-                                                str(destination or ""), str(task or "")):
                 continue
             result: Any = None
             if state == "completed" and result_json is not None:
@@ -557,18 +710,24 @@ class _EffectJournal:
                     result = json.loads(result_json)
                 except ValueError:
                     result = None
-            unknown = not isinstance(result, dict) or bool(result.get("effect_uncertain"))
+            job_state = jobs.get(eid)
+            unknown = not isinstance(result, dict) or bool(result.get("effect_uncertain")) or job_state == "unknown"
             if unknown:
                 if answer == "again":
                     continue
                 unknown = answer != "went_out"
             elif result.get("is_error") or result.get("refused") or result.get("not_run"):
                 continue
-            elif old:
-                continue
-            elif tool in _DELEGATIONS and str(process or "") != fence.process and jobs.get(eid) is False:
+            elif job_state == "gone":
                 continue  # the job it started died with its process: done again
-            found.append(Earlier(eid, float(completed_at or started_at or 0.0), unknown))
+            if old and not unknown:
+                continue
+            if not old and not fence.asks(unknown=unknown, turn_at=str(turn_at or ""),
+                                          occurrence=str(occurrence or ""), destination=str(destination or ""),
+                                          task=str(task or ""), step=str(step or ""), job=str(job or "")):
+                continue
+            found.append(Earlier(eid, float(completed_at or started_at or 0.0), unknown, str(scope or ""),
+                                 str(destination or "")))
         if found and fence.seen:
             marks = ", ".join("?" for _ in found)
             covered = {str(r[0]) for r in conn.execute(
@@ -590,8 +749,9 @@ class _EffectJournal:
     def record_answer(self, thread_id: str, space: str, receipts: list[str], for_call: str, answer: str,
                       by: str) -> int:
         """Keep *answer* about the call *for_call* on each of *receipts* of
-        the thread (in its space); an unknown outcome answered "went_out" is
-        done from then on. Returns how many receipts took it."""
+        the thread (in its space, which the answer carries too); an unknown
+        outcome answered "went_out" is done from then on. Returns how many
+        receipts took it."""
         spaces = _spaces(space)
         kept = 0
         with closing(self._connect()) as conn:
@@ -600,16 +760,18 @@ class _EffectJournal:
                 now = time.time()
                 for eid in dict.fromkeys(str(r) for r in receipts if r):
                     row = conn.execute(
-                        "SELECT state, result_json, answer FROM tool_effects WHERE effect_id = ? AND thread_id = ? "
+                        "SELECT answer, space FROM tool_effects WHERE effect_id = ? AND thread_id = ? "
                         "AND space IN (" + ", ".join("?" for _ in spaces) + ")", (eid, thread_id, *spaces),
                     ).fetchone()
                     if row is None:
                         continue
                     conn.execute(
                         "INSERT OR REPLACE INTO tool_effect_answers (effect_id, for_call, answer, answered_by, "
-                        "answered_at) VALUES (?, ?, ?, ?, ?)", (eid, for_call, answer, by or "", now))
-                    unknown = row[0] != "completed" or _uncertain(row[1])
-                    if unknown and not row[2] and answer == "went_out":
+                        "answered_at, space) VALUES (?, ?, ?, ?, ?, ?)",
+                        (eid, for_call, answer, by or "", now, str(row[1] or "")))
+                    # Only an unknown outcome's card offers it: a started
+                    # receipt, a result reported unknown, a job a restart cut.
+                    if not row[0] and answer == "went_out":
                         conn.execute("UPDATE tool_effects SET answer = ? WHERE effect_id = ? AND answer = ''",
                                      (answer, eid))
                     kept += 1
@@ -617,12 +779,15 @@ class _EffectJournal:
 
     def finish(self, effect_id: str, result: dict[str, Any]) -> None:
         encoded = json.dumps(result, ensure_ascii=False, allow_nan=False)
+        # A call whose turn was forgotten while it ran keeps no words (_tombstone).
+        forgotten = _TOMBSTONE if result.get("effect_uncertain") else _FORGOTTEN_DONE
         with closing(self._connect()) as conn:
             with conn:
                 cur = conn.execute(
-                    "UPDATE tool_effects SET state = 'completed', result_json = ?, completed_at = ? "
+                    "UPDATE tool_effects SET state = 'completed', completed_at = ?, "
+                    "result_json = CASE WHEN request_hash = '' THEN ? ELSE ? END "
                     "WHERE effect_id = ? AND state = 'started'",
-                    (encoded, time.time(), effect_id),
+                    (time.time(), forgotten, encoded, effect_id),
                 )
                 if cur.rowcount != 1:
                     raise EffectUncertain(
@@ -733,27 +898,30 @@ async def execute_operation(
 _NAMED_OPERATION = "_named_operation"
 
 
-def _plan_of(state: dict[str, Any]) -> tuple[str, str]:
-    """``(task id, running step kind)`` of the plan this turn drives;
-    ``("", "")`` when it drives none. Blocking (the plan's record)."""
+def _plan_of(state: dict[str, Any]) -> tuple[str, str, str]:
+    """``(task id, running step id, running step kind)`` of the plan this
+    turn drives; ``("", "", "")`` when it drives none. Blocking (the plan's
+    record)."""
     from kazma_core.agent.task_ledger import get_ledger_store
     from kazma_core.agent.turn_tasks import live_this_turn
 
     live = live_this_turn(state)
     if not live:
-        return "", ""
+        return "", "", ""
     ledger = get_ledger_store().active_for(str(state.get("thread_id") or ""))
     if ledger is None or ledger.task_id not in live:
-        return "", ""
+        return "", "", ""
     step = next((s for s in ledger.steps if s.status == "running"), None)
-    return str(ledger.task_id or ""), (str(step.kind or "") if step is not None else "")
+    if step is None:
+        return str(ledger.task_id or ""), "", ""
+    return str(ledger.task_id or ""), str(step.id or ""), str(step.kind or "")
 
 
 def running_step_kind(state: dict[str, Any]) -> str:
     """The kind of the plan step running now, when this turn drives a plan;
     "" otherwise: a command run for an ``external`` step acts outside
     (``side_effects.reach``). Blocking (the plan's record)."""
-    return _plan_of(state)[1]
+    return _plan_of(state)[2]
 
 
 def _acts_outside(state: dict[str, Any], name: str, arguments: Any) -> bool:
@@ -819,28 +987,43 @@ def _request_of(state: dict[str, Any], name: str, arguments: dict[str, Any], *, 
 
 
 def _fence_of(state: dict[str, Any], name: str, arguments: Any, *, outside: bool) -> Fence:
-    """The call's :class:`Fence`. The plan is read only for an outside call
-    that names no destination (then the same task is the same place).
+    """The call's :class:`Fence`: for an outside call, where it goes and the
+    plan task and step this turn drives -- for a delegated job's worker, the
+    dispatch it runs for and its swarm job (:data:`EFFECT_SCOPE_KEY`).
     Blocking (the plan's record)."""
     from kazma_core.agent.outside_request import destination_key
 
     destination = destination_key(name, arguments) if outside else ""
-    task = _plan_of(state)[0] if outside and not destination else ""
+    scope = str(state.get(EFFECT_SCOPE_KEY) or "")
+    task, step = "", ""
+    if scope:
+        task = scope
+    elif outside:
+        task, step, _kind = _plan_of(state)
     return Fence(
         turn_at=str(state.get("created_at") or ""), process=_PROCESS,
         occurrence=str(state.get("scheduled_occurrence") or ""), destination=destination,
         seen=_seen_receipts(state), task=task, turn_uid=str(state.get("turn_uid") or ""),
+        step=step, job=str(state.get(EFFECT_JOB_KEY) or "") if scope else "",
     )
+
+
+class RepeatUnread(RuntimeError):
+    """Whether a call might repeat an earlier one could not be read
+    (:func:`repeat_of`): it is neither run nor carded as an ordinary call --
+    the tool worker asks again once it can be read (``graph_tool_worker``)."""
 
 
 def repeat_of(state: dict[str, Any], call: dict[str, Any], arguments: dict[str, Any]) -> Repeat | None:
     """For the tool worker, before any card: the earlier receipts *call*
     might repeat and the person has not answered about it -- it is asked on a
     card bound to them (:class:`Repeat`), approvals on or off, YOLO or not.
-    None when nothing earlier went where it goes, when every receipt holds an
-    answer for it (its dispatch follows the answer), and for a scheduled
-    fire (no person to ask: its retry is held at dispatch). Changes nothing.
-    Blocking."""
+    None when nothing earlier asks (:meth:`Fence.asks`), when every receipt
+    holds an answer for it (its dispatch follows the answer), and for a
+    scheduled fire (no person to ask: its retry is held at dispatch). Changes
+    nothing. Raises :class:`RepeatUnread` when the receipts or a delegated
+    job cannot be read: a card that does not say what it repeats is never
+    shown in its place. Blocking."""
     from kazma_core.safety.side_effects import is_read_only
 
     name = str(call.get("name") or "")
@@ -856,26 +1039,30 @@ def repeat_of(state: dict[str, Any], call: dict[str, Any], arguments: dict[str, 
     if fence.occurrence:
         return None
     thread, space = str(state.get("thread_id") or ""), space_of_state(state)
-    jobs = _job_states(path, thread, name, space)
     journal = _EffectJournal(path)
     try:
+        jobs = _job_states(path, thread, name, space)
         with closing(journal._connect()) as conn:
             if conn.execute("SELECT 1 FROM tool_effects WHERE effect_id = ?", (identity,)).fetchone():
                 return None
             earlier = journal._earlier(conn, thread, name, space, fence, own=identity, jobs=jobs)
             answered = journal._answers(conn, [e.effect_id for e in earlier], identity)
-    except (sqlite3.Error, OSError):
-        logger.warning("[effects] whether %s might repeat an earlier one could not be read; it is checked at "
-                       "dispatch", name, exc_info=True)
-        return None
+    except (sqlite3.Error, OSError) as exc:
+        logger.warning("[effects] whether %s might repeat an earlier one could not be read; it is asked again "
+                       "once it can be", name, exc_info=True)
+        raise RepeatUnread(name) from exc
     asked = [e for e in earlier if e.effect_id not in answered]
     if not asked:
         return None
-    from kazma_core.agent.outside_request import destination_text
+    from kazma_core.agent.outside_request import destination_text, same_destination
 
+    # Where the earlier one went is said only when it is where this one goes:
+    # an unknown outcome asks a call to any place, and a receipt keeps no
+    # address it could show.
+    same = all(same_destination(fence.destination, e.destination) for e in asked)
     return Repeat(kind="unknown" if any(e.unknown for e in asked) else "done",
                   receipts=tuple(e.effect_id for e in asked), when=_when(max(e.at for e in asked)),
-                  tool=name, destination=destination_text(name, arguments), call=identity)
+                  tool=name, destination=destination_text(name, arguments) if same else "", call=identity)
 
 
 def _may_answer(space: str, by: str) -> bool:
@@ -950,22 +1137,28 @@ def _job_of(result: dict[str, Any]) -> str:
     return tail.split(")", 1)[0].strip() if sep else ""
 
 
-def _job_stands(tool: str, result: dict[str, Any]) -> bool | None:
-    """Whether the background job an earlier *tool* call started still stands
-    (:data:`_JOB_STANDS`); False when it failed, was interrupted or is gone;
+def _job_stands(tool: str, result: dict[str, Any]) -> str | None:
+    """What became of the background job an earlier *tool* call started:
+    ``stands`` (:data:`_JOB_STANDS`: running, waiting, done, or ended by the
+    person or its time limit), ``unknown`` (a restart cut it after it may
+    have acted: ``TaskStore.requeue_orphaned_running`` marks it failed with
+    ``execution_outcome: unknown`` -- its dispatch's outcome is unknown),
+    ``gone`` (failed having done nothing outside, interrupted, never there);
     None for a call that starts no job. A store that cannot be read stands:
     the person is asked. Blocking (the job's store)."""
     if tool not in _DELEGATIONS:
         return None
     job = _job_of(result)
     if not job:
-        return False
+        return "gone"
+    metadata: Any = {}
     try:
         if tool == "dispatch_swarm":
             from kazma_core.swarm.task_store import TaskStore
 
             task = TaskStore().get_task(job)
             status = getattr(getattr(task, "status", None), "value", getattr(task, "status", "")) if task else ""
+            metadata = getattr(task, "metadata", None) if task else {}
         else:
             from kazma_core.tools.research_session import get_session
 
@@ -974,15 +1167,19 @@ def _job_stands(tool: str, result: dict[str, Any]) -> bool | None:
     except (sqlite3.Error, OSError, RuntimeError, ValueError, LookupError):
         logger.warning("[effects] the job %s started cannot be read; the person is asked before it runs again",
                        tool, exc_info=True)
-        return True
-    return str(status or "").lower() in _JOB_STANDS
+        return "stands"
+    if str(status or "").lower() in _JOB_STANDS:
+        return "stands"
+    if isinstance(metadata, dict) and metadata.get("execution_outcome") == "unknown":
+        return "unknown"
+    return "gone"
 
 
-def _job_states(path: Path, thread_id: str, tool: str, space: str) -> dict[str, bool]:
-    """Whether each delegated job an earlier *tool* receipt of another
-    process started still stands, by receipt. Read before the receipts'
-    write transaction, never inside it: a slow job store would hold every
-    other call's receipt behind it. Blocking."""
+def _job_states(path: Path, thread_id: str, tool: str, space: str) -> dict[str, str]:
+    """What became of each delegated job an earlier *tool* receipt of
+    another process started (:func:`_job_stands`), by receipt. Read before
+    the receipts' write transaction, never inside it: a slow job store would
+    hold every other call's receipt behind it. Blocking."""
     if tool not in _DELEGATIONS or not path.exists():
         return {}
     spaces = _spaces(space)
@@ -992,15 +1189,25 @@ def _job_states(path: Path, thread_id: str, tool: str, space: str) -> dict[str, 
             "'completed' AND process != ? AND space IN (" + ", ".join("?" for _ in spaces) + ")",
             (thread_id, tool, _PROCESS, *spaces),
         ).fetchall()
-    out: dict[str, bool] = {}
+    out: dict[str, str] = {}
     for effect_id, result_json in rows:
         try:
             result = json.loads(result_json)
         except (TypeError, ValueError):
             continue
-        if isinstance(result, dict) and not result.get("effect_uncertain"):
-            out[str(effect_id)] = _job_stands(tool, result) is not False
+        if isinstance(result, dict) and not result.get("effect_uncertain") and not result.get("not_run"):
+            out[str(effect_id)] = _job_stands(tool, result) or "stands"
     return out
+
+
+def delegation_scope() -> str:
+    """The dispatch the delegation call running now is keyed by: its own
+    receipt, or -- run again over a job a restart cut -- the first one's
+    (:meth:`_EffectJournal.begin`). ``dispatch_swarm`` stamps it on the job
+    it starts, and the job's worker keys its calls by it
+    (:data:`EFFECT_SCOPE_KEY`): a re-run's sends read the first run's as the
+    same work. "" outside a delegation call."""
+    return _DELEGATION_SCOPE.get()
 
 
 def _note_host_change(name: str) -> None:
@@ -1066,9 +1273,10 @@ async def execute_effect(
         thread, space = str(state.get("thread_id") or ""), space_of_state(state)
         # A delegated job's store is read before the receipts' write lock.
         jobs = await asyncio.to_thread(_job_states, journal.path, thread, name, space) if outside else {}
+        admitted: dict[str, str] = {}
         cached = await asyncio.to_thread(
             journal.begin, identity, request_hash, thread, name,
-            turn_id=turn_id, space=space, fence=fence, outside=outside, jobs=jobs,
+            turn_id=turn_id, space=space, fence=fence, outside=outside, jobs=jobs, admitted=admitted,
         )
     except EffectUncertain as exc:
         raise exc.for_call(name, arguments)
@@ -1094,12 +1302,17 @@ async def execute_effect(
             _note_seen(state, identity)
         return cached
     # Exceptions, cancellation and process death deliberately leave 'started'.
+    # A delegation runs keyed by its dispatch (delegation_scope).
+    scoped = _DELEGATION_SCOPE.set(admitted.get("scope", "")) if name in _DELEGATIONS else None
     try:
         result = await executor.execute(name, arguments)
     except Exception:
         # The tool raised after admission. The receipt stays 'started'. The
         # note does not carry the exception's text.
         raise EffectUncertain(unknown_effect_note("dispatch"), kind="dispatch").for_call(name, arguments) from None
+    finally:
+        if scoped is not None:
+            _DELEGATION_SCOPE.reset(scoped)
     _note_host_change(name)
     try:
         await asyncio.to_thread(journal.finish, identity, result)
@@ -1135,17 +1348,19 @@ def prune_completed_receipts(*, days: int = COMPLETED_RETENTION_DAYS) -> int:
 
 
 def forget_thread_receipts(thread_id: str) -> int:
-    """Remove the completed receipts of a chat that ended (its thread never
-    runs again). Blocking."""
+    """Remove the receipts of a chat that ended (its thread never runs
+    again); an unknown outcome no card answered stays with no words
+    (:meth:`_EffectJournal._tombstone`). Blocking."""
     from kazma_core.paths import tool_effects_db
 
     return _EffectJournal(tool_effects_db(create=False)).forget_thread(thread_id)
 
 
 def forget_turn_receipts(thread_ids: list[str], turn_uid: str) -> int:
-    """Remove the completed receipts of the forgotten turn *turn_uid* under
-    each of its chat's *thread_ids* (§15 I): what its calls returned goes
-    with it. Blocking."""
+    """Remove the receipts of the forgotten turn *turn_uid* under each of its
+    chat's *thread_ids* (§15 I): what its calls were asked and returned goes
+    with it. An unknown outcome no card answered stays with no words
+    (:meth:`_EffectJournal._tombstone`): the same tool still asks. Blocking."""
     if not turn_uid:
         return 0
     from kazma_core.paths import tool_effects_db

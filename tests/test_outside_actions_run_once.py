@@ -160,23 +160,32 @@ async def test_it_went_out_or_skip_runs_nothing(unknown, answer):
     assert later is not None and later.kind == ("done" if answer == "went_out" else "unknown")
 
 
-async def test_an_answer_binds_only_the_receipts_its_card_named(plan, monkeypatch):
-    """The run-4 review: one "retry" to Sara's question released Ali's send too."""
+async def test_an_answer_binds_only_the_receipts_its_card_named(plan, monkeypatch, tmp_path):
+    """The run-4 review: one "retry" to Sara's question released Ali's send
+    too. An answer covers the receipts its card named, and no other: an
+    unknown outcome that came after the card still asks."""
     plan(_step("Email Ali and Sara", "external"))
-    executor = Mock(execute=AsyncMock(side_effect=[TimeoutError(), TimeoutError(), {"content": "sent"},
-                                                   {"content": "sent"}]))
+    executor = Mock(execute=AsyncMock(side_effect=[TimeoutError(), {"content": "sent"}, {"content": "sent"}]))
     with pytest.raises(journal.EffectUncertain):
         await _send(executor, _turn("one", said="Email Ali the agenda"), "a", _EMAIL_A)
-    with pytest.raises(journal.EffectUncertain):
-        await _send(executor, _turn("two", said="Now email Sara the invoice"), "b", _EMAIL_B)
     _restart(monkeypatch)
-    state = _turn("three", said="send it again")
-    card = _answer(state, "c", _EMAIL_B, "again")
-    assert len(card.receipts) == 1
+    state = _turn("three", said="Now email Sara the invoice")
+    card = journal.repeat_of(state, _call("c", "email_send"), _EMAIL_B)
+    assert card is not None and card.kind == "unknown" and len(card.receipts) == 1
+    assert card.destination == ""  # Ali's send went elsewhere: the card names no place it does not know
+    # Meanwhile another send's outcome became unknown: the card did not name it.
+    other = journal._EffectJournal(tmp_path / "tool_effects.db")
+    other.begin("late", "h", "t", "email_send", fence=journal._fence_of(_turn("two"), "email_send", _EMAIL_B,
+                                                                         outside=True))
+    assert journal.record_card_answer(state, _call("c", "email_send"), card.receipts, "again")
+    with pytest.raises(journal.EffectUncertain):  # the late one was never answered
+        await _send(executor, state, "c", _EMAIL_B)
+    assert executor.execute.await_count == 1
+    again = journal.repeat_of(state, _call("c", "email_send"), _EMAIL_B)
+    assert again is not None and again.receipts == ("late",)
+    assert journal.record_card_answer(state, _call("c", "email_send"), again.receipts, "again")
     assert await _send(executor, state, "c", _EMAIL_B) == {"content": "sent"}
-    with pytest.raises(journal.EffectUncertain):  # Ali's question was never answered
-        await _send(executor, _turn("four", said="continue"), "d", _EMAIL_A)
-    assert executor.execute.await_count == 3
+    assert executor.execute.await_count == 2
 
 
 async def test_a_receipt_that_came_after_the_card_asks_again(plan, tmp_path):
@@ -506,15 +515,26 @@ async def test_control_a_named_operation_is_never_held_by_another(plan, monkeypa
     assert dispatch.await_count == 2
 
 
-@pytest.mark.parametrize("kind", [None, "write"])
-async def test_a_push_through_a_command_asks_with_or_without_a_plan(plan, kind):
+@pytest.mark.parametrize(("kind", "later"), [("write", "two"), (None, "one")])
+async def test_a_push_through_a_command_asks_in_its_plan_or_its_own_turn(plan, monkeypatch, kind, later):
+    """A command that pushes, done: its plan's step continued in a later
+    turn, or its own turn resumed after a restart (no plan), may replay it."""
     if kind:
         plan(_step("Commit and push the fix", kind))
     executor = Mock(execute=AsyncMock(return_value={"content": "pushed"}))
     push = {"command": "git push origin main"}
     await _send(executor, _turn("one", live=bool(kind)), "a", push, "shell_exec")
-    held = await _send(executor, _turn("two", said="continue", live=bool(kind)), "b", push, "shell_exec")
+    _restart(monkeypatch)
+    held = await _send(executor, _turn(later, 2, said="continue", live=bool(kind)), "b", push, "shell_exec")
     assert held["not_run"] and executor.execute.await_count == 1
+
+
+async def test_control_a_push_in_a_new_turn_with_no_plan_runs(plan):
+    executor = Mock(execute=AsyncMock(return_value={"content": "pushed"}))
+    push = {"command": "git push origin main"}
+    await _send(executor, _turn("one", live=False), "a", push, "shell_exec")
+    await _send(executor, _turn("two", said="push it again", live=False), "b", push, "shell_exec")
+    assert executor.execute.await_count == 2
 
 
 async def test_a_post_command_of_an_external_step_asks(plan):
@@ -684,7 +704,14 @@ def card_world(tmp_path, monkeypatch):
         clear_grants(name)
         return name
 
-    yield SimpleNamespace(ran=ran, graph=graph, thread=thread, hang=hang, tmp=tmp_path)
+    def long_task(name: str) -> None:
+        """*name* drives a long task whose running step posts to bob: each
+        turn of the chat continues it (the supervisor marks it live)."""
+        assert tl.get_ledger_store().save(tl.TaskLedger(
+            thread_id=name, task_id="plan", task_state="running",
+            steps=[_step("Post hello to bob", "external")]))
+
+    yield SimpleNamespace(ran=ran, graph=graph, thread=thread, hang=hang, tmp=tmp_path, long_task=long_task)
     store.delete("safety.hitl_enabled")
     for name in threads:
         disable_yolo(name)
@@ -738,7 +765,10 @@ def _answers(world: Any) -> list[tuple[str, str]]:
 @pytest.mark.parametrize(("text", "lang"), [("Post it again", "en"), ("Continue.", "en"), ("أرسلها مرة ثانية", "ar")])
 @pytest.mark.parametrize("approved", [True, False])
 def test_a_done_send_asked_again_raises_a_card_that_says_when_and_where(card_world, text, lang, approved):
+    """In the long task's step that already posted to bob, a post to bob
+    again may replay it: the card asks."""
     thread = card_world.thread(f"t-again-{approved}-{lang}-{len(text)}")
+    card_world.long_task(thread)
     graph = card_world.graph({"Post hello to bob": _POST, text: _POST})
     asyncio.run(_say(graph, thread, "Post hello to bob"))
     assert card_world.ran == ["bob@example.org"]  # its tier asks nothing: the first one runs
@@ -769,6 +799,7 @@ def test_the_card_is_shown_under_yolo_and_with_approvals_off(card_world, gate):
     from kazma_core.safety.yolo import enable_yolo
 
     thread = card_world.thread(f"t-gate-{gate[:3]}")
+    card_world.long_task(thread)
     graph = card_world.graph({"Post hello to bob": _POST, "Post it again": _POST}, hitl_on=gate == "yolo")
     asyncio.run(_say(graph, thread, "Post hello to bob"))
     if gate == "yolo":
@@ -823,6 +854,7 @@ def test_control_a_bare_deny_is_no_answer_and_the_card_asks_again(card_world, mo
 
 def test_another_member_s_answer_is_not_taken(card_world, monkeypatch):
     thread = card_world.thread("t-member")
+    card_world.long_task(thread)
     graph = card_world.graph({"Post hello to bob": _POST, "Post it again": _POST})
     asyncio.run(_say(graph, thread, "Post hello to bob"))
     asyncio.run(_say(graph, thread, "Post it again"))
@@ -841,6 +873,7 @@ def test_the_card_keeps_no_copy_of_what_a_forgotten_turn_returned(card_world, mo
     from kazma_ui import hitl_gate_bridge
 
     thread = card_world.thread("t-copy")
+    card_world.long_task(thread)
     graph = card_world.graph({"Post hello to bob": _POST, "Post it again": _POST})
     snap1 = asyncio.run(_say(graph, thread, "Post hello to bob"))
     first_uid = str(snap1.values.get("turn_uid") or "")
@@ -858,6 +891,19 @@ def test_control_two_posts_in_one_live_turn_run_without_a_card(card_world):
     thread = card_world.thread("t-twice")
     graph = card_world.graph(_Script([_POST, _POST, None]))
     asyncio.run(_say(graph, thread, "Post hello to bob twice"))
+    assert asyncio.run(_card(graph, thread)) is None
+    assert card_world.ran == ["bob@example.org", "bob@example.org"]
+
+
+@pytest.mark.parametrize("text", ["Post it again", "Post hello to bob", "أرسلها مرة ثانية"])
+def test_a_new_turn_s_post_to_the_same_person_runs_without_a_card(card_world, text):
+    """The run-5 review's design: a done action asks only where a call can
+    replay the same work. A new turn that continues no plan asks nothing
+    (the model sees the earlier result in the chat): no card, every time."""
+    thread = card_world.thread(f"t-new-turn-{len(text)}")
+    graph = card_world.graph({"Post hello to bob": _POST, text: _POST})
+    asyncio.run(_say(graph, thread, "Post hello to bob"))
+    asyncio.run(_say(graph, thread, text))
     assert asyncio.run(_card(graph, thread)) is None
     assert card_world.ran == ["bob@example.org", "bob@example.org"]
 
@@ -992,9 +1038,8 @@ def test_where_a_call_goes_is_read_from_its_declared_fields():
         "send_message", {"target_id": "Telegram:42 ", "text": "b"})
     assert destination_key("send_message", {"target_id": "telegram:42"}) != destination_key(
         "send_message", {"target_id": "telegram:43"})
-    assert destination_key("x_post", {"text": "hi"}) == ""  # names none: the same task or turn
-    assert destination_text("create_event", {"summary": "s", "attendees": ["a@x.org", "b@x.org"]}) == \
-        "a@x.org, b@x.org"
+    assert destination_key("x_post", {"text": "hi"}) == ""  # names none: compared by its tool
+    assert destination_text("email_send", {"subject": "s", "to": ["a@x.org", "b@x.org"]}) == "a@x.org, b@x.org"
     notion = {"parent": {"page_id": "p1"}, "properties": {"title": "Meeting"}}
     assert destination_key("mcp__notion__create_page", notion) == destination_key(
         "mcp__notion__create_page", {**notion, "properties": {"title": "Other"}})

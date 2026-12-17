@@ -334,8 +334,9 @@ RETENTION: dict[str, str] = {
     "agent_artifacts.db": "the artifact GC sweep: a per-chat cap and an age-out of spent draft sets",
     "task_ledgers.db": "the task ledger retention sweep: done and superseded ledgers after 90 days; "
                        "an active one is kept",
-    "tool_effects.db": "the tool receipt retention sweep: completed receipts after 90 days; a receipt "
-                       "of an unknown outcome (started) is kept",
+    "tool_effects.db": "the tool receipt retention sweep: receipts and the card answers about them after "
+                       "90 days; an unknown outcome no card answered is kept with no words (tool, times, "
+                       "space, thread), so the same tool still asks",
     "memory_state.db": "kept: the owner's memory; archival, Forget and the summaries manage it (AGENTS 15)",
     "memory_ops.db": "the task queue purge (completed tasks after 7 days); dead letters until the "
                      "operator clears them; the audit log is kept (the trail of every change)",
@@ -733,8 +734,9 @@ SPACE_RULES: dict[str, SpaceRule] = {
         why="a receipt is found by its identity, which is made from the space, the thread, "
             "the turn and the call; the check that an outside action might repeat an earlier "
             "one and the inspection read a thread's receipts in its own space (the space "
-            "column); a repeat card's answers (tool_effect_answers) name receipts by id and hold "
-            "no words; a forgotten turn's and chat's and a deleted chat's results go",
+            "column); a repeat card's answers (tool_effect_answers) name receipts by id, hold no "
+            "words and carry their receipts' space (its space column); a forgotten turn's and "
+            "chat's and a deleted chat's results go, an unknown outcome kept with no words",
         content={"tool_effects": ("result_json",)}, today="carries"),
     "memory_state.db": SpaceRule("row", content=_MEMORY_STATE_CONTENT, today="apart"),
     "memory_ops.db": SpaceRule(

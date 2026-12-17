@@ -455,12 +455,15 @@ EXTERNAL_STORES: tuple[MemoryStore, ...] = (
     MemoryStore(
         "tool receipts (tool_effects.db)", "external", "forget", "turn_text",
         forget="effect_journal.forget_turn_receipts / forget_thread_receipts: forgetting a turn removes its "
-               "done receipts (each holds what its call returned, when and where it went) and the answers "
+               "receipts (each holds what its call returned, when and where it went) and the answers "
                "given about them; forgetting a chat on any path (the Forget button, /memory off confirm, "
-               "the forget journal's replay after a restore) and deleting it remove all of the chat's. A "
-               "receipt of an unknown outcome holds no words and stays: the same action still asks first",
+               "the forget journal's replay after a restore) and deleting it remove all of the chat's. An "
+               "unknown outcome no card answered -- started, or reported unknown by its tool -- stays as a "
+               "tombstone with no words (tool, times, space, thread: effect_journal._tombstone): the same "
+               "tool still asks first",
         export="", excluded="what Kazma's actions returned, kept to never repeat one unasked",
-        retention="completed receipts 90 days (effect_journal.COMPLETED_RETENTION_DAYS)",
+        retention="receipts 90 days (effect_journal.COMPLETED_RETENTION_DAYS); an unanswered unknown "
+                  "outcome after it as a tombstone",
     ),
     MemoryStore(
         "task ledgers (task_ledgers.db)", "external", "forget", "turn_text",
