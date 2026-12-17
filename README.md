@@ -469,7 +469,7 @@ only go down, and blocking calls are kept off the event loop by static gates.
 
 ## Origin of the name
 
-**Kazma** (كاظمة) was a coastal oasis in Kuwait, a network of freshwater wells
+**Kazma** (كاظمه) was a coastal oasis in Kuwait, a network of freshwater wells
 on the trade routes between civilizations. In 633 CE it was the site of the
 **Battle of Chains** (ذات السلاسل), where an army that had chained its ranks
 into one rigid wall lost to adaptive, decentralized manoeuvre. Kazma borrows

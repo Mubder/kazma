@@ -49,9 +49,6 @@ _PREPOSITIONS = frozenset({"ب", "ل", "من", "في", "إلى", "على", "عن
 
 #: (path, text around the spelling): why it stays.
 SPELLINGS_DECLARED: dict[tuple[str, str], str] = {
-    ("README.ar.md", "من **كاظمة**، الواحة الساحلية في الكويت"):
-        "the Kuwaiti oasis the name comes from, in its own spelling (product_knowledge keeps it too)",
-    ("README.md", "(كاظمة) was a coastal oasis in Kuwait"): "the same oasis",
     ("kazma-core/kazma_core/product_knowledge.py", "كاظمة"):
         "ARABIC_NAME_VARIANT: a spelling the reply boundary corrects to كاظمه",
     ("kazma-core/kazma_core/product_knowledge.py", "كازما"):
