@@ -103,6 +103,7 @@ def world(monkeypatch):
     garden = people.create_shared_space("Garden", by=OWNER_ACCOUNT_ID)
     for person in (dana, rami):
         people.add_member(garden["id"], person["id"], by=OWNER_ACCOUNT_ID)
+        people.set_features(person["id"], {"chat_apps": True}, by=OWNER_ACCOUNT_ID)
     who = {"dana": dana["id"], "rami": rami["id"], "owner": OWNER_ACCOUNT_ID}
     base = uuid4().int % 10**6
     uids = {plat: {name: _user_id(plat, base * 10 + n) for n, name in enumerate(who)}

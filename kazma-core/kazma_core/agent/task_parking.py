@@ -229,7 +229,9 @@ def notices_reach_person(ledger: TaskLedger) -> bool:
     reply drop and the tool refusal ask (``identity.left_here``). A person
     taken out, gone, disabled or deleted hears nothing more of the space's
     work (2026-12: a departed person's task was parked and its question
-    sent to their chat). A person who cannot be read is not sent to (said).
+    sent to their chat), and a group hears nothing of a person's whose Chat
+    apps is off (``chat_apps.nothing_more_for``; their own chat is the
+    gateway's to drop). A person who cannot be read is not sent to (said).
     Before Spaces, always. Blocking."""
     from kazma_core.spaces.scope import spaces_enforced
 
@@ -238,11 +240,14 @@ def notices_reach_person(ledger: TaskLedger) -> bool:
     import sqlite3
 
     from kazma_core.agent.task_ledger import _task_person
-    from kazma_core.spaces import identity
+    from kazma_core.spaces import chat_apps, identity
 
+    origin = ledger.origin if isinstance(ledger.origin, dict) else {}
+    chat = str(origin.get("chat") or "").strip()
+    target = chat if ":" in chat else f"{str(origin.get('platform') or '').strip().lower()}:{chat}"
     try:
         person = _task_person(ledger)
-        return not identity.left_here(identity.read_registry(), ledger.tenant_id, person)
+        return not chat_apps.nothing_more_for(ledger.tenant_id, person, target)
     except (identity.IdentityUnavailable, sqlite3.Error, OSError):
         logger.warning("[task_parking] whose task thread=%s is cannot be read; its notice is not sent",
                        str(ledger.thread_id)[:12], exc_info=True)

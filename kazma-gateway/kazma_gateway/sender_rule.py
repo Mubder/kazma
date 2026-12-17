@@ -35,8 +35,10 @@ reads the allowlist itself (``tests/test_chat_apps_private_by_default.py``).
 account" (``kazma_core.spaces.chat_links.link_refusal``, read from memory):
 the allowlists, the owner's known ids and the open switch retire. A sender
 with no link is refused (``not_linked``) and told, in a direct chat, how to
-link; one whose account is disabled is refused (``account_disabled``) and
-told so; before the links were first read a sender waits
+link; one whose account is disabled is refused (``account_disabled``), and one
+whose Chat apps the admin switched off in People (``chat_apps_off``), and each
+is told so, for a button press too (:meth:`SenderGate.press_refusal_text`);
+before the links were first read a sender waits
 (``links_unknown``), never let in. The owner's known ids became the owner's
 links when Spaces was switched on (``chat_links.adopt_owner_ids``).
 
@@ -57,12 +59,13 @@ import time
 from collections.abc import Iterable
 from typing import Any
 
-from kazma_core.spaces.chat_links import ACCOUNT_OFF, LINKS_UNKNOWN, NOT_LINKED
+from kazma_core.spaces.chat_links import ACCOUNT_OFF, CHAT_APPS_OFF, LINKS_UNKNOWN, NOT_LINKED
 
 logger = logging.getLogger(__name__)
 
 __all__ = [
     "ACCOUNT_OFF",
+    "CHAT_APPS_OFF",
     "LINK_CODE",
     "LINKS_UNKNOWN",
     "NOT_LINKED",
@@ -85,10 +88,15 @@ NO_ALLOWLIST = "no_allowlist"
 NOT_LISTED = "user_not_allowed"
 # Once Spaces is enforced (S3-02), the refusals of chat_links.link_refusal:
 # NOT_LINKED (no Kazma account is linked to the sender), ACCOUNT_OFF (their
-# account is disabled), LINKS_UNKNOWN (the links were not read yet).
+# account is disabled), CHAT_APPS_OFF (the admin switched Chat apps off for
+# them), LINKS_UNKNOWN (the links were not read yet).
 #: The refusals a sender is told about (once a day, in a direct chat). Not
 #: LINKS_UNKNOWN: that is Kazma's, and passes in a moment.
-REFUSALS: frozenset[str] = frozenset({NO_ALLOWLIST, NOT_LISTED, NOT_LINKED, ACCOUNT_OFF})
+REFUSALS: frozenset[str] = frozenset({NO_ALLOWLIST, NOT_LISTED, NOT_LINKED, ACCOUNT_OFF, CHAT_APPS_OFF})
+#: The refusals of a person Kazma knows, by their own linked account: each is
+#: told once a day of its own (one who was a stranger this morning hears why
+#: they are refused this evening), and a button press is told too.
+_OF_A_PERSON: frozenset[str] = frozenset({ACCOUNT_OFF, CHAT_APPS_OFF})
 
 #: Lets everyone in when a chat app's allowlist is empty (the posture before
 #: 2026-11-11). A security switch: read only through ``boot_guard.env_flag``.
@@ -102,7 +110,8 @@ STRICT_SWITCH = "KAZMA_GATEWAY_STRICT_ALLOWLIST"
 LINK_CODE = "link_code"
 
 #: The settings key that says which refused senders were told, and when
-#: (``{"<platform>:<user id>": epoch}``): a restart does not tell them again.
+#: (``{"<platform>:<user id>": epoch}``, with the reason for a person whose
+#: linked account is refused): a restart does not tell them again.
 NOTICE_KEY = "gateway.private_notices"
 _DAY_S = 86_400.0
 #: Senders told in one day, at most: a flood of strangers is told nothing
@@ -150,6 +159,20 @@ def refusal(
     return NO_ALLOWLIST
 
 
+def _to_a_person(platform: str, uid: str, user_text: str | None, english: str, arabic: str) -> str:
+    """One of the two, for a person refused by their linked account: in the
+    language they wrote in, else (a photo, a command) the one they chose for
+    Kazma, else both."""
+    from kazma_core.language_lock import detect_user_language, in_their_language
+    from kazma_core.spaces import chat_links
+
+    if detect_user_language(user_text or "") not in ("en", "ar"):
+        chosen = chat_links.language_of_sender(platform, uid)
+        if chosen:
+            return arabic if chosen == "ar" else english
+    return in_their_language(user_text, english, arabic)
+
+
 def private_notice(platform: str, user_id: Any, user_text: str | None, reason: str = "") -> str:
     """What a refused sender is told, in the language they wrote in."""
     from kazma_core.language_lock import in_their_language
@@ -157,11 +180,19 @@ def private_notice(platform: str, user_id: Any, user_text: str | None, reason: s
     label = _LABELS.get(platform, platform)
     uid = _norm(user_id)
     if reason == ACCOUNT_OFF:
-        return in_their_language(
-            user_text,
+        return _to_a_person(
+            platform, uid, user_text,
             "Kazma here. Your Kazma account is disabled, so I cannot answer you. "
             "Ask whoever runs this Kazma.",
             "هنا Kazma. حسابك في Kazma معطّل، فلا أستطيع الرد عليك. اسأل من يدير Kazma هذا.",
+        )
+    if reason == CHAT_APPS_OFF:
+        return _to_a_person(
+            platform, uid, user_text,
+            "Kazma here. Chat apps is off for your Kazma account, so I cannot answer you here. The admin "
+            "turns it on in Settings → People. Kazma on the web still works for you.",
+            "هنا كاظمه. ميزة «تطبيقات المحادثة» غير مفعّلة لحسابك في كاظمه، فلا أستطيع الرد عليك هنا. "
+            "يفعّلها المسؤول من الإعدادات ← الأشخاص. وما زال بإمكانك استخدام كاظمه من الويب.",
         )
     if reason == NOT_LINKED:
         send = "/link" if platform == "telegram" else ""
@@ -294,6 +325,21 @@ class SenderGate:
     def actor_allowed(self, user_id: Any) -> bool:
         """Whether *user_id* may message Kazma here (buttons, commands)."""
         return not self.sender_refusal(user_id)
+
+    def press_refusal_text(self, user_id: Any) -> str:
+        """What *user_id*, whose button press was refused, is told, or ""
+        when there is nothing to say beyond the refusal: only a person Kazma
+        knows by their linked account is told why (disabled, or Chat apps
+        off), in the language they chose for Kazma. Memory only."""
+        reason = self.sender_refusal(user_id)
+        if reason not in _OF_A_PERSON:
+            return ""
+        from kazma_core.spaces import chat_links
+
+        from kazma_gateway.approval_words import say_key
+
+        # A press has no words to read a language from: none chosen, both.
+        return say_key(f"gateway.press.{reason}", chat_links.language_of_sender(self.name, user_id))
 
     def admission(self) -> dict[str, Any]:
         """Who this adapter admits, for its diagnostics (plain data). Once
@@ -436,7 +482,7 @@ class SenderGate:
             asyncio.get_running_loop()
         except RuntimeError:
             return False  # not on the adapter's loop: nothing to send it with
-        key = f"{self.name}:{uid}"
+        key = f"{self.name}:{uid}" + (f":{reason}" if reason in _OF_A_PERSON else "")
         now = time.time()
         if not _claim_here(key, now):
             return False

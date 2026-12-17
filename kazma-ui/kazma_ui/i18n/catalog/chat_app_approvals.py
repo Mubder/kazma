@@ -7,7 +7,9 @@ message the card answers (the card's ``card_lang``), both when it has none
 theirs. They were English for everyone in ``agent_handler/hitl.py`` (the
 delete-chat review, 2026-11-28). The adapters' own answer to a press
 (``gateway.press.*``) and the admin hint (``gateway.admin_hint.*``) are in
-the install's language: the adapter does not know the presser's.
+the install's language: the adapter does not know the presser's -- but for a
+person refused by their own linked account (``sender_rule``), told why in the
+language they chose, else in both.
 Words the web card already has are read from their own keys
 (``chat.decision_chat_gone``, ``chat.hitl_public_<tool>``,
 ``chat.hitl_public_note``, ``chat.needs_clarification``,
@@ -209,6 +211,16 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "gateway.press.answer_recorded": {"en": "Answer recorded.", "ar": "سُجّل ردك."},
     "gateway.press.working": {"en": "Working on it...", "ar": "جارٍ العمل عليه..."},
     "gateway.press.not_authorized": {"en": "Not authorized", "ar": "غير مصرّح"},
+    # Why a person's own linked account is refused (sender_rule): a pop-up on
+    # Telegram, at most 200 characters with both languages in it.
+    "gateway.press.account_disabled": {
+        "en": "Your Kazma account is disabled. Ask whoever runs this Kazma.",
+        "ar": "حسابك في كاظمه معطّل. اسأل من يدير كاظمه هذا.",
+    },
+    "gateway.press.chat_apps_off": {
+        "en": "Chat apps is off for you. The admin turns it on in Settings → People.",
+        "ar": "ميزة «تطبيقات المحادثة» غير مفعّلة لك. يفعّلها المسؤول من الإعدادات ← الأشخاص.",
+    },
     "gateway.press.needs_admin": {
         "en": "Not authorized: approving a danger tool requires admin. {hint}",
         "ar": "غير مصرّح: الموافقة على أداة خطرة تتطلب صلاحية المسؤول. {hint}",

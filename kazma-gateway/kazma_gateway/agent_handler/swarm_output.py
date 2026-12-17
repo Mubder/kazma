@@ -115,6 +115,11 @@ class TelegramSwarmOutputTarget(SwarmOutputTarget):
 
         if not chat_id:
             return False
+        from kazma_gateway.gateway import dropped_for_its_person
+
+        if dropped_for_its_person(f"{platform}:{chat_id}"):
+            # What the gateway drops is not posted to the Bot API instead.
+            return False
 
         # When is_html=True the text is already Telegram HTML; skip the
         # markdown→HTML conversion to avoid double-escaping (e.g. <b> → &lt;b&gt;).

@@ -594,11 +594,11 @@ def _tool_hints(msg: Any, suggester: Any) -> list[str]:
 
     return detect_tool_intent(msg.text)
 
-def _dropped_for_its_person(target_id: str) -> bool:
+def dropped_for_its_person(target_id: str) -> bool:
     """Whether a reply to *target_id* is dropped: once Spaces is enforced, a
-    chat whose chat-app account was unlinked, or whose account was deleted
-    or disabled (S3-07, ``chat_links.address_revoked``: memory only). Said
-    at INFO, never its text."""
+    chat whose chat-app account was unlinked, or whose account was deleted,
+    disabled or has Chat apps off (S3-07, ``chat_links.address_revoked``:
+    memory only). Said at INFO, never its text."""
     from kazma_core.spaces.chat_links import address_revoked
 
     if not address_revoked(target_id):
@@ -630,23 +630,28 @@ def _its_person_left(outbound: OutboundMessage) -> bool | None:
     """Whether a reply of a person's work is dropped because they may no
     longer act in its space -- taken out, left, disabled, deleted, or the
     space being erased (``identity.left_here``, 2026-12: a removed member's
-    running task still delivered its answer to their linked chat). None when
-    the identity store cannot say (the reply waits). Blocking."""
-    from kazma_core.spaces import identity
+    running task still delivered its answer to their linked chat) -- or
+    because it goes to a group and their Chat apps is off
+    (``chat_apps.group_no_longer_theirs``). None when the identity store
+    cannot say (the reply waits). Blocking."""
+    from kazma_core.spaces import chat_apps, identity
     from kazma_core.spaces.scope import spaces_enforced
 
     whose = (outbound.context_metadata or {}).get(TURN_OF_KEY)
     if not spaces_enforced() or not isinstance(whose, (list, tuple)) or len(whose) != 2:
         return False
     try:
-        left = identity.left_here(identity.read_registry(), str(whose[0]), str(whose[1]))
+        registry = identity.read_registry()
+        left = identity.left_here(registry, str(whose[0]), str(whose[1]))
+        off = not left and chat_apps.group_no_longer_theirs(registry, str(whose[1]), outbound.target_id)
     except identity.IdentityUnavailable:
         logger.warning("[Gateway] whether a reply's person is still in its space cannot be read; it waits")
         return None
-    if left:
-        logger.info("[Gateway] a %s reply of a person no longer in its space was dropped",
-                    str(outbound.target_id).split(":", 1)[0])
-    return left
+    if left or off:
+        logger.info("[Gateway] a %s reply of a person %s was dropped",
+                    str(outbound.target_id).split(":", 1)[0],
+                    "no longer in its space" if left else "whose Chat apps is off")
+    return left or off
 
 
 async def _person_left(outbound: OutboundMessage) -> bool | None:
@@ -1059,7 +1064,7 @@ class GatewayManager:
                         "its person's place cannot be read" if left is None
                         else "the chat-app links are not read yet")
             return SendResult.refused(_waiting_for(left))
-        if left or _dropped_for_its_person(outbound.target_id):
+        if left or dropped_for_its_person(outbound.target_id):
             return SendResult.refused("the chat is no longer linked")
         # No chat app shows a markdown table: rows as lines (chat_tables).
         if outbound.text and "|" in outbound.text:
@@ -1148,7 +1153,7 @@ class GatewayManager:
                 await asyncio.to_thread(outbox.finish, row_id, "not_sent", None,
                                         _waiting_for(left))
                 continue
-            if left or _dropped_for_its_person(outbound.target_id):
+            if left or dropped_for_its_person(outbound.target_id):
                 # Waiting for a chat whose person was unlinked, deleted or
                 # disabled since (S3-07), or whose work's person may no
                 # longer act in its space (2026-12): dropped, never sent.
