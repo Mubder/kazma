@@ -1823,7 +1823,17 @@ class KnowledgeStore:
     def unindex_document(
         self, *, tenant_id: str, library_id: str, document_id: str
     ) -> list[str]:
-        """Tombstone all searchable versions of one tenant-owned document."""
+        """Take one tenant-owned document out of the library: every version.
+
+        Its rows stay as tombstones -- ids, version, hashes and flags, the
+        identifiers a re-index and the documents reconcile match on -- and
+        their text goes in the same transaction: content, metadata, title
+        and section emptied, the keyword rows deleted and their words owed a
+        purge from the index's segments (the maintenance pass finishes it,
+        :meth:`finish_pending_purge`). An unindex used to flip the flags and
+        keep every version's whole text, so each document added and taken
+        out left all of it in knowledge.db. Returns the ids that were
+        searchable (their vectors are removed by the caller)."""
         tenant = str(tenant_id).strip()
         with self._lock:
             conn = self._get_conn()
@@ -1842,12 +1852,22 @@ class KnowledgeStore:
                     (library_id, document_id),
                 ).fetchall()
                 identifiers = [row["id"] for row in rows]
-                self._fts_delete(conn, [(row[0], row[1]) for row in rows])
+                # Every row of the document, superseded versions too: their
+                # keyword rows (if any are left) and their text.
+                every = conn.execute(
+                    "SELECT rowid, id FROM knowledge_chunks WHERE library_id = ? AND document_id = ?",
+                    (library_id, document_id),
+                ).fetchall()
+                self._fts_delete(conn, [(row[0], row[1]) for row in every])
                 conn.execute(
-                    """UPDATE knowledge_chunks SET active = 0, tombstoned = 1
+                    """UPDATE knowledge_chunks SET active = 0, tombstoned = 1, content = '',
+                              metadata_json = '{}', document_title = '', section_header = '',
+                              char_count = 0
                        WHERE library_id = ? AND document_id = ?""",
                     (library_id, document_id),
                 )
+                if every:
+                    self._mark_purge_due(conn)
                 count_row = conn.execute(
                     """SELECT COUNT(*) AS c FROM knowledge_chunks
                        WHERE library_id = ? AND active = 1 AND tombstoned = 0""",

@@ -254,3 +254,43 @@ def test_a_page_for_a_library_made_again_is_refused_before_it_is_written(kb):
     assert kb.store.count_chunks("docs") == 0
     kb.store.publish_page("docs", URL, chunks, generation=kb.store.library_generation("docs"))
     assert kb.store.count_chunks("docs") == 1
+
+
+# ── a document taken out of a library leaves no text behind ──────────────
+
+
+def test_an_unindexed_document_leaves_identifiers_and_no_text(tmp_path):
+    from kazma_core.documents.models import BlockType, DocumentBlock, DocumentPage
+
+    from tests.test_document_knowledge_phase6 import _ir, _setup, _version
+
+    repository, store, _index, adapter, document = _setup(tmp_path)
+    try:
+        texts = {"v1": "rotating credentials safely", "v2": "تدوير بيانات الاعتماد بأمان"}
+        for tag, text in texts.items():  # two versions: the first one is history
+            version, digest = _version(repository, document, tag)
+            ir = _ir(document.id, version.id, digest, [DocumentPage(1, (DocumentBlock(tag, BlockType.TEXT, text),))])
+            assert adapter.index_document_ir(ir, tenant_id="tenant-a", actor_id="owner", library_id="docs").ok
+        assert store._purge_due() is None
+        assert adapter.unindex_document(tenant_id="tenant-a", actor_id="owner", library_id="docs",
+                                        document_id=document.id).ok
+        rows = store._get_conn().execute(
+            "SELECT id, version_id, active, tombstoned, content, metadata_json, document_title, section_header "
+            "FROM knowledge_chunks WHERE document_id = ?", (str(document.id),)).fetchall()
+        assert len(rows) == 2 and len({r[1] for r in rows}) == 2  # both versions, as tombstones
+        for row in rows:  # the tombstone: identifiers and flags, no text
+            assert row[0] and row[1] and row[2] == 0 and row[3] == 1
+            assert (row[4], row[5], row[6], row[7]) == ("", "{}", "", "")
+        assert store._purge_due() is not None  # the words leave the keyword index's segments too
+        store.finish_pending_purge()
+        for text in texts.values():
+            assert store.fts_search(text.split()[0], "docs") == []
+
+        # The control: indexed again, the current version is whole and searchable.
+        version, digest = _version(repository, document, "v3")
+        ir = _ir(document.id, version.id, digest,
+                 [DocumentPage(1, (DocumentBlock("v3", BlockType.TEXT, "rotating keys weekly"),))])
+        assert adapter.index_document_ir(ir, tenant_id="tenant-a", actor_id="owner", library_id="docs").ok
+        assert store.fts_search("rotating", "docs")
+    finally:
+        store.close()
