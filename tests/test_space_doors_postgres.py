@@ -110,7 +110,25 @@ def test_a_real_refusal_is_one_and_an_away_server_is_not(pool: Any, monkeypatch:
 
 @pytest.fixture
 def documents(pool: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> Iterator[Any]:
-    """Two spaces' documents on real Postgres: catalog, queue and intake."""
+    """Two spaces' documents on real Postgres: catalog, queue and intake;
+    each document ready."""
+    from tests._documents_seed import seed_document
+
+    yield from _two_spaces(pool, monkeypatch, tmp_path, seed_document)
+
+
+@pytest.fixture
+def unfinished_documents(pool: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> Iterator[Any]:
+    """The same two spaces, each document's intake interrupted (its job left
+    received): what the startup recovery takes up. A ready job is not one
+    (recheck 4, Z4: the recovery test seeded ready jobs once the seed made
+    them ready, and watched only the install's checkout)."""
+    from tests._documents_seed import seed_unready_document
+
+    yield from _two_spaces(pool, monkeypatch, tmp_path, seed_unready_document)
+
+
+def _two_spaces(pool: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Any, seed: Any) -> Iterator[Any]:
     import uuid
     from types import SimpleNamespace
 
@@ -118,7 +136,7 @@ def documents(pool: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> Iter
     from kazma_core.spaces import identity, people
     from kazma_core.spaces.scope import OWNER_ACCOUNT_ID
 
-    from tests._documents_seed import seed_document, seeded_service
+    from tests._documents_seed import seeded_service
 
     monkeypatch.setenv("KAZMA_DOCUMENTS_METADATA_BACKEND", "postgres")
     monkeypatch.setenv("KAZMA_DOCUMENTS_JOBS_BACKEND", "postgres")
@@ -131,7 +149,7 @@ def documents(pool: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> Iter
         who = people.create_person(f"P{uuid.uuid4().hex[:8]}", "a-long-enough-password", by=OWNER_ACCOUNT_ID)["id"]
         space = people.create_shared_space(key.upper(), by=OWNER_ACCOUNT_ID)["id"]
         people.add_member(space, who, by=OWNER_ACCOUNT_ID)
-        seeded = seed_document(made.svc, tenant_id=space, owner=who, marker=f"{key} notes")
+        seeded = seed(made.svc, tenant_id=space, owner=who, marker=f"{key} notes")
         setattr(made, key, space)
         setattr(made, f"person_{key}", who)
         made.jobs[key] = seeded
@@ -177,16 +195,49 @@ def test_the_claim_is_the_installs_and_the_jobs_checkouts_its_spaces(documents: 
     assert len(_on(w, work)) >= 3 and set(_on(w, work)) == {w.a}
 
 
-def test_recoveries_read_each_row_in_its_own_space(documents: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    w = documents
-    monkeypatch.setattr(w.svc, "_advance_intake", lambda job, **_kw: job)
+def _states(world: Any) -> dict[str, str]:
+    return {key: str(world.pool.execute("SELECT state FROM document_jobs WHERE id = %s",
+                                        (world.jobs[key].job_id,))[0]["state"]) for key in ("a", "b")}
+
+
+def test_recoveries_read_each_row_in_its_own_space(
+    unfinished_documents: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    w = unfinished_documents
+    # Two genuinely interrupted intakes, one in each space: what is recovered.
+    assert set(_states(w).values()) <= {"received", "quarantined", "validating"}, _states(w)
+    advanced: list[str] = []
+
+    def advance(job: Any, **_kw: Any) -> Any:
+        advanced.append(str(job.id))
+        return job
+
+    monkeypatch.setattr(w.svc, "_advance_intake", advance)
     with watched_pool() as calls, bind_scope(w.b, w.person_b):
         w.svc.recover_interrupted_intake()
         w.svc._recover_stranded_intakes()
+    assert sorted(advanced) == sorted(w.jobs[key].job_id for key in ("a", "b"))
     said = _on(w, calls)
     assert {w.a, w.b, "<install>"} <= set(said) and "" not in said
     # Both jobs are looked up in their own space, whoever's turn this was.
     assert said.count(w.a) >= 2
+
+
+def test_control_ready_jobs_are_not_recovered(documents: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    w = documents
+    assert _states(w) == {"a": "ready", "b": "ready"}
+    advanced: list[str] = []
+
+    def advance(job: Any, **_kw: Any) -> Any:
+        advanced.append(str(job.id))
+        return job
+
+    monkeypatch.setattr(w.svc, "_advance_intake", advance)
+    with watched_pool() as calls, bind_scope(w.b, w.person_b):
+        w.svc.recover_interrupted_intake()
+    assert advanced == []
+    # The recovery found nothing to look up in either space.
+    assert w.a not in set(_on(w, calls))
 
 
 def test_counts_leaving_and_the_collection_say_whose_they_are(documents: Any) -> None:
