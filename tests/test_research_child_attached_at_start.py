@@ -126,6 +126,51 @@ async def test_a_task_stopped_while_research_was_admitted_refuses_it(world, monk
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("cut", ["stop", "restart"])
+async def test_a_start_cut_while_its_child_is_attached_settles_both_records(world, monkeypatch, cut):
+    # The caller was cancelled as the ledger write began: the write finished,
+    # the child stayed "running" on its task and the session "pending", with
+    # no runner in this process that would ever end either.
+    import threading
+
+    from kazma_core.agent import child_run_tool as crt
+    from kazma_core.shutdown import reset_shutdown, signal_shutdown
+
+    store, rs, _sent = world
+    _running_task(store, "t-attach")
+    entered, release = threading.Event(), threading.Event()
+    attach = crt.attach_child_run
+
+    def slow_attach(*args):
+        entered.set()
+        release.wait(5)
+        return attach(*args)
+
+    monkeypatch.setattr(crt, "attach_child_run", slow_attach)
+    start = asyncio.create_task(_start(rs, "t-attach", monkeypatch, hold=True))
+    assert await asyncio.to_thread(entered.wait, 5)
+    try:
+        if cut == "restart":
+            signal_shutdown()
+        start.cancel()
+        await asyncio.sleep(0)
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await start
+    finally:
+        reset_shutdown()
+    child = store.active_for("t-attach").child_runs[0]
+    sess = rs.get_session(child["id"])
+    assert rs._RUNNING.get(sess.id) is None
+    if cut == "stop":
+        assert (sess.status, child["state"]) == ("cancelled", "cancelled"), (sess.to_dict(), child)
+    else:
+        # A restart leaves it resumable, and saying so: nothing had begun.
+        assert (sess.status, child["state"]) == ("interrupted", "interrupted"), (sess.to_dict(), child)
+        assert "before this research began" in sess.message
+
+
+@pytest.mark.asyncio
 async def test_negative_control_research_outside_a_task_is_nobody_s_child(world, monkeypatch):
     store, rs, sent = world
     sess, _started = await _start(rs, "t-no-task", monkeypatch, hold=False)
