@@ -939,8 +939,8 @@ def _interrupt(session_id: str, message: str, error: str = "") -> ResearchSessio
     return final
 
 
-async def _settle_stopped(sess: ResearchSession) -> None:
-    """End a session whose task was cancelled.
+async def _settle_stopped(sess: ResearchSession) -> str:
+    """End a session whose task was cancelled; returns how it ended.
 
     A server that is stopping cancels its background work: that is not the
     owner's Stop, and the session becomes ``interrupted`` -- its durable job
@@ -950,9 +950,9 @@ async def _settle_stopped(sess: ResearchSession) -> None:
     from kazma_core.shutdown import is_shutting_down
 
     if is_shutting_down() and await call(_interrupt, sess.id, _STOPPED_BY_RESTART) is not None:
-        return  # no end note: the work is not over
+        return "interrupted"
     await call(_complete_cancellation, sess.id)
-    await _note_research_ended(sess, "cancelled")
+    return "cancelled"
 
 
 async def _refused_before_work(sess: ResearchSession, refusal: str) -> None:
@@ -962,11 +962,13 @@ async def _refused_before_work(sess: ResearchSession, refusal: str) -> None:
     later resume while its job stayed resumable."""
     reason = refusal.removeprefix("Error:").split("\n**Durable job:**", 1)[0].strip()
     message = f"Resume was refused before any work started: {reason} Fix that, then resume again."
-    if await call(_interrupt, sess.id, message, refusal) is None:
-        settled = await call(get_session, sess.id)
-        if settled is not None and settled.status == "cancelling":
-            await call(_complete_cancellation, sess.id)
-            await _note_research_ended(sess, "cancelled")
+    if await call(_interrupt, sess.id, message, refusal) is not None:
+        await _note_research_ended(sess, "interrupted", message)
+        return
+    settled = await call(get_session, sess.id)
+    if settled is not None and settled.status == "cancelling":
+        await call(_complete_cancellation, sess.id)
+        await _note_research_ended(sess, "cancelled")
 
 
 @bounded_session(lambda session: _running_task(session.id))
@@ -984,7 +986,15 @@ async def start_deep_research(
     thread: this runs on the event loop, and the progress callback fires
     for every pipeline message (AGENTS §35).
     """
+    from kazma_core.agent.child_run_tool import attach_child_run, running_task_generation, task_moved_past
+    from kazma_core.safety.hitl import get_current_thread_id
     from kazma_core.workspace.binding import resolve_active_root
+
+    # The long task this research is asked for in, if any, read before the
+    # session exists: the child is attached to it before its work starts, so
+    # the task's Stop reaches it and its end note finds the task.
+    parent_thread = str(get_current_thread_id() or "")
+    parent_gen = await call(running_task_generation, parent_thread) if parent_thread else None
     root = await call(resolve_active_root)
     if resume_session_id is not None:
         def claim() -> ResearchSession:
@@ -1001,6 +1011,9 @@ async def start_deep_research(
     if not sess.topic:
         await call(update_session, sess.id, status="error", error="topic required", stage="error")
         return await call(get_session, sess.id) or sess
+    if parent_gen is not None and not await call(attach_child_run, "research", sess.id, parent_thread, parent_gen):
+        # The task was stopped while this research was being admitted.
+        return await call(_complete_cancellation, sess.id) or sess
 
     async def _run() -> None:
         import re
@@ -1016,6 +1029,8 @@ async def start_deep_research(
 
         async def link(job):
             nonlocal claimed
+            if parent_gen is not None and await call(task_moved_past, parent_thread, parent_gen):
+                raise asyncio.CancelledError  # its task was stopped before the work began
             current = await call(get_session, sess.id)
             meta = dict(current.meta)
             meta.update(durable_job_id=job.job.job_id, workspace=str(job.root))
@@ -1165,7 +1180,7 @@ async def start_deep_research(
         except asyncio.CancelledError:
             # Pipeline/native workers have joined before control reaches here.
             # call() also joins this terminal commit under repeated cancellation.
-            await _settle_stopped(sess)
+            await _note_research_ended(sess, await _settle_stopped(sess))
             raise
         except Exception as exc:
             logger.exception("[research_session] pipeline failed")
@@ -1215,7 +1230,7 @@ async def start_deep_research(
 
     async def settle_unstarted():
         try:
-            await _settle_stopped(sess)
+            await _note_research_ended(sess, await _settle_stopped(sess))
         finally:
             with _RUNNING_LOCK:
                 _RUNNING.pop(sess.id, None)

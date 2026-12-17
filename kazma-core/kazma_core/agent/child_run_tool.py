@@ -194,6 +194,49 @@ def _require_runtime_task(thread_id: str) -> TaskLedger:
     return led
 
 
+def running_task_generation(thread_id: str) -> int | None:
+    """The stop generation of *thread_id*'s running long task, or None when
+    the chat has none (no task, a stopped one, the runtime off, another
+    space's chat). Read when a child run is asked for, before it is made.
+    Blocking."""
+    tid = str(thread_id or "").strip()
+    if not tid or not task_runtime_config.task_runtime_enabled():
+        return None
+    try:
+        led = _require_runtime_task(tid)
+    except RefusedBeforeEffect:
+        return None
+    return None if led.task_state == "stopped" else int(led.stop_gen or 0)
+
+
+def attach_child_run(kind: str, child_id: str, thread_id: str, stop_gen: int) -> bool:
+    """Record *child_id* on *thread_id*'s task as the child is admitted,
+    before any of its work starts, with the generation read when it was
+    asked for (:func:`running_task_generation`). False when that task was
+    stopped since: the child must not run.
+
+    Only a wait (``wait_for_child_run``) recorded a child, so background
+    research started by a task and polled, or not yet waited on, ran on
+    after the task's Stop, and its end note found no parent. Blocking."""
+    try:
+        led = _require_runtime_task(str(thread_id))
+    except RefusedBeforeEffect:
+        return False  # the task ended meanwhile
+    if led.task_state == "stopped" or int(led.stop_gen or 0) != int(stop_gen):
+        return False
+    led.upsert_child_run(kind, child_id, "running", stop_gen=int(stop_gen))
+    # A whole-row save refused when a Stop or a forget moved the row since it
+    # was read: the child is then refused too.
+    return bool(get_ledger_store().save(led))
+
+
+def task_moved_past(thread_id: str, stop_gen: int) -> bool:
+    """Whether *thread_id*'s task was stopped (or forgotten) since
+    *stop_gen*: a child admitted under it must not hand over to new work.
+    Blocking."""
+    return get_ledger_store().latest_stop_gen(str(thread_id)) > int(stop_gen)
+
+
 def _record_child_in_ledger(
     thread_id: str,
     kind: str,
