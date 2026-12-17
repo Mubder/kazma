@@ -108,7 +108,7 @@
           } else if (data && data.problem) {
             this.refusal = data.problem;
           } else {
-            toast(say('workspace.toast_error', { msg: (data && (data.error || data.detail)) || '' }), 'error');
+            toast(say('workspace.toast_error', { msg: window.kazmaErrorText(data, '') }), 'error');
           }
         } catch (e) {
           toast(say('workspace.toast_error', { msg: e.message }), 'error');
@@ -133,7 +133,7 @@
           } else if (data && data.problem) {
             toast(this.problemText(data.problem), 'error');
           } else {
-            toast(say('workspace.toast_error', { msg: (data && (data.error || data.detail)) || '' }), 'error');
+            toast(say('workspace.toast_error', { msg: window.kazmaErrorText(data, '') }), 'error');
           }
         } catch (e) {
           toast(say('workspace.toast_error', { msg: e.message }), 'error');
@@ -150,14 +150,14 @@
           if (!id) {
             const made = await postJson('/api/workspaces/create', { name: item.name, path: item.path });
             if (!made.ok) {
-              toast(say('workspace.toast_error', { msg: made.data.detail || '' }), 'error');
+              toast(say('workspace.toast_error', { msg: window.kazmaErrorText(made.data, '') }), 'error');
               return;
             }
             id = made.data.workspace.id;
           }
           const switched = await postJson('/api/workspaces/switch', { workspace_id: id });
           if (!switched.ok) {
-            toast(say('workspace.toast_error', { msg: switched.data.detail || '' }), 'error');
+            toast(say('workspace.toast_error', { msg: window.kazmaErrorText(switched.data, '') }), 'error');
             return;
           }
           toast(say('workspace.toast_switched'), 'success');

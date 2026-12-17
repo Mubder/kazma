@@ -55,9 +55,21 @@ export function startBuildWatch() {
         return true;
     }
 
+    /**
+     * True when the server now runs another build than rendered this page,
+     * asked now. A save the server could not read (422) from a tab opened
+     * before an update says "reload" with it (Settings -> X, 2026-12-17).
+     */
+    async function outdated() {
+        if (!pageBuild || typeof window.kazmaGetJson !== 'function') return false;
+        const live = await window.kazmaGetJson('/api/build', { unwatched: true });
+        return buildNoticeDue(pageBuild, live ? live.commit : '');
+    }
+
     document.addEventListener('visibilitychange', () => { check(); });
     setInterval(() => { check(); }, CHECK_EVERY_MS);
-    const watcher = { check, pageBuild };
+    // due: soft navigation loads a page of another build whole (nav.js).
+    const watcher = { check, outdated, pageBuild, due: buildNoticeDue };
     window.KazmaBuildWatch = watcher;
     return watcher;
 }

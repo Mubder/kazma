@@ -200,7 +200,7 @@
       var resp = await fetch('/api/voice/stt', { method: 'POST', body: formData });
       if (!resp.ok) {
         var err = await resp.json().catch(function() { return { detail: 'STT failed' }; });
-        showToast(_k('voice.ui.transcription_failed', 'Transcription failed: ') + (err.detail || resp.statusText), 'error');
+        showToast(_k('voice.ui.transcription_failed', 'Transcription failed: ') + window.kazmaErrorText(err, resp.statusText), 'error');
         return;
       }
       var data = await resp.json();

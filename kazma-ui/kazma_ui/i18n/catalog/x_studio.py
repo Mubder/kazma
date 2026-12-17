@@ -35,6 +35,13 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "x_studio.note_start": {"en": "Publication date (UTC)", "ar": "تاريخ النشر بالتوقيت العالمي"},
     "x_studio.note_end": {"en": "Valid through (UTC)", "ar": "آخر يوم للصلاحية بالتوقيت العالمي"},
     "x_studio.note_add": {"en": "Add note", "ar": "إضافة ملاحظة"},
+    # The one rule for a note, said in the form and checked before Save
+    # (editorial.Note refuses anything else).
+    "x_studio.note_rule": {"en": "Every note needs a title, public text and both dates. The valid-through date is on or after the publication date and within one year.", "ar": "تحتاج كل ملاحظة إلى عنوان ونص عام وتاريخين. يكون آخر يوم للصلاحية في تاريخ النشر أو بعده وخلال سنة واحدة."},
+    "x_studio.note_needs_title": {"en": "Approved note {index}: add a title.", "ar": "الملاحظة المعتمدة {index}: أضف عنوانًا."},
+    "x_studio.note_needs_text": {"en": "Approved note {index}: add the public text.", "ar": "الملاحظة المعتمدة {index}: أضف النص العام."},
+    "x_studio.note_needs_dates": {"en": "Approved note {index}: choose both the publication date and the valid-through date.", "ar": "الملاحظة المعتمدة {index}: اختر تاريخ النشر وآخر يوم للصلاحية."},
+    "x_studio.note_dates_range": {"en": "Approved note {index}: the valid-through date must be on or after the publication date and within one year.", "ar": "الملاحظة المعتمدة {index}: يجب أن يكون آخر يوم للصلاحية في تاريخ النشر أو بعده وخلال سنة واحدة."},
     "x_studio.editorial_choose": {"en": "Select up to six notes for this draft. Dates use UTC. Writing preferences never count as evidence.", "ar": "اختر حتى ست ملاحظات لهذه المسودة. التواريخ بالتوقيت العالمي. لا تُستخدم تفضيلات الكتابة كأدلة."},
     "x_studio.editorial_changed": {"en": "A selected note changed or was withdrawn. Clear the selection and review the current list.", "ar": "تغيّرت ملاحظة مختارة أو سُحب اعتمادها. امسح الاختيار وراجع القائمة الحالية."},
     "x_studio.clear_notes": {"en": "Clear selected notes", "ar": "مسح اختيار الملاحظات"},

@@ -18,6 +18,19 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.xt.job_reload": {"en": "Verify the connected account and reload settings to review job permissions.", "ar": "تحقّق من الحساب المتصل وأعد تحميل الإعدادات لمراجعة صلاحيات المهام."},
     "settings.xt.job_separate": {"en": "Save job changes in draft or off mode first. Review the new evaluation before enabling automatic replies.", "ar": "احفظ تغييرات المهمة أولًا في وضع المسودات أو الإيقاف. راجع التقييم الجديد قبل تفعيل الردود التلقائية."},
     "settings.xt.hold.job_draft": {"en": "This job allows drafts only. Review the active job for this account.", "ar": "تسمح هذه المهمة بالمسودات فقط. راجع المهمة النشطة لهذا الحساب."},
+    # What the X form says before it sends a shape the server refuses
+    # (settings_integrations.js xReplyFormProblems).
+    "settings.xt.job_choose_first": {"en": "Choose the active reply job first: a limit changes only for a chosen job.", "ar": "اختر مهمة الردّ النشطة أولًا: لا يتغيّر الحدّ إلا لمهمة مختارة."},
+    # Why "auto — post without asking" cannot be chosen now, beside the
+    # control (settings_integrations.js xAutoBlock), and a saved auto that
+    # the server holds (xReplyAutoHeld).
+    "settings.xt.auto_block.setup": {"en": "Auto is not offered during the guided setup. Finish the steps or open All settings, then choose auto.", "ar": "لا يُتاح الوضع التلقائي أثناء الإعداد خطوة بخطوة. أكمل الخطوات أو افتح كل الإعدادات، ثم اختر التلقائي."},
+    "settings.xt.auto_block.job_changed": {"en": "Auto is unavailable until the job change is saved. Save it in draft or off mode first.", "ar": "لا يُتاح الوضع التلقائي حتى يُحفظ تغيير المهمة. احفظه أولًا في وضع المسودة أو الإيقاف."},
+    "settings.xt.auto_block.choose_job": {"en": "Auto needs a chosen job for this account. Choose the active reply job above and save it.", "ar": "يحتاج الوضع التلقائي إلى مهمة مختارة لهذا الحساب. اختر مهمة الردّ النشطة أعلاه واحفظها."},
+    "settings.xt.auto_block.job_draft": {"en": "The active job allows drafts only. To allow auto, set its limit to “Allow qualified automatic replies”, save in draft mode, then pass the qualification.", "ar": "تسمح المهمة النشطة بالمسودات فقط. للسماح بالتلقائي، اجعل حدّها «السماح بالردود التلقائية المؤهّلة»، واحفظ في وضع المسودة، ثم اجتز التأهيل."},
+    "settings.xt.auto_saved_held": {"en": "Saved as auto, but automatic publishing is held: each reply is drafted and waits for your approval, as in draft mode.", "ar": "الوضع المحفوظ هو التلقائي، لكن النشر التلقائي معلّق: يُكتب كل ردّ مسودةً تنتظر موافقتك، كما في وضع المسودة."},
+    "settings.xt.qualification_link": {"en": "Open the unattended publishing qualification in X Studio", "ar": "افتح تأهيل النشر التلقائي في استوديو X"},
+    "settings.xt.subject_age_invalid": {"en": "Subject {name}: the maximum evidence age must be a whole number of days from 1 to 3650.", "ar": "الموضوع {name}: يجب أن يكون أقصى عمر للأدلة عددًا صحيحًا من الأيام بين 1 و3650."},
     "settings.xt.subjects_saved": {"en": "Subjects saved. Other changes remain in the editor.", "ar": "حُفظت المواضيع. بقيت التغييرات الأخرى في المحرّر."},
     "settings.xt.voice_request": {"en": "Describe the change", "ar": "صِف التغيير"},
     "settings.xt.voice_examples": {"en": "Try “Please reply in Kuwaiti Arabic and keep it short” or “Arabic and English, up to two sentences, no slang”. Review the proposed changes before applying.", "ar": "جرّب «لو سمحت رد باللهجة الكويتية واختصر» أو «بالعربية والإنجليزية، بجملتين، بدون عامية». راجع التغييرات المقترحة قبل تطبيقها."},
