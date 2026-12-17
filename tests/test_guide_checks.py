@@ -443,3 +443,4 @@ def test_the_menu_opens_with_its_reason() -> None:
     assert menu_reply("en", "memory_off").lines[0] == render("guide.reason.memory_off", "en")
     vague = menu_reply("ar", "vague")
     assert vague.lines[0] == render("guide.opening.vague", "ar") and vague.extra["first"] == ("problems.whats_wrong",)
+    assert vague.as_dict()["first"] == ["problems.whats_wrong"] and menu_reply("en").as_dict()["first"] == []

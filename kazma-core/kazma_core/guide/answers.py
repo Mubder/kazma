@@ -43,7 +43,9 @@ _JOINERS = {"en": ", ", "ar": "، "}
 class Reply:
     """One reply. ``kind``: ``answer`` (``topic``), ``choose`` (``choices``),
     ``menu`` (``menu``; ``reason`` says why) or ``guard`` (a refused
-    question; ``reason``: ``secret``, ``empty``, ``too_long``). ``lines``:
+    question; ``reason``: ``secret``, ``empty``, ``too_long``). ``extra``:
+    ``first``, the topics a menu opens with (a vague complaint: "Is
+    anything broken?"). ``lines``:
     the reviewed text, in order. ``results``: each check's line
     (``{"check", "code", "status", "text", "detail"}``; ``detail`` is outside
     words, to be shown as such). ``actions``: ``{"kind", "target",
@@ -65,7 +67,8 @@ class Reply:
         return {"kind": self.kind, "language": self.language, "lines": list(self.lines), "topic": self.topic,
                 "title": self.title, "choices": [dict(c) for c in self.choices],
                 "menu": [dict(m) for m in self.menu], "results": [dict(r) for r in self.results],
-                "actions": [dict(a) for a in self.actions], "reason": self.reason}
+                "actions": [dict(a) for a in self.actions], "reason": self.reason,
+                "first": list(self.extra.get("first") or ())}
 
 
 def answer_language(question: str, page_language: str = "en") -> str:
