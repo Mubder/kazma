@@ -586,6 +586,7 @@ def get_reply_config() -> ReplyConfig:
     if killed:
         mode = MODE_OFF
     raw_subjects = _cs_get("connectors.x.reply.subjects", [])
+    from kazma_core.db.pg_helpers import store_errors
     from kazma_core.x_api.jobs import current
     from kazma_core.x_api.reply_style import normalize_style
 
@@ -597,7 +598,7 @@ def get_reply_config() -> ReplyConfig:
         reply_style = normalize_style({})
     try:
         job, limit, revision = current()
-    except Exception:
+    except store_errors():
         logger.warning("X job authority unavailable. Holding automatic replies.")
         job, limit, revision = "", "draft", -1
     return ReplyConfig(

@@ -118,12 +118,13 @@ async def drain_notifications() -> int:
     if shadow_transport_blocked():
         return 0
     from kazma_core.x_api.briefing import prepare_owner_briefing
+    from kazma_core.x_api.governance import unreadable_errors
     from kazma_core.x_api.publication_store import get_publication_store
     from kazma_core.x_api.reply_store import get_reply_store
 
     try:
         await asyncio.to_thread(prepare_owner_briefing)
-    except Exception:
+    except unreadable_errors():
         logger.warning("Could not prepare the optional X briefing", exc_info=True)
 
     publications = await asyncio.to_thread(get_publication_store)

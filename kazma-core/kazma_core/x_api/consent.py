@@ -42,7 +42,7 @@ def opts_out(text: str) -> bool:
             or any(" " + phrase + " " in message for phrase in _REFUSALS))
 
 
-def asks_for_reply(text: str, handle: str) -> bool:
+def _asks_for_reply(text: str, handle: str) -> bool:
     """Conservative subset of summons. A tag, a quote or a bystander's request alone never qualifies."""
     account = "@" + handle.lstrip("@").casefold()
     words = _words(text)
@@ -53,7 +53,7 @@ def asks_for_reply(text: str, handle: str) -> bool:
     return any(request.startswith(phrase + " ") for phrase in _REQUESTS)
 
 
-def recipient_key(account_id: str, author_id: str) -> str:
+def _recipient_key(account_id: str, author_id: str) -> str:
     """Account-specific suppression key with no handle or message content."""
     if not all(s.isascii() and s.isdigit() and len(s) <= 20 for s in (account_id, author_id)):
         return ""
@@ -62,15 +62,15 @@ def recipient_key(account_id: str, author_id: str) -> str:
 
 def mention_facts(tweet: dict[str, Any], *, account_id: str, handle: str) -> dict[str, Any]:
     """Use only the inbound X resource, never the surrounding transcript."""
-    key = recipient_key(account_id, str(tweet.get("author_id") or ""))
+    key = _recipient_key(account_id, str(tweet.get("author_id") or ""))
     return {"account_id": account_id, "recipient": key,
-            "requested": bool(key and asks_for_reply(str(tweet.get("text") or ""), handle))}
+            "requested": bool(key and _asks_for_reply(str(tweet.get("text") or ""), handle))}
 
 
 def reply_hold(facts: dict[str, Any], *, automatic: bool) -> str:
     """Check at drafting and immediately before sending. Missing proof cannot allow auto."""
     from kazma_core.x_api.config import get_x_config
-    from kazma_core.x_api.governance import REASONS, load_policy
+    from kazma_core.x_api.governance import REASONS, load_policy, unreadable_errors
     from kazma_core.x_api.reply_store import get_reply_store
 
     try:
@@ -88,7 +88,7 @@ def reply_hold(facts: dict[str, Any], *, automatic: bool) -> str:
         if policy.permission_account != account or not policy.disclosure_confirmed:
             return REASONS["permission"]
         return ""
-    except Exception:
+    except unreadable_errors():
         logger.warning("Could not check X reply permissions", exc_info=True)
         return REASONS["permission_unknown"]
 
@@ -107,7 +107,7 @@ def dispatch_hold(record: Any, *, automatic: bool) -> str:
     reason = reply_hold(facts, automatic=automatic)
     if reason or not automatic:
         return reason
-    if not asks_for_reply(record.summon_text, get_x_config().verified_username):
+    if not _asks_for_reply(record.summon_text, get_x_config().verified_username):
         return REASONS["intent"]
     ids = decision.get("subject_ids")
     held = hold_reason(Action(automatic_reply=True, subjects=tuple(ids) if isinstance(ids, list) else ()))

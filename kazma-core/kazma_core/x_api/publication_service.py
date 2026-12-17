@@ -14,7 +14,7 @@ from typing import Any
 from kazma_core.x_api.account_binding import credential_revision, record_account
 from kazma_core.x_api.client import XApiError, XWriteHeld
 from kazma_core.x_api.config import XConfig
-from kazma_core.x_api.governance import REASONS, record_hold
+from kazma_core.x_api.governance import REASONS, record_hold, unreadable_errors
 from kazma_core.x_api.ownership import x_tenant_id
 from kazma_core.x_api.publication_store import (
     PublicationConflictError,
@@ -1086,7 +1086,7 @@ async def _retain_reply_history() -> None:
     try:
         replies = await asyncio.to_thread(get_reply_store)
         tenants = await asyncio.to_thread(replies.history_tenants)
-    except Exception:
+    except unreadable_errors():
         logger.warning("Could not check X reply history retention", exc_info=True)
         return
     for tenant in tenants:
@@ -1099,7 +1099,7 @@ async def _retain_reply_history() -> None:
                     linked = await asyncio.to_thread(lambda: DatasetStore().expire_linked_cases())
                     if linked:
                         logger.info("Expired %d linked X evaluation cases", linked)
-        except Exception:
+        except unreadable_errors():
             logger.warning("Could not expire X history in a Space", exc_info=True)
 
 
