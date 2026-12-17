@@ -76,6 +76,28 @@ def test_negative_control_prose_punctuation_is_still_not_part_of_an_address():
         "https://example.org/page", "https://example.org/b"]
 
 
+@pytest.mark.parametrize(("text", "url"), [
+    ("A study <https://solar-a.example/study!> found it.", "https://solar-a.example/study!"),
+    ("(<https://solar-a.example/notes.>).", "https://solar-a.example/notes."),
+    (f"See <{PLANET}>, then stop.", PLANET),
+    ("انظر <https://ar.example.org/wiki/دراسة؟>، ثم توقف.", "https://ar.example.org/wiki/دراسة؟"),
+    ("[the study](<https://solar-a.example/study!>)", "https://solar-a.example/study!"),
+])
+def test_an_autolink_is_read_whole(text, url):
+    """An address in angle brackets (a Markdown autolink) ends at its ``>``:
+    what it holds is the address, its last mark included. The prose reader
+    took the ``!`` of ``/study!`` for the end of a sentence (recheck 2, X4)."""
+    from kazma_core.web_acquire.serp import urls_in_prose
+
+    assert urls_in_prose(text) == [url]
+
+
+def test_negative_control_the_same_address_bare_in_prose_loses_its_mark():
+    from kazma_core.web_acquire.serp import urls_in_prose
+
+    assert urls_in_prose("A study https://solar-a.example/study! found it.") == ["https://solar-a.example/study"]
+
+
 def _empty_page(query: str) -> str:
     from kazma_core.tools.web_search import _format_empty
 

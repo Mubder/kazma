@@ -25,6 +25,10 @@ _PROSE_URL_RE = re.compile(r"https?://[^\s<>\"`]+", re.I)
 #: A Markdown link's destination, ``[label](address)``: the address may hold
 #: balanced parentheses, two levels deep.
 _MD_LINK_RE = re.compile(r"\]\((https?://(?:[^\s()<>]|\((?:[^\s()<>]|\([^\s()<>]*\))*\))+)\)", re.I)
+#: An address in angle brackets (a Markdown autolink, and RFC 3986's way to
+#: set an address apart in text, ``<https://...>``): it ends at its ``>``,
+#: and every mark before that is its own.
+_AUTOLINK_RE = re.compile(r"<(https?://[^\s<>]+)>", re.I)
 
 
 @dataclass
@@ -77,23 +81,27 @@ def _trim_prose_url(raw: str) -> str:
 
 
 def urls_in_prose(text: str) -> list[str]:
-    """The addresses in running text, in order, each exactly as written: a
-    Markdown link's destination whole, and a bare address with its interior
-    brackets and apostrophes, less the punctuation that ends its sentence
+    """The addresses in running text, in order, each exactly as written: an
+    autolink's address (``<https://...>``) and a Markdown link's
+    destination whole, and a bare address with its interior brackets and
+    apostrophes, less the punctuation that ends its sentence
     (:func:`_trim_prose_url`). The one reader of addresses out of prose -- a
-    search page with no result lines, a report's citations, a page's text.
+    search page with no result lines, a report's citations and its Sources
+    list, a page's text.
 
     The old pattern stopped at the first ``)``, ``]`` or ``'``: before any
     trim could keep a balanced bracket, ``Mercury_(planet)`` was
-    ``Mercury_(planet`` and ``/O'Brien`` was ``/O``."""
+    ``Mercury_(planet`` and ``/O'Brien`` was ``/O``. An autolink was read
+    as prose: ``<https://x.example/study!>`` lost its ``!`` (recheck 2, X4)."""
     text = text or ""
     found: list[tuple[int, str]] = []
     masked = list(text)
-    for link in _MD_LINK_RE.finditer(text):
-        found.append((link.start(1), link.group(1)))
-        # The link's "](...)" is read once, as the link; a label that is an
-        # address itself then ends at its "]" and is read on its own.
-        masked[link.start():link.end()] = " " * (link.end() - link.start())
+    for pattern in (_AUTOLINK_RE, _MD_LINK_RE):
+        for link in pattern.finditer("".join(masked)):
+            found.append((link.start(1), link.group(1)))
+            # Read once, as written: what is left of the text never reads it
+            # again (a link's label that is an address ends at its "]").
+            masked[link.start():link.end()] = " " * (link.end() - link.start())
     for bare in _PROSE_URL_RE.finditer("".join(masked)):
         url = _trim_prose_url(bare.group(0))
         if len(url) > len("https://"):
