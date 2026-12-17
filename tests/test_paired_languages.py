@@ -2365,11 +2365,11 @@ DECLARED: dict[str, str] = {
     M + "spaces/features.py": "each feature's name and its refusal in both languages (NAMES, held equal "
                               "to the catalog); nothing is decided by Arabic text; "
                               "tests/test_feature_grants.py",
-    M + "agent/step_proof.py": "a step title's words are trimmed of both languages' punctuation (the "
-                               "Arabic comma, semicolon and quotation marks beside the English ones), so "
-                               "a file, page or address is found the same way in either; nothing is "
-                               "decided by which language the title is in; "
-                               "tests/test_plan_steps_prove_and_settle.py",
+    M + "agent/outside_request.py": "a title's or an argument's words are trimmed of both languages' "
+                                    "punctuation (the Arabic comma, semicolon and quotation marks beside the "
+                                    "English ones), so a file, page or address is found the same way in "
+                                    "either; nothing is decided by which language the text is in; "
+                                    "tests/test_plan_steps_prove_and_settle.py",
     M + "memory/passages.py": "one sentence-end pattern holds both languages' marks (. ! ? and the Arabic "
                               "question mark and semicolon), so a passage is cut at sentence breaks the "
                               "same way in either; nothing is decided by which language the text is in",
