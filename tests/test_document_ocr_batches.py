@@ -223,9 +223,9 @@ def _ingestion_with(ir: DocumentIR):
     manifest = json.dumps({"ir": ir.to_dict()}).encode("utf-8")
 
     class _Storage:
-        def published_manifest(self, *, document_id, version_id, job_id, publication):
+        def recorded_manifest(self, *, document_id, version_id, publication):
             # A manifest is read by its record (recheck 3): these bytes are it.
-            return json.loads(manifest) if publication.holds(manifest) else None
+            return ("manifest.json", manifest) if publication.holds(manifest) else None
 
         def for_space(self, tenant_id):
             # The store of one space (Spaces S1-12): the stand-in has one.

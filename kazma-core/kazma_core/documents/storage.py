@@ -632,9 +632,11 @@ class SpaceStorage:
         self, *, document_id: DocumentId, version_id: VersionId, job_id: str, publication: PublishedParse,
     ) -> bool:
         """Make the recorded parse of *job_id* the version's manifest once its
-        job is ready: the one publication rule, for the worker after the
-        ready transition and for the first reader that finds the publication
-        cut short. True when the version has its recorded manifest.
+        job is ready. True when the version has its recorded manifest. Only
+        ``ingestion._settle_publication`` calls it -- the worker after the
+        ready transition, a first read, the upgrade -- under the document's
+        publication lock and after reading the record again, so only the
+        version's authoritative job is ever moved into place (recheck 5).
 
         * Only the record is published (recheck 3, the first limit): the
           staged file of exactly the recorded attempt, and only when its
@@ -697,28 +699,6 @@ class SpaceStorage:
             except OSError:
                 logger.debug("[documents.storage] a staged manifest was left for garbage collection")
         return True
-
-    def published_manifest(
-        self, *, document_id: DocumentId, version_id: VersionId, job_id: str, publication: PublishedParse,
-    ) -> dict[str, Any] | None:
-        """The version's manifest, by its record: the bytes that hash to the
-        recorded digest, in its place, or else -- a publication cut short --
-        the recorded staged attempt, published now
-        (:meth:`publish_staged_manifest`). None when neither holds the
-        recorded bytes: the version is not readable until its job runs again
-        (never an older draft, never a whole replacement). Raises
-        ``ManifestDamaged`` when the recorded attempt's staged file fails its
-        check (it is set aside)."""
-        doc_id, ver_id = DocumentId(document_id), VersionId(version_id)
-        found = self.recorded_manifest(document_id=doc_id, version_id=ver_id, publication=publication)
-        if found is None and self.publish_staged_manifest(
-                document_id=doc_id, version_id=ver_id, job_id=job_id, publication=publication):
-            logger.info("[documents.storage] a ready version's recorded parse was published at its first read")
-            found = self.recorded_manifest(document_id=doc_id, version_id=ver_id, publication=publication)
-        if found is None:
-            return None
-        value = json.loads(found[1].decode("utf-8"))
-        return value if isinstance(value, dict) else None
 
 
 #: How a staged manifest is named: ``<version>.<job>.<attempt>.staged.json``.

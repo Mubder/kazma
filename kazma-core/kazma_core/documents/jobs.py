@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import random
 import re
@@ -10,20 +11,28 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
+from typing import Any, NamedTuple
 
 from kazma_core.db.sqlite_columns import add_missing_columns
 
 from .models import DocumentId, DocumentJobState, JobId, PublishedParse, VersionId, new_job_id
 from .repository import DocumentRepository
 
+logger = logging.getLogger(__name__)
+
 __all__ = [
     "ALLOWED_TRANSITIONS",
+    "MALFORMED",
+    "PARTIAL",
+    "RECORDED",
+    "UNRECORDED",
     "DocumentJobEvent",
     "DocumentJobRecord",
     "DocumentJobRepository",
     "IntakeFencedError",
     "InvalidJobTransitionError",
     "JobConflictError",
+    "JobPage",
     "JobLeaseConflictError",
     "JobNotFoundError",
     "QueueStats",
@@ -32,6 +41,8 @@ __all__ = [
     "StaleJobUpdateError",
     "TenantLoad",
     "no_attempt_left",
+    "publication_of",
+    "read_page",
     "ready_parse_of",
     "reserved_key",
     "retried_clause",
@@ -129,27 +140,89 @@ def retried_clause(alias: str, *, percent: str = "%") -> str:
 #: The record of a version's published parse on its ready job (``PublishedParse``).
 PUBLICATION_COLUMNS = ("published_attempt", "manifest_sha256")
 
+#: How a job row's published-parse record reads (:func:`publication_of`):
+#: whole; none yet (a job an older build made ready); an attempt with no
+#: digest (an older build's trigger let it through, recheck 5 A5); anything
+#: else (a digest that is not 64 lowercase hex characters of text, an
+#: attempt that is not a non-negative integer).
+RECORDED, UNRECORDED, PARTIAL, MALFORMED = "recorded", "unrecorded", "partial", "malformed"
+
+
+def publication_of(attempt: object, sha: object) -> tuple[PublishedParse | None, str]:
+    """``(record, how it reads)`` of a row's two publication fields, as the
+    store gave them. Never raises: a row an older build or a hand wrote
+    badly reads as :data:`PARTIAL` or :data:`MALFORMED` (it is never
+    published; the version needs reprocessing), and the rows after it are
+    read as usual (recheck 5, Z3 and Z5)."""
+    if sha is None or sha == "":
+        return None, UNRECORDED if attempt is None else PARTIAL
+    try:
+        return PublishedParse(attempt, sha), RECORDED  # type: ignore[arg-type]
+    except ValueError:
+        return None, MALFORMED
+
 
 @dataclass(frozen=True, slots=True)
 class ReadyParse:
-    """A version's ready job and what its ready transition recorded of the
-    published parse (``publication``); None for a job an older build made
-    ready, before the record (the upgrade records it once, from the parse it
-    wrote in place: ``ingestion.record_legacy_publications``)."""
+    """A version's ONE authoritative job -- its newest ready job -- and what
+    its ready transition recorded of the published parse (recheck 5). An
+    older ready job of the version is never published.
+
+    *state*: how the record reads (:func:`publication_of`); *publication*
+    only when it is :data:`RECORDED`. *attempt*: the job's attempt counter
+    (the one its verification ran in). *ready_jobs*: how many jobs of the
+    version are ready (more than one, with no record, is ambiguous)."""
 
     job_id: JobId
     publication: PublishedParse | None
+    state: str = RECORDED
+    attempt: int | None = None
+    ready_jobs: int = 1
 
 
 def ready_parse_of(row: object) -> ReadyParse:
     """A :class:`ReadyParse` of a row holding ``id``, ``published_attempt``
-    and ``manifest_sha256`` (either store's)."""
-    sha = row["manifest_sha256"] or ""  # type: ignore[index]
-    attempt = row["published_attempt"]  # type: ignore[index]
+    and ``manifest_sha256``, and when selected ``attempt`` and
+    ``ready_jobs`` (either store's). Never raises for the record's fields."""
+    publication, state = publication_of(row["published_attempt"], row["manifest_sha256"])  # type: ignore[index]
+    keys = row.keys() if hasattr(row, "keys") else ()  # type: ignore[union-attr]
+    attempt = row["attempt"] if "attempt" in keys else None  # type: ignore[index]
     return ReadyParse(
         job_id=JobId(row["id"]),  # type: ignore[index]
-        publication=PublishedParse(int(attempt) if attempt is not None else None, sha) if sha else None,
+        publication=publication,
+        state=state,
+        attempt=attempt if type(attempt) is int else None,
+        ready_jobs=int(row["ready_jobs"]) if "ready_jobs" in keys else 1,  # type: ignore[index]
     )
+
+
+class JobPage(NamedTuple):
+    """One page of rows the upgrade reads (``unsettled_ready_jobs``): the
+    rows read as records, the raw key of the page's last row (the next page
+    starts after it, whatever the row held), whether the page was full, and
+    how many rows could not be read as a record (each said)."""
+
+    jobs: list[DocumentJobRecord]
+    last: tuple[str, str] | None
+    full: bool
+    undecodable: int
+
+
+def read_page(rows: list[Any], limit: int, decode: Callable[[Any], DocumentJobRecord]) -> JobPage:
+    """A :class:`JobPage` of *rows* (either store's): each row is read on its
+    own, and one that cannot be read is counted and passed over -- never
+    holding back the rows after it (recheck 5, Z5)."""
+    jobs: list[DocumentJobRecord] = []
+    bad = 0
+    for row in rows:
+        try:
+            jobs.append(decode(row))
+        except (ValueError, TypeError, KeyError) as exc:
+            bad += 1
+            logger.warning("[documents.jobs] a ready job's row could not be read (%s); passed over",
+                           type(exc).__name__)
+    last = (str(rows[-1]["id"]), str(rows[-1]["tenant_id"])) if rows else None
+    return JobPage(jobs, last, len(rows) >= limit, bad)
 
 
 def fair_claim_order() -> tuple[str, str]:
@@ -415,9 +488,14 @@ _JOB_COLUMNS = (
 #: written once and whole: by the ready transition, or by the upgrade on a
 #: ready job an older build made, while it has none (``record_publication``).
 #: Once either field is set no update of either is taken, and the first must
-#: be a complete record -- a SHA-256 and an attempt that is a non-negative
-#: integer or none (a parse an older build wrote in place). An attempt alone
-#: was taken twice on an unrecorded ready row (recheck 4, Z3).
+#: be a complete record -- a SHA-256 as TEXT of exactly 64 lowercase hex
+#: characters (``length`` counts characters up to a NUL, so the byte length
+#: is held to 64 too: a BLOB and a digest with a NUL and more after it went
+#: through, recheck 5 Z3) and an attempt that is a non-negative integer or
+#: none (a parse an older build wrote in place).
+_RECORD_IS_WHOLE = """typeof({sha}) = 'text' AND length({sha}) = 64
+        AND length(CAST({sha} AS BLOB)) = 64 AND {sha} NOT GLOB '*[^0-9a-f]*'
+        AND ({attempt} IS NULL OR (typeof({attempt}) = 'integer' AND {attempt} >= 0))"""
 _TRIGGERS = {
     "document_jobs_terminal_no_update": f"""CREATE TRIGGER document_jobs_terminal_no_update
 BEFORE UPDATE OF {", ".join(_JOB_COLUMNS)} ON document_jobs
@@ -425,13 +503,11 @@ WHEN OLD.state IN ('rejected', 'ready', 'cancelled', 'dead_letter')
 BEGIN
     SELECT RAISE(ABORT, 'terminal document jobs are immutable');
 END""",
-    "document_jobs_published_once": """CREATE TRIGGER document_jobs_published_once
+    "document_jobs_published_once": f"""CREATE TRIGGER document_jobs_published_once
 BEFORE UPDATE OF published_attempt, manifest_sha256 ON document_jobs
 WHEN NEW.state <> 'ready'
     OR OLD.manifest_sha256 <> '' OR OLD.published_attempt IS NOT NULL
-    OR length(NEW.manifest_sha256) <> 64 OR NEW.manifest_sha256 GLOB '*[^0-9a-f]*'
-    OR (NEW.published_attempt IS NOT NULL
-        AND (typeof(NEW.published_attempt) <> 'integer' OR NEW.published_attempt < 0))
+    OR NOT ({_RECORD_IS_WHOLE.format(sha="NEW.manifest_sha256", attempt="NEW.published_attempt")})
 BEGIN
     SELECT RAISE(ABORT, 'a published parse is recorded once, whole, by its ready job');
 END""",
@@ -510,16 +586,23 @@ class DocumentJobRecord:
     actor_id: str = ""
     request_digest: str = ""
     force_ocr: bool = False
-    #: The published parse its ready transition recorded (``PublishedParse``).
-    published_attempt: int | None = None
-    manifest_sha256: str = ""
+    #: The published parse its ready transition recorded (``PublishedParse``),
+    #: as the store holds the two fields: read through :func:`publication_of`,
+    #: which never raises for a row written badly (recheck 5, Z5).
+    published_attempt: Any = None
+    manifest_sha256: Any = ""
 
     @property
     def publication(self) -> PublishedParse | None:
-        """What this job's ready transition recorded, or None."""
-        if not self.manifest_sha256:
-            return None
-        return PublishedParse(self.published_attempt, self.manifest_sha256)
+        """What this job's ready transition recorded, when it is whole; None
+        otherwise (:attr:`publication_state` says how it reads)."""
+        return publication_of(self.published_attempt, self.manifest_sha256)[0]
+
+    @property
+    def publication_state(self) -> str:
+        """How the record reads: :data:`RECORDED`, :data:`UNRECORDED`,
+        :data:`PARTIAL` or :data:`MALFORMED`."""
+        return publication_of(self.published_attempt, self.manifest_sha256)[1]
 
 
 @dataclass(frozen=True, slots=True)
@@ -625,8 +708,9 @@ def _job(row: sqlite3.Row) -> DocumentJobRecord:
         actor_id=row["actor_id"],
         request_digest=row["request_digest"],
         force_ocr=bool(row["force_ocr"]),
-        published_attempt=(int(row["published_attempt"]) if row["published_attempt"] is not None else None),
-        manifest_sha256=row["manifest_sha256"] or "",
+        # As stored: read through ``publication_of``, never converted here.
+        published_attempt=row["published_attempt"],
+        manifest_sha256=row["manifest_sha256"],
     )
 
 
@@ -888,18 +972,22 @@ class DocumentJobRepository:
     def ready_parse(
         self, *, tenant_id: str, document_id: DocumentId | str, version_id: VersionId | str,
     ) -> ReadyParse | None:
-        """The version's ready job and its published-parse record, in one
-        version-scoped query (recheck 3, Y4: a read listed and read every
-        job of the document); None when no job of the version is ready. A
-        recorded job is preferred to one an older build made ready, then
-        the newest."""
+        """The version's ONE authoritative job -- its newest ready job -- and
+        its published-parse record, in one version-scoped query (recheck 3,
+        Y4: a read listed every job of the document); None when no job of the
+        version is ready. An older ready job of the version is never
+        published (recheck 5, A3: the older one was recorded first)."""
         tenant = _required(tenant_id, "tenant_id")
         with self._lock:
             row = self._conn.execute(
                 """
-                SELECT id, published_attempt, manifest_sha256 FROM document_jobs
+                SELECT id, attempt, published_attempt, manifest_sha256,
+                       (SELECT COUNT(*) FROM document_jobs r
+                        WHERE r.tenant_id = j.tenant_id AND r.document_id = j.document_id
+                          AND r.version_id = j.version_id AND r.state = 'ready') AS ready_jobs
+                FROM document_jobs j
                 WHERE tenant_id = ? AND document_id = ? AND version_id = ? AND state = 'ready'
-                ORDER BY CASE WHEN manifest_sha256 <> '' THEN 0 ELSE 1 END, updated_at DESC, id DESC
+                ORDER BY updated_at DESC, id DESC
                 LIMIT 1
                 """,
                 (tenant, str(DocumentId(document_id)), str(VersionId(version_id))),
@@ -910,10 +998,13 @@ class DocumentJobRepository:
         self, *, tenant_id: str, job_id: JobId | str, publication: PublishedParse,
     ) -> bool:
         """Record *publication* on a ready job an older build made, which has
-        none (the upgrade, ``ingestion.record_legacy_publications``): once;
-        False when the job is not ready or already has its record (either
-        field set: ``document_jobs_published_once``)."""
+        none (the upgrade, ``ingestion.record_legacy_publications``): once,
+        whole (a ``PublishedParse``: a 64-character lowercase hex digest as
+        text, an integer attempt of 0 or more, or none); False when the job is
+        not ready or already holds either field (``document_jobs_published_once``)."""
         tenant = _required(tenant_id, "tenant_id")
+        if not isinstance(publication, PublishedParse):
+            raise TypeError("a published parse is recorded as a PublishedParse")
         with self._lock:  # one statement on an autocommit connection: atomic
             cursor = self._conn.execute(
                 """
@@ -921,28 +1012,35 @@ class DocumentJobRepository:
                 WHERE tenant_id = ? AND id = ? AND state = 'ready' AND manifest_sha256 = ''
                   AND published_attempt IS NULL
                 """,
-                (publication.attempt, publication.sha256, tenant, str(JobId(job_id))),
+                (publication.attempt, str(publication.sha256), tenant, str(JobId(job_id))),
             )
         return cursor.rowcount == 1
 
-    def unrecorded_ready_jobs(
+    def unsettled_ready_jobs(
         self, *, limit: int = 500, after: tuple[str, str] | None = None,
-    ) -> list[DocumentJobRecord]:
-        """Ready jobs with no published-parse record (made ready by a build
-        before the record), at most *limit*, by ``(id, tenant_id)`` -- a key
-        recording never changes -- and after *after* (the last of the page
-        before): what the upgrade records, a page at a time, so a job it
-        cannot record never holds back the ones after it (recheck 4, Z5).
-        Every tenant."""
+    ) -> JobPage:
+        """Each version's authoritative job (its newest ready job) whose record
+        is not whole -- none yet (an older build made it ready), an attempt
+        alone, or one written badly -- at most *limit*, by ``(id, tenant_id)``
+        after *after*: what the upgrade settles, a page at a time, by the raw
+        key of the rows, so a row it cannot read or settle never holds back
+        the ones after it (recheck 4 and 5, Z5). Every tenant."""
         bound, params = ("", ()) if after is None else (
-            " AND (id, tenant_id) > (?, ?)", (str(after[0]), str(after[1])))
+            " AND (j.id, j.tenant_id) > (?, ?)", (str(after[0]), str(after[1])))
+        whole = _RECORD_IS_WHOLE.format(sha="j.manifest_sha256", attempt="j.published_attempt")
+        size = max(1, min(int(limit), 5000))
         with self._lock:
             rows = self._conn.execute(
-                "SELECT * FROM document_jobs WHERE state = 'ready' AND manifest_sha256 = ''"
-                f"{bound} ORDER BY id, tenant_id LIMIT ?",  # noqa: S608 - a fixed clause
-                (*params, max(1, min(int(limit), 5000))),
+                f"""SELECT j.* FROM document_jobs j
+                WHERE j.state = 'ready' AND NOT ({whole})
+                  AND NOT EXISTS (SELECT 1 FROM document_jobs n
+                      WHERE n.tenant_id = j.tenant_id AND n.document_id = j.document_id
+                        AND n.version_id = j.version_id AND n.state = 'ready'
+                        AND (n.updated_at > j.updated_at OR (n.updated_at = j.updated_at AND n.id > j.id))){bound}
+                ORDER BY j.id, j.tenant_id LIMIT ?""",  # noqa: S608 - fixed clauses
+                (*params, size),
             ).fetchall()
-        return [_job(row) for row in rows]
+        return read_page(rows, size, _job)
 
     def interrupted_intake_jobs(
         self, *, tenant_id: str | None = None

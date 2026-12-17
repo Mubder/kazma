@@ -73,8 +73,8 @@ INSTALL: dict[str, str] = {
         "lists every space's jobs; each is then recovered in its own",
     "kazma-core/kazma_core/documents/jobs_pg.py::PostgresDocumentJobRepository.queue_stats":
         "the one queue's depth, which an upload's admission counts over every space",
-    "kazma-core/kazma_core/documents/jobs_pg.py::PostgresDocumentJobRepository.unrecorded_ready_jobs":
-        "lists every space's ready jobs an older build made; each is then recorded in its own",
+    "kazma-core/kazma_core/documents/jobs_pg.py::PostgresDocumentJobRepository.unsettled_ready_jobs":
+        "lists every space's ready jobs an older build made; each is then settled in its own",
     "kazma-core/kazma_core/documents/jobs_pg.py::PostgresDocumentJobRepository.recover_expired_leases":
         "leases that ran out, whoever's jobs they hold",
     "kazma-core/kazma_core/documents/jobs_pg.py::PostgresDocumentJobRepository.release_leases":
@@ -688,7 +688,7 @@ def test_an_undeclared_install_statement_is_seen() -> None:
 
 #: What answers rows of every space: the store method, or the function.
 LISTINGS = {"interrupted_intake_jobs", "recent_jobs", "unpublished", "fenced_recent", "active_index_entries",
-            "unrecorded_ready_jobs",
+            "unsettled_ready_jobs",
             "document_index_entries", "_moves_under_way", "get_paused_tasks"}
 
 #: A loop over such rows that runs nothing for a row: ``file::function`` ->

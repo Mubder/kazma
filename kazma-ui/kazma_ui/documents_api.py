@@ -1304,6 +1304,7 @@ _STATUS_BY_CODE: dict[str, int] = {
     "library_not_found": 404,
     "artifact_access_denied": 404,
     "not_ready": 409,
+    "source_not_stored": 409,
     "idempotency_conflict": 409,
     "intake_taken_over": 409,
     "intake_too_large": 413,

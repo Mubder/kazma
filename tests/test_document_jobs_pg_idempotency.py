@@ -198,10 +198,11 @@ def test_concurrent_postgres_intake_reservations(pg_pool, tmp_path, limits, code
             conn.commit()
 
 
-def test_unrecorded_ready_jobs_come_a_page_at_a_time_each_once(pg_pool) -> None:
-    """Recheck 4, Z5: the upgrade reads the unrecorded ready jobs a page at a
-    time after the last one it saw, so one it cannot record never holds back
-    the rest; a recorded one leaves the list."""
+def test_unsettled_ready_jobs_come_a_page_at_a_time_each_once(pg_pool) -> None:
+    """Recheck 4 and 5, Z5: the upgrade reads the unsettled ready jobs a page
+    at a time after the raw key of the last row it saw, so one it cannot
+    record never holds back the rest; a recorded one leaves the list, and so
+    does one a newer ready job of its version supersedes."""
     from kazma_core.documents.jobs_pg import PostgresDocumentJobRepository
     from kazma_core.documents.models import PublishedParse, new_document_id, new_version_id
 
@@ -218,15 +219,56 @@ def test_unrecorded_ready_jobs_come_a_page_at_a_time_each_once(pg_pool) -> None:
         seen: list[str] = []
         after = None
         while True:
-            page = repo.unrecorded_ready_jobs(limit=1, after=after)
-            seen += [str(job.id) for job in page if job.tenant_id == tenant]
-            if not page:
+            page = repo.unsettled_ready_jobs(limit=1, after=after)
+            seen += [str(job.id) for job in page.jobs if job.tenant_id == tenant]
+            if not page.full:
                 break
-            after = (str(page[-1].id), page[-1].tenant_id)
+            after = page.last
         assert seen == sorted(mine)
         assert repo.record_publication(tenant_id=tenant, job_id=mine[0], publication=PublishedParse(None, "a" * 64))
-        left = [str(job.id) for job in repo.unrecorded_ready_jobs(limit=5000) if job.tenant_id == tenant]
+        left = [str(job.id) for job in repo.unsettled_ready_jobs(limit=5000).jobs if job.tenant_id == tenant]
         assert left == sorted(mine[1:])
     finally:
         pg_pool.execute("DELETE FROM document_jobs WHERE tenant_id = %s", (tenant,))
 
+
+def test_the_authoritative_job_is_the_newest_ready_one_and_a_bad_record_never_raises(pg_pool) -> None:
+    """Recheck 5, A3, A5 and Z3 on Postgres: a version's authoritative job is
+    its newest ready one (an older ready job is never the one listed or
+    published); a record that is partial or not 64 lowercase hex characters
+    reads as such, never raising, and is never completed."""
+    from kazma_core.documents.jobs_pg import PostgresDocumentJobRepository
+    from kazma_core.documents.models import PublishedParse, new_document_id, new_version_id
+
+    repo = PostgresDocumentJobRepository(pg_pool)
+    tenant = f"t-{os.urandom(4).hex()}"
+    doc, ver = new_document_id(), new_version_id()
+    older = repo.enqueue(tenant_id=tenant, workspace_id="ws-1", document_id=doc, version_id=ver,
+                         idempotency_key="older", max_attempts=3)
+    newer = repo.enqueue(tenant_id=tenant, workspace_id="ws-1", document_id=doc, version_id=ver,
+                         idempotency_key="newer", max_attempts=3)
+    # Ready as an older build made them, the newer one an hour later.
+    pg_pool.execute("UPDATE document_jobs SET state = 'ready', stage = 'ready', attempt = 2, "
+                    "updated_at = now() - interval '1 hour' WHERE tenant_id = %s", (tenant,))
+    pg_pool.execute("UPDATE document_jobs SET updated_at = now() WHERE id = %s", (str(newer.id),))
+    try:
+        ready = repo.ready_parse(tenant_id=tenant, document_id=doc, version_id=ver)
+        assert (str(ready.job_id), ready.ready_jobs, ready.state, ready.attempt) == (
+            str(newer.id), 2, "unrecorded", 2)
+        listed = [str(job.id) for job in repo.unsettled_ready_jobs(limit=5000).jobs if job.tenant_id == tenant]
+        assert listed == [str(newer.id)]
+        # Negative control: a whole record on the older job does not make it the published one.
+        assert repo.record_publication(tenant_id=tenant, job_id=older.id, publication=PublishedParse(None, "a" * 64))
+        assert str(repo.ready_parse(tenant_id=tenant, document_id=doc, version_id=ver).job_id) == str(newer.id)
+        for sql, state in [("UPDATE document_jobs SET manifest_sha256 = 'bad' WHERE id = %s", "malformed"),
+                           ("UPDATE document_jobs SET manifest_sha256 = '', published_attempt = 9 WHERE id = %s",
+                            "partial")]:
+            pg_pool.execute(sql, (str(newer.id),))
+            assert repo.ready_parse(tenant_id=tenant, document_id=doc, version_id=ver).state == state
+            assert repo.get(tenant_id=tenant, job_id=newer.id).publication_state == state
+            assert [str(j.id) for j in repo.unsettled_ready_jobs(limit=5000).jobs if j.tenant_id == tenant] == [
+                str(newer.id)]
+        assert not repo.record_publication(tenant_id=tenant, job_id=newer.id,
+                                           publication=PublishedParse(None, "b" * 64))
+    finally:
+        pg_pool.execute("DELETE FROM document_jobs WHERE tenant_id = %s", (tenant,))

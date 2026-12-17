@@ -179,6 +179,8 @@ function documentsPage() {
       if (state === "ready") return "badge-success";
       if (state === "cancelled") return "badge-neutral";
       if (["dead_letter", "rejected"].includes(state)) return "badge-danger";
+      // Ready but never published: Retry rebuilds it (recheck 5).
+      if (state === "needs_reprocessing") return "badge-warning";
       return "badge-accent";
     },
 
@@ -475,7 +477,8 @@ function documentsPage() {
         this.jobs = doc.jobs || [];
         this.artifacts = doc.artifacts || [];
         this.inLibraries = Array.isArray(doc.libraries) ? doc.libraries : null;
-        this.currentState = this.jobs.length ? this.jobs[0].state : "";
+        const head = this.jobs.length ? this.jobs[0] : null;
+        this.currentState = head ? (head.needs_reprocessing ? "needs_reprocessing" : head.state) : "";
         if (this.currentState === "ready") {
           await this.loadContent();
         } else {
@@ -504,7 +507,7 @@ function documentsPage() {
       this._stopPoll();
       this._poll = setInterval(async () => {
         if (!this.selected) return this._stopPoll();
-        const terminal = ["ready", "cancelled", "dead_letter", "rejected"];
+        const terminal = ["ready", "cancelled", "dead_letter", "rejected", "needs_reprocessing"];
         if (this.currentState && terminal.includes(this.currentState)) {
           return this._stopPoll();
         }

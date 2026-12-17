@@ -45,11 +45,13 @@ from .jobs import (
     JobConflictError,
     JobLeaseConflictError,
     JobNotFoundError,
+    JobPage,
     QueueStats,
     ReadyParse,
     StaleJobUpdateError,
     TenantLoad,
     no_attempt_left,
+    read_page,
     ready_parse_of,
     retried_clause,
     retry_key,
@@ -172,8 +174,9 @@ def _row_to_record(row: dict[str, Any]) -> DocumentJobRecord:
         version=int(row["row_version"]),
         created_at=_iso(row["created_at"]) or "",
         updated_at=_iso(row["updated_at"]) or "",
-        published_attempt=(int(row["published_attempt"]) if row.get("published_attempt") is not None else None),
-        manifest_sha256=row.get("manifest_sha256") or "",
+        # As stored: read through ``jobs.publication_of``, never converted here.
+        published_attempt=row.get("published_attempt"),
+        manifest_sha256=row.get("manifest_sha256", ""),
     )
 
 
@@ -426,16 +429,20 @@ class PostgresDocumentJobRepository:
     def ready_parse(
         self, *, tenant_id: str, document_id: DocumentId | str, version_id: VersionId | str,
     ) -> ReadyParse | None:
-        """The version's ready job and its published-parse record, in one
-        query on one connection (the SQLite store's twin)."""
+        """The version's authoritative (newest ready) job and its record, in
+        one query on one connection (the SQLite store's twin)."""
         tenant = _required(tenant_id, "tenant_id")
         with self._pool.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    SELECT id, published_attempt, manifest_sha256 FROM document_jobs
+                    SELECT id, attempt, published_attempt, manifest_sha256,
+                           (SELECT COUNT(*) FROM document_jobs r
+                            WHERE r.tenant_id = j.tenant_id AND r.document_id = j.document_id
+                              AND r.version_id = j.version_id AND r.state = 'ready') AS ready_jobs
+                    FROM document_jobs j
                     WHERE tenant_id = %s AND document_id = %s AND version_id = %s AND state = 'ready'
-                    ORDER BY CASE WHEN manifest_sha256 <> '' THEN 0 ELSE 1 END, updated_at DESC, id DESC
+                    ORDER BY updated_at DESC, id DESC
                     LIMIT 1
                     """,
                     (tenant, str(DocumentId(document_id)), str(VersionId(version_id))),
@@ -447,9 +454,11 @@ class PostgresDocumentJobRepository:
     def record_publication(
         self, *, tenant_id: str, job_id: JobId | str, publication: PublishedParse,
     ) -> bool:
-        """The upgrade's record on a ready job that has none (the SQLite
-        store's twin)."""
+        """The upgrade's record on a ready job that has none, once and whole
+        (the SQLite store's twin)."""
         tenant = _required(tenant_id, "tenant_id")
+        if not isinstance(publication, PublishedParse):
+            raise TypeError("a published parse is recorded as a PublishedParse")
         # The pool's connection rolls back what raises and returns it clean.
         with self._pool.connection() as conn:
             with conn.cursor() as cur:
@@ -457,30 +466,38 @@ class PostgresDocumentJobRepository:
                     "UPDATE document_jobs SET published_attempt = %s, manifest_sha256 = %s "
                     "WHERE tenant_id = %s AND id = %s AND state = 'ready' AND manifest_sha256 = '' "
                     "AND published_attempt IS NULL",
-                    (publication.attempt, publication.sha256, tenant, str(JobId(job_id))),
+                    (publication.attempt, str(publication.sha256), tenant, str(JobId(job_id))),
                 )
                 done = cur.rowcount == 1
             conn.commit()
         return done
 
     @install_statements("every space's ready jobs an older build made, for their record")
-    def unrecorded_ready_jobs(
+    def unsettled_ready_jobs(
         self, *, limit: int = 500, after: tuple[str, str] | None = None,
-    ) -> list[DocumentJobRecord]:
-        """Ready jobs with no published-parse record, a page at a time by
-        ``(id, tenant_id)`` after *after* (the SQLite store's twin)."""
+    ) -> JobPage:
+        """Each version's authoritative job whose record is not whole, a page
+        at a time by the raw ``(id, tenant_id)`` after *after* (the SQLite
+        store's twin)."""
         bound, params = ("", ()) if after is None else (
-            " AND (id, tenant_id) > (%s, %s)", (str(after[0]), str(after[1])))
+            " AND (j.id, j.tenant_id) > (%s, %s)", (str(after[0]), str(after[1])))
+        size = max(1, min(int(limit), 5000))
         with self._pool.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    "SELECT * FROM document_jobs WHERE state = 'ready' AND manifest_sha256 = ''"
-                    f"{bound} ORDER BY id, tenant_id LIMIT %s",  # noqa: S608 - a fixed clause
-                    (*params, max(1, min(int(limit), 5000))),
+                    "SELECT j.* FROM document_jobs j WHERE j.state = 'ready'"
+                    " AND NOT (j.manifest_sha256 ~ '^[0-9a-f]{64}$'"
+                    " AND (j.published_attempt IS NULL OR j.published_attempt >= 0))"
+                    " AND NOT EXISTS (SELECT 1 FROM document_jobs n"
+                    " WHERE n.tenant_id = j.tenant_id AND n.document_id = j.document_id"
+                    " AND n.version_id = j.version_id AND n.state = 'ready'"
+                    " AND (n.updated_at > j.updated_at OR (n.updated_at = j.updated_at AND n.id > j.id)))"
+                    f"{bound} ORDER BY j.id, j.tenant_id LIMIT %s",  # noqa: S608 - fixed clauses
+                    (*params, size),
                 )
                 rows = cur.fetchall()
             conn.commit()
-        return [_row_to_record(row) for row in rows]
+        return read_page(rows, size, _row_to_record)
 
     def get_by_idempotency_key(self, *, tenant_id: str, idempotency_key: str) -> DocumentJobRecord | None:
         tenant = _required(tenant_id, "tenant_id")

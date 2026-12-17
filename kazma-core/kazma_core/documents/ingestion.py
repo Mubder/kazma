@@ -63,6 +63,8 @@ from .capacity import CapacityError, DocumentCapacityGuard
 from .config import DocumentConfig, get_document_rollout
 from .errors import DocumentParseError, infrastructure_errors, storage_full
 from .jobs import (
+    RECORDED,
+    UNRECORDED,
     DocumentJobRecord,
     DocumentJobRepository,
     IntakeFencedError,
@@ -270,6 +272,8 @@ class DocumentIngestionService:
         self._interrupted_left = False
         #: What a pass has said once (:class:`_Pass`): (row, kind of failure).
         self._said_failures: set[tuple[str, str]] = set()
+        #: Versions said once to need reprocessing: (tenant, version, why).
+        self._said_reprocessing: set[tuple[str, str, str]] = set()
         self._recover_stranded_intakes()
         self.capacity = DocumentCapacityGuard(
             config=initial,
@@ -1809,23 +1813,40 @@ class DocumentIngestionService:
             job = newest.get(str(record.id))
             latest = [self._job_dict(job)] if job is not None else []
             state = latest[0]["state"] if latest else None
-            rows.append(
-                {
-                    "document_id": str(record.id),
-                    "title": record.title,
-                    "current_version_id": str(record.current_version_id)
-                    if record.current_version_id
-                    else None,
-                    "created_at": record.created_at,
-                    "updated_at": record.updated_at,
-                    "state": state,
-                    "job_id": latest[0]["job_id"] if latest else None,
-                    # The asker's own document: the one they may move to
-                    # another of their spaces (Spaces S2-12).
-                    "mine": record.owner_id == actor,
-                }
-            )
+            row = {
+                "document_id": str(record.id),
+                "title": record.title,
+                "current_version_id": str(record.current_version_id)
+                if record.current_version_id
+                else None,
+                "created_at": record.created_at,
+                "updated_at": record.updated_at,
+                "state": state,
+                "job_id": latest[0]["job_id"] if latest else None,
+                # The asker's own document: the one they may move to
+                # another of their spaces (Spaces S2-12).
+                "mine": record.owner_id == actor,
+            }
+            need = self._reprocessing_of(job)
+            if need is not None:
+                # Ready, but never published: it needs reprocessing (recheck 5).
+                row.update(state="needs_reprocessing", source_stored=need["source_stored"])
+            rows.append(row)
         return rows
+
+    def _reprocessing_of(self, job: DocumentJobRecord | None) -> dict[str, Any] | None:
+        """:meth:`reprocessing_needed` of a document's newest job, asked only
+        of a ready job with no whole record (an older build's); None when it
+        cannot be read (the list still answers)."""
+        if job is None or job.state is not DocumentJobState.READY or job.publication_state == RECORDED:
+            return None
+        try:
+            need = self.reprocessing_needed(job.tenant_id, job.document_id, job.version_id)
+        except (*store_errors(), OSError) as exc:
+            logger.warning("[documents.ingestion] whether a ready version needs reprocessing could not be "
+                           "read (%s) job=%s", type(exc).__name__, job.id)
+            return None
+        return need if need is not None and need["job_id"] == str(job.id) else None
 
     def get_document_detail(
         self, *, tenant_id: str, actor_id: str, document_id: DocumentId | str
@@ -1854,6 +1875,13 @@ class DocumentIngestionService:
             )
         ]
         jobs = self.jobs_for_document(tenant_id=tenant, document_id=doc_id, actor_id=SYSTEM_ACTOR)
+        for item in jobs:
+            # The one job of the version a Retry rebuilds, when it is ready
+            # and never published (recheck 5).
+            if item["state"] == DocumentJobState.READY.value:
+                need = self._reprocessing_of(self.jobs.get(tenant_id=tenant, job_id=JobId(item["job_id"])))
+                if need is not None:
+                    item.update(needs_reprocessing=True, source_stored=need["source_stored"])
         try:
             artifacts = self.list_document_artifacts(
                 tenant_id=tenant, actor_id=actor, document_id=doc_id
@@ -2055,7 +2083,14 @@ class DocumentIngestionService:
             return self._job_dict(job)  # already retried: the one successor
         if not self._retryable(job):
             raise InvalidJobTransitionError(
-                "only dead-lettered or rejected jobs, or a cancelled retry, can be retried"
+                "only dead-lettered or rejected jobs, a cancelled retry, or a ready version that needs "
+                "reprocessing can be retried"
+            )
+        if job.state is DocumentJobState.READY and not self._source_stored(tenant, job.version_id):
+            raise DocumentIngestionError(
+                "source_not_stored",
+                "The original file of this document is not stored, so it cannot be processed again; "
+                "upload the document again",
             )
         version = self.repository.get_version(
             tenant_id=tenant, version_id=job.version_id
@@ -2121,6 +2156,11 @@ class DocumentIngestionService:
         retry chain and a Retry pressed on the job itself."""
         if job.state in {DocumentJobState.DEAD_LETTER, DocumentJobState.REJECTED}:
             return True
+        if job.state is DocumentJobState.READY:
+            # A ready version never published -- no positive evidence of the
+            # parse that made it ready (recheck 5) -- is rebuilt by Retry from
+            # its stored original.
+            return self._reprocessing_of(job) is not None
         if job.state is not DocumentJobState.CANCELLED:
             return False
         named = retried_job(job.idempotency_key)
@@ -3601,159 +3641,279 @@ class DocumentIngestionService:
         return False, space.read_manifest(document_id=job.document_id, version_id=job.version_id)
 
     def _publish_manifest(self, job: DocumentJobRecord, publication: PublishedParse) -> bool:
-        """Make *job*'s recorded parse the version's manifest (once it is
-        ready), by the one publication rule
-        (``SpaceStorage.publish_staged_manifest``). Blocking."""
-        return self.storage.for_space(job.tenant_id).publish_staged_manifest(
-            document_id=job.document_id, version_id=job.version_id,
-            job_id=str(job.id), publication=publication,
-        )
+        """The worker's publication of *job*'s recorded parse once it is ready
+        (``StageResult.after_commit``), by the one serialized rule
+        (:meth:`_settle_publication`): only while *job* is still the
+        version's authoritative job with that record. Blocking."""
+        return self._settle_publication(job.tenant_id, job.document_id, job.version_id,
+                                        job_id=job.id, publication=publication) is not None
+
+    @staticmethod
+    def _publication_lock(tenant: str, document_id: Any) -> Any:
+        """The one lock every publication of a document holds
+        (``DocumentKnowledgeAdapter.publication_lock``): the worker's, a first
+        read's and the upgrade's publication of a version's parse are
+        serialized under it (recheck 5, A3), as the Knowledge index's are."""
+        return DocumentKnowledgeAdapter.publication_lock(tenant, document_id)
 
     def _published_manifest(
         self, tenant: str, document_id: DocumentId, version_id: VersionId,
     ) -> dict[str, Any] | None:
         """The manifest every reader of a document reads (content, index,
         conversion, the index's repair): the version's published one, by the
-        record its ready transition made (``PublishedParse``; recheck 3).
+        record of its ONE authoritative job -- its newest ready job
+        (``jobs.ready_parse``; recheck 3 and 5).
 
-        * One version-scoped query says which parse is published
-          (``jobs.ready_parse``; Y4: the whole job history was read). A queue
-          that cannot be read is said as ``repository_unavailable``, never
-          answered as "not ready" or from the disk alone.
-        * A manifest is the version's only when its bytes hash to the
-          recorded digest. A ready job whose publication a crash cut short is
-          published here from exactly the recorded attempt, and only when its
-          bytes match (X6, the first limit): never a different whole parse
-          of the same version, never an older draft (Y2). What fails is set
-          aside; the document reads as not ready until its job runs again.
-        * A version no job made ready has no record and is never read -- a
-          parse an older build wrote in place included, while its job runs,
-          after it ended, and while a Retry of it waits (D4, the second
-          limit). A ready job an older build made is recorded once from its
-          in-place parse (:meth:`_record_legacy`), then read by that record.
+        * A manifest is the version's only when its bytes hash to that job's
+          recorded digest; read with no lock when it is in place.
+        * Otherwise -- a publication a crash cut short, or a job an older
+          build made ready with no record -- it is settled under the
+          publication lock (:meth:`_settle_publication`): published from
+          exactly the recorded attempt, or recorded only with positive
+          evidence (:meth:`_legacy_evidence`). Anything else is never
+          published: the version reads as not ready and needs reprocessing.
+        * A queue that cannot be read is said as ``repository_unavailable``,
+          never answered as "not ready" or from the disk alone.
         """
+        space = self.storage.for_space(tenant)
         try:
             ready = self.jobs.ready_parse(tenant_id=tenant, document_id=document_id, version_id=version_id)
-            publication = None if ready is None else (
-                ready.publication or self._record_legacy(tenant, document_id, version_id, ready))
+            if ready is None:
+                return None
+            found = (space.recorded_manifest(document_id=document_id, version_id=version_id,
+                                             publication=ready.publication)
+                     if ready.publication is not None else None)
+            if found is None:
+                settled = self._settle_publication(tenant, document_id, version_id)
+                found = (space.recorded_manifest(document_id=document_id, version_id=version_id,
+                                                 publication=settled)
+                         if settled is not None else None)
         except store_errors() as exc:
             logger.warning("[documents.ingestion] which parse is published could not be read (%s)",
                            type(exc).__name__)
             raise DocumentIngestionError(
                 "repository_unavailable", "The document store could not be read; retry shortly."
             ) from exc
-        if ready is None or publication is None:
+        if found is None:
             return None
-        try:
-            return self.storage.for_space(tenant).published_manifest(
-                document_id=document_id, version_id=version_id, job_id=str(ready.job_id),
-                publication=publication,
-            )
-        except ManifestDamaged as exc:
-            logger.error("[documents.ingestion] a ready version's recorded parse failed its check when it was "
-                         "published (%s) and was set aside; the document reads as not ready until it is "
-                         "processed again job=%s", exc.code, ready.job_id)
-            return None
+        value = json.loads(found[1].decode("utf-8"))
+        return value if isinstance(value, dict) else None
 
-    def _legacy_parse(
+    def _settle_publication(
+        self, tenant: str, document_id: DocumentId, version_id: VersionId, *,
+        job_id: JobId | None = None, publication: PublishedParse | None = None,
+    ) -> PublishedParse | None:
+        """Make the version's published parse what its authoritative job's
+        record says, under the publication lock: the one place a version's
+        manifest is ever moved (recheck 5, A3). Returns the record the
+        version now holds, or None when it holds none.
+
+        The record is read again under the lock right before any move, so
+        a move is only ever of the authoritative job's recorded attempt: an
+        older job's parse never replaces a newer one's, and a recorded
+        manifest is never overwritten by anything else. *job_id* and
+        *publication* (the worker's): publish only while that job is still
+        the authoritative one with that record. A job an older build made
+        ready is recorded here only with positive evidence
+        (:meth:`_record_legacy`); a partial or malformed record is never
+        published (the version needs reprocessing)."""
+        with self._publication_lock(tenant, document_id):
+            ready = self.jobs.ready_parse(tenant_id=tenant, document_id=document_id, version_id=version_id)
+            if ready is None:
+                return None
+            if job_id is not None and (str(ready.job_id) != str(job_id) or ready.publication != publication):
+                logger.info("[documents.ingestion] a ready job's parse was not published: a newer job of the "
+                            "version is the one published job=%s", job_id)
+                return None
+            if ready.state == UNRECORDED:
+                record = self._record_legacy(tenant, document_id, version_id, ready)
+            elif ready.state == RECORDED:
+                record = ready.publication
+            else:
+                self._say_needs_reprocessing(tenant, document_id, version_id, ready, f"{ready.state}_record")
+                record = None
+            if record is None:
+                return None
+            space = self.storage.for_space(tenant)
+            if record.attempt is None or space.recorded_manifest(
+                    document_id=document_id, version_id=version_id, publication=record) is not None:
+                return record  # in place already: nothing to move
+            try:
+                moved = space.publish_staged_manifest(document_id=document_id, version_id=version_id,
+                                                      job_id=str(ready.job_id), publication=record)
+            except ManifestDamaged as exc:
+                logger.error("[documents.ingestion] a ready version's recorded parse failed its check when it "
+                             "was published (%s) and was set aside; the document reads as not ready until it is "
+                             "processed again job=%s", exc.code, ready.job_id)
+                return None
+            return record if moved else None
+
+    def _legacy_evidence(
         self, tenant: str, document_id: DocumentId, version_id: VersionId, ready: ReadyParse,
-        attempt: int | None,
-    ) -> tuple[int | None, bytes] | None:
-        """``(attempt, bytes)`` of the parse an older build made ready: in
-        place, as the version's manifest (attempt None), else -- a build that
-        staged its parses, cut short between the ready transition and the
-        publication (recheck 4, Z2) -- the job's own staged parse its
-        verification read (the newest of its attempts up to the job's
-        *attempt*, as that build's verification chose it). None when there
-        is neither."""
+    ) -> tuple[PublishedParse, bytes] | str:
+        """``(record, bytes)`` of the parse that made an older build's ready
+        job ready, when there is POSITIVE evidence of it, else why not
+        (recheck 5, A3 and A4). Evidence is exactly one of:
+
+        * the old layout's parse in place -- the version's own manifest --
+          with no staged parse of the job beside it (attempt None); or
+        * exactly one parse staged by the job at the attempt its row holds
+          (the attempt its verification ran in), with nothing different in
+          place.
+
+        Both must be whole and the version's own (``models.checked_manifest``).
+        Nothing is inferred from what survives: several ready jobs, a staged
+        attempt missing or not the job's, both places disagreeing, or no
+        parse at all is ambiguous."""
+        if ready.ready_jobs != 1:
+            return "several_ready_jobs"
         space = self.storage.for_space(tenant)
         try:
-            return None, space.locate_manifest(document_id=document_id, version_id=version_id).read_bytes()
+            in_place: bytes | None = space.locate_manifest(document_id=document_id,
+                                                           version_id=version_id).read_bytes()
         except FileNotFoundError:
-            pass
-        if attempt is None:
-            job = self.jobs.get(tenant_id=tenant, job_id=ready.job_id)
-            if job is None:
-                return None
-            attempt = int(job.attempt)
-        return space.staged_parse(document_id=document_id, version_id=version_id,
-                                  job_id=str(ready.job_id), attempt=int(attempt))
-
-    def _record_legacy(
-        self, tenant: str, document_id: DocumentId, version_id: VersionId, ready: ReadyParse,
-        *, attempt: int | None = None,
-    ) -> PublishedParse | None:
-        """The upgrade of one version an older build made ready (its job
-        ready, no record): its parse is where that build left it
-        (:meth:`_legacy_parse`: in place, or staged by the job itself) and is
-        recorded from there once -- only when it is whole and the version's
-        own (``models.checked_manifest``). A staged one is published at once
-        (``publish_staged_manifest``, by the record just made; a failure
-        there is finished by the first read). None when there is no such
-        parse: the version is not readable until it is processed again. Only
-        a READY job is ever recorded; a parse of any other job never is.
-        *attempt*: the job's attempt counter, when the caller has its row."""
-        found = self._legacy_parse(tenant, document_id, version_id, ready, attempt)
-        if found is None:
-            logger.warning("[documents.ingestion] a version an older build made ready has no parse to "
-                           "record; it reads as not ready until it is processed again job=%s", ready.job_id)
-            return None
-        staged_attempt, data = found
+            in_place = None
+        own = [(n, path) for job, n, path in space.staged_manifests(document_id=document_id, version_id=version_id)
+               if job == str(ready.job_id)]
+        at_attempt = {path.read_bytes() for n, path in own if ready.attempt is not None and n == ready.attempt}
+        if len(at_attempt) > 1:
+            return "staged_attempt_differs"
+        if at_attempt:
+            data = at_attempt.pop()
+            if in_place is not None and in_place != data:
+                return "in_place_differs"
+            attempt: int | None = ready.attempt
+        elif own:
+            return "staged_attempt_missing"
+        elif in_place is not None:
+            data, attempt = in_place, None
+        else:
+            return "no_parse"
         try:
             checked_manifest(data, document_id=document_id, version_id=version_id)
         except ManifestDamaged as exc:
-            logger.error("[documents.ingestion] a version an older build made ready has a damaged parse "
-                         "(%s); it is not recorded and reads as not ready job=%s", exc.code, ready.job_id)
+            return f"damaged_{exc.code}"
+        return PublishedParse(attempt, hashlib.sha256(data).hexdigest()), data
+
+    def _record_legacy(
+        self, tenant: str, document_id: DocumentId, version_id: VersionId, ready: ReadyParse,
+    ) -> PublishedParse | None:
+        """The upgrade of one version an older build made ready (its
+        authoritative job ready, no record), under the publication lock
+        (:meth:`_settle_publication` holds it): recorded once, only with
+        positive evidence (:meth:`_legacy_evidence`); the move is the
+        caller's, after it reads the record again. None when there is no
+        such evidence: nothing is published, every file is kept, and the
+        version needs reprocessing (:meth:`reprocessing_needed`)."""
+        evidence = self._legacy_evidence(tenant, document_id, version_id, ready)
+        if isinstance(evidence, str):
+            self._say_needs_reprocessing(tenant, document_id, version_id, ready, evidence)
             return None
-        publication = PublishedParse(staged_attempt, hashlib.sha256(data).hexdigest())
-        if not self.jobs.record_publication(tenant_id=tenant, job_id=ready.job_id, publication=publication):
-            # Recorded meanwhile (another reader, the upgrade pass): its record.
+        record, _data = evidence
+        if not self.jobs.record_publication(tenant_id=tenant, job_id=ready.job_id, publication=record):
+            # Recorded meanwhile (another process): its record, when it is still the authoritative one.
             again = self.jobs.ready_parse(tenant_id=tenant, document_id=document_id, version_id=version_id)
-            return again.publication if again is not None else None
+            return again.publication if again is not None and str(again.job_id) == str(ready.job_id) else None
+        again = self.jobs.ready_parse(tenant_id=tenant, document_id=document_id, version_id=version_id)
+        if again is None or str(again.job_id) != str(ready.job_id) or again.publication != record:
+            return None  # a newer job of the version became ready meanwhile: it is the one published
         logger.info("[documents.ingestion] recorded the published parse of a version an older build "
                     "made ready job=%s", ready.job_id)
-        if staged_attempt is not None:
-            try:
-                self.storage.for_space(tenant).publish_staged_manifest(
-                    document_id=document_id, version_id=version_id, job_id=str(ready.job_id),
-                    publication=publication)
-            except (OSError, ManifestDamaged) as exc:
-                logger.warning("[documents.ingestion] a recorded parse an older build staged was not published "
-                               "yet (%s); its first read publishes it job=%s", type(exc).__name__, ready.job_id)
-        return publication
+        return record
+
+    def _say_needs_reprocessing(
+        self, tenant: str, document_id: DocumentId, version_id: VersionId, ready: ReadyParse, reason: str,
+    ) -> None:
+        """Say once per process that a version is never published and needs
+        reprocessing, why, and whether its source is stored."""
+        key = (tenant, str(version_id), reason)
+        if key in self._said_reprocessing:
+            return
+        if len(self._said_reprocessing) >= 10_000:
+            self._said_reprocessing.clear()
+        self._said_reprocessing.add(key)
+        stored = self._source_stored(tenant, version_id)
+        logger.warning(
+            "[documents.ingestion] a ready version cannot be proven to hold the parse that made it ready "
+            "(%s); it is not published, all its files are kept, and it needs reprocessing (%s) "
+            "document=%s version=%s job=%s", reason,
+            "Retry on the Documents page rebuilds it from the stored original" if stored
+            else "its original file is not stored: upload it again", document_id, version_id, ready.job_id)
+
+    def _source_stored(self, tenant: str, version_id: VersionId) -> bool:
+        """Whether the version's source is stored (quarantined or promoted),
+        so reprocessing can rebuild it; False when it cannot be found."""
+        try:
+            version = self.repository.get_version(tenant_id=tenant, version_id=version_id)
+        except (*store_errors(), DocumentAccessError):
+            return False
+        if version is None:
+            return False
+        space = self.storage.for_space(tenant)
+        return any(space.locate_blob(kind=kind, sha256=version.source_sha256).is_file()
+                   for kind in ("originals", "quarantine"))
+
+    def reprocessing_needed(
+        self, tenant: str, document_id: DocumentId, version_id: VersionId,
+    ) -> dict[str, Any] | None:
+        """``{"job_id", "reason", "source_stored"}`` when the version's
+        authoritative ready job has no whole record and none can be made
+        (:meth:`_settle_publication` is asked, so one with positive evidence
+        is recorded now): the version is never published until it is
+        processed again. None when it is published, or not ready at all."""
+        ready = self.jobs.ready_parse(tenant_id=tenant, document_id=document_id, version_id=version_id)
+        if ready is None or ready.state == RECORDED:
+            return None
+        if ready.state == UNRECORDED and self._settle_publication(tenant, document_id, version_id) is not None:
+            return None
+        again = self.jobs.ready_parse(tenant_id=tenant, document_id=document_id, version_id=version_id)
+        if again is None or again.state == RECORDED:
+            return None
+        reason = (f"{again.state}_record" if again.state != UNRECORDED else
+                  (evidence if isinstance(evidence := self._legacy_evidence(tenant, document_id, version_id, again),
+                                          str) else "unrecorded"))
+        return {"job_id": str(again.job_id), "reason": reason,
+                "source_stored": self._source_stored(tenant, version_id)}
 
     def record_legacy_publications(self) -> int:
-        """The upgrade: record the published parse of every version an older
-        build made ready (``_record_legacy``), so backups and garbage
-        collection hold it to its record from the first start. Each in its
-        own space, a page at a time (``jobs.unrecorded_ready_jobs``): one
-        that cannot be recorded is counted, said, and passed over -- never
-        holding back the ones after it (recheck 4, Z5) -- and is tried again
-        at its first read and at the next start. Blocking; returns how many
-        were recorded."""
+        """The upgrade: settle every version whose authoritative job an older
+        build made ready (:meth:`_settle_publication`), so backups and
+        garbage collection hold it to its record from the first start. Each
+        in its own space, a page at a time by the rows' raw keys
+        (``jobs.unsettled_ready_jobs``): a row that cannot be read or settled
+        is counted, said and passed over -- never holding back the ones
+        after it (recheck 4 and 5, Z5). One with positive evidence is
+        recorded (and published); one without needs reprocessing, with all
+        its files kept, and is said. Blocking; returns how many were
+        recorded."""
         recorded = left = 0
         after: tuple[str, str] | None = None
         while True:
-            page = self.jobs.unrecorded_ready_jobs(limit=_LEGACY_RECORD_BATCH, after=after)
-            for job in page:
-                ready = ReadyParse(job_id=job.id, publication=None)
+            page = self.jobs.unsettled_ready_jobs(limit=_LEGACY_RECORD_BATCH, after=after)
+            left += page.undecodable
+            for job in page.jobs:
                 try:
                     with statements_of(job.tenant_id):
-                        done = self._record_legacy(job.tenant_id, job.document_id, job.version_id, ready,
-                                                   attempt=int(job.attempt)) is not None
+                        done = (job.publication_state == UNRECORDED and self._settle_publication(
+                            job.tenant_id, job.document_id, job.version_id) is not None)
+                        if job.publication_state != UNRECORDED:
+                            self._say_needs_reprocessing(
+                                job.tenant_id, job.document_id, job.version_id,
+                                ReadyParse(job_id=job.id, publication=None, state=job.publication_state),
+                                f"{job.publication_state}_record")
                 except _row_errors() as exc:
                     done = False
                     logger.warning("[documents.ingestion] the published parse of a ready version was not "
-                                   "recorded (%s) job=%s", type(exc).__name__, job.id)
+                                   "settled (%s) job=%s", type(exc).__name__, job.id)
                 recorded += 1 if done else 0
                 left += 0 if done else 1
-            if len(page) < _LEGACY_RECORD_BATCH:
+            if not page.full or page.last is None:
                 break
-            after = (str(page[-1].id), str(page[-1].tenant_id))
+            after = page.last
         if left:
             logger.warning("[documents.ingestion] %d version(s) an older build made ready could not be recorded; "
-                           "each reads as not ready, keeps its parse, and is tried again at its first read and "
-                           "at the next start", left)
+                           "none is published, all their files are kept, and each needs reprocessing (Retry on "
+                           "the Documents page); tried again at the next start", left)
         return recorded
 
     def _transition(

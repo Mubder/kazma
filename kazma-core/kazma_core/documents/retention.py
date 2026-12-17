@@ -602,19 +602,24 @@ class DocumentGarbageCollector:
         manifest: Path,
     ) -> bool:
         """Whether a live version's staged parse (``(version, job, attempt)``)
-        past its grace is kept: only while it can still be shown -- its job
-        has not ended (it may still be verified), or it is the attempt its
-        ready job recorded (``PublishedParse``) and the version's manifest
-        (*manifest*) does not hold the recorded bytes yet (recheck 3: an
-        older draft of a ready job, never verified, was kept beside it), or
-        its job is ready with no record yet (an older build's, cut short
-        before its publication: the upgrade records it from this parse, which
-        may be the version's only one -- recheck 4, Z2) while no other job of
-        the version has a record. A parse of a job that ended without
-        becoming ready (cancelled, failed, rejected), or of a job that does
-        not exist, can never be shown (recheck 2, X9: a cancelled parse's raw
-        text was kept for ever). With no queue to ask, or one that cannot
-        answer, an unpublished parse is kept (the safe side)."""
+        past its grace is kept. One rule (recheck 5):
+
+        * While the version's authoritative job -- its newest ready job --
+          has no whole record (an older build made it ready, or the record is
+          partial or malformed), EVERY staged parse of the version is kept:
+          the upgrade records one only with positive evidence, and a version
+          it cannot settle needs reprocessing with all its files kept.
+        * Otherwise a parse is kept only while it can still be shown: its job
+          has not ended (it may still be verified), or it is the attempt the
+          authoritative job recorded and the version's manifest (*manifest*)
+          does not hold the recorded bytes yet. An older ready job's parse,
+          an older draft of the recorded job, and a parse of a job that ended
+          without becoming ready (cancelled, failed, rejected) or does not
+          exist can never be shown (recheck 2, X9; recheck 3).
+
+        With no queue to ask, or one that cannot answer, an unpublished parse
+        is kept (the safe side)."""
+        from .jobs import RECORDED, TERMINAL_STATES
         from .models import DocumentJobState, JobId
 
         published = manifest.is_file()
@@ -634,30 +639,34 @@ class DocumentGarbageCollector:
         except ValueError:
             job = None  # not a job's name: never shown
         except store_errors() as exc:  # kept, and said in the report
-            if not any(error.startswith("staged_jobs:") for error in report.errors):
-                report.errors.append(f"staged_jobs:{type(exc).__name__}")
+            self._staged_error(report, exc)
             return True
         if job is None:
             return False
-        if job.state is DocumentJobState.READY:
-            record = job.publication
-            if record is None:
-                try:
-                    current = self._jobs.ready_parse(tenant_id=job.tenant_id, document_id=job.document_id,
-                                                     version_id=job.version_id)
-                except store_errors() as exc:  # kept, and said in the report
-                    if not any(error.startswith("staged_jobs:") for error in report.errors):
-                        report.errors.append(f"staged_jobs:{type(exc).__name__}")
-                    return True
-                return current is None or current.publication is None
-            if record.attempt is None or int(attempt) != int(record.attempt):
-                return False
-            try:
-                return not record.holds(manifest.read_bytes())
-            except OSError:
-                return True  # not published yet: the first read needs it
-        return job.state not in {DocumentJobState.CANCELLED, DocumentJobState.DEAD_LETTER,
-                                 DocumentJobState.REJECTED}
+        if job.state not in TERMINAL_STATES:
+            return True  # still running: it may yet be verified
+        try:
+            current = self._jobs.ready_parse(tenant_id=job.tenant_id, document_id=job.document_id,
+                                             version_id=job.version_id)
+        except store_errors() as exc:  # kept, and said in the report
+            self._staged_error(report, exc)
+            return True
+        if current is not None and current.state != RECORDED:
+            return True  # the version is not settled: all its files are kept
+        if job.state is not DocumentJobState.READY or current is None or str(current.job_id) != str(job.id):
+            return False
+        record = current.publication
+        if record is None or record.attempt is None or int(attempt) != int(record.attempt):
+            return False
+        try:
+            return not record.holds(manifest.read_bytes())
+        except OSError:
+            return True  # not published yet: the first read needs it
+
+    @staticmethod
+    def _staged_error(report: GcReport, exc: BaseException) -> None:
+        if not any(error.startswith("staged_jobs:") for error in report.errors):
+            report.errors.append(f"staged_jobs:{type(exc).__name__}")
 
     def _iter_files(self, base: Path, report: GcReport):
         """Yield (path, sha_or_None, mtime, is_staging) for regular files only.

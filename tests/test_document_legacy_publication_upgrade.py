@@ -201,14 +201,14 @@ def test_one_unrecordable_legacy_row_never_holds_back_the_rest(svc, monkeypatch,
     place.write_text("{}", encoding="utf-8")
     monkeypatch.setattr(ingestion, "_LEGACY_RECORD_BATCH", 1)
     assert svc.record_legacy_publications() == 2
-    left = svc.jobs.unrecorded_ready_jobs()
+    left = svc.jobs.unsettled_ready_jobs().jobs
     assert [job.id for job in left] == [first_job.id]
     assert any("1 version(s) an older build made ready could not be recorded" in r.getMessage()
                for r in caplog.records)
     # The next start tries it again.
     place.write_bytes(good)
     assert svc.record_legacy_publications() == 1
-    assert svc.jobs.unrecorded_ready_jobs() == []
+    assert svc.jobs.unsettled_ready_jobs().jobs == []
     for record, _job in made:
         assert "April 2027" in _answer(svc, record)
 
@@ -219,11 +219,11 @@ def test_the_pages_cover_every_unrecorded_job_once(svc):
     seen: list[str] = []
     after = None
     while True:
-        page = svc.jobs.unrecorded_ready_jobs(limit=2, after=after)
-        seen += [str(job.id) for job in page]
-        if len(page) < 2:
+        page = svc.jobs.unsettled_ready_jobs(limit=2, after=after)
+        seen += [str(job.id) for job in page.jobs]
+        if not page.full:
             break
-        after = (str(page[-1].id), page[-1].tenant_id)
+        after = page.last
     assert seen == ids
 
 

@@ -32,6 +32,7 @@ __all__ = [
     "VersionId",
     "checked_manifest",
     "ir_digest",
+    "is_sha256_hex",
     "new_artifact_id",
     "new_blob_id",
     "new_document_id",
@@ -536,6 +537,12 @@ def ir_digest(ir: DocumentIR) -> str:
     return hashlib.sha256(ir.to_json().encode("utf-8")).hexdigest()
 
 
+def is_sha256_hex(value: object) -> bool:
+    """Whether *value* is a SHA-256 as a record holds it: text of exactly 64
+    lowercase hex characters (bytes, a NUL or any other character is not)."""
+    return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+
+
 @dataclass(frozen=True, slots=True)
 class PublishedParse:
     """THE published parse of a version, as its job's ready transition
@@ -552,10 +559,9 @@ class PublishedParse:
     sha256: str
 
     def __post_init__(self) -> None:
-        if not isinstance(self.sha256, str) or len(self.sha256) != 64 or any(
-                c not in "0123456789abcdef" for c in self.sha256):
+        if not is_sha256_hex(self.sha256):
             raise ValueError("a published parse is recorded by the SHA-256 of its bytes")
-        if self.attempt is not None and (isinstance(self.attempt, bool) or int(self.attempt) < 0):
+        if self.attempt is not None and (type(self.attempt) is not int or self.attempt < 0):
             raise ValueError("a published parse's attempt is a non-negative integer")
 
     def holds(self, data: bytes | None) -> bool:
