@@ -37,10 +37,10 @@ from kazma_core import host_programs
 from kazma_core.postgres_service import Platform, Step
 
 __all__ = ["CLAMD_SERVICE", "DEPENDENCIES", "PACKAGES", "TESSDATA", "ClamdState", "DepState", "DockerReadiness",
-           "RefreshState", "check_all", "clamd_state", "docker_readiness", "fetch_tessdata", "freshclam_agent_plist",
-           "freshclam_refresh_state", "install_plan", "installs_package", "needed_here", "package_is_in",
-           "record_system", "refresh_signatures_now", "tessdata_folder", "wait_for_clamd", "write_clamd_conf",
-           "write_freshclam_conf"]
+           "RefreshState", "check_all", "check_one", "clamd_state", "docker_readiness", "fetch_tessdata",
+           "freshclam_agent_plist", "freshclam_refresh_state", "install_plan", "installs_package", "needed_here",
+           "package_is_in", "record_system", "refresh_signatures_now", "tessdata_folder", "wait_for_clamd",
+           "write_clamd_conf", "write_freshclam_conf"]
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -564,6 +564,47 @@ def _check_docker(run: Runner, find: Callable[[], str | None] | None, os_name: s
     return DepState("docker", True, f"Docker engine {text.strip()[:40]}")
 
 
+def check_one(dep: str, platform: Platform, *, run: Runner = subprocess.run,
+              which: Callable[[str], str | None] = shutil.which,
+              soffice: Callable[[], str | None] | None = None,
+              docker: Callable[[], str | None] | None = None,
+              vcruntime: Callable[[], tuple[int, int] | None] | None = None,
+              house_font: Any = None,
+              clamav: Callable[[], host_programs.ClamavLayout] | None = None,
+              clamd: Callable[[host_programs.ClamavLayout], ClamdState] | None = None) -> DepState:
+    """One dependency (a name in :data:`DEPENDENCIES`) as found on this
+    machine: the check :func:`check_all` runs for it, alone. A reader that
+    explains one program -- the Kazma Guide's OCR or Docker topic -- runs
+    only that program's check, not all seven (ClamAV's and Docker's are
+    seconds each). The finders are :func:`check_all`'s. A dependency this
+    system does not have at all (the Visual C++ runtime off Windows) is not
+    needed: ``ok`` True. Blocking (it starts the program): call it from a
+    thread. Raises ValueError for a name not in :data:`DEPENDENCIES`."""
+    if dep not in DEPENDENCIES:
+        raise ValueError(f"no system dependency named {dep!r} (one of {', '.join(DEPENDENCIES)})")
+    if not needed_here(dep, platform):
+        return DepState(dep, True, f"not needed on {platform.os}")
+    if dep == "vcruntime":
+        return _check_vcruntime(vcruntime or _vcruntime_version)
+    if dep == "ocr":
+        return _check_ocr(run, which)
+    if dep == "office":
+        if soffice is None:
+            from kazma_core.documents.binaries import find_soffice as soffice
+        return _check_office(soffice)
+    if dep == "malware":
+        return _check_malware(platform.os, run, which, clamav, clamd)
+    if dep == "fonts":
+        if house_font is None:
+            from kazma_core.house_font_install import HouseFont
+
+            house_font = HouseFont(platform.os if platform.os in ("windows", "macos") else "linux")
+        return _check_fonts(platform.os, run, which, house_font)
+    if dep == "node":
+        return _check_node(run, which)
+    return _check_docker(run, docker, platform.os)
+
+
 def check_all(platform: Platform, *, run: Runner = subprocess.run,
               which: Callable[[str], str | None] = shutil.which,
               soffice: Callable[[], str | None] | None = None,
@@ -572,10 +613,11 @@ def check_all(platform: Platform, *, run: Runner = subprocess.run,
               house_font: Any = None,
               clamav: Callable[[], host_programs.ClamavLayout] | None = None,
               clamd: Callable[[host_programs.ClamavLayout], ClamdState] | None = None) -> list[DepState]:
-    """Every dependency as found on this machine. *soffice*, *docker* and
-    *vcruntime* find those (Kazma's own finders by default); *house_font*
-    checks and installs Kazma's document font (``house_font_install.HouseFont``);
-    *clamav* says where ClamAV keeps its configuration and signatures
+    """Every dependency as found on this machine (:func:`check_one` for each
+    in :data:`DEPENDENCIES`). *soffice*, *docker* and *vcruntime* find those
+    (Kazma's own finders by default); *house_font* checks and installs
+    Kazma's document font (``house_font_install.HouseFont``); *clamav* says
+    where ClamAV keeps its configuration and signatures
     (``host_programs.clamav_layout`` by default); *clamd* finds its daemon
     (:func:`clamd_state` by default).
     The Visual C++ runtime is listed on Windows only, first: what loads it
@@ -586,16 +628,9 @@ def check_all(platform: Platform, *, run: Runner = subprocess.run,
         from kazma_core.house_font_install import HouseFont
 
         house_font = HouseFont(platform.os if platform.os in ("windows", "macos") else "linux")
-    first = [_check_vcruntime(vcruntime or _vcruntime_version)] if platform.os == "windows" else []
-    return [
-        *first,
-        _check_ocr(run, which),
-        _check_office(soffice),
-        _check_malware(platform.os, run, which, clamav, clamd),
-        _check_fonts(platform.os, run, which, house_font),
-        _check_node(run, which),
-        _check_docker(run, docker, platform.os),
-    ]
+    return [check_one(dep, platform, run=run, which=which, soffice=soffice, docker=docker, vcruntime=vcruntime,
+                      house_font=house_font, clamav=clamav, clamd=clamd)
+            for dep in DEPENDENCIES if needed_here(dep, platform)]
 
 
 def _install(platform: Platform, packages: tuple[str, ...]) -> tuple[str, ...]:
