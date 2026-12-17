@@ -300,6 +300,13 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "لم تتم الموافقة على شيء: هذا السؤال لا يخص أي أداة، فلا يقبل الموافقة للمهمة. "
               "استخدم إجابات البطاقة نفسها.",
     },
+    # "Approve for task" on a card asking whether to do something again.
+    "gateway.hitl.repeat_card_own_answers": {
+        "en": "Nothing was approved: this card asks whether to do something again, and only its own "
+              "answers decide that. Use the card's buttons.",
+        "ar": "لم تتم الموافقة على شيء: هذه البطاقة تسأل هل يُنفَّذ أمر مرة أخرى، ولا يحسم ذلك إلا "
+              "إجاباتها هي. استخدم أزرار البطاقة.",
+    },
     "gateway.hitl.one_time_only": {
         "en": "Nothing was approved: {tool} takes a one-time approval only. "
               "Use the card's Post now / Approve or Deny.",

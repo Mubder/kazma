@@ -1687,6 +1687,17 @@ async def _chat_approval_stopped(
             context_metadata=ctx,
         ))
         return True
+    if is_task_grant and isinstance(pending, dict) and isinstance(pending.get("effect_card"), dict):
+        # A repeat card (effect_journal.repeat_of) is answered by its own
+        # answers alone, as on the web (routes_direct.misc._repeat_answer): a
+        # task grant -- every danger tool of the thread -- is no answer to it.
+        logger.warning("[HITL] a task approval refused on a repeat card thread=%s", target_thread)
+        await manager.send(OutboundMessage(
+            target_id=_build_target_id(msg.platform, ctx),
+            text=say_key("gateway.hitl.repeat_card_own_answers", lang),
+            context_metadata=ctx,
+        ))
+        return True
     if is_task_grant and isinstance(pending, dict):
         from kazma_core.safety.hitl_grants import one_time_only, tools_to_grant
 

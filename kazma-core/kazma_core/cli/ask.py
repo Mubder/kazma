@@ -337,6 +337,20 @@ def extract_hitl_interrupt(snapshot: Any) -> dict[str, Any] | None:
     return _hitl_from_value(getattr(snapshot, "interrupts", None))
 
 
+def _repeat_answer_of(payload: dict[str, Any], decision: dict[str, Any]) -> dict[str, Any]:
+    """What ``kazma ask`` and ACP add to the resume of a repeat card
+    (``effect_journal.repeat_of``): who answered -- the account this run is
+    bound to (``spaces.machine``), so the person's own "y" counts once
+    Spaces is enforced -- and the card's answer when the surface chose one
+    (``effect_answer``). Nothing for any other card."""
+    if not isinstance(payload.get("effect_card"), dict):
+        return {}
+    from kazma_core.spaces.scope import bound_asker
+
+    said = str(decision.get("effect_answer") or "").strip()
+    return {"extra": {"answered_by": bound_asker() or ""}, **({"semantic_option": said} if said else {})}
+
+
 def _grant_asked_tools(thread_id: str, payload: dict[str, Any], *, actor: str) -> list[str]:
     """Grant, for this chat, the tools an approval asked about; return them.
 
@@ -779,6 +793,7 @@ async def _invoke_supervisor(
                 # The interrupt this decision answers (TT-02).
                 interrupt_id=str(hitl_payload.get("interrupt_id") or ""),
                 shown_forget=decision.get("forget_shown") if isinstance(decision.get("forget_shown"), dict) else None,
+                **_repeat_answer_of(hitl_payload, decision),
             )
             if payload is None:
                 # Stale HITL card — nothing pending to resume.
