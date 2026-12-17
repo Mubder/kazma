@@ -171,7 +171,7 @@ RULES: tuple[GapRule, ...] = (
     ),
     GapRule(
         id="python-exec-on-the-host",
-        quote="`python_exec` is sandboxed only when `KAZMA_CODE_EXEC_DOCKER=force`",
+        quote="A container is guaranteed only with `KAZMA_CODE_EXEC_DOCKER=force`",
         title_en="python_exec can run on this machine",
         title_ar="تنفيذ بايثون يمكن أن يعمل على هذا الجهاز",
         detail_en=(
@@ -225,10 +225,6 @@ RULES: tuple[GapRule, ...] = (
 #: Open mentions that are not a setting-conditional gap of their own.
 #: Developer-facing. Not shown in the report.
 EXEMPTIONS: dict[str, str] = {
-    _setting("CALENDAR_PROVIDER"): (
-        "Named in the closed findings table. The calendar provider bug is fixed "
-        "and gated by test_calendar_connector.py."
-    ),
     _setting("DATABASE_URL"): (
         "Named inside the accepted Postgres data-dir gap as the setting that "
         "selects the database. The postgres-data-dir rule fires when that folder "
@@ -236,40 +232,11 @@ EXEMPTIONS: dict[str, str] = {
     ),
     _setting("DB_BACKEND"): (
         "Named inside the accepted Postgres data-dir gap as the setting that "
-        "selects the database, and in the by-design note that the suite reaches "
-        "real Postgres only through KAZMA_TEST_ALLOW_REAL_DB."
-    ),
-    _setting("DIVISION_ENFORCE"): (
-        "Named in the closed findings table. Division enforcement is fixed and "
-        "gated by test_still_not_doing.py."
-    ),
-    _setting("HOST"): (
-        "Named in a closed bug: serve honors KAZMA_HOST. Gated by test_serve_env.py."
-    ),
-    _setting("MCP_INHERIT_ENV"): (
-        "Named among the switches now listed in SECURITY_ENV_NAMES. The visibility gap is closed."
-    ),
-    _setting("OPS_ALERTS"): (
-        "Named where the test suite turns alerts off. That is a test note, not an open gap."
-    ),
-    _setting("PGVECTOR"): (
-        "Named in a closed Memory-form bug. A saved choice is no longer undone by KAZMA_PGVECTOR=0."
-    ),
-    _setting("PG_RESTORE_REHEARSAL"): (
-        "The restore-rehearsal entry is closed (on by default). The name survives "
-        "in the sentence that says how to turn it off."
+        "selects the database, beside KAZMA_DATABASE_URL."
     ),
     _setting("PRODUCTION"): (
-        "The condition of the trusted-MCP rule, and a closed boot-key note. Not a gap of its own."
-    ),
-    _setting("PROJECT_ROOT"): (
-        "Named in a test-isolation note, not an open setting-conditional gap."
-    ),
-    _setting("TEST_ALLOW_REAL_DB"): (
-        "By design: the one switch that lets the suite reach real Postgres. Not an open gap."
-    ),
-    _setting("TRUSTED_PROXIES"): (
-        "Named in a closed bug. The proxy list is honored. Gated by test_forwarded_headers_peer.py."
+        "Named in the MCP bridge entry: production adds no name to the allowlist, "
+        "and it is the condition of the trusted-MCP rule. Not a gap of its own."
     ),
 }
 

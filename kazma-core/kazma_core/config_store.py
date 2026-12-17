@@ -1713,8 +1713,8 @@ class ConfigStore(_ChangeNotices):
         2026-09-17 in a bundle with the vault tripwire, because main was red
         and only one of the two could be cleared of causing it. Neither was
         the cause: the red runs were a 15-second teardown tax, fixed in
-        ``379ca476``, and ``KNOWN_GAPS`` now records the tripwire as *wrongly*
-        reverted. The condition for bringing this back was that the hang be
+        ``379ca476``, so the tripwire was *wrongly* reverted (it came back on
+        2026-09-25, ``tests/test_vault_scoped_miss_tripwire.py``). The condition for bringing this back was that the hang be
         understood, and it is -- so it comes back unchanged, rather than
         rewritten as if the original had been at fault.
 

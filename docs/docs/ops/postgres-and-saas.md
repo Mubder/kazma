@@ -30,12 +30,13 @@ Postgres can hold vectors**. The cognitive store (`memory_state.db`) stays
 SQLite until you set `KAZMA_MEMORY_STATE_ROLE=primary`.
 
 Neither pgvector nor Qdrant is needed: without them memory's meaning search
-is exact over every memory, locally (sqlite-vec or NumPy, about 1 ms per
-1,000 memories).
+runs locally (sqlite-vec or NumPy, about 1 ms per 1,000 memories). It is exact
+over every memory up to 20,000 of one kind in a space; past that it narrows
+first and re-scores the candidates exactly (`memory/vector_codes.py`).
 
-The server must ship the extension. `postgres:16-alpine` — the image in
+The server must ship the extension. `postgres:18.7-alpine` — the image in
 `docker-compose.postgres.yml` and `docker-compose.ha.yml` — does **not**; use
-`pgvector/pgvector:pg16` (or a managed Postgres that offers pgvector).
+`pgvector/pgvector:pg18` (or a managed Postgres that offers pgvector).
 
 1. Kazma creates the extension and table on first use when its role may.
    Otherwise, as a superuser: `CREATE EXTENSION IF NOT EXISTS vector;` in the
@@ -60,7 +61,8 @@ The server must ship the extension. `postgres:16-alpine` — the image in
 5. Kill-switch: `KAZMA_PGVECTOR=0` (sqlite-vec on purpose, no check). Explicit
    Qdrant in Settings is never overridden.
 
-**Moving an existing `postgres:16-alpine` database to `pgvector/pgvector:pg16`:**
+**Moving an existing `postgres:18.7-alpine` database to `pgvector/pgvector:pg18`**
+(use the pgvector image of your database's major version):
 dump and restore, do not just swap the image on the same volume. Alpine uses
 musl and the pgvector image glibc; text indexes built under one collation are
 out of order under the other. With Kazma stopped, dump the whole database
