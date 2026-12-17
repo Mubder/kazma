@@ -77,7 +77,7 @@ def site(tmp_path, monkeypatch):
             deleted_vectors.extend(ids)
 
         def index_many(self, docs):
-            return None
+            return len(docs)  # the store's contract: how many it made
 
     index._vector_store_for = lambda _lib: _Vectors()  # type: ignore[method-assign]
     index._chunk_vector_metadata = lambda *a, **k: {}  # type: ignore[method-assign]
@@ -166,6 +166,134 @@ async def test_a_duplicate_found_in_one_crawl_keeps_the_page_it_duplicates(journ
     assert sorted(site.store.list_source_urls("docs")) == [A, C] and _finds(site, "aardvarkian")
 
 
+# ── The page that holds the text is never the one taken out ─────────────────
+
+
+async def _stop_before(job_id, url, *, kind="site"):
+    """Run a crawl and stop it just before it asks for *url* (a Stop)."""
+    from kazma_core.stores import knowledge_ingest as ki
+
+    prepared = await ki._prepare_ingest_site("docs", SEED, job_id=job_id)
+    await crawl_jobs.call(prepared[0].update, lambda row: row.update(kind=kind))
+    async with contextlib.aclosing(ki.ingest_site("docs", SEED, job_id=job_id, _prepared=prepared)) as stream:
+        async for step in stream:
+            if step.phase == "fetch" and step.current_url == url:
+                break
+    assert crawl_jobs.inspect_jobs(job_id)["status"] == "interrupted"
+
+
+async def _resume(job_id):
+    from kazma_core.stores import knowledge_ingest as ki
+
+    async for _ in ki.ingest_site("docs", SEED, job_id=job_id, resume=True):
+        pass
+    return crawl_jobs.projection(job_id)
+
+
+def _redirects(target, word):
+    return lambda url: FetchResult(ok=True, url=url, final_url=target, http_status=200, text=_text(word))
+
+
+def test_a_page_is_never_retired_for_a_keeper_the_library_does_not_hold(site):
+    """The store checks the page now holding the text in the same
+    transaction that takes the old address out."""
+    from kazma_core.stores import knowledge_ingest as ki
+
+    _hold(site, [B])
+    refused = site.store.retire_page("docs", B, keeper=A)  # A was never stored
+    assert refused["outcome"] == "keeper_missing" and B in site.store.list_source_urls("docs")
+    assert site.store.retire_page("docs", B, keeper=B)["outcome"] == "keeper_missing"
+    ki._store_page(site.index, "docs", A, _text("aardvarkian"))
+    taken = site.store.retire_page("docs", B, keeper=A)  # the control: A holds it now
+    assert taken["outcome"] == "retired" and B not in site.store.list_source_urls("docs")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("journaled", [True, False], ids=["stored-address-journaled", "older-journal"])
+async def test_a_resumed_crawl_keeps_the_page_a_redirect_stored(journal, site, journaled):
+    """A redirected to B and was stored as B; the crawl stopped before B.
+    The resume finds B's text and must keep B: it is the only page holding
+    it. An older journal does not name where A's text went; the keeper is
+    checked when retiring, and B is stored instead of taken out."""
+    from kazma_core.stores import knowledge_ingest as ki
+
+    site.listed = [A, B]
+    site.answers[A] = _redirects(B, "zebracorn")
+    await _stop_before("moving", B)
+    assert _finds(site, "zebracorn") and site.store.list_source_urls("docs") == [B]
+    if not journaled:
+        crawl_jobs._mutate_job("moving", lambda row: [page.pop("stored_as", None) for page in row["pages"]])
+    projection = await _resume("moving")
+    assert _finds(site, "zebracorn") and site.store.list_source_urls("docs") == [B]
+    assert ki._provenance_file("docs", B).exists()
+    assert _outcomes(projection)[B][0] != "failed"
+
+
+@pytest.mark.asyncio
+async def test_a_resumed_refresh_still_takes_out_a_true_duplicate(journal, site):
+    """The control: when the page holding the text is held, a page that
+    now says the same is taken out on Resume as in one run."""
+    await _crawl(site, "site", "first")
+    site.answers[B] = lambda url: FetchResult(ok=True, url=url, final_url=url, http_status=200,
+                                              text=_text("aardvarkian"))
+    await _stop_before("refresh-1", B, kind="refresh")
+    projection = await _resume("refresh-1")
+    assert _outcomes(projection)[B] == ("excluded", "duplicate")
+    assert not _finds(site, "zebracorn") and _finds(site, "aardvarkian")
+    assert sorted(site.store.list_source_urls("docs")) == [A, C]
+
+
+@pytest.mark.asyncio
+async def test_a_crawl_never_writes_into_a_library_made_again_under_its_id(journal, site, monkeypatch):
+    """Deleted and made again between two pages: the crawl stops; the new
+    library keeps its own page and gets nothing of the old crawl's."""
+    from kazma_core.stores import knowledge_ingest as ki
+
+    real = ki._store_page
+
+    def then_made_again(index, library_id, url, *a, **k):
+        answer = real(index, library_id, url, *a, **k)
+        if url == A:
+            monkeypatch.setattr(ki, "_store_page", real)
+            site.store.delete_library("docs")
+            site.store.create_library("docs", "Docs", seed_url=SEED)
+            real(site.index, "docs", C, _text("larkspur"))
+        return answer
+
+    monkeypatch.setattr(ki, "_store_page", then_made_again)
+    site.listed = [A, B]
+    projection = await _crawl(site, "site", "first")
+    assert B not in site.asked
+    assert site.store.list_source_urls("docs") == [C] and _finds(site, "larkspur")
+    assert projection["acquisition"]["status"] in ("failed", "partial")
+
+
+@pytest.mark.asyncio
+async def test_a_redirect_cleanup_never_takes_a_page_from_a_library_made_again(journal, site, monkeypatch):
+    """A redirected to B. Between storing B and taking A's old text out, the
+    library was deleted and made again, with its own A and B: A's
+    retirement is for the old library and touches nothing of the new, even
+    though the new one holds a B too."""
+    from kazma_core.stores import knowledge_ingest as ki
+
+    real = ki._store_page
+
+    def then_made_again(index, library_id, url, *a, **k):
+        answer = real(index, library_id, url, *a, **k)
+        monkeypatch.setattr(ki, "_store_page", real)
+        site.store.delete_library("docs")
+        site.store.create_library("docs", "Docs", seed_url=SEED)
+        real(site.index, "docs", A, _text("larkspur"))
+        real(site.index, "docs", B, _text("bluebell"))
+        return answer
+
+    monkeypatch.setattr(ki, "_store_page", then_made_again)
+    site.listed = [A]
+    site.answers[A] = _redirects(B, "zebracorn")
+    await _crawl(site, "site", "first")
+    assert sorted(site.store.list_source_urls("docs")) == [A, B] and _finds(site, "larkspur")
+
+
 # ── Which stored pages a refresh asks about ─────────────────────────────────
 
 
@@ -207,6 +335,76 @@ async def test_pages_waiting_to_be_confirmed_gone_never_take_the_whole_window(jo
     site.listed = [A]
     await _crawl(site, "refresh", "refresh-1")
     assert set(others) <= set(site.asked)  # never-checked pages get their share
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cap", [1, 2, 3, 4])
+async def test_every_held_page_is_asked_within_the_bound_whatever_the_cap(journal, site, monkeypatch, cap):
+    """Discovery fills a small cap every time. A quarter of the cap a refresh
+    still goes, on average, to the held pages discovery did not keep (one
+    refresh in four at a cap of one), least recently asked first: each of
+    H such pages is asked within ceil(4 * H / cap) refreshes."""
+    import math
+
+    _hold(site, [B, C])
+    site.listed = [A] + [SEED + f"new-{n}" for n in range(cap - 1)]
+    site.answers[B] = _status(404)  # recorded, and waits for a later crawl to confirm it
+    site.answers[C] = _status(410)
+    monkeypatch.setenv("KAZMA_KB_MAX_PAGES", str(cap))
+    rounds = []
+    for n in range(math.ceil(4 * 2 / cap)):
+        await _crawl(site, "refresh", f"refresh-{n}")
+        assert len(site.asked) <= cap  # the owner's cap is the crawl's total, every time
+        rounds.append(list(site.asked))
+    asked = {url for row in rounds for url in row}
+    assert {B, C} <= asked
+    assert C not in site.store.list_source_urls("docs")
+    assert A in asked  # the control: discovery's pages still get their turns
+
+
+@pytest.mark.asyncio
+async def test_a_page_whose_removal_keeps_failing_never_holds_the_only_slot(journal, site, monkeypatch):
+    """A removal the store keeps refusing is asked about again in its turn
+    (never forgotten), and never takes the one slot from every other page."""
+    from kazma_core.stores import knowledge_ingest as ki
+
+    _hold(site, [B, C])
+    site.listed = [A] + [SEED + f"new-{n}" for n in range(3)]
+    site.answers[B] = _status(410)
+
+    def refused(*a, **k):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(ki, "_REMOVAL_RETRY_WAITS", (0, 0))
+    monkeypatch.setattr(site.store, "page_gone", refused)
+    monkeypatch.setenv("KAZMA_KB_MAX_PAGES", "4")  # one slot a refresh for held pages
+    rounds = []
+    for n in range(3):
+        projection = await _crawl(site, "refresh", f"refresh-{n}")
+        rounds.append([url for url in site.asked if url in (B, C)])
+        if B in site.asked:
+            assert _outcomes(projection)[B] == ("failed", "removal_failed")
+    assert rounds == [[B], [C], [B]]  # C gets its turn; B is tried again in its own
+
+
+@pytest.mark.asyncio
+async def test_a_removal_due_for_confirmation_comes_before_the_least_recently_asked(journal, site, monkeypatch):
+    """Half the slots, rounded down, go first to pages whose 404 a crawl can
+    now confirm: their old text leaves without waiting for a whole round."""
+    from datetime import UTC, datetime, timedelta
+
+    from kazma_core.stores import knowledge_ingest as ki
+
+    monkeypatch.setattr(ki, "_REVISIT_MAX", 2)
+    others = [SEED + "older-1", SEED + "older-2"]
+    _hold(site, others + [B])
+    site.store.page_gone("docs", B, 404, now=datetime.now(UTC) - timedelta(hours=2))
+    site.store.mark_checked("docs", B)  # asked most recently of the three
+    site.answers[B] = _status(404)
+    site.listed = [A]
+    await _crawl(site, "refresh", "refresh-1")
+    assert B in site.asked and others[0] in site.asked and others[1] not in site.asked
+    assert B not in site.store.list_source_urls("docs")  # confirmed gone
 
 
 @pytest.mark.asyncio
@@ -307,3 +505,30 @@ async def test_a_single_page_add_that_redirects_loses_the_old_address_text(journ
     assert result.pages_fetched == 1 and not result.errors
     assert B not in site.store.list_source_urls("docs") and not _finds(site, "zebracorn")
     assert target in site.store.list_source_urls("docs")
+
+
+@pytest.mark.asyncio
+async def test_a_single_page_add_never_takes_a_page_from_a_library_made_again(journal, site, monkeypatch):
+    """The add's redirect cleanup is for the library the page went into: made
+    again meanwhile, with its own B, the new library keeps it and the add
+    says the page was not stored."""
+    from kazma_core.stores import knowledge_ingest as ki
+
+    await _crawl(site, "site", "first")
+    target = SEED + "d"
+    site.answers[B] = _redirects(target, "dodoesque")
+    real = ki._store_page
+
+    def then_made_again(index, library_id, url, *a, **k):
+        answer = real(index, library_id, url, *a, **k)
+        monkeypatch.setattr(ki, "_store_page", real)
+        site.store.delete_library("docs")
+        site.store.create_library("docs", "Docs", seed_url=SEED)
+        real(site.index, "docs", B, _text("larkspur"))
+        real(site.index, "docs", target, _text("bluebell"))
+        return answer
+
+    monkeypatch.setattr(ki, "_store_page", then_made_again)
+    result = await ki.ingest_url("docs", B)
+    assert result.pages_failed == 1 and result.errors and "not stored" in result.errors[0]
+    assert sorted(site.store.list_source_urls("docs")) == [B, target] and _finds(site, "larkspur")

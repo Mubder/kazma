@@ -182,6 +182,9 @@ async def test_public_crawl_resume_skips_completed_and_ambiguous_pages_and_reset
 
     class _Library:  # the Knowledge store: the library exists and has room
         def library_exists(self, library_id): return True
+        def library_generation(self, library_id): return 'made-once'
+        @contextlib.contextmanager
+        def copies(self, library_id): yield 'made-once'  # the copies lock, the library there now
         def ensure_capacity(self, library_id=None): return None
         def crawl_scope(self, library_id): return ''
         def count_chunks(self, library_id): return 0
@@ -189,7 +192,7 @@ async def test_public_crawl_resume_skips_completed_and_ambiguous_pages_and_reset
         def mark_checked(self, library_id, url): return None
     monkeypatch.setattr(ki,'get_knowledge_store',_Library)
     monkeypatch.setattr(ki,'get_knowledge_index',lambda:object())
-    monkeypatch.setattr(ki,'_store_page',lambda *args: (stored.append(args[2]) or 1,0,1))
+    monkeypatch.setattr(ki,'_store_page',lambda *args, **kwargs: (stored.append(args[2]) or 1,0,1))
     monkeypatch.setattr(ki,'_pw_browser_scope',contextlib.nullcontext)
     iterator = ki.ingest_site('lib','https://docs.example/tree/',max_pages=3,job_id='resume')
     async for update in iterator:
@@ -446,12 +449,22 @@ def test_a_long_page_reports_indexing_progress_the_monitor_sees(journal, monkeyp
     from kazma_core.stores.knowledge_index import KnowledgeIndex
     from kazma_core.web_acquire import monitor
 
+    from kazma_core.memory.vector_store_global import EmbedderPin
+
     calls = []
     class Vectors:
         available, identity = True, 'fixture-embedder'
-        def index_many(self, docs):
+        def pin(self):  # one embedder for the whole publication
+            return EmbedderPin(object(), self.identity, 0)
+        def index_many(self, docs, *, pin=None):
             calls.append(len(docs))
+            return len(docs)  # the store's contract: how many it made
+    class Store:  # the library is still the generation the page was published into
+        @contextlib.contextmanager
+        def writing_copies(self, library_id, generation):
+            yield
     index = KnowledgeIndex.__new__(KnowledgeIndex)
+    monkeypatch.setattr(index, '_store', Store(), raising=False)
     monkeypatch.setattr(index, '_vector_store_for', lambda library_id: Vectors(), raising=False)
     monkeypatch.setattr(index, '_chunk_vector_metadata', lambda *a: {}, raising=False)
     published = [{'retired_ids': [], 'chunks': [{'id': f'c{i}', 'content': f'chunk {i}'} for i in range(150)]}]
@@ -464,7 +477,7 @@ def test_a_long_page_reports_indexing_progress_the_monitor_sees(journal, monkeyp
     token = crawl_jobs.current_crawl.set(job)
     try:
         before = signature()
-        index._write_vectors('lib', published, ki._indexing_progress())
+        index._write_vectors('lib', published, ki._indexing_progress(), generation='made-once')
         after = signature()
     finally:
         crawl_jobs.current_crawl.reset(token)

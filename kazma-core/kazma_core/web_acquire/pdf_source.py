@@ -153,9 +153,10 @@ async def read_pdf_text(body: bytes, *, max_chars: int) -> PdfText:
     ``empty_extract`` for a scan, ``storage_error`` when it cannot be staged.
 
     The private copy is owned here from the moment its folder exists: the
-    write is joined even when the read is cancelled (``crawl_jobs.call``),
-    and the folder is removed whatever the outcome -- a full disk, a
-    cancellation by the read's deadline, the worker's failure.
+    folder's making and the write are joined even when the read is cancelled
+    (``crawl_jobs.call``), and the folder is removed whatever the outcome --
+    a full disk, a cancellation by the read's deadline (also one that comes
+    while the folder is being made), the worker's failure.
     """
     from kazma_core.documents.errors import DocumentLimitError, DocumentParseError
     from kazma_core.documents.service import DocumentService
@@ -166,7 +167,9 @@ async def read_pdf_text(body: bytes, *, max_chars: int) -> PdfText:
                                 f"The PDF could not be staged for reading ({type(exc).__name__}).")
 
     try:
-        folder = await call(_new_copy_folder)
+        # A cancellation while the thread makes the folder is acknowledged
+        # once it ends; the folder it made goes then (on_cancel).
+        folder = await call(_new_copy_folder, on_cancel=_remove_copy)
     except OSError as exc:
         raise refused(exc) from exc
     path = folder / "source.pdf"

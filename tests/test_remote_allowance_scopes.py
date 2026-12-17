@@ -85,6 +85,59 @@ def test_a_refused_reservation_counts_nothing(store, monkeypatch):
     assert evidence["day_reserved"] == 1 and evidence["provider_reserved"] == {"firecrawl": 1}
 
 
+def test_a_refused_reservation_leaves_no_new_counter(store, monkeypatch):
+    """A refused request made no row: a stream of refusals cannot fill the
+    registry with counters of nothing."""
+    monkeypatch.setenv("KAZMA_REMOTE_DAY_REQUESTS", "4")
+    monkeypatch.setenv("KAZMA_REMOTE_PROVIDER_DAY_REQUESTS", "1")
+    _reserve("firecrawl", "space-a", job="one")
+    with pytest.raises(AcquisitionError):
+        _reserve("firecrawl", "space-b", job="two")
+    state = ledger._read_evidence()
+    assert ledger.snapshot()["space_reserved"] == {"space-a": 1}
+    assert "two" not in state["jobs"] and "one" in state["jobs"]
+
+
+def _fill_registry(day_offset: int, reserved: int) -> None:
+    """Every free place in the provider/space registry taken by another
+    space's row of a day *day_offset* days from today."""
+    import time
+    from datetime import UTC, datetime
+
+    now = time.time() + day_offset * 86400
+    day = datetime.fromtimestamp(now, UTC).date().isoformat()
+
+    def fill(state):
+        for n in range(ledger._MAX_SCOPED - len(state["scoped"])):
+            state["scoped"][f"{day}|space|other-{n}"] = dict(reserved=reserved, limit=4096, created=now)
+
+    ledger._mutate(fill)
+
+
+@pytest.mark.parametrize(("day_offset", "reserved", "admitted"), [
+    (-1, 3, True),   # yesterday's rows: their day is over, they make room
+    (0, 0, True),    # today's rows that never spent: they make room
+    (0, 1, False),   # today's spending: never dropped, the new scope is refused
+], ids=["past-day", "unused-today", "spent-today"])
+def test_a_full_registry_never_drops_todays_spend(store, monkeypatch, day_offset, reserved, admitted):
+    monkeypatch.setenv("KAZMA_REMOTE_DAY_REQUESTS", "4096")
+    monkeypatch.setenv("KAZMA_REMOTE_PROVIDER_DAY_REQUESTS", "2")
+    _reserve("jina", "space-a", job="a1")
+    _reserve("jina", "space-a", job="a2")  # jina's day is spent: the oldest row of the registry
+    _fill_registry(day_offset, reserved)
+    if admitted:
+        assert _reserve("firecrawl", "space-new", job="n1")
+    else:
+        with pytest.raises(AcquisitionError) as refused:
+            _reserve("firecrawl", "space-new", job="n1")
+        assert refused.value.code == "resource_limit" and "full" in str(refused.value)
+    # Whatever made room, jina's spent day is still counted.
+    with pytest.raises(AcquisitionError) as spent:
+        _reserve("jina", "space-b", job="b1")
+    assert "jina" in str(spent.value)
+    assert ledger.snapshot()["provider_reserved"]["jina"] == 2
+
+
 @pytest.mark.parametrize("name", ["KAZMA_REMOTE_PROVIDER_DAY_REQUESTS", "KAZMA_REMOTE_SPACE_DAY_REQUESTS"])
 @pytest.mark.parametrize("value", ["-1", "4097", "many"])
 def test_a_scoped_limit_out_of_range_refuses_dispatch(store, monkeypatch, name, value):

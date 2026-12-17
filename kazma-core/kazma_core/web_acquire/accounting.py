@@ -9,6 +9,12 @@ its job, its provider's UTC day and its space's UTC day (``scoped``): one
 space or one provider spending its day leaves the others theirs when the
 operator narrows those two limits, and a refusal names the allowance that
 ran out. Local acquisition is never refused by an allowance.
+
+A provider's or space's row counts only on its own day: rows of a day that
+is over go first. The registry is bounded (``_MAX_SCOPED``) and never makes
+room by dropping today's spending: past it, a new provider or space is
+refused (the install's day is still counted), and a refused request adds
+no row.
 """
 from __future__ import annotations
 
@@ -32,7 +38,8 @@ from kazma_core.web_acquire import provider_usage
 _KEY, _REV, _CATEGORY = 'acquisition.allowances', 'acquisition.allowances_revision', 'acquisition_allowances'
 _scope = ContextVar('remote_acquisition_allowance_scope', default=None)
 _RETENTION, _MAX_JOBS, _MAX_RECENT, _MAX_BYTES = 31 * 86400, 4096, 256, 4 * 1024**2
-#: Per-provider and per-space day rows kept (``scoped``), oldest dropped first.
+#: Per-provider and per-space day rows kept (``scoped``): today's, and of
+#: today's only those that spent (an unused one makes room first).
 _MAX_SCOPED = 2048
 _GROUPS = frozenset({'days', 'jobs', 'recent', 'balances', 'scoped'})
 
@@ -100,6 +107,33 @@ def _space_now():
 
 def _scoped_key(day, kind, name):
     return f'{day}|{kind}|{name}'
+
+
+def _expire(state, now, day):
+    """Drop what can never count again: days and jobs past retention, and
+    provider and space rows of a UTC day that is over."""
+    for group in ('days', 'jobs', 'scoped'):
+        state[group] = {key: row for key, row in state[group].items() if now - row['created'] < _RETENTION}
+    state['scoped'] = {key: row for key, row in state['scoped'].items() if key.split('|', 1)[0] >= day}
+
+
+def _make_room(scoped, needed):
+    """Room for *needed* new provider/space rows of today, made only from
+    today's rows that never spent; None when there is room, else the
+    refusal. Today's spending is never dropped: a dropped row would let its
+    provider or space spend its day again."""
+    short = len(scoped) + needed - _MAX_SCOPED
+    if short <= 0:
+        return None
+    unused = sorted((key for key, row in scoped.items() if row['reserved'] == 0), key=lambda key: scoped[key]['created'])
+    if len(unused) < short:
+        return AcquisitionError(FetchErrorCode.LIMIT,
+            f'The remote allowance registry is full: {len(scoped)} providers and spaces spent requests today '
+            '(UTC). Remote dispatch for a new provider or space is refused until the next UTC day; local '
+            'acquisition continues.')
+    for key in unused[:short]:
+        del scoped[key]
+    return None
 
 
 def account_fingerprint(provider, credential):
@@ -221,8 +255,7 @@ def reserve(provider, account, *, units=1):
     day = datetime.fromtimestamp(now, timezone.utc).date().isoformat()
     reservation = uuid.uuid4().hex
     def change(state):
-        for group in ('days', 'jobs', 'scoped'):
-            state[group] = {key: row for key, row in state[group].items() if now - row['created'] < _RETENTION}
+        _expire(state, now, day)
         if identity not in state['jobs'] and len(state['jobs']) >= _MAX_JOBS:
             raise AcquisitionError(FetchErrorCode.LIMIT, 'Remote job allowance registry is full; dispatch refused.')
         # Each allowance this request counts against, and how a refusal
@@ -235,13 +268,11 @@ def reserve(provider, account, *, units=1):
         if space:
             wanted.append(('scoped', _scoped_key(day, 'space', space), space_limit, now,
                            "this space's {limit} requests for today (UTC) are reserved"))
-        for group, key, cap, created, _words in wanted:
-            if key not in state[group] and group == 'scoped' and len(state['scoped']) >= _MAX_SCOPED:
-                oldest = min(state['scoped'], key=lambda name: state['scoped'][name]['created'])
-                del state['scoped'][oldest]
         rows = []
         for group, key, cap, created, _words in wanted:
-            row = state[group].setdefault(key, dict(created=now if group == 'days' else created, reserved=0, limit=cap))
+            row = state[group].get(key)
+            if row is None:  # added only once the request is admitted
+                row = dict(created=now if group == 'days' else created, reserved=0, limit=cap)
             row['limit'] = min(row['limit'], cap)  # a policy change cannot widen an active allowance
             rows.append(row)
         spent = next((words.format(limit=row['limit']) for row, (*_rest, words) in zip(rows, wanted, strict=True)
@@ -252,7 +283,12 @@ def reserve(provider, account, *, units=1):
             return AcquisitionError(FetchErrorCode.LIMIT,
                 f'Remote request allowance exhausted: {spent}. Remote dispatch refused; local acquisition '
                 'continues. Reserved requests include failed/uncertain attempts; provider credits are separate.')
-        for row in rows:
+        full = _make_room(state['scoped'], sum(group == 'scoped' and key not in state['scoped']
+                                               for group, key, *_rest in wanted))
+        if full is not None:
+            return full
+        for (group, key, *_rest), row in zip(wanted, rows, strict=True):
+            state[group][key] = row
             row['reserved'] += units
         state['recent'].append(dict(id=reservation, job_id=identity, provider=provider, account=account,
             units=units, created=now, state='unknown', http_status=None, provider_usage=None, provider_credits=None))

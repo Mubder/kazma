@@ -72,6 +72,10 @@ _MAX_BYTES = _MAX_ACTIVE * _MAX_JOB_BYTES
 _KB_RECEIPT_BYTES = 2048
 #: A frontier page's share of a job's bytes, estimated at admission.
 _PAGE_BUDGET_BYTES = _KB_RECEIPT_BYTES + 512
+#: The longest stored-as address a page keeps (within its share above); a
+#: longer one is not journaled, and a resume checks the page holding the
+#: text when it would take another out (``KnowledgeStore.retire_page``).
+_STORED_AS_MAX = 512
 #: A remote owner keeps its job this long after its last write.
 _LEASE_S = 300.0
 #: How far a takeover moves a job's revision: an owner that wrote meanwhile
@@ -354,6 +358,8 @@ def _valid_optional_fields(row):
     if 'asker' in row and (not isinstance(row['asker'], str) or len(row['asker']) > 120):
         return False
     if 'space' in row and (not isinstance(row['space'], str) or len(row['space']) > 120):
+        return False
+    if 'generation' in row and (not isinstance(row['generation'], str) or len(row['generation']) > 64):
         return False
     return not ('notes' in row and (not isinstance(row['notes'], list) or len(row['notes']) > 16
                                     or any(not isinstance(note, str) for note in row['notes'])))
@@ -839,13 +845,16 @@ class _CrawlJob:
         self.update(change)
 
     def end_page(self, url, *, error='', new=0, skipped=0, unchanged=False, excluded=False, reason='',
-                 removed=False, digest='', streak=None):
+                 removed=False, digest='', stored_as='', streak=None):
         """Settle one page: stored, ``excluded`` by a rule (robots, scope,
         login, gone -- never a failure), or failed; ``reason`` is the code
         the report words (``page_outcome``). ``removed``: the site no longer
         has a page the library held, and its text was taken out of the
         library (counted apart from ``excluded``). ``digest`` names a stored
-        page's text, so a resumed crawl still stores each text once.
+        page's text, so a resumed crawl still stores each text once, and
+        ``stored_as`` the page it was stored under when that is not *url*
+        (a redirect): a resumed crawl knows which page holds the text, and
+        never takes that page out as a duplicate of *url*.
         ``streak``: the crawl's run of refusals after this page
         (``page_outcome.RefusalStreak``), kept with it in the same write."""
         def change(row):
@@ -863,6 +872,8 @@ class _CrawlJob:
                 page['reason'] = str(reason)[:40]
             if digest:
                 page['digest'] = str(digest)[:16]
+            if stored_as and stored_as != url and len(stored_as) <= _STORED_AS_MAX:
+                page['stored_as'] = stored_as
             if unchanged:
                 page['unchanged'] = True
             if removed:
