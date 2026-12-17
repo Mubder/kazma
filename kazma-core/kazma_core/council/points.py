@@ -49,8 +49,8 @@ _DECOR = " \t*#`>_-•"
 
 # Every pattern here reads model text: each is linear (no nested repeats).
 _POINT_LINE = re.compile(r"(?:P|ن)\s?(\d{1,3})\s?[:：.)\-–—]?\s?(.*)", re.IGNORECASE)
-_NEW_LINE = re.compile(r"(?:NEW|جديد|جديدة)\s?[:：]\s?(.*)", re.IGNORECASE)
-_REWORD_LINE = re.compile(r"(?:REWORD|إعادة صياغة)\s?(?:P|ن)\s?(\d{1,3})\s?[:：]\s?(.*)", re.IGNORECASE)
+_NEW_LINE = re.compile(r"(?:NEW|جديد|جديدة|جديده)\s?[:：]\s?(.*)", re.IGNORECASE)
+_REWORD_LINE = re.compile(r"(?:REWORD|إعادة صياغة|اعاده صياغه)\s?(?:P|ن)\s?(\d{1,3})\s?[:：]\s?(.*)", re.IGNORECASE)
 _LEAD = re.compile(r"[\s:：\-–—,،|]+")
 
 

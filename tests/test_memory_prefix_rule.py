@@ -80,6 +80,9 @@ DECLARED: dict[tuple[str, str], str] = {
     (_M + "pasted_text.py", "_asked_about"): "a name asked about ('لعمر'), against names",
     (_M + "pasted_text.py", "_arabic_stems"): "against the closed list of headings",
     (_M + "time_words.py", "_weekdays_said"): "against the weekday names",
+    ("kazma-core/kazma_core/council/prompts.py", "_attach"):
+        "puts the proclitics a hidden name carried (the pattern's own closed set) back before the words that "
+        "replace it; compares nothing with a word",
     (_M + "event_text.py", "_forms"):
         "OPEN, not yet on the shared rule: an event value's words in a text (words_said; held facts), two "
         "letters left. Moving it changes fact matching and needs its own measurement on the fact sets -- "
@@ -97,6 +100,9 @@ REGEX_DECLARED: dict[str, tuple[int, str]] = {
     _M + "time_words.py": (8, _PHRASES + " (time words; '[بفو]?شهر' before the word month, '(?:و|ف)?' before 'ago')"),
     _M + "query_terms.py": (6, "the one rule's own: the article and the one-letter prefix of proclitic() "
                                "('and'/'so' alone too, the fifth review)"),
+    "kazma-core/kazma_core/council/prompts.py": (3, "'and'/'so', a preposition and the article before a "
+                                                   "seat's own name or its family's (a closed list of names to "
+                                                   "hide, council.prompts.FAMILIES)"),
     _M + "mention_match.py": (3, "a forget by text's forms: each prefixed form ('وعمر', 'العمر', 'للعنود') is a "
                                  "form of its own, shown on the approval card and kept unless the person chooses "
                                  "it (the recall fixes' xhigh review: only the exact form by default)"),

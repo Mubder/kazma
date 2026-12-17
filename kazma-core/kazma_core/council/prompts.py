@@ -196,10 +196,10 @@ FAMILIES: tuple[_Family, ...] = (
     _Family(("glm", "chatglm", "zhipu", "zai"), ("Chat GLM", "GLM"), ("Zhipu", "Z.AI")),
     _Family(("command", "cohere", "aya"), ("Command R", "Command A", "Aya"), ("Cohere", "كوهير")),
     _Family(("phi", "microsoft"), ("Phi",), ("Microsoft", "مايكروسوفت")),
-    _Family(("nova", "titan", "amazon"), ("Amazon Nova", "Titan"), ("Amazon", "أمازون")),
+    _Family(("nova", "titan", "amazon"), ("Amazon Nova", "Titan"), ("Amazon", "أمازون", "امازون")),
     _Family(("sonar", "perplexity", "pplx"), ("Sonar",), ("Perplexity",)),
     _Family(("jamba", "ai21"), ("Jamba",), ("AI21",)),
-    _Family(("nemotron", "nvidia"), ("Nemotron",), ("NVIDIA", "إنفيديا")),
+    _Family(("nemotron", "nvidia"), ("Nemotron",), ("NVIDIA", "إنفيديا", "انفيديا")),
     _Family(("minimax", "abab"), ("MiniMax",)),
     _Family(("ernie", "baidu"), ("ERNIE",), ("Baidu", "بايدو")),
     _Family(("granite", "ibm"), ("Granite",), ("IBM",)),
@@ -243,8 +243,8 @@ _COMMON_WORDS = frozenset({
 #: Words right before a name that use it as a name: "I am vicuna", "as GLM",
 #: "made by upstage"; Arabic "أنا كلاود", "شركة ميتا".
 _SELF_NAMING = ("I am", "I'm", "I’m", "as", "called", "named", "made by", "built by", "trained by",
-                "developed by", "أنا", "بصفتي", "كوني", "اسمي", "نموذج", "شركة", "صنعتني", "طورتني", "طوّرتني",
-                "دربتني", "درّبتني")
+                "developed by", "أنا", "انا", "بصفتي", "كوني", "اسمي", "نموذج", "شركة", "شركه", "صنعتني",
+                "طورتني", "طوّرتني", "دربتني", "درّبتني")
 #: An Arabic word may carry a conjunction (و، ف), a preposition (ب، ل، ك) and
 #: the article (ال, written لل after ل) before a name, and a tatweel after
 #: them before a Latin name ("لـChatGPT", "الـGPT").
@@ -339,11 +339,11 @@ def _name_pattern(name: str) -> re.Pattern[str]:
     ("GPTs"). Whether the match is a name is decided by
     :func:`_used_as_name`. Linear: each part is a literal, a single class or
     a bounded run."""
-    parts = [re.escape(p) for p in re.split(r"[ -]+", name.strip()) if p]
+    name_pieces = [re.escape(piece) for piece in re.split(r"[ -]+", name.strip()) if piece]
     plural = "(?:s)?" if name.isascii() and name.replace(" ", "").isupper() else ""
     return re.compile(r"(?<!\w)(?P<ctx>(?:" + _SELF_NAMING_RE + r")\s{1,3})?(?P<pro>" + _PROCLITICS + r")"
-                      + r"(?P<name>" + r"[- ]?".join(parts) + r")(?P<ver>[- ]?v?\d[\w.-]*)?" + plural + r"(?!\w)",
-                      re.IGNORECASE)
+                      + r"(?P<name>" + r"[- ]?".join(name_pieces) + r")(?P<ver>[- ]?v?\d[\w.-]*)?" + plural
+                      + r"(?!\w)", re.IGNORECASE)
 
 
 def _used_as_name(m: re.Match[str], kind: str) -> bool:

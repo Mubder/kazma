@@ -223,11 +223,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "council.cut_unsent": {
         "en": "was not sent: it was refused before it left Kazma, so nothing was counted. It speaks again when the council continues.",
-        "ar": "لم يُرسَل: رُفض قبل أن يغادر كاظمه، فلم يُحسب شيء. ويتحدث مرة أخرى عند متابعة المجلس.",
+        "ar": "لم يُرسَل: رُفض قبل خروجه من كاظمه، فلم يُحسب شيء. ويتحدث مرة أخرى عند متابعة المجلس.",
     },
     "council.cut_unsent_ended": {
         "en": "was not sent: it was refused before it left Kazma, so nothing was counted.",
-        "ar": "لم يُرسَل: رُفض قبل أن يغادر كاظمه، فلم يُحسب شيء.",
+        "ar": "لم يُرسَل: رُفض قبل خروجه من كاظمه، فلم يُحسب شيء.",
     },
     "council.cut_no_room": {
         "en": "did not answer, and the cap had no room to ask it again. Its call may have cost something, so it is counted at the most it could have cost. It is asked again when the council continues.",
@@ -273,11 +273,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
                          "ar": "توقف المجلس مؤقتًا: بلغ سقف الإنفاق."},
     "council.cap.lead": {
         "en": "Nothing is running and nothing is being spent. {keep} is kept back for each model's final view: closing with them needs no free place, and no more of the cap unless a final view has to be asked twice.",
-        "ar": "لا شيء يعمل الآن ولا يُنفق شيء. وحُجز {keep} لرأي كل نموذج الأخير: فالإنهاء بها لا يحتاج إلى مكان شاغر، ولا إلى مزيد من السقف إلا إذا لزم طرح رأي أخير مرتين.",
+        "ar": "لا شيء يعمل الآن ولا يُنفق شيء. وحُجز لرأي كل نموذج الأخير {keep}: فالإنهاء بها لا يحتاج إلى مكان شاغر، ولا إلى مزيد من السقف إلا إذا لزم طرح رأي أخير مرتين.",
     },
     "council.cap.lead_busy": {
         "en": "Nothing new starts. The answers asked for before the pause are finishing, and they are counted. {keep} is kept back for each model's final view: closing with them needs no free place, and no more of the cap unless a final view has to be asked twice.",
-        "ar": "لا يبدأ شيء جديد. وتكتمل الإجابات التي طُلبت قبل التوقف، وتُحسب. وحُجز {keep} لرأي كل نموذج الأخير: فالإنهاء بها لا يحتاج إلى مكان شاغر، ولا إلى مزيد من السقف إلا إذا لزم طرح رأي أخير مرتين.",
+        "ar": "لا يبدأ شيء جديد. وتكتمل الإجابات التي طُلبت قبل التوقف، وتُحسب. وحُجز لرأي كل نموذج الأخير {keep}: فالإنهاء بها لا يحتاج إلى مكان شاغر، ولا إلى مزيد من السقف إلا إذا لزم طرح رأي أخير مرتين.",
     },
     "council.cap.lead_short": {
         "en": "What is still kept back no longer pays for every model's final view: a final view whose first call was counted has to be asked again. Raise the cap to go on and close with final views, or end here without them.",
