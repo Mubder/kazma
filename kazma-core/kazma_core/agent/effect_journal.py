@@ -409,6 +409,7 @@ class _EffectJournal:
     @staticmethod
     def _standing(
         conn: sqlite3.Connection, request_hash: str, thread_id: str, tool: str, space: str, fence: Fence,
+        *, ask: bool = True,
     ) -> Standing | None:
         """The earlier done receipt that stands for an outside call, or None
         when the call may run. The newest receipt that is this call's
@@ -421,6 +422,9 @@ class _EffectJournal:
           (``fence.again``) or it started a delegated job that is gone
           (:func:`_job_stands`); a scheduled fire's stands with no one to ask;
         * a known failure, or an earlier "not run again" note, decides nothing.
+
+        With *ask* False (a read before any card) an unanswered unknown
+        outcome is None: the dispatch raises it.
         """
         from kazma_core.spaces.scope import OWNER_SPACE_ID
 
@@ -446,6 +450,8 @@ class _EffectJournal:
                 if answer == "retry":
                     return None
                 if answer not in ("done", "skip"):
+                    if not ask:
+                        return None
                     raise EffectUncertain(unknown_effect_note("replay"), kind="replay")
                 result = {}
             elif result.get("is_error") or result.get("refused") or result.get("not_run_again"):
@@ -614,17 +620,12 @@ def _seen_receipts(state: dict[str, Any]) -> frozenset[str]:
     pending, or with their result: calls the model saw (:class:`Fence`)."""
     seen: set[str] = set()
     for call in state.get("tool_calls_pending") or ():
-        try:
+        if isinstance(call, dict) and call.get("id"):
             seen.add(_effect_identity(state, call))
-        except EffectUncertain:
-            continue
     for cid, result in (state.get("tool_results") or {}).items():
-        if isinstance(result, dict):
-            try:
-                seen.add(_effect_identity({**state, "iteration": result.get("iteration")},
-                                          {"id": cid, "name": result.get("name")}))
-            except EffectUncertain:
-                continue
+        if isinstance(result, dict) and cid:
+            seen.add(_effect_identity({**state, "iteration": result.get("iteration")},
+                                      {"id": cid, "name": result.get("name")}))
     seen.discard("")
     return frozenset(seen)
 
@@ -667,12 +668,9 @@ def done_before(state: dict[str, Any], call: dict[str, Any], arguments: dict[str
     name = str(call.get("name") or "")
     from kazma_core.safety.side_effects import is_read_only
 
-    if is_read_only(name) or call.get(AGAIN) or not _acts_outside(state, name, arguments):
+    if is_read_only(name) or call.get(AGAIN) or not call.get("id") or not _acts_outside(state, name, arguments):
         return None
-    try:
-        identity = _effect_identity(state, call)
-    except EffectUncertain:
-        return None
+    identity = _effect_identity(state, call)
     from kazma_core.paths import tool_effects_db
 
     path = Path(tool_effects_db(create=False))
@@ -687,9 +685,8 @@ def done_before(state: dict[str, Any], call: dict[str, Any], arguments: dict[str
             if conn.execute("SELECT 1 FROM tool_effects WHERE effect_id = ?", (identity,)).fetchone():
                 return None
             standing = journal._standing(conn, _request_of(state, name, arguments, outside=True),
-                                         str(state.get("thread_id") or ""), name, space_of_state(state), fence)
-    except EffectUncertain:
-        return None
+                                         str(state.get("thread_id") or ""), name, space_of_state(state), fence,
+                                         ask=False)
     except (sqlite3.Error, OSError):
         logger.warning("[effects] whether %s ran before could not be read; the call is checked at dispatch",
                        name, exc_info=True)
