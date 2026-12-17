@@ -170,7 +170,7 @@ def test_the_old_step_wide_flag_lets_it_run_unasked(world, monkeypatch, graph):
     from kazma_core.agent import tool_registry
 
     reg, asked, ran, settle = world
-    monkeypatch.setattr(tool_registry, "claim_call_authority", lambda var, name: var.get() is not None)
+    monkeypatch.setattr(tool_registry, "claim_call_authority", lambda var, name, *_args: var.get() is not None)
     monkeypatch.setattr("kazma_core.safety.call_authority.detached_context",
                         lambda: __import__("contextvars").copy_context())
     monkeypatch.setattr("kazma_core.safety.call_authority.without_call_authority",
@@ -245,7 +245,7 @@ def test_work_a_covered_call_starts_asks_the_bus(monkeypatch, starter, authority
     var = _graph_hitl_gate_ctx if authority == "graph" else _hitl_approved_ctx
 
     async def turn() -> None:
-        with call_authority(var, "covered_tool"):
+        with call_authority(var, "covered_tool", {}, "covered-1"):
             await reg.execute("covered_tool", {})
 
     asyncio.run(turn())
@@ -279,8 +279,9 @@ def test_the_covered_call_itself_is_not_asked_twice(monkeypatch, authority):
     var = _graph_hitl_gate_ctx if authority == "graph" else _hitl_approved_ctx
 
     async def turn() -> None:
-        with call_authority(var, "file_write"):
-            await reg.execute("file_write", {"path": "covered.txt", "content": "x"})
+        args = {"path": "covered.txt", "content": "x"}
+        with call_authority(var, "file_write", args, "write-1"):
+            await reg.execute("file_write", args)
             await reg.execute("file_write", {"path": "again.txt", "content": "x"})
 
     asyncio.run(turn())

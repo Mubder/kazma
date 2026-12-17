@@ -422,8 +422,12 @@ async def _approved_call(state: dict[str, Any], call: dict[str, Any]) -> str:
     from kazma_core.agent.tool_registry import _graph_hitl_gate_ctx, _hitl_approved_ctx, call_authority
 
     name = call["name"]
-    with call_authority(_graph_hitl_gate_ctx, name), call_authority(_hitl_approved_ctx, name):
-        result = await execute_effect(_registry(), state, call, dict(call["arguments"]))
+    arguments = dict(call["arguments"])
+    call_id = str(call.get("id") or "")
+    with call_authority(
+        _graph_hitl_gate_ctx, name, arguments, call_id
+    ), call_authority(_hitl_approved_ctx, name, arguments, call_id):
+        result = await execute_effect(_registry(), state, call, arguments)
     if isinstance(result, dict):
         text = str(result.get("content") or "")
         return f"Error: {text}" if result.get("is_error") and not text.startswith("Error") else text
