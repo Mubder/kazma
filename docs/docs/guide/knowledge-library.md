@@ -76,11 +76,13 @@ Discovery + fetch caps: `KAZMA_KB_MAX_PAGES` (default 200, hard cap 1000), `KAZM
 | URL **missing** from a later discovery | **Kept.** A sparse, capped or failed discovery never deletes indexed pages; a refresh still asks the site for it (below) |
 | The site answers **410 Gone** for a page the library holds | **Removed** at that crawl: its text, keyword entries, meaning vectors and fetched copy leave the library |
 | The site answers **404** for a page the library holds | Kept for now ("no longer on the site; stays until a later crawl confirms"). Removed when a crawl at least an hour later finds it missing again; a page that answers again is no longer counted missing |
-| The **same text** under another address (a site's root and its index page, `http` and `https`, a `?ref=` tag) | Stored once, under the first address; the other is kept out as a duplicate |
+| The **same text** under another address (a site's root and its index page, `http` and `https`, a `?ref=` tag) | Stored once, under the first address; the other is kept out as a duplicate, and any old text the library held under it leaves the library |
+| A page the library holds now **redirects** to another page | Stored under the page it lands on; the old text under its own address leaves the library |
+| A page the library could not take out (the store refused, even tried again) | Counted as **failed** ("its old text could not be taken out"), never kept out: the crawl ends partial, and the next Refresh tries again |
 | Many addresses of one page that differ only after `?` (a calendar's months, a catalogue's filters) | At most 5 per page are crawled, so the page cap is spent on pages |
 | A page that **fails** | Counted as failed; the crawl ends partial and says so |
 
-A **Refresh** asks the site again for the pages the library holds that discovery did not list (up to 200 a refresh, pages already found missing first), so a page that left the sitemap is still checked. Only the site's own answer for a page takes it out, never its absence from a list. A Document's chunks are never touched by a crawl.
+A **Refresh** asks the site again for the pages the library holds that discovery did not list, so a page that left the sitemap is still checked. Pages already found missing come first, but take at most half of those places; the rest go to the pages a crawl asked about least recently, so each Refresh moves on through a large library instead of asking for the same oldest pages every time. These checks count toward the page cap with what discovery found: they take what discovery leaves, and at least a quarter of the cap when discovery fills it (at most 200 a refresh). Only the site's own answer for a page takes it out, never its absence from a list. A Document's chunks are never touched by a crawl.
 
 Agent tool `knowledge_ingest_site` is capped lower (default 5, at most 15 pages) than Web crawls — use `/knowledge` or `/kb crawl` for large trees.
 
@@ -275,7 +277,7 @@ Every page a crawl reaches ends one of these ways:
 - **Stored** (or **Unchanged**, when the library already holds the same text).
 - **Kept out** by a rule: robots.txt asks crawlers to stay out, the page is outside the crawl's scope, behind a sign-in, no longer on the site (404/410), larger than Kazma reads (a page is stored whole, up to a million characters; a part is never stored), or the same text as another page of the crawl (stored once).
 - **Removed**: the library held the page and the site no longer has it (410 at once, a 404 when a later crawl confirms it): its text left the library.
-- **Failed**: the site had an error, refused the page, the connection failed, the address is on a private network, a bot check stood in the way, or the page had no readable text.
+- **Failed**: the site had an error, refused the page, the connection failed, the address is on a private network, a bot check stood in the way, the page had no readable text, or the library could not take out the old text of a page the site no longer has.
 
 A crawl is **Completed** (green) when nothing failed, **Finished with failures** (yellow) when a page failed or is uncertain, **Stored nothing** (yellow) when every page was kept out, and **Failed** (red) when the crawl itself could not run. The page cap, a link walk stopped at its depth, a very large sitemap read in part, pages removed and duplicates are notes on a completed crawl, never failures. The job card counts the pages each way and lists the ones that were not stored, failures first, each with what to do.
 

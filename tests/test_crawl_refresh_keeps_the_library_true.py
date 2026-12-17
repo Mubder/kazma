@@ -1,0 +1,309 @@
+"""A refresh leaves the library saying what the site says now.
+
+Four ways a refresh left old or unchecked text behind:
+
+- A page whose text became another page's (or that now redirects to another
+  page) was skipped as a duplicate or as "already stored", and its old text
+  stayed searchable under its own address.
+- The pages a refresh asks the site for again were always the same oldest
+  ones: a removed page past them was never asked about.
+- Those pages came on top of the owner's page cap.
+- A page the site removed whose removal failed in the store was recorded as
+  kept out by a rule, and the crawl ended completed.
+"""
+from __future__ import annotations
+
+import contextlib
+import sqlite3
+
+import pytest
+from kazma_core import config_store
+from kazma_core.web_acquire import crawl_jobs
+from kazma_core.web_acquire.result import FetchResult
+
+SEED = "https://docs.example.test/"
+A, B, C = SEED + "a", SEED + "b", SEED + "c"
+_WORDS = {"a": "aardvarkian", "b": "zebracorn", "c": "capybarish"}
+
+
+@pytest.fixture
+def journal(tmp_path, monkeypatch):
+    store = config_store.ConfigStore(str(tmp_path / "journal.db"))
+    monkeypatch.setattr(config_store, "get_config_store", lambda: store)
+    yield store
+    store.close()
+
+
+def _text(word):
+    return f"# Page {word}\n\n" + f"The {word} chapter explains its topic. " * 12
+
+
+def _page(url):
+    word = _WORDS.get(url.rsplit("/", 1)[-1], url.rsplit("/", 1)[-1])
+    return FetchResult(ok=True, url=url, final_url=url, http_status=200, text=_text(word))
+
+
+def _status(code):
+    def answer(url):
+        return FetchResult(ok=False, url=url, error=f"HTTP {code} for {url}", error_code="http_error",
+                           http_status=code)
+    return answer
+
+
+class _Site:
+    def __init__(self):
+        self.answers = {A: _page, B: _page, C: _page}
+        self.listed = [A, B, C]
+        self.asked: list[str] = []
+
+
+@pytest.fixture
+def site(tmp_path, monkeypatch):
+    import kazma_core.security.ssrf as ssrf
+    from kazma_core.stores import knowledge_ingest as ki
+    from kazma_core.stores.knowledge import KnowledgeStore
+    from kazma_core.stores.knowledge_index import KnowledgeIndex
+
+    store = KnowledgeStore(db_path=str(tmp_path / "knowledge.db"))
+    store.create_library("docs", "Docs", seed_url=SEED)
+    index = KnowledgeIndex(store)
+    deleted_vectors: list[str] = []
+
+    class _Vectors:
+        available = True
+        identity = "fixture"
+
+        def delete_many(self, ids):
+            deleted_vectors.extend(ids)
+
+        def index_many(self, docs):
+            return None
+
+    index._vector_store_for = lambda _lib: _Vectors()  # type: ignore[method-assign]
+    index._chunk_vector_metadata = lambda *a, **k: {}  # type: ignore[method-assign]
+    the_site = _Site()
+    the_site.store, the_site.index, the_site.deleted_vectors = store, index, deleted_vectors
+    the_site.copies = tmp_path / "provenance" / "docs"
+
+    async def fetch(url, **kwargs):
+        the_site.asked.append(url)
+        answer = the_site.answers.get(url, _page)
+        return answer(url)
+
+    async def discover(*a, **k):
+        return list(the_site.listed)
+
+    monkeypatch.setattr(ssrf, "validate_url", lambda *a, **k: ())
+    monkeypatch.setattr(ki, "kb_discover_pages", discover)
+    monkeypatch.setattr(ki, "_web_fetch_text", fetch)
+    monkeypatch.setattr(ki, "_kb_delay_ms", lambda: 0)
+    monkeypatch.setattr(ki, "get_knowledge_store", lambda: store)
+    monkeypatch.setattr(ki, "get_knowledge_index", lambda: index)
+    monkeypatch.setattr(ki, "_pw_browser_scope", contextlib.nullcontext)
+    monkeypatch.setattr(ki, "_provenance_dir", lambda library: tmp_path / "provenance" / library)
+    yield the_site
+    store.close()
+
+
+async def _crawl(site, kind, job_id):
+    from kazma_core.stores import knowledge_ingest as ki
+
+    site.asked.clear()
+    prepared = await ki._prepare_ingest_site("docs", SEED, job_id=job_id)
+    await crawl_jobs.call(prepared[0].update, lambda row: row.update(kind=kind))
+    async for _ in ki.ingest_site("docs", SEED, job_id=job_id, _prepared=prepared):
+        pass
+    return crawl_jobs.projection(job_id)
+
+
+def _finds(site, word):
+    return bool(site.store.fts_search(word, "docs"))
+
+
+def _outcomes(projection):
+    return {page["url"]: (page["outcome"], page["reason"]) for page in projection["pages"]}
+
+
+# ── A page whose text now lives under another address ───────────────────────
+
+
+@pytest.mark.asyncio
+async def test_a_page_whose_text_became_another_pages_loses_its_old_text(journal, site):
+    await _crawl(site, "site", "first")
+    assert _finds(site, "zebracorn")
+    # The site rewrites B to say what A says: the same text under two addresses.
+    site.answers[B] = lambda url: FetchResult(ok=True, url=url, final_url=url, http_status=200,
+                                              text=_text("aardvarkian"))
+    projection = await _crawl(site, "refresh", "refresh-1")
+    assert _outcomes(projection)[B] == ("excluded", "duplicate")
+    # B's old answer is no longer searchable: its text lives under A only.
+    assert not _finds(site, "zebracorn") and _finds(site, "aardvarkian")
+    assert sorted(site.store.list_source_urls("docs")) == [A, C]
+    assert site.deleted_vectors  # its meaning vectors went too
+    assert len(list(site.copies.iterdir())) == 2  # and its fetched copy
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target", [A, SEED + "d"], ids=["already-stored", "new-page"])
+async def test_a_page_that_now_redirects_loses_its_old_text(journal, site, target):
+    await _crawl(site, "site", "first")
+    # B now redirects: to A, stored earlier in the same refresh, or to a new page.
+    site.answers[B] = lambda url: FetchResult(ok=True, url=url, final_url=target, http_status=200,
+                                              text=_text("aardvarkian" if target == A else "dodoesque"))
+    await _crawl(site, "refresh", "refresh-1")
+    assert not _finds(site, "zebracorn")
+    assert B not in site.store.list_source_urls("docs")
+    assert target in site.store.list_source_urls("docs")
+
+
+@pytest.mark.asyncio
+async def test_a_duplicate_found_in_one_crawl_keeps_the_page_it_duplicates(journal, site):
+    """The text is kept once: only the page that duplicates loses its rows,
+    never the page whose text it repeats."""
+    site.answers[B] = lambda url: FetchResult(ok=True, url=url, final_url=url, http_status=200,
+                                              text=_text("aardvarkian"))
+    await _crawl(site, "site", "first")
+    assert sorted(site.store.list_source_urls("docs")) == [A, C] and _finds(site, "aardvarkian")
+
+
+# ── Which stored pages a refresh asks about ─────────────────────────────────
+
+
+def _hold(site, urls):
+    """Pages the library holds, oldest first, outside the current sitemap."""
+    from kazma_core.stores import knowledge_ingest as ki
+
+    for url in urls:
+        ki._store_page(site.index, "docs", url, _text(url.rsplit("/", 1)[-1]).strip())
+
+
+@pytest.mark.asyncio
+async def test_each_refresh_asks_about_the_pages_it_asked_about_least_recently(journal, site, monkeypatch):
+    from kazma_core.stores import knowledge_ingest as ki
+
+    monkeypatch.setattr(ki, "_REVISIT_MAX", 3)
+    held = [SEED + f"held-{n}" for n in range(4)]
+    _hold(site, held)
+    site.listed = [A]
+    # The newest held page is gone; the three older ones answer as before.
+    site.answers[held[-1]] = _status(410)
+    await _crawl(site, "refresh", "refresh-1")
+    assert sorted(set(site.asked) - {A}) == held[:3]
+    await _crawl(site, "refresh", "refresh-2")
+    assert held[-1] in site.asked  # the window moved on
+    assert held[-1] not in site.store.list_source_urls("docs")
+
+
+@pytest.mark.asyncio
+async def test_pages_waiting_to_be_confirmed_gone_never_take_the_whole_window(journal, site, monkeypatch):
+    from kazma_core.stores import knowledge_ingest as ki
+
+    monkeypatch.setattr(ki, "_REVISIT_MAX", 4)
+    missing = [SEED + f"missing-{n}" for n in range(6)]
+    others = [SEED + f"other-{n}" for n in range(2)]
+    _hold(site, missing + others)
+    for url in missing:
+        site.store.page_gone("docs", url, 404)  # each waits for its confirming visit
+    site.listed = [A]
+    await _crawl(site, "refresh", "refresh-1")
+    assert set(others) <= set(site.asked)  # never-checked pages get their share
+
+
+@pytest.mark.asyncio
+async def test_a_refresh_keeps_to_the_page_cap(journal, site, monkeypatch):
+    _hold(site, [SEED + f"held-{n}" for n in range(5)])
+    site.listed = [A]
+    monkeypatch.setenv("KAZMA_KB_MAX_PAGES", "1")
+    projection = await _crawl(site, "refresh", "refresh-1")
+    assert site.asked == [A]
+    assert len(projection["pages"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_refresh_shares_its_page_cap_with_the_pages_it_checks(journal, site, monkeypatch):
+    held = [SEED + f"held-{n}" for n in range(30)]
+    _hold(site, held)
+    site.listed = [A, B, C] + [SEED + f"new-{n}" for n in range(30)]
+    monkeypatch.setenv("KAZMA_KB_MAX_PAGES", "20")
+    projection = await _crawl(site, "refresh", "refresh-1")
+    assert len(site.asked) == 20
+    assert set(site.asked) & set(held)  # some of the cap still goes to checking held pages
+    assert "page_cap" in projection["notes"]
+
+
+# ── A removal that failed ───────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_a_removal_the_store_refused_is_a_failed_page_not_an_exclusion(journal, site, monkeypatch):
+    await _crawl(site, "site", "first")
+    site.answers[B] = _status(410)
+
+    from kazma_core.stores import knowledge_ingest as ki
+
+    tries = []
+
+    def refused(*a, **k):
+        tries.append(a)
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(ki, "_REMOVAL_RETRY_WAITS", (0, 0))
+    monkeypatch.setattr(site.store, "page_gone", refused)
+    projection = await _crawl(site, "refresh", "refresh-1")
+    assert len(tries) == 3 and site.asked.count(B) == 1  # tried again, the site asked once
+    outcome, reason = _outcomes(projection)[B]
+    assert outcome == "failed" and reason == "removal_failed"
+    assert projection["acquisition"]["status"] == "partial"
+    assert _finds(site, "zebracorn")  # still there, and said so
+
+
+@pytest.mark.asyncio
+async def test_a_removal_refused_once_is_tried_again_without_asking_the_site(journal, site, monkeypatch):
+    from kazma_core.stores import knowledge_ingest as ki
+
+    await _crawl(site, "site", "first")
+    site.answers[B] = _status(410)
+    real, tries = site.store.page_gone, []
+
+    def locked_once(*a, **k):
+        tries.append(a)
+        if len(tries) == 1:
+            raise sqlite3.OperationalError("database is locked")
+        return real(*a, **k)
+
+    monkeypatch.setattr(ki, "_REMOVAL_RETRY_WAITS", (0, 0))
+    monkeypatch.setattr(site.store, "page_gone", locked_once)
+    projection = await _crawl(site, "refresh", "refresh-1")
+    assert _outcomes(projection)[B] == ("removed", "removed") and site.asked.count(B) == 1
+    assert not _finds(site, "zebracorn")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("swept", [True, False], ids=["swept", "control-without-the-sweep"])
+async def test_a_fetched_copy_whose_deletion_failed_goes_at_the_end_of_the_crawl(journal, site, monkeypatch, swept):
+    from kazma_core.stores import knowledge_ingest as ki
+
+    await _crawl(site, "site", "first")
+    site.answers[B] = _status(410)
+    copy = ki._provenance_file("docs", B)
+    monkeypatch.setattr(ki, "_drop_provenance", lambda *a: None)  # its deletion fails
+    if not swept:
+        monkeypatch.setattr(ki, "_sweep_orphan_copies", lambda *a: 0)
+    await _crawl(site, "refresh", "refresh-1")
+    assert B not in site.store.list_source_urls("docs")
+    assert copy.exists() is not swept
+    assert ki._provenance_file("docs", A).exists()  # a page the library holds keeps its copy
+
+
+@pytest.mark.asyncio
+async def test_a_single_page_add_that_redirects_loses_the_old_address_text(journal, site):
+    from kazma_core.stores import knowledge_ingest as ki
+
+    await _crawl(site, "site", "first")
+    target = SEED + "d"
+    site.answers[B] = lambda url: FetchResult(ok=True, url=url, final_url=target, http_status=200,
+                                              text=_text("dodoesque"))
+    result = await ki.ingest_url("docs", B)
+    assert result.pages_fetched == 1 and not result.errors
+    assert B not in site.store.list_source_urls("docs") and not _finds(site, "zebracorn")
+    assert target in site.store.list_source_urls("docs")
