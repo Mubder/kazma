@@ -100,6 +100,7 @@ const sidebars = {
         'ops/branch-protection',
         'ops/website-metrics',
         'ops/website-sync',
+        'ops/model-prices',
         'ops/multi-region',
         'ops/oidc-setup',
         'ops/wsl-fixed-access',

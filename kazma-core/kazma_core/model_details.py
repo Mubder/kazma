@@ -16,10 +16,11 @@ carry were thrown away. A model's details now come from, the first that says:
    Mistral's context windows, Gemini's token limits -- saved when the list
    is fetched (``registry.model_details.<name>``: found again, never in a
    settings backup);
-3. **Kazma's catalog** (:data:`CATALOG`): vision, tool use and the vendor's
-   own list price, for model ids on the vendor's own API (an exact id, or a
-   dated id of one), dated; and the price the Anthropic and Bedrock clients
-   charge from their own table (:data:`kazma_core.model_prices.VENDOR_TABLES`).
+3. **Kazma's catalog** (:data:`CATALOG`, the shipped price list
+   ``model_prices.json``): vision, tool use and the vendor's own list price,
+   for model ids on the vendor's own API (an exact id, or a dated id of one),
+   each price with the day it was read. The Anthropic and Bedrock clients
+   charge from the same list (:data:`kazma_core.model_prices.VENDOR_TABLES`).
 
 The catalog never holds a context window or output limit: a table of sizes
 went stale and capped models below what the owner had set, and was removed
@@ -34,7 +35,14 @@ import math
 from dataclasses import dataclass, field
 from typing import Any
 
-from kazma_core.model_prices import price_number
+from kazma_core.model_prices import (
+    PRICE_FIELDS,
+    SHIPPED_PRICES,
+    price_ended,
+    price_number,
+    price_on,
+    table_name,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -67,12 +75,12 @@ OVERRIDES_KEY = "models.details"
 #: Settings check refuses a write to it.
 RETIRED_PRICES_KEY = "models.prices"
 
-#: A price's fields in an override: taken whole, never one from one entry
-#: and another from the next.
-PRICE_FIELDS = ("input_per_1m", "output_per_1m", "cached_input_per_1m")
+#: The newest day any price of the catalog was read from its maker's page
+#: (YYYY-MM-DD); each row has its own (``read_on``).
+CATALOG_AS_OF: str = max((row["read_on"] for row in SHIPPED_PRICES), default="")
 
-#: When the catalog's prices were read from the vendors' own pages.
-CATALOG_AS_OF = "2026-11"
+#: What a price brings with it: the day it was read, its last day, the next.
+_PRICE_FACTS = (*PRICE_FIELDS, "read_on", "valid_until", "then")
 
 _FIELDS = ("context_window", "max_output", "vision", "tools", "input_per_1m", "output_per_1m",
            "cached_input_per_1m")
@@ -82,32 +90,51 @@ _FIELDS = ("context_window", "max_output", "vision", "tools", "input_per_1m", "o
 class ModelDetails:
     """One model's details; ``None`` is "not known". ``sources`` names
     where each known field came from: ``owner``, ``provider`` or
-    ``catalog``."""
+    ``catalog``. ``price`` is the price as its source states it, an announced
+    next price included; ``input_per_1m`` and its two companions read it for
+    today, so an object kept past the change says the new price."""
 
     context_window: int | None = None
     max_output: int | None = None
     vision: bool | None = None
     tools: bool | None = None
-    input_per_1m: float | None = None
-    output_per_1m: float | None = None
-    cached_input_per_1m: float | None = None
+    price: dict[str, Any] = field(default_factory=dict)
     sources: dict[str, str] = field(default_factory=dict)
 
+    @property
+    def input_per_1m(self) -> float | None:
+        return price_on(self.price)["input_per_1m"]
+
+    @property
+    def output_per_1m(self) -> float | None:
+        return price_on(self.price)["output_per_1m"]
+
+    @property
+    def cached_input_per_1m(self) -> float | None:
+        return price_on(self.price)["cached_input_per_1m"]
+
     def as_dict(self) -> dict[str, Any]:
-        return {f: getattr(self, f) for f in _FIELDS} | {"sources": dict(self.sources)}
+        """Every field as of today; ``price_read_on`` is the day Kazma read a
+        catalog price, and ``price_ended`` its last day when that has passed
+        and no next price is known ("" otherwise)."""
+        return {f: getattr(self, f) for f in _FIELDS} | {
+            "sources": dict(self.sources), "price_read_on": str(self.price.get("read_on") or ""),
+            "price_ended": price_ended(self.price)}
 
     def fill(self, values: dict[str, Any], source: str) -> None:
         """Take each field *values* knows that is not known yet. A price is
         one fact: taken whole (input and output, with its cached-input price
         or none) from the first that has one, never a cached price from one
         source beside another's input price."""
-        has_price = self.input_per_1m is not None
-        offers_price = values.get("input_per_1m") is not None and values.get("output_per_1m") is not None
         for name in _FIELDS:
-            if name in PRICE_FIELDS and (has_price or not offers_price):
-                continue
-            if getattr(self, name) is None and values.get(name) is not None:
+            if name not in PRICE_FIELDS and getattr(self, name) is None and values.get(name) is not None:
                 setattr(self, name, values[name])
+                self.sources[name] = source
+        if self.price or values.get("input_per_1m") is None or values.get("output_per_1m") is None:
+            return
+        self.price = {f: values[f] for f in _PRICE_FACTS if values.get(f) is not None}
+        for name in PRICE_FIELDS:
+            if name in self.price or (self.price.get("then") or {}).get(name) is not None:
                 self.sources[name] = source
 
 
@@ -119,88 +146,38 @@ def reported_key(provider: str) -> str:
 
 # ── The catalog ─────────────────────────────────────────────────────────
 #
-# Exact model ids, by the preset whose own API serves them at that price.
-# Prices: US dollars per million tokens, standard (under any long context
-# tier) input / output, and cached input where the vendor lists one, from the
-# vendor's pricing page as of CATALOG_AS_OF. A model served elsewhere (OpenRouter, a router) takes that
-# provider's price, never this one.
+# The shipped price list (``model_prices.json``: one model per line, with the
+# day and the page its price was read from; ``scripts/model_prices.py`` keeps
+# it), by the preset whose own API serves the model at that price. Prices: US
+# dollars per million tokens, standard (under any long context tier) input /
+# output, and cached input where the vendor lists one. A model served
+# elsewhere (OpenRouter, a router) takes that provider's price, never this
+# one.
 
-def _m(vision: bool, tools: bool = True, price: tuple[float, ...] | None = None) -> dict[str, Any]:
-    out: dict[str, Any] = {"vision": vision, "tools": tools}
-    if price is not None:
-        out["input_per_1m"], out["output_per_1m"] = price[:2]
-        if len(price) > 2:
-            out["cached_input_per_1m"] = price[2]
+
+def _catalog_of(rows: list[dict[str, Any]]) -> dict[str, dict[str, dict[str, Any]]]:
+    """*rows* as ``{preset: {model id in small letters: its known facts}}``."""
+    out: dict[str, dict[str, dict[str, Any]]] = {}
+    for row in rows:
+        out.setdefault(row["preset"], {})[row["model"].lower()] = {
+            f: v for f, v in row.items() if f not in ("preset", "model") and v is not None}
     return out
 
 
-CATALOG: dict[str, dict[str, dict[str, Any]]] = {
-    "openai": {
-        "gpt-5": _m(True, price=(1.25, 10.0, 0.125)),
-        "gpt-5-mini": _m(True, price=(0.25, 2.0, 0.025)),
-        "gpt-5-nano": _m(True, price=(0.05, 0.40, 0.005)),
-        "gpt-4.1": _m(True, price=(2.0, 8.0, 0.50)),
-        "gpt-4.1-mini": _m(True, price=(0.40, 1.60, 0.10)),
-        "gpt-4.1-nano": _m(True, price=(0.10, 0.40, 0.025)),
-        "gpt-4o": _m(True, price=(2.50, 10.0, 1.25)),
-        "gpt-4o-mini": _m(True, price=(0.15, 0.60, 0.075)),
-        "o3": _m(True, price=(2.0, 8.0, 0.50)),
-        "o4-mini": _m(True, price=(1.10, 4.40, 0.275)),
-        "o3-mini": _m(False, price=(1.10, 4.40, 0.55)),
-    },
-    "anthropic": {
-        "claude-opus-4-1": _m(True, price=(15.0, 75.0)),
-        "claude-sonnet-4-5": _m(True, price=(3.0, 15.0)),
-        "claude-haiku-4-5": _m(True, price=(1.0, 5.0)),
-    },
-    "google": {
-        "gemini-2.5-pro": _m(True, price=(1.25, 10.0)),
-        "gemini-2.5-flash": _m(True, price=(0.30, 2.50)),
-        "gemini-2.5-flash-lite": _m(True, price=(0.10, 0.40)),
-    },
-    "deepseek": {
-        "deepseek-chat": _m(False),
-        "deepseek-reasoner": _m(False),
-        # api-docs.deepseek.com/quick_start/pricing, read 2026-12-11: peak
-        # (standard) prices; off-peak is half. Input is the cache-miss price,
-        # $0.006 the cache-hit one: Model details on live read "input $0.006"
-        # for flash, the cached price in the input field (6 Dec).
-        "deepseek-flash": _m(False, price=(0.30, 1.2, 0.006)),
-        # The legacy name, still accepted and billed at the flash price.
-        "deepseek-v4-flash": _m(False, price=(0.30, 1.2, 0.006)),
-        "deepseek-v4-pro": _m(False, price=(1.32, 3.96, 0.044)),
-    },
-    "xai": {
-        "grok-4": _m(True, price=(3.0, 15.0)),
-    },
-    "groq": {
-        "llama-3.3-70b-versatile": _m(False, price=(0.59, 0.79)),
-    },
-}
+#: Each row's facts as the list states them: a price with an announced next
+#: one (``then``) is read for a day by ``price_on``.
+CATALOG: dict[str, dict[str, dict[str, Any]]] = _catalog_of(SHIPPED_PRICES)
 
 
 def _catalog(preset: str, model: str) -> dict[str, Any]:
-    """What Kazma's own tables say of *model* on *preset*'s API: the
-    catalog's entry for the exact id, else for the model a dated id or
-    variant is of (``claude-sonnet-4-5-20250929``), and the price the
-    client of the preset's wire format charges when no price is configured
-    (:func:`kazma_core.model_prices.vendor_table_price`). A dated Anthropic
-    or Bedrock id the client priced from its own table showed "Not known"
-    here (2026-12-06): the page and the charge read one price."""
-    from kazma_core.model_prices import table_name, vendor_table_price
-
-    key = str(preset or "").strip().lower()
+    """What Kazma's price list says of *model* on *preset*'s API: the row of
+    the exact id, else of the model a dated id or variant is of
+    (``claude-sonnet-4-5-20250929``), else nothing. The Anthropic and Bedrock
+    clients charge from the same rows: a dated id the client priced showed
+    "Not known" here while they kept tables of their own (2026-12-06)."""
+    table = CATALOG.get(str(preset or "").strip().lower()) or {}
     name = str(model or "").strip().lower()
-    table = CATALOG.get(key) or {}
-    found = table.get(name) or table.get(table_name(table, name) or "") or {}
-    out = dict(found)
-    if out.get("input_per_1m") is None:
-        from kazma_core.providers import capabilities
-
-        priced = vendor_table_price(str(capabilities(key).get("api_style") or ""), name) if key else None
-        if priced is not None:
-            out["input_per_1m"], out["output_per_1m"] = priced
-    return out
+    return dict(table.get(name) or table.get(table_name(table, name) or "") or {})
 
 
 # ── What a provider's model list says ───────────────────────────────────

@@ -204,10 +204,15 @@ A call's cost is the model's own price, or it is shown as **unknown**:
    after the update moves your prices into Model details, and restoring an
    older settings backup puts its prices there too.);
 2. free, for a server on this computer or your network;
-3. the price table of the Anthropic and Bedrock clients, for the models they
-   name (a dated id such as `claude-sonnet-4-20250514` matches
-   `claude-sonnet-4`; a newer version never does);
-4. otherwise unknown: shown as "price unknown" in the chat, `$ —` on the
+3. the provider's own model list, when it states prices (OpenRouter);
+4. Kazma's own price list, for the models it names on the API the price was
+   read for (a dated id such as `claude-sonnet-4-20250514` matches
+   `claude-sonnet-4`; a newer version never does). Each price has the day it
+   was read from the maker's page, and Model details says it. A price whose
+   maker announced a change becomes the new one on its day, in UTC, without an
+   update. The list comes with each release and is read again every month:
+   [Model prices](../ops/model-prices.md);
+5. otherwise unknown: shown as "price unknown" in the chat, `$ —` on the
    chat's cost badge, a count of unpriced calls on the Dashboard and in
    `/cost`, and left out of the daily cost limit.
 
@@ -316,7 +321,8 @@ come from:
    context length, output limit, input kinds, tool support and price; Groq,
    Mistral, vLLM and Gemini state context windows and limits;
 3. **Kazma's catalog**: whether well-known models see images and use tools,
-   and the vendor's own list price, on its own API only (dated).
+   and the vendor's own list price, on its own API only, with the day it was
+   read.
 
 A context window is the provider's own or yours, never a guess: the catalog
 holds no sizes. When a window is known, Kazma sends no more than it, and no

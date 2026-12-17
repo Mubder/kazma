@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import uuid
 from typing import Any
 from unittest.mock import MagicMock
@@ -158,6 +159,9 @@ def test_removing_the_price_falls_back_to_the_catalog_or_to_unknown(page, ledger
     assert rows["openai:gpt-5-mini"]["price"] == {"input": 0.25, "output": 2.0, "cached_input": 0.025,
                                                    "source": "catalog"}
     assert client.get("/api/settings/model-details").json()["catalog_as_of"]
+    # The page says the day this price was read, which only a catalog price has.
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", rows["openai:gpt-5-mini"]["price_read_on"])
+    assert rows["openai:gpt-5-mini"]["price_ended"] == rows["deepseek:deepseek-chat"]["price_read_on"] == ""
     # ... and unknown where there is none: the daily dollar limit cannot
     # count it (the page says so).
     assert rows["deepseek:deepseek-chat"]["price"] is None

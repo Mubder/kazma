@@ -8692,6 +8692,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "كتالوج كاظمه، بتاريخ {date}",
         "en": "Kazma's catalog, as of {date}",
     },
+    "settings.model_details_price_source_catalog_ended": {
+        "ar": "كتالوج كاظمه، بتاريخ {date}؛ انتهى هذا السعر في {ended}",
+        "en": "Kazma's catalog, as of {date}; this price ended on {ended}",
+    },
     "settings.model_details_price_unknown_note": {
         "ar": "لا تستطيع حدود الإنفاق اليومية بالدولار حساب تكلفة هذا النموذج، فلا تسري عليه إلا حدود الرموز.",
         "en": "Daily dollar limits can't count this model's cost, so only token limits apply to it.",

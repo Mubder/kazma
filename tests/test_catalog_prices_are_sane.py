@@ -6,7 +6,8 @@ output $1.2 per million, output 200 times input. DeepSeek's pricing page
 $0.30 input (cache miss), $0.006 cached input (cache hit) and $1.2 output,
 at peak; the input field held the cached price. The catalog now carries
 DeepSeek's prices, and this gate reads every price Kazma ships (the
-catalog, the clients' vendor tables) for the same mistake:
+price list as the catalog and the clients' tables read it, an announced next
+price among them) for the same mistake:
 
 * cached input never costs more than input;
 * output is never more than 20 times input (vendors price it 1-8 times).
@@ -17,7 +18,7 @@ Negative control: the price as live showed it is caught.
 from __future__ import annotations
 
 from kazma_core import model_details
-from kazma_core.model_prices import VENDOR_TABLES
+from kazma_core.model_prices import SHIPPED_PRICES, VENDOR_TABLES
 
 #: Output above this many times input is a price in the wrong field.
 MAX_OUTPUT_RATIO = 20.0
@@ -31,10 +32,13 @@ def _shipped_prices() -> list[tuple[str, float, float, float | None]]:
                 continue
             rows.append((f"{preset}:{model}", float(entry["input_per_1m"]),
                          float(entry["output_per_1m"]), entry.get("cached_input_per_1m")))
+            then = entry.get("then")
+            if then:
+                rows.append((f"{preset}:{model} from {then['from']}", float(then["input_per_1m"]),
+                             float(then["output_per_1m"]), then["cached_input_per_1m"]))
     for style, table in VENDOR_TABLES.items():
         for model, price in table.items():
-            rows.append((f"{style} table:{model}", float(price[0]), float(price[1]),
-                         price[2] if len(price) > 2 else None))
+            rows.append((f"{style} table:{model}", float(price[0]), float(price[1]), None))
     return rows
 
 
@@ -56,12 +60,21 @@ def test_deepseek_flash_has_its_published_price() -> None:
 def test_the_gate_reads_every_shipped_price() -> None:
     names = [row[0] for row in _shipped_prices()]
     assert "deepseek:deepseek-flash" in names and "anthropic table:claude-opus-4" in names
-    assert len(names) > 20, names
+    priced = [f"{row['preset']}:{row['model'].lower()}" for row in SHIPPED_PRICES if row["input_per_1m"] is not None]
+    assert len(names) > 20 and set(priced) <= set(names), names
 
 
 def test_every_shipped_price_holds_its_fields_in_place() -> None:
     wrong = [w for w in (_wrong(*row) for row in _shipped_prices()) if w]
     assert wrong == []
+
+
+def test_an_announced_next_price_is_read_too(monkeypatch) -> None:
+    then = {"from": "2027-01-01", "input_per_1m": 0.006, "output_per_1m": 1.2, "cached_input_per_1m": None}
+    monkeypatch.setattr(model_details, "CATALOG", {"deepseek": {"deepseek-flash": {
+        "input_per_1m": 0.30, "output_per_1m": 1.2, "then": then}}})
+    wrong = [w for w in (_wrong(*row) for row in _shipped_prices()) if w]
+    assert len(wrong) == 1 and wrong[0].startswith("deepseek:deepseek-flash from 2027-01-01"), wrong
 
 
 def test_control_the_price_live_showed_is_caught() -> None:
