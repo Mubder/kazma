@@ -39,15 +39,19 @@ async def send_voice_reply(
     text: str,
     thread_ts: str | None = None,
     headers_fn: Any = None,
+    context_metadata: dict[str, Any] | None,
 ) -> bool:
-    """Synthesize *text* and upload as an audio file to Slack."""
+    """Synthesize *text* and upload as an audio file to Slack, when the
+    reply's turn (*context_metadata*) may be spoken."""
     from kazma_gateway.adapters.voice_helpers import (
         live_voice_settings,
+        should_send_tts_reply,
         synthesize_speech,
     )
 
-    cfg = await asyncio.to_thread(live_voice_settings)
-    if not cfg.get("enabled") or not cfg.get("tts_reply", True) or not text:
+    # Voice on, spoken replies on, a voice turn, and its person's "Images
+    # and voice" on (People): the one rule Telegram's replies ask too.
+    if not text or not await asyncio.to_thread(should_send_tts_reply, context_metadata):
         return False
 
     def _headers() -> dict[str, str]:

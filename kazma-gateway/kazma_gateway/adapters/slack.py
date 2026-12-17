@@ -589,7 +589,7 @@ class SlackAdapter(SenderGate, BaseAdapter):
                             # with synthesized speech.
                             if outbound.context_metadata.get("voice_transcribed") and outbound.text:
                                 spawn_background(
-                                    self._send_voice_reply(channel_id, outbound.text, thread_ts),
+                                    self._send_voice_reply(channel_id, outbound.text, thread_ts, outbound.context_metadata),
                                     name="slack-voice-reply",
                                 )
                         break  # success — move to next chunk
@@ -647,6 +647,8 @@ class SlackAdapter(SenderGate, BaseAdapter):
         try:
             msg = await self._prefetch_private_files(msg)
             msg = await self._maybe_transcribe_audio(msg)
+            if await self._voice_was_off(msg, event):
+                return
             try:
                 # The record's id for it, so a message the gateway leaves (its
                 # flood guard) is recorded under the same id.
@@ -750,10 +752,24 @@ class SlackAdapter(SenderGate, BaseAdapter):
 
         return await transcribe_message(msg, bot_token=self._bot_token or "")
 
+    async def _voice_was_off(self, msg: IncomingMessage, event: dict[str, Any]) -> bool:
+        """Whether *msg* was a voice note its sender's "Images and voice"
+        keeps from being listened to (People): recorded and told once, in
+        the channel or thread it came from; it is not handed on."""
+        from kazma_gateway.adapters.voice_helpers import VOICE_OFF, tell_voice_off
+
+        words = msg.context_metadata.get(VOICE_OFF)
+        if not words:
+            return False
+        self._note_drop(VOICE_OFF, event)
+        await tell_voice_off(self, f"slack:{msg.context_metadata.get('channel_id')}", msg.context_metadata, words)
+        return True
+
     async def _send_voice_reply(
-        self, channel_id: str, text: str, thread_ts: str | None = None
+        self, channel_id: str, text: str, thread_ts: str | None, context_metadata: dict[str, Any]
     ) -> bool:
-        """Synthesize *text* and upload as audio (TG-depth shared TTS path)."""
+        """Synthesize *text* and upload as audio (TG-depth shared TTS path),
+        when the reply's turn may be spoken (``voice_helpers.should_send_tts_reply``)."""
         if not self._http:
             return False
         from kazma_gateway.adapters.slack_stt import send_voice_reply
@@ -765,6 +781,7 @@ class SlackAdapter(SenderGate, BaseAdapter):
             text=text,
             thread_ts=thread_ts,
             headers_fn=self._headers,
+            context_metadata=context_metadata,
         )
 
     async def _send_attachment(
@@ -1434,6 +1451,8 @@ class SlackAdapter(SenderGate, BaseAdapter):
         incoming = await self._prefetch_private_files(incoming)
         # Voice: transcribe any audio attachment (polling path).
         incoming = await self._maybe_transcribe_audio(incoming)
+        if await self._voice_was_off(incoming, event):
+            return None
         incoming.context_metadata["receive_key"] = event_key(event)
         try:
             self._queue.put_nowait(incoming)

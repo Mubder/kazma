@@ -534,7 +534,9 @@ the Activity page; nobody else does, you included. It is kept for 90 days.
 
 A feature that is off is gone for that person: no menu entry, its pages
 say it is off, its routes and live voice refuse, its chat commands refuse,
-its tools are neither offered to the model nor run, and a request that
+its tools are neither offered to the model nor run, a voice note they send
+from a chat app is not transcribed (they are told why) and no reply is
+spoken to them when Images and voice is off, and a request that
 would start its work (asking for a deep research, booking an X post from
 Scheduled) starts nothing. Work they started before it was switched off
 waits: a booked X post stays booked and goes once the feature is on again,

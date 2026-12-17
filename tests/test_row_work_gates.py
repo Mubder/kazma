@@ -192,6 +192,9 @@ ROWS: dict[str, tuple[str, tuple[str, ...]]] = {
     "kazma-core/kazma_core/runs/adapters/documents.py::_DocumentAdapter._read": (
         "statements: the listed job's own tenant, with nothing bound only",
         ("statements_of(job.tenant_id)",)),
+    "kazma-core/kazma_core/documents/dead_letters.py::_in_library": (
+        "statements: the failed job's own tenant, with nothing bound only",
+        ("statements_of(job.tenant_id)",)),
     "kazma-core/kazma_core/spaces/people.py::_after_leaving": (
         "Kazma's own work: the space whose membership change just took effect",
         ("resolve_work_of(space_id)", "statements_of(space_id)",)),

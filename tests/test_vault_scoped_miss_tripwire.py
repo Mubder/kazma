@@ -14,7 +14,8 @@ tenant bound that misses a name stored under some tenant logs one WARNING
 for that name, naming the tenant(s), never the value. It first landed
 2026-09-17 and was reverted when CI hung; the hang turned out to be
 ``DocumentWorker.stop()``'s unbounded wait (fixed 2026-09-20), so this is
-the re-land. See ``docs/KNOWN_GAPS.md``.
+the re-land. ``docs/KNOWN_GAPS.md`` ("Work that binds no space") names it as
+the only guard while Spaces is off.
 """
 
 from __future__ import annotations

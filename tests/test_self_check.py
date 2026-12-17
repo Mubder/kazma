@@ -350,16 +350,62 @@ def test_postgres_gap_follows_a_moved_data_folder(monkeypatch) -> None:
     assert gaps.judge_rules(rule.quote, (rule,)) == []
 
 
+def _single_user_host_install(monkeypatch) -> None:
+    """A plain single-user install, Docker on auto: host fallback allowed."""
+    for name in ("KAZMA_PRODUCTION", "KAZMA_MULTI_USER", "KAZMA_CODE_EXEC_ALLOW_LOCAL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("KAZMA_CODE_EXEC_DOCKER", "auto")
+    monkeypatch.setattr("kazma_core.safety.deployment_policy.container_required", lambda: False)
+    monkeypatch.setattr("kazma_core.security.platform_rbac.multi_user_enabled", lambda: False)
+
+
 def test_python_exec_gap_follows_container_required(monkeypatch) -> None:
     rule = next(item for item in gaps.RULES if item.id == "python-exec-on-the-host")
-    monkeypatch.setattr("kazma_core.safety.deployment_policy.container_required", lambda: False)
-    monkeypatch.setattr("kazma_core.tools.code_exec.docker_exec_forced", lambda: False)
+    _single_user_host_install(monkeypatch)
     assert [item.status for item in gaps.judge_rules(rule.quote, (rule,))] == ["attention"]
-    monkeypatch.setattr("kazma_core.tools.code_exec.docker_exec_forced", lambda: True)
+    monkeypatch.setenv("KAZMA_CODE_EXEC_DOCKER", "force")
     assert gaps.judge_rules(rule.quote, (rule,)) == []
-    monkeypatch.setattr("kazma_core.tools.code_exec.docker_exec_forced", lambda: False)
+    monkeypatch.setenv("KAZMA_CODE_EXEC_DOCKER", "auto")
     monkeypatch.setattr("kazma_core.safety.deployment_policy.container_required", lambda: True)
     assert gaps.judge_rules(rule.quote, (rule,)) == []
+
+
+def test_python_exec_gap_is_not_raised_where_the_host_is_already_banned(monkeypatch) -> None:
+    """Production or multi-user mode bans host python_exec (``local_exec_forbidden``),
+    so the gap does not apply there, Docker on auto. The control: the same
+    install in single-user mode is flagged; the lab switch re-allows the host."""
+    rule = next(item for item in gaps.RULES if item.id == "python-exec-on-the-host")
+    _single_user_host_install(monkeypatch)
+    assert [item.status for item in gaps.judge_rules(rule.quote, (rule,))] == ["attention"]
+
+    monkeypatch.setenv("KAZMA_PRODUCTION", "1")
+    assert gaps.judge_rules(rule.quote, (rule,)) == []
+    monkeypatch.setenv("KAZMA_CODE_EXEC_ALLOW_LOCAL", "1")
+    assert [item.status for item in gaps.judge_rules(rule.quote, (rule,))] == ["attention"]
+
+    monkeypatch.delenv("KAZMA_PRODUCTION")
+    monkeypatch.delenv("KAZMA_CODE_EXEC_ALLOW_LOCAL")
+    monkeypatch.setattr("kazma_core.security.platform_rbac.multi_user_enabled", lambda: True)
+    assert gaps.judge_rules(rule.quote, (rule,)) == []
+
+
+def test_python_exec_gap_is_not_run_when_the_users_cannot_be_read(monkeypatch) -> None:
+    """``python_exec`` counts an unreadable user list as banned; the report
+    says it could not judge instead of reporting either answer."""
+    _silence_verbose(monkeypatch)
+    rule = next(item for item in gaps.RULES if item.id == "python-exec-on-the-host")
+    _single_user_host_install(monkeypatch)
+
+    def unreadable() -> bool:
+        raise RuntimeError("users-store-SECRET")
+
+    monkeypatch.setattr("kazma_core.security.platform_rbac.multi_user_enabled", unreadable)
+    found = gaps.judge_rules(rule.quote, (rule,))
+    assert [item.status for item in found] == ["not_run"]
+    assert "users-store-SECRET" not in found[0].detail_en
+    from kazma_core.tools.code_exec import local_exec_forbidden
+
+    assert local_exec_forbidden()
 
 
 def test_trusted_mcp_gap_needs_a_trusted_server(monkeypatch) -> None:

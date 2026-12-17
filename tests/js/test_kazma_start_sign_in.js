@@ -39,6 +39,9 @@ global.kazmaT = (key, english, vars) => {
   return "[" + key + "] " + text;
 };
 global.fetch = async (url, init) => { sent.push({ url, init }); return next; };
+// base.html loads error_words.js before auth-guard.js: refusals read as words.
+const WORDS = path.join(path.dirname(SRC), "error_words.js");
+vm.runInThisContext(fs.readFileSync(WORDS, "utf8"), { filename: WORDS });
 vm.runInThisContext(fs.readFileSync(SRC, "utf8"), { filename: SRC });
 
 async function main() {

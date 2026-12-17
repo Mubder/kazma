@@ -8,13 +8,13 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     # diagnostics, so only the admin sends one.
     "support.report_admin_only": {
         "en": "Problem reports are sent by the admin of this Kazma. Tell them what happened.",
-        "ar": "يرسل مسؤول كاظمه هذا تقارير المشكلات. أخبره بما حدث.",
+        "ar": "يرسل مسؤول كاظمه هذه تقارير المشكلات. أخبره بما حدث.",
     },
     "support.report_intro": {
         "en": "Tell us what happened. Kazma adds what helps us understand it and nothing private: no "
               "memories, documents, settings or keys, no chat unless you tick it, and home folders, emails and "
               "IP addresses are taken out. You see all of it before it is sent.",
-        "ar": "أخبرنا بما حدث. يضيف كاظمه ما يساعدنا على فهمه ولا شيء خاصًّا: لا ذكريات ولا مستندات "
+        "ar": "أخبرنا بما حدث. تضيف كاظمه ما يساعدنا على فهمه ولا شيء خاصًّا: لا ذكريات ولا مستندات "
               "ولا إعدادات ولا مفاتيح، ولا محادثة إلا إن اخترتها، وتُحذف مجلدات المستخدم والبريد الإلكتروني وعناوين IP. "
               "ترى كل ذلك قبل الإرسال.",
     },

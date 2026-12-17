@@ -53,7 +53,7 @@ def world(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(incidents, "get_incident_store", lambda: found)
     monkeypatch.setattr(scope, "spaces_enforced", lambda: False)
     guard = DocumentCapacityGuard(config=cfg, jobs=jobs, storage_root=cfg.storage_root)
-    yield SimpleNamespace(repo=repo, jobs=jobs, guard=guard, incidents=found)
+    yield SimpleNamespace(repo=repo, repo_root=root, jobs=jobs, guard=guard, incidents=found)
     settings.close()
     repo.close() if hasattr(repo, "close") else None
 
@@ -147,6 +147,95 @@ def test_control_without_the_source_the_two_disagreed(world):
     old_sources = tuple(s for s in op._SOURCES if s is not op._document_dead_letters)
     assert "dead_letter_present" in snap["degraded_reasons"]
     assert op._document_dead_letters not in old_sources
+
+
+# ── a deleted document's dead letter: nothing left to retry (2026-12) ─────
+#
+# Deleting a document left its failed job dead-lettered: the page still said
+# "degraded, dead_letter_present" and the Dashboard still said "press Retry"
+# on a document the person had removed, whose retry is refused. A dead letter
+# stands while its document is in the library, by the one rule both read.
+
+
+@pytest.fixture
+def library_world(world, monkeypatch):
+    """*world* with its document store: the service's ``repository``, and the
+    guard the service builds (``library=``)."""
+    monkeypatch.setattr(ingestion, "peek_ingestion_service",
+                        lambda: SimpleNamespace(jobs=world.jobs, repository=world.repo))
+    return world
+
+
+def _guard(world):
+    cfg = replace(get_document_config(), storage_root=world.repo_root)
+    return DocumentCapacityGuard(config=cfg, jobs=world.jobs, storage_root=cfg.storage_root, library=world.repo)
+
+
+def _delete(world, job):
+    world.repo.tombstone_document(tenant_id=job.tenant_id, document_id=job.document_id, actor_id="o",
+                                  reason="user_requested")
+
+
+def test_deleting_the_document_closes_its_dead_letter_on_both(library_world):
+    world = library_world
+    kept = _dead_letter(world, _job(world, "t1", "k1"))
+    gone = _dead_letter(world, _job(world, "t1", "k2"))
+    _delete(world, gone)
+    # What the problem's Retry would act on is not there any more.
+    assert world.repo.get_document(tenant_id="t1", document_id=gone.document_id) is None
+    problems = op.open_problems(sources=(op._document_dead_letters,))["problems"]
+    assert len(problems) == 1 and problems[0]["count"] == 1, problems
+    assert problems[0]["link"] == f"/documents?job={kept.id}"
+    assert gone.id[:8] not in problems[0]["detail"]
+    snap = _guard(world).snapshot(tenant_id="t1")
+    assert snap["queue"]["dead_letter"] == 1
+    assert "dead_letter_present" in snap["degraded_reasons"]
+    # The last one deleted too: neither says anything.
+    _delete(world, kept)
+    assert op.open_problems(sources=(op._document_dead_letters,))["problems"] == []
+    snap = _guard(world).snapshot(tenant_id="t1")
+    assert snap["queue"]["dead_letter"] == 0 and "dead_letter_present" not in snap["degraded_reasons"]
+
+
+def test_a_document_store_that_cannot_answer_keeps_the_dead_letter_said(library_world, monkeypatch):
+    world = library_world
+    _dead_letter(world, _job(world, "t1", "k1"))
+
+    def broken(**_kw):
+        raise OSError("the document store is away")
+
+    monkeypatch.setattr(world.repo, "get_document", broken)
+    assert len(op.open_problems(sources=(op._document_dead_letters,))["problems"]) == 1
+    assert _guard(world).snapshot(tenant_id="t1")["queue"]["dead_letter"] == 1
+
+
+def test_control_without_the_library_a_deleted_documents_dead_letter_stood(library_world):
+    """The reading as it was (the job queue alone): the deleted document's
+    dead letter still counted, on the page and on the Dashboard."""
+    from kazma_core.documents.dead_letters import standing_dead_letters
+
+    world = library_world
+    gone = _dead_letter(world, _job(world, "t1", "k1"))
+    _delete(world, gone)
+    letters, count = standing_dead_letters(world.jobs, None, tenant_id="t1")
+    assert count == 1 and [job.id for job in letters] == [gone.id]
+    assert world.guard.snapshot(tenant_id="t1")["queue"]["dead_letter"] == 1  # a guard with no library
+    assert standing_dead_letters(world.jobs, world.repo, tenant_id="t1") == ([], 0)
+
+
+def test_the_problem_says_delete_is_a_way_out_in_both_languages():
+    from kazma_ui.i18n import TRANSLATIONS
+
+    todo, closes = TRANSLATIONS["problems.todo.documents"], TRANSLATIONS["problems.resolved.documents"]
+    assert "Delete / Archive" in todo["en"] and "«حذف / أرشفة»" in todo["ar"]
+    assert "deleted" in closes["en"] and "حذف مستندها" in closes["ar"]
+
+
+def test_the_service_gives_its_guard_the_document_store():
+    import inspect
+
+    source = inspect.getsource(ingestion.DocumentIngestionService.__init__)
+    assert "library=self.repository" in source
 
 
 @pytest.mark.parametrize("lang,one,three", [

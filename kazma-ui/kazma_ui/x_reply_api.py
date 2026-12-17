@@ -22,11 +22,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Callable, Coroutine
 from dataclasses import asdict
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, Response
+from fastapi.routing import APIRoute
 from kazma_core.errors import validation_error
 from kazma_core.x_api import editorial, jobs
 from kazma_core.x_api.ownership import x_config_key, x_tenant_id
@@ -35,8 +38,33 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/x/reply", tags=["x"])
-protected_router = APIRouter(prefix="/api/x/reply", tags=["x"])
+
+class _ProblemsRoute(APIRoute):
+    """A body these routes cannot read is refused as their other refusals are.
+
+    ``{"ok": false, "error": "Fix these first.", "problems": [...]}`` in plain
+    words, with FastAPI's list kept in ``detail`` for the page to word in its
+    reader's language and the values posted never answered back. FastAPI's
+    own answer put a list of objects in ``detail``, which Settings -> X showed
+    as "[object Object],[object Object]" (2026-12-17).
+    """
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handler = super().get_route_handler()
+
+        async def worded(request: Request) -> Response:
+            from kazma_ui.error_envelope import worded_validation
+
+            try:
+                return await handler(request)
+            except RequestValidationError as exc:
+                return worded_validation(exc, error="Fix these first.")
+
+        return worded
+
+
+router = APIRouter(prefix="/api/x/reply", tags=["x"], route_class=_ProblemsRoute)
+protected_router = APIRouter(prefix="/api/x/reply", tags=["x"], route_class=_ProblemsRoute)
 
 _CATEGORY = "connectors"
 

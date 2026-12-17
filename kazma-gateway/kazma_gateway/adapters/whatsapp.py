@@ -423,9 +423,16 @@ class WhatsAppAdapter(SenderGate, BaseAdapter):
             # The shared speech-to-text path (as Discord and Slack): with voice
             # off or a failed transcription the note is handed on as a file,
             # never dropped.
-            from kazma_gateway.adapters.voice_helpers import transcribe_inbound_message
+            from kazma_gateway.adapters.voice_helpers import VOICE_OFF, tell_voice_off, transcribe_inbound_message
 
             msg = await transcribe_inbound_message(msg)
+            words = msg.context_metadata.get(VOICE_OFF)
+            if words:
+                # Their "Images and voice" is off (People): not transcribed,
+                # told once, not handed on.
+                self._note_drop(VOICE_OFF, m)
+                await tell_voice_off(self, f"whatsapp:{m.from_id}", {"chat_id": m.from_id}, words)
+                return
             if m.forwarded and msg.context_metadata.get("voice_transcribed") and msg.text:
                 # A forwarded voice note is someone else speaking: its
                 # transcript reaches the agent fenced, as a forwarded text

@@ -81,8 +81,8 @@ MAX_LISTED = 200
 EXPLANATION: dict[str, str] = {
     "en": ("Kazma's workspace is the folder where it creates and clones your projects. "
            "It must be outside Kazma's own install."),
-    "ar": ("مساحة عمل كاظمه هي المجلد الذي يُنشئ فيه مشاريعك ويستنسخها إليه. "
-           "ويجب أن يكون خارج مجلد تثبيت كاظمه نفسه."),
+    "ar": ("مساحة عمل كاظمه هي المجلد الذي تُنشئ فيه مشاريعك وتستنسخها إليه. "
+           "ويجب أن يكون خارج مجلد تثبيت كاظمه نفسها."),
 }
 
 #: Why a folder cannot be the projects folder, by code (the page words the
@@ -110,19 +110,19 @@ PROBLEMS: dict[str, dict[str, str]] = {
     },
     "inside_install": {
         "en": "it is inside Kazma's own install: Kazma's tools would work in its running code",
-        "ar": "إنه داخل مجلد تثبيت كاظمه نفسه: ستعمل أدوات كاظمه داخل شيفرته العاملة",
+        "ar": "إنه داخل مجلد تثبيت كاظمه نفسها: ستعمل أدوات كاظمه داخل شيفرتها العاملة",
     },
     "holds_install": {
         "en": "Kazma's own install is inside it",
-        "ar": "مجلد تثبيت كاظمه نفسه موجود داخله",
+        "ar": "مجلد تثبيت كاظمه نفسها موجود داخله",
     },
     "holds_data": {
         "en": "it is, or holds, Kazma's data folder (its databases and secrets)",
-        "ar": "إنه مجلد بيانات كاظمه أو يحتويه (قواعد بياناته وأسراره)",
+        "ar": "إنه مجلد بيانات كاظمه أو يحتويه (قواعد بياناتها وأسرارها)",
     },
     "inside_data": {
         "en": "it is inside Kazma's data folder (its databases and secrets)",
-        "ar": "إنه داخل مجلد بيانات كاظمه (قواعد بياناته وأسراره)",
+        "ar": "إنه داخل مجلد بيانات كاظمه (قواعد بياناتها وأسرارها)",
     },
     "own_space": {
         "en": "this space keeps its own folder; the install's projects folder is the owner's to choose",
@@ -136,7 +136,7 @@ PROBLEMS: dict[str, dict[str, str]] = {
         "en": "this space's project folder cannot be used now (it is gone, or leads into a folder "
               "Kazma keeps apart): ask its admin to choose it again",
         "ar": "لا يمكن استخدام مجلد مشروع هذه المساحة الآن (لم يعد موجودًا، أو يقود إلى مجلد "
-              "يُبقيه كاظمه منفصلًا): اطلب من مديرها اختياره من جديد",
+              "تُبقيه كاظمه منفصلًا): اطلب من مديرها اختياره من جديد",
     },
 }
 
@@ -470,8 +470,8 @@ class InsideInstall:
             else:
                 where.append(f"{name}: {path}" + (" (inside the install)" if inside else ""))
         if lang == "ar":
-            text = (f"مساحة عمل كاظمه الآن داخل مجلد تثبيته ({self.root})، فتعمل أدوات الملفات و git "
-                    f"والشيفرة داخل شيفرته العاملة. {EXPLANATION['ar']} "
+            text = (f"مساحة عمل كاظمه الآن داخل مجلد تثبيتها ({self.root})، فتعمل أدوات الملفات و git "
+                    f"والشيفرة داخل شيفرتها العاملة. {EXPLANATION['ar']} "
                     f"افتح صفحة مساحة العمل أو الإعدادات ← النظام ← مجلد المشاريع واضغط «انقل»: "
                     f"المجلد الافتراضي {self.default}، ويمكنك اختيار غيره. لا يُنقل أي ملف ولا يُحذف.")
             listed = "مساحات العمل المسجّلة: " + "؛ ".join(where) if where else ""

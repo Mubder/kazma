@@ -215,11 +215,25 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     # Telegram, at most 200 characters with both languages in it.
     "gateway.press.account_disabled": {
         "en": "Your Kazma account is disabled. Ask whoever runs this Kazma.",
-        "ar": "حسابك في كاظمه معطّل. اسأل من يدير كاظمه هذا.",
+        "ar": "حسابك في كاظمه معطّل. اسأل من يدير كاظمه هذه.",
     },
     "gateway.press.chat_apps_off": {
         "en": "Chat apps is off for you. The admin turns it on in Settings → People.",
         "ar": "ميزة «تطبيقات المحادثة» غير مفعّلة لك. يفعّلها المسؤول من الإعدادات ← الأشخاص.",
+    },
+    # A voice note not listened to (adapters/voice_helpers.voice_refusal):
+    # the sender's "Images and voice" is off in People, or could not be read.
+    "gateway.voice.off": {
+        "en": "I did not listen to your voice note: Images and voice is off for you on this Kazma. "
+              "Type your message instead, or ask the admin to turn it on in Settings → People.",
+        "ar": "لم أستمع إلى رسالتك الصوتية: ميزة «الصور والصوت» غير مفعّلة لك في كاظمه. "
+              "اكتب رسالتك بدلًا منها، أو اطلب من المسؤول تفعيلها من الإعدادات ← الأشخاص.",
+    },
+    "gateway.voice.unchecked": {
+        "en": "I could not check just now whether voice notes are on for you, so I did not listen to "
+              "this one. Send it again in a moment.",
+        "ar": "تعذّر عليّ الآن التحقق من أن الرسائل الصوتية مفعّلة لك، فلم أستمع إلى هذه الرسالة. "
+              "أرسلها مرة أخرى بعد قليل.",
     },
     "gateway.press.needs_admin": {
         "en": "Not authorized: approving a danger tool requires admin. {hint}",
@@ -261,7 +275,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": ("This approval cannot be answered: the person it is for ({name}) can no longer act in this "
                "space. Kazma closes it as denied, and nothing it asked for runs."),
         "ar": ("لا يمكن الإجابة عن طلب الموافقة هذا: صاحبه ({name}) لم يعد قادرًا على العمل في هذه المساحة. "
-               "يغلقه كاظمه مرفوضًا، ولا يُنفَّذ شيء مما طلبه."),
+               "تغلقه كاظمه مرفوضًا، ولا يُنفَّذ شيء مما طلبه."),
     },
     "gateway.hitl.identity_unavailable": {
         "en": "Approval remains paused: who answers it cannot be read right now. Try again in a moment.",
@@ -338,7 +352,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "gateway.hitl.restart_continues": {
         "en": "↻ Kazma restarted while it worked on your request; it continues now.",
-        "ar": "↻ أُعيد تشغيل كاظمه أثناء عمله على طلبك؛ يتابع الآن.",
+        "ar": "↻ أُعيد تشغيل كاظمه أثناء عملها على طلبك؛ تتابع الآن.",
     },
     "gateway.hitl.continue_failed": {
         "en": "Continuing it failed; send your request again.",

@@ -2,7 +2,7 @@
 
 Written from the code on **2026-09-29** for the website: every line was
 checked against the source, and each names where to look. It says what exists,
-not what is planned. The changes below were checked again on **2026-10-12**, the document lines on **2026-10-15** and **2026-10-21**, the additions of **2026-11-14** that day, those of **2026-11-17** that day, those of **2026-11-21** that day, and `kazma self-check` and `kazma receipt` on **2026-11-27**. The pages for 27 and 28 November 2026 were checked against the code on **2026-11-28**. Disclosures about bounded bilingual review and deployment qualification are in [Known gaps](KNOWN_GAPS.md).
+not what is planned. The changes below were checked again on **2026-10-12**, the document lines on **2026-10-15** and **2026-10-21**, the additions of **2026-11-14** that day, those of **2026-11-17** that day, those of **2026-11-21** that day, and `kazma self-check` and `kazma receipt` on **2026-11-27**. The pages for 27 and 28 November 2026 were checked against the code on **2026-11-28**. The code-execution and several-people lines were checked on **2026-12-17**. Disclosures about bounded bilingual review and deployment qualification are in [Known gaps](KNOWN_GAPS.md).
 
 **Status words.** **Shipped**: works out of the box or one setting away.
 **Opt-in**: works once you install or configure the named extra.
@@ -66,8 +66,8 @@ Every line below describes that setup.
 | A credential phrase is masked by the value's shape, in English and Arabic, in an error, an approval, the log and a weekly summary. A plain word after "is", with no separator, stays | Shipped | [What Kazma masks](docs/docs/security/safety-design.md#what-kazma-masks) |
 | Protections against server-side request forgery, cross-site requests, and request floods | Shipped | `security/ssrf.py`, `kazma_ui/csrf.py`, `rate_limit.py` |
 | Login by secret, local users or OIDC single sign-on; admin, operator and viewer roles | Shipped | `/login`, [OIDC setup](docs/ops/oidc-setup.md) |
-| Several users or teams on one install | Partial — built for one trusted operator; multi-user separation is enforced for memory and chats, not audited end to end | [Multi-user](docs/products/multi-user-saas.md) |
-| Code the agent runs in an isolated container | Opt-in — Docker (`KAZMA_CODE_EXEC_DOCKER=force`) or E2B | `tools/code_exec.py`, `sandbox/e2b.py` |
+| Several people on one install, each kept apart from the others | Opt-in — Spaces (below): it keeps nothing from whoever runs the machine and has not been reviewed independently. Without Spaces, everyone let in acts with the operator's authority | [Spaces](docs/guide/spaces.md) |
+| Code the agent runs in an isolated container | Partial — a Docker container whenever Docker is present, else the host; a container is guaranteed only with `KAZMA_CODE_EXEC_DOCKER=force`, `kazma setup policy --container-required on`, in production or multi-user mode, or for the code of anyone but the admin once Spaces is on. E2B is opt-in | `tools/code_exec.py`, `sandbox/e2b.py` |
 
 ## Memory
 

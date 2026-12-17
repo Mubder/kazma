@@ -3,9 +3,9 @@
 Pressing **Test** on a provider once deleted every saved API key: the health
 write round-tripped the whole credential list through a view that could not
 decrypt it. The specific damage is guarded (``_prepare_value_for_storage``
-refuses to blank a stored secret), but ``docs/KNOWN_GAPS.md`` recorded the
-class as open: "no test or lint asserts that a diagnostic path may not call
-a mutating one". One already did. ``/health/deep`` ran a real ``recall()``,
+refuses to blank a stored secret), but the class stayed open: no test or
+lint asserted that a diagnostic path may not call a mutating one. One
+already did. ``/health/deep`` ran a real ``recall()``,
 and recall bumps ``access_count``/``last_accessed`` on whatever it returns —
 so a polled canary kept the memory that best matched "health canary probe"
 permanently "in use": never archived by macro-sleep, and penalised in real

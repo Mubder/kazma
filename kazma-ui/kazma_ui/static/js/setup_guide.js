@@ -230,7 +230,7 @@
           var found = await postJson('/api/setup/models', { provider: provider, api_key: key || '' });
           if (!found.ok || !found.data.ok) {
             this.fail('setup.list_failed', 'Could not list the models:',
-              this.codeText(found.data.error || found.status, found.data.detail));
+              this.codeText(found.data.error || found.status, window.kazmaErrorText(found.data.detail, '')));
             return;
           }
           this.models = Array.isArray(found.data.models) ? found.data.models.map(String) : [];
@@ -290,7 +290,7 @@
           var check = await postJson('/api/setup/check', { provider: this.provider, api_key: key, model: model });
           if (!check.data.ok) {
             this.fail('setup.check_failed', 'The model did not answer:',
-              this.codeText(check.data.error || check.status, check.data.detail));
+              this.codeText(check.data.error || check.status, window.kazmaErrorText(check.data.detail, '')));
             return;
           }
           this.status = tr('setup.saving', 'Saving…');

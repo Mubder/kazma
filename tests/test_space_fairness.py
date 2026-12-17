@@ -31,6 +31,8 @@ import hashlib
 import json
 import re
 import sqlite3
+from collections.abc import Awaitable, Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -89,6 +91,23 @@ async def _until(check: Any, seconds: float = 10.0) -> None:
             return
         await asyncio.sleep(0.01)
     raise AssertionError("never happened")
+
+
+def _in_due_order(scenario: Callable[[], Awaitable[None]]) -> None:
+    """Run a scheduler scenario with one worker thread behind ``asyncio.to_thread``.
+
+    A fire's first step is a thread hop (``_FairSlots.take`` reads its
+    space's shares). With the default pool the hops came back in whichever
+    order the threads finished, and a busy CI runner admitted a-1 and a-2
+    before a-0. With one worker they come back in the order the scheduler
+    started the fires -- its due list's -- so a test reads what the fairness
+    rule decides, not a thread race. The hop still runs in a thread."""
+
+    async def main() -> None:
+        asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=1))
+        await scenario()
+
+    asyncio.run(main())
 
 
 # ── a person's share ────────────────────────────────────────────────────
@@ -461,14 +480,15 @@ def _fires(shared: Matrix, tmp: Path, monkeypatch) -> list[str]:
         sched._running = True
         try:
             await sched._poll_once()
-            await _until(lambda: len(fired) >= 2, 3.0)
-            await asyncio.sleep(0.3)
+            # Both of the scheduler's places are taken and held: no third
+            # fire can start, so the first two are decided.
+            await _until(lambda: len(fired) >= 2)
         finally:
             go.set()
             await asyncio.gather(*list(sched._exec_tasks), return_exceptions=True)
             await store.close()
 
-    asyncio.run(scenario())
+    _in_due_order(scenario)
     return fired
 
 
@@ -797,20 +817,21 @@ def _fires_when_b_arrives_later(shared: Matrix, tmp: Path, monkeypatch) -> list[
         sched._running = True
         try:
             await sched._poll_once()
-            await asyncio.sleep(0.3)
+            await _until(lambda: fired)  # A's backlog has started: its first fire runs
             await store.insert(ScheduledJob(
                 job_id="b-0", timing="2026-11-23T09:00", prompt="B", platform="telegram", thread_id="tb",
                 status=JobStatus.PENDING, kind="task", next_run=datetime.now(UTC).isoformat(),
                 created_at=now.isoformat(), delivery_target="telegram:1", tenant_id=B,
                 creator=shared.account_b))
             await sched._poll_once()
-            await asyncio.sleep(0.5)
+            # Both places taken and held: the first two fires are decided.
+            await _until(lambda: len(fired) >= 2)
         finally:
             go.set()
             await asyncio.gather(*list(sched._exec_tasks), return_exceptions=True)
             await store.close()
 
-    asyncio.run(scenario())
+    _in_due_order(scenario)
     return fired
 
 
@@ -856,20 +877,22 @@ def _reminder_behind_a_task(shared: Matrix, tmp: Path, monkeypatch) -> list[str]
         sched._running = True
         try:
             await sched._poll_once()
-            await _until(lambda: "task-b" in fired, 3.0)
+            await _until(lambda: "task-b" in fired)
             await store.insert(ScheduledJob(
                 job_id="remind-b", timing="2026-11-23T09:00", prompt="remind me at 9:00", platform="telegram",
                 thread_id="tr", status=JobStatus.PENDING, kind="reminder",
                 next_run=datetime.now(UTC).isoformat(), created_at=now.isoformat(),
                 delivery_target="telegram:1", tenant_id=A, creator=shared.account_b))
             await sched._poll_once()
-            await asyncio.sleep(0.6)  # three polls' worth: the slot's wait is one
+            # The reminder's fire has ended while the task still holds its
+            # slot: rung, or given up waiting for one.
+            await _until(lambda: "remind-b" not in sched._in_flight)
         finally:
             go.set()
             await asyncio.gather(*list(sched._exec_tasks), return_exceptions=True)
             await store.close()
 
-    asyncio.run(scenario())
+    _in_due_order(scenario)
     return fired
 
 

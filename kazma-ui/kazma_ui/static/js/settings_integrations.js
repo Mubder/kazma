@@ -187,7 +187,7 @@
                 // A 200 that says {"ok": false} is a refusal too (KB-S10).
                 const saved = await resp.json().catch(() => ({}));
                 if (saved && (saved.ok === false || saved.status === 'error')) {
-                    throw new Error(saved.error || saved.detail || 'HTTP ' + resp.status);
+                    throw new Error(window.kazmaErrorText(saved, 'HTTP ' + resp.status));
                 }
                 showToast(_k('settings.int.voice_settings_saved', 'Voice settings saved'), 'success');
             } catch (e) {
@@ -1365,7 +1365,7 @@
                 });
                 const data = await resp.json().catch(function () { return {}; });
                 if (!resp.ok || data.ok === false) {
-                    showToast(_k('settings.xapi.save_failed', 'Could not save: {error}', { error: data.detail || data.error || ('HTTP ' + resp.status) }), 'error');
+                    showToast(_k('settings.xapi.save_failed', 'Could not save: {error}', { error: window.kazmaErrorText(data, 'HTTP ' + resp.status) }), 'error');
                     return;
                 }
                 this._xApiTake(data);
@@ -1443,7 +1443,7 @@
                 });
                 const data = await resp.json().catch(function () { return {}; });
                 if (!resp.ok || data.ok === false) {
-                    showToast(data.detail || data.error || _k('settings.int.save_failed_2', 'Save failed'), 'error');
+                    showToast(window.kazmaErrorText(data, _k('settings.int.save_failed_2', 'Save failed')), 'error');
                     return;
                 }
                 this.xForm.api_key = '';
@@ -1470,7 +1470,7 @@
                 });
                 const data = await resp.json().catch(function () { return {}; });
                 if (!resp.ok || data.ok === false) {
-                    showToast(data.detail || data.error || _k('settings.int.x_test_failed', 'X test failed'), 'error');
+                    showToast(window.kazmaErrorText(data, _k('settings.int.x_test_failed', 'X test failed')), 'error');
                     return;
                 }
                 this._xStatusTake(data);
@@ -1503,7 +1503,7 @@
                 });
                 const data = await resp.json().catch(function () { return {}; });
                 if (!resp.ok || data.ok === false) {
-                    showToast(data.detail || data.error || _k('settings.int.disconnect_failed_2', 'Disconnect failed'), 'error');
+                    showToast(window.kazmaErrorText(data, _k('settings.int.disconnect_failed_2', 'Disconnect failed')), 'error');
                     return;
                 }
                 this._xStatusTake(data);
@@ -1614,6 +1614,54 @@
                 default:
                     return '';
             }
+        },
+
+        // Why "auto — post without asking" cannot be chosen now: a code the
+        // page words beside the control (settings.xt.auto_block.<code>), ""
+        // when it can. The rule is a safety rule and stays as it is: auto
+        // only outside the guided setup, once a job change is saved, for a
+        // chosen job, and when that job's limit is not drafts only.
+        xAutoBlock() {
+            if (this.xSetupStep) return 'setup';
+            if (this.xJobChanged()) return 'job_changed';
+            if (!this.xJobActive && this.xReply.jobs?.rebind) return 'choose_job';
+            if (this.xJobLimits?.[this.xJobActive] === 'draft') return 'job_draft';
+            return '';
+        },
+
+        xAutoBlockText() {
+            switch (this.xAutoBlock()) {
+                case 'setup':
+                    return _k('settings.xt.auto_block.setup', 'Auto is not offered during the guided setup. Finish the steps or open All settings, then choose auto.');
+                case 'job_changed':
+                    return _k('settings.xt.auto_block.job_changed', 'Auto is unavailable until the job change is saved. Save it in draft or off mode first.');
+                case 'choose_job':
+                    return _k('settings.xt.auto_block.choose_job', 'Auto needs a chosen job for this account. Choose the active reply job above and save it.');
+                case 'job_draft':
+                    return _k('settings.xt.auto_block.job_draft', 'The active job allows drafts only. To allow auto, set its limit to “Allow qualified automatic replies”, save in draft mode, then pass the qualification.');
+                default:
+                    return '';
+            }
+        },
+
+        // The mode the server holds (what the page loaded or last saved),
+        // not the one being edited.
+        xReplySavedMode() {
+            try { return JSON.parse(this.xReplySavedSignature).values.mode || ''; } catch { return ''; }
+        },
+
+        // Saved as auto while automatic publishing is held: the server
+        // drafts every reply and waits for approval (reply.py auto_hold), so
+        // the page says that, not "auto" (§59).
+        xReplyAutoHeld() {
+            return this.xReplySavedMode() === 'auto' && !!this.xReply.auto_qualification_hold_code;
+        },
+
+        // The holds a human-reviewed evaluation clears (X Studio's
+        // qualification, POST /api/x/reply/qualification).
+        xReplyHoldNeedsQualification() {
+            return ['evaluation_missing', 'evaluation_stale', 'evaluation_unverifiable', 'informative_miss_unproven']
+                .includes(this.xReply.auto_qualification_hold_code);
         },
 
         // Is auto-reply going to do anything, and if not why: the server's
@@ -1753,8 +1801,8 @@
                 });
                 const data = await response.json();
                 if (!response.ok || !data.ok) {
-                    this.xReplyProblems = data.problems || [];
-                    throw new Error(data.error || 'Invalid policy file.');
+                    this.xReplyProblems = window.kazmaErrorLines(data);
+                    throw new Error(this.xReplyProblems[0] || 'Invalid policy file.');
                 }
                 this.xReply.subjects = data.subjects;
                 this.xReply.mode = 'draft';
@@ -1871,7 +1919,8 @@
                 });
                 const data = await resp.json().catch(() => ({}));
                 if (!resp.ok || !data.ok || !Array.isArray(data.subjects) || data.settings_revision !== revision + 1) {
-                    this.xReplyProblems = data.problems || [data.error || root.t('common.request_failed')];
+                    const lines = window.kazmaErrorLines(data);
+                    this.xReplyProblems = lines.length ? lines : [root.t('common.request_failed')];
                     showToast(this.xReplyProblems[0], 'error');
                     return;
                 }
@@ -1892,12 +1941,70 @@
             } finally { this.xReplySaving = false; }
         },
 
+        // What the server would refuse in this form, said before anything is
+        // sent. ReplyConfigBody's job review (jobs.Review), notes
+        // (editorial.Note) and subjects (SubjectBody) are strict: a job
+        // limit changed with no job chosen, a note without a date or text,
+        // an emptied evidence age came back as a 422 (2026-12-17).
+        xReplyFormProblems() {
+            const problems = [];
+            if (this.xJobChanged()) {
+                const limits = this.xJobLimits || {};
+                let known = [];
+                try { known = Object.keys(JSON.parse(this.xJobBaseline).limits || {}); } catch { known = []; }
+                if (!this.xJobActive || !Object.hasOwn(limits, this.xJobActive)) {
+                    problems.push(_k('settings.xt.job_choose_first', 'Choose the active reply job first: a limit changes only for a chosen job.'));
+                } else if (Object.keys(limits).sort().join() !== known.sort().join() ||
+                    Object.values(limits).some(level => level !== 'draft' && level !== 'qualified')) {
+                    problems.push(_k('settings.xt.job_reload', 'Verify the connected account and reload settings to review job permissions.'));
+                }
+            }
+            if (JSON.stringify(this.xEditorial || []) !== (this.xEditorialBaseline || '[]')) {
+                const isDay = value => /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(String(value || '')) &&
+                    !Number.isNaN(Date.parse(value + 'T00:00:00Z'));
+                (this.xEditorial || []).forEach((note, i) => {
+                    const vars = { index: i + 1 };
+                    if (!String(note.title || '').trim()) problems.push(_k('x_studio.note_needs_title', 'Approved note {index}: add a title.', vars));
+                    if (!String(note.text || '').trim()) problems.push(_k('x_studio.note_needs_text', 'Approved note {index}: add the public text.', vars));
+                    if (!isDay(note.day) || !isDay(note.through)) {
+                        problems.push(_k('x_studio.note_needs_dates', 'Approved note {index}: choose both the publication date and the valid-through date.', vars));
+                        return;
+                    }
+                    const days = (Date.parse(note.through + 'T00:00:00Z') - Date.parse(note.day + 'T00:00:00Z')) / 86400000;
+                    if (days < 0 || days >= 366 || note.day < '1971-01-01' || note.through > '2099-12-31') {
+                        problems.push(_k('x_studio.note_dates_range', 'Approved note {index}: the valid-through date must be on or after the publication date and within one year.', vars));
+                    }
+                });
+            }
+            (this.xReply.subjects || []).forEach((s, i) => {
+                const age = s.evidence_max_age_days;
+                if (age !== undefined && !(Number.isInteger(age) && age >= 1 && age <= 3650)) {
+                    problems.push(_k('settings.xt.subject_age_invalid', 'Subject {name}: the maximum evidence age must be a whole number of days from 1 to 3650.',
+                        { name: String(s.target || s.id || i + 1) }));
+                }
+            });
+            return problems;
+        },
+
+        // The notes as the server reads them: the words a person typed,
+        // without the spaces around them (editorial.Note refuses those).
+        xEditorialPayload() {
+            return (this.xEditorial || []).map(({id, kind, title, text, day, through}) =>
+                ({id, kind, title: String(title || '').trim(), text: String(text || '').trim(), day, through}));
+        },
+
         async saveXReply() {
             if (this.xReplySaving || this.xReplyLoading || this.xReplyLoaded === false) return;
             if (this.xSetupStep && this.xReply.mode === 'auto') return;
             this.xReplySaving = true;
             this.xReplyProblems = [];
             try {
+                const blocked = this.xReplyFormProblems();
+                if (blocked.length) {
+                    this.xReplyProblems = blocked;
+                    showToast(blocked.join(' · '), 'error');
+                    return;
+                }
                 const before = this.xReplySettingsSnapshot();
                 const version = this.xReply.settings_revision;
                 let jobReview;
@@ -1914,7 +2021,7 @@
                 let review;
                 if (JSON.stringify(this.xEditorial || []) !== (this.xEditorialBaseline || '[]')) {
                     if (!this.xEditorialReady()) throw Error(root.t('x_studio.editorial_reload'));
-                    review = {account:this.xEditorialAccount,approved:true,notes:JSON.parse(JSON.stringify(this.xEditorial))};
+                    review = {account:this.xEditorialAccount,approved:true,notes:this.xEditorialPayload()};
                     const message = [root.t('x_studio.editorial_confirm') + ' ' + review.account,
                         ...review.notes.map(n => [root.t('x_studio.note_' + n.kind),n.title,n.day,n.through,n.text].join(' · ')),
                         root.t('x_studio.editorial_withdraw')].join('\n\n');
@@ -1966,8 +2073,15 @@
                 });
                 const data = await resp.json().catch(function () { return {}; });
                 if (!resp.ok || data.ok !== true) {
-                    this.xReplyProblems = data.problems || [data.error || data.detail || _k('settings.int.save_failed_2', 'Save failed')];
-                    showToast(data.error || data.detail || _k('settings.int.save_failed_2', 'Save failed'), 'error');
+                    const lines = window.kazmaErrorLines(data);
+                    // The server could not read what this page sent: a tab
+                    // opened before an update sends the old form.
+                    if (resp.status === 422 && root.KazmaBuildWatch && typeof root.KazmaBuildWatch.outdated === 'function' &&
+                        await root.KazmaBuildWatch.outdated().catch(() => false)) {
+                        lines.unshift(_k('common.outdated_page', 'This page is from an earlier version of Kazma. Reload the page, then try again.'));
+                    }
+                    this.xReplyProblems = lines.length ? lines : [_k('settings.int.save_failed_2', 'Save failed')];
+                    showToast(this.xReplyProblems.join(' · '), 'error');
                     return;
                 }
                 const editedDuringSave = requested !== this.xReplySettingsSnapshot();
@@ -1983,9 +2097,11 @@
                 this.xReplyPolicyBaseline = JSON.parse(JSON.stringify(data.subjects || []));
                 this.xReplyPolicyStaged = false;
                 this.xReplySavedSignature = editedDuringSave ? requested : this.xReplySettingsSnapshot();
-                // Warnings are advisory (e.g. anyone + auto): the save
-                // succeeded, the operator should know what they turned on.
-                (data.warnings || []).forEach(function (w) { showToast(w, 'warning'); });
+                // Warnings are advisory (e.g. anyone + auto, a reference
+                // file that is missing): the save succeeded, the operator
+                // should know. Kept on the page beside Save, not only toasted.
+                this.xReplyWarnings = (Array.isArray(data.warnings) ? data.warnings : []).filter(w => typeof w === 'string' && w);
+                this.xReplyWarnings.forEach(function (w) { showToast(w, 'warning'); });
                 if (data.poller_running) {
                     showToast(_k('settings.int.auto_reply_saved_mentions_poller', 'Auto-reply saved. Mentions poller is live.'), 'success');
                 } else if (data.restart_required_for_poller) {

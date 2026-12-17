@@ -29,19 +29,23 @@ tools:
   document_status:
     arabic_name: "حالة المستند"
     description: >
-      With no ids: tenant document-platform overview (enabled, workers,
-      queue, catalog count, recent titles). With document_id or job_id:
-      that job's stage, attempt count, OCR pages read so far for a scan, and
-      any safe error diagnostics.
+      The person's document library: the documents they uploaded on the
+      Documents page (or imported), in this space -- not files in the
+      workspace or on the computer. With no ids: lists the newest of them,
+      each with its document_id and state (and how many more there are),
+      and the platform's state (workers, queue). With document_id or
+      job_id: that job's stage, attempt count, OCR pages read so far for a
+      scan, and any safe error diagnostics.
     category: document
     prompt_chain:
       - "اعرض حالة معالجة المستند"
   document_read:
     arabic_name: "قراءة مستند معالَج"
     description: >
-      Read paged, fenced content of an already-processed document by its
-      opaque document_id, with page/offset/max_chars selectors and
-      deterministic continuation.
+      Read a document from the person's library -- one they uploaded on the
+      Documents page, or imported -- by its document_id (document_status
+      with no ids lists them): paged, fenced content of its processed text,
+      with page/offset/max_chars selectors and deterministic continuation.
     category: document
     prompt_chain:
       - "اقرأ محتوى المستند المعالَج"

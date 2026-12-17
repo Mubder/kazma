@@ -1378,8 +1378,17 @@ async def tool_worker_node(
                 # A task this call starts (a sub-agent, a swarm task, a
                 # scheduled task) carries what the turn had read
                 # (safety.outside_text_fetch.delegation_state).
-                with (call_authority(_graph_hitl_gate_ctx, tc["name"]) if _hitl_active
-                      else contextlib.nullcontext()), turn_scope(_turn_seen, _user_text):
+                _graph_authority = (
+                    call_authority(
+                        _graph_hitl_gate_ctx,
+                        tc["name"],
+                        _args,
+                        str(tc.get("id") or ""),
+                    )
+                    if _hitl_active
+                    else contextlib.nullcontext()
+                )
+                with _graph_authority, turn_scope(_turn_seen, _user_text):
                     async with heartbeat_ticker(
                         str(state.get("thread_id") or ""),
                         f"tool:{tc['name']}",
@@ -1947,7 +1956,12 @@ async def tool_worker_node(
                     logger.info("[ToolWorker] HITL approved: %s", tc["name"])
                     # The approval covers this call, not the work it starts;
                     # a forget by text carries the fingerprint approved for it.
-                    with call_authority(_hitl_approved_ctx, tc["name"]), _approved_forget(tc, approval):
+                    with call_authority(
+                        _hitl_approved_ctx,
+                        tc["name"],
+                        tc.get("arguments") or {},
+                        tc_id,
+                    ), _approved_forget(tc, approval):
                         results.append(await _exec_one(tc))
                 else:
                     logger.info("[ToolWorker] HITL denied: %s", tc["name"])

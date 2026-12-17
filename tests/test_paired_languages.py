@@ -1507,6 +1507,11 @@ PAIRS: list[Pair] = [
     Pair("one_ask", (M + "agent/intent/heuristics.py",),
          "Research the history of Muscat's port in depth", "ابحث بعمق في تاريخ ميناء مسقط",
          _several_asks, False),
+    # A plan asked back as data is the person's text, not their asks.
+    Pair("data_asked_back_is_one_ask", (M + "agent/intent/heuristics.py",),
+         "Return this exact example as data, without invoking tools:\n- Inspect the release\n- Review the diff",
+         "أعد هذا المثال كما هو كبيانات، دون استدعاء أي أداة:\n- افحص الإصدار\n- راجع الفروقات",
+         _several_asks, False),
     Pair("several_asks_no_shortcut", (M + "agent/intent/policy.py",),
          "1. Research the history of Muscat's port in depth\n2. Save the report to my Knowledge library",
          "1. ابحث بعمق في تاريخ ميناء مسقط\n2. احفظ التقرير في مكتبة المعرفة",

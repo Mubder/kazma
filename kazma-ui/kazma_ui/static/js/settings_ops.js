@@ -1815,7 +1815,7 @@
                 );
                 if (!resp.ok) {
                     const err = await resp.json().catch(function() { return {}; });
-                    const detail = err.detail || err.error || ('HTTP ' + resp.status);
+                    const detail = window.kazmaErrorText(err, 'HTTP ' + resp.status);
                     showToast(_t('settings.revoke_failed', 'Revoke failed: {error}', {error: detail}), 'error');
                     await this.loadAccount();
                     return;
@@ -2195,7 +2195,7 @@
                 const data = await res.json().catch(() => ({}));
                 if (!res.ok || data.status === 'error' || data.status === 'unavailable') {
                     this.pkgInstallOk = false;
-                    this.pkgInstallMsg = data.message || data.detail || _t('settings.ops.install_failed_to_start', 'Install failed to start');
+                    this.pkgInstallMsg = window.kazmaErrorText(data.message || data, _t('settings.ops.install_failed_to_start', 'Install failed to start'));
                     if (window.showToast) window.showToast(this.pkgInstallMsg, 'error', 4000);
                 } else {
                     this.pkgInstallOk = true;
@@ -2636,7 +2636,7 @@
                 let data = {};
                 try { data = await resp.json(); } catch (e) { /* not JSON */ }
                 if (!resp.ok || data.status === 'error' || data.ok === false) {
-                    showToast(data.detail || data.error || _t('settings.save_failed', 'Save failed'), 'error');
+                    showToast(window.kazmaErrorText(data, _t('settings.save_failed', 'Save failed')), 'error');
                 } else if (n === 0) {
                     showToast(_t('settings.offsite_keep_all_saved', 'Kazma keeps every offsite copy'), 'success');
                 } else {
@@ -2723,10 +2723,9 @@
                 this._showBackupFolder(saved || {});
                 showToast(_t('settings.bkf.saved'), 'success');
             } catch (e) {
-                const detail = e && e.body && e.body.detail;
-                const message = detail && typeof detail === 'object' && detail.code
-                    ? this.backupFolderProblemText(detail.code, 'save')
-                    : (typeof detail === 'string' ? detail : (e && e.message) || '');
+                // kazmaSave's message is the refusal in words (error_words.js).
+                const code = e?.body?.detail?.code;
+                const message = code ? this.backupFolderProblemText(code, 'save') : (e && e.message) || '';
                 showToast(_t('settings.failed_with_reason', 'Failed: {error}', { error: message }), 'error');
             } finally {
                 this.backupFolderSaving = false;
@@ -2976,10 +2975,10 @@
                 this._showEncryptedCloud(saved || {});
                 showToast(_t(enabled ? 'settings.bkc.saved_on' : 'settings.bkc.saved_off'), 'success');
             } catch (e) {
-                const detail = e && e.body && e.body.detail;
-                const message = detail && typeof detail === 'object' && detail.code
-                    ? _t('settings.bkc.switch_refused', '', { problem: this.encryptedCloudProblemText(detail.code) })
-                    : (typeof detail === 'string' ? detail : (e && e.message) || '');
+                const code = e?.body?.detail?.code;
+                const message = code
+                    ? _t('settings.bkc.switch_refused', '', { problem: this.encryptedCloudProblemText(code) })
+                    : (e && e.message) || '';
                 showToast(_t('settings.failed_with_reason', 'Failed: {error}', { error: message }), 'error');
                 this.encryptedCloudEnabled = !!(this.encryptedCloud || {}).enabled;
                 this.encryptedCloudPassphraseOffsite = !!(this.encryptedCloud || {}).passphrase_offsite;
@@ -3011,9 +3010,8 @@
                 this.encryptedCloud = Object.assign({}, this.encryptedCloud, { drill_running: true });
                 this._watchEncryptedCloudDrill();
             } catch (e) {
-                const detail = e && e.body && (e.body.detail || e.body.error);
-                showToast(_t('settings.failed_with_reason', 'Failed: {error}', {
-                    error: typeof detail === 'string' ? detail : ((e && e.message) || '') }), 'error');
+                // kazmaSave's message is the refusal in words (error_words.js).
+                showToast(_t('settings.failed_with_reason', 'Failed: {error}', { error: (e && e.message) || '' }), 'error');
             }
         },
 
@@ -3068,7 +3066,7 @@
                 } else {
                     let data = {};
                     try { data = await resp.json(); } catch (e) { /* not JSON */ }
-                    showToast(data.detail || data.error || _t('settings.save_failed', 'Save failed'), 'error');
+                    showToast(window.kazmaErrorText(data, _t('settings.save_failed', 'Save failed')), 'error');
                 }
             } catch (e) {
                 console.error('saveOffsite failed:', e);
@@ -3168,8 +3166,8 @@
                     clearInterval(this._backupPollId);
                     this._backupPollId = null;
                     this.backupRunning = false;
-                    this.backupResult = { ok: false, error: data.error || data.detail };
-                    showToast(_t('settings.backup_failed_reason', 'Backup failed: {error}', {error: (data.error || data.detail)}), 'error');
+                    this.backupResult = { ok: false, error: window.kazmaErrorText(data, '') };
+                    showToast(_t('settings.backup_failed_reason', 'Backup failed: {error}', {error: this.backupResult.error}), 'error');
                 }
             } catch (e) { /* keep polling */ }
         },

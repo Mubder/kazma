@@ -22,7 +22,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "chat_links.switched_off": {
         "en": "Chat apps is off for you, so no chat app can be linked and Kazma does not answer the ones "
               "you linked. They are kept. The admin turns it on in Settings → People.",
-        "ar": "ميزة «تطبيقات المحادثة» غير مفعّلة لك، فلا يمكن ربط تطبيق ولا يرد كاظمه على ما ربطته من قبل. "
+        "ar": "ميزة «تطبيقات المحادثة» غير مفعّلة لك، فلا يمكن ربط تطبيق ولا ترد كاظمه على ما ربطته من قبل. "
               "يبقى ربطها محفوظًا. يفعّلها المسؤول من الإعدادات ← الأشخاص.",
     },
     "chat_links.none": {
@@ -31,7 +31,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "chat_links.no_platforms": {
         "en": "This Kazma runs no chat-app bot yet. The admin sets one up in Settings → Adapters & Routes.",
-        "ar": "لا يشغّل كاظمه هذا أي بوت دردشة بعد. يُعدّه المشرف من الإعدادات ← المحوّلات والمسارات.",
+        "ar": "لا تشغّل كاظمه هذه أي بوت دردشة بعد. يُعدّه المشرف من الإعدادات ← المحوّلات والمسارات.",
     },
     "chat_links.link": {"en": "Link {platform}", "ar": "اربط {platform}"},
     "chat_links.send_hint": {
@@ -40,7 +40,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "chat_links.code_hint": {
         "en": "It works once. Kazma keeps only a fingerprint of it.",
-        "ar": "يعمل مرة واحدة. لا يحفظ كاظمه منه إلا بصمته.",
+        "ar": "يعمل مرة واحدة. لا تحفظ كاظمه منه إلا بصمته.",
     },
     "chat_links.expires_in": {"en": "Works for {time} more", "ar": "يعمل لمدة {time} أخرى"},
     "chat_links.waiting": {
@@ -93,11 +93,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "chat_links.unlink_confirm": {
         "en": ("Kazma will no longer answer this {platform} account, and replies waiting for it are "
                "dropped. You can link it again later."),
-        "ar": "لن يرد كاظمه على حساب {platform} هذا بعد الآن، وتُلغى الردود التي تنتظر إرسالها إليه. يمكنك ربطه مرة أخرى لاحقًا.",
+        "ar": "لن ترد كاظمه على حساب {platform} هذا بعد الآن، وتُلغى الردود التي تنتظر إرسالها إليه. يمكنك ربطه مرة أخرى لاحقًا.",
     },
     "chat_links.unlinked": {
         "en": "Unlinked: Kazma no longer answers that {platform} account.",
-        "ar": "فُكّ الربط: لم يعد كاظمه يرد على حساب {platform} ذلك.",
+        "ar": "فُكّ الربط: لم تعد كاظمه ترد على حساب {platform} ذلك.",
     },
     "chat_links.unlink_failed": {
         "en": "Could not unlink. Try again.",

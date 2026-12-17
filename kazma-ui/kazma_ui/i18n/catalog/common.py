@@ -30,6 +30,51 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     # A refusal of Kazma's own that carries no sentence (errors.refusal_message:
     # never expected, every class a route answers keeps one).
     "common.request_refused": {"en": "The request was refused.", "ar": "رُفض الطلب."},
+    # A refused request's words (static/js/error_words.js, and the server's
+    # English in error_envelope.worded_validation): one line per problem.
+    "common.answer.field_problem": {"en": "{field}: {problem}", "ar": "{field}: {problem}"},
+    # A save the server could not read (422) from a tab opened before an
+    # update (modules/build_watch.js outdated()).
+    "common.outdated_page": {"en": "This page is from an earlier version of Kazma. Reload the page, then try again.", "ar": "هذه الصفحة من إصدار أقدم من كاظمه. أعد تحميل الصفحة ثم حاول مرة أخرى."},
+    "common.answer.field_item": {"en": "{field} {n}", "ar": "{field} {n}"},
+    "common.answer.field_path": {"en": "{parent} › {field}", "ar": "{parent} › {field}"},
+    "common.answer.field_named": {"en": "“{name}”", "ar": "«{name}»"},
+    "common.answer.whole_request": {"en": "The request was not in the expected form.", "ar": "لم يكن الطلب بالشكل المتوقع."},
+    "common.answer.problem.missing": {"en": "is required", "ar": "مطلوب"},
+    "common.answer.problem.empty": {"en": "cannot be empty", "ar": "لا يمكن أن يكون فارغًا"},
+    "common.answer.problem.string_too_short": {"en": "is shorter than allowed (minimum: {min_length})", "ar": "أقصر من المسموح (الحد الأدنى: {min_length})"},
+    "common.answer.problem.string_too_long": {"en": "is longer than allowed (maximum: {max_length})", "ar": "أطول من المسموح (الحد الأقصى: {max_length})"},
+    "common.answer.problem.too_short": {"en": "has fewer entries than allowed (minimum: {min_length})", "ar": "عدد العناصر أقل من المسموح (الحد الأدنى: {min_length})"},
+    "common.answer.problem.too_long": {"en": "has more entries than allowed (maximum: {max_length})", "ar": "عدد العناصر أكثر من المسموح (الحد الأقصى: {max_length})"},
+    "common.answer.problem.string_pattern_mismatch": {"en": "is not in the expected format", "ar": "ليس بالصيغة المتوقعة"},
+    "common.answer.problem.literal_error": {"en": "must be one of the offered choices", "ar": "يجب أن يكون أحد الخيارات المتاحة"},
+    "common.answer.problem.int_type": {"en": "must be a whole number", "ar": "يجب أن يكون عددًا صحيحًا"},
+    "common.answer.problem.float_type": {"en": "must be a number", "ar": "يجب أن يكون رقمًا"},
+    "common.answer.problem.bool_type": {"en": "must be on or off", "ar": "يجب أن يكون تشغيلًا أو إيقافًا"},
+    "common.answer.problem.string_type": {"en": "must be text", "ar": "يجب أن يكون نصًا"},
+    "common.answer.problem.list_type": {"en": "must be a list", "ar": "يجب أن يكون قائمة"},
+    "common.answer.problem.dict_type": {"en": "is not in the expected form", "ar": "ليس بالشكل المتوقع"},
+    "common.answer.problem.extra_forbidden": {"en": "is not accepted here", "ar": "غير مقبول هنا"},
+    "common.answer.problem.greater_than_equal": {"en": "must be at least {ge}", "ar": "يجب ألا يقل عن {ge}"},
+    "common.answer.problem.greater_than": {"en": "must be more than {gt}", "ar": "يجب أن يزيد على {gt}"},
+    "common.answer.problem.less_than_equal": {"en": "must be at most {le}", "ar": "يجب ألا يزيد على {le}"},
+    "common.answer.problem.less_than": {"en": "must be less than {lt}", "ar": "يجب أن يقل عن {lt}"},
+    "common.answer.problem.invalid": {"en": "is not accepted", "ar": "غير مقبول"},
+    # A field's name in a refused request, by its path (the answer's loc
+    # without "body" and list positions). The X settings form's fields.
+    "common.answer.field.job_review": {"en": "Job permissions", "ar": "صلاحيات المهام"},
+    "common.answer.field.job_review.active": {"en": "Active reply job", "ar": "مهمة الردّ النشطة"},
+    "common.answer.field.job_review.limits": {"en": "Maximum reply permission", "ar": "الحد الأقصى لصلاحية الردّ"},
+    "common.answer.field.editorial_review": {"en": "Approved notes", "ar": "ملاحظات معتمدة"},
+    "common.answer.field.editorial_review.notes": {"en": "Approved note", "ar": "ملاحظة معتمدة"},
+    "common.answer.field.editorial_review.notes.kind": {"en": "Type", "ar": "النوع"},
+    "common.answer.field.editorial_review.notes.title": {"en": "Title", "ar": "العنوان"},
+    "common.answer.field.editorial_review.notes.text": {"en": "Public text", "ar": "النص العام"},
+    "common.answer.field.editorial_review.notes.day": {"en": "Publication date", "ar": "تاريخ النشر"},
+    "common.answer.field.editorial_review.notes.through": {"en": "Valid through", "ar": "آخر يوم للصلاحية"},
+    "common.answer.field.subjects": {"en": "Subject", "ar": "الموضوع"},
+    "common.answer.field.subjects.evidence_max_age_days": {"en": "Maximum evidence age (days)", "ar": "أقصى عمر للأدلة (بالأيام)"},
+    "common.answer.field.expected_revision": {"en": "Settings version", "ar": "إصدار الإعدادات"},
     # The header's space switcher (space_scope.js, Spaces S1-06).
     "spaces.switcher": {"en": "Space", "ar": "المساحة"},
     "spaces.personal": {"en": "My Space", "ar": "مساحتي"},
@@ -56,7 +101,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "spaces.refused.no_account_title": {"en": "No account here", "ar": "لا حساب هنا"},
     "spaces.refused.no_account_body": {
         "en": "This sign-in is not an account of this Kazma. Ask its admin for one, then sign in with it.",
-        "ar": "تسجيل الدخول هذا ليس حسابًا في كاظمه هذا. اطلب حسابًا من مسؤوله، ثم سجّل الدخول به.",
+        "ar": "تسجيل الدخول هذا ليس حسابًا في كاظمه هذه. اطلب حسابًا من مسؤولها، ثم سجّل الدخول به.",
     },
     "spaces.refused.no_space_title": {"en": "No space yet", "ar": "لا مساحة بعد"},
     "spaces.refused.no_space_body": {
@@ -81,14 +126,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "refused.role_title": {"en": "Not available to you", "ar": "غير متاح لك"},
     "refused.role_body": {
         "en": "This page is for the admin of this Kazma. Ask them if you need something here.",
-        "ar": "هذه الصفحة لمسؤول كاظمه هذا. اسأله إن احتجت شيئًا منها.",
+        "ar": "هذه الصفحة لمسؤول كاظمه هذه. اسأله إن احتجت شيئًا منها.",
     },
     # A page an operator may open, refused to a viewer (L4): it is not "the
     # admin's".
     "refused.role_body_operator": {
         "en": "Your sign-in can only view on this Kazma, and this page is for people who work in it. "
               "Ask the admin if you need it.",
-        "ar": "تسجيل دخولك على كاظمه هذا للاطلاع فقط، وهذه الصفحة لمن يعمل فيه. اسأل المسؤول إن احتجتها.",
+        "ar": "تسجيل دخولك على كاظمه هذه للاطلاع فقط، وهذه الصفحة لمن يعمل فيها. اسأل المسؤول إن احتجتها.",
     },
     # OAuth sign-ins (GitHub, Google, Microsoft): auth-guard.js kazmaSignInProblem
     # and kazmaSignInFailed word what the start and the callback answer.
@@ -118,7 +163,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "oauth.failed.identity_unavailable": {
         "en": "Kazma could not check your space just now, so nothing was kept. Start the sign-in again in a moment.",
-        "ar": "لم يتمكن كاظمه من التحقق من مساحتك الآن، فلم يُحفظ شيء. ابدأ تسجيل الدخول من جديد بعد قليل.",
+        "ar": "لم تتمكن كاظمه من التحقق من مساحتك الآن، فلم يُحفظ شيء. ابدأ تسجيل الدخول من جديد بعد قليل.",
     },
     "oauth.failed.denied": {
         "en": "The sign-in was cancelled at the provider.",
@@ -332,18 +377,18 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     # read tools): ide.git_policy's card-less forms, run by
     # safety.git_kazma_files. A read outside them goes to the card.
     "ide.git_needs_approval": {
-        "ar": "أمر Git هذا ليس من القراءات التي يشغّلها كاظمه دون موافقة، فهو يذهب إلى بطاقة الموافقة التي تعرض الأمر كما هو.",
+        "ar": "أمر Git هذا ليس من القراءات التي تشغّلها كاظمه دون موافقة، فهو يذهب إلى بطاقة الموافقة التي تعرض الأمر كما هو.",
         "en": "This git command is not a read Kazma runs without an approval, so it goes to the approval card, which shows the exact command.",
     },
     # A card-less read that fails: git's own error text stays in Kazma's
     # log (it can quote what a file holds), the reader gets these.
     # A save, patch or delete in Kazma's own install (safety/install_edits).
     "ide.install_change_refused": {
-        "ar": "{path} جزء من تثبيت كاظمه نفسه، فلا يغيّره المحرر. أجرِ التغيير في نسخة المطوّر الخاصة من المستودع ثم انشره. لم يتغيّر شيء.",
+        "ar": "{path} جزء من تثبيت كاظمه نفسها، فلا يغيّره المحرر. أجرِ التغيير في نسخة المطوّر الخاصة من المستودع ثم انشره. لم يتغيّر شيء.",
         "en": "{path} is part of Kazma's own install, so the editor does not change it. Make the change in the developer's own checkout, then deploy it. Nothing was changed.",
     },
     "ide.install_change_chat_only": {
-        "ar": "{path} جزء من تثبيت كاظمه نفسه. لا تُقبل تغييراته إلا ببطاقة خاصة في المحادثة، فلا يغيّره المحرر. اطلب التغيير في محادثة. لم يتغيّر شيء.",
+        "ar": "{path} جزء من تثبيت كاظمه نفسها. لا تُقبل تغييراته إلا ببطاقة خاصة في المحادثة، فلا يغيّره المحرر. اطلب التغيير في محادثة. لم يتغيّر شيء.",
         "en": "{path} is part of Kazma's own install. Changes to it are approved only on their own card in a chat, so the editor does not change it. Ask for the change in a chat. Nothing was changed.",
     },
     "ide.git_read_failed": {
@@ -795,7 +840,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "<strong>Compare</strong> two steps to see how messages, cost, model, and routing diverged.",
     },
     "replay.about_desc": {
-        "ar": "يلتقط كاظمه لقطة من حالة الوكيل بعد كل تكرار للإشراف. يمكنك من:",
+        "ar": "تلتقط كاظمه لقطة من حالة الوكيل بعد كل تكرار للإشراف. يمكنك من:",
         "en": "Kazma captures a snapshot of the agent's state after every supervisor iteration. This lets you:",
     },
     "replay.about_fork": {
@@ -807,7 +852,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Steps are stored in <code>snapshots.db</code> in the data folder and read straight from it. A step is saved after each supervisor iteration (in a long turn, the first twenty, then every tenth, and the last); each chat keeps its newest 50, and the daily clean-up deletes steps older than the retention period. Steps are not backed up and do not travel in a migration; deleting or forgetting a chat deletes its steps.",
     },
     "replay.about_restore": {
-        "ar": "<strong>استعادة</strong> المحادثة إلى أي خطوة: تُسترجع الأدوار اللاحقة من المحادثة ومما تذكّره كاظمه منها ومن خطواتها المحفوظة، وتتابع الرسالة التالية من تلك الخطوة. تُرفض الاستعادة ما دام دور يجري أو طلب موافقة ينتظر.",
+        "ar": "<strong>استعادة</strong> المحادثة إلى أي خطوة: تُسترجع الأدوار اللاحقة من المحادثة ومما تذكّرته كاظمه منها ومن خطواتها المحفوظة، وتتابع الرسالة التالية من تلك الخطوة. تُرفض الاستعادة ما دام دور يجري أو طلب موافقة ينتظر.",
         "en": "<strong>Restore</strong> the chat to any step: the later turns are taken back from the chat, from what Kazma remembered of them, and from its saved steps, and the next message continues from that step. A restore is refused while a turn runs or an approval is waiting.",
     },
     "replay.about_title": {
@@ -1059,7 +1104,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "No skill by that name, and no skill folder at that path in the skill folders.",
     },
     "skills.validate_refused.outside_skill_folders": {
-        "ar": "هذا المجلد خارج مجلدات المهارات التي يقرأها كاظمه.",
+        "ar": "هذا المجلد خارج مجلدات المهارات التي تقرأها كاظمه.",
         "en": "That folder is outside the skill folders Kazma reads.",
     },
     "skills.validate_refused.failed": {
@@ -1067,15 +1112,15 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "The check could not run.",
     },
     "skills.validate_state.verified": {
-        "ar": "موثّقة: يفعّلها كاظمه",
+        "ar": "موثّقة: تفعّلها كاظمه",
         "en": "Verified: Kazma activates it",
     },
     "skills.validate_state.unsigned": {
-        "ar": "غير موقّعة: يفعّلها كاظمه مع تحذير",
+        "ar": "غير موقّعة: تفعّلها كاظمه مع تحذير",
         "en": "Unsigned: Kazma activates it with a warning",
     },
     "skills.validate_state.refused": {
-        "ar": "مرفوضة: لن يفعّلها كاظمه",
+        "ar": "مرفوضة: لن تفعّلها كاظمه",
         "en": "Refused: Kazma will not activate it",
     },
     "skills.validate_state.built_in": {
@@ -1083,7 +1128,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "A built-in skill",
     },
     "skills.validate_state.unusable": {
-        "ar": "غير صالحة: لا يقرؤها كاظمه",
+        "ar": "غير صالحة: لا تقرؤها كاظمه",
         "en": "Unusable: Kazma cannot read it",
     },
     "skills.validate_btn": {
@@ -1131,7 +1176,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "WAV (uncompressed)",
     },
     "voice.master_help": {
-        "ar": "المفتاح الرئيسي لـ STT/TTS. المفاتيح من الإعدادات ← المزودون (نفس بطاقة OpenAI/Groq). هنا تختار كيف يسمع كاظمه ويتكلم — لا تضع Whisper كنموذج محادثة.",
+        "ar": "المفتاح الرئيسي لـ STT/TTS. المفاتيح من الإعدادات ← المزودون (نفس بطاقة OpenAI/Groq). هنا تختار كيف تسمع كاظمه وتتكلم — لا تضع Whisper كنموذج محادثة.",
         "en": "Master switch for STT/TTS. API keys come from Settings → Providers (the same OpenAI/Groq card). This tab only picks how Kazma hears and speaks — never set Whisper as the chat model.",
     },
     "voice.keys_help": {
@@ -1489,7 +1534,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Select a step first",
     },
     "replay.confirm_restore": {
-        "ar": "استعادة هذه المحادثة إلى الدور {turn}، الخطوة {step}؟ تُسترجع الأدوار اللاحقة: من المحادثة، ومما تذكّره كاظمه منها، ومن خطواتها المحفوظة. لا يُتراجع عن الملفات المكتوبة ولا الأوامر المنفذة ولا الرسائل المرسلة. استخدم التفريع للاحتفاظ بالأدوار اللاحقة.",
+        "ar": "استعادة هذه المحادثة إلى الدور {turn}، الخطوة {step}؟ تُسترجع الأدوار اللاحقة: من المحادثة، ومما تذكّرته كاظمه منها، ومن خطواتها المحفوظة. لا يُتراجع عن الملفات المكتوبة ولا الأوامر المنفذة ولا الرسائل المرسلة. استخدم التفريع للاحتفاظ بالأدوار اللاحقة.",
         "en": "Restore this chat to turn {turn}, step {step}? The later turns are taken back: from the chat, from what Kazma remembered of them, and from its saved steps. Files written, commands run and messages sent are not undone. Use Fork to keep the later turns.",
     },
     "replay.restore_failed": {
@@ -1997,7 +2042,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Voice output unavailable (TTS not configured) — silenced until /voice on.",
     },
     "voice.ui.openai_voice_stopped": {
-        "ar": "أوقفت OpenAI نماذج تحويل النص إلى كلام في 6 يناير 2027 ولا تقدّم بديلًا يستطيع كاظمه استخدامه، لذلك تُقرأ الردود الآن بـ {provider}. اختر مزوّد الكلام من الإعدادات ← الصوت.",
+        "ar": "أوقفت OpenAI نماذج تحويل النص إلى كلام في 6 يناير 2027 ولا تقدّم بديلًا تستطيع كاظمه استخدامه، لذلك تُقرأ الردود الآن بـ {provider}. اختر مزوّد الكلام من الإعدادات ← الصوت.",
         "en": "OpenAI stopped its text-to-speech models on 6 January 2027 and offers no replacement Kazma can use, so replies are read with {provider}. Choose a speech provider in Settings → Voice.",
     },
     "voice.ui.voice_replies_enabled": {
@@ -2223,7 +2268,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Remove {name}?",
     },
     "mcp.ui.remove_confirm_body": {
-        "ar": "يوقف كاظمه هذا الخادم وينسى إعداداته وأي مفاتيح محفوظة له.",
+        "ar": "تُوقف كاظمه هذا الخادم وتنسى إعداداته وأي مفاتيح محفوظة له.",
         "en": "Kazma stops this server and forgets its settings and any keys saved for it.",
     },
     "mcp.ui.remove_error": {
@@ -2439,7 +2484,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Network error — try again",
     },
     "mcp.command_hint": {
-        "ar": "الصق أمر <strong>التشغيل</strong> (عادةً <code>npx -y &lt;pkg&gt;</code>)، لا <code>npm install</code>. كثير من الوثائق تذكر <code>npm install</code> — ويحوّله كاظمه تلقائيًا إلى <code>npx -y</code>.",
+        "ar": "الصق أمر <strong>التشغيل</strong> (عادةً <code>npx -y &lt;pkg&gt;</code>)، لا <code>npm install</code>. كثير من الوثائق تذكر <code>npm install</code> — وتحوّله كاظمه تلقائيًا إلى <code>npx -y</code>.",
         "en": "Paste the <strong>run</strong> command (usually <code>npx -y &lt;pkg&gt;</code>), not <code>npm install</code>. Common docs say <code>npm install</code> — Kazma auto-rewrites that to <code>npx -y</code>.",
     },
     "mcp.bearer_placeholder": {

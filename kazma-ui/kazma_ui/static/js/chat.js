@@ -2728,8 +2728,7 @@
       .then(function(r) {
         if (!r.ok) {
           return r.json().catch(function() { return {}; }).then(function(body) {
-            var detail = (body && body.detail) || ('Upload failed (' + r.status + ')');
-            throw new Error(typeof detail === 'string' ? detail : 'Upload failed (' + r.status + ')');
+            throw new Error(window.kazmaErrorText(body, 'Upload failed (' + r.status + ')'));
           });
         }
         return r.json();

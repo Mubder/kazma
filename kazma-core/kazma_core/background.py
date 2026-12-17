@@ -55,8 +55,8 @@ _background: set[asyncio.Task[Any]] = set()
 #: Result: a silent 10s tax on every lifespan exit, which turned
 #: ``test_documents_api_phase8.py`` (17 tests) into a 170s file against a 180s
 #: cap and reported it as a HANG. Twelve consecutive CI runs failed on it, all
-#: reporting "0 failed", and the cause was recorded in KNOWN_GAPS as a vault
-#: tripwire that had already been reverted.
+#: reporting "0 failed", and the cause was first blamed on a vault tripwire
+#: that had already been reverted.
 #:
 #: A list someone must remember to update is the defect. Loops now declare
 #: themselves at spawn, so loop number five is handled by the code that

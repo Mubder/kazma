@@ -1199,7 +1199,7 @@ async def capture_after_supervisor(
 #: VACUUM only when this share of the file is free pages ...
 _VACUUM_FREE_RATIO = 0.25
 #: ... and at least this many bytes would come back. On the live install the
-#: daily VACUUM rewrote a 288 MB file to reclaim 0.0 % (KNOWN_GAPS), and a
+#: daily VACUUM rewrote a 288 MB file to reclaim 0.0 % (measured 2026-09-20), and a
 #: capture during it waited the busy timeout and was lost (TT-06).
 _VACUUM_MIN_FREE_BYTES = 8 * 1024 * 1024
 

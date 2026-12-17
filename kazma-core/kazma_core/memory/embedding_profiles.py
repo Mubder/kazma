@@ -126,7 +126,7 @@ EXPLANATION: dict[str, str] = {
            "somewhat fewer memories, most of all in Arabic, and shows more unrelated ones beside them. "
            "You can change it later in Settings → Memory → Model size; the memories kept by then are "
            "redone with the new model. {suggestion}"),
-    "ar": ("نموذج الذاكرة: يتذكّر كاظمه محادثاتك ويجد ما تدور حوله بنموذج يعمل على هذا الجهاز. القياسي "
+    "ar": ("نموذج الذاكرة: تتذكّر كاظمه محادثاتك وتجد ما تدور حوله بنموذج يعمل على هذا الجهاز. القياسي "
            "({standard_label}) يجد أكثر، بالإنجليزية وبالعربية، ويحتاج نحو {standard_ram} من الذاكرة "
            "العشوائية (RAM) وتنزيل {standard_disk}. والخفيف ({light_label}) يحتاج نحو {light_ram} من "
            "الذاكرة العشوائية وتنزيل {light_disk}، لكنه يجد ذكريات أقل قليلًا، ولا سيما بالعربية، "

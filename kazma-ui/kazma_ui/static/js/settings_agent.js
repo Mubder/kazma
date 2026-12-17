@@ -137,14 +137,14 @@
                 });
                 if (!resp.ok) {
                     const err = await resp.json().catch(function() { return {}; });
-                    showToast(_k('settings.agentjs.save_failed', 'Save failed: ') + (err.detail || resp.status), 'error');
+                    showToast(_k('settings.agentjs.save_failed', 'Save failed: ') + window.kazmaErrorText(err, resp.status), 'error');
                     this.saving = false;
                     return;
                 }
                 // A 200 that says {"ok": false} is a refusal too (KB-S10).
                 const saved = await resp.json().catch(function() { return {}; });
                 if (saved && (saved.ok === false || saved.status === 'error')) {
-                    showToast(_k('settings.agentjs.save_failed', 'Save failed: ') + (saved.error || saved.detail || resp.status), 'error');
+                    showToast(_k('settings.agentjs.save_failed', 'Save failed: ') + window.kazmaErrorText(saved, resp.status), 'error');
                     this.saving = false;
                     return;
                 }
@@ -862,7 +862,7 @@
                 } else if (data.status === 'restart_first') {
                     showToast(this.embedderRestartFirstText(data), 'error');
                 } else {
-                    showToast(data.detail || _k('settings.agentjs.failed_to_start_rebuild', 'Failed to start rebuild'), 'error');
+                    showToast(window.kazmaErrorText(data, _k('settings.agentjs.failed_to_start_rebuild', 'Failed to start rebuild')), 'error');
                 }
             } catch (e) {
                 showToast(_k('settings.agentjs.rebuild_failed_to_start', 'Rebuild failed to start: ') + e.message, 'error');
@@ -1093,7 +1093,7 @@
                     let detail = 'Save failed';
                     try {
                         const err = await resp.json();
-                        detail = err.detail || detail;
+                        detail = window.kazmaErrorText(err, detail);
                     } catch (e0) { /* non-JSON body */ }
                     showToast(detail, 'error');
                     this.cronTzSaving = false;
@@ -1102,7 +1102,7 @@
                 // A 200 that says {"ok": false} is a refusal too (KB-S10).
                 const saved = await resp.json().catch(function() { return {}; });
                 if (saved && (saved.ok === false || saved.status === 'error')) {
-                    showToast(saved.error || saved.detail || window.t('settings.cron_tz_save_failed'), 'error');
+                    showToast(window.kazmaErrorText(saved, window.t('settings.cron_tz_save_failed')), 'error');
                     this.cronTzSaving = false;
                     return;
                 }
