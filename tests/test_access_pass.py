@@ -711,7 +711,9 @@ def test_a_slow_read_holds_a_few_members_and_no_stranger(app, team) -> None:
     from concurrent.futures import ThreadPoolExecutor
 
     _turn_on(read=False)
-    team.takes = 4.0
+    # A read long enough that "waited for it" and "did not wait" are seconds
+    # apart: on a loaded CI runner, scheduling 30 threads alone passed 1 s.
+    team.takes = 8.0
     token = Headers(_through(_pass()))
     sara = next(a["id"] for a in identity.list_accounts() if a["name"] == "sara")
 
@@ -726,10 +728,10 @@ def test_a_slow_read_holds_a_few_members_and_no_stranger(app, team) -> None:
         waiting = [pool.submit(_timed, member) for _ in range(20)]
         passing = [pool.submit(_timed, lambda: member_gate.asked(token)) for _ in range(10)]
         members, strangers = [one.result() for one in waiting], [one.result() for one in passing]
-    slow = [took for took, _ in members if took > 1.0]
+    slow = [took for took, _ in members if took > 2.0]
     assert len(slow) <= 4, f"{len(slow)} requests waited on one read"
-    assert all(took < 3.8 for took, _ in members), "a member waited for all of it"
-    assert all(took < 1.0 and got.code == "pass_unavailable" for took, got in strangers), "a stranger waited"
+    assert all(took < 7.5 for took, _ in members), "a member waited for all of it"
+    assert all(took < 2.0 and got.code == "pass_unavailable" for took, got in strangers), "a stranger waited"
     assert {code for _, code in members} <= {"answered", "pass_unavailable"}
     assert len(team.asked) == 1
 
