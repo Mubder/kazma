@@ -54,6 +54,7 @@ __all__ = [
     "Binding",
     "SpaceRefused",
     "account_of",
+    "admit_member",
     "bound_to",
     "member_space_ids",
     "must_name_its_space",
@@ -167,6 +168,9 @@ def space_for_socket(principal: dict[str, Any] | None, websocket: Any) -> Bindin
     named = named_space(websocket.headers, websocket.query_params)
     try:
         binding = space_for_request(principal, named, legacy_tenant=legacy, needs_space=True)
+        # What a member needs besides their session (``member_gate``): the
+        # middleware that asks it is HTTP only, like the feature check below.
+        admit_member(binding.asker, "WEBSOCKET", str(websocket.url.path))
         # The tenant middleware is HTTP only: a socket of a feature the
         # person has not got is refused here (Spaces S2-11).
         refused = _socket_feature_refusal(str(websocket.url.path), binding)
@@ -181,6 +185,18 @@ def space_for_socket(principal: dict[str, Any] | None, websocket: Any) -> Bindin
             ) from None
         logger.warning("[spaces] the identity store is unreadable; the socket runs with no asker bound")
         return Binding(space_id=legacy, asker=None)
+
+
+def admit_member(asker: str | None, method: str, path: str) -> None:
+    """Raise :class:`SpaceRefused` when ``member_gate`` says *asker*'s
+    request is not answered yet (a second factor still to set up). Blocking
+    (the identity store); no read unless Spaces is enforced."""
+    from kazma_ui.member_gate import GateRefused, admit
+
+    try:
+        admit(asker, method, path)
+    except GateRefused as refused:
+        raise SpaceRefused(refused.code, refused.status, refused.message) from None
 
 
 def _socket_feature_refusal(path: str, binding: Binding) -> str | None:

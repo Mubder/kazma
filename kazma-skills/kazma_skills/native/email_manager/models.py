@@ -81,6 +81,17 @@ class ListQuery:
     unread_only: bool = False
 
 
+class ProviderRefused(RuntimeError):
+    """The mail provider answered that it did not take the request (an HTTP
+    4xx): nothing was sent. A 5xx, or no answer, says nothing about that and
+    stays a plain error."""
+
+
+class SignInLost(ProviderRefused):
+    """The provider no longer takes the account's sign-in and it could not be
+    renewed, so the request was not taken either."""
+
+
 @dataclass
 class SendRequest:
     action: SendAction = "send"

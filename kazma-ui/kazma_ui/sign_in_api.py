@@ -33,14 +33,22 @@ People (the admin's, once Spaces is enforced: 409 ``spaces_off`` before):
   a token (``session_only``), and never the admin's own
   (``own_in_my_account``: that needs their code, in My account);
 * ``GET /api/people/invitations``, ``POST /api/people/invitations``
-  (``{"name", "hours"}``: the link is answered once), ``POST
-  /api/people/invitations/{invitation_id}/revoke``.
+  (``{"name", "hours", "email", "language"}``: the link is answered once;
+  with an email Kazma sends it, ``kazma_ui.invitation_mail``, and the answer
+  says how that went), ``POST /api/people/invitations/{invitation_id}/resend``
+  (new links, mailed again) and ``POST
+  /api/people/invitations/{invitation_id}/revoke``. Kazma mails as the owner,
+  so only a signed-in admin's session makes or sends one by email, never the
+  install's secret or a token (``session_only``): the press is the approval;
+* ``PUT /api/people/{account_id}/email`` (``{"email"}``): a person's email,
+  which signs them in as their name does; recorded, and they are told.
 
 Open (before sign-in): ``POST /api/invitations/lookup`` -- ``{"token"}``:
-whether the link is open, and the name it suggests; ``POST
-/api/invitations/accept`` -- ``{"token", "name", "password"}``: the invited
-person's account and personal space (``spaces.invitations.accept``). Both
-rate limited. The link is ``/invite#<token>``: the token rides after the
+whether the link is open, the name it suggests and whom it is for (masked);
+``POST /api/invitations/accept`` -- ``{"token", "name", "password"}``: the
+invited person's account and personal space (``spaces.invitations.accept``);
+``"second_factor"`` in its answer says the account sets one up before
+anything else answers it (``kazma_ui.member_gate``). Both rate limited. The link is ``/invite#<token>``: the token rides after the
 ``#``, which a browser never sends, so no server or access log sees it.
 """
 
@@ -124,12 +132,31 @@ def _reset_refusal(principal: dict[str, Any], account_id: str, by: str) -> JSONR
     return None
 
 
+def _person_at_the_page(request: Request) -> bool:
+    """Whether the caller is a person signed in at a page: what an act done
+    in their name needs (a mail from the owner's account). The install's
+    secret and every token are keys a program holds."""
+    return (auth.get_request_principal(request) or {}).get("source") == "session"
+
+
 def _label_of(account_id: str) -> str:
     """The name an authenticator app shows: the person's name on Kazma."""
     from kazma_core.spaces import identity
 
     account = (identity.read_registry()["accounts"].get(account_id) or {})
     return f"{account.get('name') or account_id}"
+
+
+def _kept_of(account_id: str) -> dict[str, Any]:
+    """What My account says of the caller's sign-in besides the factor: their
+    email, masked, and whether their account must have a second factor (it
+    was made by an email invitation)."""
+    from kazma_core.spaces import identity
+    from kazma_core.spaces.emails import masked_email
+
+    account = identity.read_registry()["accounts"].get(account_id) or {}
+    return {"email": masked_email(account.get("email")),
+            "required": account.get(people.SECOND_FACTOR_REQUIRED) is True}
 
 
 def _person_sign_in(account_id: str) -> dict[str, Any]:
@@ -191,6 +218,7 @@ def create_sign_in_router() -> APIRouter:
             owner = account == OWNER_ACCOUNT_ID
             held["auto_login_here"] = owner and not auth.everyone_signs_in()
             held["install_secret"] = owner
+            held.update(_kept_of(account))
         except (second_factor.SecondFactorUnavailable, IdentityUnavailable):
             return _unavailable()
         return JSONResponse({"ok": True, **held})
@@ -342,29 +370,81 @@ def create_sign_in_router() -> APIRouter:
         if (refused := _admin_refused(request)) is not None:
             return refused
         return JSONResponse({"ok": True, "invitations": invitations.list_invitations(),
-                             "hours": invitations.HOURS})
+                             "hours": invitations.HOURS, "default_hours": invitations.DEFAULT_HOURS})
 
     def _invite(request: Request, body: dict[str, Any]) -> JSONResponse:
         if (refused := _admin_refused(request)) is not None:
             return refused
         by = space_binding.account_of(auth.get_request_principal(request)) or ""
+        email = str(body.get("email") or "").strip()
+        if email and not _person_at_the_page(request):
+            return JSONResponse({"ok": False, "error": "session_only"}, status_code=403)
         try:
             made = invitations.create(by=by, name=str(body.get("name") or ""),
-                                      hours=body.get("hours") or invitations.HOURS)
+                                      hours=body.get("hours") or invitations.DEFAULT_HOURS,
+                                      email=email, language=str(body.get("language") or ""))
+            # The invitation is there whatever becomes of its mail.
+            mail = _mailed(made["id"], by) if email else None
         except people.PeopleRefused as exc:
             return _refused(exc)
         except IdentityUnavailable:
             return _unavailable()
         # After the '#': a browser never sends it, so no log holds the token
         # (the review of S4-02, item 6).
-        return JSONResponse({"ok": True, "invitation": made, "path": f"/invite#{made['token']}"})
+        return JSONResponse({"ok": True, "invitation": made, "path": f"/invite#{made['token']}",
+                             **({"mail": mail} if mail else {})})
 
-    @router.post("/api/people/invitations")
+    def _mailed(invitation_id: str, by: str) -> dict[str, Any]:
+        from kazma_ui.invitation_mail import deliver
+
+        return deliver(invitation_id, by=by)
+
+    @router.post("/api/people/invitations",
+                 dependencies=[Depends(rate_limit("invitation_made", 20))])
     async def make_invitation(request: Request) -> JSONResponse:
         body = await _body(request)
         if body is None:
             return invalid_json_response()
         return await asyncio.to_thread(_invite, request, body)
+
+    @router.post("/api/people/invitations/{invitation_id}/resend",
+                 dependencies=[Depends(rate_limit("invitation_made", 20))])
+    def resend_invitation(invitation_id: str, request: Request) -> JSONResponse:
+        """Mail an invitation again, with new links: the admin's own press,
+        the only way a second mail is ever sent."""
+        if (refused := _admin_refused(request)) is not None:
+            return refused
+        if not _person_at_the_page(request):
+            return JSONResponse({"ok": False, "error": "session_only"}, status_code=403)
+        by = space_binding.account_of(auth.get_request_principal(request)) or ""
+        from kazma_ui.invitation_mail import deliver
+
+        try:
+            mail = deliver(invitation_id, by=by, again=True)
+        except people.PeopleRefused as exc:
+            return _refused(exc)
+        except IdentityUnavailable:
+            return _unavailable()
+        return JSONResponse({"ok": True, "path": f"/invite#{mail.pop('shown')}", "mail": mail})
+
+    def _set_email(request: Request, account_id: str, body: dict[str, Any]) -> JSONResponse:
+        if (refused := _admin_refused(request)) is not None:
+            return refused
+        by = space_binding.account_of(auth.get_request_principal(request)) or ""
+        try:
+            kept = people.set_email(account_id, body.get("email"), by=by)
+        except people.PeopleRefused as exc:
+            return _refused(exc)
+        except IdentityUnavailable:
+            return _unavailable()
+        return JSONResponse({"ok": True, "email": kept})
+
+    @router.put("/api/people/{account_id}/email")
+    async def set_person_email(account_id: str, request: Request) -> JSONResponse:
+        body = await _body(request)
+        if body is None:
+            return invalid_json_response()
+        return await asyncio.to_thread(_set_email, request, account_id, body)
 
     @router.post("/api/people/invitations/{invitation_id}/revoke")
     def revoke_invitation(invitation_id: str, request: Request) -> JSONResponse:
@@ -393,7 +473,9 @@ def create_sign_in_router() -> APIRouter:
             return _unavailable()
         if not found:
             return closed
-        return JSONResponse({"ok": True, "name": str(found.get("name") or "")})
+        return JSONResponse({"ok": True, "name": str(found.get("name") or ""),
+                             "email": str(found.get("email") or ""),
+                             "language": str(found.get("language") or "")})
 
     @router.post("/api/invitations/lookup",
                  dependencies=[Depends(rate_limit("invitation", 10, per_address=True))])
@@ -424,7 +506,8 @@ def create_sign_in_router() -> APIRouter:
             set_language(str(made.get("id") or ""), current_language())
         except (IdentityError, IdentityUnavailable):
             logger.warning("[invitations] the new account's language was not kept", exc_info=True)
-        return JSONResponse({"ok": True, "name": str(made.get("name") or "")})
+        return JSONResponse({"ok": True, "name": str(made.get("name") or ""),
+                             "second_factor": bool(made.get("second_factor_required"))})
 
     @router.post("/api/invitations/accept",
                  dependencies=[Depends(rate_limit("invitation", 10, per_address=True))])

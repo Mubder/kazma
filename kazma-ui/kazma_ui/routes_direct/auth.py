@@ -375,12 +375,15 @@ def register_auth_routes(self: Any) -> None:
     _LOGIN_WINDOW_S = 300.0
     _LOGIN_MAX_FAILS = 10
 
-    def _is_account(name: str) -> bool:
-        """Whether *name* is a local account. Blocking (the identity store);
-        a store that cannot answer says no (the decoy table counts it)."""
+    def _account_name(typed: str) -> str:
+        """The name of the local account *typed* (a name, or an account's
+        email) signs in to, in lower case, or "" for none. Blocking (the
+        identity store); a store that cannot answer says none (the decoy
+        table counts it)."""
         from kazma_core.security.platform_rbac import get_user
 
-        return get_user(name) is not None
+        user = get_user(typed)
+        return user.username.lower()[:200] if user is not None else ""
 
     def _too_many() -> Response:
         return _JSONResponse(
@@ -522,24 +525,29 @@ def register_auth_routes(self: Any) -> None:
         # (2026-12).
         from kazma_core.spaces.scope import spaces_enforced
 
+        # The window is the typed word's, not the account's: an account's name
+        # and its email each have one. Counted together, a window filled with
+        # a name's failures would pause the one email that is the same
+        # person's at once, and so say whose it is.
         account_key = named if named and spaces_enforced() else ""
+        account_name = ""  # whose it is, once it is an account's
         account_slot: tuple[dict[str, list[float]], str] | None = None
         if account_key:
-            real = await asyncio.to_thread(_is_account, account_key)
-            table = _login_failures_account if real else _login_failures_unknown
+            account_name = await asyncio.to_thread(_account_name, account_key)
+            table = _login_failures_account if account_name else _login_failures_unknown
             account_recent = _reserve(table, account_key, now, ACCOUNT_WINDOW_S, name="account")
             if len(account_recent) >= ACCOUNT_MAX_FAILS and not await asyncio.to_thread(
-                    _known_address, account_key, client_ip):
+                    _known_address, account_name or account_key, client_ip):
                 logger.warning("[auth] sign-ins to one account paused after %d failures (from %s)",
                                len(account_recent), client_ip)
                 _release(_login_failures, client_ip, now)
                 _release(_login_failures_user, user_key, now)
-                if _tell_paused_once(_paused_told, account_key, now):
-                    await asyncio.to_thread(_note_paused, account_key)
+                if _tell_paused_once(_paused_told, account_name or account_key, now):
+                    await asyncio.to_thread(_note_paused, account_name or account_key)
                 return _too_many()
             account_recent.append(now)
             account_slot = (table, account_key)
-            if not real:
+            if not account_name:
                 account_key = ""  # nothing of a name with no account is kept or released
 
         # Path A: multi-user local username + password (Phase 4.4). Off the
@@ -621,7 +629,7 @@ def register_auth_routes(self: Any) -> None:
             # This attempt did not fail; an address it signs in from passes
             # the account's pause (S4-02).
             _release(_login_failures_account, account_key, now)
-            await asyncio.to_thread(_remember_address, account_key, client_ip)
+            await asyncio.to_thread(_remember_address, account_name, client_ip)
 
         resp = _JSONResponse({
             "status": "ok",

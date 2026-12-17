@@ -497,26 +497,33 @@ def _update_users(change: Any) -> list[dict[str, Any]]:
         raise PlatformUsersUnavailable(f"the platform users are unreadable: {exc}") from exc
 
 
+def _platform_user(u: dict[str, Any]) -> PlatformUser:
+    return PlatformUser(
+        user_id=str(u.get("user_id") or u.get("username") or ""),
+        username=str(u.get("username") or ""),
+        role=str(u.get("role") or "operator"),
+        enabled=bool(u.get("enabled", True)),
+        meta=dict(u.get("meta") or {}),
+    )
+
+
 def list_users() -> list[PlatformUser]:
-    out: list[PlatformUser] = []
-    for u in _users_for_sign_in():
-        out.append(
-            PlatformUser(
-                user_id=str(u.get("user_id") or u.get("username") or ""),
-                username=str(u.get("username") or ""),
-                role=str(u.get("role") or "operator"),
-                enabled=bool(u.get("enabled", True)),
-                meta=dict(u.get("meta") or {}),
-            )
-        )
-    return out
+    return [_platform_user(u) for u in _users_for_sign_in()]
+
+
+def _signs_in_as(user: dict[str, Any], typed: str) -> bool:
+    """Whether *typed* is a sign-in name of *user*: their name, or the email
+    their account keeps (an email invitation's). The one rule: the password's
+    check and the counting of its failures both ask it. No two accounts share
+    a name or an email (``identity._check``)."""
+    wanted = typed.lower()
+    return bool(wanted) and wanted in (str(user.get("username", "")).lower(), str(user.get("email") or ""))
 
 
 def get_user(username: str) -> PlatformUser | None:
-    for u in list_users():
-        if u.username.lower() == username.lower():
-            return u
-    return None
+    """The user *username* -- a name, or the email an account keeps -- signs
+    in to, or None. Blocking (the identity store)."""
+    return next((_platform_user(u) for u in _users_for_sign_in() if _signs_in_as(u, username)), None)
 
 
 def create_local_user(
@@ -600,7 +607,7 @@ def authenticate_local_user(username: str, password: str) -> PlatformUser | None
     (:func:`_spend_the_rest`).
     """
     for u in _users_for_sign_in():
-        if str(u.get("username", "")).lower() != username.lower():
+        if not _signs_in_as(u, username):
             continue
         if not u.get("enabled", True):
             _verify_password(password, _DUMMY_PASSWORD_HASH)
@@ -621,7 +628,7 @@ def authenticate_local_user(username: str, password: str) -> PlatformUser | None
                                 str(candidate.get("user_id") or "")
                                 == str(u.get("user_id") or "")
                                 and str(candidate.get("username", "")).lower()
-                                == username.lower()
+                                == str(u.get("username", "")).lower()
                                 # Still the hash that was just verified: a
                                 # password changed meanwhile is kept.
                                 and str(candidate.get("password_hash") or "") == stored
@@ -633,7 +640,7 @@ def authenticate_local_user(username: str, password: str) -> PlatformUser | None
                         "[platform_rbac] upgraded password hash to "
                         "%d iterations for username=%s",
                         _PBKDF2_ITERATIONS,
-                        username,
+                        u.get("username"),
                     )
                 except Exception:
                     logger.debug(

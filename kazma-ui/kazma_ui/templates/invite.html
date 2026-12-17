@@ -93,7 +93,10 @@
     <div id="err" class="login-error" role="alert"></div>
     <p id="invite-checking">{{ t('invite.checking') }}</p>
     <div id="invite-open" hidden>
-      <p>{{ t('invite.blurb') }}</p>
+      {# An invitation by email says whom it is for, masked: the address
+         itself is never sent to this page. #}
+      <p id="invite-for" hidden></p>
+      <p id="invite-blurb">{{ t('invite.blurb') }}</p>
       <form id="inviteForm" autocomplete="on">
         <label for="name">{{ t('invite.name') }}</label>
         <input id="name" class="form-input" name="username" type="text" autocomplete="username" maxlength="64" translate="no" required>
@@ -105,7 +108,7 @@
       </form>
     </div>
     <div id="invite-done" hidden>
-      <p>{{ t('invite.done') }}</p>
+      <p id="invite-done-text">{{ t('invite.done') }}</p>
       <a class="btn btn-primary login-submit" href="/login" id="invite-sign-in">{{ t('invite.sign_in') }}</a>
     </div>
     <div id="invite-closed-block" hidden>
@@ -128,6 +131,8 @@
         weak_password: {{ t('invite.err_weak_password') | tojson }},
         bad_name: {{ t('invite.err_bad_name') | tojson }},
         name_taken: {{ t('invite.err_name_taken') | tojson }},
+        name_is_email: {{ t('invite.err_name_is_email') | tojson }},
+        email_taken: {{ t('invite.err_email_taken') | tojson }},
         preconditions_missing: {{ t('invite.err_not_ready') | tojson }},
         spaces_off: {{ t('invite.closed') | tojson }},
         failed: {{ t('invite.err_failed') | tojson }}
@@ -168,6 +173,20 @@
             show('invite-closed-block');
             return;
           }
+          // The invitation's own language, for a reader who chose none.
+          // Once, and only where the choice can be kept (no loop of reloads).
+          if (got.data.language && got.data.language !== document.documentElement.lang && !kept.fields.once
+              && navigator.cookieEnabled && !/(?:^|;\s*)kazma-lang=/.test(document.cookie)) {
+            try { window.history.replaceState(null, '', '/invite#' + encodeURIComponent(token)); } catch (_) {}
+            window.kazmaSignInLanguage.switchTo(got.data.language, { once: true }, false);
+            return;
+          }
+          if (got.data.email) {
+            var who = document.getElementById('invite-for');
+            who.textContent = {{ t('invite.for_email') | tojson }}.replace('{email}', '\u2066' + got.data.email + '\u2069');
+            who.hidden = false;
+            document.getElementById('invite-blurb').textContent = {{ t('invite.blurb_email') | tojson }};
+          }
           document.getElementById('name').value = String(kept.fields.name || got.data.name || '');
           show('invite-open');
           if (kept.lost) {
@@ -194,6 +213,17 @@
             say(words[got.data.error] || words.failed);
             btn.disabled = false;
             return;
+          }
+          if (got.data.second_factor) {
+            // Signed in with what was just typed, through the sign-in every
+            // account uses, and on to the second factor: until it is on,
+            // nothing else answers this account.
+            document.getElementById('invite-done-text').textContent = {{ t('invite.done_email') | tojson }};
+            var signed = await fetch('/api/auth/login', {
+              method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ username: got.data.name, password: password })
+            });
+            if (signed.ok) { window.location.href = '/second-factor'; return; }
           }
           show('invite-done');
         } catch (ex) {

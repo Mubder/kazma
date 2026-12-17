@@ -921,6 +921,7 @@ SENSITIVE_PREFIXES: tuple[str, ...] = (
     "/x",
     "/documents",
     "/scheduled",
+    "/second-factor",  # a signed-in member sets theirs up here (member_gate)
     "/health/details",  # leaks model/provider/MCP names (audit L-1)
 )
 
@@ -2225,11 +2226,37 @@ def _space_refusal(
     from kazma_ui.refusal_page import space_refusal_page
 
     path = judged_path(request)
+    if code == "second_factor_setup" and _answers_with_page(request):
+        # The one page that answers them until their second factor is on.
+        from fastapi.responses import RedirectResponse
+
+        from kazma_ui.member_gate import SECOND_FACTOR_PAGE
+
+        return RedirectResponse(SECOND_FACTOR_PAGE, status_code=303, headers={"Cache-Control": "no-store"})
     if _answers_with_page(request):
         here = f"{path}?{request.url.query}" if request.url.query else path
         return space_refusal_page(code, status_code, own_space=own_space, here=here, headers=headers)
     return JSONResponse({"ok": False, "error": error, "code": code},
                         status_code=status_code, headers=headers)
+
+
+def _bound_request(request: Request, principal: dict[str, Any] | None, named: str | None,
+                   tenant_id: str, route_scope: str | None) -> Any:
+    """The space and asker of *request* (``space_binding.space_for_request``),
+    then what a member needs besides their session
+    (``space_binding.admit_member``), asked of every route but the open ones.
+    Raises ``SpaceRefused`` or ``IdentityUnavailable``. Blocking."""
+    from kazma_ui import space_binding
+
+    path = judged_path(request)
+    open_route = route_scope == "open"
+    binding = space_binding.space_for_request(
+        principal, named, legacy_tenant=tenant_id,
+        needs_space=space_binding.must_name_its_space(request.method, path, route_scope),
+        open_route=open_route)
+    if not open_route:
+        space_binding.admit_member(binding.asker, request.method, path)
+    return binding
 
 
 def _connecting_here(request: Request) -> contextlib.AbstractContextManager[None]:
@@ -2366,15 +2393,7 @@ def create_tenant_middleware() -> Callable[[Request, Callable[[Request], Awaitab
         if principal is not None or named is not None:
             try:
                 binding = await asyncio.to_thread(
-                    space_binding.space_for_request,
-                    principal,
-                    named,
-                    legacy_tenant=tenant_id,
-                    needs_space=space_binding.must_name_its_space(
-                        request.method, judged_path(request), route_scope,
-                    ),
-                    open_route=route_scope == "open",
-                )
+                    _bound_request, request, principal, named, tenant_id, route_scope)
                 tenant_id, asker = binding.space_id, binding.asker
             except space_binding.SpaceRefused as refused:
                 own = await asyncio.to_thread(_own_space_for_page, request, principal)

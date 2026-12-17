@@ -93,6 +93,14 @@
                     { when: when }),
             };
         }
+        if (notice.kind === 'email_set') {
+            return {
+                title: say('sign_in.notice_email_title', 'Your email was changed'),
+                message: say('sign_in.notice_email_body',
+                    'On {when}, the admin set or took away the email you can sign in with. If you did not expect this, tell them.',
+                    { when: when }),
+            };
+        }
         if (notice.kind === 'second_factor_paused') {
             return {
                 title: say('sign_in.notice_codes_paused_title', 'Wrong codes paused your second factor'),
@@ -141,11 +149,26 @@
         }
     }
 
+    // A person with no second factor is asked to add one, once in each tab
+    // (a toast, not a dialog: nothing waits for an answer).
+    function askForSecondFactor() {
+        const KEY = 'kazma.asked2fa';
+        try {
+            if (window.sessionStorage.getItem(KEY) === meta('kazma-account')) return;
+            window.sessionStorage.setItem(KEY, meta('kazma-account'));
+        } catch (e) { return; }  // nowhere to remember it was asked
+        if (window.showToast) {
+            window.showToast(say('sign_in.ask_body',
+                'Your account has no second factor: a password alone opens it. Add one in My account. It takes a minute.'), 'info', 12000);
+        }
+    }
+
     async function tell() {
         if (!meta('kazma-spaces-enforced') || !meta('kazma-account')) return;
         if (typeof window.kazmaGetJson !== 'function') return;
         const data = await window.kazmaGetJson('/api/account/notices');
         const notices = data && Array.isArray(data.notices) ? data.notices : [];
+        if (data && data.ask_second_factor) askForSecondFactor();
         if (!notices.length) return;
         let through = 0;
         for (const notice of notices) {

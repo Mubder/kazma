@@ -610,6 +610,14 @@ def register_misc_routes(self: Any) -> None:
             {},
             headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
         )
+    @self.app.get("/second-factor", response_class=HTMLResponse)
+    def _second_factor_page(request: Request) -> HTMLResponse:
+        """Where a member who must have a second factor sets it up, at the
+        join and after a reset: the one page that answers them until it is on
+        (``kazma_ui.member_gate``). Anyone else signed in may open it; theirs
+        is turned on and off in My account."""
+        return self.templates.TemplateResponse(
+            request, "second_factor.html", {}, headers={"Cache-Control": "no-store"})
     @self.app.websocket("/ws/dashboard")
     async def ws_dashboard(websocket: WebSocket) -> None:
         from kazma_ui.auth import principal_allows, websocket_principal

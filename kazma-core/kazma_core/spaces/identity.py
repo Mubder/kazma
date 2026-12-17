@@ -446,6 +446,7 @@ def _check(reg: dict[str, Any]) -> None:
         if name in names:
             raise IdentityError("name_taken", f"the name {account_.get('name')!r} is taken")
         names[name] = account_id
+    _check_emails(reg, names)
     owner = reg["accounts"].get(OWNER_ACCOUNT_ID) or {"role": ""}
     if not _is_admin_account(owner) or not owner.get("enabled", True):
         raise IdentityError("owner_required", "the owner's account stays an enabled admin")
@@ -499,6 +500,27 @@ def _check(reg: dict[str, Any]) -> None:
 
 
 #: The chat apps a link names (``spaces.chat_links.PLATFORMS``).
+def _check_emails(reg: dict[str, Any], names: Mapping[str, str]) -> None:
+    """An email is one account's, kept in its one spelling, and a sign-in
+    name like the account's name: no other account is called by it. *names*:
+    each name in lower case, and whose it is. The refusal never carries the
+    address."""
+    from kazma_core.spaces.emails import email_or_none
+
+    held: set[str] = set()
+    for account_id, account_ in reg["accounts"].items():
+        email = account_.get("email") or ""
+        if not email:
+            continue
+        if email_or_none(email) != email:
+            raise IdentityError("bad_email", f"the email kept for {account_id!r} is not an address")
+        if email in held:
+            raise IdentityError("email_taken", "another account has that email")
+        if names.get(email, account_id) != account_id:
+            raise IdentityError("email_taken", "another account signs in with that as its name")
+        held.add(email)
+
+
 _LINK_PLATFORMS = ("telegram", "discord", "slack", "whatsapp")
 
 
@@ -1050,6 +1072,9 @@ def _local_user_from_account(account_: dict[str, Any]) -> dict[str, Any]:
         "role": str(account_.get("legacy_role") or "operator"),
         "enabled": bool(account_.get("enabled", True)),
         "meta": dict(account_.get("meta") or {}),
+        # Their other sign-in name (an invitation's), read by the sign-in
+        # and never written back from here (:data:`_LOCAL_USER_FIELDS`).
+        **({"email": str(account_["email"])} if account_.get("email") else {}),
     }
 
 

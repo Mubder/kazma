@@ -7,6 +7,7 @@ from __future__ import annotations
 TRANSLATIONS: dict[str, dict[str, str]] = {
     # ── The sign-in page's code step ──────────────────────────────────────
     "login.code": {"en": "Code", "ar": "الرمز"},
+    "login.name_or_email": {"en": "Name or email", "ar": "الاسم أو البريد الإلكتروني"},
     "login.code_help": {
         "en": "Enter the code from your authenticator app, or one of your recovery codes.",
         "ar": "أدخل الرمز من تطبيق المصادقة، أو أحد رموز الاسترداد.",
@@ -61,6 +62,66 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "كاظمه هذا غير جاهز لشخص جديد بعد. اسأل من دعاك.",
     },
     "invite.err_failed": {"en": "That did not work. Try again.", "ar": "لم ينجح ذلك. حاول مرة أخرى."},
+    "invite.for_email": {"en": "This invitation is for {email}", "ar": "هذه الدعوة موجّهة إلى {email}"},
+    "invite.blurb_email": {
+        "en": "Choose a name and a password. After that you set up an authenticator app, and your account is "
+              "ready. You sign in with your name or this email.",
+        "ar": "اختر اسمًا وكلمة مرور، ثم أعدّ تطبيق مصادقة، فيصبح حسابك جاهزًا. "
+              "تسجّل الدخول باسمك أو بهذا البريد.",
+    },
+    "invite.done_email": {
+        "en": "Your account is made. Sign in with the name and password you chose to set up your second factor.",
+        "ar": "أُنشئ حسابك. سجّل الدخول بالاسم وكلمة المرور اللذين اخترتهما لإعداد عامل التحقق الثاني.",
+    },
+    "invite.err_email_taken": {
+        "en": "This email has an account on this Kazma already. Sign in instead.",
+        "ar": "لهذا البريد حساب على كاظمه هذا بالفعل. سجّل الدخول بدلًا من ذلك.",
+    },
+    "invite.err_name_is_email": {
+        "en": "Choose a name, not an email. Other people may see your name.",
+        "ar": "اختر اسمًا لا بريدًا إلكترونيًا، فقد يرى الآخرون اسمك.",
+    },
+
+    # ── The mail an invitation goes out in (invitation_mail.py) ───────────
+    "invite_mail.subject": {"en": "You're invited to Kazma", "ar": "أنت مدعو إلى كاظمه"},
+    "invite_mail.intro": {
+        "en": "You're invited to join Kazma, a personal AI assistant.",
+        "ar": "أنت مدعو إلى الانضمام إلى كاظمه، المساعد الشخصي الذكي.",
+    },
+    "invite_mail.steps": {
+        "en": "Open the link and choose a name and a password. Then set up an authenticator app on your phone. "
+              "If you are asked for an email address on the way, use the one this mail came to.",
+        "ar": "افتح الرابط واختر اسمًا وكلمة مرور، ثم أعدّ تطبيق مصادقة على هاتفك. "
+              "إن طُلب منك بريد إلكتروني في الطريق، فاستخدم العنوان الذي وصلتك عليه هذه الرسالة.",
+    },
+    "invite_mail.join": {"en": "Join Kazma", "ar": "انضم إلى كاظمه"},
+    "invite_mail.lasts.one": {"en": "The link works once, for 1 hour.", "ar": "يعمل الرابط مرة واحدة، لمدة ساعة واحدة."},
+    "invite_mail.lasts.two": {"en": "The link works once, for {n} hours.", "ar": "يعمل الرابط مرة واحدة، لمدة ساعتين."},
+    "invite_mail.lasts.few": {"en": "The link works once, for {n} hours.", "ar": "يعمل الرابط مرة واحدة، لمدة {n} ساعات."},
+    "invite_mail.lasts.many": {"en": "The link works once, for {n} hours.", "ar": "يعمل الرابط مرة واحدة، لمدة {n} ساعة."},
+    "invite_mail.lasts.other": {"en": "The link works once, for {n} hours.", "ar": "يعمل الرابط مرة واحدة، لمدة {n} ساعة."},
+    "invite_mail.copy": {
+        "en": "If the button does not open, copy this address into your browser:",
+        "ar": "إن لم يُفتح الزر، فانسخ هذا العنوان إلى متصفحك:",
+    },
+    "invite_mail.ignore": {
+        "en": "If you did not expect this, ignore it. Nothing happens unless you open the link and join.",
+        "ar": "إن لم تكن تتوقع هذه الرسالة، فتجاهلها. لن يحدث شيء ما لم تفتح الرابط وتنضم.",
+    },
+
+    # ── Setting up the second factor at the join (second_factor.html) ─────
+    "second_factor.page_title": {"en": "Second factor · Kazma", "ar": "عامل التحقق الثاني · كاظمه"},
+    "second_factor.title": {"en": "Set up your second factor", "ar": "أعدّ عامل التحقق الثاني"},
+    "second_factor.intro": {
+        "en": "Your account needs one before you can use Kazma: a code from an authenticator app on your phone "
+              "(Google Authenticator, Microsoft Authenticator, 1Password or any other).",
+        "ar": "يحتاج حسابك إليه قبل أن تستخدم كاظمه: رمز من تطبيق مصادقة على هاتفك "
+              "(Google Authenticator أو Microsoft Authenticator أو 1Password أو غيرها).",
+    },
+    "second_factor.start": {"en": "Show my key", "ar": "أظهر مفتاحي"},
+    "second_factor.finish": {"en": "Turn on and continue", "ar": "فعّل وتابع"},
+    "second_factor.continue": {"en": "I kept them, open Kazma", "ar": "حفظتها، افتح كاظمه"},
+    "second_factor.sign_out": {"en": "Sign out", "ar": "تسجيل الخروج"},
 
     # ── My account: the second factor ────────────────────────────────────
     "sign_in.title": {"en": "Second factor", "ar": "عامل التحقق الثاني"},
@@ -176,15 +237,101 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "They sign in with their password alone until they turn a new one on. They are told the next time they sign in.",
         "ar": "يسجّل الدخول بكلمة المرور وحدها حتى يفعّل عاملًا جديدًا، ويُبلَّغ بذلك عند تسجيل دخوله القادم.",
     },
+    "sign_in.reset_confirm_required": {
+        "en": "Their password then opens one page only, where they set up a new one. They are told the next time they sign in.",
+        "ar": "تفتح كلمة مروره بعدها صفحة واحدة فقط يُعدّ فيها عاملًا جديدًا، ويُبلَّغ بذلك عند تسجيل دخوله القادم.",
+    },
     "sign_in.reset_done": {"en": "Their second factor is off.", "ar": "تم إيقاف عامل التحقق الثاني لديه."},
 
     # ── People: invitations ──────────────────────────────────────────────
     "sign_in.invitations_title": {"en": "Invitations", "ar": "الدعوات"},
     "sign_in.invitations_help": {
         "en": "A link that makes one account, then stops working. It runs out after the hours you choose (72 at most). "
-              "Send it to the person yourself; it is shown once.",
+              "With an email, Kazma sends it from your connected mail account, and they must set up a second factor "
+              "to join. Without one, send the link yourself; it is shown once.",
         "ar": "رابط يُنشئ حسابًا واحدًا ثم يتوقف عن العمل، وينتهي بعد عدد الساعات الذي تختاره (72 كحد أقصى). "
-              "أرسله إلى الشخص بنفسك؛ يظهر مرة واحدة.",
+              "مع بريد إلكتروني، يرسله كاظمه من حساب بريدك المتصل، ويلزم المدعوَّ إعداد عامل تحقق ثانٍ للانضمام. "
+              "ومن دونه، أرسل الرابط بنفسك؛ يظهر مرة واحدة.",
+    },
+    "sign_in.invite_email": {"en": "Their email (optional)", "ar": "بريده الإلكتروني (اختياري)"},
+    "sign_in.invite_language": {"en": "The email's language", "ar": "لغة الرسالة"},
+    "sign_in.invite_send": {"en": "Invite by email", "ar": "ادعُ بالبريد"},
+    "sign_in.resend": {"en": "Send again", "ar": "أعد الإرسال"},
+    "sign_in.resend_to": {"en": "Send the invitation for {email} again", "ar": "إعادة إرسال الدعوة الموجّهة إلى {email}"},
+    "sign_in.resend_title": {"en": "Send this invitation again?", "ar": "إعادة إرسال هذه الدعوة؟"},
+    "sign_in.resend_confirm": {
+        "en": "Kazma emails a new link to {email}. The links sent before stop working.",
+        "ar": "يرسل كاظمه رابطًا جديدًا إلى {email}، وتتوقف الروابط السابقة عن العمل.",
+    },
+    "sign_in.revoke_of": {"en": "Revoke the invitation for {who}", "ar": "إلغاء الدعوة الموجّهة إلى {who}"},
+    "sign_in.mail_sent_now": {"en": "The invitation was sent to {email}.", "ar": "أُرسلت الدعوة إلى {email}."},
+    "sign_in.mail_not_sent_now": {
+        "en": "The invitation was made, but its email was not sent. {why} Copy the link below and send it yourself.",
+        "ar": "أُنشئت الدعوة، لكن رسالتها لم تُرسل. {why} انسخ الرابط أدناه وأرسله بنفسك.",
+    },
+    "sign_in.mail_unknown_now": {
+        "en": "The invitation was made, but the mail server did not say whether its email went. It may have arrived: "
+              "ask them before you send it again.",
+        "ar": "أُنشئت الدعوة، لكن خادم البريد لم يؤكد إرسال رسالتها. ربما وصلت: اسأل المدعوَّ قبل أن تعيد إرسالها.",
+    },
+    "sign_in.mail_sent": {"en": "Email sent", "ar": "أُرسلت الرسالة"},
+    "sign_in.mail_sending": {"en": "Sending the email", "ar": "جارٍ إرسال الرسالة"},
+    "sign_in.mail_not_sent": {"en": "Email not sent", "ar": "لم تُرسل الرسالة"},
+    "sign_in.mail_unknown": {"en": "The email may not have arrived", "ar": "ربما لم تصل الرسالة"},
+    "sign_in.mail_why_no_public_address": {
+        "en": "Kazma does not know its public address: set KAZMA_PUBLIC_URL to the https address people open.",
+        "ar": "لا يعرف كاظمه عنوانه العام: اضبط KAZMA_PUBLIC_URL على عنوان https الذي يفتحه الناس.",
+    },
+    "sign_in.mail_why_not_connected": {
+        "en": "No mail account is connected (Settings, Email).",
+        "ar": "لا يوجد حساب بريد متصل (الإعدادات، البريد الإلكتروني).",
+    },
+    "sign_in.mail_why_sign_in_lost": {
+        "en": "Your mail account needs to be connected again (Settings, Email).",
+        "ar": "يحتاج حساب بريدك إلى إعادة الاتصال (الإعدادات، البريد الإلكتروني).",
+    },
+    "sign_in.mail_why_refused": {"en": "The mail server refused it.", "ar": "رفضه خادم البريد."},
+    "sign_in.mail_why_no_connection": {
+        "en": "The mail server could not be reached.", "ar": "تعذّر الوصول إلى خادم البريد."},
+    "sign_in.mail_why_no_backend": {
+        "en": "This install has no mail part.", "ar": "لا يتضمن هذا التثبيت جزء البريد."},
+    "sign_in.err_bad_email": {"en": "That is not an email address.", "ar": "هذا ليس عنوان بريد إلكتروني."},
+    "sign_in.err_email_taken": {
+        "en": "Someone on this Kazma has that email already.",
+        "ar": "لشخص على كاظمه هذا ذلك البريد بالفعل.",
+    },
+    "sign_in.err_already_invited": {
+        "en": "An open invitation is for that email already. Send that one again, or revoke it.",
+        "ar": "توجد دعوة مفتوحة لذلك البريد بالفعل. أعد إرسالها أو ألغها.",
+    },
+    "sign_in.err_mail_in_progress": {"en": "Its email is being sent now.", "ar": "يجري إرسال رسالتها الآن."},
+    "sign_in.err_invite_session_only": {
+        "en": "Kazma sends mail for you only from your own sign-in, never with the install's secret or a token.",
+        "ar": "لا يرسل كاظمه بريدًا عنك إلا من تسجيل دخولك أنت، لا بسرّ التثبيت ولا برمز.",
+    },
+    "sign_in.people_email": {"en": "Email:", "ar": "البريد الإلكتروني:"},
+    "sign_in.people_no_email": {"en": "None", "ar": "لا يوجد"},
+    "sign_in.people_email_proved": {"en": "Proved {when}", "ar": "أُثبت في {when}"},
+    "sign_in.people_email_unproved": {"en": "Not proved", "ar": "غير مثبت"},
+    "sign_in.people_set_email": {"en": "Set email", "ar": "ضبط البريد"},
+    "sign_in.people_set_email_of": {"en": "Set the email of {name}", "ar": "ضبط بريد {name}"},
+    "sign_in.people_set_email_title": {"en": "The email of {name}", "ar": "بريد {name}"},
+    "sign_in.people_set_email_help": {
+        "en": "They can sign in with it as well as with their name. Leave it empty to take it away. They are told.",
+        "ar": "يستطيع تسجيل الدخول به كما باسمه. اتركه فارغًا لإزالته. ويُبلَّغ بذلك.",
+    },
+    "sign_in.people_email_set": {"en": "Their email was set.", "ar": "ضُبط بريده."},
+    "sign_in.my_email": {"en": "Your email: {email}. You can sign in with it.", "ar": "بريدك: {email}. يمكنك تسجيل الدخول به."},
+    "sign_in.ask_body": {
+        "en": "Your account has no second factor: a password alone opens it. Add one in My account. It takes a "
+              "minute.",
+        "ar": "ليس لحسابك عامل تحقق ثانٍ: كلمة المرور وحدها تفتحه. أضف واحدًا في «حسابي»، ولا يستغرق ذلك سوى دقيقة.",
+    },
+    "sign_in.notice_email_title": {"en": "Your email was changed", "ar": "تغيّر بريدك"},
+    "sign_in.notice_email_body": {
+        "en": "On {when}, the admin set or took away the email you can sign in with. If you did not expect this, "
+              "tell them.",
+        "ar": "في {when}، ضبط المسؤول البريد الذي يمكنك تسجيل الدخول به أو أزاله. إن لم تتوقع ذلك، أخبره.",
     },
     "sign_in.invite_name": {"en": "Their name (they can change it)", "ar": "اسمه (يستطيع تغييره)"},
     "sign_in.invite_hours": {"en": "Works for (hours)", "ar": "يعمل لمدة (ساعات)"},

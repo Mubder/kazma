@@ -70,14 +70,75 @@ person is a member of it. Being an admin does not make anyone a member.
 The admin adds people in **Settings → People**, in one of two ways:
 
 - **An account**, with a name and a first password the admin chooses.
-- **An invitation link.** It makes one account, works once, and ends after
-  the hours the admin chooses, 72 at most. The admin sends it, and the person
-  chooses their own name and password. Kazma keeps only a fingerprint of the
-  link.
+- **An invitation.** It makes one account, works once, and ends after 24
+  hours, or as many as the admin chooses up to 72. The person chooses their
+  own name and password. Kazma keeps only a fingerprint of the link. The admin
+  sends the link, or types the person's email and [Kazma sends
+  it](#invite-by-email).
 
 Either way the person gets a personal space of their own. Anyone can add a
 second sign-in step, a code from an authenticator app, in **Settings → My
-account**.
+account**. Someone who joins by an email invitation must.
+
+## Invite by email
+
+Type the person's email and Kazma sends the invitation itself. Their account
+is then tied to that address, and needs a second sign-in step before it can
+do anything.
+
+1. In **Settings → People → Invitations**, type their email. You may suggest
+   a name, and choose the language of the email (English or Arabic) and how
+   long the link works: 24 hours unless you choose another, 72 at most.
+2. Choose **Invite by email**. Kazma sends it from the mail account you
+   connected in **Settings → Email**. Your press is the approval, so no card
+   asks again.
+3. They open the link. The page says whom the invitation is for, with the
+   address masked (`s***@example.com`), and they choose a name and a password.
+4. They set up an authenticator app. Until that is done, nothing else of
+   Kazma answers their account.
+5. You get a note on the bell and wherever your alerts go: the invitation was
+   sent, they joined, or it ran out unused.
+
+The email holds the link, how long it works, and nothing else: no name, yours
+or theirs. They sign in with their name or their email. A wrong password gets
+the same answer whether the email has an account or not.
+
+**Before the first one:**
+
+- Set `KAZMA_PUBLIC_URL` to the https address people open
+  (`https://kazma.example.org`). Kazma builds the link from it and sends
+  nothing without it.
+- Connect a mail account in **Settings → Email**.
+- Send yourself one, at another address of yours, and open it.
+
+**What People shows.** Each invitation has its masked email, whether it is
+open, used, revoked or ran out, and how its email went:
+
+| It says | What happened | What to do |
+|---|---|---|
+| Email sent | Your mail provider took it | Nothing |
+| Email not sent | It surely did not go, and why | Copy the link and send it yourself, or fix the cause and choose **Send again** |
+| The email may not have arrived | The provider did not say | Ask the person first. Kazma never sends it again by itself |
+
+**Send again** emails a new link, and every link sent before stops working. It
+also opens an invitation that ran out. **Revoke** closes one now.
+
+**The link on the page and the link in the email are two links** to the same
+invitation, and using either one closes both. Only the emailed one shows that
+the person holds the mailbox: People then says when their email was proved.
+
+**One email, one account.** An email that has an account, or an open
+invitation, cannot be invited again.
+
+**Where the email is kept.** In the person's account, and in the invitation
+until it is used or revoked. Pages, notes and logs never show it whole. It is
+in the person's export (`account.json`) and goes when you delete them. A
+closed invitation goes after 30 days. Your own Sent folder keeps the email,
+as any other.
+
+**People who joined before** keep working. Kazma asks each one without a
+second sign-in step to add one, and **Set email** on People gives them an email
+to sign in with. They are told when you change it.
 
 ## Each person's colour
 

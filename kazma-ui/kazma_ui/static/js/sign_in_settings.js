@@ -8,9 +8,13 @@
  *
  * People → Invitations (invitationsPanel): a link that works once, for a few
  * hours or days; shown once, then only its state is listed, with Revoke.
+ * With an email, Kazma mails it from the owner's account (the press is the
+ * approval): the page says how that went, and Send again is the only way a
+ * second mail goes out.
  *
  * People → each person (personSignIn): their open sessions, each with End,
- * and Reset second factor when they lost the phone and the codes.
+ * their email (masked) with Set email, and Reset second factor when they
+ * lost the phone and the codes.
  */
 (function () {
     'use strict';
@@ -56,9 +60,27 @@
             own_in_my_account: say('sign_in.err_own_in_my_account', 'Your own second factor is turned off in My account, with a code.'),
             bad_hours: say('sign_in.err_bad_hours', 'An invitation lasts 1 to 72 hours.'),
             spaces_off: say('sign_in.err_spaces_off', 'Invitations work once Spaces is on.'),
+            bad_email: say('sign_in.err_bad_email', 'That is not an email address.'),
+            email_taken: say('sign_in.err_email_taken', 'Someone on this Kazma has that email already.'),
+            already_invited: say('sign_in.err_already_invited', 'An open invitation is for that email already. Send that one again, or revoke it.'),
+            mail_in_progress: say('sign_in.err_mail_in_progress', 'Its email is being sent now.'),
+            no_such_invitation: say('invite.closed', 'This invitation does not work any more. Ask for a new one.'),
             preconditions_missing: say('sign_in.err_not_ready', 'This install is not ready for a second person yet.'),
         };
         return words[code] || say('sign_in.err_failed', 'That did not work. Try again.');
+    }
+
+    // Why an invitation's email was not sent (invitation_mail.py REASONS).
+    function whyNotSent(reason) {
+        const words = {
+            no_public_address: say('sign_in.mail_why_no_public_address', 'Kazma does not know its public address: set KAZMA_PUBLIC_URL to the https address people open.'),
+            not_connected: say('sign_in.mail_why_not_connected', 'No mail account is connected (Settings, Email).'),
+            sign_in_lost: say('sign_in.mail_why_sign_in_lost', 'Your mail account needs to be connected again (Settings, Email).'),
+            refused: say('sign_in.mail_why_refused', 'The mail server refused it.'),
+            no_connection: say('sign_in.mail_why_no_connection', 'The mail server could not be reached.'),
+            no_backend: say('sign_in.mail_why_no_backend', 'This install has no mail part.'),
+        };
+        return words[reason] || '';
     }
 
     function toast(message, tone) {
@@ -81,6 +103,10 @@
             autoLoginHere: false,
             installSecret: false,
             lastPause: 0,
+            // Their email (masked), a second name to sign in with, and
+            // whether this account must have a second factor.
+            email: '',
+            required: false,
             busy: false,
             secret: '',
             uri: '',
@@ -102,7 +128,15 @@
                 this.autoLoginHere = !!got.body.auto_login_here;
                 this.installSecret = !!got.body.install_secret;
                 this.lastPause = Number(got.body.last_pause || 0);
+                this.email = got.body.email || '';
+                this.required = !!got.body.required;
                 this.loaded = true;
+            },
+
+            emailText() {
+                if (!this.email) return '';
+                return say('sign_in.my_email', 'Your email: {email}. You can sign in with it.',
+                    { email: '\u2066' + this.email + '\u2069' });
             },
 
             sinceText() {
@@ -166,6 +200,9 @@
                 this.busy = false;
                 if (!got.ok) { this.problem = refusal(got.body); return; }
                 this.offCode = '';
+                // An account that must have one sets the next up now: nothing
+                // else answers it (a new phone is turned off here, on there).
+                if (this.required) { window.location.href = '/second-factor'; return; }
                 toast(say('sign_in.turned_off', 'Your second factor is off.'), 'success');
                 await this.load();
             },
@@ -184,11 +221,17 @@
             loaded: false,
             failed: false,
             list: [],
-            hours: 72,
+            hours: 24,
             name: '',
+            email: '',
+            language: document.documentElement.lang === 'ar' ? 'ar' : 'en',
             busy: false,
             link: '',
             problem: '',
+            // How the last email went, and the masked address it was for.
+            mailState: '',
+            mailReason: '',
+            mailTo: '',
 
             async init() { await this.load(); },
 
@@ -200,15 +243,83 @@
                 this.loaded = true;
             },
 
+            // A refusal to send mail is worded for mail (the second factor's
+            // reset has the same code).
+            refused(body) {
+                return body && body.error === 'session_only'
+                    ? say('sign_in.err_invite_session_only', "Kazma sends mail for you only from your own sign-in, never with the install's secret or a token.")
+                    : refusal(body);
+            },
+
             async make() {
+                const email = this.email.trim();
                 this.busy = true;
                 this.problem = '';
-                const got = await post('/api/people/invitations', { name: this.name, hours: Number(this.hours) });
+                this.mailState = '';
+                const got = await post('/api/people/invitations', {
+                    name: this.name, hours: Number(this.hours),
+                    ...(email ? { email: email, language: this.language } : {}),
+                });
                 this.busy = false;
-                if (!got.ok) { this.problem = refusal(got.body); return; }
+                if (!got.ok) { this.problem = this.refused(got.body); return; }
                 this.link = window.location.origin + got.body.path;
                 this.name = '';
+                this.email = '';
+                this.sayMail(got.body.mail, (got.body.invitation || {}).email);
                 await this.load();
+            },
+
+            sayMail(mail, email) {
+                this.mailState = mail ? mail.state : '';
+                this.mailReason = mail ? mail.reason || '' : '';
+                this.mailTo = email || '';
+            },
+
+            // How the last email went, in words. Not sent, the link below is
+            // there to send by hand.
+            mailText() {
+                if (!this.mailState) return '';
+                if (this.mailState === 'sent') {
+                    return say('sign_in.mail_sent_now', 'The invitation was sent to {email}.', { email: '\u2066' + this.mailTo + '\u2069' });
+                }
+                if (this.mailState === 'not_sent') {
+                    return say('sign_in.mail_not_sent_now', 'The invitation was made, but its email was not sent. {why} Copy the link below and send it yourself.', { why: whyNotSent(this.mailReason) });
+                }
+                return say('sign_in.mail_unknown_now', 'The invitation was made, but the mail server did not say whether its email went. It may have arrived: ask them before you send it again.');
+            },
+
+            async resend(invitation) {
+                const ok = await window.kazmaConfirm({
+                    title: say('sign_in.resend_title', 'Send this invitation again?'),
+                    message: say('sign_in.resend_confirm', 'Kazma emails a new link to {email}. The links sent before stop working.', { email: '\u2066' + invitation.email + '\u2069' }),
+                    confirmText: say('sign_in.resend', 'Send again'),
+                });
+                if (!ok) return;
+                this.busy = true;
+                this.problem = '';
+                this.mailState = '';
+                const got = await post('/api/people/invitations/' + encodeURIComponent(invitation.id) + '/resend');
+                this.busy = false;
+                if (!got.ok) { this.problem = this.refused(got.body); return; }
+                this.link = window.location.origin + got.body.path;
+                this.sayMail(got.body.mail, invitation.email);
+                await this.load();
+            },
+
+            // One line on how an open invitation's email went; why it did
+            // not go is with it.
+            mailNote(invitation) {
+                const mail = invitation.mail || {};
+                if (invitation.status !== 'open' && invitation.status !== 'expired') return '';
+                const words = {
+                    sent: say('sign_in.mail_sent', 'Email sent'),
+                    sending: say('sign_in.mail_sending', 'Sending the email'),
+                    not_sent: say('sign_in.mail_not_sent', 'Email not sent'),
+                    unknown: say('sign_in.mail_unknown', 'The email may not have arrived'),
+                };
+                const note = words[mail.state] || '';
+                const why = mail.state === 'not_sent' ? whyNotSent(mail.reason) : '';
+                return why ? note + '. ' + why : note;
             },
 
             async copy() {
@@ -283,6 +394,30 @@
                 this.sessionsLoaded = got.ok;
             },
 
+            emailText() {
+                if (!this.person.email) return say('sign_in.people_no_email', 'None');
+                if (!this.person.email_proved_at) return say('sign_in.people_email_unproved', 'Not proved');
+                const when = window.KazmaFormat ? window.KazmaFormat.date(this.person.email_proved_at) : '';
+                return say('sign_in.people_email_proved', 'Proved {when}', { when: when });
+            },
+
+            async setEmail() {
+                const typed = await window.kazmaPrompt({
+                    title: say('sign_in.people_set_email_title', 'The email of {name}', { name: iso(this.person.name) }),
+                    message: say('sign_in.people_set_email_help', 'They can sign in with it as well as with their name. Leave it empty to take it away. They are told.'),
+                    confirmText: say('settings.save', 'Save'),
+                });
+                if (typed === null || typed === undefined) return;
+                const got = await call('/api/people/' + encodeURIComponent(this.person.id) + '/email', {
+                    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ email: String(typed).trim() }),
+                });
+                if (!got.ok) { toast(refusal(got.body), 'error'); return; }
+                this.person.email = got.body.email || '';
+                this.person.email_proved_at = '';
+                toast(say('sign_in.people_email_set', 'Their email was set.'), 'success');
+            },
+
             startedText(session) {
                 return window.KazmaFormat ? window.KazmaFormat.dateTime(session.started_at) : '';
             },
@@ -316,7 +451,9 @@
             async resetSecondFactor() {
                 const ok = await window.kazmaConfirm({
                     title: say('sign_in.reset_title', "Reset {name}'s second factor?", { name: iso(this.person.name) }),
-                    message: say('sign_in.reset_confirm', 'They sign in with their password alone until they turn a new one on. They are told the next time they sign in.'),
+                    message: this.person.second_factor_required
+                        ? say('sign_in.reset_confirm_required', 'Their password then opens one page only, where they set up a new one. They are told the next time they sign in.')
+                        : say('sign_in.reset_confirm', 'They sign in with their password alone until they turn a new one on. They are told the next time they sign in.'),
                     confirmText: say('sign_in.reset', 'Reset second factor'),
                     danger: true,
                 });

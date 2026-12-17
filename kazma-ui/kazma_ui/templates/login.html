@@ -103,7 +103,7 @@
 
     <div id="mode-user" class="mode-panel active">
       <form id="userForm" autocomplete="on">
-        <label for="username">{{ t('login.username') }}</label>
+        <label for="username">{{ t('login.name_or_email') if everyone_signs_in else t('login.username') }}</label>
         <input id="username" class="form-input" name="username" type="text" autocomplete="username" dir="auto" translate="no">
         <label for="password">{{ t('login.password') }}</label>
         <input id="password" class="form-input" name="password" type="password" autocomplete="current-password" placeholder="••••••••">
