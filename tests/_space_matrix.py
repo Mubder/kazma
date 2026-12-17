@@ -127,6 +127,7 @@ CASE_MODULES: tuple[str, ...] = (
     "tests._vault_space_cases", "tests._files_space_cases",
     "tests._host_tools_space_cases", "tests._runs_space_cases", "tests._traces_space_cases",
     "tests._activity_space_cases", "tests._chat_move_space_cases", "tests._file_move_space_cases",
+    "tests._settle_card_space_cases",
 )
 
 

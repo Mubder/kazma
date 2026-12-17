@@ -2135,16 +2135,61 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": 'تعذّر التحقق مما إذا كانت المحادثة تنتظر موافقة. حاول مرة أخرى بعد قليل.',
         "en": 'Kazma could not check whether this chat waits for an approval. Try again in a moment.',
     },
-    # A chat holding an outside action whose outcome is unknown and whose card
-    # nobody answered is not moved: the card's guard lives on this chat
-    # (effect_journal.unanswered_unknown; the review-6 finding L6).
+    # A chat holding an outside action whose outcome is unknown and that no
+    # card settled is not moved: the card's guard lives on this chat
+    # (effect_journal.unanswered_unknown; the review-6 finding L6). The
+    # refusal says which answers settle it (review 7, R7-2b) and offers the
+    # settle card (chat.settle_*).
     "chat.move_err_effect_unknown": {
-        "ar": "شيء أرسلته هذه المحادثة خارج كاظمه ربما تم وربما لم يتم، ولم يُجب أحد عن بطاقته بعد "
-              "(أو تعذّرت قراءة ذلك الآن). تحقّق هل تم، ثم اطلبه مرة أخرى في هذه المحادثة وأجب عن بطاقته، "
-              "ثم انقل المحادثة.",
-        "en": "Something this chat sent outside Kazma may or may not have happened, and nobody has answered its "
-              "card yet (or that could not be read just now). Check whether it happened, ask for it again in this "
-              "chat and answer its card, then move the chat.",
+        "ar": "شيء أرسلته هذه المحادثة خارج كاظمه ربما تم وربما لم يتم، ولم يحسمه أحد بعد "
+              "(أو تعذّرت قراءة ذلك الآن). احسمه في بطاقته: «تم إرساله» أو «تخطَّ» يحسمه، وكذلك "
+              "«أرسله مرة أخرى» في بطاقته حين يُطلب مرة أخرى في هذه المحادثة. ثم انقل المحادثة.",
+        "en": "Something this chat sent outside Kazma may or may not have happened, and nobody has settled it yet "
+              "(or that could not be read just now). Settle it on its card: “It went out” or “Skip” settles it, "
+              "and so does “Send it again” on its card when it is asked for again in this chat. Then move the "
+              "chat.",
+    },
+    # The settle card a move or fork refusal offers (effect_journal.settle_card;
+    # kazma_ui/settle_card_api.py, static/js/modules/settle_card.js).
+    "chat.settle_title": {
+        "ar": "هل تم إرساله؟",
+        "en": "Did it go out?",
+    },
+    "chat.settle_body": {
+        "ar": "لا تعرف كاظمه إن تم ما يلي. تحقّق من كل واحد حيث أُرسل، ثم اختر: «تم إرساله» (يُعدّ منجزًا)، "
+              "أو «تخطَّ» (رأيته وقررت؛ وتسأل كاظمه قبل أن تشغّل تلك الأداة مرة أخرى). أي الإجابتين تسمح "
+              "بنقل المحادثة أو التفريع منها.",
+        "en": "Kazma does not know whether these happened. Check each where it was sent, then choose: “It went "
+              "out” (it stands as done), or “Skip” (you have seen it and decided; Kazma still asks before that "
+              "tool runs again). Either answer lets the chat be moved or forked.",
+    },
+    "chat.settle_item": {
+        "ar": "{tool} في {when}",
+        "en": "{tool} at {when}",
+    },
+    "chat.settle_only": {
+        "ar": "لا يحسم هذا إلا: {names}.",
+        "en": "Only these can settle it: {names}.",
+    },
+    "chat.settle_only_unnamed": {
+        "ar": "لا يحسم هذا إلا من طلبه أو مالك هذه المساحة.",
+        "en": "Only the person who asked for it, or an owner of this space, can settle it.",
+    },
+    "chat.settle_done": {
+        "ar": "حُسم. يمكنك الآن نقل المحادثة أو التفريع منها.",
+        "en": "Settled. The chat can be moved or forked now.",
+    },
+    "chat.settle_none": {
+        "ar": "لم يبق شيء ينتظر الحسم. حاول مرة أخرى.",
+        "en": "Nothing is left to settle. Try again.",
+    },
+    "chat.settle_err_not_yours": {
+        "ar": "لم يُحسم: لا يحسمه إلا من طلبه أو مالك هذه المساحة.",
+        "en": "Not settled: only the person who asked for it, or an owner of this space, can settle it.",
+    },
+    "chat.settle_err_unread": {
+        "ar": "لم يُحسم: تعذّرت قراءته الآن. حاول مرة أخرى بعد قليل.",
+        "en": "Not settled: it could not be read just now. Try again in a moment.",
     },
     "chat.move_take_out_ok": {
         "ar": 'انقلها',

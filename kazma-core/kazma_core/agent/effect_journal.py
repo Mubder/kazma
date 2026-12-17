@@ -13,9 +13,13 @@ exactly the earlier receipts (:func:`repeat_of`, ``graph_tool_worker``):
 * **Unknown outcome** -- a started receipt, a result its tool reported
   unknown, a delegated job a restart cut: every later OUTSIDE call of the
   same tool in the thread and space asks, wherever it goes and however it is
-  worded, until the card is answered ("again", "it went out" or "skip").
-  Forgetting its turn and the retention prune leave it as a receipt with no
-  words (:data:`_TOMBSTONE`).
+  worded, until the card is answered ("again" once that call ran, or "it went
+  out"; "skip" answers that one call). Forgetting its turn and the retention
+  prune leave it as a receipt with no words (:data:`_TOMBSTONE`). While one
+  is unsettled the chat is not moved or forked away from its receipts; the
+  refusal offers its own settle card (:func:`settle_card`,
+  :func:`settle_unknown`: "it went out" or "skip" -- seen and decided), and
+  "skip" on either card clears that guard (the review-7 findings R7-2, R7-2b).
 * **Done** -- asked only where a call can replay the same work: its own turn
   (resumed after a restart too), the same plan task and step, a re-run of the
   same delegated job, to a place sharing a mark
@@ -148,6 +152,18 @@ _DELEGATION_SCOPE: ContextVar[str] = ContextVar("kazma_delegation_scope", defaul
 UNKNOWN_ANSWERS = ("again", "went_out", "skip")
 DONE_ANSWERS = ("again", "no")
 CARD_ANSWERS = frozenset({*UNKNOWN_ANSWERS, *DONE_ANSWERS})
+#: What the settle card of a chat's unknown outcomes offers (:func:`settle_unknown`):
+#: no call waits on it, so there is nothing to send again.
+SETTLE_ANSWERS = ("went_out", "skip")
+#: The ``for_call`` a settle card's answer is kept under: no call's receipt
+#: (a receipt is a SHA-256), so it never admits or covers one.
+SETTLE_CARD = "settle-card"
+#: What an answer leaves on an unknown outcome's own row, by the row's
+#: answer before it: "went_out" makes it done (over a "skip" too), "skip"
+#: marks it seen and decided -- the move / fork guard is cleared
+#: (:func:`unanswered_unknown`) and a later call of its tool still asks
+#: (:meth:`_EffectJournal._earlier`; the review-7 finding R7-2b).
+_SETTLES: dict[str, tuple[str, ...]] = {"went_out": ("", "skip"), "skip": ("",)}
 
 #: The state key of the outside calls whose results the state the model works
 #: from holds in this turn (:func:`_note_seen`): ``{"turn": created_at,
@@ -663,7 +679,7 @@ class _EffectJournal:
                     # The person said "again" for this call: an unknown outcome
                     # it repeats is settled by it, in the step that runs it.
                     conn.executemany(
-                        "UPDATE tool_effects SET answer = 'again' WHERE effect_id = ? AND answer = ''",
+                        "UPDATE tool_effects SET answer = 'again' WHERE effect_id = ? AND answer IN ('', 'skip')",
                         [(e.effect_id,) for e in earlier if e.unknown],
                     )
                 # A delegation run again over a job whose outcome is unknown
@@ -879,11 +895,13 @@ class _EffectJournal:
                         "INSERT OR REPLACE INTO tool_effect_answers (effect_id, for_call, answer, answered_by, "
                         "answered_at, space) VALUES (?, ?, ?, ?, ?, ?)",
                         (eid, for_call, answer, by or "", now, str(row[1] or "")))
-                    # Only an unknown outcome's card offers it: a started
+                    # Only an unknown outcome's card offers them: a started
                     # receipt, a result reported unknown, a job a restart cut.
-                    if not row[0] and answer == "went_out":
-                        conn.execute("UPDATE tool_effects SET answer = ? WHERE effect_id = ? AND answer = ''",
-                                     (answer, eid))
+                    # "went_out" makes it done; "skip" -- the person saw it
+                    # and decided -- clears the chat's move / fork guard, and a
+                    # later call of its tool still asks (:data:`_SETTLES`).
+                    if str(row[0] or "") in _SETTLES.get(answer, ()):
+                        conn.execute("UPDATE tool_effects SET answer = ? WHERE effect_id = ?", (answer, eid))
                     kept += 1
         return kept
 
@@ -1193,12 +1211,13 @@ def repeat_of(state: dict[str, Any], call: dict[str, Any], arguments: dict[str, 
                   tool=name, destination=destination_text(name, arguments) if same else "", call=identity)
 
 
-def _answer_refusal(space: str, person: str, tool: str, by: str) -> str:
+def _answer_refusal(space: str, person: str, tool: str, by: str, *, asker_of_call: bool = True) -> str:
     """Why *by* -- who pressed the card -- may not answer it about a receipt
-    of *person* (one that names nobody: the turn's asker), or "" when they
-    may. The one rule of who answers a repeat card
-    (``spaces.approvals.answer_refusal``, *own*: that person or the space's
-    owners); an answer that names nobody is nobody's once Spaces is
+    of *person*, or "" when they may. A receipt that names nobody is the
+    turn's asker's on a repeat card (*asker_of_call*), the space owners' on
+    a settle card (no call, no asker). The one rule of who answers a repeat
+    card (``spaces.approvals.answer_refusal``, *own*: that person or the
+    space's owners); an answer that names nobody is nobody's once Spaces is
     enforced. Blocking (the identity store)."""
     from kazma_core.spaces.approvals import NOT_YOURS, answer_refusal
     from kazma_core.spaces.scope import OWNER_SPACE_ID, bound_asker, spaces_enforced
@@ -1207,7 +1226,7 @@ def _answer_refusal(space: str, person: str, tool: str, by: str) -> str:
         return ""
     if not by:
         return NOT_YOURS
-    asker = person or bound_asker() or ""
+    asker = person or (bound_asker() if asker_of_call else "") or ""
     return answer_refusal(str(space or "") or OWNER_SPACE_ID, asker, [tool], caller=by, own=True) or ""
 
 
@@ -1553,14 +1572,32 @@ def forget_turn_receipts(thread_ids: list[str], turn_uid: str) -> int:
     return sum(journal.forget_thread(t, turn_uid=turn_uid) for t in dict.fromkeys(thread_ids) if t)
 
 
-def unanswered_unknown(thread_id: str, *, space: str) -> list[str]:
-    """The tools of the chat's outside calls (in *space*) whose outcome is
-    unknown and that no card has settled ("again" once run, "went_out"):
-    the guard a later call of the same tool asks by lives on this thread's
-    receipts, so a chat holding one is not moved or forked away from them
-    (the review-6 finding L6). A delegated job a restart cut counts too.
-    Raises when the receipts cannot be read (the caller refuses: never
-    guessed). Blocking."""
+@dataclass(frozen=True)
+class Unsettled:
+    """An outside call of a chat whose outcome is unknown and that no card
+    has settled (:func:`unsettled_outcomes`): its receipt, its tool, when it
+    ran and whose call it was (an account id; "" for one that names nobody).
+    Never what it was asked or where it went."""
+
+    effect_id: str
+    tool: str
+    at: float
+    person: str = ""
+
+    @property
+    def when(self) -> str:
+        return _when(self.at)
+
+
+def unsettled_outcomes(thread_id: str, *, space: str) -> list[Unsettled]:
+    """The chat's outside calls (in *space*) whose outcome is unknown and
+    that no card has settled -- "again" once run, "went_out", or "skip" (the
+    person saw it and decided: R7-2b) -- newest first. A delegated job a
+    restart cut counts too. The guard a later call of the same tool asks by
+    lives on this thread's receipts, so a chat holding one is not moved or
+    forked away from them (the review-6 finding L6) until its settle card is
+    answered (:func:`settle_unknown`). Raises when the receipts cannot be
+    read (the caller refuses: never guessed). Blocking."""
     from kazma_core.paths import tool_effects_db
 
     path = Path(tool_effects_db(create=False))
@@ -1569,20 +1606,94 @@ def unanswered_unknown(thread_id: str, *, space: str) -> list[str]:
     spaces = _spaces(space)
     with closing(_EffectJournal(path)._connect()) as conn:
         rows = conn.execute(
-            "SELECT effect_id, tool, state, result_json, answer FROM tool_effects WHERE thread_id = ? AND space IN ("
-            + ", ".join("?" for _ in spaces) + ") AND reach != ? AND answer NOT IN ('again', 'went_out')",
+            "SELECT effect_id, tool, state, result_json, COALESCE(completed_at, started_at), person FROM tool_effects "
+            "WHERE thread_id = ? AND space IN (" + ", ".join("?" for _ in spaces) + ") AND reach != ? AND answer "
+            "NOT IN ('again', 'went_out', 'skip') ORDER BY started_at DESC",
             (thread_id, *spaces, _REACH_LOCAL)).fetchall()
-    found: list[str] = []
-    delegated: dict[str, list[str]] = {}
-    for effect_id, tool, state, result_json, _answer in rows:
-        if state != "completed" or _uncertain(result_json):
-            found.append(str(tool))
-        elif tool in _DELEGATIONS:
-            delegated.setdefault(str(tool), []).append(str(effect_id))
-    for tool, receipts in delegated.items():
-        jobs = _job_states(path, thread_id, tool, space)
-        found.extend(tool for eid in receipts if jobs.get(eid) == "unknown")
-    return list(dict.fromkeys(found))
+    found: list[Unsettled] = []
+    jobs: dict[str, dict[str, str]] = {}
+    for effect_id, tool, state, result_json, at, person in rows:
+        name = str(tool)
+        if state == "completed" and not _uncertain(result_json):
+            if name not in _DELEGATIONS:
+                continue
+            if name not in jobs:
+                jobs[name] = _job_states(path, thread_id, name, space)
+            if jobs[name].get(str(effect_id)) != "unknown":
+                continue
+        found.append(Unsettled(str(effect_id), name, float(at or 0.0), str(person or "")))
+    return found
+
+
+def unanswered_unknown(thread_id: str, *, space: str) -> list[str]:
+    """The tools of the chat's unsettled unknown outcomes
+    (:func:`unsettled_outcomes`), each once. Blocking."""
+    return list(dict.fromkeys(u.tool for u in unsettled_outcomes(thread_id, space=space)))
+
+
+def settle_card(thread_id: str, *, space: str, by: str) -> dict[str, Any]:
+    """What the settle card of the chat's unknown outcomes shows *by*: each
+    one (:func:`unsettled_outcomes`) -- its receipt, its tool, when it ran
+    (UTC, and as an ISO time for the page to word) -- whether *by* may
+    answer it and who may (``spaces.approvals.card_fields``, *own*: names).
+    Never what it was asked, where it went or what came back. Raises when the
+    receipts cannot be read. Blocking (the receipts, the identity store)."""
+    from datetime import UTC, datetime
+
+    from kazma_core.spaces.approvals import card_fields
+    from kazma_core.spaces.scope import OWNER_SPACE_ID
+
+    items: list[dict[str, Any]] = []
+    for unsettled in unsettled_outcomes(thread_id, space=space):
+        who = card_fields(str(space or "") or OWNER_SPACE_ID, unsettled.person, [unsettled.tool], own=True)
+        items.append({
+            "receipt": unsettled.effect_id, "tool": unsettled.tool, "when": unsettled.when,
+            "at": datetime.fromtimestamp(unsettled.at, tz=UTC).isoformat() if unsettled.at else "",
+            "may_answer": not _answer_refusal(space, unsettled.person, unsettled.tool, by, asker_of_call=False),
+            "answered_by_names": [str(n) for n in who.get("answered_by_names") or () if n],
+        })
+    return {"kind": "settle", "answers": list(SETTLE_ANSWERS), "items": items}
+
+
+def settle_unknown(thread_id: str, *, space: str, receipts: Any, answer: str, by: str) -> CardAnswer:
+    """The answer to the settle card of a chat's unknown outcomes -- what
+    the move and fork refusals offer (the review-7 finding R7-2): *answer*
+    (:data:`SETTLE_ANSWERS`) on exactly the *receipts* the card named that
+    are still unsettled -- one settled or gone meanwhile is left, one that
+    came after the card is not named. Who answers is the one rule of a
+    repeat card (``spaces.approvals.answer_refusal``, *own*): the person
+    whose call it was, or the space's owners -- the only ones when that
+    person can no longer act in the space; for a receipt that names nobody,
+    the owners. A refusal for any of them keeps nothing. Raises
+    :class:`RepeatUnread` when the receipts cannot be read or written.
+    Blocking."""
+    if answer not in SETTLE_ANSWERS:
+        return CardAnswer(why="not_an_answer")
+    named = [str(r) for r in (receipts if isinstance(receipts, (list, tuple)) else ()) if r]
+    if not named:
+        return CardAnswer(why="not_an_answer")
+    from kazma_core.db.pg_helpers import store_errors
+    from kazma_core.paths import tool_effects_db
+
+    try:
+        open_ = {u.effect_id: u for u in unsettled_outcomes(thread_id, space=space)}
+        bound = [open_[r] for r in dict.fromkeys(named) if r in open_]
+        if not bound:
+            return CardAnswer(why=ANSWER_GONE)
+        for unsettled in bound:
+            refusal = _answer_refusal(space, unsettled.person, unsettled.tool, by, asker_of_call=False)
+            if refusal:
+                logger.warning("[effects] a settle card's answer from someone who may not give it was refused "
+                               "(thread=%s, %s)", thread_id[:12], refusal)
+                return CardAnswer(why=refusal)
+        kept = _EffectJournal(tool_effects_db()).record_answer(
+            thread_id, space, [u.effect_id for u in bound], SETTLE_CARD, answer, by)
+    except (*store_errors(), LookupError) as exc:
+        logger.warning("[effects] a settle card's answer could not be kept", exc_info=True)
+        raise RepeatUnread("settle") from exc
+    logger.info("[effects] thread=%s: %s settled %d unknown outcome(s) as %s", thread_id[:12], by[:12] or "the owner",
+                kept, answer)
+    return CardAnswer(kept=kept, why="" if kept else ANSWER_GONE)
 
 
 def inspect_effects(

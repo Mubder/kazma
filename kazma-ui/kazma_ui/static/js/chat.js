@@ -7998,7 +7998,7 @@
     chat_app_chat: ['move_err_chat_app', "This chat is a chat app's, so it stays in its space."],
     approval_unknown: ['move_err_approval_unknown', 'Kazma could not check whether this chat waits for an approval. Try again in a moment.'],
     swarm_running: ['move_err_swarm', 'A swarm task this chat started is not over. Move the chat when it is.'],
-    effect_unknown: ['move_err_effect_unknown', 'Something this chat sent outside Kazma may or may not have happened, and nobody has answered its card yet (or that could not be read just now). Check whether it happened, ask for it again in this chat and answer its card, then move the chat.'],
+    effect_unknown: ['move_err_effect_unknown', 'Something this chat sent outside Kazma may or may not have happened, and nobody has settled it yet (or that could not be read just now). Settle it on its card: \u201cIt went out\u201d or \u201cSkip\u201d settles it, and so does \u201cSend it again\u201d on its card when it is asked for again in this chat. Then move the chat.'],
     plan_waiting: ['move_err_plan', 'This chat is in plan mode. Approve or cancel the plan, then move the chat.'],
     changed: ['move_err_changed', 'Something was written in this chat while it was moved, so it stayed here. Try again.'],
     kept_both: ['move_err_kept_both', 'Both chats were written in while this one was moved, so both are kept: this one here, the other in the other space.'],
@@ -8037,12 +8037,28 @@
     if (window.KazmaDeliveryCursor) window.KazmaDeliveryCursor.forget(oldId);
   }
 
+  // A move refused while something the chat sent outside Kazma has an
+  // unknown outcome no card settled: the refusal says which answers settle
+  // it, and its settle card is offered here (modules/settle_card.js; review
+  // 7, R7-2). Settled, the move is asked again.
+  async function _settleThenMove(sessionId, toSpace, takeOut) {
+    KS.toast(_moveRefusalText('effect_unknown'), 'error', 6000);
+    var thread = '';
+    sessions.forEach(function(s) { if (s && s.session_id === sessionId) thread = s.thread_id || sessionId; });
+    if (!thread || !window.KazmaSettleCard) return;
+    var settled = await window.KazmaSettleCard.offer(thread, {
+      toast: function(text, kind) { KS.toast(text, kind || 'info', 4000); },
+    });
+    if (settled) return moveSession(sessionId, toSpace, takeOut);
+  }
+
   async function moveSession(sessionId, toSpace, takeOut) {
     var url = '/api/chat/sessions/' + encodeURIComponent(sessionId) + '/move';
     var size = null;
     try {
       size = await window.kazmaSave(url);
     } catch (e) {
+      if (e && e.status === 409 && e.body && e.body.error === 'effect_unknown') return _settleThenMove(sessionId, toSpace, takeOut);
       KS.toast(_moveRefusalText(e && e.body && e.body.error), 'error', 4000);
       return;
     }
@@ -8068,6 +8084,7 @@
     } catch (e) {
       var code = e && e.body && e.body.error;
       if (code === 'others_wrote') return _offerPrivateChat();
+      if (code === 'effect_unknown' && e.status === 409) return _settleThenMove(sessionId, toSpace, takeOut);
       KS.toast(_moveRefusalText(code), 'error', 4000);
       return;
     }

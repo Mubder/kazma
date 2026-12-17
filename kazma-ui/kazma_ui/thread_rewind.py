@@ -631,8 +631,11 @@ def _no_unknown_outcome(thread_id: str) -> None:
         raise RewindRefused("effect_unknown", "Whether something this chat sent outside Kazma happened could "
                             "not be checked, so nothing was forked.", status=503) from exc
     if unknown:
+        # The page offers its settle card (settle_card_api; review 7, R7-2).
         raise RewindRefused("effect_unknown", "Something this chat sent outside Kazma may or may not have "
-                            "happened, and nobody has answered its card yet, so nothing was forked.")
+                            "happened, and nobody has settled it yet, so nothing was forked. Settle it on its "
+                            "card: 'It went out' or 'Skip' settles it, and so does 'Send it again' on its card "
+                            "when it is asked for again in the chat.")
 
 
 async def fork_thread(

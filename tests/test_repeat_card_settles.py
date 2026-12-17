@@ -327,3 +327,147 @@ def _all(tmp_path: Any) -> list[dict[str, Any]]:
     with closing(sqlite3.connect(str(tmp_path / "tool_effects.db"))) as conn:
         conn.row_factory = sqlite3.Row
         return [dict(r) for r in conn.execute("SELECT * FROM tool_effects ORDER BY started_at")]
+
+
+# ── R7-2b: "Skip" clears the chat's move / fork guard ──────────────────────
+
+
+@pytest.mark.parametrize("answer", ["skip", "went_out", "again"])
+async def test_r7_2b_an_answer_on_the_repeat_card_clears_the_move_and_fork_guard(plan, monkeypatch, tmp_path,
+                                                                                answer):
+    """The person checked and decided on the card ("Skip": it did not go
+    out and should not). The chat stayed refused for a move or a fork;
+    only "Send it again" or "It went out" cleared it. Each answer clears it
+    now; "Skip" still has a later call of the tool asked first."""
+    executor = Mock(execute=AsyncMock(side_effect=[TimeoutError(), {"content": "sent"}]))
+    await _cut(executor, _turn("one"), "a", _EMAIL)
+    _restart(monkeypatch)
+    two = _turn("two")
+    card = journal.repeat_of(two, _call("b", "email_send"), _EMAIL)
+    assert card is not None and journal.record_card_answer(two, _call("b", "email_send"), card.receipts, answer)
+    await _run(executor, two, "b", _EMAIL, "email_send")
+    assert journal.unanswered_unknown("t", space="") == [], f"answered {answer!r}: the chat is still refused"
+    later = journal.repeat_of(_turn("three"), _call("c", "email_send"), {**_EMAIL, "to": "zed@example.org"})
+    if answer == "skip":
+        assert later is not None and later.kind == "unknown"  # seen and decided; the tool still asks first
+
+
+async def test_r7_2b_control_a_skipped_outcome_is_still_settled_by_a_later_answer_and_keeps_its_guard(
+        plan, monkeypatch, tmp_path):
+    executor = Mock(execute=AsyncMock(side_effect=[TimeoutError(), {"content": "sent"}]))
+    await _cut(executor, _turn("one"), "a", _EMAIL)
+    _restart(monkeypatch)
+    two = _turn("two")
+    card = journal.repeat_of(two, _call("b", "email_send"), _EMAIL)
+    assert journal.record_card_answer(two, _call("b", "email_send"), card.receipts, "skip")
+    receipt = card.receipts[0]
+    assert _receipt(tmp_path, receipt)["answer"] == "skip"
+    journal.forget_turn_receipts(["t"], "one")  # a skipped outcome's guard outlives the forget, no words
+    assert _receipt(tmp_path, receipt)["request_hash"] == ""
+    three = _turn("three")
+    again = journal.repeat_of(three, _call("c", "email_send"), _EMAIL)
+    assert again is not None and again.receipts == (receipt,)
+    assert journal.record_card_answer(three, _call("c", "email_send"), again.receipts, "again")
+    assert await _run(executor, three, "c", _EMAIL, "email_send") == {"content": "sent"}
+    assert _receipt(tmp_path, receipt)["answer"] == "again"
+    assert journal.repeat_of(_turn("four"), _call("d", "email_send"), {**_EMAIL, "to": "zed@example.org"}) is None
+
+
+async def test_r7_2b_control_with_no_answer_the_chat_stays_refused(plan, monkeypatch):
+    executor = Mock(execute=AsyncMock(side_effect=[TimeoutError()]))
+    await _cut(executor, _turn("one"), "a", _EMAIL)
+    _restart(monkeypatch)
+    card = journal.repeat_of(_turn("two"), _call("b", "email_send"), _EMAIL)
+    assert card is not None
+    assert journal.unanswered_unknown("t", space="") == ["email_send"]
+
+
+# ── R7-2: the move / fork refusal's settle card ────────────────────────────
+
+
+async def _shared_cut(monkeypatch, tmp_path) -> Mock:
+    """Spaces enforced; the asker's send in a shared chat is cut (unknown)."""
+    from kazma_core.spaces import scope
+
+    from tests.test_outside_actions_run_once import _people
+
+    _people(monkeypatch, "shared")
+    monkeypatch.setattr(scope, "_enforced", True)
+    executor = Mock(execute=AsyncMock(side_effect=[TimeoutError(), {"content": "sent"}]))
+    with scope.bind_scope("shared", "asker"):
+        await _cut(executor, _turn("one", space="shared"), "a", _EMAIL)
+    _restart(monkeypatch)
+    return executor
+
+
+def _settle(who: str, receipts: Any, answer: str = "skip") -> journal.CardAnswer:
+    from kazma_core.spaces import scope
+
+    with scope.bind_scope("shared", who):
+        return journal.settle_unknown("t", space="shared", receipts=receipts, answer=answer, by=who)
+
+
+async def test_r7_2_another_writer_s_unknown_outcome_is_settled_by_the_space_s_owner(plan, monkeypatch, tmp_path):
+    """The asker's send in a shared chat is cut. The chat may not be moved or
+    forked; the refusal said "ask for it again and answer its card" -- but
+    nobody else is shown that card (each writer is asked about their own
+    receipts), so only the asker could ever clear it. The settle card is
+    bound to exactly those receipts and answered by the one rule of a repeat
+    card: the asker or the space's owner, never another member."""
+    from kazma_core.spaces import scope
+
+    executor = await _shared_cut(monkeypatch, tmp_path)
+    with scope.bind_scope("shared", "owner"):
+        card = journal.settle_card("t", space="shared", by="owner")
+    [item] = card["items"]
+    assert (item["tool"], item["may_answer"], card["answers"]) == ("email_send", True, ["went_out", "skip"])
+    assert set(item) == {"receipt", "tool", "when", "at", "may_answer", "answered_by_names"}  # no words
+    with scope.bind_scope("shared", "member"):
+        assert journal.settle_card("t", space="shared", by="member")["items"][0]["may_answer"] is False
+    refused = _settle("member", [item["receipt"]])
+    assert not refused and refused.why == "not_yours"
+    assert journal.unanswered_unknown("t", space="shared") == ["email_send"]
+    assert _settle("owner", [item["receipt"]], "went_out")
+    assert journal.unanswered_unknown("t", space="shared") == []
+    assert executor.execute.await_count == 1  # settling ran nothing
+
+
+async def test_r7_2_once_the_writer_left_the_owner_still_settles_it(plan, monkeypatch, tmp_path):
+    from kazma_core.spaces import identity
+
+    await _shared_cut(monkeypatch, tmp_path)
+    [item] = journal.settle_card("t", space="shared", by="owner")["items"]
+    monkeypatch.setattr(identity, "_acts_in", lambda reg, who, where: who in ("owner", "member"))  # asker left
+    assert not _settle("asker", [item["receipt"]]) and not _settle("member", [item["receipt"]])
+    assert _settle("owner", [item["receipt"]])
+    assert journal.unanswered_unknown("t", space="shared") == []
+
+
+async def test_r7_2_the_card_binds_exactly_the_receipts_it_showed(plan, monkeypatch, tmp_path):
+    """A receipt that came after the card, and one of another thread, are
+    not settled by its answer."""
+    from kazma_core.spaces import scope
+
+    executor = await _shared_cut(monkeypatch, tmp_path)
+    [item] = journal.settle_card("t", space="shared", by="asker")["items"]
+    executor.execute.side_effect = [TimeoutError(), TimeoutError()]
+    with scope.bind_scope("shared", "asker"):
+        late = _turn("late", space="shared")
+        card = journal.repeat_of(late, _call("z", "x_post"), {"text": "hi"})
+        assert card is None  # another tool: not asked
+        await _cut(executor, late, "z", {"text": "hi"}, name="x_post")
+    assert _settle("asker", [item["receipt"], "not-a-receipt"])
+    assert journal.unanswered_unknown("t", space="shared") == ["x_post"]
+
+
+async def test_r7_2_control_the_asker_settles_their_own_and_with_spaces_off_anyone_does(plan, monkeypatch):
+    executor = Mock(execute=AsyncMock(side_effect=[TimeoutError()]))
+    await _cut(executor, _turn("one"), "a", _EMAIL)
+    [item] = journal.settle_card("t", space="", by="")["items"]
+    assert item["may_answer"] is True and item["answered_by_names"] == []
+    assert not journal.settle_unknown("t", space="", receipts=[item["receipt"]], answer="again", by="")
+    assert journal.settle_unknown("t", space="", receipts=[item["receipt"]], answer="skip", by="")
+    assert journal.unanswered_unknown("t", space="") == []
+    gone = journal.settle_unknown("t", space="", receipts=[item["receipt"]], answer="skip", by="")
+    assert not gone and gone.why == journal.ANSWER_GONE
+
