@@ -196,23 +196,6 @@ def _rel(path: Path) -> str:
     return str(path)
 
 
-def _extract_urls_from_search(md: str) -> list[str]:
-    urls: list[str] = []
-    for m in re.finditer(r"\*\*URL:\*\*\s*(\S+)", md or ""):
-        u = m.group(1).strip().rstrip(")")
-        if u.startswith("http"):
-            urls.append(u)
-    for m in re.finditer(r"https?://[^\s\)\]\>\"']+", md or ""):
-        urls.append(m.group(0).rstrip(".,;"))
-    seen: set[str] = set()
-    out: list[str] = []
-    for u in urls:
-        if u not in seen:
-            seen.add(u)
-            out.append(u)
-    return out
-
-
 def _domain(url: str) -> str:
     try:
         return urlparse(url).netloc.lower()
@@ -654,6 +637,7 @@ async def _run_research_pipeline(
                 log.append(
                     f"Search `{q}` → ok={sr.ok} urls={len(sr.urls)} "
                     f"latency={sr.latency_ms}ms"
+                    + (f" reason={sr.error}" if sr.error else "")
                 )
                 for u in sr.urls:
                     d = _domain(u)
