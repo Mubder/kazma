@@ -447,10 +447,24 @@ received
 
 Side paths: `retry_wait` (transient / lease recovery), `cancelled`, `dead_letter`.
 
-- **Leases** with heartbeat prevent stuck active work.
-- **Retry** with exponential backoff (configurable).
+- **Leases** with heartbeat prevent stuck active work. A stage that makes no
+  progress for twice the worker timeout plus the lease no longer has its lease
+  renewed: the job is taken over and the worker moves on (a long OCR keeps its
+  lease while each run ends).
+- **A parse is readable once its job is ready.** It is staged for its job's
+  attempt and published as the version's manifest only after the ready
+  transition; a cancelled or failed run is never read or indexed.
+- **Retry** with exponential backoff (configurable). Only a retry spends an
+  attempt: a job its validation moved forward is always parsed.
 - **Dead-letter** after max attempts (`documents.workers.max_attempts`, default
-  3) for operator review.
+  3) for operator review. Retry on a failed job makes its one successor (a
+  second Retry returns it); once retried, the failure no longer counts on the
+  Documents page or the Dashboard, and the Dashboard counts every failure.
+- **Nothing is ready with nothing in it.** A scan with no text that OCR could
+  not read fails with `ocr_unavailable` (retried, then a failure with Retry).
+  What a read left out (pages OCR did not read, a sheet cut at its row limit,
+  formulas with no saved result) is in `read` on the job's status, the content
+  and the indexing answers.
 - **Outages are retried; only content is rejected.** A required malware
   scanner that cannot run, a full disk (`storage_full`), a locked or unreachable
   metadata store (`metadata_unavailable`, SQLite or Postgres) and a worker
@@ -559,6 +573,12 @@ backup (the `native_backup` task).
   folder after: an older version cannot verify such a backup). Verification
   checks the database, blobs and copied manifests, and rejects an absent or
   invalid checksum inventory. Retention counts verified recovery points.
+  Every original and processed copy is checked against the digest the
+  catalog names it by, and every manifest against the digest of its IR, as it
+  is copied (both stores, the migration export and import, and a restore): a
+  file damaged on disk fails the backup by name, and the older backups that
+  hold the good copy are kept. With a SQLite catalog beside a Postgres queue,
+  the queue's ready versions are recorded and their manifests required.
 - **Postgres store** (`documents/backup_pg.py`, taken automatically when the
   installed metadata or jobs are on Postgres): one exported `REPEATABLE READ`
   snapshot serves both the `pg_dump --snapshot` of the document tables and the
