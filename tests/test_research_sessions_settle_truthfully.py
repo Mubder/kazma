@@ -248,6 +248,15 @@ async def test_a_restart_before_the_job_existed_offers_a_resume_that_works(sessi
     assert stopped.status == "interrupted" and not stopped.meta.get("durable_job_id"), stopped.to_dict()
     assert "before this research began" in stopped.message and "Resume it" in stopped.message
     monkeypatch.setattr(stages, "_scope_signature", lambda: "fixed-fixture-scope")
+    # A resume refused before any work (the stack not ready) changes nothing:
+    # the session still did nothing, and stays resumable with the reason.
+    with monkeypatch.context() as patched:
+        patched.setattr("kazma_core.tools.research_readiness.research_readiness",
+                        lambda **kw: {"ready": False, "checks": []})
+        await rs.start_deep_research("", resume_session_id=sess.id)
+        refused = await _settled(sess.id)
+    assert refused.status == "interrupted", refused.to_dict()
+    assert "refused before any work started" in refused.message and not refused.meta.get("durable_job_id")
     await rs.start_deep_research("", resume_session_id=sess.id)
     resumed = await _settled(sess.id)
     assert resumed.status in ("done", "partial") and resumed.report_path, resumed.to_dict()
@@ -316,12 +325,9 @@ def _refuse_storage(kind):
         raise AcquisitionError(FetchErrorCode.LIMIT, "Temporary storage refusal")
 
     async def full(*args, **kwargs):
-        limit = artifact_storage._LIMIT
-        artifact_storage._LIMIT = artifact_storage._RESERVATION - 1  # the allowance shrank meanwhile
-        try:
+        with pytest.MonkeyPatch.context() as shrunk:
+            shrunk.setattr(artifact_storage, "_LIMIT", artifact_storage._RESERVATION - 1)  # shrank meanwhile
             return await real(*args, **kwargs)
-        finally:
-            artifact_storage._LIMIT = limit
 
     return refused if kind == "refused" else full
 

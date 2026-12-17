@@ -1017,6 +1017,12 @@ def _job_of(session_id: str, result: str = "") -> str:
     return str((current.meta if current else {}).get("durable_job_id") or "")
 
 
+def _still_unstarted(session_id: str) -> bool:
+    """Whether *session_id* still provably did nothing. Blocking."""
+    current = get_session(session_id)
+    return current is not None and _unstarted(current.meta)
+
+
 def _job_resumable(job_id: str) -> bool:
     """Whether the journal keeps *job_id* a research job its owner may
     resume. Blocking."""
@@ -1026,23 +1032,26 @@ def _job_resumable(job_id: str) -> bool:
     return bool(row) and row.get("kind") == "research_pipeline" and row.get("status") == "interrupted"
 
 
-async def _end_resumable(sess: ResearchSession, failure: str, *, began: bool, resumed: bool) -> bool:
+async def _end_resumable(sess: ResearchSession, failure: str, *, began: bool, resuming: bool) -> bool:
     """End a run that failed while its durable job stayed resumable, as
     ``interrupted`` with the reason; False when the job is not resumable
     (the run ends as an error). The journal's state is the truth: a refusal
     after the job was claimed (its storage reservation) left the job
     interrupted and closed the session as an error no resume accepts. *began*:
     whether this attempt dispatched a stage of its own -- the message never
-    says nothing ran when something did."""
+    says nothing ran when something did. *resuming*: a resume, not a new
+    run. A resume of a session that did nothing (:func:`_unstarted`),
+    refused before it linked a job, still did nothing: it stays resumable."""
     job_id = await call(_job_of, sess.id, failure)
-    if not await call(_job_resumable, job_id):
+    if not await call(_job_resumable, job_id) and not (
+            resuming and not began and await call(_still_unstarted, sess.id)):
         return False
     reason = failure.removeprefix("Error:").split("\n**Durable job:**", 1)[0].strip()
     if began:
         message = (f"Research stopped: {reason} Resume it from the Research page; "
                    "a step whose outcome is unknown is never repeated.")
     else:
-        message = (f"{'Resume' if resumed else 'Research'} was refused before any work started: "
+        message = (f"{'Resume' if resuming else 'Research'} was refused before any work started: "
                    f"{reason} Fix that, then resume again.")
     if await call(_interrupt, sess.id, message, failure) is not None:
         await _note_research_ended(sess, "interrupted", message)
@@ -1211,7 +1220,7 @@ async def start_deep_research(
                     **({'resume_job_id': resume_job} if resume_job else {}),
                 )
                 if (result or "").startswith("Error:") and await _end_resumable(
-                        sess, result, began=began(), resumed=bool(resume_job)):
+                        sess, result, began=began(), resuming=bool(resume_session_id)):
                     # Its job is still resumable (a refused reservation, a
                     # changed policy): so is the session, with the reason.
                     return
@@ -1295,7 +1304,7 @@ async def start_deep_research(
         except Exception as exc:
             logger.exception("[research_session] pipeline failed")
             if await _end_resumable(sess, f"Error: {type(exc).__name__}: {str(exc)[:1000]}",
-                                    began=began(), resumed=bool(resume_job)):
+                                    began=began(), resuming=bool(resume_session_id)):
                 return  # a failure its resumable job outlives: resumable too
             # Friendly short message for UI; full detail in error
             brief = str(exc)[:200]
