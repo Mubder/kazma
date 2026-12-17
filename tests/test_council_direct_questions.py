@@ -415,12 +415,14 @@ def test_a_driver_that_ends_leaves_no_lane_running(monkeypatch):
             if d.task.done():
                 break
             await asyncio.sleep(0.01)
-        await asyncio.sleep(0.1)
+        # Read while the lane's model is still held: a lane left running is
+        # not done yet (asyncio.run would cancel it only at its own end).
+        seen = (d.task.done(), lane is not None and lane.done(), lane is not None and lane.cancelled())
         gate.set()
-        return lane
+        return seen
 
-    lane = _run(go())
-    assert lane is not None and lane.done() and lane.cancelled()
+    driver_done, lane_done, lane_cancelled = _run(go())
+    assert driver_done and lane_done and lane_cancelled, (driver_done, lane_done, lane_cancelled)
 
 
 # ── A question saved as the driver lets go ──
