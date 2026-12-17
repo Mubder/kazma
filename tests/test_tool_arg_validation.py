@@ -4,8 +4,6 @@ never raw TypeErrors — so the model can self-repair instead of retry-looping.
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
-
 import pytest
 from kazma_core.agent.tool_registry import LocalToolRegistry
 
@@ -91,10 +89,10 @@ def test_malformed_non_dict_args_logged(caplog) -> None:
     """llm_provider must log and wrap non-dict arguments instead of splatting."""
     import json
     import logging
-    from kazma_core.llm_provider import LLMProvider
+    from kazma_core.llm_provider import LLMConfig, LLMProvider
 
     provider = LLMProvider.__new__(LLMProvider)  # parse path only
-    provider.config = MagicMock(input_cost_per_1m=0.0, output_cost_per_1m=0.0)
+    provider.config = LLMConfig(input_cost_per_1m=0.0, output_cost_per_1m=0.0)
     data = {
         "choices": [{
             "message": {

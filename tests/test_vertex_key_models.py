@@ -589,6 +589,9 @@ _DECLARED: dict[tuple[str, str], str] = {
     ("kazma-cli/kazma_cli/completions.py", "list_available_models"): _SHOWS,
     ("kazma-core/kazma_core/agent_runner.py", "load_config"): _OTHER,
     ("kazma-core/kazma_core/documents/parser_worker.py", "execute"): _OTHER,
+    # Kazma's price list and a reading for it: priced models, no provider row.
+    ("kazma-core/kazma_core/model_prices.py", "parse_price_list"): _OTHER,
+    ("scripts/model_prices.py", "__init__"): _OTHER,
     ("kazma-core/kazma_core/model_registry.py", "__init__"): _SHOWS,
     ("kazma-core/kazma_core/model_registry.py", "find_provider_for_model"): _OWNER,
     ("kazma-core/kazma_core/model_registry.py", "discover"): _SHOWS,
