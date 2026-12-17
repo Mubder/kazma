@@ -68,7 +68,7 @@ def limits():
             'Remote request limits must be integers: job 0–1024, UTC day 0–4096. No remote request was dispatched.') from None
 
 
-def scoped_limits(day_limit):
+def _scoped_limits(day_limit):
     """``(per provider, per space)`` requests a UTC day: the install's day
     unless narrowed (``KAZMA_REMOTE_PROVIDER_DAY_REQUESTS``,
     ``KAZMA_REMOTE_SPACE_DAY_REQUESTS``, 0-4096). Never wider than the
@@ -216,7 +216,7 @@ def reserve(provider, account, *, units=1):
     if not isinstance(identity, str) or len(identity) > 200 or not 0 <= now - started < _RETENTION:
         raise AcquisitionError(FetchErrorCode.POLICY, 'Remote job allowance expired or invalid; start a new job.')
     job_limit, day_limit = limits()
-    provider_limit, space_limit = scoped_limits(day_limit)
+    provider_limit, space_limit = _scoped_limits(day_limit)
     space = _space_now()
     day = datetime.fromtimestamp(now, timezone.utc).date().isoformat()
     reservation = uuid.uuid4().hex
@@ -290,7 +290,7 @@ def snapshot(job_id=None):
     today = {kind: {key.split('|', 2)[2]: row['reserved'] for key, row in state['scoped'].items()
                     if key.startswith(f'{day}|{kind}|')} for kind in ('provider', 'space')}
     job_limit, day_limit = limits()
-    provider_limit, space_limit = scoped_limits(day_limit)
+    provider_limit, space_limit = _scoped_limits(day_limit)
     return dict(unit='reserved_request_upper_bound',
         limits=dict(job=job_limit, utc_day=day_limit, provider_day=provider_limit, space_day=space_limit),
         provider_reserved=today['provider'], space_reserved=today['space'],

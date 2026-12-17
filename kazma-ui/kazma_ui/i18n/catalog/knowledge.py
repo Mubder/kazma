@@ -815,8 +815,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": 'لم تعد في الموقع؛ تبقى في المكتبة حتى يجدها زحف لاحق مفقودة مرة أخرى',
     },
     "knowledge.reason.removal_failed": {
-        "en": "the site no longer has it, but its old text could not be taken out of the library",
-        "ar": "لم تعد الصفحة في الموقع، لكن تعذّر حذف نصها القديم من المكتبة",
+        "en": "the library could not take this page's old text out (or record that the site no longer has it)",
+        "ar": "تعذّر على المكتبة حذف النص القديم لهذه الصفحة، أو تسجيل أنها لم تعد في الموقع",
     },
     "knowledge.reason.duplicate": {
         "en": 'the same text as another page of this crawl',
@@ -899,8 +899,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": 'لا تُزال صفحة غابت لحظة (أثناء تحديث الموقع) أبداً؛ حدّث لاحقاً للتأكيد.',
     },
     "knowledge.hint.removal_failed": {
-        "en": "Its old text still shows in searches. Refresh again to retry; the server log names the cause.",
-        "ar": "ما زال نصها القديم يظهر في البحث. حدّث المكتبة مرة أخرى لإعادة المحاولة، ويذكر سجل الخادم السبب.",
+        "en": "Its old text may still show in searches. A later Refresh tries again; the server log names the cause.",
+        "ar": "قد يظل نصها القديم يظهر في البحث. سيحاول تحديث لاحق مرة أخرى، ويذكر سجل الخادم السبب.",
     },
     "knowledge.hint.duplicate": {
         "en": 'Stored once, under the first address that had it.',

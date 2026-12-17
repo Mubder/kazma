@@ -582,18 +582,30 @@ def _recover(jobs):
 RESUME_KEPT_S = 30 * 86400
 
 
-def _waits_for_resume(row, now):
-    """A job stopped before it finished, still inside its resume window. The
-    canary's own crawls are never resumed (it removes them itself)."""
-    return (row['status'] == 'interrupted' and row.get('kind', 'site') != 'canary'
-            and now - float(row.get('updated_at') or 0.0) < RESUME_KEPT_S)
+def _resume_blocked(row):
+    """The stages that refuse a research pipeline's resume (a failed stage,
+    an uncertain one other than a source's); none for a crawl."""
+    if row.get('kind') != 'research_pipeline':
+        return []
+    return [key for key, effect in (row.get('effects') or {}).items() if effect['status'] == 'failed'
+            or (effect['status'] == 'ambiguous' and not key.startswith('acquire:'))]
 
 
-def resume_until(row):
-    """Until when an interrupted job keeps its place for Resume, or None."""
-    if row.get('status') != 'interrupted' or row.get('kind', 'site') == 'canary':
+def _resume_until(row):
+    """Until when an interrupted job keeps its place for Resume; None for a
+    job that cannot resume (finished, refused, or the canary's own, which it
+    removes itself)."""
+    if (row.get('status') != 'interrupted' or row.get('kind', 'site') == 'canary'
+            or _resume_blocked(row)):
         return None
     return float(row.get('updated_at') or 0.0) + RESUME_KEPT_S
+
+
+def _waits_for_resume(row, now):
+    """A job stopped before it finished that can resume, still inside its
+    resume window."""
+    until = _resume_until(row)
+    return until is not None and now < until
 
 
 def _terminal_bytes_to_free(jobs, job_id):
@@ -1358,8 +1370,7 @@ def projection(job_id, *, within=None):
     effects = row.get('effects', {}) if pipeline else {}
     pages = [effect for key, effect in effects.items() if key.startswith('acquire:')] if pipeline else row['pages']
     ambiguous = [page for page in pages if page['status'] == 'ambiguous']
-    blocked = [key for key, effect in effects.items() if effect['status'] == 'failed'
-               or (effect['status'] == 'ambiguous' and not key.startswith('acquire:'))]
+    blocked = _resume_blocked(row)
     stages = {state: sum(effect['status'] == state for effect in effects.values())
               for state in ('running', 'completed', 'failed', 'ambiguous')}
     fetched = sum(page['status'] == 'completed' and bool((page.get('receipt') or {}).get('ok'))
@@ -1378,7 +1389,7 @@ def projection(job_id, *, within=None):
         'pages': [] if pipeline else page_outcomes(row),
         'ingested': row['ingested'], 'skipped': row['skipped'], 'discovered': len(pages),
         'resume_available': status == 'interrupted' and not blocked, 'finished_at': None if status == 'running' else row['updated_at'],
-        'resume_until': resume_until(row) if status == 'interrupted' and not blocked else None,
+        'resume_until': _resume_until(row),
         'acquisition': {'durable': True, 'status': status, 'policy': row['policy'],
             'scope': 'this_install',
             'discovery_ambiguous': len((row.get('discovery') or {}).get('ambiguous', [])),

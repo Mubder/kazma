@@ -186,6 +186,7 @@ async def test_public_crawl_resume_skips_completed_and_ambiguous_pages_and_reset
         def crawl_scope(self, library_id): return ''
         def count_chunks(self, library_id): return 0
         def set_chunk_count(self, library_id, count): return None
+        def mark_checked(self, library_id, url): return None
     monkeypatch.setattr(ki,'get_knowledge_store',_Library)
     monkeypatch.setattr(ki,'get_knowledge_index',lambda:object())
     monkeypatch.setattr(ki,'_store_page',lambda *args: (stored.append(args[2]) or 1,0,1))

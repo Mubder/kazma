@@ -1415,16 +1415,36 @@ def _save_provenance(library_id: str, url: str, text: str) -> None:
         logger.warning("[kb_ingest] the fetched copy of %s was not kept: %s", url[:120], exc)
 
 
+def _note_checked(store: Any, library_id: str, url: str) -> None:
+    """Record that this crawl asked the site for *url* (the order of the next
+    refresh's checks, ``web_pages_due``). Bookkeeping: a store that refuses
+    it is a WARNING, never the page's failure. Blocking."""
+    import sqlite3
+
+    try:
+        store.mark_checked(library_id, url)
+    except (sqlite3.Error, OSError) as exc:
+        logger.warning("[kb_ingest] when %s was last checked was not recorded (%s)", url[:200],
+                       type(exc).__name__)
+
+
 def _sweep_orphan_copies(store: Any, library_id: str, before: float) -> int:
     """Remove fetched copies of pages the library no longer holds -- a page
     removed or held elsewhere whose copy could not be deleted then -- that
     were written before *before* (a copy written since belongs to a page
     being stored now). Without asking the site again. A failure is a
     WARNING; returns how many went. Blocking."""
+    import sqlite3
+
     folder = _provenance_dir(library_id)
     if not folder.is_dir():
         return 0
-    held = {_provenance_file(library_id, url).name for url in store.web_page_urls(library_id)}
+    try:
+        held = {_provenance_file(library_id, url).name for url in store.web_page_urls(library_id)}
+    except (sqlite3.Error, OSError) as exc:
+        logger.warning("[kb_ingest] the fetched copies of library %s were not swept: %s", library_id,
+                       type(exc).__name__)
+        return 0
     gone = 0
     try:
         entries = [entry for entry in os.scandir(folder) if entry.is_file() and entry.name not in held]
@@ -1994,7 +2014,7 @@ def _retire_superseded(index: Any, library_id: str, urls: Any) -> bool:
 #: Why a page's outcome is a failure although the site answered: the
 #: library still holds text it should no longer hold.
 _REMOVAL_FAILED = ("The library still holds this page's old text: the store would not take it out. "
-                   "The next Refresh tries again; the server log names the cause.")
+                   "A later Refresh tries again; the server log names the cause.")
 
 
 def _text_digest(text: str) -> str:
@@ -2205,6 +2225,41 @@ def _seen_in_this_crawl(url: str, text: str, stored_as: set[str],
     if first is not None and first != identity:
         return "duplicate", identity, digest, first
     return "new", identity, digest, None
+
+
+def _obsolete_addresses(seen: str, url: str, identity: str, first: str | None,
+                        stored_as: set[str]) -> list[str]:
+    """The addresses whose old text this answer makes obsolete: the one
+    asked for when it redirects to a page held elsewhere, and, for a page
+    whose text another page of this crawl holds, the address it landed on
+    too. Never one this crawl stored, nor the page now holding the text."""
+    keeper = first if seen == "duplicate" else identity
+    named = (url, identity) if seen == "duplicate" else (url,)
+    return [key for key in dict.fromkeys(named) if key not in stored_as and key != keeper]
+
+
+async def _record_removal_failed(checkpoint, result: IngestResult, url: str, streak: Any = None) -> None:
+    """A page whose old text the store would not take out: a failed page,
+    said in the result and the journal, never a page kept out by a rule."""
+    from kazma_core.web_acquire.crawl_jobs import call
+
+    result.failed_urls.append(url)
+    result.errors.append(f"{url}: {_REMOVAL_FAILED}")
+    await call(checkpoint.end_page, url, error=_REMOVAL_FAILED, reason="removal_failed",
+               streak=None if streak is None else streak.counts)
+
+
+async def _obsolete_taken_out(checkpoint, result: IngestResult, index: Any, library_id: str, url: str,
+                              obsolete: list[str], streak: Any) -> bool:
+    """Take *obsolete* addresses' old text out of the library; True when
+    none is left. When the store would not, the page is recorded failed
+    (:func:`_record_removal_failed`) and False."""
+    from kazma_core.web_acquire.crawl_jobs import call
+
+    if not obsolete or await call(_retire_superseded, index, library_id, obsolete):
+        return True
+    await _record_removal_failed(checkpoint, result, url, streak)
+    return False
 
 
 def _page_unchanged(n_chunks: int, new: int, unchanged_chunks: int) -> bool:
@@ -2429,9 +2484,7 @@ async def _ingest_site_impl(
                     if page_reason == "removal_failed":
                         # Still in the library: said, never an exclusion.
                         failed += 1
-                        result.failed_urls.append(url)
-                        result.errors.append(f"{url}: {_REMOVAL_FAILED}")
-                        await call(checkpoint.end_page, url, error=_REMOVAL_FAILED, reason="removal_failed")
+                        await _record_removal_failed(checkpoint, result, url)
                         yield ProgressUpdate(
                             phase="fetch", discovered=len(pages), fetched=fetched, ingested=chunks_new,
                             skipped=chunks_skipped, failed=failed, excluded=excluded, removed=removed,
@@ -2453,7 +2506,7 @@ async def _ingest_site_impl(
                         continue
                     excluded += 1
                     await call(checkpoint.end_page, url, error=reason, excluded=True, reason=page_reason)
-                    await call(store.mark_checked, library_id, url)
+                    await call(_note_checked, store, library_id, url)
                     yield ProgressUpdate(
                         phase="fetch", discovered=len(pages), fetched=fetched, ingested=chunks_new,
                         skipped=chunks_skipped, failed=failed, excluded=excluded, removed=removed,
@@ -2465,7 +2518,7 @@ async def _ingest_site_impl(
                 if text is None or status == "error":
                     failed += 1
                     refused = await _record_failed_page(checkpoint, result, url, reason, streak)
-                    await call(store.mark_checked, library_id, url)  # asked; the site did not answer
+                    await call(_note_checked, store, library_id, url)  # asked; the site did not answer
                     yield ProgressUpdate(
                         phase="fetch",
                         discovered=len(pages), fetched=fetched, ingested=chunks_new,
@@ -2481,32 +2534,21 @@ async def _ingest_site_impl(
                 # The page is stored under where the fetch landed: two links
                 # that redirect to one page index it once (KB-E14).
                 seen, identity, digest, first = _seen_in_this_crawl(url, text, stored_as, texts)
-                # The addresses whose old text this answer makes obsolete:
-                # one that redirects to a page held elsewhere, or whose text
-                # another page of this crawl holds. Never one this crawl
-                # stored, nor the page now holding the text.
-                obsolete = [key for key in dict.fromkeys(
-                    (url, identity) if seen == "duplicate" else (url,))
-                    if key not in stored_as and key != (first if seen == "duplicate" else identity)]
+                obsolete = _obsolete_addresses(seen, url, identity, first, stored_as)
                 if seen == "stored":
                     # The site served a page this crawl holds: it is not
                     # refusing (a duplicate's text is no such proof).
                     streak.stored()
-                    if obsolete and not await call(_retire_superseded, index, library_id, obsolete):
+                    if not await _obsolete_taken_out(checkpoint, result, index, library_id, url, obsolete, streak):
                         failed += 1
-                        result.failed_urls.append(url)
-                        await call(checkpoint.end_page, url, error=_REMOVAL_FAILED, reason="removal_failed",
-                                   streak=streak.counts)
                         continue
                     fetched += 1
                     result.pages_fetched += 1
                     await call(checkpoint.end_page, url, unchanged=True, streak=streak.counts)
                     continue
                 if seen == "duplicate":
-                    if obsolete and not await call(_retire_superseded, index, library_id, obsolete):
+                    if not await _obsolete_taken_out(checkpoint, result, index, library_id, url, obsolete, None):
                         failed += 1
-                        result.failed_urls.append(url)
-                        await call(checkpoint.end_page, url, error=_REMOVAL_FAILED, reason="removal_failed")
                         continue
                     excluded += 1
                     await call(checkpoint.end_page, url, excluded=True, reason="duplicate",
@@ -2517,7 +2559,7 @@ async def _ingest_site_impl(
                 )
                 stored_as.add(identity)
                 texts[digest] = identity
-                await call(store.mark_checked, library_id, identity)
+                await call(_note_checked, store, library_id, identity)
                 chunks_new += new
                 chunks_skipped += unchanged_chunks
                 # Unchanged means the page's stored chunks equal the fetched
@@ -2526,11 +2568,8 @@ async def _ingest_site_impl(
                 unchanged = _page_unchanged(n_chunks, new, unchanged_chunks)
                 pages_unchanged += int(unchanged)
                 streak.stored()  # a stored page, the site's recovery confirmed
-                if obsolete and not await call(_retire_superseded, index, library_id, obsolete):
+                if not await _obsolete_taken_out(checkpoint, result, index, library_id, url, obsolete, streak):
                     failed += 1
-                    result.failed_urls.append(url)
-                    await call(checkpoint.end_page, url, error=_REMOVAL_FAILED, reason="removal_failed",
-                               streak=streak.counts)
                     continue
                 fetched += 1
                 result.pages_fetched += 1
@@ -2605,14 +2644,24 @@ async def _ingest_site_impl(
         )
         return
 
-    # If everything failed, surface the FIRST failure reason in the done
-    # message — that's what the user sees in the toast/progress panel, and
-    # "0/1 pages, 0 chunks, 1 failed" without a reason is unactionable.
-    settled_without_fetch = excluded + removed
-    done_msg = (
-        f"{'done' if fetched or (settled_without_fetch and not failed) else 'failed'}: "
-        f"{fetched}/{len(pages)} pages, {chunks_new} new chunks"
-        + (f", {pages_unchanged} pages unchanged" if pages_unchanged else "")
+    yield _finished_update(result, discovered=len(pages), fetched=fetched, ingested=chunks_new,
+                           skipped=chunks_skipped, failed=failed, pages_unchanged=pages_unchanged,
+                           excluded=excluded, removed=removed, started_at=started)
+
+
+def _finished_update(result: IngestResult, **counts: Any) -> ProgressUpdate:
+    """A crawl's last update, from its counts: ``done``, or ``error`` when
+    nothing was fetched and something failed."""
+    fetched, failed = counts["fetched"], counts["failed"]
+    excluded, removed, unchanged = counts["excluded"], counts["removed"], counts["pages_unchanged"]
+    # Every page kept out by a rule (or removed by the site) and none
+    # failed: done, never "failed" (nothing stored is a warning,
+    # ``nothing_stored``).
+    done = bool(fetched or ((excluded + removed) and not failed))
+    message = (
+        f"{'done' if done else 'failed'}: "
+        f"{fetched}/{counts['discovered']} pages, {counts['ingested']} new chunks"
+        + (f", {unchanged} pages unchanged" if unchanged else "")
         + f", {failed} failed"
         + (f", {excluded} excluded by robots.txt, scope, login, removal, size or a duplicate" if excluded else "")
         + (f", {removed} removed from the library (the site no longer has them)" if removed else "")
@@ -2620,21 +2669,9 @@ async def _ingest_site_impl(
     if failed > 0 and fetched == 0 and result.errors:
         # All pages failed — append the first reason to the summary so the
         # user immediately sees *why* (bot-wall / Chromium-missing / etc.).
-        first_reason = result.errors[0]
-        done_msg += f" — first failure: {first_reason}"
-
-    # Every page kept out by a rule (or removed by the site) and none
-    # failed: done, never "failed" (nothing stored is a warning,
-    # ``nothing_stored``).
-    yield ProgressUpdate(
-        phase="done" if fetched or (settled_without_fetch and not failed) else "error",
-        discovered=len(pages), fetched=fetched, ingested=chunks_new,
-        skipped=chunks_skipped, failed=failed,
-        pages_unchanged=pages_unchanged, excluded=excluded, removed=removed,
-        message=done_msg,
-        errors=list(result.errors),
-        started_at=started,
-    )
+        message += f" — first failure: {result.errors[0]}"
+    return ProgressUpdate(phase="done" if done else "error", message=message,
+                          errors=list(result.errors), **counts)
 
 # ── Helpers ─────────────────────────────────────────────────────────────────
 

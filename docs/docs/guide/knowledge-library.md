@@ -78,7 +78,7 @@ Discovery + fetch caps: `KAZMA_KB_MAX_PAGES` (default 200, hard cap 1000), `KAZM
 | The site answers **404** for a page the library holds | Kept for now ("no longer on the site; stays until a later crawl confirms"). Removed when a crawl at least an hour later finds it missing again; a page that answers again is no longer counted missing |
 | The **same text** under another address (a site's root and its index page, `http` and `https`, a `?ref=` tag) | Stored once, under the first address; the other is kept out as a duplicate, and any old text the library held under it leaves the library |
 | A page the library holds now **redirects** to another page | Stored under the page it lands on; the old text under its own address leaves the library |
-| A page the library could not take out (the store refused, even tried again) | Counted as **failed** ("its old text could not be taken out"), never kept out: the crawl ends partial, and the next Refresh tries again |
+| A page the library could not take out (the store refused, even tried again) | Counted as **failed** ("its old text could not be taken out"), never kept out: the crawl ends partial, and a later Refresh tries again |
 | Many addresses of one page that differ only after `?` (a calendar's months, a catalogue's filters) | At most 5 per page are crawled, so the page cap is spent on pages |
 | A page that **fails** | Counted as failed; the crawl ends partial and says so |
 
