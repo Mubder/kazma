@@ -5034,10 +5034,11 @@
                    :class="xReply.poller_running && xReply.can_draft ? 'tone-accent' : 'tone-warning'"
                    style="margin:0 0 16px;font-size:0.84rem;">
                     <span>
-                    <strong x-text="xReply.mode === 'auto' && xReply.auto_qualification_hold_code ? t('settings.xt.review_held') : (xReply.poller_running && xReply.can_draft) ? t('settings.xt.live') : t('settings.xt.not_live')"></strong>
+                    <strong x-text="xReplyAutoHeld() ? t('settings.xt.review_held') : (xReply.poller_running && xReply.can_draft) ? t('settings.xt.live') : t('settings.xt.not_live')"></strong>
                     <span x-text="' — ' + xReplyLiveReason()"></span>
                     <span translate="no" x-show="xReply.live_reason_code === 'policy_errors'" x-cloak
                           x-text="' ' + ((xReply.live_reason_values || {}).errors || '')"></span>
+                    <a href="/x?tab=datasets" x-show="xReply.live_reason_code === 'auto_held' && xReplyHoldNeedsQualification()" x-cloak>{{ t('settings.xt.qualification_link') }}</a>
                     </span>
                 </p>
 
@@ -5172,11 +5173,24 @@
                     <div class="form-group">
                     <h4 class="x-policy-heading" id="xr-publishing-section">{{ t('settings.xt.runtime_section') }}</h4>
                     <label for="xr-mode">{{ t('settings.xt.mode') }}</label>
-                        <select id="xr-mode" class="form-input" x-model="xReply.mode">
+                        <select id="xr-mode" class="form-input" x-model="xReply.mode" aria-describedby="xr-auto-why xr-auto-held">
                             <option value="off">{{ t('settings.xt.mode_off') }}</option>
                             <option value="draft">{{ t('settings.xt.mode_draft') }}</option>
-                            <option value="auto" :disabled="!!xSetupStep || xJobChanged() || xJobLimits[xJobActive] === 'draft' || (!xJobActive && !!xReply.jobs?.rebind)">{{ t('settings.xt.mode_auto') }}</option>
+                            <option value="auto" :disabled="!!xAutoBlock()">{{ t('settings.xt.mode_auto') }}</option>
                         </select>
+                        {# Why auto cannot be chosen now, and what to do next. #}
+                        <p id="xr-auto-why" class="form-hint" x-show="!!xAutoBlock()" x-cloak>
+                            <span x-text="xAutoBlockText()"></span>
+                            <button type="button" class="btn btn-ghost btn-sm" x-show="xAutoBlock() === 'setup'" x-cloak
+                                    @click="xSetupVisit('')">{{ t('settings.xt.advanced_form') }}</button>
+                            <a href="/x?tab=datasets" x-show="xAutoBlock() === 'job_draft'" x-cloak>{{ t('settings.xt.qualification_link') }}</a>
+                        </p>
+                        {# Saved as auto while publishing is held: it drafts. #}
+                        <p id="xr-auto-held" class="notice tone-warning" style="margin-top:6px;" x-show="xReplyAutoHeld()" x-cloak>
+                            <strong>{{ t('settings.xt.auto_saved_held') }}</strong>
+                            <span x-text="xReplyHoldText()"></span>
+                            <a href="/x?tab=datasets" x-show="xReplyHoldNeedsQualification()" x-cloak>{{ t('settings.xt.qualification_link') }}</a>
+                        </p>
                         <p style="font-size:0.78rem;color:var(--text-tertiary);margin-top:4px;"
                            x-show="xReply.mode === 'auto'" x-cloak>
                             {{ t('settings.xt.auto_warning') }}

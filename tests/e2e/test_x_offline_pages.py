@@ -722,3 +722,105 @@ def test_control_someone_who_may_not_lift_sees_it_and_has_no_button():
         notice.get_by_text("stop the clock").wait_for()
         assert not notice.get_by_role("button", name=t("x_studio.opt_out_lift", "en")).is_visible()  # never shown
         assert errors == []
+
+
+#: The owner's saved X settings (2026-12-17): auto saved, no job chosen,
+#: every limit "draft", publishing held for want of a qualification. A save
+#: answers FastAPI's 422 list, as it did before the route worded it.
+_HELD_AUTO = """() => {
+    const original = window.fetch;
+    window.KAZMA_LANG = document.documentElement.lang;
+    window.kazmaT = (key, english, vars) => {
+        let text = window.tOr(key, english);
+        for (const k in vars || {}) text = text.split('{' + k + '}').join(String(vars[k]));
+        return text;
+    };
+    window.saves = 0;
+    window.fetch = async (url, opts) => {
+        if (url !== '/api/x/reply') return original(url, opts);
+        if (opts?.method === 'PUT') {
+            window.saves++;
+            return {ok:false, status:422, json:async () => ({detail:[
+                {loc:['body','job_review','active'], msg:"Input should be 'personal'", type:'literal_error', input:''},
+                {loc:['body','editorial_review','notes',0,'day'], msg:"String should match pattern '^[0-9]{4}$'",
+                    type:'string_pattern_mismatch', input:''}]})};
+        }
+        const limits = Object.fromEntries(['personal','brand','support','community','research','official','custom']
+            .map(job => [job, 'draft']));
+        return {ok:true, json:async () => ({ok:true, settings_revision:3, mode:'auto', enabled:true, subjects:[],
+            summoners:['owner'], ai:{selection:'global'}, auto_qualification_hold_code:'evaluation_missing',
+            live_reason_code:'auto_held', live_reason_values:{hold:'evaluation_missing'}, poller_running:true,
+            can_draft:true, connector_ready:true, jobs:{account:'123', active:'', limits, revision:0, rebind:false},
+            editorial:{account:'123', notes:[]}})};
+    };
+}"""
+
+
+def test_auto_says_why_it_is_greyed_and_a_refused_save_reads_in_words():
+    def words(key, language, **values):
+        text = t(key, language)
+        for name, value in values.items():
+            text = text.replace("{" + name + "}", value)
+        return text
+
+    with sync_playwright() as playwright, playwright.chromium.launch(
+        headless=True, args=["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]
+    ) as browser:
+        for language, width in (("en", 1280), ("ar", 375)):
+            errors = []
+            page = _open(browser, language, width, True, errors, _HELD_AUTO)
+            page.evaluate("""async () => {
+                window.vm = Alpine.$data(document.querySelector('#settings-root'));
+                vm.xSetupStep = 'limits';
+                await vm.loadXReply();
+            }""")
+            auto = page.locator('#xr-mode option[value="auto"]')
+            why = page.locator("#xr-auto-why")
+            # In the guided setup: greyed, and the reason beside it.
+            why.wait_for()
+            assert auto.is_disabled()
+            assert why.locator("span").text_content() == t("settings.xt.auto_block.setup", language)
+            assert why.get_by_role("button", name=t("settings.xt.advanced_form", language), exact=True).is_visible()
+            # All settings: auto can be chosen; what the saved auto does is said.
+            page.evaluate("vm.xSetupStep = ''")
+            why.wait_for(state="hidden")
+            assert not auto.is_disabled()
+            held = page.locator("#xr-auto-held")
+            held.wait_for()
+            assert t("settings.xt.auto_saved_held", language) in held.text_content()
+            assert t("settings.xt.hold.evaluation_missing", language) in held.text_content()
+            link = held.get_by_role("link", name=t("settings.xt.qualification_link", language), exact=True)
+            assert link.get_attribute("href") == "/x?tab=datasets"
+            # Choosing a job greys auto until the change is saved, and says so.
+            page.locator("#xr-active-job").select_option("support")
+            why.wait_for()
+            assert auto.is_disabled()
+            assert why.locator("span").text_content() == t("settings.xt.auto_block.job_changed", language)
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+
+            # A refused save reads as words in the page's language.
+            page.evaluate("vm.loadXReply()")
+            why.wait_for(state="hidden")
+            page.evaluate("vm.xReply.trigger = '#ask'")
+            page.locator('button[\\@click="saveXReply()"]').click()
+            page.wait_for_function("window.saves === 1 && !vm.xReplySaving")
+            lines = page.locator("#xr-problems li").all_text_contents()
+            note = words("common.answer.field_path", language,
+                         parent=words("common.answer.field_item", language,
+                                      field=t("common.answer.field.editorial_review.notes", language), n="1"),
+                         field=t("common.answer.field.editorial_review.notes.day", language))
+            assert lines == [
+                words("common.answer.field_problem", language, field=t("common.answer.field.job_review.active", language),
+                      problem=t("common.answer.problem.literal_error", language)),
+                words("common.answer.field_problem", language, field=note,
+                      problem=t("common.answer.problem.string_pattern_mismatch", language)),
+            ], lines
+            assert "[object" not in page.locator("body").inner_text()
+            # From a tab opened before an update: it says to reload, first.
+            page.evaluate("window.KazmaBuildWatch = {outdated: async () => true}")
+            page.locator('button[\\@click="saveXReply()"]').click()
+            page.wait_for_function("window.saves === 2 && !vm.xReplySaving")
+            assert page.locator("#xr-problems li").first.text_content() == t("common.outdated_page", language)
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+            assert not errors
+            page.context.close()

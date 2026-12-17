@@ -1607,6 +1607,54 @@
             }
         },
 
+        // Why "auto — post without asking" cannot be chosen now: a code the
+        // page words beside the control (settings.xt.auto_block.<code>), ""
+        // when it can. The rule is a safety rule and stays as it is: auto
+        // only outside the guided setup, once a job change is saved, for a
+        // chosen job, and when that job's limit is not drafts only.
+        xAutoBlock() {
+            if (this.xSetupStep) return 'setup';
+            if (this.xJobChanged()) return 'job_changed';
+            if (!this.xJobActive && this.xReply.jobs?.rebind) return 'choose_job';
+            if (this.xJobLimits?.[this.xJobActive] === 'draft') return 'job_draft';
+            return '';
+        },
+
+        xAutoBlockText() {
+            switch (this.xAutoBlock()) {
+                case 'setup':
+                    return _k('settings.xt.auto_block.setup', 'Auto is not offered during the guided setup. Finish the steps or open All settings, then choose auto.');
+                case 'job_changed':
+                    return _k('settings.xt.auto_block.job_changed', 'Auto is unavailable until the job change is saved. Save it in draft or off mode first.');
+                case 'choose_job':
+                    return _k('settings.xt.auto_block.choose_job', 'Auto needs a chosen job for this account. Choose the active reply job above and save it.');
+                case 'job_draft':
+                    return _k('settings.xt.auto_block.job_draft', 'The active job allows drafts only. To allow auto, set its limit to “Allow qualified automatic replies”, save in draft mode, then pass the qualification.');
+                default:
+                    return '';
+            }
+        },
+
+        // The mode the server holds (what the page loaded or last saved),
+        // not the one being edited.
+        xReplySavedMode() {
+            try { return JSON.parse(this.xReplySavedSignature).values.mode || ''; } catch { return ''; }
+        },
+
+        // Saved as auto while automatic publishing is held: the server
+        // drafts every reply and waits for approval (reply.py auto_hold), so
+        // the page says that, not "auto" (§59).
+        xReplyAutoHeld() {
+            return this.xReplySavedMode() === 'auto' && !!this.xReply.auto_qualification_hold_code;
+        },
+
+        // The holds a human-reviewed evaluation clears (X Studio's
+        // qualification, POST /api/x/reply/qualification).
+        xReplyHoldNeedsQualification() {
+            return ['evaluation_missing', 'evaluation_stale', 'evaluation_unverifiable', 'informative_miss_unproven']
+                .includes(this.xReply.auto_qualification_hold_code);
+        },
+
         // Is auto-reply going to do anything, and if not why: the server's
         // code (live_reason_code) and values, worded here. For a policy
         // error this is only the lead-in; the errors themselves are the
