@@ -1631,7 +1631,9 @@ async def ingest_url(
 
 
 def _indexing_progress():
-    """Record "embedded N of M chunks" on the running crawl, or None.
+    """Record how far the page's embedding went, "N of M chunks", on the
+    running crawl, or None (chunks the embedder made nothing for are a
+    WARNING of ``KnowledgeIndex._write_vectors`` and left to the repair).
 
     Runs in ``_store_page``'s thread (the crawl's context travels with
     ``to_thread``). The research/crawl monitor reads it as progress: a long

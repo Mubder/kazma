@@ -2123,6 +2123,19 @@ class KnowledgeStore:
             ).fetchall()
         return [str(r["id"]) for r in rows]
 
+    def libraries_by_last_check(self) -> list[str]:
+        """Every library of every tenant, the one the repair sweep measured
+        longest ago first (never measured first, then oldest made): the
+        order a pass measures them in, so a pass that runs out of time
+        starts the next one where it stopped. For system maintenance only."""
+        with self._lock:
+            rows = self._get_conn().execute(
+                """SELECT l.id FROM knowledge_libraries l
+                   LEFT JOIN knowledge_vector_status s ON s.library_id = l.id
+                   ORDER BY (s.checked_at IS NOT NULL), s.checked_at, l.created_at"""
+            ).fetchall()
+        return [str(r[0]) for r in rows]
+
     def count_chunks(self, library_id: str) -> int:
         with self._lock:
             conn = self._get_conn()

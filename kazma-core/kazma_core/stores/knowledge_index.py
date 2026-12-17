@@ -529,15 +529,22 @@ class KnowledgeIndex:
         if not docs:
             return []
         step = self._VECTOR_BATCH
+        made = 0
         for start in range(0, len(docs), step):
             try:
-                vs.index_many(docs[start:start + step])
+                made += vs.index_many(docs[start:start + step])
             except Exception as exc:
                 logger.warning("[KnowledgeIndex] ChromaDB index failed for library %s: %s; the repair "
                                "sweep embeds them", library_id, exc)
                 return [d[0] for d in docs[:start + step]]
-            if on_vectors is not None:
+            if on_vectors is not None:  # how far through the page: the crawl is seen moving
                 on_vectors(min(start + step, len(docs)), len(docs))
+        if made < len(docs):
+            # The embedder answered with nothing for some: said, never a
+            # page counted as embedded (the repair sweep retries them, and
+            # fails the library when it makes none).
+            logger.warning("[KnowledgeIndex] the embedder made %d of %d vector(s) for library %s; the "
+                           "repair sweep embeds the rest", made, len(docs), library_id)
         return [d[0] for d in docs]
 
     def _unless_gone(self, library_id: str, generation: str | None, written: list[str]) -> None:
@@ -1134,20 +1141,37 @@ class KnowledgeIndex:
         recorded in ``failed`` and the others are still repaired. Each
         library's coverage -- chunks whose vector carries the active
         identity -- is recorded for :meth:`health`.
+
+        The libraries are measured longest-unmeasured first
+        (``KnowledgeStore.libraries_by_last_check``), and measuring stops at
+        :data:`_SCAN_SHARE` of the budget, so the rest is kept for embedding:
+        a slow scan of the same old libraries used to take every pass's
+        budget while a newer library missing every vector was never reached,
+        and the pass then claimed every chunk had its vector. A library not
+        measured this pass is counted in ``unmeasured``. An embedder that
+        makes no vector for any chunk of a batch fails that library for the
+        pass (``not_embedded`` counts the chunks): it used to return empty
+        vectors, the pass counted nothing as wrong, and the library read
+        "rebuilding" for good while no alert fired.
         """
-        deadline = time.monotonic() + max(1.0, float(time_budget_s))
+        started = time.monotonic()
+        budget = max(1.0, float(time_budget_s))
+        deadline = started + budget
+        scan_deadline = started + budget * _SCAN_SHARE
         step = max(1, int(batch))
         report: dict[str, Any] = {"libraries": 0, "embedded": 0, "removed": 0, "missing": 0,
                                   "unavailable": False, "complete": True, "failed": {},
                                   "coverage": {}, "identity": "", "graphs_rebuilt": 0, "text_removed": 0,
-                                  "breadths_changed": 0}
+                                  "breadths_changed": 0, "unmeasured": 0, "not_embedded": 0}
         stores: dict[str, VectorStore] = {}
         identities: dict[str, str] = {}
         store_ids: dict[str, str] = {}
         todo: list[tuple[int, str, str]] = []  # (characters, library, chunk id)
-        for library_id in self._store.all_library_ids():
-            if time.monotonic() >= deadline:
+        order = self._store.libraries_by_last_check()
+        for position, library_id in enumerate(order):
+            if time.monotonic() >= scan_deadline:
                 report["complete"] = False
+                report["unmeasured"] = len(order) - position
                 break
             try:
                 vs = self._vector_store_for(library_id)
@@ -1204,11 +1228,12 @@ class KnowledgeIndex:
             for library_id, chunk_ids in by_library.items():
                 try:
                     rows = self._store.get_chunks_by_ids(chunk_ids)
-                    done = stores[library_id].index_many([
+                    docs = [
                         (chunk_id, row.get("content") or "",
                          self._chunk_vector_metadata(library_id, row, identities[library_id]))
                         for chunk_id, row in rows.items()
-                    ])
+                    ]
+                    done = stores[library_id].index_many(docs)
                 except Exception as exc:
                     report["failed"][library_id] = f"{type(exc).__name__}: {exc}"[:300]
                     report["complete"] = False
@@ -1218,6 +1243,16 @@ class KnowledgeIndex:
                 report["embedded"] += done
                 report["missing"] -= done
                 report["coverage"][library_id][0] += done
+                asked = sum(1 for _i, text, _m in docs if text)
+                if asked and not done:
+                    # The embedder answered with nothing (a model that will
+                    # not load, a remote endpoint refusing): a failure of
+                    # the pass, never a backlog that waits for good.
+                    report["failed"][library_id] = f"the embedder made no vector for {asked} chunk(s)"
+                    report["not_embedded"] += asked
+                    report["complete"] = False
+                    logger.warning("[knowledge] the embedder made no vector for %d chunk(s) of library %s",
+                                   asked, library_id)
         for library_id, (covered, chunks) in report["coverage"].items():
             failed = report["failed"].get(library_id, "")
             state = "failed" if failed else "ok" if covered >= chunks else "rebuilding"
@@ -1318,6 +1353,9 @@ def reset_knowledge_index() -> None:
 
 #: Passes of unavailable or failing meaning search before the ops alert.
 _ALERT_AFTER_PASSES = 3
+#: The share of a repair pass's budget measuring libraries may take; the
+#: rest is kept for embedding what was found missing.
+_SCAN_SHARE = 0.5
 _SWEEP: dict[str, Any] = {"report": None, "unavailable": False, "bad_passes": 0, "at": None}
 _SWEEP_LOCK = threading.Lock()
 
@@ -1376,6 +1414,10 @@ def repair_metric_lines() -> list[str]:
         "vector catalog after the last repair pass",
         "# TYPE kazma_kb_vector_compaction_pending gauge",
         f"kazma_kb_vector_compaction_pending {int(bool(compaction.get('due') and not compaction.get('compacted')))}",
+        "# HELP kazma_kb_vector_libraries_unmeasured Libraries the last repair pass had no time to "
+        "measure (their missing vectors are not in kazma_kb_vector_missing)",
+        "# TYPE kazma_kb_vector_libraries_unmeasured gauge",
+        f"kazma_kb_vector_libraries_unmeasured {int(report.get('unmeasured') or 0)}",
         "# HELP kazma_kb_removals_owed Copies of deleted libraries (vectors, fetched pages) still to "
         "remove after the last repair pass",
         "# TYPE kazma_kb_removals_owed gauge",
@@ -1425,10 +1467,16 @@ def vector_readiness() -> dict[str, Any]:
         problems.append(f"{len(owed)} copy(ies) of deleted libraries could not be removed yet")
     out.update(missing=int(report["missing"]), bad_passes=int(report["bad_passes"]),
                checked_at=report["ran_at"], removals_owed=len(owed))
+    unmeasured = int(report.get("unmeasured") or 0)
+    out["unmeasured_libraries"] = unmeasured
     if problems:
         return {**out, "status": "degraded", "error": "; ".join(problems)}
-    detail = (f"{report['missing']} chunk(s) waiting for a vector" if report["missing"]
-              else "every chunk has a vector of the active embedder")
+    waiting = f"{report['missing']} chunk(s) waiting for a vector"
+    if unmeasured:
+        # Only what the pass measured is known: never a claim about the rest.
+        detail = f"{waiting} in the libraries measured; {unmeasured} library(ies) not measured in the last pass"
+    else:
+        detail = waiting if report["missing"] else "every chunk has a vector of the active embedder"
     return {**out, "status": "ok", "detail": detail}
 
 
@@ -1515,6 +1563,9 @@ def run_repair_sweep(*, time_budget_s: float = 300.0) -> dict[str, Any]:
             from kazma_core.observability.ops_alerts import alert
 
             what = ("the vector store is unavailable" if report["unavailable"]
+                    else f"the embedder made no vectors ({report['not_embedded']} chunk(s))"
+                    if report.get("not_embedded") and len(report["failed"]) == sum(
+                        1 for error in report["failed"].values() if error.startswith("the embedder"))
                     else f"{len(report['failed'])} library(ies) failed to repair")
             alert("knowledge.meaning_search",
                   "Knowledge Library meaning search is degraded",
