@@ -56,6 +56,7 @@ __all__ = [
     "SPACE_FILES_JOURNAL",
     "SpaceStorage",
     "StoredBlob",
+    "blob_digest",
     "blob_rel",
     "blob_rels",
     "bounded_stream_digest",
@@ -155,6 +156,22 @@ def manifest_rels(tenant_id: str, document_id: Any, version_id: Any) -> tuple[st
     own = manifest_rel(tenant_id, document_id, version_id)
     root = legacy_manifest_rel(document_id, version_id)
     return (own,) if own == root else (own, root)
+
+
+_BLOB_REL_RE = re.compile(
+    r"^(?:spaces/[^/]+/)?(?:quarantine|originals|artifacts)/sha256/([0-9a-f]{2})/([0-9a-f]{2})/([0-9a-f]{64})$"
+)
+
+
+def blob_digest(rel: str) -> str | None:
+    """The digest the catalog holds for the content blob at *rel* (a path
+    :func:`blob_rel` or :func:`legacy_blob_rel` made: a blob is named by its
+    digest), or None when *rel* names no blob (a manifest, a catalog file).
+    A copy of a blob is intact only when its bytes hash to this."""
+    match = _BLOB_REL_RE.match(str(rel).replace("\\", "/"))
+    if match is None or not match.group(3).startswith(match.group(1) + match.group(2)):
+        return None
+    return match.group(3)
 
 
 def first_present(root: Path, rels: tuple[str, ...]) -> str:

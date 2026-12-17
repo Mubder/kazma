@@ -601,6 +601,7 @@ def _export_document_store(
     try:
         from kazma_core.documents.backup import (
             _read_references,
+            copy_object,
             object_places,
             promoted_versions_from_postgres,
         )
@@ -618,9 +619,11 @@ def _export_document_store(
         )
         blob_count = 0
         missing_blobs: list[str] = []
+        damaged: list[str] = []
         # Each file goes into the bundle where the live store keeps it (Spaces
         # S1-12): the root, for every tenant before Spaces is enforced; a
-        # space's folder after.
+        # space's folder after. Each is checked against its digest as it is
+        # copied (``copy_object``): the bundle's own hashes are of the copy.
         for tenant, sha, kind in refs:
             places = object_places(blob_rels, tenant, kind, sha)
             if places is None:
@@ -630,9 +633,8 @@ def _export_document_store(
             if not src.is_file():
                 missing_blobs.append(rel)
                 continue
-            dst = dest_root / rel
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
+            if not copy_object(src, dest_root / rel, rel)[1]:
+                damaged.append(rel)
             blob_count += 1
         if missing_blobs:
             sample = ", ".join(missing_blobs[:3])
@@ -649,10 +651,14 @@ def _export_document_store(
             src = root / rel
             if not src.is_file():
                 continue
-            dst = dest_root / rel
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
+            if not copy_object(src, dest_root / rel, rel)[1]:
+                damaged.append(rel)
             manifest_count += 1
+        if damaged:
+            raise RuntimeError(
+                "document store has damaged file(s) that do not match their digest: "
+                + ", ".join(damaged[:3])
+            )
         manifest.table_counts["_document_store"] = {
             "blobs": blob_count,
             "manifests": manifest_count,
@@ -676,6 +682,7 @@ def _export_postgres_document_content(
     import psycopg
     from psycopg.rows import dict_row
 
+    from kazma_core.documents.backup import copy_object
     from kazma_core.documents.backup_pg import _snapshot_references, held_paths
 
     with psycopg.connect(dsn, row_factory=dict_row) as conn, conn.cursor() as cur:
@@ -683,6 +690,7 @@ def _export_postgres_document_content(
     dest_root = staging / "document-store"
     copied = 0
     missing: list[str] = []
+    damaged: list[str] = []
     held = held_paths(root, refs)  # where the live store keeps each file
     for places in sorted(refs["blobs"] | refs["manifests"]):
         rel = held[places]
@@ -691,13 +699,17 @@ def _export_postgres_document_content(
             if places in refs["blobs"] or places in refs["required_manifests"]:
                 missing.append(rel)
             continue
-        dst = dest_root / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
+        # Checked against its digest as it is copied (``copy_object``).
+        if not copy_object(src, dest_root / rel, rel)[1]:
+            damaged.append(rel)
         copied += 1
     if missing:
         raise RuntimeError(
             "document store is incomplete; referenced file(s) are missing: " + ", ".join(missing[:3])
+        )
+    if damaged:
+        raise RuntimeError(
+            "document store has damaged file(s) that do not match their digest: " + ", ".join(damaged[:3])
         )
     manifest.table_counts["_document_store"] = {"files": copied, "catalog": "postgres"}
     _log(f"  document store: {copied} file(s); the catalog is in data/postgres.dump")

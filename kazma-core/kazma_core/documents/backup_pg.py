@@ -52,6 +52,9 @@ from pathlib import Path
 from typing import Any
 from kazma_core.atomic_files import atomic_write_text
 
+from .backup import copy_object, damaged_entries
+from .storage import blob_digest
+
 logger = logging.getLogger(__name__)
 
 __all__ = [
@@ -146,14 +149,17 @@ def _snapshot_references(cur: Any) -> dict[str, Any]:
     each object as the tuple of the places it can be (its space's folder,
     then the root; :func:`held_paths` says which holds it)."""
     cur.execute(
-        """SELECT DISTINCT v.source_sha256 AS sha
+        """SELECT DISTINCT v.tenant_id AS tenant, v.source_sha256 AS sha
            FROM document_versions v
            JOIN documents d ON d.id = v.document_id AND d.tenant_id = v.tenant_id
            JOIN document_jobs j ON j.version_id = v.id AND j.tenant_id = v.tenant_id
            JOIN document_job_events e ON e.job_id = j.id AND e.tenant_id = j.tenant_id
            WHERE d.deleted_at IS NULL AND e.to_state IN ('ready_to_parse', 'ocr_required')"""
     )
-    promoted = {row["sha"] for row in cur.fetchall()}
+    # A space's own promotions (tenant, digest): the same bytes validated in
+    # another space say nothing of this one's copy, which may still be only
+    # in quarantine in its own folder.
+    promoted = {(row["tenant"], row["sha"]) for row in cur.fetchall()}
     cur.execute(
         """SELECT DISTINCT b.tenant_id AS tenant, b.sha256 AS sha, b.storage_kind AS kind,
                   'source' AS origin
@@ -177,7 +183,7 @@ def _snapshot_references(cur: Any) -> dict[str, Any]:
         kind = row["kind"]
         # Intake keeps quarantine provenance on the row; once validated the
         # execution needs ``originals`` (the SQLite backup's rule too).
-        if row["origin"] == "source" and row["sha"] in promoted:
+        if row["origin"] == "source" and (row["tenant"], row["sha"]) in promoted:
             kind = "originals"
         places = object_places(blob_rels, row["tenant"], kind, row["sha"])
         if places is not None:
@@ -263,6 +269,7 @@ def perform_pg_document_backup(
             conn.rollback()
         checksums: dict[str, str] = {"documents.pgdump": _sha256_file(dump_path)}
         missing: list[str] = []
+        damaged: list[str] = []
         held = held_paths(root, refs)
         for places in needed:
             rel = held[places]
@@ -271,10 +278,17 @@ def perform_pg_document_backup(
                 if places in refs["blobs"] or places in refs["required_manifests"]:
                     missing.append(rel)
                 continue
-            dst = out / rel
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
-            checksums[rel] = _sha256_file(dst)
+            # A blob is recorded by the catalog's digest (its name), never by
+            # a hash of the copy: a copy of an original already damaged on
+            # disk verified, and retention removed the last good backup.
+            digest, intact = copy_object(src, out / rel, rel)
+            checksums[rel] = blob_digest(rel) or digest
+            if not intact:
+                damaged.append(rel)
+        if damaged:
+            logger.error("[documents.backup_pg] %d stored document file(s) do not match their digest; "
+                         "this backup is not verified and older backups are kept: %s",
+                         len(damaged), ", ".join(damaged[:5]))
         manifest = {
             "format": FORMAT,
             "backup_id": backup_id,
@@ -286,6 +300,7 @@ def perform_pg_document_backup(
             "required": sorted({held[places] for places in refs["blobs"] | refs["required_manifests"]}),
             "checksums": checksums,
             "missing_at_backup": missing,
+            "damaged_at_backup": damaged,
         }
         atomic_write_text(out / "manifest.json", json.dumps(manifest, indent=2, sort_keys=True))
         verification = verify_pg_document_backup(out)
@@ -323,7 +338,10 @@ def verify_pg_document_backup(backup_dir: str | Path) -> dict[str, Any]:
         problems.append("dump_not_checksummed")
     missing = [rel for rel in manifest.get("required", []) if rel not in checksums]
     missing += list(manifest.get("missing_at_backup") or [])
-    corrupt: list[str] = []
+    # Damaged when copied, or recorded by a digest other than the catalog's
+    # (an older build hashed its copy of a damaged original): never verified.
+    corrupt: list[str] = list(dict.fromkeys(
+        [*map(str, manifest.get("damaged_at_backup") or []), *damaged_entries(checksums)]))
     for rel, expected in checksums.items():
         path = (out / rel).resolve()
         if not path.is_relative_to(out):
@@ -332,7 +350,7 @@ def verify_pg_document_backup(backup_dir: str | Path) -> dict[str, Any]:
         if not path.is_file():
             missing.append(rel)
             continue
-        if _sha256_file(path) != expected:
+        if _sha256_file(path) != expected and rel not in corrupt:
             corrupt.append(rel)
     dump = out / "documents.pgdump"
     if dump.is_file():
@@ -411,12 +429,13 @@ def restore_pg_document_backup(
     timings["database_seconds"] = round(time.monotonic() - started, 3)
     files_started = time.monotonic()
     root.mkdir(parents=True, exist_ok=True)
-    for rel in manifest["checksums"]:
+    for rel, expected in manifest["checksums"].items():
         if rel == "documents.pgdump":
             continue
-        dst = root / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source / rel, dst)
+        # Checked as it is put back, against the digest the backup verified.
+        digest, _intact = copy_object(source / rel, root / rel, rel)
+        if digest != expected:
+            raise RuntimeError(f"restored document file does not match its digest: {rel}")
     timings["files_seconds"] = round(time.monotonic() - files_started, 3)
     with psycopg.connect(target_dsn, row_factory=dict_row) as conn:
         with conn.cursor() as cur:

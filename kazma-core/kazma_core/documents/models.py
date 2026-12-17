@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import uuid
@@ -24,9 +25,12 @@ __all__ = [
     "DocumentResult",
     "JobId",
     "JobState",
+    "ManifestDamaged",
     "Provenance",
     "SCHEMA_VERSION",
     "VersionId",
+    "ir_digest",
+    "manifest_ir",
     "new_artifact_id",
     "new_blob_id",
     "new_document_id",
@@ -523,3 +527,34 @@ class DocumentResult(Generic[T]):
 
 
 DocumentProvenance = Provenance
+
+
+def ir_digest(ir: DocumentIR) -> str:
+    """The digest a manifest carries of its IR (``ir_sha256``): of the IR's
+    canonical JSON."""
+    return hashlib.sha256(ir.to_json().encode("utf-8")).hexdigest()
+
+
+class ManifestDamaged(ValueError):
+    """A version manifest whose IR cannot be read (``ir_invalid``) or does
+    not match the digest it carries (``ir_hash_mismatch``)."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+def manifest_ir(manifest: Mapping[str, Any]) -> DocumentIR:
+    """The IR of a version manifest, checked against the digest it carries.
+
+    One check for every reader that must not trust a damaged manifest: the
+    verification stage before a version is ready, and the backups and the
+    migration before they keep a copy. Raises :class:`ManifestDamaged`.
+    """
+    try:
+        ir = DocumentIR.from_dict(manifest["ir"])
+    except Exception as exc:  # noqa: BLE001 - any unreadable IR is the same answer
+        raise ManifestDamaged("ir_invalid") from exc
+    if manifest.get("ir_sha256") != ir_digest(ir):
+        raise ManifestDamaged("ir_hash_mismatch")
+    return ir

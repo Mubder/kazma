@@ -1267,16 +1267,27 @@ def _restore_document_store(
         _log("  restored documents.db")
 
     if staged_tree.exists():
+        from kazma_core.documents.backup import copy_object
+
         count = 0
+        damaged: list[str] = []
         for src in staged_tree.rglob("*"):
             if not src.is_file():
                 continue
             rel = src.relative_to(staged_tree)
             dst = target_root / rel
-            dst.parent.mkdir(parents=True, exist_ok=True)
             if not dst.exists():
-                shutil.copy2(src, dst)
+                # Each original and manifest is checked against its digest as
+                # it is put back: a damaged one is never installed.
+                if not copy_object(src, dst, rel.as_posix())[1]:
+                    dst.unlink(missing_ok=True)
+                    damaged.append(rel.as_posix())
+                    continue
                 count += 1
+        if damaged:
+            raise RuntimeError(
+                "the bundle's document file(s) do not match their digest: " + ", ".join(damaged[:3])
+            )
         # A bundle from before Spaces keeps another tenant's files in the
         # root; the target's record of which tenants are in their folder
         # (documents.space_files) no longer describes them. Without it, reads

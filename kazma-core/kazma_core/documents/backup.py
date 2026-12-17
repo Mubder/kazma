@@ -40,9 +40,12 @@ from kazma_core.atomic_files import atomic_write_text
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "copy_object",
+    "damaged_entries",
     "installed_document_backends",
     "perform_document_backup",
     "promoted_versions_from_postgres",
+    "ready_versions_from_postgres",
     "verify_document_backup",
 ]
 
@@ -56,6 +59,56 @@ def _sha256_file(path: Path) -> str:
         for block in iter(lambda: handle.read(_COPY_CHUNK), b""):
             h.update(block)
     return h.hexdigest()
+
+
+def copy_object(src: Path, dst: Path, rel: str) -> tuple[str, bool]:
+    """Copy one stored object into a backup or a bundle and say whether the
+    original was intact: ``(digest of the bytes copied, intact)``.
+
+    The one rule every copy of the document store keeps (both backups and
+    the migration export): a content blob is intact only when its bytes hash
+    to the digest the catalog holds for it (its content-addressed name,
+    ``storage.blob_digest``); a version manifest only when it is a JSON
+    object whose IR matches the digest it carries (``models.manifest_ir``). A digest taken of the copy
+    alone certified an original already damaged on disk, and retention then
+    removed the last good backup. Hashed as it is copied (one read).
+    """
+    from .models import ManifestDamaged, manifest_ir
+    from .storage import blob_digest
+
+    digest = hashlib.sha256()
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    with src.open("rb") as reader, dst.open("wb") as writer:
+        for block in iter(lambda: reader.read(_COPY_CHUNK), b""):
+            digest.update(block)
+            writer.write(block)
+    shutil.copystat(src, dst)
+    actual = digest.hexdigest()
+    named = blob_digest(rel)
+    if named is not None:
+        return actual, actual == named
+    if rel.endswith(".json") and "/manifests/" in f"/{rel}":
+        try:
+            manifest = json.loads(dst.read_text(encoding="utf-8"))
+            if not isinstance(manifest, dict):
+                return actual, False
+            # Every manifest the product writes carries its IR's digest; one
+            # without (a hand-made fixture, nothing to compare) is kept as is.
+            if "ir_sha256" in manifest:
+                manifest_ir(manifest)
+        except (ValueError, ManifestDamaged):
+            return actual, False
+    return actual, True
+
+
+def damaged_entries(checksums: dict[str, str]) -> list[str]:
+    """Inventory entries whose recorded digest is not the catalog's: a blob
+    is named by its digest, so a backup that recorded another one (an older
+    build hashed its copy of a damaged original) holds damaged bytes."""
+    from .storage import blob_digest
+
+    return [rel for rel, expected in checksums.items()
+            if isinstance(rel, str) and (named := blob_digest(rel)) is not None and expected != named]
 
 
 def _blob_rel_path(kind: str, sha: str) -> Path:
@@ -142,6 +195,20 @@ def promoted_versions_from_postgres(dsn: str) -> set[str]:
         return {str(row[0]) for row in cur.fetchall()}
 
 
+def ready_versions_from_postgres(dsn: str) -> set[tuple[str, str, str]]:
+    """``(tenant, document, version)`` of every ready job, read from the
+    Postgres queue, for a SQLite catalog beside it: a ready version must have
+    its manifest in the backup, and the queue that says which are ready is
+    not in ``documents.db`` then. A promotion proves only that a source
+    moved, not that it was parsed. Read after the snapshot (a superset: the
+    verification asks only of documents the snapshot holds)."""
+    import psycopg
+
+    with psycopg.connect(dsn) as conn, conn.cursor() as cur:
+        cur.execute("SELECT DISTINCT tenant_id, document_id, version_id FROM document_jobs WHERE state = 'ready'")
+        return {(str(row[0]), str(row[1]), str(row[2])) for row in cur.fetchall()}
+
+
 def _perform_installed_pg_backup(dest_dir: str | Path | None, *, retention: int) -> dict[str, Any]:
     """The installed Postgres store, through the coordinated backup (F06)."""
     from kazma_core.db.backend import get_database_url
@@ -183,6 +250,7 @@ def perform_document_backup(
     out: Path | None = None
     try:
         promoted: set[str] | None = None
+        ready: set[tuple[str, str, str]] | None = None
         jobs_backend = "sqlite"
         if storage_root is None:
             # The path follows where the CATALOG is (DOC-A6, 2026-10-13): the
@@ -234,11 +302,13 @@ def perform_document_backup(
         if jobs_backend == "postgres":
             # After the snapshot: promotions only accumulate (a superset).
             promoted = promoted_versions_from_postgres(dsn)
+            ready = ready_versions_from_postgres(dsn)
 
         # 2) Copy content referenced by the snapshot (superset-safe).
         refs, versions = _read_references(db_dest, promoted_versions=promoted)
         checksums: dict[str, str] = {"documents.db": _sha256_file(db_dest)}
         copied = 0
+        damaged: list[str] = []
         from .storage import blob_rels, manifest_rels
 
         for tenant, sha, kind in refs:
@@ -246,14 +316,16 @@ def perform_document_backup(
             if places is None:
                 continue
             rel_key = _held_rel(root, places)
+            # The catalog's digest, never the copy's (copy_object).
             checksums[rel_key] = sha
             src = root / rel_key
             if not src.is_file():
                 continue
             dst = out / rel_key
-            dst.parent.mkdir(parents=True, exist_ok=True)
             if not dst.exists():
-                shutil.copy2(src, dst)
+                _digest, intact = copy_object(src, dst, rel_key)
+                if not intact:
+                    damaged.append(rel_key)
                 copied += 1
 
         manifests_copied = 0
@@ -265,15 +337,19 @@ def perform_document_backup(
             src = root / rel
             if not src.is_file():
                 continue
-            dst = out / rel
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
-            checksums[str(dst.relative_to(out)).replace("\\", "/")] = _sha256_file(dst)
+            checksums[rel], intact = copy_object(src, out / rel, rel)
+            if not intact:
+                damaged.append(rel)
             manifests_copied += 1
+        if damaged:
+            logger.error("[documents.backup] %d stored document file(s) do not match their digest; "
+                         "this backup is not verified and older backups are kept: %s",
+                         len(damaged), ", ".join(damaged[:5]))
 
         # 3) Verify + write manifest.
         verification = verify_document_backup(
             backup_dir=out, checksums=checksums, promoted_versions=promoted,
+            damaged_at_backup=damaged, ready_versions=ready,
         )
         manifest = {
             "created_epoch": ts,
@@ -287,6 +363,11 @@ def perform_document_backup(
             # promotions it held are kept so the backup verifies later.
             "jobs_backend": jobs_backend,
             "promoted_versions": sorted(promoted) if promoted is not None else None,
+            # The ready versions that queue held: their manifests are required.
+            "ready_versions": sorted(map(list, ready)) if ready is not None else None,
+            # Originals and manifests that did not match their digest when
+            # copied: this backup never verifies, so it never displaces one.
+            "damaged_at_backup": damaged,
         }
         atomic_write_text(out / "manifest.json", json.dumps(manifest, indent=2, sort_keys=True))
         final = out.with_name(name)
@@ -347,16 +428,19 @@ def _read_references(
         conn.row_factory = sqlite3.Row
         # Inspection must not mutate the snapshot whose bytes were hashed.
         conn.execute("PRAGMA busy_timeout=5000")
-        promoted: set[str] = set()
+        # Promotions are a space's own (tenant, digest): the same bytes
+        # validated in one space say nothing of another's copy, which may
+        # still be only in quarantine in its own folder.
+        promoted: set[tuple[str, str]] = set()
         if promoted_versions is not None:
-            promoted = {row[1] for row in conn.execute(
-                """SELECT v.id, v.source_sha256 FROM document_versions v
+            promoted = {(row[1], row[2]) for row in conn.execute(
+                """SELECT v.id, v.tenant_id, v.source_sha256 FROM document_versions v
                    JOIN documents d ON d.id=v.document_id AND d.tenant_id=v.tenant_id
                    WHERE d.deleted_at IS NULL"""
             ) if str(row[0]) in promoted_versions}
         elif conn.execute("SELECT 1 FROM sqlite_master WHERE name='document_job_events'").fetchone():
-            promoted = {row[0] for row in conn.execute(
-                """SELECT DISTINCT v.source_sha256 FROM document_versions v
+            promoted = {(row[0], row[1]) for row in conn.execute(
+                """SELECT DISTINCT v.tenant_id, v.source_sha256 FROM document_versions v
                    JOIN documents d ON d.id=v.document_id AND d.tenant_id=v.tenant_id
                    JOIN document_jobs j ON j.version_id=v.id AND j.tenant_id=v.tenant_id
                    JOIN document_job_events e ON e.job_id=j.id AND e.tenant_id=j.tenant_id
@@ -381,7 +465,7 @@ def _read_references(
             # Intake metadata retains its original quarantine provenance.
             # The durable validated event proves that execution now requires
             # originals, while GC may legitimately remove quarantine copies.
-            if row["origin"] == "source" and row["sha256"] in promoted:
+            if row["origin"] == "source" and (row["tenant_id"], row["sha256"]) in promoted:
                 kind = "originals"
             refs.append((row["tenant_id"], row["sha256"], kind))
         for row in conn.execute(
@@ -398,16 +482,48 @@ def _read_references(
     return sorted(set(refs)), versions
 
 
+def _ready_in_snapshot(
+    conn: sqlite3.Connection, ready_versions: set[tuple[str, str, str]] | None,
+) -> set[tuple[str, str, str]]:
+    """``(tenant, document, version)`` of each ready version of a document
+    the snapshot holds and has not deleted: its manifest is required. Read
+    from the snapshot's own queue, and from the Postgres queue's ready
+    versions recorded beside a SQLite catalog (*ready_versions*): with the
+    queue elsewhere the snapshot has no jobs, and a promotion alone let a
+    backup verify with a ready document's only manifest gone."""
+    ready: set[tuple[str, str, str]] = set()
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE name='document_jobs'").fetchone():
+        ready |= {(str(t), str(d), str(v)) for t, d, v in conn.execute(
+            """SELECT DISTINCT j.tenant_id, j.document_id, j.version_id
+               FROM document_jobs j JOIN documents d
+                 ON d.id=j.document_id AND d.tenant_id=j.tenant_id
+               WHERE j.state='ready' AND d.deleted_at IS NULL"""
+        )}
+    if ready_versions:
+        live = {(str(t), str(d), str(v)) for t, d, v in conn.execute(
+            """SELECT v.tenant_id, v.document_id, v.id FROM document_versions v
+               JOIN documents d ON d.id=v.document_id AND d.tenant_id=v.tenant_id
+               WHERE d.deleted_at IS NULL"""
+        )}
+        ready |= live & set(ready_versions)
+    return ready
+
+
 def verify_document_backup(
     *, backup_dir: str | Path, checksums: dict[str, str] | None = None,
     promoted_versions: set[str] | None = None,
+    damaged_at_backup: list[str] | None = None,
+    ready_versions: set[tuple[str, str, str]] | None = None,
 ) -> dict[str, Any]:
     """Verify every referenced blob is present in the backup with right checksum.
 
     If ``checksums`` is not supplied it is read from the backup's
-    ``manifest.json``, with the promotions a Postgres queue held at backup
-    time (``promoted_versions``, DOC-A6). Returns ``{"ok": bool, "checked":
-    int, "missing": [...], "corrupt": [...]}``.
+    ``manifest.json``, with the promotions and ready versions a Postgres
+    queue held at backup time (``promoted_versions``, ``ready_versions``) and
+    the files that did not match their digest when copied
+    (``damaged_at_backup``). A blob's recorded checksum must be the digest
+    it is named by (the catalog's, :func:`damaged_entries`). Returns
+    ``{"ok": bool, "checked": int, "missing": [...], "corrupt": [...]}``.
     """
     out = Path(backup_dir).resolve()
     invalid_inventory: list[str] = []
@@ -419,6 +535,10 @@ def verify_document_backup(
                 checksums = stored["checksums"]
                 if promoted_versions is None and stored.get("promoted_versions") is not None:
                     promoted_versions = {str(v) for v in stored["promoted_versions"]}
+                if ready_versions is None and stored.get("ready_versions") is not None:
+                    ready_versions = {(str(t), str(d), str(v)) for t, d, v in stored["ready_versions"]}
+                if damaged_at_backup is None:
+                    damaged_at_backup = [str(rel) for rel in stored.get("damaged_at_backup") or []]
             except (ValueError, OSError, KeyError, TypeError):
                 checksums = {}
                 invalid_inventory.append("invalid_backup_manifest")
@@ -449,17 +569,10 @@ def verify_document_backup(
             }
             conn = _open_snapshot(db_path)
             try:
-                has_jobs = conn.execute("SELECT 1 FROM sqlite_master WHERE name='document_jobs'").fetchone()
-                if has_jobs:
-                    for tenant, doc, ver in conn.execute(
-                        """SELECT DISTINCT j.tenant_id, j.document_id, j.version_id
-                           FROM document_jobs j JOIN documents d
-                             ON d.id=j.document_id AND d.tenant_id=j.tenant_id
-                           WHERE j.state='ready' AND d.deleted_at IS NULL"""
-                    ):
-                        places = object_places(manifest_rels, tenant, doc, ver)
-                        if places is not None:
-                            required.add(places)
+                for tenant, doc, ver in _ready_in_snapshot(conn, ready_versions):
+                    places = object_places(manifest_rels, tenant, doc, ver)
+                    if places is not None:
+                        required.add(places)
             finally:
                 conn.close()
             for candidates in sorted(required):
@@ -489,6 +602,7 @@ def verify_document_backup(
             matches = False
         if not matches:
             corrupt.append(rel)
+    corrupt += [rel for rel in [*damaged_entries(checksums), *(damaged_at_backup or [])] if rel not in corrupt]
     return {
         "ok": not missing and not corrupt and not invalid_inventory,
         "checked": len(checksums),
