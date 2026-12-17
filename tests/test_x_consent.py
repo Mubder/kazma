@@ -155,7 +155,7 @@ def test_restore_preserves_newer_opt_outs_without_importing_later_conversations(
     from kazma_core.x_api.reply_store import XReplyStore
 
     here, incoming = tmp_path / "current", tmp_path / "staged"
-    monkeypatch.setattr(paths, "data_dir", lambda: here)
+    monkeypatch.setattr(paths, "data_dir", lambda **_: here)
     name = "x_replies.db"
     current = XReplyStore(here / name)
     with tenant_scope("one"):

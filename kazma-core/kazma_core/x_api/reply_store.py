@@ -191,9 +191,10 @@ class ReplyRecord:
         self.publish_outcome = str(row["publish_outcome"] or "")
         self.attempt_no = int(row["attempt_no"])
         self.revision = int(row["revision"])
-        self.decision = _json_object(row["decision_json"])
-        # History rows written before the column existed have no such key.
-        self.recipient = _json_object(row["recipient_json"] if "recipient_json" in row.keys() else "{}")
+        # By name: history rows written before the recipient column existed have no such key.
+        stored = dict(row)
+        self.decision = _json_object(stored["decision_json"])
+        self.recipient = _json_object(stored.get("recipient_json"))
 
     def to_dict(self) -> dict[str, Any]:
         return {

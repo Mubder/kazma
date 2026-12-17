@@ -305,7 +305,7 @@ the undocumented count is on a ratchet that may only go down.
 | `KAZMA_WORKSPACE_ROOT` | `""` | `kazma_core.workspace.root_policy`, `kazma_gateway.routers.workspaces` | yes |
 | `KAZMA_WS_EXTRA_ORIGINS` | (none) | `kazma_ui.auth` | yes |
 | `KAZMA_WS_ORIGIN_CHECK` | `""` | `kazma_ui.auth` | yes |
-| `KAZMA_X_POST` | (none) | `kazma_core.x_api.config`, `kazma_core.x_api.schedule`, `kazma_core.x_api.stance` | yes |
+| `KAZMA_X_POST` | (none) | `kazma_core.x_api.config`, `kazma_core.x_api.governance`, `kazma_core.x_api.schedule` +1 | yes |
 | `KAZMA_X_REPLY` | (none) | `kazma_core.x_api.shadow`, `kazma_core.x_api.stance` | yes |
 | `KAZMA_X_SCHEDULE` | (none) | `kazma_core.x_api.schedule` | yes |
 | `KAZMA_X_SHADOW` | (none) | `kazma_core.x_api.shadow` | yes |

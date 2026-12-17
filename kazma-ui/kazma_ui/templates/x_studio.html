@@ -376,7 +376,7 @@
                 <p class="passage" tabindex="0" dir="auto" translate="no" x-text="p.text"></p>
                 <p class="xs-meta" x-show="p.published_at" x-text="p.published_at ? fmtWhen(p.published_at * 1000) : ''"></p>
                 <button class="btn btn-secondary btn-sm" type="button" @click="selectedPassages.push({...p,publication_date:''})"
-                        :disabled="generateBusy || selectedPassages.length >= 6 || selectedPassages.some(item => item.chunk === p.chunk)">{{ t('x_studio.add_passage') }}</button>
+                        :disabled="generateBusy || selectedPassages.length >= 6 || !!selectedPassages.some(item => item.chunk === p.chunk)">{{ t('x_studio.add_passage') }}</button>
               </details>
             </template>
             <div class="xs-actions" x-show="sourcePage.more || sourcePage.offset">

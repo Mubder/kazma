@@ -4758,22 +4758,22 @@
          TAB: X (official API)
          ═══════════════════════════════════════════════════════════════ -->
     {% if x_here %}{# drawn only for a person with X Studio: its x-init asks X's routes #}
-    <div class="x-controls" x-show="tab === 'x'" data-setup="{{ request.query_params.get('setup', '') | e }}"
-         x-init="xSetupStart($el.dataset.setup)" x-transition x-cloak>
+    <div class="x-controls" x-show="tab === 'x'" x-cloak data-setup="{{ request.query_params.get('setup', '') | e }}"
+         x-init="xSetupStart($el.dataset.setup)" x-transition>
         {% include "partials/x_setup.html" %}
-        <nav x-show="!xSetupStep" aria-label="{{ t('settings.xt.setup_sections') }}" style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px;">
+        <nav x-show="!xSetupStep" x-cloak aria-label="{{ t('settings.xt.setup_sections') }}" style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px;">
             <a class="btn btn-sm btn-secondary" href="#xr-connection-section">{{ t('settings.xt.connection_section') }}</a>
             <a class="btn btn-sm btn-secondary" href="#xr-model-section">{{ t('settings.xt.model_section') }}</a>
             <a class="btn btn-sm btn-secondary" href="#xr-subjects-section">{{ t('settings.xt.subjects') }}</a>
             <a class="btn btn-sm btn-secondary" href="#xr-style-section">{{ t('settings.xt.style_title') }}</a>
             <a class="btn btn-sm btn-secondary" href="#xr-publishing-section">{{ t('settings.xt.runtime_section') }}</a>
         </nav>
-        <section class="x-control-hero" x-show="!xSetupStep">
+        <section class="x-control-hero" x-show="!xSetupStep" x-cloak>
             <div><h2>{{ t('settings.xt.control_title') }}</h2><p>{{ t('settings.xt.control_intro') }}</p></div>
             <nav aria-label="{{ t('settings.xt.control_title') }}"><a class="btn btn-primary" href="/x">{{ t('settings.xt.open_studio') }}</a><a class="btn btn-secondary" href="/x?tab=datasets">{{ t('settings.xt.open_datasets') }}</a></nav>
         </section>
-        <div class="settings-group mb-6" x-show="xSetupStep !== 'job'">
-            <div x-show="!xSetupStep || xSetupStep === 'connection'">
+        <div class="settings-group mb-6" x-show="xSetupStep !== 'job'" x-cloak>
+            <div x-show="!xSetupStep || xSetupStep === 'connection'" x-cloak>
             <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:16px;flex-wrap:wrap;">
                 <div>
                     <h3 style="margin:0;" id="xr-connection-section">{{ t('settings.x_title') }}</h3>
@@ -4868,7 +4868,7 @@
                  Besides the four OAuth 1.0a keys, part of X's API takes the
                  app's Bearer token or a Sign in with X (OAuth 2.0) token
                  (kazma_core.x_api.auth_tokens). /api/x/api-access. -->
-            <section x-show="!xSetupStep" class="card-nested" style="padding:16px;margin-top:16px;" id="xr-api-section" aria-labelledby="xr-api-title">
+            <section x-show="!xSetupStep" x-cloak class="card-nested" style="padding:16px;margin-top:16px;" id="xr-api-section" aria-labelledby="xr-api-title">
                 <h4 style="margin:0;" id="xr-api-title">{{ t('settings.xapi.title') }}</h4>
                 <p style="margin:6px 0 12px;font-size:0.85rem;color:var(--text-secondary);">{{ t('settings.xapi.intro') }}</p>
                 {{ list_retry('xApi', 'settings.xt.status_error', 'loadXApiAccess') }}
@@ -4942,8 +4942,8 @@
                  subjects are *silently inert* when malformed, which
                  is why saving validates and the dry-run exists. -->
             <div style="margin-top:28px;padding-top:20px;border-top:1px solid var(--border);"
-                 x-init="loadXReply()" x-show="xSetupStep !== 'connection'">
-                <div x-show="!xSetupStep">
+                 x-init="loadXReply()" x-show="xSetupStep !== 'connection'" x-cloak>
+                <div x-show="!xSetupStep" x-cloak>
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
                     <h4 style="margin:0;">{{ t('settings.xt.auto_reply') }}</h4>
                     <button class="btn btn-sm btn-secondary" @click="loadXReply()" :disabled="xReplyLoading"
@@ -4977,7 +4977,7 @@
 
                 </div>
                 <fieldset :disabled="xReplySaving || xReplyLoading || !xReplyLoaded" style="border:0;padding:0;margin:0;min-width:0;">
-                <label class="toggle-row" x-show="!xSetupStep || xSetupStep === 'limits'">
+                <label class="toggle-row" x-show="!xSetupStep || xSetupStep === 'limits'" x-cloak>
                     <span class="toggle">
                         <input type="checkbox" x-model="xReply.enabled"
                                @change="if (xReply.enabled && xReply.mode === 'off') xReply.mode = 'draft'">
@@ -4985,9 +4985,9 @@
                     </span>
                     <span>{{ t('settings.xt.enable') }}</span>
                 </label>
-                <p class="form-hint" x-show="!xSetupStep || xSetupStep === 'limits'">{{ t('settings.xt.first_read_hint') }}</p>
+                <p class="form-hint" x-show="!xSetupStep || xSetupStep === 'limits'" x-cloak>{{ t('settings.xt.first_read_hint') }}</p>
 
-                <div x-show="!xSetupStep || xSetupStep === 'model'">
+                <div x-show="!xSetupStep || xSetupStep === 'model'" x-cloak>
                 <h4 class="x-policy-heading" id="xr-model-section">{{ t('settings.xt.model_section') }}</h4>
                 <button class="btn btn-secondary btn-sm" @click="testXReplyModel()" :disabled="xReplyModelTesting || xReplyLoading">{{ t('settings.xt.test_model') }}</button>
                 <p class="form-hint">{{ t('settings.xt.test_model_hint') }}</p>
@@ -5071,7 +5071,7 @@
                 </details>
 
                 </div>
-                <div x-show="!xSetupStep || xSetupStep === 'limits'">
+                <div x-show="!xSetupStep || xSetupStep === 'limits'" x-cloak>
                 <div id="xr-job-permissions" class="form-group">
                     <label for="xr-active-job">{{ t('settings.xt.job_active') }}</label>
                     <select id="xr-active-job" class="form-input" x-model="xJobActive" :disabled="!xEditorialReady()"
@@ -5090,10 +5090,10 @@
                             </select>
                         </div>
                     </template>
-                    <p x-show="!xEditorialReady()">{{ t('settings.xt.job_reload') }}</p>
-                    <p x-show="xEditorialReady()">{{ t('settings.xt.job_help') }}</p>
-                    <p class="notice tone-warning" x-show="xJobChanged()">{{ t('settings.xt.job_separate') }}</p>
-                    <p class="notice tone-warning" x-show="xReply.jobs?.rebind && !xJobActive">{{ t('settings.xt.hold.job_draft') }}</p>
+                    <p x-show="!xEditorialReady()" x-cloak>{{ t('settings.xt.job_reload') }}</p>
+                    <p x-show="xEditorialReady()" x-cloak>{{ t('settings.xt.job_help') }}</p>
+                    <p class="notice tone-warning" x-show="xJobChanged()" x-cloak>{{ t('settings.xt.job_separate') }}</p>
+                    <p class="notice tone-warning" x-show="xReply.jobs?.rebind && !xJobActive" x-cloak>{{ t('settings.xt.hold.job_draft') }}</p>
                 </div>
                 <div class="two-col-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:12px;">
                     <div class="form-group">
@@ -5102,7 +5102,7 @@
                         <select id="xr-mode" class="form-input" x-model="xReply.mode">
                             <option value="off">{{ t('settings.xt.mode_off') }}</option>
                             <option value="draft">{{ t('settings.xt.mode_draft') }}</option>
-                            <option value="auto" :disabled="!!xSetupStep || xJobChanged() || xJobLimits[xJobActive] === 'draft' || (!xJobActive && xReply.jobs?.rebind)">{{ t('settings.xt.mode_auto') }}</option>
+                            <option value="auto" :disabled="!!xSetupStep || xJobChanged() || xJobLimits[xJobActive] === 'draft' || (!xJobActive && !!xReply.jobs?.rebind)">{{ t('settings.xt.mode_auto') }}</option>
                         </select>
                         <p style="font-size:0.78rem;color:var(--text-tertiary);margin-top:4px;"
                            x-show="xReply.mode === 'auto'" x-cloak>
@@ -5211,7 +5211,7 @@
                 </p>
 
                 </div>
-                <div class="form-group" x-show="!xSetupStep || xSetupStep === 'sources'">
+                <div class="form-group" x-show="!xSetupStep || xSetupStep === 'sources'" x-cloak>
                     <label for="xr-refs">{{ t('settings.xt.references') }}</label>
                     <textarea id="xr-refs" class="form-input" rows="3" translate="no" dir="ltr"
                               x-model="xReplyReferencesText"></textarea>
@@ -5220,8 +5220,8 @@
                     </p>
                     <details id="xr-notes" class="card-nested" style="padding:12px;margin-top:12px;">
                         <summary>{{ t('x_studio.editorial') }} · <span x-text="xEditorial.length"></span>/20</summary>
-                        <p x-show="!xEditorialReady()">{{ t('x_studio.editorial_reload') }}</p>
-                        <fieldset x-show="xEditorialReady()" :disabled="!xEditorialReady()" style="border:0;padding:0;min-width:0;">
+                        <p x-show="!xEditorialReady()" x-cloak>{{ t('x_studio.editorial_reload') }}</p>
+                        <fieldset x-show="xEditorialReady()" x-cloak :disabled="!xEditorialReady()" style="border:0;padding:0;min-width:0;">
                             <p>{{ t('x_studio.editorial_help') }}</p>
                             <template x-for="(note,i) in xEditorial" :key="note.id">
                                 <div class="form-group">
@@ -5254,7 +5254,7 @@
                     </details>
                 </div>
 
-                <div class="form-group" x-show="!xSetupStep || xSetupStep === 'voice'">
+                <div class="form-group" x-show="!xSetupStep || xSetupStep === 'voice'" x-cloak>
                     <label for="xr-post-length">{{ t('settings.xt.post_length') }}</label>
                     <select id="xr-post-length" class="form-input" x-model="xReply.post_length">
                         <option value="full">{{ t('settings.xt.style_full') }}</option>
@@ -5266,7 +5266,7 @@
                     </p>
                 </div>
 
-                <div x-show="!xSetupStep || xSetupStep === 'limits'">
+                <div x-show="!xSetupStep || xSetupStep === 'limits'" x-cloak>
                 <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:16px;margin-top:8px;">
                     <div class="form-group">
                         <label for="xr-day">{{ t('settings.xt.max_day') }}</label>
@@ -5300,7 +5300,7 @@
 
                 </div>
                 <!-- Subjects -->
-                <div x-show="!xSetupStep || xSetupStep === 'sources'">
+                <div x-show="!xSetupStep || xSetupStep === 'sources'" x-cloak>
                 <section class="x-policy-contract"><h4>{{ t('settings.xt.subject_section') }}</h4><p>{{ t('settings.xt.position_contract') }}</p><a href="/x?tab=datasets">{{ t('settings.xt.open_datasets') }}</a></section>
                 <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
                     <button class="btn btn-sm btn-secondary" @click="xReplyExportPolicy()">{{ t('settings.xt.export_policy') }}</button>
@@ -5372,7 +5372,7 @@
                             <fieldset x-show="s.side === 'informative'" x-cloak>
                                 <legend>{{ t('x_studio.subjects_libraries') }}</legend>
                                 {{ list_retry('xReplyLibraries', 'settings.xt.libraries_error', 'loadXReplyLibraries') }}
-                                <p x-show="xReplyLibrariesLoaded && !xReplyLibraries.length">{{ t('settings.xt.no_libraries') }}</p>
+                                <p x-show="xReplyLibrariesLoaded && !xReplyLibraries.length" x-cloak>{{ t('settings.xt.no_libraries') }}</p>
                                 <template x-for="lib in xReplyLibraries" :key="lib.id">
                                     <label class="checkbox-label">
                                         <input type="checkbox" :value="lib.id" :checked="(s.libraries || []).includes(lib.id)"
@@ -5511,7 +5511,7 @@
                     </ul>
                 </template>
 
-                <section x-show="!xSetupStep || xSetupStep === 'voice'" id="xr-style-section" aria-labelledby="xr-style-title" style="margin-top:20px;">
+                <section x-show="!xSetupStep || xSetupStep === 'voice'" x-cloak id="xr-style-section" aria-labelledby="xr-style-title" style="margin-top:20px;">
                     <h4 id="xr-style-title" class="x-policy-heading">{{ t('settings.xt.style_title') }}</h4>
                     <div class="xr-guide-row" role="group" aria-label="{{ t('settings.xt.quick_voice') }}">
                         {% for voice in ['source', 'en', 'bilingual', 'msa', 'kw', 'sa', 'ae', 'gulf', 'eg'] %}
@@ -5528,7 +5528,7 @@
                     {{ style_controls('xReply.reply_style', "'xr-style-global'") }}
                 </section>
 
-                <div x-show="!xSetupStep || xSetupStep === 'preview'" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px;">
+                <div x-show="!xSetupStep || xSetupStep === 'preview'" x-cloak style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px;">
                     <span role="status" class="form-hint" x-text="xReplyLoading ? t('common.loading') : xReplyHasChanges() ? t('settings.xt.unsaved_changes') : t('settings.xt.saved_settings')"></span>
                     <button class="btn btn-primary" @click="saveXReply()" :disabled="xReplySaving || (!!xSetupStep && xReply.mode === 'auto')"
                             x-text="xReplySaving ? '…' : t('settings.xt.save')"></button>
@@ -5538,7 +5538,7 @@
                 </fieldset>
 
                 <!-- Dry run -->
-                <div x-show="!xSetupStep || xSetupStep === 'preview'" style="margin-top:24px;padding:14px;border:1px dashed var(--border);border-radius:8px;">
+                <div x-show="!xSetupStep || xSetupStep === 'preview'" x-cloak style="margin-top:24px;padding:14px;border:1px dashed var(--border);border-radius:8px;">
                     <p role="status" x-show="xSetupSeconds !== null" x-cloak x-text="kazmaCount('settings.xt.setup_latency', xSetupSeconds)"></p>
                     <h5 style="margin:0 0 4px;">{{ t('settings.xt.try_it') }}</h5>
                     <p style="font-size:0.82rem;color:var(--text-secondary);margin:0 0 12px;">
@@ -5664,8 +5664,8 @@
 
             <div class="xr-guide-row" x-show="xSetupStep" x-cloak>
                 <button type="button" class="btn btn-secondary" @click="xSetupMove(-1)">{{ t('settings.xt.setup_prev') }}</button>
-                <button type="button" class="btn btn-primary" x-show="xSetupStep !== 'preview'" @click="xSetupMove(1)">{{ t('settings.xt.setup_next') }}</button>
-                <a class="btn btn-secondary" href="/x" x-show="xSetupStep === 'preview' && !xReplyHasChanges()">{{ t('settings.xt.open_studio') }}</a>
+                <button type="button" class="btn btn-primary" x-show="xSetupStep !== 'preview'" x-cloak @click="xSetupMove(1)">{{ t('settings.xt.setup_next') }}</button>
+                <a class="btn btn-secondary" href="/x" x-show="xSetupStep === 'preview' && !xReplyHasChanges()" x-cloak>{{ t('settings.xt.open_studio') }}</a>
             </div>
             <!-- X audit log lives on /scheduled now.
                  It answers "what did Kazma actually post", which is an

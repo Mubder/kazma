@@ -147,14 +147,15 @@ function xStudioPage() {
       this.tab = name;
       const url = new URL(window.location.href); url.searchParams.set('tab', name);
       window.history.replaceState(window.history.state, '', url);
-      if (name === 'today' || name === 'insights') this.loadBriefing();
-      if (name === 'insights') { this.loadHealth(); this.loadQualification(); }
-      if (name === 'calendar') this.loadQueue();
-      if (name === 'activity') { this.loadOperations(); this.loadAudit(); }
-      if (name === 'threads') this.loadThreads();
+      // Not awaited: each loader catches its own failure and shows it on its panel.
+      if (name === 'today' || name === 'insights') void this.loadBriefing();
+      if (name === 'insights') { void this.loadHealth(); void this.loadQualification(); }
+      if (name === 'calendar') void this.loadQueue();
+      if (name === 'activity') { void this.loadOperations(); void this.loadAudit(); }
+      if (name === 'threads') void this.loadThreads();
       if (name === 'conversations') {
-        this.loadConversations();
-        this.loadSubjects();
+        void this.loadConversations();
+        void this.loadSubjects();
       }
     },
 
@@ -618,7 +619,8 @@ function xStudioPage() {
     async init() {
       const requestedTab = this.$el?.dataset?.tab ?? new URL(window.location.href).searchParams.get('tab');
       this.tab = this.requestedPanel(requestedTab) || 'today';
-      if (this.tab === 'today' || this.tab === 'insights') this.loadBriefing();
+      // Not awaited: the briefing shows its own failure on its panel.
+      if (this.tab === 'today' || this.tab === 'insights') void this.loadBriefing();
       this.when = this._defaultWhen();
       this._unloadHandler = (event) => {
         if (this._composerLoaded && !this.composerIsSaved()) {
@@ -943,7 +945,11 @@ function xStudioPage() {
     },
 
     selectedNotes() {
-      return this.chosenNotes.map(digest => this.editorialNotes.find(n => n.digest === digest)).filter(Boolean);
+      // A chosen note no longer offered is left out (generateDrafts compares the counts).
+      return this.chosenNotes.flatMap(digest => {
+        const note = this.editorialNotes.find(n => n.digest === digest);
+        return note ? [note] : [];
+      });
     },
 
     async generateDrafts() {
@@ -1226,7 +1232,7 @@ function xStudioPage() {
     editControls() {
       const policy = this.status.governance;
       if (!policy) return;
-      this.loadSubjects();
+      void this.loadSubjects();  // it shows its own failure (subjectsError)
       this.savedSubjectPauses = [...(policy.paused_subjects || [])];
       this.controls = { ...policy,
         history_days: policy.history_days || 0,

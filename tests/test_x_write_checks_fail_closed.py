@@ -32,20 +32,20 @@ RECIPIENT = "a" * 64
 UNAVAILABLE = gov.REASONS["unavailable"]
 
 
-def _store_failures() -> list[Exception]:
+@pytest.fixture(params=["sqlite_locked", "disk", "config_store", "no_space", "no_tenant", "postgres"])
+def error(request) -> Exception:
+    """What reading a store can raise. Postgres's own error is tried where the
+    Postgres extra is installed, and that case is skipped where it is not."""
     from kazma_core.config_availability import ConfigStoreUnavailableError
     from kazma_core.spaces.scope import NoSpaceBound
 
-    found: list[Exception] = [sqlite3.OperationalError("database is locked"), OSError("disk refused"),
-                              ConfigStoreUnavailableError(), NoSpaceBound("no space"), PermissionError("no tenant")]
-    try:
-        import psycopg
-    except ImportError:
-        return found
-    return [*found, psycopg.OperationalError("server closed the connection")]
+    if request.param == "postgres":
+        psycopg = pytest.importorskip("psycopg")
+        return psycopg.OperationalError("server closed the connection")
+    return {"sqlite_locked": sqlite3.OperationalError("database is locked"), "disk": OSError("disk refused"),
+            "config_store": ConfigStoreUnavailableError(), "no_space": NoSpaceBound("no space"),
+            "no_tenant": PermissionError("no tenant")}[request.param]
 
-
-STORE_FAILURES = _store_failures()
 
 #: A saved policy that is not one: the wrong type, a value of the wrong type, a
 #: field this version does not know, a level, a zone or a window that cannot be.
@@ -84,7 +84,6 @@ def test_readable_controls_allow_so_the_refusals_below_mean_something():
     assert gov.hold_reason(gov.Action(), stage="claim") == ""
 
 
-@pytest.mark.parametrize("error", STORE_FAILURES, ids=lambda e: type(e).__name__)
 def test_controls_whose_store_fails_refuse(monkeypatch, error):
     monkeypatch.setattr("kazma_core.config_store.get_config_store", _raises(error))
     assert gov.hold_reason(gov.Action()) == UNAVAILABLE
@@ -128,7 +127,6 @@ def test_a_claimed_row_passes_the_last_look(account):
     assert _last_look(_claimed()) == ""
 
 
-@pytest.mark.parametrize("error", STORE_FAILURES, ids=lambda e: type(e).__name__)
 def test_the_last_look_refuses_when_the_publication_store_fails(account, monkeypatch, error):
     row = _claimed()
     monkeypatch.setattr(get_publication_store(), "get", _raises(error))
@@ -266,7 +264,6 @@ def permitted(account, monkeypatch):
 
 
 @pytest.mark.parametrize("automatic", [True, False])
-@pytest.mark.parametrize("error", STORE_FAILURES, ids=lambda e: type(e).__name__)
 @pytest.mark.parametrize("read", ["is_suppressed", "unread_for"])
 def test_an_opt_out_list_that_cannot_be_read_refuses(permitted, monkeypatch, error, automatic, read):
     monkeypatch.setattr(permitted, read, _raises(error))
@@ -279,7 +276,6 @@ def test_a_malformed_permission_record_refuses(permitted, saved):
     assert consent.reply_hold(ALLOWED, automatic=True) == UNKNOWN
 
 
-@pytest.mark.parametrize("error", STORE_FAILURES, ids=lambda e: type(e).__name__)
 def test_a_permission_record_whose_store_fails_refuses(permitted, monkeypatch, error):
     monkeypatch.setattr("kazma_core.config_store.get_config_store", _raises(error))
     assert consent.reply_hold(ALLOWED, automatic=True) == UNKNOWN

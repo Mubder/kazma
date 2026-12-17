@@ -1,6 +1,6 @@
 <section class="xr-guide" aria-labelledby="xr-setup-heading">
   <div class="xr-guide-row">
-    <h3 tabindex="-1" id="xr-setup-heading" x-text="xSetupStep ? t('settings.xt.setup_' + xSetupStep) : t('settings.xt.control_title')"></h3>
+    <h3 tabindex="-1" id="xr-setup-heading" x-text="xSetupStep ? t('settings.xt.setup_' + xSetupStep) : t('settings.xt.control_title')">{{ t('settings.xt.control_title') }}</h3>
     <button type="button" class="btn btn-secondary btn-sm" @click="xSetupVisit(xSetupStep ? '' : 'job')"
             x-text="xSetupStep ? t('settings.xt.advanced_form') : t('settings.xt.guided')"></button>
   </div>

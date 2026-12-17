@@ -272,7 +272,11 @@ def gate_on(monkeypatch):
 
 @pytest.fixture()
 def uploads(monkeypatch) -> list[dict]:
-    """The real x_upload_media, with X configured and its upload a stub."""
+    """The real x_upload_media, with a verified X account configured and its
+    transfer a stub. The upload's receipt (x_api.media_receipts) binds the
+    media to the account X verified, read again from the X config itself, and
+    keeps the lifetime X answers."""
+    from kazma_core.x_api import config as x_config
     from kazma_core.x_api.client import XClient
     from kazma_core.x_api.config import XConfig, XCredentials
     from kazma_skills.native.x_publisher import tools as x_tools
@@ -282,13 +286,15 @@ def uploads(monkeypatch) -> list[dict]:
         enabled=True, credentials=XCredentials("k", "s", "t", "ts"), handle="harbor",
         max_posts_per_day=8, max_posts_per_month=40, max_mentions=2, max_cashtags=1,
         max_hashtags=4, max_chars=280, duplicate_window_days=30, kill_switch=False,
+        account_id="121",
     )
 
     async def upload(self, data, **kw):
         seen.append({"bytes": len(data), **kw})
-        return {"media_id": "1700000000000000001"}
+        return {"media_id": "1700000000000000001", "expires_after_secs": 86400}
 
     monkeypatch.setattr(x_tools, "get_x_config", lambda: config)
+    monkeypatch.setattr(x_config, "get_x_config", lambda: config)
     monkeypatch.setattr(XClient, "upload_media", upload)
     return seen
 

@@ -150,6 +150,9 @@ NOT_RUNS: dict[str, str] = {
     "reports": "security disclosure reports (documents, not work)",
     "tool_effects": "tool invocation receipts inside a turn (the effect journal)",
     "x_audit_log": "the X API audit log",
+    "x_media_receipts": "receipts binding an uploaded X media id to its file, description and account; the "
+                        "upload runs inside its tool call or request, and an unconfirmed receipt is held "
+                        "until it expires, never resumed: a record, not work",
     "x_replies": "auto-reply drafts waiting for the owner; publishing them is an x_post run",
     "x_scheduled_posts": "the legacy schedule, migrated into x_operations at start",
     "x_thread_permissions": "who may summon Kazma in an X thread (permissions)",
