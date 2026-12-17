@@ -36,7 +36,8 @@ __all__ = [
     "CARDED_EFFECTS", "EffectKind", "OUTBOUND_TARGET_FIELDS", "READ_ONLY_ARGUMENTS", "Reach", "SecurityTier",
     "SemanticTier", "UNCARDED_EFFECTS",
     "ToolEffectProfile", "get_effect_profile", "classify_mcp_tool_effect",
-    "REACH", "is_read_only", "reach", "read_only_arguments",
+    "DESTINATIONS", "MCP_DESTINATION_FIELDS", "REACH", "destination_fields", "is_read_only", "reach",
+    "read_only_arguments",
     "requires_semantic_check", "requires_security_approval",
 ]
 
@@ -623,6 +624,69 @@ def reach(tool_name: str, *, step_kind: str = "", arguments: Any = None) -> Reac
     if name.startswith("mcp__"):
         return Reach.OUTSIDE
     return Reach.MAYBE
+
+
+#: Where a call of each tool that reaches outside goes: the argument fields
+#: naming who or what receives it -- recipients, a chat, an issue, an event,
+#: a post, a remote. A call of a tool with none, or a call that names none,
+#: goes "here": the same tool in the same task or turn is the same
+#: destination (``effect_journal.Fence``). A command's destination is the
+#: command. Every tool that may reach outside is declared
+#: (:func:`_destinations_declared`, ``tests/test_outside_actions_run_once.py``).
+DESTINATIONS: dict[str, tuple[str, ...]] = {
+    # messages and mail
+    "email_send": ("to", "cc", "bcc", "message_id"),
+    "email_delete": ("message_id",), "email_categorize": ("message_id",),
+    "send_message": ("target_id", "backend"),
+    "dispatch_notification": ("channel", "recipient_id"),
+    "send_file": (), "send_approval_request": (),
+    # the person's calendar
+    "create_event": ("attendees",), "update_event": ("event_id",), "delete_event": ("event_id",),
+    # GitHub and git remotes
+    "git_push": ("remote", "branch"), "git_push_pull": ("remote", "branch"),
+    "github_create_issue": (), "github_comment_issue": ("number",),
+    "github_create_pr": ("head", "base"), "github_merge_pr": ("number",),
+    "github_follow": ("users",), "github_unfollow": ("users",),
+    # X
+    "x_post": ("reply_to_id", "quote_tweet_id"), "x_schedule_post": ("reply_to_id", "quote_tweet_id"),
+    "x_delete_post": ("tweet_id",), "x_schedule_repost": ("tweet_id",),
+    "x_cancel_scheduled_post": ("post_id",), "x_upload_media": (), "x_api_act": ("operation", "path"),
+    # work handed to another worker: the work itself is the destination
+    "dispatch_swarm": (), "handoff_to_worker": (), "spawn_agent": (), "spawn_agents": (),
+    "start_deep_research": (),
+    # commands, when they send or serve an external step
+    "shell_exec": ("command",), "code_exec": ("code",), "python_exec": ("code",),
+}
+
+#: An MCP server's write (its tools are named at run time): the argument
+#: fields that name its destination.
+MCP_DESTINATION_FIELDS: tuple[str, ...] = (
+    "to", "cc", "bcc", "recipient", "recipients", "email", "attendees",
+    "channel", "channel_id", "chat_id", "thread_ts", "user_id", "team_id",
+    "page_id", "database_id", "parent", "block_id",
+    "repo", "repository", "owner", "number", "issue_number", "pull_number", "issue_id", "project_id",
+    "url", "id",
+)
+
+
+def destination_fields(tool_name: str) -> tuple[str, ...] | None:
+    """The argument fields naming where a call of *tool_name* goes
+    (:data:`DESTINATIONS`, :data:`MCP_DESTINATION_FIELDS` for an MCP write);
+    ``()`` for a tool that names none; None for a tool nothing declares."""
+    name = tool_name or ""
+    if name in DESTINATIONS:
+        return DESTINATIONS[name]
+    if name.startswith("mcp__"):
+        return MCP_DESTINATION_FIELDS
+    return None
+
+
+def _destinations_declared(tool_name: str) -> bool:
+    """Whether a tool that may reach outside -- by itself, or as the command
+    of an external step -- says where its calls go (:data:`DESTINATIONS`)."""
+    if reach(tool_name, step_kind="external") != Reach.OUTSIDE:
+        return True
+    return destination_fields(tool_name) is not None
 
 
 def requires_semantic_check(tool_name: str, *, enabled: bool = True) -> bool:

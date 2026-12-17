@@ -1,19 +1,20 @@
-"""When two calls of an action outside Kazma are the same request (2026-12).
-
-The one reading of an outside call's request and destinations, for the
-receipts that keep such an action to one run (``effect_journal``) and the
-plan check that matches a call to the step it closes (``step_proof``).
+"""How a call of an action outside Kazma is read: its request and where it
+goes (2026-12).
 
 * :func:`request_key` -- the request with what does not change it taken out:
   outer whitespace, the case of an address, ``Bob <bob@x.org>`` beside
   ``bob@x.org``, a one-item list beside its item, an empty optional field.
-  The active workspace is not part of it: the action reaches outside.
-* :func:`destination_key` -- the tool and where it goes (addresses, pages,
-  chats and files), whatever the body says. Within one turn, a call the
-  model rewrote after a restart lost its first result is the same request
-  when it goes to the same place (``effect_journal``).
-* :func:`words`, :func:`address`, :func:`page` -- how a title or an argument
-  names a destination, trimmed of brackets, quotes and punctuation in both
+  Read whole, however deep: two requests that differ anywhere are two. The
+  active workspace is not part of it: the action reaches outside. A
+  receipt's own call is bound to it (``effect_journal``).
+* :func:`destination_key` / :func:`destination_text` -- where the call goes,
+  by the argument fields its tool declares (``side_effects.DESTINATIONS``):
+  recipients, a chat, a page, an issue, an event. An earlier receipt to the
+  same destination is a call this one might repeat, and the person is asked
+  (``effect_journal``); a card shows the text, never what the call sends.
+* :func:`destinations`, :func:`words`, :func:`address`, :func:`page` -- how a
+  plan step's title or a call's arguments name an address, a page or a file
+  (``step_proof``), trimmed of brackets, quotes and punctuation in both
   languages, ``mailto:`` and ``www.`` read as the address and host they are.
 """
 
@@ -22,17 +23,18 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import uuid
 from typing import Any
 from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["ADDRESS_KEYS", "CHAT_KEYS", "FILE_ENDINGS", "PAGE_KEYS", "address", "destination_key", "destinations",
-           "file_name", "page", "request_key", "words"]
+__all__ = ["ADDRESS_KEYS", "CHAT_KEYS", "FILE_ENDINGS", "PAGE_KEYS", "address", "destination_key", "destination_text",
+           "destinations", "file_name", "page", "request_key", "words"]
 
 #: Argument names whose values are a message's recipients.
 ADDRESS_KEYS = frozenset({"to", "cc", "bcc", "recipient", "recipients", "email", "emails", "address",
-                          "addresses"})
+                          "addresses", "attendees"})
 #: Argument names whose values are pages.
 PAGE_KEYS = frozenset({"url", "urls", "link", "links", "href", "page", "endpoint"})
 #: Argument names whose values are a chat or an account a message goes to.
@@ -51,9 +53,15 @@ FILE_ENDINGS = frozenset({
     "png", "jpg", "jpeg", "gif", "svg", "webp", "mp3", "mp4", "wav", "zip", "gz", "tar", "env", "lock", "odt",
     "rtf", "epub", "eml", "ics",
 })
-#: The deepest and the most values one request is read to.
-MAX_DEPTH = 6
+#: The most values a call's destinations are read to (:func:`destinations`,
+#: for a plan step's proof); a request is hashed whole (:func:`request_key`).
 MAX_VALUES = 2000
+#: The longest destination a card shows (:func:`destination_text`).
+_SHOWN_CHARS = 160
+#: Argument fields whose text is a command: its case and words are its own.
+_COMMAND_FIELDS = frozenset({"command", "code"})
+#: Values that leave a field out of a request.
+_EMPTY = (None, "", [], {})
 
 
 def _is_file_key(key: str) -> bool:
@@ -111,30 +119,34 @@ def _addresses(value: str) -> set[str]:
 
 
 class _Reading:
-    """One walk over a request's arguments, bounded (:data:`MAX_VALUES`)."""
+    """One walk over a call's arguments. *bounded*: the destinations a plan
+    step's proof reads stop at :data:`MAX_VALUES` (``cut``); a request is
+    read whole, however deep (:func:`request_key`)."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, bounded: bool = False) -> None:
+        self.bounded = bounded
         self.seen = 0
         self.cut = False
         self.named: dict[str, set[Any]] = {"address": set(), "page": set(), "file": set(), "chat": set()}
 
-    def normal(self, key: str, value: Any, depth: int) -> Any:
+    def normal(self, key: str, value: Any) -> Any:
         self.seen += 1
-        if self.seen > MAX_VALUES or depth > MAX_DEPTH:
+        if self.bounded and self.seen > MAX_VALUES:
             self.cut = True
             return None
         if isinstance(value, dict):
             out = {}
             for k in sorted(value, key=str):
-                v = self.normal(str(k).lower(), value[k], depth + 1)
-                if v not in (None, "", [], {}):
+                v = self.normal(str(k).lower(), value[k])
+                if v not in _EMPTY:
                     out[str(k)] = v
             return out
         if isinstance(value, (list, tuple, set, frozenset)):
-            items = [self.normal(key, v, depth + 1) for v in value]
-            items = [v for v in items if v not in (None, "", [], {})]
+            items = [self.normal(key, v) for v in value]
+            items = [v for v in items if v not in _EMPTY]
             if key in ADDRESS_KEYS:
-                items = sorted({str(v) for v in items})
+                items = sorted({v if isinstance(v, str) else json.dumps(v, sort_keys=True, ensure_ascii=False)
+                                for v in items})
             return items[0] if len(items) == 1 else items
         if isinstance(value, str):
             text = value.strip()
@@ -152,30 +164,98 @@ class _Reading:
         return value
 
 
-def _read(arguments: Any) -> _Reading:
-    reading = _Reading()
-    reading.normal("", arguments if isinstance(arguments, dict) else {"": arguments}, 0)
-    return reading
-
-
 def destinations(arguments: Any) -> tuple[dict[str, set[Any]], bool]:
     """Where the call goes, by sort (``address``, ``page``, ``file``,
-    ``chat``), and whether the reading was cut short (:data:`MAX_VALUES`)."""
-    reading = _read(arguments)
+    ``chat``), and whether the reading was cut short (:data:`MAX_VALUES`).
+    For a plan step's proof (``step_proof``)."""
+    reading = _Reading(bounded=True)
+    try:
+        reading.normal("", arguments if isinstance(arguments, dict) else {"": arguments})
+    except RecursionError:
+        reading.cut = True
     return reading.named, reading.cut
 
 
+def _digest(parts: Any) -> str:
+    return hashlib.sha256(json.dumps(parts, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()
+
+
 def request_key(tool: str, arguments: Any) -> str:
-    """The request of *tool* with *arguments*, normalised (module doc)."""
-    normal = _Reading().normal("", arguments, 0)
-    blob = json.dumps([str(tool or ""), normal], sort_keys=True, ensure_ascii=False, default=str)
-    return hashlib.sha256(blob.encode()).hexdigest()
+    """The request of *tool* with *arguments*, normalised (module doc), read
+    whole: two requests that differ anywhere, however deep, are two. One too
+    deep to read at all is a request of its own (never another's)."""
+    try:
+        return _digest([str(tool or ""), _Reading().normal("", arguments)])
+    except RecursionError:
+        logger.warning("[outside] a %s request too deep to read is taken as a request of its own", tool)
+        return _digest([str(tool or ""), "unreadable", uuid.uuid4().hex])
+
+
+def _fold(value: Any) -> Any:
+    """*value* with its text compared without case."""
+    if isinstance(value, str):
+        return value.casefold()
+    if isinstance(value, list):
+        return sorted((_fold(v) for v in value), key=lambda v: json.dumps(v, sort_keys=True, default=str))
+    if isinstance(value, dict):
+        return {k: _fold(v) for k, v in value.items()}
+    return value
+
+
+def _named_places(tool: str, arguments: Any) -> list[tuple[str, Any]]:
+    """The destination fields *tool* declares (``side_effects.DESTINATIONS``)
+    that this call fills, each with its normalised value."""
+    from kazma_core.safety.side_effects import destination_fields
+
+    fields = destination_fields(tool) or ()
+    if not fields or not isinstance(arguments, dict):
+        return []
+    lowered = {str(k).lower(): v for k, v in arguments.items()}
+    places: list[tuple[str, Any]] = []
+    for field in fields:
+        if field not in lowered:
+            continue
+        if field in _COMMAND_FIELDS:
+            value: Any = " ".join(str(lowered[field] or "").split())
+        else:
+            try:
+                value = _fold(_Reading().normal(field, lowered[field]))
+            except RecursionError:
+                value = "unreadable:" + uuid.uuid4().hex
+        if value not in _EMPTY:
+            places.append((field, value))
+    return places
 
 
 def destination_key(tool: str, arguments: Any) -> str:
-    """*tool* and where the call goes, or "" when it names no destination."""
-    named, _cut = destinations(arguments)
-    places = sorted(f"{sort}:{place}" for sort, found in named.items() for place in map(str, found))
-    if not places:
+    """*tool* and where the call goes, by the fields it declares
+    (``side_effects.DESTINATIONS``), whatever the rest says; "" when the
+    tool declares none or the call names none (then the same tool in the
+    same task or turn is the same destination: ``effect_journal.Fence``)."""
+    places = _named_places(tool, arguments)
+    return _digest([str(tool or ""), places]) if places else ""
+
+
+def destination_text(tool: str, arguments: Any) -> str:
+    """Where the call goes, as a card shows it: the declared destination
+    fields' values, bounded; "" when it names none. Never what the call
+    sends."""
+    from kazma_core.safety.side_effects import destination_fields
+
+    if not isinstance(arguments, dict):
         return ""
-    return hashlib.sha256(json.dumps([str(tool or ""), places], ensure_ascii=False).encode()).hexdigest()
+    lowered = {str(k).lower(): v for k, v in arguments.items()}
+    shown: list[str] = []
+    for field in destination_fields(tool) or ():
+        value = lowered.get(field)
+        if value in _EMPTY:
+            continue
+        if isinstance(value, (list, tuple, set, frozenset)):
+            text = ", ".join(str(v) for v in value)
+        elif isinstance(value, dict):
+            text = json.dumps(value, sort_keys=True, ensure_ascii=False, default=str)
+        else:
+            text = str(value)
+        shown.append(" ".join(text.split()))
+    line = "; ".join(s for s in shown if s)
+    return line if len(line) <= _SHOWN_CHARS else line[:_SHOWN_CHARS - 1] + "\u2026"

@@ -749,10 +749,11 @@ async def _check_live_task(
     ):
         exit_cause = _resolve_exit_cause(state, ignore_settings_cap=True)
 
-    # Verify any pending completion claims.
-    any_accepted, refusal_notes = _verify_pending_claims(ledger, state)
+    # Verify any pending completion claims. Off the loop: a command's proof
+    # may read the workspace's repository config (step_proof).
+    any_accepted, refusal_notes = await asyncio.to_thread(_verify_pending_claims, ledger, state)
     if exit_cause == "model_done":
-        _accepted, _notes = _close_summary_with_answer(ledger, state, assistant_text)
+        _accepted, _notes = await asyncio.to_thread(_close_summary_with_answer, ledger, state, assistant_text)
         any_accepted = any_accepted or _accepted
         refusal_notes = [*refusal_notes, *_notes]
     for _note in refusal_notes:
