@@ -8,6 +8,7 @@ Separate from the entitlement probe. Media stays off until a check says
 from __future__ import annotations
 
 import logging
+import math
 import time
 from typing import Any
 
@@ -28,11 +29,11 @@ def normalize_capabilities(value: Any) -> dict[str, Any]:
     """The stored shape, or ``ValueError`` when it is not that shape."""
     if not isinstance(value, dict):
         raise ValueError("X capabilities are a record of media and note writes.")
-    extra = set(value) - {"measured_at", "media", "note_writes"}
+    extra = set(value) - {"measured_at", "media", "note_writes", "media_binding"}
     if extra:
         raise ValueError("X capabilities have an unknown field.")
     measured = value.get("measured_at")
-    if measured is not None and (type(measured) not in (int, float) or measured < 0):
+    if measured is not None and (type(measured) not in (int, float) or not 0 <= measured <= 253402300799 or not math.isfinite(measured)):
         raise ValueError("X capabilities need a measured_at time, or none.")
     media = value.get("media", MEDIA_PENDING)
     notes = value.get("note_writes", "unverified")
@@ -40,10 +41,14 @@ def normalize_capabilities(value: Any) -> dict[str, Any]:
         raise ValueError("X media capability is disabled_pending_capability_verification or allowed.")
     if notes not in _NOTE_STATES:
         raise ValueError("X note writes are unverified or verified.")
+    binding = value.get("media_binding", "")
+    if not isinstance(binding, str) or len(binding) > 90:
+        raise ValueError("Invalid media capability binding.")
     return {
         "measured_at": None if measured is None else float(measured),
         "media": media,
         "note_writes": notes,
+        **({"media_binding": binding} if binding else {}),
     }
 
 
@@ -55,7 +60,11 @@ def _load() -> dict[str, Any]:
     if raw is None:
         return _empty()
     try:
-        return normalize_capabilities(raw)
+        record = normalize_capabilities(raw)
+        if record["media"] == "allowed" and (record.get("media_binding") != _binding()
+                                             or not 0 <= time.time() - (record["measured_at"] or 0) < 86400):
+            record["media"] = MEDIA_PENDING
+        return record
     except ValueError:
         logger.warning("X capabilities record is not usable; media stays off")
         return _empty()
@@ -70,8 +79,21 @@ def _store(result: dict[str, Any]) -> None:
     )
 
 
+def _binding() -> str:
+    from kazma_core.x_api.account_binding import credential_revision
+    from kazma_core.x_api.config import get_x_config
+
+    cfg = get_x_config()
+    return cfg.account_id + "/" + credential_revision(cfg.credentials)
+
+
 def media_capability() -> str:
     """``allowed`` or ``disabled_pending_capability_verification``."""
+    from kazma_core.x_api.config import get_x_config
+    from kazma_core.x_api.media_receipts import media_inventory
+
+    if any(item["state"] == "ready" for item in media_inventory(get_x_config())):
+        return "allowed"
     return str(_load()["media"])
 
 
@@ -111,6 +133,7 @@ def probe_media(client: Any = None) -> dict[str, Any]:
     probe = getattr(client, "media_capability_probe", None) if client is not None else None
     if callable(probe) and probe() == "allowed":
         record["media"] = "allowed"
+        record["media_binding"] = _binding()
         record["measured_at"] = time.time()
         _store(record)
         return _load()

@@ -40,6 +40,11 @@ CREATE TABLE IF NOT EXISTS x_operations (
 );
 CREATE INDEX IF NOT EXISTS idx_x_ops_due ON x_operations(state, due_at);
 CREATE INDEX IF NOT EXISTS idx_x_ops_quota ON x_operations(tenant_id, account_id, due_at);
+CREATE TABLE IF NOT EXISTS x_hold_receipts (
+ id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, ts TEXT NOT NULL, operation_id TEXT NOT NULL,
+ policy_code TEXT NOT NULL, stage TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_x_receipts ON x_hold_receipts(tenant_id, ts);
 CREATE TABLE IF NOT EXISTS x_operation_events (
  id INTEGER PRIMARY KEY AUTOINCREMENT, operation_id TEXT NOT NULL,
  tenant_id TEXT NOT NULL, state TEXT NOT NULL, version INTEGER NOT NULL,
@@ -58,6 +63,13 @@ CREATE TABLE IF NOT EXISTS x_decisions (
  UNIQUE(tenant_id, summon_id, revision)
 );
 """
+
+
+#: An operation in one of these states is over and X holds nothing of it:
+#: cancelled before a send, or refused, or never sent. Its key may be taken
+#: again under a new revision (``publication_service._reserve_again``). One
+#: being sent, published or whose outcome is unknown has not ended this way.
+ENDED_STATES = frozenset({"cancelled", "failed_permanent", "expired"})
 
 
 class PublicationConflictError(ValueError):
@@ -93,9 +105,13 @@ class _PublicationStore:
             from kazma_core.x_api.thread_store import SCHEMA as THREAD_SCHEMA
 
             conn.executescript(THREAD_SCHEMA)
+            from kazma_core.x_api.media_receipts import SCHEMA as MEDIA_SCHEMA
+
+            conn.executescript(MEDIA_SCHEMA)
             from kazma_core.db.sqlite_columns import add_missing_columns
 
             add_missing_columns(conn, "x_projection_outbox", (("operation_version", "INTEGER NOT NULL DEFAULT 1"),))
+            add_missing_columns(conn, "x_operations", (("reviewed_at", "REAL"),))
 
     @contextmanager
     def _connection(self, *, transaction: bool = False) -> Iterator[sqlite3.Connection]:
@@ -133,8 +149,29 @@ class _PublicationStore:
             message = format_operator_card("X", severity, f"X schedule: {outcome}", body)
             enqueue(conn, tenant=row["tenant_id"], key=f"operation:{row['id']}:{row['version']}", message=message)
 
+    def save_hold(self, *, tenant_id: str, ident: str, ts: str, operation_id: str, code: str, stage: str) -> None:
+        """An independent receipt when the audit store cannot confirm an append."""
+        with self._connection(transaction=True) as conn:
+            conn.execute("INSERT INTO x_hold_receipts(id, tenant_id, ts, operation_id, policy_code, stage) "
+                         "VALUES (?,?,?,?,?,?)", (ident, tenant_id, ts, operation_id, code, stage))
+
+    def hold_receipts(self, *, tenant_id: str, operation_id: str | None, limit: int) -> list[dict[str, Any]]:
+        with self._connection() as conn:
+            return [dict(row) for row in conn.execute(
+                "SELECT * FROM x_hold_receipts WHERE tenant_id=? AND (?='' OR operation_id=?) "
+                "ORDER BY ts DESC, rowid DESC LIMIT ?", (tenant_id, operation_id or "", operation_id or "", limit))]
+
+    def purge_holds(self, *, tenant_id: str, cutoff: str) -> int:
+        with self._connection(transaction=True) as conn:
+            return conn.execute("DELETE FROM x_hold_receipts WHERE tenant_id=? AND ts < ?",
+                                (tenant_id, cutoff)).rowcount
+
     def notification_current(self, notice: dict[str, Any]) -> bool:
         parts = notice["event_key"].split(":")
+        if parts[0] == "daily":
+            from kazma_core.x_api.briefing import current_daily
+
+            return current_daily(notice)
         with self._connection() as conn:
             if parts[0] == "health" and len(parts) == 4 and parts[1] in ("mentions", "scheduler"):
                 latest = conn.execute("SELECT MAX(id) FROM x_notification_outbox WHERE tenant_id = ? AND event_key LIKE ?",
@@ -202,8 +239,22 @@ class _PublicationStore:
             existing = conn.execute("SELECT * FROM x_operations WHERE tenant_id = ? AND account_id = ? AND idempotency_key = ?",
                                     (tenant_id, account_id, idempotency_key)).fetchone()
             if existing:
-                if existing["payload_hash"] != digest:
-                    raise PublicationConflictError("The publication key is already bound to different text or target.")
+                # Older hashes cover only text, parent and kind. Compare the
+                # original attachment order and quote too, including legacy rows.
+                previous = json.loads(existing["metadata"])
+                proposed = metadata or {}
+                if previous.get("campaign") or proposed.get("campaign_review"):
+                    raise PublicationConflictError("Check the existing campaign booking before continuing.")
+                # An ended operation sent nothing and commits to nothing: its
+                # target, action and attachments bind nobody, so the draft can
+                # be booked again with another picture. Its words still do.
+                same = existing["text"] == text and existing["kind"] == kind
+                if same and existing["state"] not in ENDED_STATES:
+                    same = (existing["payload_hash"] == digest and existing["origin"] == origin
+                            and (previous.get("media_ids") or []) == (proposed.get("media_ids") or [])
+                            and (previous.get("quote_tweet_id") or "") == (proposed.get("quote_tweet_id") or ""))
+                if not same:
+                    raise PublicationConflictError("The publication key is already bound to different text or target, attachments or action.")
                 # A replay: the caller must judge it (a key already cancelled,
                 # failed or booked at another time is not a new booking --
                 # Scheduled audit SCH-E08).
@@ -237,6 +288,13 @@ class _PublicationStore:
                 self._reply_quota(conn, tenant_id=tenant_id, account_id=account_id, due_at=due_at,
                                   metadata=metadata or {}, limits=reply_limits or {})
             ident = uuid.uuid4().hex
+            if metadata and metadata.get("campaign_review"):
+                from kazma_core.x_api.campaign import link_slot
+
+                metadata = dict(metadata)
+                actor, review = metadata.pop("campaign_review")
+                metadata["campaign"] = link_slot(conn, tenant=tenant_id, account=account_id, text=text,
+                                                  due_at=due_at, review=review, actor=actor, operation=ident)
             conn.execute(
                 "INSERT INTO x_operations (id, tenant_id, account_id, credential_revision, idempotency_key, payload_hash, "
                 "text, text_hash, reply_to_id, kind, origin, origin_ref, state, due_at, created_at, updated_at, metadata) "
@@ -272,6 +330,18 @@ class _PublicationStore:
         if cooldown and metadata.get("reply_conversation") and not metadata.get("operator_summon"):
             if any(meta.get("reply_conversation") == metadata["reply_conversation"] and abs(at - due_at) < cooldown for at, meta in prior):
                 raise PublicationPolicyError("Reply conversation cooldown includes a reserved or possibly sent reply.")
+        if any(str(meta["summon_id"]) == str(metadata["summon_id"]) for _, meta in prior):
+            raise PublicationPolicyError("This interaction already has a reserved, possible or confirmed reply.")
+
+    def recent_publications(self, *, tenant_id: str, account_id: str) -> list[str]:
+        """Only confirmed originals and replies with a local receipt for this account."""
+        with self._connection() as conn:
+            return [r["tweet_id"] for r in conn.execute(
+                "SELECT tweet_id FROM x_operations WHERE tenant_id=? AND account_id=? AND kind='post' "
+                "AND state='published' AND deleted_at IS NULL AND published_at IS NOT NULL "
+                "AND length(tweet_id) BETWEEN 1 AND 20 AND tweet_id NOT GLOB '*[^0-9]*' "
+                "AND json_valid(metadata) AND json_extract(metadata,'$.legacy') IS NOT 1 "
+                "GROUP BY tweet_id ORDER BY MAX(published_at) DESC, tweet_id DESC LIMIT 10", (tenant_id, account_id))]
 
     def post_by_tweet(self, tweet_id: str, *, tenant_id: str) -> dict[str, Any] | None:
         """The published post row for this X id, or None."""
@@ -349,16 +419,20 @@ class _PublicationStore:
                 conn.execute("UPDATE x_operations SET deleted_at = ? WHERE tenant_id = ? AND account_id = ? AND kind = 'post' AND tweet_id = ?", (now, row["tenant_id"], row["account_id"], tweet_id))
             return True
 
-    def fail(self, ident: str, *, owner: str, outcome: str, reason: str, defer_until: float | None = None) -> bool:
+    def fail(self, ident: str, *, owner: str, outcome: str, reason: str, defer_until: float | None = None,
+             review: bool = False) -> bool:
         """Only a typed rejection can release quota or enter a deferred state."""
         safe = outcome in ("rejected", "not_sent")
         state = "deferred" if safe and defer_until is not None else ("failed_permanent" if safe else "outcome_unknown")
+        if review and safe:
+            state, defer_until = "awaiting_approval", None
         with self._connection(transaction=True) as conn:
             cur = conn.execute("UPDATE x_operations SET state = ?, outcome = ?, reason = ?, due_at = COALESCE(?, due_at), updated_at = ?, version = version + 1, lease_until = NULL WHERE id = ? AND owner = ? AND state = 'sending'",
                                (state, outcome if safe else "unknown", reason[:500], defer_until, time.time(), ident, owner))
             if cur.rowcount != 1:
                 return False
-            self._event(conn, conn.execute("SELECT * FROM x_operations WHERE id = ?", (ident,)).fetchone())
+            self._event(conn, conn.execute("SELECT * FROM x_operations WHERE id = ?", (ident,)).fetchone(),
+                        {"action": "held" if state == "awaiting_approval" else "failed", "reason": reason[:500]})
             return True
 
     def confirm_receipt(self, ident: str, *, tenant_id: str, expected_version: int, tweet_id: str,
@@ -386,11 +460,7 @@ class _PublicationStore:
 
     def settle_checked(self, ident: str, *, tenant_id: str, expected_version: int, found: bool,
                        tweet_id: str = "", at: float | None = None, reason: str = "") -> bool:
-        """Settle an unknown operation from what X showed when asked
-        (``publication_service.check_on_x``): ``found`` -- the post is on X,
-        or the deleted post is gone -- is published under ``tweet_id``; not
-        found is ``failed_permanent`` (``not_on_x`` for a post, ``not_sent``
-        for a delete X still shows, which may be sent again)."""
+        """Settle a verified delete or an operator-reviewed timeline match."""
         if found and (not tweet_id.isascii() or not tweet_id.isdigit()):
             raise ValueError("A settled operation needs a valid X identifier.")
         now = time.time()
@@ -400,12 +470,14 @@ class _PublicationStore:
                                (ident, tenant_id, expected_version)).fetchone()
             if row is None:
                 return False
+            if not found and row["kind"] != "delete":
+                return False  # Absence from a timeline cannot release a reservation.
             if found:
                 conn.execute("UPDATE x_operations SET state = 'published', outcome = 'confirmed', tweet_id = ?, published_at = ?, "
                              "updated_at = ?, version = version + 1, lease_until = NULL, reason = ? WHERE id = ?",
                              (tweet_id, when, now, reason[:500], ident))
             else:
-                outcome = "not_sent" if row["kind"] == "delete" else "not_on_x"
+                outcome = "not_sent"
                 conn.execute("UPDATE x_operations SET state = 'failed_permanent', outcome = ?, updated_at = ?, "
                              "version = version + 1, lease_until = NULL, reason = ? WHERE id = ?",
                              (outcome, now, reason[:500], ident))
@@ -448,7 +520,9 @@ class _PublicationStore:
             return True
 
     def reschedule(self, ident: str, *, tenant_id: str, expected_version: int, due_at: float,
-                   max_day: int, max_month: int) -> bool:
+                   max_day: int, max_month: int, source_review: dict[str, Any] | None = None) -> bool:
+        """Move a booking a person reviewed. *source_review* replaces the stored
+        one: it carries what this review told them of the post's sources."""
         if not math.isfinite(due_at) or due_at <= time.time():
             raise ValueError("Choose a future, finite publication time.")
         with self._connection(transaction=True) as conn:
@@ -456,7 +530,13 @@ class _PublicationStore:
             if not row:
                 return False
             self._quota(conn, tenant_id=tenant_id, account_id=row["account_id"], due_at=due_at, max_day=max_day, max_month=max_month, exclude=ident)
-            conn.execute("UPDATE x_operations SET due_at = ?, state = 'scheduled', version = version + 1, updated_at = ? WHERE id = ?", (due_at, time.time(), ident))
+            now = time.time()
+            metadata = row["metadata"]
+            if source_review is not None:
+                metadata = json.dumps({**json.loads(metadata), "source_review": source_review}, ensure_ascii=False)
+            conn.execute("UPDATE x_operations SET due_at = ?, state = 'scheduled', version = version + 1, "
+                         "updated_at = ?, reviewed_at = ?, reason = '', outcome = '', sent_at = NULL, attempts = 0, "
+                         "metadata = ? WHERE id = ?", (due_at, now, now, metadata, ident))
             self._event(conn, conn.execute("SELECT * FROM x_operations WHERE id = ?", (ident,)).fetchone(), {"action": "rescheduled"})
             return True
 
@@ -570,6 +650,7 @@ class _PublicationStore:
         """
         cutoff = (time.time() if now is None else now) - max(1, older_than_days) * 86400
         with self._connection(transaction=True) as conn:
+            conn.execute("DELETE FROM x_media_receipts WHERE expires_at <= ?", (time.time() if now is None else now,))
             ids = [r["id"] for r in conn.execute(
                 "SELECT id FROM x_operations WHERE state IN ('cancelled', 'failed_permanent', 'expired') "
                 "AND updated_at < ?", (cutoff,))]
@@ -578,8 +659,8 @@ class _PublicationStore:
                 conn.execute("DELETE FROM x_projection_outbox WHERE operation_id = ?", (ident,))
                 conn.execute("DELETE FROM x_operations WHERE id = ?", (ident,))
             notices = conn.execute(
-                "DELETE FROM x_notification_outbox WHERE delivered_at IS NOT NULL AND delivered_at < ?",
-                (cutoff,)).rowcount
+                "DELETE FROM x_notification_outbox WHERE (delivered_at IS NOT NULL AND delivered_at < ?) "
+                "OR (event_key LIKE 'daily:%' AND created_at < ?)", (cutoff, cutoff)).rowcount
             projections = conn.execute(
                 "DELETE FROM x_projection_outbox WHERE done_at IS NOT NULL AND done_at < ?", (cutoff,)).rowcount
         return {"operations": len(ids), "notices": int(notices or 0), "projections": int(projections or 0)}
@@ -587,9 +668,13 @@ class _PublicationStore:
     def hold(self, ident: str, *, tenant_id: str, reason: str) -> bool:
         """A live account/policy change holds unsent work instead of rerouting it."""
         with self._connection(transaction=True) as conn:
-            cur = conn.execute("UPDATE x_operations SET state = 'awaiting_approval', reason = ?, version = version + 1, updated_at = ? WHERE id = ? AND tenant_id = ? AND state IN ('scheduled', 'deferred')", (reason[:500], time.time(), ident, tenant_id))
+            cur = conn.execute("UPDATE x_operations SET state = CASE WHEN origin = 'schedule' THEN 'awaiting_approval' "
+                               "ELSE 'failed_permanent' END, outcome = 'not_sent', reason = ?, version = version + 1, "
+                               "updated_at = ? WHERE id = ? AND tenant_id = ? AND state IN ('scheduled', 'deferred')",
+                               (reason[:500], time.time(), ident, tenant_id))
             if cur.rowcount == 1:
-                self._event(conn, conn.execute("SELECT * FROM x_operations WHERE id = ?", (ident,)).fetchone(), {"action": "held"})
+                self._event(conn, conn.execute("SELECT * FROM x_operations WHERE id = ?", (ident,)).fetchone(),
+                            {"action": "held", "reason": reason[:500]})
             return cur.rowcount == 1
 
     def events(self, ident: str, *, tenant_id: str) -> list[dict[str, Any]]:

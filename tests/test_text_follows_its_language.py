@@ -174,6 +174,7 @@ def test_the_binding_check_tells_data_from_interface() -> None:
     <div>
       <span x-text="item.title"></span>
       <p x-text="ghError"></p>
+      <p x-text="row.historyError"></p>
       <span x-text="t('k')"></span>
       <span x-text="busy ? t('a') : t('b')"></span>
       <span x-text="items.length"></span>
@@ -183,7 +184,7 @@ def test_the_binding_check_tells_data_from_interface() -> None:
     </div>
     """
     found = [b.expr for b in text_data_outside_content(page)]
-    assert found == ["item.title", "ghError"]
+    assert found == ["item.title", "ghError", "row.historyError"]
 
 
 def test_only_the_middleware_reads_the_language_cookie() -> None:

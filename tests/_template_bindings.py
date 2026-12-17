@@ -24,7 +24,7 @@ TRANSLATORS = ("t", "tOr", "i18n", "ti", "tiFmt", "tiCount", "tx", "_k", "kazmaT
 #: A field that holds text data.
 TEXT_FIELD = re.compile(
     r"\.(?:model|models|name|display_name|display_name_ar|title|error|errors|message|detail|details|"
-    r"summary|description|description_ar|desc|path|url|source_url|endpoint|reason|text|query|question|"
+    r"summary|description|description_ar|desc|[a-z]\w*Error|path|url|source_url|endpoint|reason|text|query|question|"
     r"prompt|content|author|username|email|address|command|source|output|result|snippet|preview|"
     r"subject|object|predicate|document_title|section_header|filename|original_filename|file|repo|"
     r"branch|worker|worker_name|agent_id|tool|tool_name|bot_name|exit_ip)\b(?!\s*\()"

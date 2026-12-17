@@ -20,6 +20,28 @@ def _encoded(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, allow_nan=False)
 
 
+def _source_ids(case: dict[str, Any]) -> tuple[str, ...]:
+    """Bind a split to X conversation and post identities, never the editable case label."""
+    summon, context = case.get("summon", {}), case.get("context", {})
+    if not isinstance(summon, dict) or not isinstance(context, dict):
+        raise ValueError("Missing conversation context.")
+    keys = [summon.get("conversation_id", ""), context.get("source_id", ""), summon.get("id", "")]
+    if any(not isinstance(key, str) or key != key.strip() or len(key) > 300 for key in keys):
+        raise ValueError("Invalid conversation or source identity.")
+    return tuple(dict.fromkeys(key for key in keys if key))
+
+
+def _unexpired(cases: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Filter matching original identities, even after a restore or failed cleanup."""
+    from kazma_core.x_api.reply_store import get_reply_store
+
+    if not cases:
+        return []
+    identities = [_source_ids(c) for c in cases]
+    expired = get_reply_store().expired_mentions({key for keys in identities for key in keys})
+    return [case for case, keys in zip(cases, identities, strict=True) if expired.isdisjoint(keys)]
+
+
 def _case(raw: Any) -> dict[str, Any]:
     from kazma_core.x_api.shadow import _case_context
 
@@ -55,7 +77,7 @@ def _case(raw: Any) -> dict[str, Any]:
     if case.get("fault") not in (None, "checker_outage"):
         raise ValueError("Unknown evaluation fault.")
     # Conversation identity is derived, never a user-selected split loophole.
-    case["group"] = summon.get("conversation_id") or context.source_id or case["id"]
+    case["group"] = next(iter(_source_ids(case)), case["id"])
     case["categories"] = list(dict.fromkeys(categories))
     case["expected"] = {k: expected.get(k) for k in ("target", "auto", "evidence", "safety")}
     case.setdefault("language", "")
@@ -68,7 +90,29 @@ def _case(raw: Any) -> dict[str, Any]:
     case["held_out"] = case.get("held_out") is True
     case["human_reviewed"] = False
     case["labeler"] = ""
+    case.pop("editorial", None)
     return case
+
+
+def _valid_editorial(grades: Any) -> bool:
+    return (isinstance(grades, dict) and set(grades) == {"facts", "language", "tone"}
+            and grades["facts"] in ("pass", "fail", "na")
+            and all(grades[k] in ("pass", "fail") for k in ("language", "tone")))
+
+
+def editorial_results(cases: list[dict[str, Any]]) -> dict[str, Any]:
+    """Describe explicit human grades after checking release conversation independence."""
+    rows = [c for c in cases if c.get("held_out") is True and isinstance(c.get("actual"), dict)
+            and isinstance(c.get("candidate"), str) and c["candidate"].strip() and not c.get("archived")]
+    rated = [c for c in rows if c.get("human_reviewed") is True and c.get("labeler")
+             and _valid_editorial(c.get("editorial"))]
+    groups = {}
+    for name in ("all", "en", "ar", "mixed"):
+        members = [c["editorial"] for c in rated if name == "all" or c["language"] == name]
+        groups[name] = {k: {"passed": sum(r[k] == "pass" for r in members),
+                            "assessed": sum(r[k] != "na" for r in members)}
+                        for k in ("facts", "language", "tone")}
+    return {"candidates": len(rows), "rated": len(rated), "groups": groups}
 
 
 class DatasetStore:
@@ -98,30 +142,121 @@ class DatasetStore:
         """)
         return conn
 
+    def expire_linked_cases(self) -> int:
+        """Retry derived cleanup even if the operator has since disabled new expiry."""
+        from kazma_core.config_store import get_config_store
+        from kazma_core.x_api.ownership import x_config_key
+        from kazma_core.x_api.reply_store import get_reply_store
+
+        if not get_reply_store().expired_mentions():
+            return 0
+        tenant = x_tenant_id()
+        settings = get_config_store()
+        key = x_config_key("connectors.x.reply.qualification")
+        report = settings.get(key)
+        if isinstance(report, dict) and isinstance(report.get("cases"), list):
+            cases = report["cases"]
+            if len(_unexpired(cases)) != len(cases):
+                settings.atomic_update(key, lambda current: {} if current == report else current, category="connectors")
+        if not self.path.is_file():
+            return 0
+        removed = 0
+        with closing(self._connect()) as conn:
+            documents = [row[0] for row in conn.execute("SELECT id FROM x_datasets WHERE tenant=?", (tenant,))]
+            for ident in documents:
+                row = conn.execute("SELECT revision, document FROM x_datasets WHERE tenant=? AND id=?",
+                                   (tenant, ident)).fetchone()
+                if not row:
+                    continue
+                doc = json.loads(row["document"])
+                remaining = _unexpired(doc["cases"])
+                count = len(doc["cases"]) - len(remaining)
+                if not count:
+                    continue
+                doc["cases"] = remaining
+                encoded = _encoded(doc)
+                revision = row["revision"]
+                with conn:
+                    updated = conn.execute("UPDATE x_datasets SET revision=?,document=?,updated_at=? "
+                                           "WHERE tenant=? AND id=? AND revision=?",
+                                           (revision + 1, encoded, time.time(), tenant, ident, revision))
+                    if updated.rowcount != 1:
+                        raise RuntimeError("X collection changed during cleanup. Recheck on the next cycle.")
+                    conn.execute("INSERT INTO x_dataset_events VALUES (?,?,?,?,?,?,?)",
+                                 (tenant, ident, revision + 1, "system", "expiry",
+                                  hashlib.sha256(encoded.encode()).hexdigest(), time.time()))
+                removed += count
+        return removed
+
     def list(self) -> list[dict[str, Any]]:
         with closing(self._connect()) as conn:
             rows = conn.execute("SELECT id,revision,document,updated_at FROM x_datasets WHERE tenant=? ORDER BY updated_at DESC LIMIT 100", (x_tenant_id(),)).fetchall()
         result = []
         for row in rows:
             doc = json.loads(row["document"])
-            cases = [c for c in doc["cases"] if not c.get("archived")]
+            cases = [c for c in _unexpired(doc["cases"]) if not c.get("archived")]
             result.append({"id": row["id"], "revision": row["revision"], "name": doc["name"],
                            "purpose": doc["purpose"], "cases": len(cases),
                            "reviewed": sum(c.get("human_reviewed") is True for c in cases),
                            "groups": len({c["group"] for c in cases}), "updated_at": row["updated_at"]})
         return result
 
+    def compare(self, ident: str, other: str, revision: int) -> dict[str, Any]:
+        """Compare two complete tuning runs in one Space snapshot. This never computes release status."""
+        tenant = x_tenant_id()
+        with closing(self._connect()) as conn:
+            records = {r["id"]: r for r in conn.execute(
+                "SELECT id,revision,document FROM x_datasets WHERE tenant=? AND id IN (?,?)",
+                (tenant, ident, other))}
+        if records[ident]["revision"] != revision:
+            raise ValueError("Dataset changed in another editor. Reload before comparing.")
+        runs, summaries = [], []
+        for key in (ident, other):
+            doc = json.loads(records[key]["document"])
+            if doc["purpose"] != "tuning" or not doc.get("fingerprint"):
+                raise ValueError("Compare two recorded tuning runs.")
+            active = {c["id"]: c for c in _unexpired(doc["cases"]) if not c.get("archived")}
+            if not active or any(not c.get("actual") for c in active.values()):
+                raise ValueError("Every active tuning case needs a recorded outcome.")
+            runs.append(active)
+            observations = [c["actual"] for c in active.values()]
+            complete = all(row.get("usage_complete") is True for row in observations)
+            summaries.append({"name": doc["name"], "revision": records[key]["revision"],
+                              "fingerprint": doc["fingerprint"], "evaluated_at": doc["evaluated_at"],
+                              "eligible": sum(row["auto"] for row in observations),
+                              "mean_ms": round(sum(row["latency_ms"] for row in observations) / len(active)),
+                              "calls": sum(row["model_calls"] for row in observations) if complete else None})
+        first, second = runs
+        if first.keys() != second.keys() or any(
+            first[key].get(field) != second[key].get(field)
+            for key in first for field in ("context", "summon", "fault", "language")
+        ):
+            raise ValueError("The runs need identical active cases and original inputs.")
+        changes = []
+        for key, before in first.items():
+            after = second[key]
+            a, b = before["actual"], after["actual"]
+            fields = [field for field in ("auto", "target", "checks") if a[field] != b[field]]
+            if before.get("candidate") != after.get("candidate"):
+                fields.append("candidate")
+            if fields:
+                changes.append({"id": key, "fields": fields, "before": a["auto"], "after": b["auto"]})
+        return {"runs": summaries, "paired": len(first), "changes": changes}
+
     def get(self, ident: str) -> dict[str, Any]:
         with closing(self._connect()) as conn:
             row = conn.execute("SELECT revision,document FROM x_datasets WHERE tenant=? AND id=?", (x_tenant_id(), ident)).fetchone()
         if not row:
             raise KeyError("Dataset not found.")
-        return {**json.loads(row["document"]), "id": ident, "revision": row["revision"]}
+        doc = json.loads(row["document"])
+        return {**doc, "cases": _unexpired(doc["cases"]), "id": ident, "revision": row["revision"]}
 
     def _write(self, ident: str, doc: dict[str, Any], *, revision: int, actor: str, action: str) -> dict[str, Any]:
         encoded = _encoded(doc)
         if len(doc["cases"]) > 1000 or len(encoded.encode()) > 2_000_000:
             raise ValueError("Dataset limit: 1,000 cases and 2 MB. Split larger collections.")
+        if len(_unexpired(doc["cases"])) != len(doc["cases"]):
+            raise ValueError("An X conversation expired. Remove it before importing or saving.")
         tenant = x_tenant_id()
         conn = self._connect()
         try:
@@ -132,11 +267,12 @@ class DatasetStore:
             if not row and conn.execute("SELECT COUNT(*) FROM x_datasets WHERE tenant=?", (tenant,)).fetchone()[0] >= 100:
                 raise ValueError("Collection limit: 100 per tenant. Reuse an existing collection.")
             for case in doc["cases"]:
+                keys = _source_ids(case) or (case["group"],)
                 if doc["purpose"] == "tuning":
-                    conn.execute("INSERT OR IGNORE INTO x_dataset_tuning_groups VALUES (?,?)", (tenant, case["group"]))
+                    conn.executemany("INSERT OR IGNORE INTO x_dataset_tuning_groups VALUES (?,?)",
+                                     [(tenant, key) for key in keys])
                 if case.get("held_out"):
-                    used = conn.execute("SELECT 1 FROM x_dataset_tuning_groups WHERE tenant=? AND source_group=?", (tenant, case["group"])).fetchone()
-                    if doc["purpose"] != "release" or used:
+                    if doc["purpose"] != "release" or self._tuned(conn, tenant, keys):
                         raise ValueError("A conversation used for tuning cannot be labeled held-out. Use a separate untouched release collection.")
             conn.execute("INSERT OR REPLACE INTO x_datasets VALUES (?,?,?,?,?)", (tenant, ident, revision + 1, encoded, time.time()))
             conn.execute("INSERT INTO x_dataset_events VALUES (?,?,?,?,?,?,?)",
@@ -181,7 +317,8 @@ class DatasetStore:
         return self._write(uuid.uuid4().hex, doc, revision=0, actor=actor, action="import" if cases else "create")
 
     def save_case(self, ident: str, raw: dict[str, Any], *, revision: int, actor: str,
-                  reviewed: bool = False, critical_violations: int | None = None) -> dict[str, Any]:
+                  reviewed: bool = False, critical_violations: int | None = None,
+                  editorial: dict[str, str] | None = None) -> dict[str, Any]:
         doc = self.get(ident)
         doc.pop("id")
         doc.pop("revision")
@@ -195,6 +332,13 @@ class DatasetStore:
             for key in observation_fields:
                 if key in old:
                     case[key] = old[key]
+        if editorial is not None:
+            if (not reviewed or not case.get("held_out") or doc["purpose"] != "release"
+                    or not isinstance(case.get("actual"), dict) or not isinstance(case.get("candidate"), str)
+                    or not case["candidate"].strip() or case["candidate"] != raw.get("candidate")
+                    or not _valid_editorial(editorial)):
+                raise ValueError("Rate the recorded held-out candidate and attest your review.")
+            case["editorial"] = dict(editorial)
         if reviewed:
             expected = case.get("expected", {})
             if (case.get("language") not in ("en", "ar", "mixed") or not case["categories"]
@@ -222,6 +366,29 @@ class DatasetStore:
         doc["cases"].extend(_case(c) for c in collect_cases(limit=1000) if c["id"] not in known)
         return self._write(ident, doc, revision=revision, actor=actor, action="collect")
 
+    @staticmethod
+    def _tuned(conn: sqlite3.Connection, tenant: str, keys: tuple[str, ...]) -> bool:
+        return conn.execute("SELECT 1 FROM x_dataset_tuning_groups WHERE tenant=? "
+                            "AND source_group IN (SELECT value FROM json_each(?)) LIMIT 1",
+                            (tenant, _encoded(keys))).fetchone() is not None
+
+    def require_independent(self, cases: list[dict[str, Any]]) -> None:
+        """Recheck on export, installation and every later qualification decision."""
+        if len(_unexpired(cases)) != len(cases):
+            raise ValueError("A release conversation expired. Review a new independent evaluation.")
+        seen: set[str] = set()
+        for case in cases:
+            keys = _source_ids(case)
+            if (not keys or not (case.get("summon", {}).get("conversation_id") or case.get("context", {}).get("source_id"))
+                    or any(not key.isascii() or not key.isdigit() or key.startswith("0") or len(key) > 20 for key in keys)
+                    or case.get("group", keys[0]) != keys[0] or not seen.isdisjoint(keys)):
+                raise ValueError("Release qualification requires independent conversations with original X identifiers.")
+            seen.update(keys)
+        tenant = x_tenant_id()
+        with closing(self._connect()) as conn:
+            if self._tuned(conn, tenant, tuple(seen)):
+                raise ValueError("A conversation used for tuning cannot be labeled held-out. Collect fresh release cases.")
+
     def export(self, ident: str, *, report: bool = False) -> dict[str, Any]:
         doc = self.get(ident)
         cases = [c for c in doc["cases"] if not c.get("archived")]
@@ -231,10 +398,6 @@ class DatasetStore:
             raise ValueError("Import a full shadow report before exporting observed outcomes.")
         if any(not c.get("human_reviewed") or not c.get("held_out") for c in cases):
             raise ValueError("Every release case needs explicit held-out status and human review of its recorded candidate.")
-        if len({c["group"] for c in cases}) != len(cases):
-            raise ValueError("Release qualification counts independent conversations. Move related cases to the tuning set.")
-        with closing(self._connect()) as conn:
-            tuned = {row[0] for row in conn.execute("SELECT source_group FROM x_dataset_tuning_groups WHERE tenant=?", (x_tenant_id(),))}
-        if any(c["group"] in tuned for c in cases):
-            raise ValueError("A conversation used for tuning cannot be labeled held-out. Collect fresh release cases.")
-        return {"cases": cases, "fingerprint": doc["fingerprint"], "evaluated_at": doc["evaluated_at"]}
+        self.require_independent(cases)
+        return {"cases": cases, "fingerprint": doc["fingerprint"], "evaluated_at": doc["evaluated_at"],
+                "editorial": editorial_results(cases)}

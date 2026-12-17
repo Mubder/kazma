@@ -107,7 +107,10 @@ def test_the_table_names_the_keys_the_owning_modules_define() -> None:
     from kazma_core.security.low_integrity import TOOL_INTEGRITY_KEY
     from kazma_core.workspace.projects_folder import SETTING_KEY as PROJECTS_FOLDER_KEY
     from kazma_core.x_api.capabilities import CAPABILITIES_KEY
+    from kazma_core.x_api.editorial import EDITORIAL_KEY
     from kazma_core.x_api.entitlement import ENTITLEMENTS_KEY
+    from kazma_core.x_api.governance import CONTROL_KEY
+    from kazma_core.x_api.jobs import JOBS_KEY
     from kazma_core.x_api.filtered_stream import FILTERED_STREAM_KEY
     from kazma_ui.nav_menu import NAV_MENU_KEY
 
@@ -178,7 +181,10 @@ def test_the_table_names_the_keys_the_owning_modules_define() -> None:
                              # check, and the public ceiling stays 280 until verified.
                              CAPABILITIES_KEY,
                              # Filtered stream, 2026-12-07: the switch stays off.
-                             FILTERED_STREAM_KEY}
+                             FILTERED_STREAM_KEY,
+                             # X Agent's publishing controls, approved sources and job
+                             # authority, 2026-12-17: a shape other than the model's is refused.
+                             CONTROL_KEY, EDITORIAL_KEY, JOBS_KEY}
 
 
 # ── the TUI's client: an answered refusal is not "no server" ───────────────

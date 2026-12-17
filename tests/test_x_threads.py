@@ -46,6 +46,17 @@ async def _run(detail):
     return await publish_thread(detail["id"], revision=detail["revision"], token=detail["approval_token"], actor="operator")
 
 
+async def test_thread_pause_precedes_approval_and_preserves_the_review(env, monkeypatch):
+    from kazma_core.x_api import governance, thread_store
+
+    detail = _stage()
+    monkeypatch.setattr(governance, "load_policy", lambda: governance.Policy(pause_all=True))
+    with pytest.raises(ValueError, match="pause_all"):
+        await _run(detail)
+    assert not env["calls"]
+    assert thread_store.thread_detail(detail["id"])["history"] == detail["history"]
+
+
 async def test_exact_order_uses_confirmed_predecessors_and_no_generic_send(env):
     from kazma_core.x_api import publication_service
 

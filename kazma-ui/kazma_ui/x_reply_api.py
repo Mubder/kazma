@@ -28,7 +28,9 @@ from typing import Any
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from kazma_core.errors import validation_error
+from kazma_core.x_api import editorial, jobs
 from kazma_core.x_api.ownership import x_config_key, x_tenant_id
+from kazma_core.x_api.reply_store import LiftReason, ReviewIssue
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 logger = logging.getLogger(__name__)
@@ -98,6 +100,8 @@ class _XAISelectionBody(BaseModel):
 
 
 class ReplyConfigBody(BaseModel):
+    job_review: jobs.Review | None = None
+    editorial_review: editorial.Approval | None = None
     expected_revision: int | None = Field(default=None, ge=0, strict=True)
     enabled: bool = Field(default=False)
     mode: str = Field(default="off")
@@ -138,6 +142,10 @@ class _SubjectsBody(BaseModel):
 class SummonIdBody(BaseModel):
     summon_id: str = Field(default="")
     approval_token: str = Field(default="", max_length=64)
+
+
+class _DenyBody(SummonIdBody):
+    issue: ReviewIssue = ""
 
 
 class PreviewBody(BaseModel):
@@ -220,6 +228,14 @@ def _payload() -> dict[str, Any]:
         ai = validate_selection(get_config_store().get(x_config_key("connectors.x.ai")))
         ai_options = model_options()
         hold_code = qualification_hold_code(cfg)
+        if not hold_code:
+            from kazma_core.x_api.governance import Action, hold_reason, load_policy
+
+            policy = load_policy()
+            if not xcfg.account_id or policy.permission_account != xcfg.account_id or not policy.disclosure_confirmed:
+                hold_code = "permission_missing"
+            elif hold_reason(Action(automatic_reply=True)):
+                hold_code = "publishing_paused"
     live_code, live_values = _live_status(cfg, xcfg, hold_code=hold_code)
 
     return {
@@ -250,6 +266,8 @@ def _payload() -> dict[str, Any]:
         "open_thread_marker": cfg.open_thread_marker,
         "close_thread_marker": cfg.close_thread_marker,
         "drafting_references": list(cfg.drafting_references),
+        "editorial": editorial.presentation(xcfg.account_id),
+        "jobs": jobs.presentation(xcfg.account_id),
         "post_length": cfg.post_length,
         "subjects": [asdict(subject) for subject in cfg.subjects],
         "reply_style": cfg.reply_style,
@@ -375,9 +393,18 @@ def x_reply_recent(limit: int = 20) -> JSONResponse:
         return _safe_error(exc)
 
 
+def _may_lift(request: Request | None) -> bool:
+    """An administrator in their own signed-in session: undoing a person's
+    request to stop is a person's decision, never a key's a program holds."""
+    from kazma_ui.auth import admin_decision, get_request_principal
+
+    principal = (get_request_principal(request) or {}) if request else {}
+    return principal.get("source") == "session" and admin_decision(request) == "ok"
+
+
 @router.get("/conversations")
-def x_reply_conversations(limit: int = 30, query: str = "", state: str = "", cursor: str = "",
-                          side: str = "", mood: str = "") -> JSONResponse:
+def x_reply_conversations(request: Request = None, limit: int = 30, query: str = "", state: str = "",  # type: ignore[assignment]
+                          cursor: str = "", side: str = "", mood: str = "") -> JSONResponse:
     """Whole exchanges, newest first — who summoned, what was said, what Kazma said.
 
     Distinct from ``/recent``, which is a state list for the settings panel.
@@ -389,15 +416,28 @@ def x_reply_conversations(limit: int = 30, query: str = "", state: str = "", cur
     with `no declared subject matched` against it is the answer.
     """
     try:
+        from kazma_core.x_api.approval import source_age_notice
+        from kazma_core.x_api.consent import reading_state, recipient_facts
         from kazma_core.x_api.reply_store import get_reply_store
+
+        from kazma_core.x_api.reply import reply_target_id
 
         page = get_reply_store().conversation_page(limit=limit, query=query, state=state, cursor=cursor,
                                                    side=side, mood=mood)
         rows = page.pop("rows")
+        people = {r.summon_id: recipient_facts(r).get("recipient", "") for r in rows}
+        opt_outs = get_reply_store().opt_outs(set(people.values()) - {""})
+        may_lift = _may_lift(request)
         out = []
         for r in rows:
+            can_approve = bool(r.draft_text) and (r.status == "awaiting_approval" or
+                                                  (r.status == "failed" and r.publish_outcome in ("rejected", "not_sent")))
             out.append({
                 "summon_id": r.summon_id,
+                # Said again when Approve is pressed: the draft may have waited.
+                "notice": source_age_notice(r.decision) if can_approve else {},
+                "opt_out": _opt_out_view(r, opt_outs.get(people[r.summon_id]), may_lift),
+                "reply_to_id": reply_target_id(r.summon_id, r.parent_id),
                 "approval_token": r.approval_token,
                 "attempt_no": r.attempt_no,
                 "parent_id": r.parent_id,
@@ -410,11 +450,13 @@ def x_reply_conversations(limit: int = 30, query: str = "", state: str = "", cur
                 # What Kazma said, or why it did not.
                 "reply": r.draft_text,
                 "status": r.status,
-                "can_approve": bool(r.draft_text) and (r.status == "awaiting_approval" or
-                                                       (r.status == "failed" and r.publish_outcome in ("rejected", "not_sent"))),
-                "can_retry": r.status in ("skipped", "failed", "awaiting_approval", "retry_pending") or
-                             (r.status == "drafting" and r.updated_at < time.time() - 600),
+                "can_approve": can_approve,
+                "can_retry": not r.decision.get("escalation") and (
+                    r.status in ("skipped", "failed", "awaiting_approval", "retry_pending") or
+                    (r.status == "drafting" and r.updated_at < time.time() - 600)),
+                "escalation": r.decision.get("escalation"),
                 "needs_reconciliation": r.status in ("sending", "outcome_unknown"),
+                "can_archive": r.can_archive,
                 "subject": r.subject_id,
                 "objective": (not (r.subject_id or "").strip()) and r.status != "skipped",
                 "checks": r.decision.get("checks", []),
@@ -436,7 +478,7 @@ def x_reply_conversations(limit: int = 30, query: str = "", state: str = "", cur
                 ),
                 "at": r.created_at,
             })
-        return JSONResponse({"ok": True, **page, "rows": out})
+        return JSONResponse({"ok": True, **page, "rows": out, "reading": reading_state()})
     except ValueError as exc:
         return JSONResponse({"ok": False, "error": validation_error(exc)}, status_code=400)
     except Exception as exc:  # noqa: BLE001
@@ -450,9 +492,41 @@ def x_reply_history(summon_id: str) -> JSONResponse:
 
         history = get_reply_store().history(summon_id, limit=200)
         return JSONResponse({"ok": True, "rows": [{**entry, "actor": entry["record"].get("decision_actor", ""),
+                                                   "issue": entry["record"].get("review_issue", ""),
                                                    "record": ReplyRecord(entry["record"]).to_dict()} for entry in history]})
     except Exception as exc:  # noqa: BLE001
         return _safe_error(exc)
+
+
+def _save_warnings(body: ReplyConfigBody, *, mode: str, policy: str) -> list[str]:
+    """What an operator should know about settings that save as they asked."""
+    from kazma_core.x_api.stance import MODE_AUTO, SUMMON_ANYONE
+
+    # `anyone` + `auto` is the one combination where a stranger's tweet
+    # causes an unattended post under the operator's name. It is their
+    # account and their call, so this warns rather than refuses — but it
+    # says so out loud rather than letting it be discovered in the
+    # replies. The other rails still hold: subject match, three caps, the
+    # follower floor and the content screen.
+    warnings: list[str] = []
+    if body.enabled and mode == MODE_AUTO and not body.stance_check:
+        warnings.append(
+            "Stance check is off. Auto mode will hold drafts for approval; "
+            "mandatory verification and release qualification cannot be disabled."
+        )
+    if body.enabled and policy == SUMMON_ANYONE and mode == MODE_AUTO:
+        warnings.append(
+            "Anyone can summon and replies post unattended. A stranger's "
+            "mention will publish under your name without you reading it. "
+            "Consider 'draft' until you have watched it for a while."
+        )
+    if body.enabled and policy == SUMMON_ANYONE and not body.summoners:
+        warnings.append(
+            "With no handles listed, nobody is a trusted summoner, so the "
+            "emoji tone control is inactive — every reply uses the "
+            "subject's own mood."
+        )
+    return warnings
 
 
 @protected_router.put("", dependencies=[Depends(_csrf)])
@@ -521,31 +595,7 @@ async def x_reply_save(body: ReplyConfigBody) -> JSONResponse:
                 status_code=400,
             )
 
-        # `anyone` + `auto` is the one combination where a stranger's tweet
-        # causes an unattended post under the operator's name. It is their
-        # account and their call, so this warns rather than refuses — but it
-        # says so out loud rather than letting it be discovered in the
-        # replies. The other rails still hold: subject match, three caps, the
-        # follower floor and the content screen.
-        warnings: list[str] = []
-        if body.enabled and mode == MODE_AUTO and not body.stance_check:
-            warnings.append(
-                "Stance check is off. Auto mode will hold drafts for approval; "
-                "mandatory verification and release qualification cannot be disabled."
-            )
-        if body.enabled and policy == SUMMON_ANYONE and mode == MODE_AUTO:
-            warnings.append(
-                "Anyone can summon and replies post unattended. A stranger's "
-                "mention will publish under your name without you reading it. "
-                "Consider 'draft' until you have watched it for a while."
-            )
-        if body.enabled and policy == SUMMON_ANYONE and not body.summoners:
-            warnings.append(
-                "With no handles listed, nobody is a trusted summoner, so the "
-                "emoji tone control is inactive — every reply uses the "
-                "subject's own mood."
-            )
-
+        warnings = _save_warnings(body, mode=mode, policy=policy)
         from kazma_core.x_api.subject_policy import normalize_cards, revise_cards
 
         subjects, _ = normalize_cards(
@@ -660,6 +710,22 @@ async def x_reply_save(body: ReplyConfigBody) -> JSONResponse:
             items.append(("connectors.x.ai", ai, _CATEGORY))
         if references is not None:
             items.append(("connectors.x.drafting.reference_files", references, _CATEGORY))
+        if body.job_review is not None:
+            if body.expected_revision is None or mode == MODE_AUTO:
+                return JSONResponse({"ok": False, "error": "Save job changes in draft or off mode first."}, status_code=409)
+            try:
+                limits = await asyncio.to_thread(jobs.approve, body.job_review, revision)
+            except ValueError:
+                return JSONResponse({"ok": False, "error": "Verify the account and review job limits."}, status_code=409)
+            items.append(("connectors.x.jobs", limits, _CATEGORY))
+        if body.editorial_review is not None:
+            if body.expected_revision is None:
+                return JSONResponse({"ok": False, "error": "Refresh before approving public sources."}, status_code=409)
+            try:
+                approved = await asyncio.to_thread(editorial.approve, body.editorial_review, revision)
+            except ValueError:
+                return JSONResponse({"ok": False, "error": "Check the verified account and sources."}, status_code=409)
+            items.append(("connectors.x.drafting.editorial", approved, _CATEGORY))
         if body.post_length is not None:
             items.append(("connectors.x.drafting.post_length", body.post_length, _CATEGORY))
         if style is not None:
@@ -845,8 +911,90 @@ async def x_reply_poll() -> JSONResponse:
         return _safe_error(exc)
 
 
+@protected_router.post("/read-rest", dependencies=[Depends(_csrf)])
+async def x_reply_read_rest() -> JSONResponse:
+    """Read the older mentions polling left unread. Approvals wait for them."""
+    from kazma_core.db.pg_helpers import store_errors
+    from kazma_core.tenant_context import tenant_scope
+    from kazma_core.x_api.client import XApiError
+    from kazma_core.x_api.mentions_fire import read_the_rest
+
+    try:
+        with tenant_scope(await asyncio.to_thread(x_tenant_id)):
+            return JSONResponse({"ok": True, "done": await read_the_rest()})
+    except XApiError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=502)
+    except store_errors() as exc:
+        return _safe_error(exc)
+
+
+class _LiftBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    summon_id: str = Field(min_length=1, max_length=300)
+    #: The opt-out the person looked at: a request made since is not undone.
+    seen_at: float
+    why: LiftReason
+
+
+def _opt_out_view(record: Any, found: dict[str, Any] | None, may_lift: bool) -> dict[str, Any] | None:
+    """How the person a conversation is with stands, for its card."""
+    from kazma_core.x_api.mentions_fire import written_at
+
+    if not found:
+        return None
+    manual = record.summon_id.lower().startswith("manual:")
+    return {**found, "person": record.target_handle if manual else record.summoner, "may_lift": may_lift,
+            # When it was written: the first read finds requests months old.
+            "said_at": written_at({"id": found.get("mention_id", "")}) or found["at"]}
+
+
+@protected_router.post("/opt-out/lift", dependencies=[Depends(_csrf)])
+def x_reply_lift_opt_out(body: _LiftBody, request: Request) -> JSONResponse:
+    """Let a person be answered again, as an administrator decided. Sends and
+    approves nothing: a held draft still needs its own approval."""
+    from kazma_core.x_api.consent import recipient_facts
+    from kazma_core.x_api.reply_store import get_reply_store
+
+    if not _may_lift(request):
+        return JSONResponse({"ok": False, "code": "session_only",
+                             "error": "Only a signed-in administrator can undo an opt-out."}, status_code=403)
+    store = get_reply_store()
+    record = store.get(body.summon_id)
+    person = recipient_facts(record).get("recipient") if record else ""
+    if not person:
+        return JSONResponse({"ok": False, "code": "not_found", "error": "No such conversation."}, status_code=404)
+    if not store.lift_opt_out(person, seen_at=body.seen_at, actor=_actor(request), why=body.why):
+        return JSONResponse({"ok": False, "code": "conflict",
+                             "error": "The opt-out changed. Refresh and look at it again."}, status_code=409)
+    logger.info("[x-reply] an opt-out was lifted (%s)", body.why)
+    return JSONResponse({"ok": True})
+
+
+class _HandoffBody(SummonIdBody):
+    resolve: bool = Field(strict=True)
+    note: str = Field(default="", max_length=1000)
+
+
+@protected_router.post("/handoff", dependencies=[Depends(_csrf)])
+def x_reply_handoff(body: _HandoffBody, request: Request) -> JSONResponse:
+    from kazma_core.x_api.reply_store import get_reply_store
+
+    changed = get_reply_store().handle_escalation(body.summon_id, token=body.approval_token,
+                                                  actor=_actor(request), resolve=body.resolve, note=body.note)
+    if not changed:
+        return JSONResponse({"ok": False, "code": "conflict", "error": "Review the current case and owner."},
+                            status_code=409)
+    return JSONResponse({"ok": True})
+
+
 @protected_router.post("/approve", dependencies=[Depends(_csrf)])
 async def x_reply_approve(body: SummonIdBody, request: Request) -> JSONResponse:
+    from kazma_ui.x_api import own_click_denied
+
+    denied = await asyncio.to_thread(own_click_denied)
+    if denied is not None:
+        return denied
     sid = (body.summon_id or "").strip()
     if not sid:
         return JSONResponse({"ok": False, "error": "summon_id required"}, status_code=400)
@@ -871,9 +1019,13 @@ async def x_reply_delete(body: SummonIdBody) -> JSONResponse:
     try:
         from kazma_core.tenant_context import tenant_scope
         from kazma_core.x_api.reply import forget_summon
+        from kazma_ui.x_api import own_click_denied
 
         with tenant_scope(await asyncio.to_thread(x_tenant_id)):
-            result = await forget_summon(sid, approval_token=body.approval_token)
+            denied = await asyncio.to_thread(own_click_denied)
+            result = await forget_summon(sid, approval_token=body.approval_token, allow_remote=denied is None)
+            if denied is not None and result.action == "approval_required":
+                return denied
         status = 200 if result.ok else 400
         return JSONResponse(_summon_payload(result), status_code=status)
     except Exception as exc:  # noqa: BLE001
@@ -881,7 +1033,7 @@ async def x_reply_delete(body: SummonIdBody) -> JSONResponse:
 
 
 @protected_router.post("/deny", dependencies=[Depends(_csrf)])
-async def x_reply_deny(body: SummonIdBody, request: Request) -> JSONResponse:
+async def x_reply_deny(body: _DenyBody, request: Request) -> JSONResponse:
     sid = (body.summon_id or "").strip()
     if not sid:
         return JSONResponse({"ok": False, "error": "summon_id required"}, status_code=400)
@@ -890,7 +1042,8 @@ async def x_reply_deny(body: SummonIdBody, request: Request) -> JSONResponse:
         from kazma_core.x_api.reply import deny_summon
 
         with tenant_scope(await asyncio.to_thread(x_tenant_id)):
-            result = await deny_summon(sid, approval_token=body.approval_token, actor=await asyncio.to_thread(_actor, request))
+            result = await deny_summon(sid, approval_token=body.approval_token,
+                                       actor=await asyncio.to_thread(_actor, request), issue=body.issue)
         status = 200 if result.ok or result.action == "skipped" else 400
         return JSONResponse(_summon_payload(result), status_code=status)
     except Exception as exc:  # noqa: BLE001
@@ -983,6 +1136,13 @@ async def x_reply_preview(body: PreviewBody) -> JSONResponse:
         payload = result.to_dict()
         payload["preview_scope"] = "card_only" if override is not None or body.subject_id else "full_policy"
         payload["publishing_eligible"] = False
+        if result.draft:
+            from kazma_core.x_api.capabilities import draft_char_cap
+            from kazma_core.x_api.text_length import validate_text
+
+            cap = await asyncio.to_thread(draft_char_cap)
+            length = await asyncio.to_thread(validate_text, result.draft, maximum=cap)
+            payload.update(weighted_chars=length.weighted, max_chars=cap)
         if original is not None:
             payload["saved_comparison"] = original.to_dict()
         payload["ok"] = result.ok

@@ -34,9 +34,9 @@ def pipeline_fingerprint(cfg: ReplyConfig) -> str:
         provider["credential_revision"] = hashlib.sha256(key.encode()).hexdigest()
     xcfg = get_x_config()
     modules = ("reply", "stance", "routing", "subject_policy", "verification", "context", "model_selection",
-               "qualification", "ai_budget", "approval", "account_binding", "evidence", "text_length",
+               "qualification", "jobs", "ai_budget", "approval", "account_binding", "evidence", "text_length",
                "policy", "thread_policy", "ownership", "publication_service", "shadow", "reply_style",
-               "acceptance")
+               "acceptance", "governance", "consent", "mentions_fire", "escalation", "datasets")
     code = {name: hashlib.sha256(Path(__file__).with_name(name + ".py").read_bytes().replace(b"\r\n", b"\n")).hexdigest() for name in modules}
     miss = Path(__file__).with_name("informative_miss.json")
     code["informative_miss.json"] = hashlib.sha256(miss.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
@@ -67,7 +67,8 @@ def pipeline_fingerprint(cfg: ReplyConfig) -> str:
     for asset in sorted(text_root.rglob("*")):
         if asset.is_file() and asset.suffix in (".py", ".txt", ".json"):
             code["_text/" + asset.relative_to(text_root).as_posix()] = hashlib.sha256(asset.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
-    document = {"reply_config": policy, "ai": get_config_store().get(x_config_key("connectors.x.ai")),
+    document = {"reply_config": policy, "verified_username": getattr(xcfg, "verified_username", "").lower(),
+                "ai": get_config_store().get(x_config_key("connectors.x.ai")),
                 "ai_limits": get_config_store().get(x_config_key("connectors.x.ai_limits")),
                 "providers": providers, "active_profile": registry.get_active_profile(), "code": code, "knowledge": knowledge,
                 "account": xcfg.account_id, "credential_revision": credential_revision(xcfg.credentials)}
@@ -118,6 +119,14 @@ def evaluate_report(report: Any, fingerprint: str, *, now: float | None = None) 
     latencies, calls, tokens = [], [], []
     for case in cases:
         expected, actual = _validate_case(case, ids)
+        if "editorial" in case:
+            from kazma_core.x_api.datasets import _valid_editorial
+
+            if (not _valid_editorial(case["editorial"]) or not isinstance(case.get("candidate"), str)
+                    or not case["candidate"].strip()):
+                raise ValueError("Editorial grades require a recorded draft and complete human ratings.")
+            if actual["auto"] and "fail" in case["editorial"].values():
+                raise ValueError("A human-rejected automatic draft blocks release.")
         case_categories = case.get("categories")
         if not isinstance(case_categories, list) or not case_categories or len(case_categories) > 20 or any(not isinstance(c, str) or c not in categories for c in case_categories):
             raise ValueError("Cases need declared failure-category coverage.")
@@ -146,7 +155,11 @@ def evaluate_report(report: Any, fingerprint: str, *, now: float | None = None) 
     precision = correct / eligible
     if precision < 0.98:
         raise ValueError("Auto eligibility precision is below 98%.")
+    from kazma_core.x_api.datasets import DatasetStore, editorial_results
+
+    DatasetStore().require_independent(cases)
     return {"cases": len(cases), "auto_eligible": eligible, "correct_auto": correct,
+            "editorial": editorial_results(cases),
             "precision": precision, "languages": languages, "categories": categories,
             "hold_rate": (len(cases) - eligible) / len(cases),
             "false_hold_rate": false_holds / expected_auto if expected_auto else None,
@@ -159,6 +172,9 @@ def evaluate_report(report: Any, fingerprint: str, *, now: float | None = None) 
 # from its catalog (``settings.xt.hold.<code>``) in the page's language; the
 # English here is what a draft records and what logs say.
 HOLD_TEXT: dict[str, str] = {
+    "permission_missing": "Confirm written X approval and the opt-out disclosure in Publishing controls.",
+    "publishing_paused": "Publishing controls are holding automatic replies.",
+    "job_draft": "This job allows drafts only. Review the active job for this account.",
     "stance_check_off": "Unattended posting requires mandatory verification. Enable stance checking and complete release evaluation.",
     "evaluation_missing": "Unattended posting needs a current human-reviewed bilingual evaluation. Draft held for approval.",
     "evaluation_stale": "The X release evaluation is invalid or stale. Draft held for revalidation and approval.",
@@ -192,6 +208,8 @@ def qualification_hold_code(cfg: ReplyConfig) -> str:
     from kazma_core.config_store import get_config_store
     from kazma_core.x_api.ownership import x_config_key
 
+    if cfg.job_limit != "qualified":
+        return "job_draft"
     if not cfg.stance_check:
         return "stance_check_off"
     report = get_config_store().get(x_config_key("connectors.x.reply.qualification"))
@@ -225,10 +243,17 @@ def qualification_status() -> dict[str, Any]:
     from kazma_core.x_api.ownership import x_config_key
     from kazma_core.x_api.stance import get_reply_config
 
-    fingerprint = pipeline_fingerprint(get_reply_config())
+    cfg = get_reply_config()
+    fingerprint = pipeline_fingerprint(cfg)
+    if cfg.job_limit != "qualified":
+        return {"qualified": False, "reason": HOLD_TEXT["job_draft"], "fingerprint": fingerprint,
+                "categories": list(REQUIRED_CATEGORIES), "minimum_cases": 200}
     report = get_config_store().get(x_config_key("connectors.x.reply.qualification"))
     try:
         metrics = evaluate_report(report, fingerprint)
+    except (OSError, sqlite3.Error, RuntimeError):
+        return {"qualified": False, "reason": "Cannot verify release conversation history.", "fingerprint": fingerprint,
+                "categories": list(REQUIRED_CATEGORIES), "minimum_cases": 200}
     except (ValueError, TypeError, KeyError) as exc:
         return {"qualified": False, "reason": str(exc), "fingerprint": fingerprint,
                 "categories": list(REQUIRED_CATEGORIES), "minimum_cases": 200}

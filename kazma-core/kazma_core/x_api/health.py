@@ -345,6 +345,7 @@ def _reply_metrics(tenant: str) -> dict[str, Any]:
 def health_snapshot() -> dict[str, Any]:
     from kazma_core.x_api.acceptance import BEHAVIORS
     from kazma_core.x_api.capabilities import media_capability
+    from kazma_core.x_api.media_receipts import media_inventory
     from kazma_core.x_api.config import get_x_config
     from kazma_core.x_api.entitlement import load_entitlements
     from kazma_core.x_api.filtered_stream import filtered_stream_status
@@ -366,7 +367,7 @@ def health_snapshot() -> dict[str, Any]:
     _page_stale(mentions)
     entitlements = load_entitlements()
     stream_status = filtered_stream_status()
-    return {"measured_at": time.time(), "loops": {"mentions": mentions,
+    return {"measured_at": time.time(), "uploads": media_inventory(cfg), "loops": {"mentions": mentions,
                 "scheduler": _loop_health("scheduler", get_scheduled_x_task())},
             "publication": {**publication, "oldest_repair_at": repairs, "max_schedule_lateness_s": lag},
             "replies": replies,

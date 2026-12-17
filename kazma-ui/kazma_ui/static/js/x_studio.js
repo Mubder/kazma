@@ -3,13 +3,22 @@
 function xStudioPage() {
   return {
     status: { can_post: false, handle: '', caps: {} },
+    controls: null,
+    savedSubjectPauses: [],
+    controlsBusy: false,
+    controlsError: '',
     text: '',
     when: '',
     replyToId: '',
     composeMode: 'reply',
     quoteOf: '',
     mediaIds: '',
-    attendedOperation: '',
+    uploadImage: '',
+    uploadAlt: '',
+    uploadBusy: false,
+    uploadMessage: '',
+    _uploadVersion: 0,
+    lastPostId: '',
     proposalId: '',
     _draftText: '',
     _intentKey: '',
@@ -34,7 +43,20 @@ function xStudioPage() {
     generateError: '',
     generatedModels: [],
     generatedReferences: [],
+    draftSubject: '',
+    defaultLibrary: '',
+    sourceLibrary: '',
+    sourcePage: null,
+    sourceBusy: false,
+    sourceError: '',
+    sourceSequence: 0,
+    selectedPassages: [],
+    editorialNotes: [],
+    chosenNotes: [],
     qualification: null,
+    postCounts: null,
+    postCountsBusy: false,
+    postCountsError: '',
     qualificationBusy: false,
     qualificationError: '',
     operations: [],
@@ -45,6 +67,9 @@ function xStudioPage() {
     checkBusy: '',
     deleteBusy: '',
     threadSegments: ['', ''],
+    numbering: document.documentElement.lang === 'ar' ? 'arabic' : 'latin',
+    splitBusy: false,
+    splitError: '',
     threads: [],
     threadsNext: '',
     threadBusy: false,
@@ -61,6 +86,10 @@ function xStudioPage() {
     _composerSaving: false,
     _composerSaved: '',
     _composerRevision: 0,
+    _composerConflict: false,
+    _composerRun: null,
+    // Date fields the browser shows half filled: their value reads as empty.
+    _unreadable: {},
     composerError: '',
     composerSavedAt: null,
     _unloadHandler: null,
@@ -69,13 +98,17 @@ function xStudioPage() {
     _loadSequence: {},
     loadStates: {},
 
-    // Two tabs: the studio (what Kazma posted) and conversations (what it
-    // was replying to). A reply read without its parent is a non-sequitur,
-    // which is why the posted list alone could never answer "why did it
-    // say that".
-    tab: 'studio',
+    tab: 'today',
+    tabs: ['today', 'conversations', 'studio', 'calendar', 'datasets', 'insights', 'activity'],
+    calendarZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    campaign: null,
+    campaignReport: {},
+    campaignBusy: false,
+    campaignError: '',
+    briefing: null,
     conversations: [],
     conversationsNext: '',
+    reading: '',
     conversationQuery: '',
     conversationState: '',
     conversationSide: '',
@@ -83,18 +116,16 @@ function xStudioPage() {
     convLoading: false,
     convBusy: '',
     subjectCards: [],
-    subjectLibraries: [],
-    canEditSubjects: false,
-    subjectsRevision: 0,
     subjectsError: '',
-    subjectsBusy: false,
+    // Set by a read that succeeded: an empty list before it says nothing.
+    subjectsLoaded: false,
     // The poller now makes two read calls every cycle, so reads drown the
     // posts in a card titled "Posted". Default to the writes.
     auditWritesOnly: true,
 
     get auditRows() {
       if (!this.auditWritesOnly) return this.audit;
-      const writes = ['post', 'reply', 'delete'];
+      const writes = ['post', 'reply', 'delete', 'policy_hold'];
       return (this.audit || []).filter(function (e) {
         return writes.indexOf((e && e.action) || '') !== -1;
       });
@@ -102,20 +133,35 @@ function xStudioPage() {
 
     t(key) { return (window.t && window.t(key)) || key; },
 
+    get activeTab() { return this.tab === 'threads' ? 'studio' : this.tab; },
+
+    requestedPanel(name) {
+      if (name === 'agent') return 'datasets';
+      if (name === 'inbox') return 'conversations';
+      return name === 'threads' || this.tabs.includes(name) ? name : '';
+    },
+
     selectTab(name) {
+      name = this.requestedPanel(name);
+      if (!name) return;
       this.tab = name;
       const url = new URL(window.location.href); url.searchParams.set('tab', name);
-      window.history.replaceState(null, '', url);
-      if (name === 'threads') this.loadThreads();
+      window.history.replaceState(window.history.state, '', url);
+      // Not awaited: each loader catches its own failure and shows it on its panel.
+      if (name === 'today' || name === 'insights') void this.loadBriefing();
+      if (name === 'insights') { void this.loadHealth(); void this.loadQualification(); }
+      if (name === 'calendar') void this.loadQueue();
+      if (name === 'activity') { void this.loadOperations(); void this.loadAudit(); }
+      if (name === 'threads') void this.loadThreads();
       if (name === 'conversations') {
-        this.loadConversations();
-        this.loadSubjects();
+        void this.loadConversations();
+        void this.loadSubjects();
       }
     },
 
     tabsKeydown(event) {
-      const names = ['studio', 'conversations', 'threads', 'datasets'];
-      const index = names.indexOf(this.tab);
+      const names = this.tabs;
+      const index = names.indexOf(this.activeTab);
       const direction = document.documentElement.dir === 'rtl' ? -1 : 1;
       const step = event.key === 'ArrowRight' ? direction : (event.key === 'ArrowLeft' ? -direction : 0);
       const next = event.key === 'Home' ? 0 : (event.key === 'End' ? names.length - 1 : (index + step + names.length) % names.length);
@@ -123,6 +169,57 @@ function xStudioPage() {
       event.preventDefault();
       this.selectTab(names[next]);
       document.getElementById('xs-tab-' + names[next]).focus();
+    },
+
+    async readPostCounts() {
+      const account = this.status.verified_account_id;
+      if (!account || this.postCountsBusy) return;
+      this.postCountsBusy = true;
+      this.postCountsError = '';
+      try {
+        const message = [this.accountLabel(),account,this.t('x_studio.counts_hint')].join('\n');
+        if (!await window.kazmaConfirm({title:this.t('x_studio.counts_fetch'),message})) return;
+        this.postCounts = null;
+        const current = () => !this._destroyed && account === this.status.verified_account_id;
+        if (!current()) throw Error(this.t('x_studio.verify_account'));
+        const resp = await this._mutating('POST', '/api/x/post-metrics', {expected_account_id:account});
+        const data = await resp.json();
+        if (!current() || data.code === 'account_changed') throw Error(this.t('x_studio.verify_account'));
+        if (data.code === 'denied') throw Error(this.t('x_studio.counts_denied'));
+        if (!resp.ok || data.ok !== true || data.account !== account || !Array.isArray(data.rows)) {
+          throw Error(this.t('x_studio.counts_unavailable'));
+        }
+        this.postCounts = data;
+      } catch (error) {
+        this.postCountsError = ['verify_account','counts_denied'].map(key => this.t('x_studio.' + key))
+          .includes(error.message) ? error.message : this.t('x_studio.counts_unavailable');
+      } finally { this.postCountsBusy = false; }
+    },
+
+    loadBriefing() {
+      return this._readSection('briefing', '/api/x/briefing', '', data => {
+        if (!data.briefing || !Array.isArray(data.briefing.gaps) || !Array.isArray(data.briefing.next_due)) {
+          throw new Error(this.t('common.request_failed'));
+        }
+        return data.briefing;
+      });
+    },
+
+    reviewInbox() {
+      this.conversationState = 'awaiting_approval';
+      this.conversationQuery = this.conversationSide = this.conversationMood = '';
+      this.selectTab('conversations');
+    },
+
+    openActivity() {
+      this.operationQuery = '';
+      this.selectTab('activity');
+      this.$nextTick(() => document.getElementById('xs-operation-search')?.focus());
+    },
+
+    openCalendar() {
+      this.selectTab('calendar');
+      this.$nextTick(() => document.getElementById('xs-show-finished')?.focus());
     },
 
     async loadHealth() {
@@ -197,6 +294,40 @@ function xStudioPage() {
       this.queueComposerSave();
     },
 
+    async splitThread() {
+      if (this.threadBusy || this.splitBusy || !this.text.trim()) return;
+      this.splitBusy = true;
+      this.splitError = '';
+      const signature = this._composerSignature();
+      const numbering = this.numbering;
+      try {
+        if (this.threadSegments.some(segment => segment.trim())) {
+          const replace = await window.kazmaConfirm({
+            title: this.t('x_studio.split'), message: this.t('x_studio.replace_segments'),
+            confirmText: this.t('x_studio.split')
+          });
+          if (!replace) return;
+        }
+        const resp = await this._mutating('POST', '/api/x/preview', {text: this.text, split_numbering: numbering});
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data.ok || !Array.isArray(data.segments)) {
+          const keys = {too_short: 'x_studio.split_short', too_many: 'x_studio.split_many',
+            unbreakable: 'x_studio.split_long', invalid_text: 'x_studio.split_long'};
+          this.splitError = this.t(keys[data.code] || 'common.request_failed');
+          return;
+        }
+        if (this._destroyed || signature !== this._composerSignature() || numbering !== this.numbering) {
+          this.splitError = this.t('x_studio.review_changed');
+          return;
+        }
+        this.threadSegments = data.segments;
+        this.queueComposerSave();
+        this.selectTab('threads');
+      } catch (error) {
+        this.splitError = String(error.message || this.t('common.request_failed'));
+      } finally { this.splitBusy = false; }
+    },
+
     async stageThread() {
       if (this.threadBusy) return;
       this.threadBusy = true;
@@ -204,7 +335,7 @@ function xStudioPage() {
       const signature = JSON.stringify(segments);
       if (signature !== this._threadSignature) {
         this._threadSignature = signature;
-        this._threadIntent = crypto.randomUUID();
+        this._threadIntent = window.kazmaRandomId ? window.kazmaRandomId() : crypto.randomUUID();
       }
       try {
         const response = await fetch('/api/x/threads', {
@@ -214,7 +345,7 @@ function xStudioPage() {
         });
         const data = await response.json();
         if (!response.ok || !data.ok) throw new Error(data.error || this.t('x_studio.load_failed'));
-        this.threadSegments = ['', ''];
+        if (signature === JSON.stringify(this.threadSegments)) this.threadSegments = ['', ''];
         this.queueComposerSave();
         this._threadIntent = ''; this._threadSignature = '';
         await this.loadThreads();
@@ -229,7 +360,9 @@ function xStudioPage() {
       try {
         if (action !== 'review' && !await window.kazmaConfirm({
           title: this.t(action === 'publish' ? 'x_studio.thread_publish' : 'x_studio.thread_cancel'),
-          message: frozen.segments.map(segment => (segment.index + 1) + '. ' + segment.text + '\n' + this.t('x_studio.status_' + segment.state)).join('\n\n'),
+          message: [this.t('x_studio.posting_as') + ' ' + frozen.account_id, this.audienceNotice(),
+            ...frozen.segments.map(segment => (segment.index + 1) + '. ' + segment.text + '\n' +
+              this.t('x_studio.status_' + segment.state))].join('\n\n'),
           confirmText: this.t(action === 'publish' ? 'x_studio.thread_publish' : 'x_studio.thread_cancel'),
         })) return;
         const response = await fetch('/api/x/threads/' + encodeURIComponent(frozen.id) + '/' + action, {
@@ -245,6 +378,7 @@ function xStudioPage() {
     },
 
     reloadSection(section) {
+      if (section === 'briefing') return this.loadBriefing();
       const actions = { status: 'loadStatus', queue: 'loadQueue', drafts: 'loadDrafts', audit: 'loadAudit', conversations: 'loadConversations', preview: 'refreshPreview', operations: 'loadOperations', threads: 'loadThreads' };
       if (actions[section]) return this[actions[section]]();
     },
@@ -265,7 +399,10 @@ function xStudioPage() {
         const more = !!(opts && opts.more);
         const url = '/api/x/reply/conversations?limit=30&query=' + encodeURIComponent(this.conversationQuery) + '&state=' + encodeURIComponent(this.conversationState) + '&side=' + encodeURIComponent(this.conversationSide) + '&mood=' + encodeURIComponent(this.conversationMood) + (more && this.conversationsNext ? '&cursor=' + encodeURIComponent(this.conversationsNext) : '');
         const data = await this._readSection('conversations', url, 'rows', null, more);
-        if (data) this.conversationsNext = data.next_cursor || '';
+        if (data) {
+          this.conversationsNext = data.next_cursor || '';
+          this.reading = data.reading || '';
+        }
       } catch (e) {
         if (poll) window.showToast(String(e.message || e), 'error');
         this.conversations = this.conversations || [];
@@ -278,128 +415,92 @@ function xStudioPage() {
       try {
         const response = await fetch('/api/x/reply', { credentials: 'same-origin' });
         const data = await response.json();
-        if (!response.ok || !data.ok) throw new Error(data.error || this.t('x_studio.load_failed'));
-        this.canEditSubjects = !!data.can_edit_subjects;
-        this.subjectsRevision = data.settings_revision || 0;
-        this.subjectCards = (data.subjects || []).map(function (subject) {
-          return {
-            id: subject.id,
-            side: subject.side || 'support',
-            target: subject.target || '',
-            mood: subject.mood || 'dry',
-            chipsText: (subject.match || []).join(', '),
-            libraryIds: (subject.libraries || []).slice(),
-            view: subject.view || '',
-            register: subject.register || '',
-            hard_lines: subject.hard_lines || [],
-            examples: subject.examples || [],
-            schema_version: subject.schema_version || 2,
-            revision: subject.revision || 1,
-            aliases: subject.aliases || [],
-            exclusions: subject.exclusions || [],
-            scope: subject.scope || '',
-            exceptions: subject.exceptions || [],
-            allowed_moods: subject.allowed_moods || [],
-            allow_draft: subject.allow_draft !== false,
-            allow_auto: !!subject.allow_auto,
-            evidence_policy: subject.evidence_policy || '',
-            evidence_max_age_days: subject.evidence_max_age_days || 30,
-            required_checks: subject.required_checks || ['context', 'target', 'stance', 'evidence', 'safety'],
-            counterexamples: subject.counterexamples || [],
-            owner: subject.owner || '',
-            change_reason: subject.change_reason || '',
-            reply_style: subject.reply_style || {},
-          };
-        });
-        const libraries = await fetch('/api/kb/libraries', { credentials: 'same-origin' });
-        const listed = await libraries.json();
-        this.subjectLibraries = (listed && listed.libraries) || [];
-        this.subjectsError = '';
-      } catch (error) {
-        this.subjectsError = String(error.message || error);
-      }
-    },
-
-    addSubject() {
-      if (!this.canEditSubjects) return;
-      this.subjectCards.push({
-        id: 'subject_' + crypto.randomUUID().replace(/-/g, '').slice(0, 20),
-        side: 'support', target: '', mood: 'dry', chipsText: '', libraryIds: [],
-        view: '', register: '', hard_lines: [], examples: [], schema_version: 2, revision: 1,
-        aliases: [], exclusions: [], scope: '', exceptions: [], allowed_moods: [],
-        allow_draft: true, allow_auto: false, evidence_policy: '', evidence_max_age_days: 30,
-        required_checks: ['context', 'target', 'stance', 'evidence', 'safety'],
-        counterexamples: [], owner: '', change_reason: '', reply_style: {},
-      });
-    },
-
-    suggestChip(card) {
-      const target = String(card.target || '').trim();
-      if (!target) return;
-      const chips = String(card.chipsText || '').split(',').map(function (part) { return part.trim(); }).filter(Boolean);
-      if (chips.indexOf(target) === -1) chips.push(target);
-      card.chipsText = chips.join(', ');
-    },
-
-    toggleSubjectLibrary(card, libraryId, checked) {
-      const current = (card.libraryIds || []).slice();
-      const index = current.indexOf(libraryId);
-      if (checked && index === -1) current.push(libraryId);
-      if (!checked && index !== -1) current.splice(index, 1);
-      card.libraryIds = current;
-    },
-
-    async saveSubjects() {
-      if (!this.canEditSubjects || this.subjectsBusy) return;
-      this.subjectsBusy = true;
-      try {
-        const subjects = this.subjectCards.map(function (card) {
-          return {
-            id: card.id,
-            side: card.side,
-            target: String(card.target || '').trim(),
-            match: String(card.chipsText || '').split(',').map(function (part) { return part.trim(); }).filter(Boolean),
-            mood: card.mood || 'dry',
-            libraries: card.side === 'informative' ? (card.libraryIds || []) : [],
-            view: card.view || '',
-            register: card.register || '',
-            hard_lines: card.hard_lines || [],
-            examples: card.examples || [],
-            schema_version: card.schema_version || 2,
-            revision: card.revision || 1,
-            aliases: card.aliases || [],
-            exclusions: card.exclusions || [],
-            scope: card.scope || '',
-            exceptions: card.exceptions || [],
-            allowed_moods: card.allowed_moods || [],
-            allow_draft: card.allow_draft !== false,
-            allow_auto: !!card.allow_auto,
-            evidence_policy: card.evidence_policy || '',
-            evidence_max_age_days: card.evidence_max_age_days || 30,
-            required_checks: card.required_checks || ['context', 'target', 'stance', 'evidence', 'safety'],
-            counterexamples: card.counterexamples || [],
-            owner: card.owner || '',
-            change_reason: card.change_reason || '',
-            reply_style: card.reply_style || {},
-          };
-        });
-        if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
-        const response = await this._mutating('PUT', '/api/x/reply/subjects', {
-          expected_revision: this.subjectsRevision,
-          subjects: subjects,
-        });
-        const data = await response.json();
-        if (!response.ok || !data.ok) {
-          throw new Error((data.problems && data.problems.join(' ')) || data.error || this.t('x_studio.load_failed'));
+        if (!response.ok || !data.ok || !Array.isArray(data.subjects)) {
+          throw new Error(data.error || this.t('common.request_failed'));
         }
-        this.subjectsRevision = data.settings_revision || this.subjectsRevision;
+        this.subjectCards = data.subjects;
+        this.editorialNotes = data.editorial?.notes || [];
+        this.defaultLibrary = data.use_knowledge ? data.knowledge_library || '' : '';
         this.subjectsError = '';
-        if (window.showToast) window.showToast(this.t('x_studio.subjects_save'), 'success');
+        this.subjectsLoaded = true;
       } catch (error) {
+        this.editorialNotes = [];
+        this.subjectsLoaded = false;
         this.subjectsError = String(error.message || error);
-      } finally {
-        this.subjectsBusy = false;
       }
+    },
+
+    async handleCase(row, resolve) {
+      if (this.convBusy) return;
+      this.convBusy = row.summon_id;
+      const body = { summon_id: row.summon_id, approval_token: row.approval_token, resolve, note: '' };
+      try {
+        if (resolve) {
+          const note = await window.kazmaPrompt({
+            title: this.t('x_studio.resolve'), message: this.t('x_studio.private_note'),
+            confirmText: this.t('x_studio.resolve')
+          });
+          if (!note || !note.trim()) return;
+          body.note = note.trim();
+        }
+        const resp = await this._mutating('POST', '/api/x/reply/handoff', body);
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || data.ok !== true) {
+          window.showToast(this.t(resp.status === 409 ? 'x_studio.case_changed' : 'common.request_failed'), 'error');
+        }
+        await this.loadConversations();
+      } catch (error) {
+        window.showToast(String(error.message || this.t('common.request_failed')), 'error');
+      } finally { this.convBusy = ''; }
+    },
+
+    // Older mentions were left unread, so approvals wait: read them now.
+    async readTheRest() {
+      if (this.convLoading) return;
+      this.convLoading = true;
+      try {
+        const resp = await this._mutating('POST', '/api/x/reply/read-rest', {});
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || data.ok !== true) window.showToast(data.error || this.t('x_studio.poll_failed'), 'error');
+        else if (!data.done) window.showToast(this.t('x_studio.read_rest_left'), 'warning');
+      } catch (error) {
+        window.showToast(String(error.message || this.t('x_studio.poll_failed')), 'error');
+      }
+      await this.loadConversations();
+    },
+
+    optOutLifted(row) {
+      const found = row.opt_out || {};
+      return found.state !== 'lifted' ? '' : this.t('x_studio.opt_out_lifted').replace('{who}', found.actor || '?')
+        .replace('{when}', this.convWhen(found.at)).replace('{why}', this.t('x_studio.opt_out_why_' + found.why));
+    },
+
+    // A person asked for replies to stop. Only someone who looked at their
+    // words lets them be answered again; nothing is sent by this.
+    async liftOptOut(row) {
+      const found = row.opt_out || {};
+      const why = row.liftWhy || '';
+      if (this.convBusy || !why || found.state !== 'asked') return;
+      this.convBusy = row.summon_id;
+      try {
+        const words = found.words || this.t('x_studio.opt_out_words_gone');
+        const ok = await window.kazmaConfirm({
+          title: this.t('x_studio.opt_out_confirm').replace('{who}', found.person || '?'),
+          message: [this.convWhen(found.said_at) + '\n' + (window.KazmaBidi ? window.KazmaBidi.markHidden(words)[0] : words),
+            this.t('x_studio.opt_out_warning'), this.t('x_studio.opt_out_why_' + why)].join('\n\n'),
+          confirmText: this.t('x_studio.opt_out_lift'), danger: true,
+        });
+        if (!ok || !window.kazmaInstallSettings()) return;  // an administrator's call
+        const resp = await this._mutating('POST', '/api/x/reply/opt-out/lift',
+          { summon_id: row.summon_id, seen_at: found.at, why });
+        const data = await resp.json().catch(() => ({}));
+        const done = resp.ok && data.ok === true;
+        window.showToast(this.t(done ? 'x_studio.opt_out_done'
+          : (resp.status === 409 ? 'x_studio.opt_out_changed' : 'common.request_failed')), done ? 'success' : 'error');
+        await this.loadConversations();
+      } catch (error) {
+        window.showToast(String(error.message || this.t('common.request_failed')), 'error');
+      } finally { this.convBusy = ''; }
     },
 
     async convAction(kind, row) {
@@ -407,31 +508,37 @@ function xStudioPage() {
       if (!id || this.convBusy) return;
       this.convBusy = id;
       const revision = row.approval_token || '';
+      const remoteDelete = kind === 'delete' && !!row.tweet_id;
+      const issue = kind === 'deny' ? row.issue || '' : '';
       try {
       if (kind === 'approve' || kind === 'deny' || kind === 'delete') {
-        const posted = kind === 'delete' && row.status === 'posted' && row.tweet_id;
+        if (kind === 'delete' && !row.can_archive) return;
         const ok = await window.kazmaConfirm({
           title: kind === 'approve' ? this.t('x_studio.confirm_post_reply')
             : (kind === 'delete'
-              ? (posted ? this.t('x_studio.confirm_delete_on_x') : this.t('x_studio.confirm_remove_log'))
+              ? (remoteDelete ? this.t('x_studio.confirm_delete_on_x') : this.t('x_studio.confirm_remove_log'))
               : this.t('x_studio.confirm_discard')),
-          message: posted
-            ? ((row.reply || '') + '\n\n' + this.t('x_studio.removes_tweet'))
-            : (row.reply || row.reason || id),
-          confirmText: kind === 'approve' ? this.t('common.approve') : (kind === 'delete' ? this.t('common.delete') : this.t('common.deny')),
+          message: kind === 'approve' ? [this._reviewMessage({text: row.reply || '', reply_to_id: row.reply_to_id || id,
+            expected_account_id: this.status.verified_account_id || '—'}), this._notice(row)].filter(Boolean).join('\n') : kind === 'delete'
+            ? [row.reply || row.reason || id, remoteDelete ? this.t('x_studio.removes_tweet') + ' ' + row.tweet_id : '',
+               this.t('x_studio.archive_hint')].filter(Boolean).join('\n\n')
+            : [row.reply || row.reason || id, issue ? this.t('x_studio.issue_' + issue) : ''].filter(Boolean).join('\n\n'),
+          confirmText: kind === 'approve' ? this.t('common.approve') : (kind === 'delete'
+            ? this.t(remoteDelete ? 'x_studio.delete_archive' : 'x_studio.archive') : this.t('common.deny')),
           danger: kind !== 'approve',
         });
         if (!ok) return;
       }
         const resp = await this._mutating('POST', '/api/x/reply/' + kind,
-          { summon_id: id, approval_token: revision });
+          { summon_id: id, approval_token: revision, ...(issue ? {issue} : {}) });
         const data = await resp.json().catch(function () { return {}; });
-        if (resp.ok && data.ok !== false) {
+        if (resp.ok && data.ok === true) {
           const msg = kind === 'approve' && data.url
             ? this.t('x_studio.posted_url').replace('{url}', data.url)
-            : (kind === 'delete' ? (data.reason || this.t('x_studio.reply_deleted'))
+            : (kind === 'delete' ? this.t(remoteDelete ? 'x_studio.reply_deleted' : 'x_studio.archived')
               : (kind === 'deny' ? this.t('x_studio.denied') : (data.action === 'awaiting_approval' ? this.t('x_studio.redrafted') : (data.reason || this.t('x_studio.done')))));
           window.showToast(msg, data.action === 'failed' ? 'error' : 'success');
+          if (kind === 'approve') this._sayNotice(data);
         } else {
           window.showToast(data.error || data.reason || this.t('common.request_failed'), 'error');
         }
@@ -510,11 +617,13 @@ function xStudioPage() {
     },
 
     async init() {
-      const requestedTab = new URL(window.location.href).searchParams.get('tab');
-      if (['studio', 'conversations', 'threads', 'datasets'].includes(requestedTab)) this.tab = requestedTab;
+      const requestedTab = this.$el?.dataset?.tab ?? new URL(window.location.href).searchParams.get('tab');
+      this.tab = this.requestedPanel(requestedTab) || 'today';
+      // Not awaited: the briefing shows its own failure on its panel.
+      if (this.tab === 'today' || this.tab === 'insights') void this.loadBriefing();
       this.when = this._defaultWhen();
       this._unloadHandler = (event) => {
-        if (this._composerLoaded && this._composerSignature() !== this._composerSaved) {
+        if (this._composerLoaded && !this.composerIsSaved()) {
           event.preventDefault(); event.returnValue = '';
         }
       };
@@ -525,10 +634,11 @@ function xStudioPage() {
       if (this.$watch) {
         this.$watch('when', () => this.queueComposerSave());
         this.$watch('replyToId', () => { this.queueComposerSave(); this.onInput(); });
-        this.$watch('composeMode', () => this.queueComposerSave());
+        this.$watch('composeMode', () => this.onInput());
         this.$watch('quoteOf', () => this.queueComposerSave());
         this.$watch('mediaIds', () => this.queueComposerSave());
         this.$watch('threadSegments', () => this.queueComposerSave());
+        this.$watch('campaign', () => this.queueComposerSave());
       }
       this.onInput();
       if (this.tab === 'threads') await this.loadThreads();
@@ -542,13 +652,9 @@ function xStudioPage() {
       this._destroyed = true;
       clearTimeout(this._composerTimer);
       clearTimeout(this._previewTimer);
-      // Leaving the page (a sidebar link) cancelled the pending autosave, and
-      // up to 600 ms of typing was lost (audit 2026-10-26 AUD-067). Save it
-      // now: a soft navigation keeps the page, so the request completes.
-      if (this._composerLoaded && !this.composerError
-          && this._composerSignature() !== this._composerSaved) {
-        this.saveComposer();
-      }
+      // Leaving by a sidebar link cancels the waiting autosave, so save now: the
+      // document stays and the request completes. The next visit waits for it.
+      window.kazmaXComposerLeaving = Promise.all([window.kazmaXComposerLeaving, this.saveComposer()]);
       if (this._unloadHandler) window.removeEventListener('beforeunload', this._unloadHandler);
     },
 
@@ -556,13 +662,75 @@ function xStudioPage() {
         return { text: this.text || '', reply_to_id: this.replyToId || '', when: this.when || '',
           proposal_id: this.proposalId || '', draft_text: this._draftText || '', thread_segments: this.threadSegments.slice(),
           compose_mode: this.composeMode === 'quote' ? 'quote' : 'reply', quote_of: this.quoteOf || '',
-          media_ids: this._mediaList() };
+          media_ids: this._mediaList(), campaign: this.campaign };
     },
     _composerSignature() { return JSON.stringify(this._composerPayload()); },
 
+    // An emptied date and a half-filled one both read as ''. Only the first is
+    // the person's choice, so the second is remembered and left out of the save.
+    noteUnreadable(el) {
+      const field = el.dataset?.draftField;
+      if (!field || !!this._unreadable[field] === el.validity.badInput) return;
+      this._unreadable[field] = el.validity.badInput;
+      this.queueComposerSave();
+    },
+
+    campaignDateRefused(field, value) {
+      return !!this._unreadable[field] || !/^(\d{4}-\d\d-\d\d(T\d\d:\d\d)?)?$/.test(value || '');
+    },
+
+    // The draft as the account can keep it. A field it would refuse stays at its
+    // last saved value and is named in `left`, and everything else is saved.
+    _composerKept() {
+      const content = this._composerPayload();
+      const saved = this._composerSaved ? JSON.parse(this._composerSaved) : {};
+      const left = [];
+      const leave = (box, field, value, name) => { box[field] = value; left.push(name); };
+      for (const [field, name] of [['reply_to_id', 'reply_to'], ['quote_of', 'quote_of']]) {
+        if (content[field].length > 200) leave(content, field, saved[field] || '', this.t('x_studio.' + name));
+      }
+      if (content.media_ids.length > 4) leave(content, 'media_ids', saved.media_ids || [], this.t('x_studio.media_ids'));
+      if (this._unreadable.when) leave(content, 'when', saved.when || '', this.t('x_studio.when'));
+      if (!content.campaign) return { content, left };
+      const plan = content.campaign = { ...content.campaign };
+      const last = saved.campaign?.id === plan.id ? saved.campaign : { slots: [] };
+      const name = (...parts) => [this.t('x_studio.campaign_title'), ...parts].join(' · ');
+      if (this.campaignRateRefused()) leave(plan, 'unit_cents', last.unit_cents ?? null, name(this.t('x_studio.campaign_unit')));
+      if (this.campaignDateRefused(plan.id, plan.day)) leave(plan, 'day', last.day || '', name(this.t('x_studio.campaign_day')));
+      plan.slots = plan.slots.map((slot, index) => {
+        if (!this.campaignDateRefused(slot.id, slot.when)) return slot;
+        const kept = { ...slot };
+        leave(kept, 'when', last.slots.find(old => old.id === slot.id)?.when || '',
+          name(this.t('x_studio.new_post') + ' ' + (index + 1), this.t('x_studio.when')));
+        return kept;
+      });
+      return { content, left };
+    },
+
+    composerIsSaved() {
+      return this._composerSignature() === this._composerSaved && !this._composerKept().left.length;
+    },
+
+    // Studio's one line about the draft. It says saved only when all of it is.
+    composerNotice() {
+      if (!this._composerLoaded) return { says: '' };
+      const { content, left } = this._composerKept();
+      if (this.composerError) return this.composerIsSaved() ? { says: '' } : { says: this.t('x_studio.composer_not_saved'), problem: true };
+      if (JSON.stringify(content) !== this._composerSaved) return { says: this.t('common.saving') };
+      if (left.length) {
+        const fields = left.join(document.documentElement.lang === 'ar' ? '، ' : ', ');
+        return { says: this.t('x_studio.composer_left_out').replace('{fields}', fields), problem: true };
+      }
+      return { says: this.composerSavedAt ? this.t('x_studio.composer_saved') : '' };
+    },
+
     async loadComposer() {
       const before = this._composerSignature();
+      clearTimeout(this._composerTimer);
       try {
+        // Never read the draft back while this visit, or the one just left, is
+        // still saving it: the answer would be the older text.
+        await (this._composerSaving ? this._composerRun : window.kazmaXComposerLeaving);
         const response = await fetch('/api/x/composer', { credentials: 'same-origin' });
         const data = await response.json();
         if (!response.ok || !data.ok) throw new Error(data.error || this.t('common.request_failed'));
@@ -577,36 +745,60 @@ function xStudioPage() {
         this.proposalId = saved.proposal_id || '';
         this._draftText = saved.draft_text || '';
         this.threadSegments = saved.thread_segments || ['', ''];
+        this.campaign = saved.campaign || null;
+        this.campaignReport = data.campaign_report || {};
         this._composerRevision = data.revision;
         this._composerSaved = this._composerSignature();
         this._composerLoaded = true;
+        this._composerConflict = false;
         this.composerError = '';
         this.composerSavedAt = data.updated_at;
+        this._unreadable = {};
+        this.$nextTick?.(() => this.$root.querySelectorAll('[data-draft-field]').forEach(el => this.noteUnreadable(el)));
       } catch (error) { this.composerError = String(error.message || error); }
     },
 
+    // After a refused save the next edit tries again. A draft changed in
+    // another tab waits for the person to reload it.
     queueComposerSave() {
-      if (!this._composerLoaded || this.composerError) return;
+      if (!this._composerLoaded || this._composerConflict) return;
       clearTimeout(this._composerTimer);
       this._composerTimer = setTimeout(() => this.saveComposer(), 600);
     },
 
-    async saveComposer() {
-      if (!this._composerLoaded || this._composerSaving || this.composerError) return;
-      const signature = this._composerSignature();
-      if (signature === this._composerSaved) return;
+    // One save at a time: a call during a save gets the save under way.
+    saveComposer() {
+      clearTimeout(this._composerTimer);
+      if (!this._composerSaving) this._composerRun = this._saveComposer();
+      return this._composerRun;
+    },
+
+    async _saveComposer() {
+      if (!this._composerLoaded || this._composerConflict) return;
+      const { content } = this._composerKept();
+      const signature = JSON.stringify(content);
+      if (signature === this._composerSaved) { this.composerError = ''; return; }
       this._composerSaving = true;
       try {
-        const payload = Object.assign({ expected_revision: this._composerRevision }, this._composerPayload());
+        const payload = Object.assign({ expected_revision: this._composerRevision }, content);
         const response = await this._mutating('PUT', '/api/x/composer', payload);
-        const data = await response.json();
+        const data = await response.json().catch(() => ({}));
+        this._composerConflict = response.status === 409;
         if (!response.ok || !data.ok) throw new Error(data.error || this.t('common.request_failed'));
         this._composerRevision = data.revision;
         this._composerSaved = signature;
         this.composerSavedAt = data.updated_at;
-      } catch (error) { this.composerError = String(error.message || error); }
-      finally { this._composerSaving = false; }
-      if (this._composerSignature() !== this._composerSaved && !this.composerError) this.queueComposerSave();
+        this.composerError = '';
+      } catch (error) {
+        this.composerError = String(error.message || error);
+        // The page that would have shown it is gone.
+        if (this._destroyed) window.showToast(this.t('x_studio.composer_not_saved'), 'error');
+        return;
+      } finally { this._composerSaving = false; }
+      // Typed while this save was under way.
+      if (JSON.stringify(this._composerKept().content) === this._composerSaved) return;
+      if (this._destroyed) return this._saveComposer();
+      this.queueComposerSave();
     },
 
     _defaultWhen() {
@@ -633,19 +825,32 @@ function xStudioPage() {
       if (data) this.operationsNext = data.next_cursor || '';
     },
 
-    // Ask X what became of an operation whose answer was lost; the server
-    // settles it from what X shows (publication_service.check_on_x).
-    async checkOnX(operation) {
+    // Checking a timeline only offers a candidate. Linking it rechecks X.
+    async checkOnX(operation, candidate = '') {
       if (this.checkBusy) return;
       this.checkBusy = operation.id;
       this.operationError = '';
+      const body = { expected_version: operation.version };
       try {
+        if (candidate) {
+          if (candidate !== operation.candidateId) return;
+          const title = this.t('x_studio.link_match');
+          const message = [operation.text, operation.account_id, 'https://x.com/i/web/status/' + candidate,
+            this.t('x_studio.link_explain')].join('\n\n');
+          if (!await window.kazmaConfirm({ title, message, confirmText: title }) || this._destroyed) return;
+          body.candidate_id = candidate;
+        }
+        operation.candidateId = '';
         const resp = await this._mutating('POST', '/api/x/operations/' + encodeURIComponent(operation.id) + '/check',
-                                          { expected_version: operation.version });
+                                          body);
         const data = await resp.json().catch(() => ({}));
-        if (resp.ok && data.ok) {
+        if (resp.ok && data.ok && data.code === 'review_match') {
+          operation.candidateId = data.candidate_id;
+        } else if (resp.ok && data.ok) {
           window.showToast(this.t('x_studio.check_done'), 'success');
           await this.loadOperations();
+        } else if (data.code === 'inconclusive') {
+          this.operationError = this.t('x_studio.no_match');
         } else {
           this.operationError = data.error || this.t('common.request_failed');
         }
@@ -672,7 +877,7 @@ function xStudioPage() {
         if (!response.ok || !data.ok) throw new Error(data.error || this.t('common.request_failed'));
         this.qualification = data;
         this.qualificationError = '';
-      } catch (error) { this.qualificationError = String(error.message || error); }
+      } catch (error) { this.qualification = null; this.qualificationError = String(error.message || error); }
     },
 
     async uploadQualification(event) {
@@ -706,13 +911,76 @@ function xStudioPage() {
       finally { this.busy = false; }
     },
 
+    get draftLibraries() {
+      if (!this.draftSubject) return this.defaultLibrary ? [this.defaultLibrary] : [];
+      const card = this.subjectCards.find(s => s.id === this.draftSubject && s.allow_draft);
+      return card?.libraries || [];
+    },
+
+    async readSourcePage(library, offset = 0) {
+      const seq = ++this.sourceSequence;
+      this.sourceLibrary = library;
+      this.sourcePage = null;
+      this.sourceError = '';
+      this.sourceBusy = false;
+      if (!library || !this.draftLibraries.includes(library)) return;
+      this.sourceBusy = true;
+      try {
+        const params = new URLSearchParams({library, offset, subject_id:this.draftSubject});
+        const response = await fetch('/api/x/source-passages?' + params, {credentials:'same-origin',cache:'no-store'});
+        const data = await response.json();
+        if (seq !== this.sourceSequence || this._destroyed) return;
+        if (!response.ok || !data.ok || !Array.isArray(data.passages)) throw new Error();
+        this.sourcePage = data;
+      } catch (_) {
+        if (seq === this.sourceSequence) this.sourceError = this.t('x_studio.source_error');
+      } finally {
+        if (seq === this.sourceSequence) this.sourceBusy = false;
+      }
+    },
+
+    passagePayload() {
+      return this.selectedPassages.map(({library, chunk, digest, publication_date}) =>
+        ({library, chunk, digest, publication_date: publication_date || ''}));
+    },
+
+    selectedNotes() {
+      // A chosen note no longer offered is left out (generateDrafts compares the counts).
+      return this.chosenNotes.flatMap(digest => {
+        const note = this.editorialNotes.find(n => n.digest === digest);
+        return note ? [note] : [];
+      });
+    },
+
     async generateDrafts() {
       const brief = (this.draftBrief || '').trim();
       if (!brief || this.generateBusy) return;
       this.generateBusy = true;
       this.generateError = '';
       try {
-        const response = await this._mutating('POST', '/api/x/generate', { brief: brief, count: Number(this.draftCount) || 1 });
+        const request = {brief, count:Number(this.draftCount) || 1, subject_id:this.draftSubject, passages:this.passagePayload()};
+        if (request.passages.length || this.chosenNotes.length) {
+          const notes = this.selectedNotes();
+          if (notes.length !== this.chosenNotes.length) {
+            throw new Error(this.subjectsLoaded ? this.t('x_studio.editorial_changed') : this.subjectsError);
+          }
+          const chosen = JSON.stringify(this.chosenNotes);
+          if (notes.length) request.editorial = notes.map(({id,digest}) => ({id,digest}));
+          if (this.selectedPassages.some(p => !this.draftLibraries.includes(p.library) || (!p.published_at && !p.publication_date))) {
+            throw new Error(this.t('x_studio.source_error'));
+          }
+          const message = [this.t('x_studio.share_passages'), ...this.selectedPassages.map(p =>
+            [p.title, p.library, p.publication_date || this.fmtWhen(p.published_at * 1000)].join(' · ')),
+            ...(notes.length ? [this.t('x_studio.note_review'), ...notes.map(n =>
+              [this.t('x_studio.note_' + n.kind),n.title,n.day,n.through,n.text].join(' · '))] : [])].join('\n');
+          if (!await window.kazmaConfirm({title:this.t('x_studio.generate'), message, confirmText:this.t('x_studio.generate')})) return;
+          if (this._destroyed || brief !== this.draftBrief.trim() || this.draftSubject !== request.subject_id ||
+              chosen !== JSON.stringify(this.chosenNotes) || notes.length !== this.selectedNotes().length ||
+              Number(this.draftCount) !== request.count || JSON.stringify(request.passages) !== JSON.stringify(this.passagePayload())) {
+            throw new Error(this.t('x_studio.review_changed'));
+          }
+        }
+        const response = await this._mutating('POST', '/api/x/generate', request);
         const data = await response.json();
         if (!response.ok || !data || data.ok !== true) throw new Error((data && data.error) || this.t('common.request_failed'));
         this.generatedModels = data.models || [];
@@ -728,29 +996,152 @@ function xStudioPage() {
 
     parseTweetId(raw) {
       const s = String(raw || '').trim();
-      if (!s) return '';
-      const m = s.match(/status(?:es)?\/(\d+)/i) || s.match(/^(\d+)$/);
-      return m ? m[1] : s;
+      const match = s.match(/^https?:\/\/(?:(?:www|mobile)\.)?(?:x|twitter)\.com\/(?:[\w]{1,15}|i\/web)\/status(?:es)?\/(\d{1,20})(?:[/?#].*)?$/i);
+      return match ? match[1] : s;
     },
 
     mediaAllowed() {
       return !!(this.health && this.health.capabilities && this.health.capabilities.media === 'allowed');
     },
 
-    _mediaList() {
-      return String(this.mediaIds || '').split(/[\s,]+/).map((part) => part.trim()).filter((part) => /^\d+$/.test(part)).slice(0, 4);
+    chooseImage(file) {
+      const version = ++this._uploadVersion;
+      this.uploadImage = this.uploadAlt = this.uploadMessage = '';
+      if (!file) return;
+      if (!['image/png', 'image/jpeg'].includes(file.type) || !file.size || file.size > 4194304) {
+        this.uploadMessage = this.t('x_studio.image_format');
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (version === this._uploadVersion && !this._destroyed) this.uploadImage = reader.result;
+      };
+      reader.onerror = () => {
+        if (version === this._uploadVersion) this.uploadMessage = this.t('x_studio.image_format');
+      };
+      reader.readAsDataURL(file);
     },
 
-    fillAttended(operationId) {
-      const attended = ['likePost', 'repostPost', 'createUsersBookmark'];
-      if (!attended.includes(operationId)) return;
-      this.attendedOperation = operationId;
-      window.showToast(this.t('x_studio.attended_card'), 'info');
+    attachReceipt(row) {
+      const ids = this._mediaList();
+      if (row.state !== 'ready' || !/^\d{1,20}$/.test(row.media_id) ||
+          row.expires_at * 1000 <= Date.now() + 60000 || ids.length >= 4 || ids.includes(row.media_id)) return;
+      this.mediaIds = [...ids, row.media_id].join(', ');
+    },
+
+    async sendImage() {
+      const account = this.status.verified_account_id;
+      const image = this.uploadImage;
+      const alt = this.uploadAlt.trim();
+      if (this.busy || this.uploadBusy || !this.status.can_post || !account || !image || !alt ||
+          alt.length > 1000 || this._mediaList().length >= 4) return;
+      this.uploadBusy = true;
+      this.uploadMessage = '';
+      const before = this._composerSignature();
+      const unchanged = () => !this._destroyed && this.status.verified_account_id === account &&
+        this.uploadImage === image && this.uploadAlt.trim() === alt && before === this._composerSignature();
+      try {
+        const title = this.t('x_studio.upload_image');
+        const confirmed = await window.kazmaConfirm({ title, confirmText: title,
+          message: [this.t('x_studio.transfer_note'), this.accountLabel() + ' (' + account + ')', alt].join('\n') });
+        if (!confirmed) return;
+        if (!unchanged()) { this.uploadMessage = this.t('x_studio.review_changed'); return; }
+        const response = await this._mutating('POST', '/api/x/media', {
+          expected_account_id: account, encoded: image.split(',')[1], alt_text: alt
+        });
+        const data = await response.json();
+        if (!response.ok || !data.ok) {
+          const messages = {account_changed: 'review_changed', invalid_image: 'image_format', not_sent: 'upload_refused',
+            rejected: 'upload_refused', not_uploaded: 'upload_not_sent', description_unknown: 'description_unknown'};
+          this.uploadMessage = this.t('x_studio.' + (messages[data.code] || 'upload_unknown'));
+          return;
+        }
+        await this.loadHealth();
+        if (!unchanged()) { this.uploadMessage = this.t('x_studio.upload_unattached'); return; }
+        this.attachReceipt({...data, state:'ready'});
+        this.uploadImage = this.uploadAlt = '';
+        this.$refs.imageFile.value = '';
+        this.uploadMessage = this.t('x_studio.upload_done');
+      } catch (error) {
+        this.uploadMessage = this.t('x_studio.upload_unknown');
+      } finally { this.uploadBusy = false; }
+    },
+
+    _mediaList() {
+      return String(this.mediaIds || '').split(/[\s,]+/).filter(Boolean);
+    },
+
+    accountLabel() {
+      if (this.status.verified_username) return '@' + this.status.verified_username;
+      return this.status.verified_account_id ? 'X' : (this.status.handle || 'X');
+    },
+
+    // What the server says of a draft's sources, in the page's language.
+    _notice(data) {
+      const words = (data && data.notice) || {};
+      return words[document.documentElement.lang === 'ar' ? 'ar' : 'en'] || '';
+    },
+
+    _sayNotice(data) {
+      const said = this._notice(data);
+      if (said) window.showToast(said, 'warning', 8000);
+    },
+
+    audienceNotice() {
+      const scope = ['protected', 'public'].includes(this.status.audience) ? this.status.audience : 'unknown';
+      return this.t('x_studio.audience_' + scope);
+    },
+
+    _reviewMessage(payload) {
+      const label = payload.kind === 'repost' ? 'x_studio.repost_target' : payload.quote_tweet_id ? 'x_studio.compose_quote'
+        : payload.reply_to_id ? 'x_studio.compose_reply' : 'x_studio.new_post';
+      const target = payload.quote_tweet_id || payload.reply_to_id;
+      const lines = [this.t(label) + (target ? ' · ' + target : ''),
+        this.t('x_studio.posting_as') + ' ' + this.accountLabel() + ' (' + payload.expected_account_id + ')'];
+      lines.push(this.audienceNotice());
+      if (payload.media_ids) lines.push(this.t('x_studio.media_ids') + ' · ' + payload.media_ids.join(', '));
+      if (payload.when) lines.push(this.fmtWhen(payload.when), payload.when);
+      if (payload.proposal_id && this._notice(this.preview)) lines.push(this._notice(this.preview));
+      const [body, marks] = window.KazmaBidi ? window.KazmaBidi.markHidden(payload.text) : [payload.text, 0];
+      if (marks) lines.push(this.t('x_studio.hidden_marks'));
+      return body + '\n\n' + lines.join('\n');
+    },
+
+    _reviewProblem() {
+      if (!this.status.can_post || !this.status.verified_account_id) return 'x_studio.verify_account';
+      const quote = this.composeMode === 'quote';
+      const target = this.parseTweetId(quote ? this.quoteOf : this.replyToId);
+      if ((quote || target) && !/^\d{1,20}$/.test(target)) return 'x_studio.invalid_target';
+      const media = this._mediaList();
+      if (media.length && (!this.mediaAllowed() || media.length > 4 || media.some(id => !/^\d{1,20}$/.test(id)))) {
+        return 'x_studio.invalid_media';
+      }
+      return '';
+    },
+
+    async _confirmPublication(payload) {
+      const issue = this._reviewProblem();
+      if (issue) {
+        window.showToast(this.t(issue), 'error');
+        return false;
+      }
+      const verb = this.t(payload.when ? 'x_studio.schedule' : 'x_studio.post_now');
+      const accepted = await window.kazmaConfirm({
+        title: verb, message: this._reviewMessage(payload), confirmText: verb
+      });
+      if (!accepted) return false;
+      if (this._samePost(payload)) return true;
+      window.showToast(this.t('x_studio.review_changed'), 'error');
+      return false;
     },
 
     _samePost(payload) {
+      if (this._reviewProblem() || this._destroyed) return false;
+      if (payload.when && this.when !== this.toLocalInput(payload.when)) return false;
       const now = this._payload();
       return payload.text === now.text
+        && payload.expected_account_id === now.expected_account_id
+        && payload.expected_audience === now.expected_audience
         && payload.reply_to_id === now.reply_to_id
         && (payload.quote_tweet_id || '') === (now.quote_tweet_id || '')
         && JSON.stringify(payload.media_ids || []) === JSON.stringify(now.media_ids || [])
@@ -764,7 +1155,7 @@ function xStudioPage() {
         this._draftText = '';
       }
       this._previewSequence += 1;
-      this.preview = Object.assign({}, this.preview, { allow: false });
+      this.preview = Object.assign({}, this.preview, { allow: false, notice: null });
       clearTimeout(this._previewTimer);
       this._previewTimer = setTimeout(() => this.refreshPreview(), 250);
     },
@@ -779,7 +1170,8 @@ function xStudioPage() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             text: this.text || '',
-            reply_to_id: this.parseTweetId(this.replyToId),
+            reply_to_id: this.composeMode === 'quote' ? '' : this.parseTweetId(this.replyToId),
+            proposal_id: this.proposalId || '',
           }),
         });
         const data = await resp.json().catch(() => ({}));
@@ -814,11 +1206,208 @@ function xStudioPage() {
     // The status the page renders always has its shape: an error answer (a
     // store behind the route failing) kept the last one -- it used to become
     // the status, and the quota pill threw on every render (2026-09-27).
+    async stageStatement() {
+      const policy = this.status.governance;
+      if (!policy?.statement || policy.statement_account !== this.status.verified_account_id ||
+          !this._composerLoaded || this.composerError || this.busy || this.uploadBusy) return;
+      const revision = policy.revision;
+      const text = policy.statement;
+      const before = this._composerSignature();
+      const accepted = await window.kazmaConfirm({
+        title: this.t('x_studio.stage_statement'),
+        message: this.t('x_studio.statement_replace') + '\n\n' + text,
+        confirmText: this.t('x_studio.stage_statement')
+      });
+      if (!accepted || this._destroyed) return;
+      if (this.status.governance?.revision !== revision || this.status.verified_account_id !== policy.statement_account ||
+          before !== this._composerSignature() || this.busy || this.uploadBusy) {
+        window.showToast(this.t('x_studio.review_changed'), 'error');
+        return;
+      }
+      this.selectTab('studio');
+      this.useDraft({ text });
+      this.$nextTick(() => document.getElementById('xs-text')?.focus());
+    },
+
+    editControls() {
+      const policy = this.status.governance;
+      if (!policy) return;
+      void this.loadSubjects();  // it shows its own failure (subjectsError)
+      this.savedSubjectPauses = [...(policy.paused_subjects || [])];
+      this.controls = { ...policy,
+        history_days: policy.history_days || 0,
+        statement: policy.statement_account === this.status.verified_account_id ? policy.statement || '' : '',
+        daily_at: policy.daily_account === this.status.verified_account_id ? policy.daily_at || '' : '',
+        paused_subjects: [...(policy.paused_subjects || [])],
+        permission: !!policy.permission_account && policy.permission_account === this.status.verified_account_id,
+        disclosure: !!policy.disclosure_confirmed && policy.permission_account === this.status.verified_account_id,
+        account: this.status.verified_account_id || '',
+        start: policy.blackout_start ? this.toLocalInput(policy.blackout_start * 1000) : '',
+        end: policy.blackout_end ? this.toLocalInput(policy.blackout_end * 1000) : '' };
+      this.controlsError = '';
+    },
+
+    async saveControls(emergency = false) {
+      if (this.controlsBusy || !this.status.governance) return;
+      if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
+      const source = emergency ? { ...this.status.governance, pause_all: true } : this.controls;
+      if (!source) return;
+      const { revision, review_before, start, end, permission_account, permission_at,
+        disclosure_confirmed, permission, disclosure, account, ...controls } = source;
+      const body = { expected_revision: revision, controls };
+      this.controlsBusy = true;
+      this.controlsError = '';
+      try {
+        if (!emergency) {
+          if (permission && (!disclosure || !account || this.status.verified_account_id !== account)) {
+            this.controlsError = this.t('x_studio.permission_incomplete');
+            return;
+          }
+          body.permission_account = permission ? account : '';
+          body.disclosure_confirmed = !!disclosure;
+          controls.statement = controls.statement.trim();
+          controls.statement_account = controls.statement ? account : '';
+          controls.daily_account = controls.daily_at ? account : '';
+          controls.blackout_start = start ? Date.parse(this._scheduleInstant(start)) / 1000 : 0;
+          controls.blackout_end = end ? Date.parse(this._scheduleInstant(end)) / 1000 : 0;
+          if (controls.history_days !== (this.status.governance.history_days || 0)) {
+            const days = controls.history_days;
+            if (days && !await window.kazmaConfirm({
+              title:this.t('x_studio.history_confirm'), danger:true,
+              message:[this.t('x_studio.history_days'),String(days),this.t('x_studio.history_notice')].join('\n')
+            })) return;
+            if (this._destroyed || this.controls?.history_days !== days) return;
+            body.confirm_history_days = days;
+          }
+          const ok = await window.kazmaConfirm({
+            title: this.t('x_studio.controls'), message: [this.t('x_studio.controls_confirm'),
+              this.t('x_studio.history_days') + ' · ' + (controls.history_days || this.t('x_studio.history_keep')),
+              this.t('x_studio.' + controls.level), this.t('x_studio.subject_pauses') + ' · ' +
+              (controls.paused_subjects.join(', ') || '—'), controls.statement_account, controls.statement,
+              controls.daily_at ? [this.t('x_studio.daily_hint'), account, controls.zone, controls.daily_at].join(' · ') : ''].join('\n'),
+            confirmText: this.t('x_studio.apply_controls')
+          });
+          if (!ok || this._destroyed || this.controls?.history_days !== controls.history_days) return;
+        }
+        const response = await this._mutating('PUT', '/api/x/governance', body);
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || data.ok !== true) {
+          const key = response.status === 409 ? 'x_studio.controls_conflict'
+            : response.status === 422 ? 'x_studio.controls_invalid' : 'common.request_failed';
+          this.controlsError = this.t(key);
+          if (response.status === 409) await this.loadStatus();
+          return;
+        }
+        this.status.governance = data.governance;
+        this.status.can_post = false;
+        this.controls = null;
+        window.showToast(this.t('x_studio.controls_saved'), 'success');
+        await this.loadStatus();
+      } catch (e) {
+        this.controlsError = String(e.message || this.t('common.request_failed'));
+      } finally { this.controlsBusy = false; }
+    },
+
     async loadStatus() {
       await this._readSection('status', '/api/x/status', '', function (data) {
         const caps = (data.caps && typeof data.caps === 'object') ? data.caps : {};
         return Object.assign({ can_post: false, handle: '' }, data, { caps: caps });
       });
+    },
+
+    campaignSlot() {
+      return {id: window.kazmaRandomId(), text: '', when: ''};
+    },
+
+    startCampaign() {
+      if (this.campaign || !this.status.verified_account_id || !this._composerLoaded || this.composerError) return;
+      this.campaignError = '';
+      this.campaignReport = {};
+      this.campaign = {id: window.kazmaRandomId(), account: this.status.verified_account_id,
+        zone: this.calendarZone, objective: '', occasion: '', day: '', unit_cents: null, slots: [this.campaignSlot()]};
+    },
+
+    async closeCampaign() {
+      const signature = this._composerSignature();
+      if (!this.campaign || this.campaignBusy || !await window.kazmaConfirm({
+        title: this.t('x_studio.campaign_close'), message: this.t('x_studio.campaign_close_hint'),
+        confirmText: this.t('x_studio.campaign_close')})) return;
+      if (signature !== this._composerSignature() || this.campaignBusy || this._destroyed) return;
+      this.campaign = null;
+      this.campaignReport = {};
+      this.campaignError = '';
+      await this.saveComposer();
+    },
+
+    validCampaignRate() {
+      const cents = this.campaign?.unit_cents;
+      return Number.isSafeInteger(cents) && cents >= 0 && cents <= 100000000;
+    },
+
+    // No rate (null) is a choice. '' is text the browser cannot read as a number.
+    campaignRateRefused() { return !!this.campaign && this.campaign.unit_cents !== null && !this.validCampaignRate(); },
+
+    readCampaignRate(el) {
+      this.campaign.unit_cents = el.validity.badInput ? '' : (el.value === '' ? null : Number(el.value));
+    },
+
+    campaignCost() {
+      if (!this.validCampaignRate()) return this.t('x_studio.campaign_unpriced');
+      const cents = this.campaign.unit_cents;
+      return 'USD ' + (cents * this.campaign.slots.length / 100).toFixed(2);
+    },
+
+    async refreshCampaign() {
+      if (!this.campaign || !this._composerLoaded) return;
+      const revision = this._composerRevision;
+      const id = this.campaign.id;
+      try {
+        const response = await fetch('/api/x/composer', {credentials:'same-origin', cache:'no-store'});
+        const data = await response.json();
+        if (!this.campaign || id !== this.campaign.id || revision !== this._composerRevision) return;
+        if (!response.ok || !data.ok || data.revision !== revision || data.content?.campaign?.id !== id) {
+          throw new Error(this.t('x_studio.campaign_reload'));
+        }
+        this.campaignReport = data.campaign_report || {};
+        this.campaignError = '';
+      } catch (error) { this.campaignError = this.t('x_studio.campaign_reload'); }
+    },
+
+    async bookCampaignSlot(slot) {
+      const plan = this.campaign;
+      if (!plan || this.campaignBusy || this.campaignReport[slot.id] || this._composerSaving || this.composerError) return;
+      this.campaignBusy = true;
+      this.campaignError = '';
+      try {
+        const ready = () => this.status.can_post && this.status.verified_account_id === plan.account &&
+          this.calendarZone === plan.zone && !this._destroyed && !this.composerError && !this._composerSaving;
+        if (!ready() || !plan.day || !plan.objective.trim() || !plan.occasion.trim() || !slot.text.trim() || !slot.when) {
+          throw new Error(this.t('x_studio.campaign_required'));
+        }
+        await this.saveComposer();
+        const signature = this._composerSignature();
+        if (!ready() || !this.composerIsSaved() || this.campaign !== plan) throw new Error(this.t('x_studio.review_changed'));
+        const review = {id:plan.id, slot:slot.id, revision:this._composerRevision, confirmed:true};
+        const payload = {campaign:review, text:slot.text.trim(), expected_account_id:plan.account,
+          expected_audience:this.status.audience || 'unknown', when:this._scheduleInstant(slot.when),
+          idempotency_key:'campaign:' + plan.id + ':' + slot.id};
+        const detail = [this.t('x_studio.campaign_confirm'), plan.occasion, plan.day, plan.zone,
+          plan.objective, this.campaignCost(), this._reviewMessage(payload)].join('\n');
+        if (!await window.kazmaConfirm({title:this.t('x_studio.schedule'), message:detail,
+              confirmText:this.t('x_studio.campaign_book')})) return;
+        if (!ready() || this._composerSignature() !== signature || this._composerRevision !== review.revision ||
+            this.campaignReport[slot.id] || payload.expected_audience !== (this.status.audience || 'unknown')) {
+          throw new Error(this.t('x_studio.review_changed'));
+        }
+        const response = await this._mutating('POST', '/api/scheduled/x', payload);
+        const data = await response.json();
+        if (!response.ok || !data.ok || !data.scheduled) throw new Error(data.error || this.t('x_studio.campaign_reload'));
+        await this.loadQueue();
+        if (!this.campaignReport[slot.id]) this.campaignError = this.t('x_studio.campaign_reload');
+      } catch (error) {
+        await this.refreshCampaign();
+        this.campaignError = error.message || this.t('x_studio.campaign_reload');
+      } finally { this.campaignBusy = false; }
     },
 
     async loadQueue(more) {
@@ -831,6 +1420,9 @@ function xStudioPage() {
         this.queueCount = data.count;
         this.queueNext = data.next_cursor || '';
         this._buildWeek();
+        if (!more && this.campaign && !this._composerSaving && this._composerSaved === this._composerSignature()) {
+          await this.refreshCampaign();
+        }
       }
     },
 
@@ -857,6 +1449,7 @@ function xStudioPage() {
             // The composer must not stay bound to a draft that can no longer be published.
             this.proposalId = '';
             this._draftText = '';
+            this.queueComposerSave();
           }
         } else {
           window.showToast(data.error || this.t('x_studio.draft_unchanged'), 'error');
@@ -975,7 +1568,9 @@ function xStudioPage() {
           bits.push(window.KazmaFormat ? window.KazmaFormat.dateTime(entry.ts) : String(entry.ts));
         } catch (_e) { bits.push(String(entry.ts)); }
       }
-      if (entry.status && entry.status !== 'success') {
+      if (entry.action === 'policy_hold') {
+        bits.push(this.t('x_studio.policy_hold'));
+      } else if (entry.status && entry.status !== 'success') {
         bits.push(String(entry.status).toUpperCase());
       }
       if (entry.http_status && Number(entry.http_status) >= 400) {
@@ -993,6 +1588,8 @@ function xStudioPage() {
     },
 
     useDraft(d) {
+      this.clearThread();
+      this.mediaIds = '';
       this.text = (d && d.text) || '';
       this.proposalId = (d && (d.id || d.proposal_id)) || '';
       this._draftText = this.text;
@@ -1000,16 +1597,25 @@ function xStudioPage() {
     },
 
     clearThread() {
+      this.composeMode = 'reply';
+      this.quoteOf = '';
       this.replyToId = '';
     },
 
+    continueThread() {
+      if (this.lastPostId) this.replyTo({ tweet_id: this.lastPostId });
+    },
+
     replyTo(entry) {
+      this.clearThread();
       this.replyToId = this.parseTweetId((entry && entry.tweet_id) || '');
     },
 
     _payload() {
       const quoteMode = this.composeMode === 'quote';
       const body = {
+        expected_account_id: this.status.verified_account_id,
+        expected_audience: this.status.audience || 'unknown',
         text: (this.text || '').trim(),
         reply_to_id: quoteMode ? '' : this.parseTweetId(this.replyToId),
         quote_tweet_id: quoteMode ? this.parseTweetId(this.quoteOf) : '',
@@ -1028,21 +1634,20 @@ function xStudioPage() {
       return body;
     },
 
-    _resetComposer(nextReplyId) {
+    _resetComposer() {
       this.text = '';
       this.proposalId = '';
       this._draftText = '';
       this._intentKey = '';
       this._intentSignature = '';
-      this.composeMode = 'reply';
-      this.quoteOf = '';
+      this.clearThread();
       this.mediaIds = '';
-      if (nextReplyId) this.replyToId = String(nextReplyId);
+      this.when = this._defaultWhen();
       this.onInput();
     },
 
     async postNow() {
-      if (this.busy) return;
+      if (this.busy || this.uploadBusy) return;
       const payload = this._payload();
       const body = (this.text || '').trim();
       if (!body) {
@@ -1051,18 +1656,18 @@ function xStudioPage() {
       }
       this.busy = true;
       try {
-      const ok = await window.kazmaConfirm({
-        title: this.t('x_studio.post_now'),
-        message: this.t('x_studio.confirm_post') + '\n\n' + body,
-        confirmText: this.t('x_studio.post_now'),
-      });
-      if (!ok) return;
-      if (!this._samePost(payload)) return;
+        if (!await this._confirmPublication(payload)) return;
         const resp = await this._mutating('POST', '/api/x/post', payload);
         const data = await resp.json().catch(() => ({}));
-        if (resp.ok && data.ok) {
+        // Nothing was sent: the next click is a new request, not this answer again.
+        if (data.retry_allowed === true) this._intentKey = '';
+        if (resp.ok && data.ok === true && data.posted === true) {
           window.showToast(this.t('x_studio.posted'), 'success');
-          if (this._samePost(payload)) this._resetComposer(data.tweet_id || "");
+          this._sayNotice(data);
+          if (this._samePost(payload)) {
+            this.lastPostId = String(data.tweet_id || '');
+            this._resetComposer();
+          }
           await Promise.all([this.loadStatus(), this.loadAudit(), this.loadDrafts()]);
         } else {
           window.showToast(data.error || data.reason || this.t('x_studio.post_failed'), 'error');
@@ -1075,13 +1680,9 @@ function xStudioPage() {
     },
 
     async schedule() {
-      if (this.busy) return;
+      if (this.busy || this.uploadBusy) return;
       if (this.composeMode === 'quote') {
         window.showToast(this.t('x_studio.quote_posts_now'), 'error');
-        return;
-      }
-      if (this.mediaAllowed() && this._mediaList().length) {
-        window.showToast(this.t('x_studio.media_posts_now'), 'error');
         return;
       }
       const body = (this.text || '').trim();
@@ -1098,13 +1699,14 @@ function xStudioPage() {
         const whenIso = this._scheduleInstant(this.when);
         const payload = this._payload();
         delete payload.quote_tweet_id;
-        delete payload.media_ids;
         payload.when = whenIso;
+        if (!await this._confirmPublication(payload)) return;
         const resp = await this._mutating('POST', '/api/scheduled/x', payload);
         const data = await resp.json().catch(() => ({}));
-        if (resp.ok && data.ok !== false) {
+        if (resp.ok && data.ok === true && data.scheduled === true) {
           window.showToast(this.t('x_studio.scheduled_ok'), 'success');
-          if (payload.text === (this.text || "").trim() && payload.reply_to_id === this.parseTweetId(this.replyToId)) this._resetComposer(this.parseTweetId(this.replyToId));
+          this._sayNotice(data);
+          if (this._samePost(payload)) this._resetComposer();
           await Promise.all([this.loadQueue(), this.loadDrafts()]);
         } else {
           window.showToast(data.error || this.t('x_studio.schedule_failed'), 'error');
@@ -1125,10 +1727,24 @@ function xStudioPage() {
       this.queueBusy = item.id;
       try {
         const whenIso = this._scheduleInstant(item.editWhen);
-        const resp = await this._mutating('POST', '/api/x/queue/' + item.id + '/reschedule', { when: whenIso, expected_version: item.version });
+        const revision = item.version;
+        const payload = {text: item.text, kind: item.kind, expected_account_id: item.account_id, when: whenIso,
+          reply_to_id: item.reply_to_id, quote_tweet_id: item.quote_tweet_id,
+          media_ids: item.media_ids?.length ? item.media_ids : undefined};
+        const confirmed = await window.kazmaConfirm({title: this.t('x_studio.reschedule'),
+          message: this._reviewMessage(payload),
+          confirmText: this.t('x_studio.reschedule')});
+        if (!confirmed) return;
+        if (this._destroyed || revision !== item.version || !this.queue.includes(item) ||
+            item.account_id !== this.status.verified_account_id || this._scheduleInstant(item.editWhen) !== whenIso) {
+          window.showToast(this.t('x_studio.review_changed'), 'error');
+          return;
+        }
+        const resp = await this._mutating('POST', '/api/x/queue/' + item.id + '/reschedule', { when: whenIso, expected_version: revision });
         const data = await resp.json().catch(() => ({}));
         if (resp.ok && data.ok) {
           window.showToast(this.t('x_studio.rescheduled'), 'success');
+          this._sayNotice(data);
           await this.loadQueue();
         } else {
           window.showToast(data.error || this.t('x_studio.reschedule_failed'), 'error');

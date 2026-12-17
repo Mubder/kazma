@@ -22,13 +22,16 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sqlite3
 import threading
+import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from kazma_core.config_store import apply_sqlite_pragmas
+from kazma_core.db.pg_helpers import store_errors
 from kazma_core.x_api.ownership import x_tenant_id as _tenant_id
 
 logger = logging.getLogger(__name__)
@@ -143,6 +146,9 @@ def enrich_row(row: dict[str, Any]) -> dict[str, Any]:
         out["text"] = text
         out["reply_to"] = reply_to
         out["error_detail"] = error_detail
+        if action == "policy_hold":
+            out["policy_code"] = resp.get("policy_code", "")
+            out["stage"] = resp.get("stage", "")
         out["post_url"] = f"https://x.com/i/web/status/{tweet_id}" if tweet_id else ""
         if tweet_id:
             out["tweet_id"] = tweet_id
@@ -335,9 +341,64 @@ def log_x_event(
         logger.warning("[x-audit] failed to record %s: %s", action, exc)
 
 
+def log_policy_hold(code: str, stage: str, operation_id: str) -> None:
+    """One event identity across an ambiguous primary commit and its fallback."""
+    from kazma_core.x_api.governance import REASONS
+    from kazma_core.x_api.publication_store import get_publication_store
+
+    if stage not in {"reschedule", "reserve", "reply", "attachment", "claim", "dispatch", "review", "transport", "thread"}:
+        stage = "other"
+    if not re.fullmatch("[0-9a-f]{32}", operation_id):
+        operation_id = ""
+    if code not in REASONS:
+        code = "other"
+    ident = uuid.uuid4().hex
+    ts = datetime.now().astimezone().isoformat(timespec="milliseconds")
+    try:
+        if get_x_audit().log(action="policy_hold", status="held", operation_id=operation_id, ts=ts,
+                             response_body={"error": REASONS[code], "policy_code": code,
+                                            "stage": stage, "receipt": ident}):
+            return
+    except store_errors():
+        logger.warning("[x-audit] failed to append a hold to the primary audit.")
+    else:
+        logger.warning("[x-audit] no receipt returned for the hold.")
+    try:
+        tenant = _tenant_id()
+        get_publication_store().save_hold(tenant_id=tenant, ident=ident, ts=ts, operation_id=operation_id,
+                                          code=code, stage=stage)
+    except store_errors():
+        logger.error("[x-audit] neither store could confirm the hold receipt. Action remains refused.")
+
+
 def query_x_audit(**kwargs: Any) -> list[dict[str, Any]]:
-    return get_x_audit().query(**kwargs)
+    rows = get_x_audit().query(**kwargs)
+    if (kwargs.get("action") and kwargs["action"] != "policy_hold" or kwargs.get("tweet_id")
+            or kwargs.get("status") and kwargs["status"] != "held"):
+        return rows
+    from kazma_core.x_api.governance import REASONS
+    from kazma_core.x_api.publication_store import get_publication_store
+
+    limit = int(max(1, min(kwargs.get("limit", 100), 5000)))
+    receipts = get_publication_store().hold_receipts(tenant_id=_tenant_id(), operation_id=kwargs.get("operation_id"),
+                                                    limit=limit)
+    if not receipts:
+        return rows
+    seen = {_loads(row["response_body"]).get("receipt") for row in rows if row["action"] == "policy_hold"}
+    for item in receipts:
+        if item["id"] in seen:
+            continue
+        code = item["policy_code"]
+        body = {"error": REASONS.get(code, REASONS["other"]), "policy_code": code, "stage": item["stage"]}
+        rows.append(enrich_row({**item, "id": "hold-" + item["id"], "action": "policy_hold", "status": "held",
+                                "endpoint": "", "method": "", "tweet_id": None, "http_status": None,
+                                "duration_ms": None, "request_body": None, "response_body": _dumps(body)}))
+    return sorted(rows, key=lambda r: r["ts"], reverse=True)[:limit]
 
 
 def purge_x_audit(*, older_than_days: int) -> int:
-    return get_x_audit().purge(older_than_days=older_than_days)
+    from kazma_core.x_api.publication_store import get_publication_store
+
+    cutoff = (datetime.now().astimezone() - timedelta(days=older_than_days)).isoformat(timespec="milliseconds")
+    count = get_publication_store().purge_holds(tenant_id=_tenant_id(), cutoff=cutoff)
+    return count + get_x_audit().purge(older_than_days=older_than_days)

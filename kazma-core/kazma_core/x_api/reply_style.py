@@ -6,7 +6,7 @@ import re
 from dataclasses import replace
 from typing import Any
 
-CONTRACT_VERSION = 2  # v2 (2026-10-26): length=full, a post's own length
+CONTRACT_VERSION = 3  # Bilingual drafts use both scripts within one weighted limit.
 TONES = {
     "professional": "Professional, precise and composed. Avoid personal jabs.",
     "friendly": "Warm, conversational and approachable without false agreement.",
@@ -34,7 +34,7 @@ def normalize_style(raw: Any, *, partial: bool = False) -> dict[str, Any]:
     if not isinstance(raw, dict) or set(raw) - set(DEFAULT_STYLE):
         raise ValueError("Reply style must contain only recognized language controls.")
     result = dict(raw) if partial else {**DEFAULT_STYLE, **raw}
-    for key, options in (("language", {"source", "en", "ar"}),
+    for key, options in (("language", {"source", "en", "ar", "bilingual"}),
                          ("slang", {"none", "natural", "strong"}),
                          ("length", POST_LENGTHS),
                          ("profanity", {"none", "mild", "strong"})):
@@ -104,17 +104,25 @@ def style_contract(subject: Any) -> str:
                "This does not authorize slurs, threats, harassment or bypassing hard lines."
                if style["allow_uncensored_language"] else
                "Use clean language: no profanity, including disguised or masked profanity.")
+    bilingual = ("Express the same claim once in Arabic and once in English on separate lines. "
+                 "Apply the length choice per language and the X limit to both together. "
+                 if style["language"] == "bilingual" else "")
     return (f"Language contract v{CONTRACT_VERSION}: language={style['language']} "
             f"(source means the original post's language); dialect={style['dialect'] or 'standard'}; "
             f"slang={style['slang']}; profanity={style['profanity']}; length={style['length']} "
             "(short: one concise sentence; standard: up to two concise sentences; full: as many "
             "sentences as the post needs; always within X's cap). "
-            + freedom + " These settings cannot change the declared stance or factual boundaries.")
+            + bilingual + freedom + " These settings cannot change the declared stance or factual boundaries.")
 
 
 def language_hold(text: str, subject: Any) -> str | None:
     """Cheap known-term screening plus contextual verification, never a slur bypass."""
     style = _effective_style(subject)
+    if style["language"] == "bilingual":
+        # A link or a handle alone cannot count as the English half.
+        words = " ".join(word for word in text.split() if not word.lower().startswith(("@", "http:", "https:", "www.")))
+        if not (re.search("[A-Za-z]", words) and re.search("[ء-غف-ي]", words)):
+            return "Bilingual drafts must include Arabic and English text."
     if style["profanity"] != "strong" and _STRONG.search(text):
         return "Draft exceeds the selected profanity level."
     if style["profanity"] == "none" and _MILD.search(text):

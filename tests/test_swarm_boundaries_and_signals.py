@@ -697,7 +697,9 @@ def test_a_failed_background_dispatch_sends_a_safe_message_and_is_retrieved(monk
         r = client.post("/api/swarm/dispatch", json={"task": "t", "workers": ["w"], "background": True})
         assert r.status_code == 200, r.text
         deadline = datetime.now(UTC) + timedelta(seconds=5)
-        while not (handles and handles[0].done()) and datetime.now(UTC) < deadline:
+        # done() turns true a step before the loop runs the task's callbacks,
+        # and the callback is what reads the failure: wait for that.
+        while not (handles and handles[0].done() and not handles[0]._log_traceback) and datetime.now(UTC) < deadline:
             threading.Event().wait(0.02)
         assert handles and handles[0].done()
         assert handles[0]._log_traceback is False, "the failure was retrieved"

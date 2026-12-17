@@ -427,6 +427,9 @@ class ReplyConfig:
     drafting_references: tuple[str, ...] = ()
     #: A Studio post's length (reply_style.POST_LENGTHS); replies keep reply_style's.
     post_length: str = DEFAULT_POST_LENGTH
+    job: str = ""
+    job_limit: str = "qualified"
+    job_revision: int = 0
     config_errors: tuple[str, ...] = ()
     reply_style: dict[str, Any] = field(default_factory=dict)
 
@@ -583,6 +586,8 @@ def get_reply_config() -> ReplyConfig:
     if killed:
         mode = MODE_OFF
     raw_subjects = _cs_get("connectors.x.reply.subjects", [])
+    from kazma_core.db.pg_helpers import store_errors
+    from kazma_core.x_api.jobs import current
     from kazma_core.x_api.reply_style import normalize_style
 
     style_errors: tuple[str, ...] = ()
@@ -591,7 +596,13 @@ def get_reply_config() -> ReplyConfig:
     except ValueError as exc:
         style_errors = (str(exc),)
         reply_style = normalize_style({})
+    try:
+        job, limit, revision = current()
+    except store_errors():
+        logger.warning("X job authority unavailable. Holding automatic replies.")
+        job, limit, revision = "", "draft", -1
     return ReplyConfig(
+        job=job, job_limit=limit, job_revision=revision,
         enabled=(not killed) and _as_bool(_cs_get("connectors.x.reply.enabled"), False),
         mode=mode,
         # Stored without '@', compared lowercased.

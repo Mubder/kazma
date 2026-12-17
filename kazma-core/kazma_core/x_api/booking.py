@@ -22,7 +22,10 @@ from __future__ import annotations
 
 import re
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from kazma_core.x_api.campaign import CampaignReview
 
 __all__ = ["book_x_post", "book_x_repost", "delete_x_post", "publish_x_post"]
 
@@ -94,6 +97,9 @@ def book_x_post(
     proposal_id: str = "",
     media_ids: list[str] | None = None,
     quote_tweet_id: str = "",
+    studio_review: tuple[str, str] | None = None,
+    expected_audience: str = "",
+    campaign_review: tuple[str, CampaignReview] | None = None,
 ) -> tuple[bool, dict[str, Any]]:
     """Validate + store a scheduled X post. Returns ``(ok, payload)``.
 
@@ -135,6 +141,9 @@ def book_x_post(
     return schedule(text=text, fire_at=fire_at, reply_to_id=reply_to_id or "", idempotency_key=idempotency_key,
                     metadata={"thread_id": thread_id, "delivery_target": delivery_target,
                               "tz": zone_name, "proposal_id": proposal_id,
+                              **({"studio_review": studio_review} if studio_review is not None else {}),
+                              **({"campaign_review": campaign_review} if campaign_review is not None else {}),
+                              **({"expected_audience": expected_audience} if expected_audience else {}),
                               **({"booker": booker} if booker else {}),
                               **({"media_ids": list(media_ids)} if media_ids else {}),
                               **({"quote_tweet_id": str(quote_tweet_id).strip()} if quote_tweet_id else {})})

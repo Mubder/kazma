@@ -33,6 +33,7 @@ function ok(name, cond, detail) {
 
 function load() {
   const sandbox = { console, setTimeout, clearTimeout, setInterval, clearInterval };
+  sandbox.kazmaGetJson = async () => null;  // base.html's read that answers null when it fails
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
   for (const f of MIXINS.concat(["settings.js"])) {
@@ -154,7 +155,8 @@ async function reportsFailure(component, key, method) {
 
 (async () => {
   const empty = { logs: { lines: [] }, backupList: { backups: [] }, platformUsers: { users: [] },
-    tenants: { tenants: [] }, emailAccounts: { accounts: [] }, pkg: { core: [], extras: [] } };
+    tenants: { tenants: [] }, emailAccounts: { accounts: [] }, pkg: { core: [], extras: [] },
+    xReplyLibraries: { libraries: [] } };
   for (const key of lists) {
     if (separate.has(key)) continue;
     const method = retries.get(key);

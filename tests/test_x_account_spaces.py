@@ -729,7 +729,8 @@ _X_ACCOUNT_ROUTES = (("POST", "/api/x/credentials"), ("POST", "/api/x/api-access
                      ("POST", "/api/x/disconnect"))
 #: What stays the admin's in every mode: the reply bot's policy and resuming
 #: X after a stop (continuing authority).
-_X_ADMINS = (("PUT", "/api/x/reply"), ("PUT", "/api/x/reply/qualification"), ("POST", "/api/x/resume"))
+_X_ADMINS = (("PUT", "/api/x/reply"), ("PUT", "/api/x/reply/qualification"), ("POST", "/api/x/resume"),
+             ("PUT", "/api/x/governance"))
 
 
 @pytest.mark.parametrize(("method", "path"), _X_ACCOUNT_ROUTES)

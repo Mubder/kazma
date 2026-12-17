@@ -191,10 +191,10 @@ STORES: dict[str, Store] = {
     "x_posts.db": Store(
         "the X post ledger: what was posted (duplicate and cap checks)", "bundle"),
     "x_scheduled.db": Store("scheduled X posts", "bundle"),
-    "x_replies.db": Store("the X auto-reply queue", "bundle"),
+    "x_replies.db": Store("the X auto-reply queue and later recipient protections", "bundle", newer_kept=True),
     "x_datasets.db": Store("X human annotation collections, recorded outcomes and split provenance", "bundle"),
     "x_audit.db": Store("the X API audit log", "bundle"),
-    "x_publications.db": Store("X publication operations, quota reservations, decisions and projection repairs", "bundle"),
+    "x_publications.db": Store("X publication operations, quota reservations, decisions, hold receipts and projection repairs", "bundle"),
     # ── control plane: decisions, secrets, permissions, evidence ───────
     "hitl_gates.db": Store(
         "approval decisions (the gate registry)", "bundle"),
@@ -356,10 +356,10 @@ RETENTION: dict[str, str] = {
                             "web searches",
     "x_posts.db": "kept: the duplicate and daily-cap checks read every post published",
     "x_scheduled.db": "kept: every scheduled post and its outcome (the daily and monthly caps count them)",
-    "x_replies.db": "kept: the auto-reply queue, one row per mention answered",
-    "x_datasets.db": "kept: the operator's annotation collections",
+    "x_replies.db": "closed reply content, history and notices by opt-in Space period on the X cycle. Keep deduplication, unresolved outcomes and suppression keys",
+    "x_datasets.db": "operator collections. Linked cases follow reply expiry on the hourly X cycle. Keep tuning exclusions",
     "x_audit.db": "kept: the X API audit log (purge_x_audit removes by age on request)",
-    "x_publications.db": "ended operations after 90 days, by the publication fire cycle (hourly)",
+    "x_publications.db": "ended operations after 90 days, media receipts at expiry (at most one day), hold receipts by purge_x_audit",
     "hitl_gates.db": "the gate retention sweep: decided gates after 90 days; a live one is kept",
     "run_incidents.db": "the run incident retention sweep",
     "thread_scopes.db": "kept while its chat is: one small row of ids per chat thread (no title, "
@@ -800,8 +800,10 @@ SPACE_RULES: dict[str, SpaceRule] = {
     "x_replies.db": SpaceRule(
         "row",
         content={
-            "x_replies": ("parent_text", "summon_text", "draft_text", "reason", "decision_json"),
+            "x_replies": ("parent_text", "summon_text", "draft_text", "reason", "decision_json", "recipient_json"),
             "x_reply_history": ("record_json",),
+            "x_reply_opt_outs": ("recipient",),
+            "x_reply_opt_out_events": ("recipient", "mention_id", "actor"),
             "x_notification_outbox": ("message",),
         },
         today="apart"),
@@ -815,6 +817,8 @@ SPACE_RULES: dict[str, SpaceRule] = {
         content={
             "x_operations": ("text", "reason", "metadata"),
             "x_operation_events": ("detail",),
+            "x_hold_receipts": ("operation_id", "policy_code", "stage"),
+            "x_media_receipts": ("digest", "alt_digest", "media_id"),
             "x_decisions": ("record",),
             "x_composers": ("content",),
             "x_composer_history": ("content",),
@@ -1139,7 +1143,7 @@ TOOL_WRITES: dict[str, Write] = {
     "x_post": Write(("external:x", "x_posts.db", "x_publications.db"), ("x_status",)),
     "x_delete_post": Write(("external:x", "x_posts.db", "x_publications.db"), ("x_status",)),
     "x_download_media": Write(("workspace",), ("file_list",)),
-    "x_upload_media": Write(("external:x",), ("x_api_read",)),
+    "x_upload_media": Write(("external:x", "x_publications.db"), ("x_api_read",)),
     "x_api_act": Write(("external:x",), ("x_api_read",)),
     "download_image": Write(("workspace",), ("file_list", "analyze_image")),
     "x_schedule_post": Write(("x_scheduled.db", "x_publications.db"), ("x_list_scheduled",)),

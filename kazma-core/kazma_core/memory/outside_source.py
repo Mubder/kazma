@@ -469,8 +469,8 @@ NOTE_WRITERS: dict[str, tuple[str, str]] = {
     "kazma-skills/kazma_skills/native/x_publisher/tools.py:x_draft_posts":
         ("stamped", "kazma-skills/kazma_skills/native/x_publisher/tools.py:x_draft_posts"),
     "kazma-ui/kazma_ui/x_api.py:x_generate":
-        ("declared", "X Studio's Generate: the person's own brief and the operator's policy and reference "
-                     "documents; saved with an empty stamp"),
+        ("declared", "X Studio's Generate stamps selected Knowledge passages and editorial notes as memory. A brief with "
+                     "only operator references has an empty stamp."),
     "kazma-core/kazma_core/agent/task_plan_tool.py:_act_create":
         ("stamped", "kazma-core/kazma_core/agent/task_plan_tool.py:_persist"),
     "kazma-core/kazma_core/agent/task_plan_tool.py:_act_block":

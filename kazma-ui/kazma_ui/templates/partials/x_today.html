@@ -1,0 +1,62 @@
+<section id="xs-panel-today" role="tabpanel" aria-labelledby="xs-tab-today" x-show="tab === 'today'" x-cloak>
+  <div class="card xs-card">
+    <div class="xs-actions">
+      <h2>{{ t('x_studio.briefing') }}</h2>
+      <button type="button" class="btn btn-secondary btn-sm" @click="loadBriefing()" :disabled="!!(loadStates.briefing && loadStates.briefing.loading)">{{ t('common.refresh') }}</button>
+    </div>
+    <p x-show="!!(loadStates.briefing && loadStates.briefing.loading)" x-cloak role="status">{{ t('common.loading') }}</p>
+    <template x-if="briefing && !loadStates.briefing.error">
+      <div>
+        <p class="xs-meta">{{ t('x_studio.day_scope') }} <bdi x-text="fmtWhen(briefing.as_of * 1000)"></bdi></p>
+        <div class="xs-totals">
+          {% for field in ['received', 'published', 'reposted', 'awaiting'] %}
+          <div class="card-nested">
+            <span class="xs-meta">{{ t('x_studio.day_' + field) }}</span>
+            <strong x-text="briefing.{{ field }}"></strong>
+          </div>
+          {% endfor %}
+        </div>
+        <div class="xs-actions">
+          <button type="button" class="btn btn-primary" @click="reviewInbox()">{{ t('x_studio.review_inbox') }}</button>
+          <button type="button" class="btn btn-secondary" @click="selectTab('studio')">{{ t('x_studio.composer') }}</button>
+        </div>
+        <h3>{{ t('x_studio.needs_attention') }}</h3>
+        <div class="xs-totals">
+          {% for field in ['escalations', 'overdue', 'uncertain', 'held'] %}
+          <div class="card-nested">
+            <span class="xs-meta">{{ t('x_studio.day_' + field) }}</span>
+            <strong :class="briefing.{{ field }} > 0 ? 'text-danger' : ''" x-text="briefing.{{ field }}"></strong>
+          </div>
+          {% endfor %}
+        </div>
+        <div class="notice tone-warning" x-show="briefing.uncertain" x-cloak>
+          {{ t('x_studio.no_match') }}
+          <button type="button" class="btn btn-secondary btn-sm" @click="openActivity()">{{ t('x_studio.publication_history') }}</button>
+        </div>
+        <template x-if="briefing.gaps.length">
+          <div>
+            <h3>{{ t('x_studio.knowledge_gaps') }}</h3>
+            <p class="xs-meta">{{ t('x_studio.gaps_hint') }}</p>
+            <template x-for="gap in briefing.gaps" :key="gap.subject_id">
+              <div class="xs-row">
+                <bdi translate="no" x-text="gap.subject_id"></bdi>
+                <strong x-text="gap.n"></strong>
+              </div>
+            </template>
+          </div>
+        </template>
+        <h3>{{ t('x_studio.next_day') }} <span class="badge badge-neutral" x-text="briefing.upcoming"></span></h3>
+        <p class="xs-meta" x-show="!briefing.upcoming" x-cloak>{{ t('x_studio.nothing_due') }}</p>
+        <template x-for="(post, index) in briefing.next_due" :key="index">
+          <div class="xs-row">
+            <div class="xs-body">
+              <span class="xs-meta"><bdi x-text="fmtWhen(post.due_at * 1000)"></bdi> · <bdi translate="no" x-text="post.account_id"></bdi></span>
+              <div class="txt" translate="no" :dir="textDir(post.text)" x-text="post.text"></div>
+            </div>
+          </div>
+        </template>
+        <button type="button" class="btn btn-secondary btn-sm" @click="openCalendar()">{{ t('x_studio.planner') }}</button>
+      </div>
+    </template>
+  </div>
+</section>

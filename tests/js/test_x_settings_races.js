@@ -3,6 +3,7 @@
 const assert = require('assert');
 const path = require('path');
 global.window = globalThis;
+global.t = key => key;
 global.showToast = () => {};
 require(path.join(__dirname, '../../kazma-ui/kazma_ui/static/js/settings_integrations.js'));
 (async () => {
@@ -25,5 +26,36 @@ require(path.join(__dirname, '../../kazma-ui/kazma_ui/static/js/settings_integra
   await testing;
   assert.strictEqual(page.xReplyModelResult.ok, false);
   assert(!page.xReplyModelResult.draft);
+  page.xReplyLoaded = true;
+  page.xReply.can_edit_subjects = true;
+  page.xReplySavedSignature = page.xReplySettingsSnapshot();
+  const original = page.xReply.trigger;
+  page.xReply.trigger = 'not part of this save';
+  page.xReplyAddSubject();
+  page.xReplySetTarget(page.xReply.subjects[0], 'الميناء');
+  let pending;
+  global.fetch = (path, request) => new Promise(done => {
+    assert.strictEqual(path, '/api/x/reply/subjects');
+    pending = JSON.parse(request.body);
+    assert.deepStrictEqual(Object.keys(pending).sort(), ['expected_revision', 'subjects']);
+    resolve = done;
+  });
+  const partial = page.saveXSubjectsOnly();
+  page.xReplySetTarget(page.xReply.subjects[0], 'a subsequent edit');
+  resolve({ ok: true, json: async () => ({ ok: true, settings_revision: 2, subjects: pending.subjects }) });
+  await partial;
+  assert.strictEqual(page.xReply.settings_revision, 2);
+  assert.strictEqual(page.xReply.subjects[0].target, 'a subsequent edit');
+  assert.strictEqual(page.xReplyPolicyBaseline[0].target, 'الميناء');
+  assert.strictEqual(JSON.parse(page.xReplySavedSignature).values.trigger, original);
+  assert.strictEqual(page.xReply.trigger, 'not part of this save');
+  assert(page.xReplyHasChanges());
+  page.xReply.can_edit_subjects = false;
+  let calls = 0;
+  global.fetch = () => { calls++; throw new Error('read-only user cannot save subjects'); };
+  const saved = page.xReply.settings_revision;
+  await page.saveXSubjectsOnly();
+  assert.strictEqual(page.xReply.settings_revision, saved);
+  assert.strictEqual(calls, 0);
   console.log('Delayed X settings saves preserve edits and model tests discard stale results.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

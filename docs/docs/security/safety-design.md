@@ -63,6 +63,23 @@ app the turn came from. A tool with no tier is treated as dangerous.
   window covers them, and their card offers "Approve once" only. A draft is
   published only after the person has seen it in an earlier turn, on a card
   that says it publishes.
+- **Review the destination on X.** The Studio composer confirms the account,
+  text, action, target, media IDs and schedule. Its reviewed posts and bookings
+  fail before reservation if the verified account or saved draft text changed.
+  Clients without a Studio review retain their existing approval contract.
+- **Uncertain publication.** A timeline match requires a separate operator
+  decision and a fresh check of the same post and operation version. Only
+  correlated successful receipts can repair a post automatically. A missing
+  result keeps the reservation and never triggers a resend.
+- **X controls.** An administrator can pause writes for the current space.
+  People whose X actions require another approver cannot authorize a post,
+  booking, reschedule, upload, thread, reply or remote deletion by clicking.
+  They can still cancel a booking or archive a local conversation.
+  Publication checks run before reservation, at dispatch and again before
+  HTTP writes. Saving uses a revision check. Earlier bookings require a fresh
+  schedule after a stop. Automatic replies also require the verified account's
+  written-permission attestation, a direct request and an eligible recipient.
+  A withdrawal is checked across the incoming batch and again at dispatch.
 - **Reading the web after reading untrusted text asks.** Once a turn has
   read outside text, a fetch of an address the person did not name and no
   search found asks first, so a page cannot quietly send your data to
