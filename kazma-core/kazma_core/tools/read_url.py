@@ -1743,6 +1743,28 @@ async def summarize_research_file(
 _DIGEST_BLOCK_EXTRA = 96
 
 
+#: The fewest and most characters a digest block gives its chunk.
+_DIGEST_PER_MIN, _DIGEST_PER_MAX = 80, 400
+#: The digest's own lines around its blocks, kept out of their room.
+_DIGEST_FRAME = 400
+
+
+def _digest_plan(n: int, out_cap: int) -> tuple[int, int]:
+    """``(blocks, characters per block)`` for a digest of *n* chunks under
+    *out_cap*: every chunk when each can have the smallest block, else as
+    many as fit; and never fewer than two blocks for two or more chunks, so
+    the first and the last are both read. The room was worked out from a
+    block's largest size and the count from its smallest: two chunks under
+    the smallest cap got one block, and the digest still said it had read
+    across the whole file."""
+    room = max(_DIGEST_PER_MIN, out_cap - _DIGEST_FRAME)
+    blocks = max(1, min(n, room // (_DIGEST_PER_MIN + _DIGEST_BLOCK_EXTRA)))
+    if n > 1:
+        blocks = max(2, blocks)
+    per = max(_DIGEST_PER_MIN // 2, min(_DIGEST_PER_MAX, room // blocks - _DIGEST_BLOCK_EXTRA))
+    return blocks, per
+
+
 def _spread_chunks(n: int, room: int) -> list[int]:
     """Which of *n* chunks a digest with *room* blocks visits: all when they
     fit, else *room* of them spaced evenly from the first to the last."""
@@ -1810,15 +1832,14 @@ async def digest_research_file(
     # trusted scaffolding in `header`/`footer`, never in here.
     parts: list[str] = []
 
-    # Budget per chunk for the digest body
-    per = max(80, min(400, out_cap // max(n, 1)))
-    used = 200  # the header's share, measured below
     # Chunks that fit the cap are visited across the WHOLE file, its first
     # and last included: walked from the front, a long file's digest ended
     # at the cap a few dozen chunks in and still said every chunk was
     # processed, so a correction near its end never reached the report.
+    blocks, per = _digest_plan(n, out_cap)
+    used = 200  # the header's share, measured below
     visited: list[int] = []
-    for i in _spread_chunks(n, max(1, (out_cap - 400) // (per + _DIGEST_BLOCK_EXTRA))):
+    for i in _spread_chunks(n, blocks):
         if used >= out_cap - 200:
             parts.append(f"\n… digest stopped before chunk {i}/{n - 1} (output cap).")
             break
@@ -1857,10 +1878,15 @@ async def digest_research_file(
         used += len(block) + 1
         visited.append(i)
 
-    # The header says what was read: how many chunks, and which when not all.
-    coverage_note = (f"chunks processed: {len(visited)} of {n}" if len(visited) == n else
-                     f"chunks processed: {len(visited)} of {n}, spread across the whole file "
-                     f"({_chunk_ranges(visited)}); the rest were not read into this digest")
+    # The header says what was read: how many chunks, and which when not
+    # all -- "spread across the whole file" only when the first and the last
+    # are among them, whatever ended the visit.
+    if len(visited) == n:
+        coverage_note = f"chunks processed: {n} of {n}"
+    else:
+        spread = ", spread across the whole file" if visited[:1] == [0] and visited[-1:] == [n - 1] else ""
+        coverage_note = (f"chunks processed: {len(visited)} of {n}{spread} "
+                         f"({_chunk_ranges(visited)}); the rest were not read into this digest")
     header: list[str] = [
         f"# Research digest of `{path}`",
         f"Source chars: {total} · {coverage_note} · output cap: {out_cap}",

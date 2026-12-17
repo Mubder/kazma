@@ -12,7 +12,7 @@ from __future__ import annotations
 import pytest
 
 from kazma_core.web_acquire.rank import rank_by_coverage, rank_urls
-from kazma_core.web_acquire.serp import extract_urls_from_search, trim_prose_url
+from kazma_core.web_acquire.serp import _trim_prose_url, extract_urls_from_search
 
 PLANET = "https://en.wikipedia.org/wiki/Mercury_(planet)"
 NESTED = "https://example.org/a_(b_(c))"
@@ -47,11 +47,33 @@ def test_prose_punctuation_is_trimmed_but_balanced_brackets_stay(prose, url):
     import re
 
     found = re.search(r"https?://\S+", prose).group(0)
-    assert trim_prose_url(found) == url
+    assert _trim_prose_url(found) == url
 
 
 def test_negative_control_the_old_trim_cut_the_closing_parenthesis():
     assert PLANET.rstrip(".,;:)") != PLANET
+
+
+@pytest.mark.parametrize(("text", "urls"), [
+    (f"For a primer see {PLANET}.", [PLANET]),
+    (f"Nested: {NESTED}, and more.", [NESTED]),
+    (f"(see {PLANET})", [PLANET]),
+    ("Read https://example.org/O'Brien, then stop.", ["https://example.org/O'Brien"]),
+    ("انظر https://ar.example.org/wiki/Mercury_(planet)، ثم توقف.", ["https://ar.example.org/wiki/Mercury_(planet)"]),
+    (f"«{PLANET}»؟", [PLANET]),
+    (f"[Mercury]({PLANET}) and [Venus](https://en.wikipedia.org/wiki/Venus).",
+     [PLANET, "https://en.wikipedia.org/wiki/Venus"]),
+])
+def test_plain_text_results_keep_their_exact_addresses(text, urls):
+    # Markdown with no **URL:** lines is read for any address: the fallback
+    # stopped at the first ")", so Mercury_(planet) was fetched as
+    # Mercury_(planet, before the trim could keep it.
+    assert extract_urls_from_search(text) == urls
+
+
+def test_negative_control_prose_punctuation_is_still_not_part_of_an_address():
+    assert extract_urls_from_search("Read https://example.org/page, then (https://example.org/b).") == [
+        "https://example.org/page", "https://example.org/b"]
 
 
 def _empty_page(query: str) -> str:

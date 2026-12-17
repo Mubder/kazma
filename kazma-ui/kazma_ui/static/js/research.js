@@ -24,6 +24,11 @@
     archived: '/api/research/sessions?limit=50&archived=true',
   };
   var olderCursor = { research: '', search: '', archived: '' };
+  // Whether "Show older" added rows to a list: the 15-second refresh asks
+  // for its first page again and keeps those rows behind it.
+  var olderLoaded = { research: false, search: false };
+  // The newest refresh asked for: an answer to an older one is ignored.
+  var loadSeq = 0;
   var currentId = null;
   var pollTimer = null;
   var liveSource = null;
@@ -355,12 +360,16 @@
       // Research runs and the chat's web searches are asked for apart: the
       // newest 30 rows held 26 chat searches (live 2026-10-31), and they were
       // listed first, above every report, as "session · done · 1 source".
+      var seq = ++loadSeq;
+      var shownSessions = allTasks.filter(isSessionTask);
+      var shownSearches = searchTasks.slice();
       Promise.all([
         readResults('/api/research/tasks?page=1&page_size=50&archived=false', 'tasks'),
         readResults('/api/research/papers?limit=50', 'papers'),
         readResults(OLDER_URLS.research, 'sessions'),
         readResults(OLDER_URLS.search, 'sessions'),
       ]).then(function (triple) {
+        if (seq !== loadSeq) return;  // a newer refresh has been asked for
         listIncomplete = triple.some(function (p) { return p.error; });
         warning('research-load-error', listIncomplete, 'research.ui.results_unavailable');
         var data = triple[0] || {};
@@ -392,13 +401,11 @@
             metadata: { kind: 'research_paper' },
           };
         });
-        var sessionTasks = (sessionsPayload.sessions || []).map(sessionTask);
+        var sessionTasks = withOlderKept('research', sessionsPayload, shownSessions);
         // Newest first, whatever made it: a deep run, a paper, a swarm task.
         allTasks = sessionTasks.concat(paperTasks).concat(data.tasks || []);
         allTasks.sort(function (a, b) { return startedAt(b) - startedAt(a); });
-        searchTasks = (searchesPayload.sessions || []).map(sessionTask);
-        olderCursor.research = sessionsPayload.next_cursor || '';
-        olderCursor.search = searchesPayload.next_cursor || '';
+        searchTasks = withOlderKept('search', searchesPayload, shownSearches);
         renderList(allTasks, searchTasks);
         populateCompareDropdowns(data.tasks || []);
 
@@ -422,11 +429,11 @@
           renderArchivedList(archivedTasks);
           return;
         }
-        var older = page.sessions.map(sessionTask);
-        if (list === 'search') searchTasks = searchTasks.concat(older);
+        olderLoaded[list] = true;
+        if (list === 'search') searchTasks = withoutListed(searchTasks, page.sessions.map(sessionTask));
         else {
           // Newest first among everything listed, papers and tasks included.
-          allTasks = allTasks.concat(older);
+          allTasks = withoutListed(allTasks, page.sessions.map(sessionTask));
           allTasks.sort(function (a, b) { return startedAt(b) - startedAt(a); });
         }
         renderList(allTasks, searchTasks);
@@ -1129,6 +1136,40 @@
   function startedAt(t) {
     var n = Date.parse(t.created_at || t.completed_at || '');
     return isNaN(n) ? 0 : n;
+  }
+
+  function isSessionTask(t) { return String((t && t.id) || '').indexOf('session:') === 0; }
+
+  // *listed* with each of *more* not already among them (by id) after them.
+  function withoutListed(listed, more) {
+    var ids = {};
+    listed.forEach(function (t) { ids[t.id] = true; });
+    return listed.concat(more.filter(function (t) { return !ids[t.id]; }));
+  }
+
+  // Whether *t* comes after *last* in a session list's own order: newest
+  // first by creation, then by id (research_session.page_sessions).
+  function listedAfter(t, last) {
+    var a = startedAt(t), b = startedAt(last);
+    return a < b || (a === b && String(t.id) < String(last.id));
+  }
+
+  // A session list from a refresh's first *payload*, with the rows "Show
+  // older" had added (*shown*) kept behind it: those that come after its
+  // last row. A row of the first page's own range that it no longer holds
+  // was deleted or archived, and goes. While older rows are kept, the
+  // list's cursor stays the one "Show older" reached; the refresh replaced
+  // both, and the older rows the person had just read vanished.
+  function withOlderKept(list, payload, shown) {
+    var fresh = (payload.sessions || []).map(sessionTask);
+    if (!olderLoaded[list] || payload.error || !payload.next_cursor || !fresh.length) {
+      olderLoaded[list] = false;
+      olderCursor[list] = payload.next_cursor || '';
+      return fresh;
+    }
+    var last = fresh[fresh.length - 1];
+    var kept = shown.filter(function (t) { return listedAfter(t, last); });
+    return withoutListed(fresh, kept);
   }
 
   // The chat's web searches are not research: each is the result list of

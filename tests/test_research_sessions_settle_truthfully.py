@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import threading
 from pathlib import Path
 
 import httpx
@@ -93,6 +94,46 @@ async def test_negative_control_a_restored_session_with_its_report_is_done(sessi
     final = await _settled(sess.id)
     assert final.status == "done" and final.report_path.endswith("report.md")
     assert (sessions / final.report_path).is_file()
+
+
+async def _word_run(sessions, monkeypatch, tmp_path):
+    made = tmp_path / "my document.docx"
+    made.write_bytes(b"PK\x03\x04 fixture docx")
+
+    async def word(title, sections, **kwargs):
+        return f"DOCX generated successfully.\n  Saved to: {made}"
+
+    install(monkeypatch, tmp_path, _pages(), SYNTHESIS, docx=word)
+    result, out = await run(TOPIC, export_docx=True)
+    assert (out / "report.docx").is_file(), result
+    job_id = re.search(r"\*\*Durable job:\*\* `([0-9a-f]{32})`", result).group(1)
+    return _interrupted_session(sessions, job_id), out
+
+
+@pytest.mark.asyncio
+async def test_a_lost_word_copy_never_hides_the_markdown_report(sessions, monkeypatch, tmp_path):
+    # Only the Word copy went: the report it was made from is intact and
+    # verified, yet the restored session pointed to no report at all.
+    sess, out = await _word_run(sessions, monkeypatch, tmp_path)
+    (out / "report.docx").unlink()
+    await rs.start_deep_research("", resume_session_id=sess.id)
+    final = await _settled(sess.id)
+    assert final.status == "partial", final.to_dict()
+    assert final.report_path.endswith("report.md") and (sessions / final.report_path).is_file()
+    assert "Word copy" in final.message and "missing or changed" in final.message
+    assert "Markdown report is intact" in final.message
+    assert final.meta.get("missing_outputs") == ["Word copy"]
+    assert "report.docx`" not in final.summary, "the summary names no file that is gone"
+
+
+@pytest.mark.asyncio
+async def test_negative_control_a_lost_report_still_points_to_nothing(sessions, monkeypatch, tmp_path):
+    sess, out = await _word_run(sessions, monkeypatch, tmp_path)
+    (out / "report.md").unlink()
+    await rs.start_deep_research("", resume_session_id=sess.id)
+    final = await _settled(sess.id)
+    assert final.status == "partial" and final.report_path == ""
+    assert final.meta.get("missing_outputs") == ["report"]
 
 
 async def _held_session(monkeypatch):
@@ -177,6 +218,164 @@ async def test_a_resume_refused_before_work_stays_resumable(sessions, monkeypatc
 
 async def _fetched(result):
     return result
+
+
+@pytest.mark.asyncio
+async def test_a_restart_before_the_job_existed_offers_a_resume_that_works(sessions, monkeypatch, tmp_path):
+    # Held before its durable job was made, the run was stopped by a restart:
+    # the session said "Resume it", and the resume refused ("no durable job").
+    from kazma_core.shutdown import reset_shutdown, signal_shutdown
+
+    install(monkeypatch, tmp_path, _pages(), SYNTHESIS)
+    entered, release = threading.Event(), threading.Event()
+
+    def held_scope():
+        entered.set()
+        release.wait(10)
+        return "fixed-fixture-scope"
+
+    monkeypatch.setattr(stages, "_scope_signature", held_scope)
+    sess = await rs.start_deep_research(TOPIC, depth="deep", max_sources=2)
+    assert await asyncio.to_thread(entered.wait, 10)
+    try:
+        signal_shutdown()
+        rs._RUNNING[sess.id].cancel()
+        await asyncio.sleep(0.02)
+        release.set()
+        stopped = await _settled(sess.id)
+    finally:
+        reset_shutdown()
+    assert stopped.status == "interrupted" and not stopped.meta.get("durable_job_id"), stopped.to_dict()
+    assert "before this research began" in stopped.message and "Resume it" in stopped.message
+    monkeypatch.setattr(stages, "_scope_signature", lambda: "fixed-fixture-scope")
+    # A resume refused before any work (the stack not ready) changes nothing:
+    # the session still did nothing, and stays resumable with the reason.
+    with monkeypatch.context() as patched:
+        patched.setattr("kazma_core.tools.research_readiness.research_readiness",
+                        lambda **kw: {"ready": False, "checks": []})
+        await rs.start_deep_research("", resume_session_id=sess.id)
+        refused = await _settled(sess.id)
+    assert refused.status == "interrupted", refused.to_dict()
+    assert "refused before any work started" in refused.message and not refused.meta.get("durable_job_id")
+    await rs.start_deep_research("", resume_session_id=sess.id)
+    resumed = await _settled(sess.id)
+    assert resumed.status in ("done", "partial") and resumed.report_path, resumed.to_dict()
+    assert resumed.meta.get("durable_job_id")
+
+
+@pytest.mark.asyncio
+async def test_negative_control_an_older_session_with_no_job_is_still_refused(sessions):
+    # A session from before durable jobs may have done work: nothing proves
+    # it unstarted, so it is never started again on its own.
+    sess = rs.create_session(TOPIC, meta=dict(workspace=str(sessions)))
+    rs.update_session(sess.id, status="interrupted", stage="interrupted")
+    with pytest.raises(rs.AcquisitionError, match="no durable job"):
+        await rs.start_deep_research("", resume_session_id=sess.id)
+
+
+async def _stopped_while_reading(sessions, monkeypatch, tmp_path):
+    """A run interrupted by a restart while it read its pages: ``(session,
+    job id, the pages)``."""
+    from kazma_core.shutdown import reset_shutdown, signal_shutdown
+    from kazma_core.tools import read_url
+
+    pages = {u: page(u, TEXT) for u in (f"https://solar-{n}.example/p" for n in range(6))}
+    install(monkeypatch, tmp_path, pages, SYNTHESIS)
+    busy = asyncio.Event()
+
+    async def blocked(url, **kwargs):
+        busy.set()
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(read_url, "fetch_result", blocked)
+    sess = await rs.start_deep_research(TOPIC, depth="deep", max_sources=2)
+    await asyncio.wait_for(busy.wait(), 12)
+    job_id = rs.get_session(sess.id).meta["durable_job_id"]
+    try:
+        signal_shutdown()
+        rs._RUNNING[sess.id].cancel()
+        stopped = await _settled(sess.id)
+    finally:
+        reset_shutdown()
+    assert stopped.status == "interrupted", stopped.to_dict()
+    monkeypatch.setattr(read_url, "fetch_result", lambda url, **kwargs: _fetched(pages[url]))
+    return sess, job_id
+
+
+@pytest.mark.asyncio
+async def test_negative_control_a_restart_after_the_job_began_resumes_that_job(sessions, monkeypatch, tmp_path):
+    from kazma_core.web_acquire import crawl_jobs
+
+    sess, job_id = await _stopped_while_reading(sessions, monkeypatch, tmp_path)
+    assert "outcome is unknown is never repeated" in rs.get_session(sess.id).message
+    assert crawl_jobs.inspect_jobs(job_id)["status"] == "interrupted"
+    await rs.start_deep_research("", resume_session_id=sess.id)
+    resumed = await _settled(sess.id)
+    assert resumed.status in ("done", "partial") and resumed.report_path
+    assert resumed.meta["durable_job_id"] == job_id
+
+
+def _refuse_storage(kind):
+    from kazma_core.web_acquire import artifact_storage
+    from kazma_core.web_acquire.result import AcquisitionError, FetchErrorCode
+
+    real = artifact_storage.reserve
+
+    async def refused(*args, **kwargs):
+        raise AcquisitionError(FetchErrorCode.LIMIT, "Temporary storage refusal")
+
+    async def full(*args, **kwargs):
+        with pytest.MonkeyPatch.context() as shrunk:
+            shrunk.setattr(artifact_storage, "_LIMIT", artifact_storage._RESERVATION - 1)  # shrank meanwhile
+            return await real(*args, **kwargs)
+
+    return refused if kind == "refused" else full
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["refused", "allowance"])
+async def test_a_refused_reservation_on_resume_keeps_the_session_resumable(sessions, monkeypatch, tmp_path, kind):
+    # Claimed, then refused its storage before any stage ran: the job went
+    # back to interrupted, and the session was closed as an error that no
+    # resume accepts.
+    from kazma_core.web_acquire import artifact_storage, crawl_jobs
+
+    sess, job_id = await _stopped_while_reading(sessions, monkeypatch, tmp_path)
+    with monkeypatch.context() as patched:
+        patched.setattr(artifact_storage, "reserve", _refuse_storage(kind))
+        await rs.start_deep_research("", resume_session_id=sess.id)
+        refused = await _settled(sess.id)
+    assert refused.status == "interrupted", refused.to_dict()
+    assert "refused before any work started" in refused.message
+    assert crawl_jobs.inspect_jobs(job_id)["status"] == "interrupted"
+    await rs.start_deep_research("", resume_session_id=sess.id)
+    resumed = await _settled(sess.id)
+    assert resumed.status in ("done", "partial") and resumed.report_path, resumed.to_dict()
+
+
+@pytest.mark.asyncio
+async def test_a_new_run_refused_its_reservation_can_be_resumed(sessions, monkeypatch, tmp_path):
+    from kazma_core.web_acquire import artifact_storage, crawl_jobs
+
+    install(monkeypatch, tmp_path, _pages(), SYNTHESIS)
+    with monkeypatch.context() as patched:
+        patched.setattr(artifact_storage, "reserve", _refuse_storage("refused"))
+        sess = await rs.start_deep_research(TOPIC, depth="deep", max_sources=2)
+        refused = await _settled(sess.id)
+    assert refused.status == "interrupted", refused.to_dict()
+    assert crawl_jobs.inspect_jobs(refused.meta["durable_job_id"])["status"] == "interrupted"
+    await rs.start_deep_research("", resume_session_id=sess.id)
+    assert (await _settled(sess.id)).status in ("done", "partial")
+
+
+@pytest.mark.asyncio
+async def test_negative_control_a_run_that_failed_for_good_ends_as_an_error(sessions, monkeypatch, tmp_path):
+    # Too few sources: the job failed, so the session ends, never resumable.
+    install(monkeypatch, tmp_path, {"https://solar-a.example/a": page("https://solar-a.example/a", TEXT)},
+            SYNTHESIS)
+    sess = await rs.start_deep_research(TOPIC, depth="deep", max_sources=2)
+    final = await _settled(sess.id)
+    assert final.status == "error" and "only 1 sources acquired" in final.error
 
 
 def _frames(body: str) -> list[dict]:

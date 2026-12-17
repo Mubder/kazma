@@ -9,7 +9,13 @@ list and the pipeline log's discovery and failure lines, so an unread link
 
 * a page's identity is its address as read (the final address after
   redirects, when the backend established it: :func:`page_identity`); two
-  requested addresses that reached one page are one source;
+  requested addresses that reached one page are one source. Two different
+  final addresses are two pages: a host, a trailing slash or a query can
+  name another document, and only a redirect seen by the fetch is evidence
+  that two addresses name one. Both sides of a comparison -- the address a
+  citation writes and the address read -- are read by the one rule for the
+  text of an address (an escaped or typographic apostrophe or quote, Arabic
+  written escaped or as letters);
 * every cited link and source file in the body is checked against the run's
   manifest of sources read (:class:`ReadSource`): a page not among them is
   flagged ``not_read``; a passage whose words the page's material (what the
@@ -27,10 +33,11 @@ from __future__ import annotations
 
 import logging
 import re
+import unicodedata
 from dataclasses import dataclass, field
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import unquote, urlsplit, urlunsplit
 
-from kazma_core.web_acquire.serp import trim_prose_url
+from kazma_core.web_acquire.serp import urls_in_prose
 
 __all__ = [
     "CitationReview",
@@ -44,9 +51,18 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
-#: A link in running text; its sentence punctuation comes off after
-#: (``trim_prose_url``), its balanced brackets stay.
-_URL_IN_TEXT = re.compile(r"https?://[^\s<>\"'`]+", re.I)
+#: An address in running text, only to take it out of a passage's words
+#: (the addresses themselves are read by ``serp.urls_in_prose``).
+_URL_IN_TEXT = re.compile(r"https?://[^\s<>\"`]+", re.I)
+#: Typographic apostrophes and quotes, as their plain marks: a model curls
+#: the apostrophe of ``/O'Brien`` in the address it cites.
+_PLAIN_MARKS = str.maketrans({
+    "‘": "'", "’": "'", "‛": "'", "ʼ": "'", "′": "'",
+    "“": '"', "”": '"', "„": '"', "‟": '"', "″": '"',
+})
+#: An escape that names a separator (``/ ? # & = + ;``) or the escape mark
+#: itself: decoded, it would change what the address names, so it stays.
+_STRUCTURAL_ESCAPE = re.compile(r"(%(?:2[3568BbFf]|3[BbDdFf]))")
 #: A source file a passage may cite instead of a link.
 _SOURCE_FILE = re.compile(r"(?<![\w-])(?:digest-)?(src-\d+)\.md\b")
 #: Where a section ends: the next second-level heading or a rule.
@@ -59,35 +75,63 @@ _EXCERPT = 120
 
 
 def urls_in_text(text: str) -> list[str]:
-    """The links in *text*, in order, each without the punctuation that ends
-    its sentence and with its own balanced brackets."""
+    """The links in *text*, in order, each exactly as written: a Markdown
+    link's destination whole, a bare address with its interior apostrophes
+    and balanced brackets, without the punctuation that ends its sentence
+    (``serp.urls_in_prose``, the one reader of addresses in prose)."""
+    return urls_in_prose(text)
+
+
+def _address_text(text: str) -> str:
+    """The one normal form of an address's text, for both sides of every
+    comparison: escapes decoded (a separator's kept), compatibility forms
+    composed (Arabic presentation forms are their letters) and typographic
+    apostrophes and quotes plain."""
+    pieces = _STRUCTURAL_ESCAPE.split(text or "")
     out: list[str] = []
-    for match in _URL_IN_TEXT.finditer(text or ""):
-        url = trim_prose_url(match.group(0))
-        if len(url) > len("https://"):
-            out.append(url)
-    return out
+    for index, piece in enumerate(pieces):
+        if index % 2:
+            out.append(piece.upper())  # a kept escape, its hex in one case
+            continue
+        try:
+            piece = unquote(piece, encoding="utf-8", errors="strict")
+        except UnicodeDecodeError:
+            pass  # not text in UTF-8: compared as written
+        out.append(unicodedata.normalize("NFKC", piece).translate(_PLAIN_MARKS))
+    return "".join(out)
+
+
+def _host(name: str) -> str:
+    host = unicodedata.normalize("NFKC", name or "").lower()
+    if host.isascii():
+        return host
+    try:
+        return host.encode("idna").decode("ascii")  # an Arabic host as its DNS name
+    except UnicodeError:
+        return host
 
 
 def page_identity(url: str) -> str:
-    """The page an address names, for comparing two addresses: scheme and
-    host in lower case, no default port, no fragment, no trailing slash on a
-    path. The query stays (it can name another page)."""
-    raw = trim_prose_url(url or "")
+    """The page an address names, for comparing two exact addresses: the
+    scheme and host in lower case (a host in its DNS form), no default port,
+    no fragment, an empty path as ``/``, and the path and query in their
+    normal text (:func:`_address_text`). Nothing else is merged: ``www.``, a
+    trailing slash and the query can each name another page, and the run
+    has no evidence that they do not. Prose punctuation is the reader's to
+    take off (:func:`urls_in_text`), never this rule's: a receipt's address
+    is exact."""
+    raw = (url or "").strip()
     try:
         parts = urlsplit(raw)
-    except ValueError:
-        return raw.casefold()
-    scheme = parts.scheme.lower()
-    host = (parts.hostname or "").lower().removeprefix("www.")
-    try:
         port = parts.port
     except ValueError:
-        port = None
+        return _address_text(raw).casefold()
+    scheme = parts.scheme.lower()
+    host = _host(parts.hostname or "")
     if port is not None and (scheme, port) not in (("http", 80), ("https", 443)):
         host = f"{host}:{port}"
-    path = parts.path.rstrip("/") if parts.path not in ("", "/") else ""
-    return urlunsplit((scheme, host, path, parts.query, ""))
+    path = parts.path or ("/" if host else "")
+    return urlunsplit((scheme, host, _address_text(path), _address_text(parts.query), ""))
 
 
 def _sources_heading() -> re.Pattern[str]:

@@ -125,6 +125,10 @@ class _PipelineJob:
         self.job, self.root, self.directory = job, root, directory
         self.signature, self.finished = signature, False
         self.ambiguous_sources = set()
+        #: Whether this attempt dispatched a stage of its own (a stage
+        #: restored from the journal is not new work): a refusal before one
+        #: changed nothing, and the job stays as resumable as it was.
+        self.began = False
 
     def checked(self, path):
         target = Path(path)
@@ -205,6 +209,7 @@ class _PipelineJob:
                 raise AcquisitionError(FetchErrorCode.POLICY,
                     f'Research stage {key} is {previous["status"]}; automatic replay refused. Inspect the durable job before starting a new run.')
             return decode(await crawl_jobs.call(self.restore, previous))
+        self.began = True
         try:
             result = await action()
             payload = json.dumps(encode(result), ensure_ascii=False, allow_nan=False)
@@ -309,18 +314,37 @@ async def pipeline_job(topic, root, options, *, resume_job_id=None):
 class OutputsNotRestored(AcquisitionError):
     """A finished run's summary is intact but a file it names is missing or
     changed: the summary is kept (``summary``), the run is never restored as
-    complete pointing to a file that is not there."""
+    complete pointing to a file that is not there. *missing* names each lost
+    output (``report``, ``Word copy``): what was not lost still stands -- a
+    lost Word copy took the verified Markdown report's path with it."""
 
     def __init__(self, summary, missing):
+        if 'report' in missing:
+            advice = 'The summary is kept; start a new run to make the report again.'
+        else:
+            advice = 'The Markdown report is intact; export it to Word again from the Research page.'
         super().__init__(FetchErrorCode.STORAGE,
             'The research finished, but its saved ' + ' and '.join(missing) + ' is missing or changed since. '
-            'The summary is kept; start a new run to make the report again.')
-        self.summary, self.missing = summary, missing
+            + advice)
+        self.summary, self.missing = summary, list(missing)
 
 
 #: The outputs a finished run's summary names, by the stage that published
-#: each: restored only when every one still matches what was published.
-_NAMED_OUTPUTS = (('report-publication', 'report'), ('docx-export', 'Word copy'))
+#: each and the summary's line that names it: restored only when every one
+#: still matches what was published.
+_NAMED_OUTPUTS = (('report-publication', 'report', 'Report'), ('docx-export', 'Word copy', 'DOCX'))
+
+
+def without_lost_outputs(summary, missing):
+    """*summary* with the line naming each lost output (``**Report:**
+    `path` ``) saying it is gone instead: it names no file that is not
+    there."""
+    lost = {f'**{label}:** `' for _stage, name, label in _NAMED_OUTPUTS if name in missing}
+    lines = []
+    for line in (summary or '').split('\n'):
+        mark = next((mark for mark in lost if line.startswith(mark) and line.rstrip().endswith('`')), None)
+        lines.append(mark.removesuffix(' `') + ' missing or changed since the run' if mark else line)
+    return '\n'.join(lines)
 
 
 def completed_summary(job_id, root):
@@ -350,7 +374,7 @@ def completed_summary(job_id, root):
     if result.startswith('Error:'):
         return result  # a failed run names no output
     missing = []
-    for stage, name in _NAMED_OUTPUTS:
+    for stage, name, _label in _NAMED_OUTPUTS:
         published = effects.get(stage)
         if stage == 'docx-export' and (published is None or not published.get('files')):
             continue  # no Word copy was made: nothing of it to check
