@@ -300,7 +300,7 @@ async def start(*, subject: str, seats: list[Any], max_rounds: int = 0, cap_usd:
         prices = await _seat_prices(chosen)
     except SeatRefused as exc:
         raise CouncilRefused("seat_refused", exc.code, why=exc.code) from exc
-    reserve_usd, reserve_tokens = spend.close_reserve(prices, prompts.close_prompt_bound())
+    reserve_usd, reserve_tokens = spend.close_reserve(prices, prompts.close_prompt_bound(), [m for _p, m in chosen])
     if usd <= reserve_usd or tokens <= reserve_tokens:
         raise CouncilRefused("cap_too_low", need_usd=round(reserve_usd, 4), need_tokens=reserve_tokens)
     council_id = "c" + uuid.uuid4().hex[:12]

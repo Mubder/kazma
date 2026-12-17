@@ -142,7 +142,8 @@ def estimate_choice(refs: list[str], all_refs: list[str], *, subject: str = "") 
             continue
         other = [r for r in refs if r != ref] if ref in refs else refs + [ref]
         adds[ref] = round(abs(float(base["usd"]) - float(total(other, 3)["usd"]) if other else base["usd"]), 4)
-    reserve_usd, reserve_tokens = spend.close_reserve([price(r) for r in refs], prompts.close_prompt_bound())
+    reserve_usd, reserve_tokens = spend.close_reserve([price(r) for r in refs], prompts.close_prompt_bound(),
+                                                      [split(r, names)[1] for r in refs])
     return {
         "rounds": {str(n): total(refs, n) if refs else base for n in ROUNDS_SHOWN},
         "close_reserve": {"usd": round(reserve_usd, 4), "tokens": reserve_tokens},

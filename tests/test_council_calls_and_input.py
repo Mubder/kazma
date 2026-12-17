@@ -10,6 +10,8 @@ checked before anything is resolved.
   keeps its cut-answer retry; the bound does not reach a concurrent call
   on the same client).
 * ``start`` counts the seats it is sent before it resolves any of them.
+* A model known to bill its thinking outside its output limit is held for
+  that thinking too, in each call and in the closing's share.
 """
 
 from __future__ import annotations
@@ -199,3 +201,21 @@ def test_control_start_resolves_a_council_of_two(monkeypatch):
         return cid
 
     assert _run(go()).startswith("c")
+
+
+# ── What a reservation assumes ──
+
+
+def test_a_model_that_bills_thinking_outside_its_limit_is_held_for_it():
+    price = spend.Price(1.0, 2.0)
+    assert spend.thinking_outside("deepseek-reasoner") == 32_768
+    assert spend.thinking_outside("deepseek-chat") == 0 and spend.thinking_outside("gpt-5.1") == 0
+    plain, plain_tokens = spend.reservation(price, 1000, spend.FULL_MAX_TOKENS)
+    thinker, tokens = spend.reservation(price, 1000, spend.FULL_MAX_TOKENS,
+                                        thinks_outside=spend.thinking_outside("deepseek-reasoner"))
+    assert tokens == plain_tokens + 32_768
+    assert thinker == pytest.approx(plain + 32_768 * 2.0 / 1e6)
+    # The closing's share holds it too, seat by seat.
+    keep_plain, _t = spend.close_reserve([price, price], 5000, ["deepseek-chat", "gpt-5.1"])
+    keep_think, _t = spend.close_reserve([price, price], 5000, ["deepseek-reasoner", "gpt-5.1"])
+    assert keep_think == pytest.approx(keep_plain + 32_768 * 2.0 / 1e6)

@@ -6,9 +6,21 @@ each call reserves, and what a call cost. Pure arithmetic.
   full turn; older rounds summarised; Arabic about a third more tokens.
   The real cost can be half of it or double.
 * A reservation is the worst case of one call: its prompt counted at two
-  characters a token (more than any language Kazma speaks needs) and the
-  most it may write. It is taken before the call is sent and released when
-  the call is settled (``council.store.begin_turn``).
+  characters a token and the most it may write. It is taken before the
+  call is sent and released when the call is settled
+  (``council.store.begin_turn``). What it assumes, and what happens where
+  an assumption fails:
+
+  - two characters a token. Current tokenizers need fewer tokens than that
+    for English and Arabic alike; one that falls back to bytes for Arabic
+    letters (two bytes each) can bill up to four times the prompt's share;
+  - thinking inside the output limit (``max_tokens``), as most providers
+    count it. A model known to bill its thinking outside the limit is held
+    for that too (:data:`THINKING_OUTSIDE`).
+
+  Where a provider still bills more than the reservation, the store counts
+  what it reports, and when that eats the closing's share the council
+  pauses and says so (``overrun``).
 * The closing's share is held back from the start: every seat's final view,
   its prompt bounded by ``council.prompts`` (:func:`close_reserve`).
 * A model with no known price is held by tokens only; any total that
@@ -23,8 +35,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 __all__ = ["CLOSE_MAX_TOKENS", "DEFAULT_CAP_TOKENS", "DEFAULT_CAP_USD", "DIRECT_MAX_TOKENS",
-           "FULL_MAX_TOKENS", "MAX_CAP_TOKENS", "MAX_CAP_USD", "Price", "close_reserve", "cost_of",
-           "estimate", "reservation"]
+           "FULL_MAX_TOKENS", "MAX_CAP_TOKENS", "MAX_CAP_USD", "THINKING_OUTSIDE", "Price", "close_reserve",
+           "cost_of", "estimate", "reservation", "thinking_outside"]
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +52,13 @@ MAX_CAP_TOKENS = 5_000_000
 FULL_MAX_TOKENS = 4096
 DIRECT_MAX_TOKENS = 3072
 CLOSE_MAX_TOKENS = 1536
+
+#: Models known to bill their thinking outside the output limit they are
+#: sent, by a mark in the model id, and the most thinking each may bill:
+#: DeepSeek's reasoner documented its chain of thought outside
+#: ``max_tokens``, up to 32K tokens. A seat of such a model reserves that
+#: much more output on every call, and the closing's share holds it too.
+THINKING_OUTSIDE: tuple[tuple[str, int], ...] = (("deepseek-reasoner", 32_768),)
 
 #: The plan's per-turn assumptions, in tokens.
 _ANSWER_OUT = 550 + 250 + 1200
@@ -70,19 +89,32 @@ def cost_of(price: Price | None, tokens_in: int, tokens_out: int) -> float | Non
     return (max(0, tokens_in) * price.input_per_1m + max(0, tokens_out) * price.output_per_1m) / 1_000_000
 
 
-def reservation(price: Price | None, prompt_chars: int, max_tokens: int) -> tuple[float, int]:
+def thinking_outside(model: str) -> int:
+    """The most thinking *model* may bill beyond its output limit, in
+    tokens: 0 unless it is one :data:`THINKING_OUTSIDE` names."""
+    model = str(model or "").lower()
+    return max((tokens for mark, tokens in THINKING_OUTSIDE if mark in model), default=0)
+
+
+def reservation(price: Price | None, prompt_chars: int, max_tokens: int, *,
+                thinks_outside: int = 0) -> tuple[float, int]:
     """A call's worst case: ``(dollars, tokens)``. Dollars are 0 for a model
-    with no known price: it is held by its tokens."""
-    tokens_in, tokens_out = _worst_tokens(prompt_chars), int(max_tokens)
+    with no known price: it is held by its tokens. *thinks_outside*: the
+    thinking the model may bill beyond *max_tokens* (:func:`thinking_outside`)."""
+    tokens_in, tokens_out = _worst_tokens(prompt_chars), int(max_tokens) + max(0, int(thinks_outside))
     usd = cost_of(price, tokens_in, tokens_out)
     return (usd or 0.0), tokens_in + tokens_out
 
 
-def close_reserve(prices: Sequence[Price | None], close_prompt_chars: int) -> tuple[float, int]:
-    """What the closing may cost: every seat's final view at its worst."""
+def close_reserve(prices: Sequence[Price | None], close_prompt_chars: int,
+                  models: Sequence[str] | None = None) -> tuple[float, int]:
+    """What the closing may cost: every seat's final view at its worst
+    (*models*, beside *prices*, for the thinking a model bills outside its
+    limit)."""
     usd, tokens = 0.0, 0
-    for price in prices:
-        u, t = reservation(price, close_prompt_chars, CLOSE_MAX_TOKENS)
+    for i, price in enumerate(prices):
+        model = models[i] if models is not None and i < len(models) else ""
+        u, t = reservation(price, close_prompt_chars, CLOSE_MAX_TOKENS, thinks_outside=thinking_outside(model))
         usd += u
         tokens += t
     return usd, tokens
