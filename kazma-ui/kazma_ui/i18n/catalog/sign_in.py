@@ -129,7 +129,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "access.refused.unavailable": {
         "en": "Kazma cannot check Cloudflare's pass right now. Try again in a minute.",
-        "ar": "لا يستطيع كاظمه التحقق من تصريح Cloudflare الآن. حاول مرة أخرى بعد دقيقة.",
+        "ar": "لا تستطيع كاظمه التحقق من تصريح Cloudflare الآن. حاول مرة أخرى بعد دقيقة.",
     },
     "access.refused.no_email": {
         "en": "Your account has no email to check Cloudflare's pass with. Ask the admin to set it on People.",
@@ -150,11 +150,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "There is no valid pass from Cloudflare on this page, so only the owner can sign in here. Everyone "
               "else opens Kazma at its public address.",
         "ar": "لا يوجد تصريح صالح من Cloudflare في هذه الصفحة، لذلك لا يستطيع تسجيل الدخول هنا إلا المالك. "
-              "يفتح غيره كاظمه على عنوانه العام.",
+              "يفتح غيره كاظمه على عنوانها العام.",
     },
     "access.login_unavailable": {
         "en": "Kazma cannot check Cloudflare's pass right now, so only the owner can sign in. Try again in a minute.",
-        "ar": "لا يستطيع كاظمه التحقق من تصريح Cloudflare الآن، لذلك لا يستطيع تسجيل الدخول إلا المالك. "
+        "ar": "لا تستطيع كاظمه التحقق من تصريح Cloudflare الآن، لذلك لا يستطيع تسجيل الدخول إلا المالك. "
               "حاول مرة أخرى بعد دقيقة.",
     },
     "invite.err_pass_other_person": {
@@ -169,7 +169,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "invite.err_pass_unavailable": {
         "en": "Kazma cannot check Cloudflare's pass right now. Open the link again in a minute.",
-        "ar": "لا يستطيع كاظمه التحقق من تصريح Cloudflare الآن. افتح الرابط مرة أخرى بعد دقيقة.",
+        "ar": "لا تستطيع كاظمه التحقق من تصريح Cloudflare الآن. افتح الرابط مرة أخرى بعد دقيقة.",
     },
     "invite.cloudflare_sign_out": {"en": "Sign out of Cloudflare", "ar": "تسجيل الخروج من Cloudflare"},
 
@@ -179,8 +179,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "For a Kazma behind Cloudflare Access. Kazma checks the signed pass Cloudflare sends with each request "
               "and answers a member only when it names their own email. It signs nobody in. Your own sign-in never "
               "depends on it.",
-        "ar": "لكاظمه خلف Cloudflare Access. يتحقق كاظمه من التصريح الموقّع الذي ترسله Cloudflare مع كل طلب، ولا "
-              "يجيب العضو إلا إذا حمل التصريح بريده هو. لا يسجّل دخول أحد، ولا يعتمد عليه تسجيل دخولك أنت.",
+        "ar": "لكاظمه خلف Cloudflare Access. تتحقق كاظمه من التصريح الموقّع الذي ترسله Cloudflare مع كل طلب، ولا "
+              "تجيب العضو إلا إذا حمل التصريح بريده هو. لا يسجّل دخول أحد، ولا يعتمد عليه تسجيل دخولك أنت.",
     },
     "access.team": {"en": "Team address", "ar": "عنوان الفريق"},
     "access.audience": {"en": "Application Audience (AUD) tag", "ar": "وسم جمهور التطبيق (AUD)"},
@@ -323,7 +323,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "sign_in.err_no_password": {
         "en": "Your account has no password of its own, so Kazma cannot ask for it. Ask the admin to set one "
               "(People, Reset password).",
-        "ar": "ليس لحسابك كلمة مرور خاصة به، فلا يستطيع كاظمه طلبها. اطلب من المسؤول تعيين واحدة "
+        "ar": "ليس لحسابك كلمة مرور خاصة به، فلا تستطيع كاظمه طلبها. اطلب من المسؤول تعيين واحدة "
               "(الأشخاص، إعادة تعيين كلمة المرور).",
     },
     "sign_in.reset_chat_apps": {
@@ -423,7 +423,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
               "With an email, Kazma sends it from your connected mail account, and they must set up a second factor "
               "to join. Without one, send the link yourself; it is shown once.",
         "ar": "رابط يُنشئ حسابًا واحدًا ثم يتوقف عن العمل، وينتهي بعد عدد الساعات الذي تختاره (72 كحد أقصى). "
-              "مع بريد إلكتروني، يرسله كاظمه من حساب بريدك المتصل، ويلزم المدعوَّ إعداد عامل تحقق ثانٍ للانضمام. "
+              "مع بريد إلكتروني، ترسله كاظمه من حساب بريدك المتصل، ويلزم المدعوَّ إعداد عامل تحقق ثانٍ للانضمام. "
               "ومن دونه، أرسل الرابط بنفسك؛ يظهر مرة واحدة.",
     },
     "sign_in.invite_email": {"en": "Their email (optional)", "ar": "بريده الإلكتروني (اختياري)"},
@@ -434,7 +434,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "sign_in.resend_title": {"en": "Send this invitation again?", "ar": "إعادة إرسال هذه الدعوة؟"},
     "sign_in.resend_confirm": {
         "en": "Kazma emails a new link to {email}. The links sent before stop working.",
-        "ar": "يرسل كاظمه رابطًا جديدًا إلى {email}، وتتوقف الروابط السابقة عن العمل.",
+        "ar": "ترسل كاظمه رابطًا جديدًا إلى {email}، وتتوقف الروابط السابقة عن العمل.",
     },
     "sign_in.revoke_of": {"en": "Revoke the invitation for {who}", "ar": "إلغاء الدعوة الموجّهة إلى {who}"},
     "sign_in.mail_sent_now": {"en": "The invitation was sent to {email}.", "ar": "أُرسلت الدعوة إلى {email}."},
@@ -453,7 +453,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "sign_in.mail_unknown": {"en": "The email may not have arrived", "ar": "ربما لم تصل الرسالة"},
     "sign_in.mail_why_no_public_address": {
         "en": "Kazma does not know its public address: set KAZMA_PUBLIC_URL to the https address people open.",
-        "ar": "لا يعرف كاظمه عنوانه العام: اضبط KAZMA_PUBLIC_URL على عنوان https الذي يفتحه الناس.",
+        "ar": "لا تعرف كاظمه عنوانها العام: اضبط KAZMA_PUBLIC_URL على عنوان https الذي يفتحه الناس.",
     },
     "sign_in.mail_why_not_connected": {
         "en": "No mail account is connected (Settings, Email).",
@@ -480,7 +480,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "sign_in.err_mail_in_progress": {"en": "Its email is being sent now.", "ar": "يجري إرسال رسالتها الآن."},
     "sign_in.err_invite_session_only": {
         "en": "Kazma sends mail for you only from your own sign-in, never with the install's secret or a token.",
-        "ar": "لا يرسل كاظمه بريدًا عنك إلا من تسجيل دخولك أنت، لا بسرّ التثبيت ولا برمز.",
+        "ar": "لا ترسل كاظمه بريدًا عنك إلا من تسجيل دخولك أنت، لا بسرّ التثبيت ولا برمز.",
     },
     "sign_in.people_email": {"en": "Email:", "ar": "البريد الإلكتروني:"},
     "sign_in.people_no_email": {"en": "None", "ar": "لا يوجد"},
