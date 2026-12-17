@@ -328,6 +328,12 @@ class KnowledgeIndex:
         # given library_id and reused thereafter.
         self._vector_stores: dict[str, VectorStore] = {}
         self._persist_dir = _vector_dir_for(self._store)
+        #: Chunks a repair pass found missing their vector and had no time
+        #: left to embed, ``(characters, library, chunk id)``, with the
+        #: library each was found in: the next pass embeds them before it
+        #: measures again (:meth:`backfill_vectors`).
+        self._carried: list[tuple[int, str, str]] = []
+        self._carried_generations: dict[str, str] = {}
 
     @property
     def store(self) -> KnowledgeStore:
@@ -1194,7 +1200,11 @@ class KnowledgeIndex:
         a slow scan of the same old libraries used to take every pass's
         budget while a newer library missing every vector was never reached,
         and the pass then claimed every chunk had its vector. A library not
-        measured this pass is counted in ``unmeasured``. An embedder that
+        measured this pass is counted in ``unmeasured``. What a pass found
+        missing and had no time left to embed is carried to the next one
+        (at most :data:`_CARRY_MAX` chunks), which embeds it before it
+        measures again: one library whose scan alone outlasted the budget
+        found its missing chunks every pass and embedded none. An embedder that
         makes no vector for any chunk of a batch fails that library for the
         pass (``not_embedded`` counts the chunks): it used to return empty
         vectors, the pass counted nothing as wrong, and the library read
@@ -1210,8 +1220,24 @@ class KnowledgeIndex:
                                   "coverage": {}, "identity": "", "graphs_rebuilt": 0, "text_removed": 0,
                                   "breadths_changed": 0, "unmeasured": 0, "not_embedded": 0}
         stores: dict[str, VectorStore] = {}
+        pins: dict[str, Any] = {}  # the embedder each library was measured against
         identities: dict[str, str] = {}
         store_ids: dict[str, str] = {}
+        #: The library each id named when it was measured: its vectors are
+        #: written only while it still exists (``writing_copies``).
+        generations: dict[str, str] = {}
+        gone: set[str] = set()  # deleted while the pass ran: nothing of it is recorded
+        settled: set[tuple[str, str]] = set()  # in a batch embedded whole, or no longer a chunk
+        vanished: set[tuple[str, str]] = set()  # no longer a chunk: nothing to embed
+        ctx = {"report": report, "stores": stores, "pins": pins, "identities": identities,
+               "generations": generations, "gone": gone, "settled": settled, "vanished": vanished,
+               "step": step}
+        # First what the last pass found and had no time to embed, each for
+        # the library it was found in (a library made again since is not it).
+        carried, self._carried = self._carried, []
+        generations.update(self._carried_generations)
+        self._carried_generations = {}
+        carried_done = self._embed_found(carried, deadline, ctx)
         todo: list[tuple[int, str, str]] = []  # (characters, library, chunk id)
         order = self._store.libraries_by_last_check()
         for position, library_id in enumerate(order):
@@ -1220,6 +1246,9 @@ class KnowledgeIndex:
                 report["unmeasured"] = len(order) - position
                 break
             try:
+                made = self._store.library_generation(library_id)
+                if made is None:
+                    continue  # deleted since the list was read
                 vs = self._vector_store_for(library_id)
                 if not vs.available:
                     report["unavailable"] = True
@@ -1228,7 +1257,10 @@ class KnowledgeIndex:
                     self._store.set_vector_status(library_id, identity="", chunks=chunks, covered=0,
                                                   state="unavailable")
                     continue
-                identity = vs.identity
+                pin = vs.pin()
+                if pin is None:
+                    continue  # let go between the two reads: the next pass measures it
+                identity = pin.identity
                 report["identity"] = identity
                 report["libraries"] += 1
                 # A collection made with Chroma's sparser defaults, or one
@@ -1248,12 +1280,15 @@ class KnowledgeIndex:
                 # embedded twice (harmless), never taken for a retired one.
                 tags = vs.models()
                 sizes = self._store.active_chunk_sizes(library_id)
-                report["removed"] += vs.delete_many(sorted(set(tags) - set(sizes)))
+                report["removed"] += self._remove_unheld_vectors(library_id, sorted(set(tags) - set(sizes)))
                 current = {cid for cid, made_by in tags.items() if made_by == identity}
                 covered = len(current & set(sizes))
                 todo += [(sizes[cid], library_id, cid) for cid in set(sizes) - current]
                 stores[library_id] = vs
+                pins[library_id] = pin
                 identities[library_id] = identity
+                generations[library_id] = made
+                gone.discard(library_id)  # measured as it is now: what was carried for another is not it
                 store_ids[library_id] = vs.store_id
                 report["coverage"][library_id] = [covered, len(sizes)]
             except Exception as exc:
@@ -1262,43 +1297,21 @@ class KnowledgeIndex:
                 logger.warning("[knowledge] meaning-vector repair of library %s failed: %s",
                                library_id, exc)
         todo.sort()
-        report["missing"] = len(todo)
-        for start in range(0, len(todo), step):
-            if time.monotonic() >= deadline:
-                report["complete"] = False
-                break
-            by_library: dict[str, list[str]] = {}
-            for _size, library_id, chunk_id in todo[start:start + step]:
-                if library_id not in report["failed"]:
-                    by_library.setdefault(library_id, []).append(chunk_id)
-            for library_id, chunk_ids in by_library.items():
-                try:
-                    rows = self._store.get_chunks_by_ids(chunk_ids)
-                    docs = [
-                        (chunk_id, row.get("content") or "",
-                         self._chunk_vector_metadata(library_id, row, identities[library_id]))
-                        for chunk_id, row in rows.items()
-                    ]
-                    done = stores[library_id].index_many(docs)
-                except Exception as exc:
-                    report["failed"][library_id] = f"{type(exc).__name__}: {exc}"[:300]
-                    report["complete"] = False
-                    logger.warning("[knowledge] embedding chunks of library %s failed: %s",
-                                   library_id, exc)
-                    continue
-                report["embedded"] += done
-                report["missing"] -= done
-                report["coverage"][library_id][0] += done
-                asked = sum(1 for _i, text, _m in docs if text)
-                if asked and not done:
-                    # The embedder answered with nothing (a model that will
-                    # not load, a remote endpoint refusing): a failure of
-                    # the pass, never a backlog that waits for good.
-                    report["failed"][library_id] = f"the embedder made no vector for {asked} chunk(s)"
-                    report["not_embedded"] += asked
-                    report["complete"] = False
-                    logger.warning("[knowledge] the embedder made no vector for %d chunk(s) of library %s",
-                                   asked, library_id)
+        reached = self._embed_found(todo, deadline, ctx)
+        # What is still missing: counted, and carried to the next pass (a
+        # batch the embedder made part of is carried whole: making a vector
+        # again is harmless).
+        found = {(library_id, chunk_id): size for size, library_id, chunk_id in (*carried, *todo)
+                 if library_id not in gone}
+        report["missing"] = max(0, len(found) - report["embedded"] - len(vanished & found.keys()))
+        if carried_done < len(carried) or reached < len(todo):
+            report["complete"] = False
+        self._carried = sorted((size, library_id, chunk_id) for (library_id, chunk_id), size in found.items()
+                               if (library_id, chunk_id) not in settled)[:_CARRY_MAX]
+        self._carried_generations = {library_id: generations[library_id]
+                                     for _size, library_id, _cid in self._carried if library_id in generations}
+        for library_id in gone:
+            report["coverage"].pop(library_id, None)
         for library_id, (covered, chunks) in report["coverage"].items():
             failed = report["failed"].get(library_id, "")
             state = "failed" if failed else "ok" if covered >= chunks else "rebuilding"
@@ -1333,6 +1346,66 @@ class KnowledgeIndex:
         elif was_unavailable and not report["unavailable"] and report["libraries"]:
             logger.warning("[knowledge] meaning search is available again")
         return report
+
+    def _embed_found(self, todo: list[tuple[int, str, str]], deadline: float, ctx: dict[str, Any]) -> int:
+        """Embed *todo* (``(characters, library, chunk id)``) batch by batch
+        until *deadline*, each library's chunks with the embedder pinned for
+        it and only while it is still the library they were found in
+        (``writing_copies``); returns how many items it reached. A library
+        carried from an earlier pass, not measured in this one, is opened
+        here."""
+        report, gone, step = ctx["report"], ctx["gone"], ctx["step"]
+        for start in range(0, len(todo), step):
+            if time.monotonic() >= deadline:
+                return start
+            by_library: dict[str, list[str]] = {}
+            for _size, library_id, chunk_id in todo[start:start + step]:
+                if library_id not in report["failed"] and library_id not in gone:
+                    by_library.setdefault(library_id, []).append(chunk_id)
+            for library_id, chunk_ids in by_library.items():
+                if library_id not in ctx["pins"]:
+                    vs = self._vector_store_for(library_id)
+                    pin = vs.pin() if vs.available else None
+                    if pin is None or library_id not in ctx["generations"]:
+                        continue  # unavailable now: found again when it is back
+                    ctx["stores"][library_id], ctx["pins"][library_id] = vs, pin
+                    ctx["identities"][library_id] = pin.identity
+                try:
+                    rows = self._store.get_chunks_by_ids(chunk_ids)
+                    ctx["vanished"].update((library_id, cid) for cid in chunk_ids if cid not in rows)
+                    ctx["settled"].update(ctx["vanished"])
+                    docs = [
+                        (chunk_id, row.get("content") or "",
+                         self._chunk_vector_metadata(library_id, row, ctx["identities"][library_id]))
+                        for chunk_id, row in rows.items()
+                    ]
+                    with self._store.writing_copies(library_id, ctx["generations"][library_id]):
+                        done = ctx["stores"][library_id].index_many(docs, pin=ctx["pins"][library_id])
+                except KnowledgeLibraryGone:
+                    gone.add(library_id)  # deleted, or made again, while the pass ran
+                    continue
+                except Exception as exc:
+                    report["failed"][library_id] = f"{type(exc).__name__}: {exc}"[:300]
+                    report["complete"] = False
+                    logger.warning("[knowledge] embedding chunks of library %s failed: %s",
+                                   library_id, exc)
+                    continue
+                report["embedded"] += done
+                if library_id in report["coverage"]:
+                    report["coverage"][library_id][0] += done
+                if done == len(docs):
+                    ctx["settled"].update((library_id, chunk_id) for chunk_id, _t, _m in docs)
+                asked = sum(1 for _i, text, _m in docs if text)
+                if asked and not done:
+                    # The embedder answered with nothing (a model that will
+                    # not load, a remote endpoint refusing): a failure of
+                    # the pass, never a backlog that waits for good.
+                    report["failed"][library_id] = f"the embedder made no vector for {asked} chunk(s)"
+                    report["not_embedded"] += asked
+                    report["complete"] = False
+                    logger.warning("[knowledge] the embedder made no vector for %d chunk(s) of library %s",
+                                   asked, library_id)
+        return len(todo)
 
     @staticmethod
     def _chunk_vector_metadata(library_id: str, chunk: dict[str, Any],
@@ -1402,6 +1475,9 @@ _ALERT_AFTER_PASSES = 3
 #: The share of a repair pass's budget measuring libraries may take; the
 #: rest is kept for embedding what was found missing.
 _SCAN_SHARE = 0.5
+#: The most chunks a repair pass carries to the next one, found missing and
+#: not embedded for want of time (``KnowledgeIndex.backfill_vectors``).
+_CARRY_MAX = 5000
 _SWEEP: dict[str, Any] = {"report": None, "unavailable": False, "bad_passes": 0, "at": None}
 _SWEEP_LOCK = threading.Lock()
 
