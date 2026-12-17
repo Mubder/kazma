@@ -210,6 +210,76 @@ async def test_pages_waiting_to_be_confirmed_gone_never_take_the_whole_window(jo
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("cap", [1, 2, 3, 4])
+async def test_every_held_page_is_asked_within_the_bound_whatever_the_cap(journal, site, monkeypatch, cap):
+    """Discovery fills a small cap every time. A quarter of the cap a refresh
+    still goes, on average, to the held pages discovery did not keep (one
+    refresh in four at a cap of one), least recently asked first: each of
+    H such pages is asked within ceil(4 * H / cap) refreshes."""
+    import math
+
+    _hold(site, [B, C])
+    site.listed = [A] + [SEED + f"new-{n}" for n in range(cap - 1)]
+    site.answers[B] = _status(404)  # recorded, and waits for a later crawl to confirm it
+    site.answers[C] = _status(410)
+    monkeypatch.setenv("KAZMA_KB_MAX_PAGES", str(cap))
+    rounds = []
+    for n in range(math.ceil(4 * 2 / cap)):
+        await _crawl(site, "refresh", f"refresh-{n}")
+        assert len(site.asked) <= cap  # the owner's cap is the crawl's total, every time
+        rounds.append(list(site.asked))
+    asked = {url for row in rounds for url in row}
+    assert {B, C} <= asked
+    assert C not in site.store.list_source_urls("docs")
+    assert A in asked  # the control: discovery's pages still get their turns
+
+
+@pytest.mark.asyncio
+async def test_a_page_whose_removal_keeps_failing_never_holds_the_only_slot(journal, site, monkeypatch):
+    """A removal the store keeps refusing is asked about again in its turn
+    (never forgotten), and never takes the one slot from every other page."""
+    from kazma_core.stores import knowledge_ingest as ki
+
+    _hold(site, [B, C])
+    site.listed = [A] + [SEED + f"new-{n}" for n in range(3)]
+    site.answers[B] = _status(410)
+
+    def refused(*a, **k):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(ki, "_REMOVAL_RETRY_WAITS", (0, 0))
+    monkeypatch.setattr(site.store, "page_gone", refused)
+    monkeypatch.setenv("KAZMA_KB_MAX_PAGES", "4")  # one slot a refresh for held pages
+    rounds = []
+    for n in range(3):
+        projection = await _crawl(site, "refresh", f"refresh-{n}")
+        rounds.append([url for url in site.asked if url in (B, C)])
+        if B in site.asked:
+            assert _outcomes(projection)[B] == ("failed", "removal_failed")
+    assert rounds == [[B], [C], [B]]  # C gets its turn; B is tried again in its own
+
+
+@pytest.mark.asyncio
+async def test_a_removal_due_for_confirmation_comes_before_the_least_recently_asked(journal, site, monkeypatch):
+    """Half the slots, rounded down, go first to pages whose 404 a crawl can
+    now confirm: their old text leaves without waiting for a whole round."""
+    from datetime import UTC, datetime, timedelta
+
+    from kazma_core.stores import knowledge_ingest as ki
+
+    monkeypatch.setattr(ki, "_REVISIT_MAX", 2)
+    others = [SEED + "older-1", SEED + "older-2"]
+    _hold(site, others + [B])
+    site.store.page_gone("docs", B, 404, now=datetime.now(UTC) - timedelta(hours=2))
+    site.store.mark_checked("docs", B)  # asked most recently of the three
+    site.answers[B] = _status(404)
+    site.listed = [A]
+    await _crawl(site, "refresh", "refresh-1")
+    assert B in site.asked and others[0] in site.asked and others[1] not in site.asked
+    assert B not in site.store.list_source_urls("docs")  # confirmed gone
+
+
+@pytest.mark.asyncio
 async def test_a_refresh_keeps_to_the_page_cap(journal, site, monkeypatch):
     _hold(site, [SEED + f"held-{n}" for n in range(5)])
     site.listed = [A]

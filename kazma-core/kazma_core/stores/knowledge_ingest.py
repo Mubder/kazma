@@ -62,7 +62,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator
 from urllib.parse import urljoin, urlparse
 
-from kazma_core.stores.knowledge import get_knowledge_store
+from kazma_core.stores.knowledge import HeldPage, get_knowledge_store
 from kazma_core.stores.knowledge_chunker import chunk_markdown_doc, chunk_to_dict
 from kazma_core.stores.knowledge_index import get_knowledge_index
 from kazma_core.http_tls import shared_ssl_context
@@ -1959,10 +1959,9 @@ async def preview_site(seed_url: str, *, scope: str | None = None) -> dict[str, 
 #: page without a query string does not count (2026-11-13).
 _QUERY_VARIANTS_PER_PATH = 5
 #: Pages a refresh asks the site for again beyond what discovery found, at
-#: most: the library's own pages, those waiting to be confirmed gone first,
-#: then the ones asked about least recently (``web_pages_due``). They count
-#: against the crawl's page cap with the pages discovery found
-#: (:func:`_revisit_share`).
+#: most: the library's own pages, the ones asked about least recently first
+#: (``web_pages_due``). They count against the crawl's page cap with the
+#: pages discovery found (:func:`_revisit_turns`).
 _REVISIT_MAX = 200
 
 
@@ -2004,38 +2003,55 @@ def _cap_query_variants(urls: list[str]) -> tuple[list[str], int]:
     return kept, len(urls) - len(kept)
 
 
-def _revisit_share(page_cap: int, discovered: int) -> int:
+def _revisit_turns(store: Any, library_id: str, page_cap: int, discovered: int) -> int:
     """How much of a refresh's page cap goes to asking for pages the library
     holds that discovery did not keep: what discovery leaves of the cap, and
-    at least a quarter of it when discovery fills it (so a site whose sitemap
-    fills the cap still has its removed pages checked, a few each refresh),
-    never more than :data:`_REVISIT_MAX`. The cap is the crawl's total: a
-    refresh never asks for more pages than the owner allowed."""
-    return max(0, min(_REVISIT_MAX, max(page_cap - discovered, page_cap // 4)))
+    a quarter of it when discovery fills it -- a fraction a refresh when the
+    cap is under four, carried over (``KnowledgeStore.take_revisit_turns``):
+    one refresh in four at a cap of one, one in two at a cap of two. Never
+    more than :data:`_REVISIT_MAX` nor the cap: the cap is the crawl's total,
+    and a refresh never asks for more pages than the owner allowed.
+
+    With least recently asked first (:func:`_pages_to_revisit`), each of the
+    H held pages in scope that discovery does not keep is asked within
+    ceil(4 * H / cap) refreshes when discovery fills a cap of up to four,
+    and within ceil(H / ceil(r / 2)) refreshes of r turns each above it.
+    A store that cannot keep the carried part costs it (a WARNING), never
+    the crawl. Blocking (SQLite): through ``crawl_jobs.call``."""
+    import sqlite3
+
+    earned = max(page_cap - discovered, page_cap / 4)
+    most = min(_REVISIT_MAX, page_cap)
+    try:
+        return store.take_revisit_turns(library_id, earned, most=most)
+    except (sqlite3.Error, OSError) as exc:
+        logger.warning("[kb_ingest] the held-page turns of library %s were not carried over (%s)",
+                       library_id, type(exc).__name__)
+        return max(0, min(most, int(earned)))
 
 
 def _pages_to_revisit(store: Any, library_id: str, seed_url: str, scope_mode: str,
                       discovered: list[str], room: int) -> list[str]:
     """Up to *room* pages the library holds that are not in *discovered*,
-    inside the crawl's scope, that a refresh asks the site for again. Pages
-    waiting to be confirmed gone come first but take at most half of the
-    room, so pages never asked about still get their turn; then the pages
-    asked about least recently. Blocking (SQLite): through ``crawl_jobs.call``."""
+    inside the crawl's scope, that a refresh asks the site for again: the
+    ones asked about least recently. Pages whose 404 a crawl can now confirm
+    (``HeldPage.due``) go first but take at most half of the room, rounded
+    down, so at least half of every refresh's turns -- the only one, when
+    there is one -- go least recently asked first, and a page every crawl
+    fails to settle never holds them: each ask moves it to the back
+    (``_note_checked``). Blocking (SQLite): through ``crawl_jobs.call``."""
     if room <= 0:
         return []
     known = {_canonical_page_url(url) or url for url in discovered}
-    waiting: list[str] = []
-    others: list[str] = []
-    for url, confirming in store.web_pages_due(library_id):
-        key = _canonical_page_url(url) or url
-        if key in known or not _in_scope(seed_url, url, scope_mode):
+    held: list[HeldPage] = []
+    for page in store.web_pages_due(library_id):
+        key = _canonical_page_url(page.url) or page.url
+        if key in known or not _in_scope(seed_url, page.url, scope_mode):
             continue
         known.add(key)
-        (waiting if confirming else others).append(url)
-    first = waiting[:(room + 1) // 2]
-    rest = others[:room - len(first)]
-    first += waiting[len(first):len(first) + room - len(first) - len(rest)]
-    return first + rest
+        held.append(page)
+    first = [page.url for page in held if page.due][:room // 2]
+    return first + [page.url for page in held if page.url not in first][:room - len(first)]
 
 
 #: Waits before a removal the store refused is tried again in the same
@@ -2243,7 +2259,7 @@ async def _new_frontier(checkpoint, store, library_id: str, seed_url: str, scope
         # page the site removed is seen even when it left the sitemap; only
         # the site's answer for it takes it out (page_gone). They share the
         # page cap with what discovery found: the cap is the crawl's total.
-        share = _revisit_share(page_cap, len(pages))
+        share = await call(_revisit_turns, store, library_id, page_cap, len(pages))
         revisits = await call(_pages_to_revisit, store, library_id, seed_url, scope_mode,
                               pages[:page_cap - share], share)
     kept = pages[:page_cap - len(revisits)]
@@ -2544,6 +2560,8 @@ async def _ingest_site_impl(
                 break
             if not await call(checkpoint.begin_page, url):
                 continue
+            # Asked now, whatever the answer: the next refresh moves on.
+            await call(_note_checked, store, library_id, url)
             yield ProgressUpdate(
                 phase="fetch",
                 discovered=len(pages), fetched=fetched, ingested=chunks_new,
@@ -2591,7 +2609,6 @@ async def _ingest_site_impl(
                         continue
                     excluded += 1
                     await call(checkpoint.end_page, url, error=reason, excluded=True, reason=page_reason)
-                    await call(_note_checked, store, library_id, url)
                     yield ProgressUpdate(
                         phase="fetch", discovered=len(pages), fetched=fetched, ingested=chunks_new,
                         skipped=chunks_skipped, failed=failed, excluded=excluded, removed=removed,
@@ -2603,7 +2620,6 @@ async def _ingest_site_impl(
                 if text is None or status == "error":
                     failed += 1
                     refused = await _record_failed_page(checkpoint, result, url, reason, streak)
-                    await call(_note_checked, store, library_id, url)  # asked; the site did not answer
                     yield ProgressUpdate(
                         phase="fetch",
                         discovered=len(pages), fetched=fetched, ingested=chunks_new,

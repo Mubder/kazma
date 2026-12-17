@@ -53,9 +53,9 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
 from kazma_core.config_store import apply_sqlite_pragmas
@@ -63,6 +63,7 @@ from kazma_core.db.fts5_purge import drop_deleted_rows
 
 __all__ = [
     "KB_FOLD_VERSION",
+    "HeldPage",
     "KnowledgeKeywordSearchFailed",
     "KnowledgeLibraryGone",
     "KnowledgeLibraryLimit",
@@ -106,6 +107,19 @@ class KnowledgeUrlRefused(ValueError):
 
 class KnowledgeLibraryGone(LookupError):
     """The library a write names does not exist (deleted while a crawl ran)."""
+
+
+class HeldPage(NamedTuple):
+    """A web page a library holds, as a refresh weighs asking the site for
+    it again (``KnowledgeStore.web_pages_due``)."""
+
+    url: str
+    #: When a crawl last asked the site for it (or stored it), ISO time.
+    asked_at: str
+    #: A 404 is recorded and waits for a later crawl to confirm it.
+    waiting: bool
+    #: ... and a crawl now can: the first 404 is old enough.
+    due: bool
 
 
 class KnowledgeKeywordSearchFailed(RuntimeError):
@@ -730,6 +744,9 @@ class KnowledgeStore:
                 # The scope the owner chose for this library's crawls, which
                 # its refreshes keep ('' = Kazma's default).
                 ("crawl_scope", "TEXT NOT NULL DEFAULT ''"),
+                # The part of a held-page check its refreshes have earned and
+                # not yet taken (under one: ``take_revisit_turns``).
+                ("revisit_credit", "REAL NOT NULL DEFAULT 0"),
             ),
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_kl_tenant ON knowledge_libraries(tenant_id)")
@@ -1094,6 +1111,32 @@ class KnowledgeStore:
             self._get_conn().execute(
                 "UPDATE knowledge_libraries SET crawl_scope = ? WHERE id = ?", (scope, library_id))
 
+    def take_revisit_turns(self, library_id: str, earned: float, *, most: int) -> int:
+        """How many held pages this refresh of *library_id* asks the site for
+        again: what it *earned* (a share of its page cap, which may be a
+        fraction) added to what earlier refreshes earned and did not take,
+        whole turns only, at most *most*. The fraction left is kept for the
+        next refresh, so a cap too small for one turn a refresh still gives
+        one every few refreshes. 0 for a library that is gone."""
+        with self._lock:
+            conn = self._get_conn()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute("SELECT revisit_credit FROM knowledge_libraries WHERE id = ?",
+                                   (library_id,)).fetchone()
+                if row is None:
+                    conn.execute("COMMIT")
+                    return 0
+                total = max(0.0, float(row[0] or 0.0)) + max(0.0, float(earned))
+                whole = int(total)
+                conn.execute("UPDATE knowledge_libraries SET revisit_credit = ? WHERE id = ?",
+                             (total - whole, library_id))
+                conn.execute("COMMIT")
+            finally:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+        return max(0, min(whole, int(most)))
+
     def get_library_for_tenant(
         self, library_id: str, tenant_id: str
     ) -> dict[str, Any] | None:
@@ -1378,31 +1421,38 @@ class KnowledgeStore:
     def web_page_urls(self, library_id: str, *, limit: int | None = None) -> list[str]:
         """The web pages a library holds (not Documents), in the order a
         refresh revisits them (:meth:`web_pages_due`)."""
-        urls = [url for url, _waiting in self.web_pages_due(library_id)]
+        urls = [page.url for page in self.web_pages_due(library_id)]
         return urls if limit is None else urls[:max(0, int(limit))]
 
-    def web_pages_due(self, library_id: str) -> list[tuple[str, bool]]:
-        """The web pages a library holds (not Documents), with whether each
-        waits for a crawl to confirm it gone: those first (oldest record
-        first), then every other page by when a crawl last asked the site
-        for it -- never asked since it was stored counts from its storing --
-        so each refresh moves on to the pages it asked about least recently.
-        Ordered by storing time alone, every refresh asked for the same
-        oldest pages and a removed page past them was never asked about."""
+    def web_pages_due(self, library_id: str, *, now: datetime | None = None) -> list[HeldPage]:
+        """The web pages a library holds (not Documents), the one a crawl
+        asked the site about least recently first -- never asked since it
+        was stored counts from its storing, a 404 a crawl recorded from that
+        answer -- so each refresh moves on to the pages it asked about least
+        recently. Ordered by storing time alone, every refresh asked for the
+        same oldest pages and a removed page past them was never asked
+        about; with the pages waiting to confirm a 404 always first, one
+        that kept failing took every turn. Each says whether it waits to be
+        confirmed gone, and whether a crawl now can (``due``: its first 404
+        is :data:`_GONE_CONFIRM_S` old)."""
+        cutoff = ((now or datetime.now(UTC)) - timedelta(seconds=_GONE_CONFIRM_S)).isoformat()
         with self._lock:
             conn = self._get_conn()
             rows = conn.execute(
-                """SELECT c.source_url, MAX(COALESCE(c.checked_at, c.created_at)) AS asked_at, g.gone_since
+                """SELECT c.source_url,
+                          MAX(MAX(COALESCE(c.checked_at, c.created_at)), COALESCE(g.last_seen, '')) AS asked_at,
+                          g.gone_since
                    FROM knowledge_chunks c
                    LEFT JOIN knowledge_pages_gone g
                      ON g.library_id = c.library_id AND g.source_url = c.source_url
                    WHERE c.library_id = ? AND c.document_id IS NULL AND c.source_url != ''
                      AND c.active = 1 AND c.tombstoned = 0
                    GROUP BY c.source_url
-                   ORDER BY (g.gone_since IS NULL), g.gone_since, asked_at, c.source_url""",
+                   ORDER BY asked_at, c.source_url""",
                 (library_id,),
             ).fetchall()
-        return [(str(r[0]), r[2] is not None) for r in rows if _is_web_url(str(r[0]))]
+        return [HeldPage(str(r[0]), str(r[1]), r[2] is not None, r[2] is not None and str(r[2]) <= cutoff)
+                for r in rows if _is_web_url(str(r[0]))]
 
     def mark_checked(self, library_id: str, source_url: str, *, now: datetime | None = None) -> None:
         """Record that a crawl asked the site for this web page just now
