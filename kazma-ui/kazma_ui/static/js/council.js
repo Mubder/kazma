@@ -140,6 +140,7 @@
       stopListening();
       if (S.id === id) location.hash = '';
     });
+    es.addEventListener('ended', function () { stopListening(); });
     window.__kazmaEventSources = window.__kazmaEventSources || [];
     window.__kazmaEventSources.push(es);
     S.es = es;

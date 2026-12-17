@@ -134,6 +134,7 @@ Every line below describes that setup.
 | Workers created on demand from templates — none need registering first | Shipped | `swarm/autoscaler.py` |
 | Circuit breakers, retries, timeouts and output checks per worker | Shipped | `swarm/reliability.py` |
 | Durable multi-step runs through Temporal | Opt-in | `swarm/durable_temporal.py` |
+| A council: two to nine models discuss one subject in rounds after a blind opening, you write as the tenth seat; each seat bound to its exact model, a spending cap reserved per call, points worked out by code and marked not proven (stage 1: no web or sources) | Shipped | [Council](docs/guide/council.md), `/council` |
 
 ## Automation and connected accounts
 

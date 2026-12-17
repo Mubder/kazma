@@ -33,6 +33,7 @@ const sidebars = {
         'guide/document-rendering',
         'guide/api-and-extension-points',
         'guide/swarm-orchestration',
+        'guide/council',
         'guide/memory-and-rag',
         'guide/memory-best-path',
         'guide/time-travel-and-replay',

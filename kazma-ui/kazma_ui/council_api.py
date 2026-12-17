@@ -158,6 +158,10 @@ def create_council_router(templates: Jinja2Templates) -> APIRouter:
                     if int(state["rev"]) > rev or rev == 0:
                         rev = int(state["rev"])
                         yield sse_frame("state", state, id=rev)
+                    if state["council"]["status"] in ("done", "cancelled", "failed"):
+                        # Nothing more will change but a delete: the page stops listening.
+                        yield sse_frame("ended", {"id": council_id, "rev": rev})
+                        return
                     if await request.is_disconnected():
                         return
                     try:

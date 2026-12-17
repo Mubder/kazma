@@ -400,3 +400,86 @@ def test_nothing_from_a_council_reaches_memory_or_lessons(monkeypatch):
     before, after = _run(go())
     changed = {k for k in after if before.get(k) != after[k]}
     assert changed and all(Path(k).name.startswith("council.db") for k in changed), sorted(changed)
+
+
+# ── The person's seat, languages, thinking ──────────────────────────────
+
+
+def test_the_persons_words_reach_the_next_speaker_and_interrupt_nobody(monkeypatch):
+    world = make_world(monkeypatch, 3)
+    said = {}
+
+    async def speak_once(client, kind, round_no):
+        if kind == "full" and round_no == 2 and not said:
+            from kazma_core.spaces.scope import require_scope
+
+            s = require_scope()
+            cid = next(iter(engine._DRIVERS))
+            said["msg"] = await asyncio.to_thread(store.add_me_message, s.space_id, s.asker, cid,
+                                                  text="Patients call twenty times a day.", to="all", author=s.asker)
+
+    world.before_answer = speak_once
+
+    async def go():
+        cid = await _start(world)
+        return await wait_for(cid, ("done",))
+
+    state = _run(go())
+    assert not [m for m in state["messages"] if m["state"] == "cut"], "a speaker was interrupted"
+    seq = said["msg"]["seq"]
+    later = [m for m in state["messages"] if m["kind"] in ("full", "short") and int(m["read_up_to"]) >= seq]
+    assert later, "nobody read the person's words"
+    readers = {c["model"] for c in world.calls if "Patients call twenty times a day." in c["messages"][-1]["content"]}
+    assert readers, "the words never reached a model"
+
+
+def test_a_direct_question_is_answered_by_that_seat_alone_outside_the_round(monkeypatch):
+    world = make_world(monkeypatch, 3)
+    world.scripts[("model-1", "direct", 0)] = "Direct answer from B."
+
+    async def go():
+        cid = await _start(world)
+        state = await wait_for(cid, ("done",))
+        # Asked after it finished: refused as ended. Ask a paused one instead.
+        cid2 = await _start(world)
+        await engine.stop(cid2)
+        await engine.say(cid2, "What would change your mind?", to="B")
+        return state, await wait_for(cid2, ("paused",))
+
+    _first, state = _run(go())
+    question = next(m for m in state["messages"] if m["kind"] == "me")
+    answer = next(m for m in state["messages"] if m["kind"] == "direct")
+    assert answer["seat"] == "B" and answer["addressed_to"] == question["id"] and answer["state"] == "done"
+    assert answer["text"] == "Direct answer from B."
+    assert state["council"]["status"] == "paused"  # it answered, and the council stayed paused
+    asked = [c for c in world.calls if kind_of(c["messages"])[0] == "direct"]
+    assert len(asked) == 1 and asked[0]["model"] == "model-1"
+
+
+def test_an_arabic_council_reads_its_rules_in_arabic(monkeypatch):
+    world = make_world(monkeypatch, 2)
+
+    async def go():
+        cid = await engine.start(subject="هل ننقل حجز المرضى إلى خدمة سحابية؟", seats=seats_of(world, 2),
+                                 max_rounds=3)
+        return await wait_for(cid, ("done",))
+
+    state = _run(go())
+    assert state["council"]["language"] == "ar"
+    assert all("اكتب بالعربية" in c["messages"][0]["content"] for c in world.calls)
+    # The scripted answers are English: each is labelled, never hidden.
+    assert any("wrong_language" in m["note"] for m in state["messages"] if m["state"] == "done")
+
+
+@pytest.mark.parametrize("shown", [False, True])
+def test_thinking_is_kept_only_while_show_thinking_is_on(monkeypatch, shown):
+    world = make_world(monkeypatch, 2)
+    monkeypatch.setattr(engine, "_thinking_shown", lambda: shown)
+
+    async def go():
+        cid = await _start(world, 2)
+        return await wait_for(cid, ("done",))
+
+    stored = _run(go())  # the rows themselves, not the page's view of them
+    kept = [m["thinking"] for m in stored["messages"] if m["seat"] and m["state"] == "done"]
+    assert kept and all(bool(t) == shown for t in kept)

@@ -61,7 +61,7 @@ def options(account: str | None) -> dict[str, Any]:
     no_key = []
     for p in registry.list_providers():
         name = str(p.get("name") or "")
-        if not name or name in offered_providers or not p.get("enabled", True):
+        if not name or name in offered_providers:
             continue
         try:
             if credentials_problem(registry, p) is not None:
