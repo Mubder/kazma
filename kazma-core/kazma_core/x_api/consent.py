@@ -12,17 +12,32 @@ logger = logging.getLogger(__name__)
 
 _WORDS = re.compile(r"@[a-z0-9_]{1,15}|[\w]+", re.IGNORECASE)
 _FOLD = str.maketrans("أإآى", "اااي")
-_STOP = frozenset(("stop", "unsubscribe", "توقف", "الغاء", "الغ", "وقف"))
+_STOP = frozenset(("stop", "unsubscribe"))
+#: A request to stop only when it is the whole message. Arabic puts the verb
+#: first, so before another word these say something else: "توقف التطبيق" is
+#: "the app stopped", "الغ الطلب" is "cancel the order".
+_STOP_ALONE = frozenset(("cancel", "توقف", "توقفوا", "وقف", "اوقف", "الغاء", "الغ"))
+_COURTESY = re.compile(r" (?:please|kindly|رجاء|فضلا|ارجوك|من فضلك|لو سمحت)(?= )")
+#: "Why don't you reply?" asks for an answer. English puts "you" between the
+#: words of "don't reply"; Arabic keeps "لا ترد" together.
+_WHY_NOT = re.compile(r" (?:لماذا|لم|ليش|ليه)(?: انت| انتم| انتو)? لا(?= )")
 _REFUSALS = (
     "opt out", "no more replies", "stop responding", "stop replying", "stop messaging",
-    "do not reply", "don t reply", "dont reply", "do not contact", "don t contact",
-    "leave me alone", "do not respond", "don t respond", "no automated replies",
-    "لا ترد", "لا تردون", "لا تراسلني", "لا تتواصل", "وقف الردود", "اوقف الردود",
-    "الغاء الاشتراك", "الغ الاشتراك", "ما ابي ردود", "توقف عن الرد",
+    "do not reply", "don t reply", "dont reply", "do not contact", "don t contact", "dont contact",
+    "do not message", "don t message", "dont message", "do not want replies", "don t want replies", "dont want replies",
+    "leave me alone", "do not respond", "don t respond", "dont respond", "no automated replies",
+    "لا ترد", "لا تردوا", "لا تردون", "لا تراسلني", "لا تراسلوني", "لا تتواصل", "لا تتواصلوا",
+    "وقف الردود", "اوقف الردود", "اوقفوا الردود", "توقف عن الرد", "توقفوا عن الرد", "توقف عن مراسلتي",
+    "توقف عن التواصل", "الغاء الاشتراك", "الغ الاشتراك", "الغاء اشتراكي", "الغ اشتراكي",
+    "ما ابي ردود", "لا اريد ردود", "لا اريد ردودا", "لا مزيد من الردود", "بدون ردود تلقائية", "لا ردود تلقائية",
+    "اتركني وشاني", "اتركوني وشاني", "خلني بحالي", "خلوني بحالي",
 )
 _REQUESTS = (
     "please answer", "please explain", "please help", "please reply", "can you", "could you",
-    "help me", "tell me", "اشرح لي", "جاوبني", "ممكن تشرح", "ساعدني", "وضح لي",
+    "help me", "tell me", "answer me", "explain to me",
+    "رجاء جاوب", "رجاء اشرح", "رجاء ساعدني", "رجاء رد", "من فضلك جاوب", "من فضلك اشرح", "من فضلك ساعدني", "من فضلك رد",
+    "هل يمكنك", "هل تستطيع", "هل تقدر", "تقدر تساعدني", "تقدر تشرح", "ممكن تشرح", "ممكن تساعدني", "ممكن تجاوبني",
+    "ساعدني", "اخبرني", "قل لي", "جاوبني", "اشرح لي", "وضح لي",
 )
 
 
@@ -34,11 +49,10 @@ def _words(text: str) -> list[str]:
 
 def opts_out(text: str) -> bool:
     """Honor a refusal even if the account's normal trigger is missing."""
-    words = [word for word in _words(text) if not word.startswith("@")]
-    message = " " + " ".join(words) + " "
-    if words and words[0] in {"please", "kindly", "رجاء", "فضلا"}:
-        words = words[1:]
-    return (bool(words and words[0] in _STOP)
+    message = " " + " ".join(word for word in _words(text) if not word.startswith("@")) + " "
+    message = _WHY_NOT.sub("", message)
+    words = _COURTESY.sub("", message).split()
+    return (bool(words and words[0] in _STOP) or (len(words) == 1 and words[0] in _STOP_ALONE)
             or any(" " + phrase + " " in message for phrase in _REFUSALS))
 
 

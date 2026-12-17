@@ -39,6 +39,7 @@ def test_case_ownership_and_resolution_are_revision_bound_and_never_suggest_a_se
     first = store.get("765")
     notice = store.claim_notification(owner="test")
     assert "/x approve" not in notice["message"]
+    assert "X needs a person" in notice["message"] and "إكس يحتاج مراجعة بشرية" in notice["message"]
     assert not store.deny_awaiting("765", expected_updated_at=first.updated_at, expected_revision=first.revision)
     assert store.handle_escalation("765", token=first.approval_token, actor="alice", resolve=False, note="")
     assert not store.handle_escalation("765", token=first.approval_token, actor="bob", resolve=False, note="")
