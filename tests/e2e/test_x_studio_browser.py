@@ -92,7 +92,7 @@ def test_an_invalid_rate_never_costs_the_typed_post(language):
             assert page.locator("#xs-campaign-objective").input_value() == "Hours ساعات العمل"
             assert day.input_value() == "2040-01-01"
             assert rate.input_value() == "25"  # the last rate that was valid
-            assert not rate_error.is_visible()
+            rate_error.wait_for(state="hidden", timeout=10000)
 
             # Text that is no number and a half-deleted date both read as empty.
             # Neither clears what was saved.

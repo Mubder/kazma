@@ -175,7 +175,7 @@ def test_nothing_is_called_empty_before_its_read_or_after_a_failed_one():
             failed.first.get_by_role("button").click()
             for claim in none:
                 claim.wait_for()
-            assert not failed.first.is_visible()
+            failed.first.wait_for(state="hidden", timeout=10000)
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
             assert not errors and not page.evaluate("writes")
             page.context.close()
@@ -348,7 +348,7 @@ def test_a_failed_library_read_is_said_and_retried_in_place():
             }""")
             notice = page.get_by_role("alert").filter(has_text=t("settings.xt.libraries_error", language))
             notice.wait_for()
-            assert not page.get_by_text(t("settings.xt.no_libraries", language), exact=True).is_visible()
+            assert not page.get_by_text(t("settings.xt.no_libraries", language), exact=True).is_visible()  # never shown
             assert page.evaluate("vm.xReply.subjects[0].libraries.join()") == "approved"
             page.evaluate("window.up = true")
             notice.get_by_role("button", name=t("common.retry", language), exact=True).click()

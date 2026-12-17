@@ -31,7 +31,7 @@ _JOINED_NOT = re.compile(r" لا(ترد|تردوا|تردون|تراسلني|ت�
 #: words of "don't reply"; Arabic keeps "لا ترد" together.
 _WHY_NOT = re.compile(r" (?:لماذا|لم|ليش|ليه)(?: انت| انتم| انتو)? لا(?= )")
 #: "How do I cancel my subscription?" asks for an answer too, in either language.
-_HOW_TO = re.compile(r" (?:how to|how (?:do|can|could|would) (?:i|we)|كيف|كيف (?:يمكنني|اقدر|استطيع)|كيفية|طريقة)"
+_HOW_TO = re.compile(r" (?:how to|how (?:do|can|could|would) (?:i|we)|كيف|كيف (?:يمكنني|اقدر|استطيع)|كيفية|كيفيه|طريقة|طريقه)"
                      r" (?:cancel|unsubscribe|الغاء|الغي)(?= )")
 _REFUSALS = (
     "opt out", "no more replies", "stop responding", "stop replying", "stop messaging",
