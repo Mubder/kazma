@@ -2003,6 +2003,9 @@ class DocumentIngestionService:
         job = self.jobs.get(tenant_id=tenant, job_id=JobId(job_id))
         if job is None:
             raise JobNotFoundError("job is unavailable in this tenant")
+        # Write access first: a repeated Retry returns the successor only to
+        # whoever may retry (cancel and retry need write, §19 B4).
+        self._authorize_job_read(tenant, job.document_id, actor_id, permission="write")
         failed = {DocumentJobState.DEAD_LETTER, DocumentJobState.REJECTED}
         seen = {str(job.id)}
         while (successor := self.jobs.retry_successor(tenant_id=tenant, job_id=job.id)) is not None:
@@ -2026,7 +2029,6 @@ class DocumentIngestionService:
         )
         if owner_record is None:
             raise DocumentAccessError("document is unavailable to this actor")
-        self._authorize_job_read(tenant, job.document_id, actor_id, permission="write")
         actor_text = actor_id if isinstance(actor_id, str) else ""
         owner = owner_record.owner_id
         force = job.force_ocr if job.request_digest else bool(version.metadata.get("force_ocr"))

@@ -90,3 +90,16 @@ def test_control_a_job_never_retried_gets_a_new_job(svc):
         fresh = svc.retry_job(tenant_id=TENANT, job_id=dead.id, actor_id="owner")
     assert fresh["job_id"] != str(dead.id)
     assert str(svc.jobs.retry_successor(tenant_id=TENANT, job_id=dead.id).id) == fresh["job_id"]
+
+
+def test_a_reader_who_may_not_retry_is_refused_even_once_it_was_retried(svc):
+    from kazma_core.documents.repository import DocumentAccessError
+
+    seeded = seed_document(svc, tenant_id=TENANT, owner="owner", marker="read only")
+    dead = _dead(svc, seeded.job_id)
+    with in_space(TENANT, "owner"):
+        svc.repository.grant_access(tenant_id=TENANT, document_id=seeded.document_id, actor_id="owner",
+                                    principal_id="bob", permission="read")
+        svc.retry_job(tenant_id=TENANT, job_id=dead.id, actor_id="owner")
+    with in_space(TENANT, "bob"), pytest.raises(DocumentAccessError):
+        svc.retry_job(tenant_id=TENANT, job_id=dead.id, actor_id="bob")
