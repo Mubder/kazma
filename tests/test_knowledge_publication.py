@@ -569,17 +569,21 @@ def test_the_old_close_did_not_wait(tmp_path):
     conn = store._get_conn()
     gate = threading.Event()
 
+    held = threading.Event()
+
     def hold() -> None:
         with store._lock:
-            gate.wait(0.4)
+            held.set()
+            gate.wait(5)
 
     holder = threading.Thread(target=hold)
     holder.start()
-    time.sleep(0.05)
-    started = time.monotonic()
+    assert held.wait(5)
     conn.close()  # what close() did: no lock
     store._conn = None
-    assert time.monotonic() - started < 0.2
+    # It returned while the other thread still held the lock: it never waited
+    # for it. Read by the lock's state, not a clock, so a slow runner can't fail it.
+    assert holder.is_alive() and not gate.is_set()
     gate.set()
     holder.join()
 
