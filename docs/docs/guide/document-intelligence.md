@@ -469,20 +469,35 @@ Side paths: `retry_wait` (transient / lease recovery), `cancelled`, `dead_letter
   longer be shown (cancelled or failed), and a ready job's staged attempts
   other than the recorded one, after the grace period. The record is written
   once and whole: on SQLite a trigger refuses any change to either field once
-  one is set, and a first record that is not a SHA-256 with an attempt that
-  is a non-negative integer or none.
-- **After an upgrade.** A version an older Kazma made ready has its record
-  made once from the parse that Kazma left when the workers start (or at its
-  first read) -- only when its job is ready and the parse is whole and the
-  version's own: the parse written in place, or, when a crash cut that
-  Kazma's publication short, the job's own staged parse its verification
-  read, which is then published. Until it is recorded, garbage collection
-  keeps a ready job's staged parse (it may be the version's only one), and
-  lets it go once another job of the version is recorded. The upgrade goes
-  through the unrecorded jobs a page at a time: one it cannot record is
-  passed over, counted in a warning, reads as not ready, and is tried again
-  at its first read and at the next start. A parse an older Kazma wrote for
-  any other job is never read until a job of this version publishes one.
+  one is set, and a first record that is not a 64-character lowercase hex
+  SHA-256 stored as text (a binary value, or one with a hidden NUL, is
+  refused) with an attempt that is a non-negative integer or none.
+- **One published job per version.** A version's parse is the one its
+  newest ready job recorded; an older ready job of the same version is never
+  published. Every move of a version's manifest into place -- the worker's
+  after the ready transition, a first read finishing a cut-short
+  publication, the upgrade -- is made one at a time under the document's
+  publication lock, after the record is read again, so an older job's parse
+  never replaces a newer one's.
+- **After an upgrade.** A version an older Kazma made ready (its newest ready
+  job has no record) is recorded when the workers start, or at its first
+  read, only when there is positive evidence of the parse that made it
+  ready: the old layout's parse in place, with nothing staged by the job
+  beside it; or exactly one parse the job staged at its own attempt, with
+  nothing different in place. Either must be whole and the version's own.
+  Nothing is guessed from what is left: when the version has several ready
+  jobs, the job's verified attempt is missing, the two places disagree, the
+  record is half-written by an older Kazma (an attempt with no digest) or
+  malformed, or there is no parse at all, the version is never published.
+  All its files are kept (garbage collection keeps every staged parse of a
+  version in that state), the log says why, and the Documents page shows it
+  as **needs reprocessing**. **Retry** on its job rebuilds it from the stored
+  original, and the rebuilt parse is the one published; when the original is
+  not stored, the page and Retry say so and the document must be uploaded
+  again. The upgrade goes through these versions a page at a time by the
+  rows' own keys: a row it cannot read or settle is passed over and counted
+  in a warning, never holding back the rest, and is tried again at the next
+  start.
 - **Retry** with exponential backoff (configurable). Only a retry spends an
   attempt: a job its validation moved forward is always parsed.
 - **Dead-letter** after max attempts (`documents.workers.max_attempts`, default
@@ -628,19 +643,29 @@ backup (the `native_backup` task).
   when every ready version it requires has its recorded digest: one with a
   ready version an older Kazma made and the upgrade has not recorded yet
   (`unrecorded_publication`, with the versions listed) cannot prove it is
-  complete and is not verified. A backup an older Kazma wrote without the
-  inventory does not verify either.
-- **Retention** (both stores, after every backup, verified or not). Only a
-  backup that verifies under these rules counts, and the newest
-  `retention` of them are always kept (the scheduled backup keeps 5); older
-  verified ones are removed. A backup the Kazma that wrote it verified but
-  these rules no longer can (an older format, or an unrecorded ready
-  version) is never counted, so it never displaces a verified one: it is
-  kept until `retention` newer verified backups exist, and at most
-  `retention` of them are kept. A failed backup is never counted either: at
-  most the newest 2 are kept, none older than 14 days, and none older than a
-  full window of verified ones. A store whose backups keep failing holds at
-  most those 2 beside the backups it already had.
+  complete and is not verified -- nor, while a document needs reprocessing,
+  can any backup of the store. A backup an older Kazma wrote without the
+  inventory does not verify either. Verification judges two things apart:
+  whether the backup is **usable** (every file it recorded is there and
+  intact by its own checksum, its snapshot among them) and whether it is
+  **proven complete** (usable, and its inventory with every ready version's
+  recorded digest holds). Anything it cannot read -- its `manifest.json`, a
+  file, its snapshot -- leaves the backup **unknown**, never failed.
+- **Retention** (both stores, one rule, after every backup, verified or
+  not). A backup is deleted only when it is known to be superseded: at least
+  `retention` newer backups are verified (the scheduled backup keeps 5), and
+  it is not the newest usable one. So the newest usable backup is kept until
+  a newer one verifies, a damaged copy never pushes out an intact one, and a
+  backup that is usable but cannot prove it is complete (an older format,
+  or a document that needs reprocessing) is kept until then. An unknown
+  backup is never deleted and never counted as a failed run: it is kept, said
+  in the log, and judged again at the next backup. Only a failed run -- not
+  usable, and its own run recorded that it failed -- is also capped: at most
+  the newest 2, none older than 14 days. When backups pile up because they
+  cannot be read or proven complete (more than `retention` plus 2 kept that
+  are not verified), the ops alert `backup.documents_kept` says so instead
+  of anything being deleted; look into the backups folder, and reprocess any
+  document the Documents page lists as needing it.
 - **Postgres store** (`documents/backup_pg.py`, taken automatically when the
   installed metadata or jobs are on Postgres): one exported `REPEATABLE READ`
   snapshot serves both the `pg_dump --snapshot` of the document tables and the
@@ -655,11 +680,18 @@ backup (the `native_backup` task).
   by that digest, so a ready manifest removed together with its entries is
   found missing. The dump itself is not read by verification: the binding
   catches an inventory edited or emptied without a matching dump, not one
-  rewritten whole. A backup an older Kazma wrote without the inventory
-  (`older_format`), or with an unrecorded ready version, is refused by
-  `restore` unless `--accept-unproven-inventory` is given, and then only
-  when every file it holds verifies. Operator commands:
-  `scripts/document_pg_backup.py` (`backup`, `verify`, `restore`, `index`).
+  rewritten whole. `restore` refuses a backup that does not verify. With
+  `--accept-unproven-inventory` it takes only a backup whose every file
+  verifies and that is either genuinely an older Kazma's (`older_format`:
+  none of the inventory fields) or whose inventory is whole and bound but
+  names a ready version with no record (a store holding a document that
+  needs reprocessing); a current backup with any inventory field missing or
+  inconsistent is always refused. After every restore, each restored ready
+  version is checked against the files put back (its recorded parse in
+  place or at its recorded attempt; one with no record, a parse of its
+  own): a mismatch fails the restore instead of reporting success. Operator
+  commands: `scripts/document_pg_backup.py` (`backup`, `verify`, `restore`,
+  `index`).
 - **Knowledge index:** library chunks and vectors are a separate store and are
   not in either backup. After a restore the service re-publishes every
   document the store records as indexed, at the next worker start (see
