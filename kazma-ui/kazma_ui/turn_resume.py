@@ -537,16 +537,21 @@ async def _continue_running_task(
     # receipt, and one that started before is left.
     since = float(led.task_created_at or 0.0) or _created_epoch(values.get("created_at"))
 
+    asker = whose if not identity_unread else None
+
     def _read_and_park(still: Any) -> tuple[list[str], Any, str] | None:
-        found = _open_effects(tid, since)
-        if not still():
-            return None                  # its own turn's receipts, perhaps
-        if not found or identity_unread:
-            return found, None, ""
-        held, asked = _park_task_effect_uncertain(tid, found[0], tool_name=found[0], unless=still)
-        if held is None and not still():
-            return None
-        return found, held, asked
+        # Read and written as the asker, in its own thread too (the context
+        # follows to_thread; said here, where the write is).
+        with as_the_asker(asker):
+            found = _open_effects(tid, since)
+            if not still():
+                return None                  # its own turn's receipts, perhaps
+            if not found or identity_unread:
+                return found, None, ""
+            held, asked = _park_task_effect_uncertain(tid, found[0], tool_name=found[0], unless=still)
+            if held is None and not still():
+                return None
+            return found, held, asked
 
     from kazma_core.agent.task_liveness import unless_driven
 
