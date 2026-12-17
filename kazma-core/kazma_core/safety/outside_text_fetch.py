@@ -367,22 +367,21 @@ def _shows_outside_note(content: Any) -> bool:
     return holds_outside_note(str(content or ""))
 
 
-#: What asks after outside-sourced memory: every call with an effect
-#: (``side_effects.is_read_only`` false -- a write to memory or a file, a
-#: command, a schedule, a message or post, a setting, a delegation, an
-#: identity; every danger and unsafe tier), every tool whose tier is not
-#: ``read`` (``hitl.TOOL_TIERS``: a write-tier tool profiled with no effect
-#: still saves a file, a draft, a document or a skill), and a fetch the
-#: fetch rule above would card. YOLO and standing grants do not skip it, and
-#: its card takes a one-time approval only, as an always-ask tool's does.
-MEMORY_TAINT_RULE = "effect_or_write_tier_or_unnamed_fetch"
-
-#: Tools that write only the long task's own record: no effect in the world
-#: (effect NONE), and every action a step then takes is asked about as any
-#: other. Asked about, every long task in a turn whose memory quoted outside
-#: text stopped at an approval for its own plan (live burn-in, 2026-12-09).
-#: Drafts and the scratchpad keep asking: they hold content that leaves.
-TASK_BOOKKEEPING = frozenset({"task_plan"})
+#: What asks after outside-sourced memory, decided by each tool's declared
+#: effect (``safety.side_effects``), never by a list of names: everything
+#: but a plain read (``side_effects.is_plain_read``: a read effect at a read
+#: tier, ``read`` or ``safe``) and a write of the turn's own working state
+#: (``side_effects.writes_only_working_state``: the scratchpad, the long
+#: task's plan, whose words carry their turn's stamp forward). A send, a
+#: post, a file, a store a person relies on (memory, drafts, documents,
+#: Knowledge), a command, a setting, a schedule, a delegation, an identity,
+#: every write-tier tool profiled with no effect, and a fetch the fetch rule
+#: above would card all ask. YOLO and standing grants do not skip it, and its
+#: card takes a one-time approval only, as an always-ask tool's does. Until
+#: 2026-12-17 every tier but ``read`` asked: ``email_list`` (``safe``) and
+#: ``update_scratchpad`` (Kazma's own notes) stopped long tasks on cards that
+#: protected nothing.
+MEMORY_TAINT_RULE = "not_a_plain_read_or_working_state_or_unnamed_fetch"
 
 
 def memory_taint_asks(tool: str, args: Any, seen: OutsideText, user_text: str | None) -> bool:
@@ -394,14 +393,17 @@ def memory_taint_asks(tool: str, args: Any, seen: OutsideText, user_text: str | 
     looking at it any more, and the model may act on it. So once
     a recall note or a memory tool's result quoted outside text
     (``OutsideText.memory``), nothing with an effect runs unasked
-    (:data:`MEMORY_TAINT_RULE`), YOLO included."""
-    if not seen.memory or tool in TASK_BOOKKEEPING:
+    (:data:`MEMORY_TAINT_RULE`), YOLO included. A note of the turn's own
+    working state runs: written unasked, it carries the memory's tag
+    (``memory.outside_source.note_stamp``), so a later turn that shows it
+    asks as this one does."""
+    if not seen.memory:
         return False
-    from kazma_core.safety.hitl import TOOL_TIERS
-    from kazma_core.safety.side_effects import is_read_only
+    from kazma_core.safety.side_effects import is_plain_read, writes_only_working_state
 
-    tier = TOOL_TIERS.get(tool)
-    if not is_read_only(tool) or (tier is not None and tier != "read"):
+    if writes_only_working_state(tool):
+        return False
+    if not is_plain_read(tool):
         return True
     return bool(fetch_needs_card(tool, args, seen, user_text))
 

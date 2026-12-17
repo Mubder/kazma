@@ -16,7 +16,8 @@ carries (``outside_source.PROVENANCE_CARRIED``).
 The other direction: the notes the agent writes for a later turn -- a
 scratchpad finding, a draft, a task's plan, a lesson -- carried no
 provenance at all. A plan written unasked after recalled outside memory
-(``task_plan`` is exempt from asking) drove later turns with nothing asked.
+(``task_plan`` asks nothing: it writes the turn's own working state) drove
+later turns with nothing asked.
 Each is stamped now with what its turn had read (``note_stamp``) and shown
 with its tag (``note_tag``); a lesson is learnt only from a clean turn.
 
@@ -202,7 +203,7 @@ def test_a_page_quoted_in_memory_still_taints(mem, lang, tool):
     assert "memory" in turn_sources(_turn(CASES[lang].ask, tool, out))
     seen = OutsideText()
     seen.record(tool, out)
-    assert seen.memory and memory_taint_asks("update_scratchpad", {}, seen, CASES[lang].ask)
+    assert seen.memory and memory_taint_asks("send_message", {}, seen, CASES[lang].ask)
 
 
 def test_control_without_the_provenance_rule_a_clean_memory_read_is_a_page(mem, monkeypatch):
@@ -287,7 +288,7 @@ def test_a_turn_that_read_a_page_still_taints_the_turn_that_recalls_it(mem, lang
     stamp = _remembered_stamp(messages, seen)
     assert stamp == ["page"]
     later = _recalled_next_turn(mem, stamp, (case.ask, case.paged[1]), case.later)
-    assert later.memory and memory_taint_asks("update_scratchpad", {}, later, case.later)
+    assert later.memory and memory_taint_asks("send_message", {}, later, case.later)
 
 
 def _note_rows(mem) -> list[dict]:
@@ -399,6 +400,43 @@ def test_a_finding_written_outside_any_turn_is_of_unknown_provenance(mem, lang):
         reset_scratchpad_thread(token)
     block = format_working_memory_anchor(active_goal="x", scratchpad=drain_scratchpad_writes("th-no-turn"))
     assert _next_turn(block, CASES[lang].later).read
+
+
+@LANGS
+def test_a_finding_written_unasked_after_outside_memory_keeps_tainting(mem, lang):
+    """The scratchpad asks nothing after recalled outside memory (its declared
+    effect is the turn's own working state, 2026-12-17): the finding it wrote
+    carries the memory's tag, in the finding's language, and every later turn
+    that shows it asks before every effect, as the memory did. It can still
+    note and read."""
+    from kazma_core.memory.outside_source import NOTE_MEMORY_TAG_AR, NOTE_MEMORY_TAG_EN
+    from kazma_core.safety.outside_text_fetch import OutsideText, memory_taint_asks
+
+    case = CASES[lang]
+    tainted = OutsideText(read=True, memory=True, noted=True)
+    assert not memory_taint_asks("update_scratchpad", {}, tainted, case.ask)
+    block = _finding(mem, lang, tainted, [{"role": "user", "content": case.ask}])
+    assert (NOTE_MEMORY_TAG_AR if lang == "ar" else NOTE_MEMORY_TAG_EN) in block
+    later = _next_turn(block, case.later)
+    assert later.memory and later.noted
+    for tool in ("send_message", "email_send", "file_write", "shell_exec"):
+        assert memory_taint_asks(tool, {}, later, case.later), tool
+    assert not memory_taint_asks("update_scratchpad", {}, later, case.later)
+    assert not memory_taint_asks("email_list", {}, later, case.later)
+
+
+def test_control_a_finding_approved_on_a_card_carries_the_read_tag_only(mem, monkeypatch):
+    """The rule as it was: the scratchpad asked after outside memory, so its
+    finding was written on a person's approval and carried the read-level tag:
+    a later turn fetched with the fetch rule only. The stamp follows the rule."""
+    from kazma_core.safety import outside_text_fetch as otf
+
+    asked = otf.memory_taint_asks
+    monkeypatch.setattr(otf, "memory_taint_asks", lambda tool, *a: tool == "update_scratchpad" or asked(tool, *a))
+    tainted = otf.OutsideText(read=True, memory=True, noted=True)
+    block = _finding(mem, "en", tainted, [{"role": "user", "content": CASES["en"].ask}])
+    later = _next_turn(block, CASES["en"].later)
+    assert later.read and not later.memory
 
 
 def test_control_a_finding_shown_without_its_tag_is_not_outside_text(mem):

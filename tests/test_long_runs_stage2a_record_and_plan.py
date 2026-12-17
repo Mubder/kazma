@@ -213,7 +213,7 @@ async def test_task_plan_tool_schema_actions_and_refusals(tmp_path, monkeypatch)
     assert _TASK_PLAN_SCHEMA["additionalProperties"] is False
     assert _TASK_PLAN_SCHEMA["properties"]["steps"]["items"]["additionalProperties"] is False
     assert TOOL_TIERS["task_plan"] == "write"
-    assert get_effect_profile("task_plan").effect == EffectKind.NONE
+    assert get_effect_profile("task_plan").effect == EffectKind.WORKING_STATE
     assert "task_plan" in TOOL_WRITES
     assert "task_plan" in SPACE
 
