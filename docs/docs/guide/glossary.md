@@ -297,7 +297,7 @@ Post-turn librarian (`memory/consolidator.py`): extracts durable facts + SPO tri
 ## K
 
 **Kazma (كاظمه)**
-The product name in Latin script is **Kazma**. The Arabic product name is **كاظمه**. Product self-knowledge is injected via `kazma_core.product_knowledge` into the supervisor system prompt.
+The product name in Latin script is **Kazma**. The Arabic product name is **كاظمه**, grammatically feminine (كاظمه تقترح، أنا جاهزة). Product self-knowledge is injected via `kazma_core.product_knowledge` into the supervisor system prompt.
 
 **Web research tools**
 Built-in search/scrape/research stack: `web_search`, `read_url` (paging), `read_url_to_file`, `crawl_site` (bounded multi-page), chunk/digest helpers. Used from chat (no `/research` slash). Guide: [Web research](web-research).
