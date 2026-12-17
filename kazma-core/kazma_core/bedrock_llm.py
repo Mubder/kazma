@@ -14,7 +14,7 @@ Configuration keys (provider entry or env):
   * Standard boto3 creds: ``AWS_ACCESS_KEY_ID``, ``AWS_SECRET_ACCESS_KEY``,
     ``AWS_SESSION_TOKEN``.
   * ``model`` — a Bedrock model id, e.g.
-    ``anthropic.claude-3-5-sonnet-20241022-v2:0`` or ``meta.llama3-1-70b-instruct-v1:0``.
+    ``anthropic.claude-sonnet-5-5`` or ``meta.llama3-1-70b-instruct-v1:0``.
 """
 
 from __future__ import annotations

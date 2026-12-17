@@ -282,15 +282,16 @@ export AWS_SECRET_ACCESS_KEY=...
 # optional: AWS_SESSION_TOKEN for temporary credentials
 ```
 
-Model id examples: `anthropic.claude-3-5-sonnet-20241022-v2:0`,
+Model id examples: `anthropic.claude-sonnet-5-5`,
 `meta.llama3-1-70b-instruct-v1:0`.
 
 ### Google Gemini — `GeminiProvider`
 
 Vertex AI via Application Default Credentials (ADC). `base_url` is computed
-per project/location. Hardcoded model list: `gemini-2.5-flash`,
-`gemini-2.5-pro`, `gemini-2.0-flash`, `gemini-2.0-flash-lite`. See
-[quickstart](../guide/quickstart) for ADC setup.
+per project/location. Hardcoded model list, the ones Google serves in one
+region: `gemini-2.5-flash`, `gemini-2.5-pro`, `gemini-2.5-flash-lite`. With an
+AI Studio key the list is the key's own, and the default is
+`gemini-3.8-flash`. See [quickstart](../guide/quickstart) for ADC setup.
 
 An API key billed to Google Cloud credits is a different preset. The steps
 are in [Use your Google Cloud credits (Agent Platform)](../guide/google-cloud-credits.md).
@@ -330,8 +331,8 @@ more than a known output limit.
 
 ## Choosing a model
 
-Models are named with their provider, `provider:model` (`openrouter:google/gemini-2.5-flash`,
-`groq:llama-3.3-70b-versatile`), so the same model name from two providers is
+Models are named with their provider, `provider:model` (`openrouter:google/gemini-3.8-flash`,
+`groq:openai/gpt-oss-120b`), so the same model name from two providers is
 two choices. A name alone still works: it goes to the provider in use when
 that one lists it.
 

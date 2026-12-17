@@ -173,7 +173,7 @@ def test_the_list_is_what_the_location_serves() -> None:
     at_global = vertex_key_models("global")
     in_region = vertex_key_models("us-central1")
     assert "google/gemini-2.0-flash" not in at_global + in_region
-    assert at_global[:3] == ["google/gemini-3.1-flash-lite", "google/gemini-3.8-flash",
+    assert at_global[:3] == ["google/gemini-3.8-flash", "google/gemini-3.1-flash-lite",
                              "google/gemini-2.5-flash-lite"]
     assert vertex_key_models("") == at_global
     assert "google/gemini-3.1-flash-lite" not in in_region
@@ -181,20 +181,21 @@ def test_the_list_is_what_the_location_serves() -> None:
     assert in_region[0] == "google/gemini-2.5-flash-lite"
     assert _vertex_key_starter_models("global") == at_global[:3]
     assert _vertex_key_starter_models("europe-west4") == ["google/gemini-2.5-flash-lite"]
-    assert vertex_key_default_model("global") == "google/gemini-3.1-flash-lite"
+    assert vertex_key_default_model("global") == "google/gemini-3.8-flash"
     assert vertex_key_default_model("us-central1") == "google/gemini-2.5-flash-lite"
     assert _vertex_key_needs_global("gemini-3.8-flash") and not _vertex_key_needs_global("gemini-2.5-pro")
-    # Control: the Google Gemini preset's own list is not this one.
-    assert "gemini-2.0-flash" in GEMINI_MODELS
+    # The Application Default Credentials list, one region's, holds no model
+    # that region answers 404 for.
+    assert {f"google/{m}" for m in GEMINI_MODELS} == set(in_region)
 
 
-def test_the_preset_starts_with_the_cheap_good_models() -> None:
+def test_the_preset_starts_with_its_default_and_the_cheap_models() -> None:
     from kazma_core.providers import catalog, default_model_for
 
     entry = next(p for p in catalog() if p["id"] == "vertex_key")
-    assert entry["starter_models"] == ["google/gemini-3.1-flash-lite", "google/gemini-3.8-flash",
+    assert entry["starter_models"] == ["google/gemini-3.8-flash", "google/gemini-3.1-flash-lite",
                                        "google/gemini-2.5-flash-lite"]
-    assert default_model_for("vertex_key") == "google/gemini-3.1-flash-lite"
+    assert default_model_for("vertex_key") == "google/gemini-3.8-flash"
     # Control: another preset has no starters (every model of a short list
     # is ticked, as before).
     assert "starter_models" not in next(p for p in catalog() if p["id"] == "deepseek")
@@ -227,7 +228,7 @@ def test_the_check_tries_a_model_the_row_serves_not_the_first_ticked(registry) -
     assert registry.probe_model_for("vertex_key") == "google/gemini-3.8-flash"
     # Nothing chosen is served: the location's default, never the retired one.
     registry.set_selected_models("vertex_key", ["gemini-2.0-flash"])
-    assert registry.probe_model_for("vertex_key") == "google/gemini-3.1-flash-lite"
+    assert registry.probe_model_for("vertex_key") == "google/gemini-3.8-flash"
     # Control: any other provider keeps its first ticked model as it is.
     registry.upsert_provider({"name": "deepseek", "base_url": "https://api.deepseek.com/v1", "api_key": "k"})
     registry.set_selected_models("deepseek", ["gemini-2.0-flash"])

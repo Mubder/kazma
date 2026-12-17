@@ -96,7 +96,7 @@ Copy `kazma.yaml` to `kazma.local.yaml` for local overrides (git-ignored). Envir
 
 ```bash
 # Optional: set your preferred model
-export KAZMA_MODEL="gpt-4o"
+export KAZMA_MODEL="gpt-6.1-terra"
 
 # Optional: enable connectors
 export TELEGRAM_BOT_TOKEN="your-token"

@@ -347,7 +347,7 @@ def _fallback_html(has_core: bool, workers: list[dict[str, Any]]) -> str:
         <label>Name</label>
         <input id="add-name" placeholder="worker-1">
         <label>Model</label>
-        <input id="add-model" placeholder="gpt-4o-mini">
+        <input id="add-model" placeholder="gpt-6.1-terra">
         <label>Provider</label>
         <input id="add-provider" placeholder="openai">
         <label>Bot Token (optional)</label>

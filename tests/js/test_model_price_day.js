@@ -56,4 +56,12 @@ const day = ar.modelPriceDay("2026-12-17");
 ok("Arabic has its own form of the day", day !== "2026-12-17" && day.includes("17") && day.includes("2026"), day);
 ok("what is not a day is left as it is", ar.modelPriceDay("2026-11") === "2026-11" && ar.modelPriceDay("") === "");
 
+// The end of a model: said beside its name, the owner's choice unchanged.
+ok("a model shut down says since when", en.modelEndLine({ stopped: true, stops_on: "2026-12-11" })
+  === "No longer served since Dec 11, 2026", en.modelEndLine({ stopped: true, stops_on: "2026-12-11" }));
+ok("one whose day is not known says it is gone", en.modelEndLine({ stopped: true, stops_on: "" }) === "No longer served");
+ok("one about to stop says the day", en.modelEndLine({ stopped: false, stops_on: "2027-01-14" })
+  === "Its provider stops serving it on Jan 14, 2027");
+ok("a model with no end says nothing", en.modelEndLine({ stopped: false, stops_on: "" }) === "" && en.modelEndLine(null) === "");
+
 process.exit(fail ? 1 : 0);

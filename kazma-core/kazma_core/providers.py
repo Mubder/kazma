@@ -44,6 +44,7 @@ __all__ = [
     "AGENT_PLATFORM_MODELS",
     "AGENT_PLATFORM_RETIRED",
     "AGENT_PLATFORM_STARTER_MODELS",
+    "AI_STUDIO_MODELS",
     "GEMINI_MODELS",
     "GOOGLE_API_KEY_HEADER",
     "PROVIDER_PRESETS",
@@ -53,6 +54,7 @@ __all__ = [
     "apply_auth_headers",
     "catalog",
     "default_location",
+    "calls_vertex_with_adc",
     "default_model_for",
     "default_model_for_row",
     "env_key_for",
@@ -73,26 +75,37 @@ __all__ = [
     "vertex_key_models",
 ]
 
-# Well-known Gemini models available via Vertex AI.
-# These are hardcoded because Vertex AI does not expose a static /models
-# REST endpoint -- the base URL is computed dynamically per project/location.
+# The Gemini models Vertex AI serves in one region, for a Google row signed
+# in with Application Default Credentials (``us-central1`` by default). They
+# are hardcoded because Vertex AI does not expose a static /models REST
+# endpoint -- the base URL is computed dynamically per project/location.
+# No region serves a 3.x model (Google's locations page, 2026-12-17, and a
+# 404 measured at us-central1 on 2026-12-01).
 GEMINI_MODELS: list[str] = [
     "gemini-2.5-flash",
     "gemini-2.5-pro",
     "gemini-2.5-flash-lite",
-    "gemini-2.0-flash",
 ]
 
-#: The ``vertex_key`` preset's own list, cheapest good ones first:
+#: Google AI Studio's models until a key has asked for its own list, the
+#: preset's default first. Since 2026-12-01 AI Studio answers
+#: ``gemini-2.5-flash`` and ``gemini-2.5-pro`` with newer models.
+AI_STUDIO_MODELS: list[str] = [
+    "gemini-3.8-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+]
+
+#: The ``vertex_key`` preset's own list, the default first:
 #: ``(model, served in one region too)``. Measured with an API key on the
 #: OpenAI-compatible address on 2026-12-01: the 3.x models answered at
 #: ``global`` and were 404 at ``us-central1``; ``gemini-2.5-flash-lite``
 #: answered at both; ``gemini-2.0-flash`` was 404 at both (retired), so it
-#: is not listed. The seeded ``google`` row and the Application Default
-#: Credentials list keep :data:`GEMINI_MODELS` as it was.
+#: is not listed. The Application Default Credentials list is
+#: :data:`GEMINI_MODELS`.
 AGENT_PLATFORM_MODELS: tuple[tuple[str, bool], ...] = (
-    ("gemini-3.1-flash-lite", False),
     ("gemini-3.8-flash", False),
+    ("gemini-3.1-flash-lite", False),
     ("gemini-2.5-flash-lite", True),
     ("gemini-2.5-flash", True),
     ("gemini-2.5-pro", True),
@@ -102,10 +115,10 @@ AGENT_PLATFORM_MODELS: tuple[tuple[str, bool], ...] = (
 #: never the model a row is checked or called with while another is chosen.
 AGENT_PLATFORM_RETIRED: tuple[str, ...] = ("gemini-2.0-flash",)
 
-#: Chosen for a new Agent Platform row: cheap and good. A row in one region
+#: Chosen for a new Agent Platform row, the default first. A row in one region
 #: gets the ones that region serves.
 AGENT_PLATFORM_STARTER_MODELS: tuple[str, ...] = (
-    "gemini-3.1-flash-lite", "gemini-3.8-flash", "gemini-2.5-flash-lite",
+    "gemini-3.8-flash", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite",
 )
 
 #: Google's Agent Platform key travels in this header and in no other.
@@ -133,14 +146,20 @@ def _p(name: str, base_url: str, docs: str = "", *, api_style: str = "openai", a
     }
 
 
+#: A preset's ``default_model`` is what a new user who adds a key starts with:
+#: served today, able to call tools, and priced in Kazma's list, or declared
+#: with the reason (tests/test_default_models_are_served.py). It is read again
+#: with the prices each month (docs/docs/ops/model-prices.md): when a maker
+#: shuts one down, its next general model at a like price takes its place. A
+#: model an install already uses is its owner's and never changes here.
 PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
     # ── Model makers ────────────────────────────────────────────────────
     "openai": _p("OpenAI", "https://api.openai.com/v1", "https://platform.openai.com/api-keys",
-                 default_model="gpt-5-mini"),
+                 default_model="gpt-6.1-terra"),
     "anthropic": _p("Anthropic", "https://api.anthropic.com/v1", "https://console.anthropic.com/keys",
                     api_style="anthropic", auth="x-api-key", default_model="claude-sonnet-5-5"),
     "google": _p("Google Gemini", "", "https://aistudio.google.com/apikey", api_style="google",
-                 auth="google", form="google", default_model="gemini-2.5-flash", models_endpoint=""),
+                 auth="google", form="google", default_model="gemini-3.8-flash", models_endpoint=""),
     # Measured 2026-12-01: an AQ. key is accepted on this OpenAI-compatible
     # address only in x-goog-api-key. Bearer is 401. The same key on AI Studio
     # is 402 (no prepaid balance) — this preset never calls that host. Its
@@ -150,12 +169,12 @@ PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
     "vertex_key": {**_p("Google Agent Platform (API key)", "",
                         "https://console.cloud.google.com/apis/credentials",
                         auth="x-goog-api-key", form="vertex_key",
-                        default_model="google/gemini-3.1-flash-lite", models_endpoint=""),
+                        default_model="google/gemini-3.8-flash", models_endpoint=""),
                    # What the setup guide ticks for a new row at global.
                    "starter_models": ["google/" + m for m in AGENT_PLATFORM_STARTER_MODELS]},
     "deepseek": _p("DeepSeek", "https://api.deepseek.com/v1", "https://platform.deepseek.com/api_keys",
-                   default_model="deepseek-chat"),
-    "xai": _p("xAI / Grok", "https://api.x.ai/v1", "https://console.x.ai", default_model="grok-4"),
+                   default_model="deepseek-flash"),
+    "xai": _p("xAI / Grok", "https://api.x.ai/v1", "https://console.x.ai", default_model="grok-4.7"),
     "mistral": _p("Mistral AI", "https://api.mistral.ai/v1", "https://console.mistral.ai/api-keys",
                   default_model="mistral-large-latest"),
     "cohere": _p("Cohere", "https://api.cohere.ai/compatibility/v1", "https://dashboard.cohere.com/api-keys",
@@ -166,34 +185,34 @@ PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
     "zai": _p("Z.AI (GLM)", "https://api.z.ai/api/paas/v4", "https://z.ai/manage-apikey/apikey-list",
               default_model="glm-4.6"),
     "moonshot": _p("Moonshot AI (Kimi)", "https://api.moonshot.ai/v1", "https://platform.moonshot.ai/console/api-keys",
-                   default_model="kimi-k2-0905-preview"),
+                   default_model="kimi-k3.1-pro"),
     "minimax": _p("MiniMax", "https://api.minimax.io/v1", "https://www.minimax.io/platform/user-center/basic-information/interface-key",
-                  default_model="MiniMax-M2"),
+                  default_model="MiniMax-M3.1-Flash"),
     "dashscope": _p("Qwen (Alibaba Cloud Model Studio)", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
                     "https://modelstudio.console.alibabacloud.com/?tab=playground#/api-key",
-                    default_model="qwen-plus"),
+                    default_model="qwen3.7-plus"),
     "perplexity": _p("Perplexity", "https://api.perplexity.ai", "https://www.perplexity.ai/settings/api",
                      default_model="sonar"),
     "ai21": _p("AI21 Labs", "https://api.ai21.com/studio/v1", "https://studio.ai21.com/account/api-key",
                default_model="jamba-large"),
     # ── Model hosts and routers ────────────────────────────────────────
     "openrouter": _p("OpenRouter", "https://openrouter.ai/api/v1", "https://openrouter.ai/keys",
-                     default_model="openai/gpt-5-mini"),
+                     default_model="openai/gpt-6.1-terra"),
     "groq": _p("Groq", "https://api.groq.com/openai/v1", "https://console.groq.com/keys",
-               default_model="llama-3.3-70b-versatile"),
+               default_model="openai/gpt-oss-120b"),
     "cerebras": _p("Cerebras", "https://api.cerebras.ai/v1", "https://cloud.cerebras.ai/platform",
-                   default_model="llama-3.3-70b"),
+                   default_model="gpt-oss-120b"),
     "together": _p("Together AI", "https://api.together.xyz/v1", "https://api.together.ai/settings/api-keys",
-                   default_model="meta-llama/Llama-3.3-70B-Instruct-Turbo"),
+                   default_model="deepseek-ai/DeepSeek-V4.1-Flash"),
     "fireworks": _p("Fireworks AI", "https://api.fireworks.ai/inference/v1", "https://fireworks.ai/account/api-keys"),
     "deepinfra": _p("DeepInfra", "https://api.deepinfra.com/v1/openai", "https://deepinfra.com/dash/api_keys",
-                    default_model="meta-llama/Llama-3.3-70B-Instruct"),
+                    default_model="meta-llama/Llama-3.3-70B-Instruct-Turbo"),
     "huggingface": _p("Hugging Face Inference Providers", "https://router.huggingface.co/v1",
                       "https://huggingface.co/settings/tokens"),
     "nvidia": _p("NVIDIA NIM", "https://integrate.api.nvidia.com/v1", "https://build.nvidia.com",
-                 default_model="meta/llama-3.3-70b-instruct"),
+                 default_model="nvidia/nemotron-3-ultra-550b-a55b"),
     "sambanova": _p("SambaNova Cloud", "https://api.sambanova.ai/v1", "https://cloud.sambanova.ai/apis",
-                    default_model="Meta-Llama-3.3-70B-Instruct"),
+                    default_model="MiniMax-M3.1-Flash"),
     "siliconflow": _p("SiliconFlow", "https://api.siliconflow.com/v1", "https://cloud.siliconflow.com/account/ak"),
     "novita": _p("Novita AI", "https://api.novita.ai/openai/v1", "https://novita.ai/settings/key-management"),
     "hyperbolic": _p("Hyperbolic", "https://api.hyperbolic.xyz/v1", "https://app.hyperbolic.xyz/settings"),
@@ -401,16 +420,28 @@ def _vertex_key_needs_global(model: str) -> bool:
     return any(google_model_id(m) == wanted and not regional for m, regional in AGENT_PLATFORM_MODELS)
 
 
+def calls_vertex_with_adc(entry: Mapping[str, Any] | None) -> bool:
+    """True for a Google row signed in with Application Default Credentials:
+    it calls Agent Platform in one region, not AI Studio."""
+    row = entry or {}
+    preset = str(row.get("preset") or row.get("name") or "").strip().lower()
+    return preset == "google" and str(row.get("google_mode") or "").strip().lower() == "vertex_ai"
+
+
 def default_model_for_row(entry: Mapping[str, Any] | None, name: str = "") -> str:
     """The default model for a provider row: for a Google Agent Platform
     row, the first starter its location serves
-    (:func:`vertex_key_default_model`); else :func:`default_model_for` of
-    *name* (or the row's own). The preset's default, ``gemini-3.1-flash-lite``,
-    answers at ``global`` alone: a row in one region handed it got a 404
-    (review of 4aaef44d1)."""
+    (:func:`vertex_key_default_model`); for a Google row signed in with
+    Application Default Credentials, the first a region serves
+    (:data:`GEMINI_MODELS`); else :func:`default_model_for` of *name* (or the
+    row's own). Both presets' default, ``gemini-3.8-flash``, answers at
+    ``global`` alone there: a row in one region handed a ``global`` model got
+    a 404 (review of 4aaef44d1)."""
     row = entry or {}
     if is_vertex_key(row):
         return vertex_key_default_model(str(row.get("location") or "") or default_location(row))
+    if calls_vertex_with_adc(row):
+        return GEMINI_MODELS[0]
     return default_model_for(str(name or row.get("name") or ""))
 
 
@@ -677,8 +708,8 @@ def capabilities(provider: str) -> dict[str, object]:
 
 #: The model to use for a provider when NOTHING else has said which.
 #:
-#: This is data about a vendor -- "openai's small chat model is called
-#: gpt-5-mini" -- and belongs in one place: the catalog's ``default_model``. It lived in two: an inline dict
+#: This is data about a vendor -- "openai's everyday chat model is called
+#: gpt-6.1-terra" -- and belongs in one place: the catalog's ``default_model``. It lived in two: an inline dict
 #: in `model_registry` (5 providers) and `_FALLBACK_CHAT_MODEL` in
 #: `runtime/model_switch` (8). They had already drifted; the registry copy
 #: was missing xai, openrouter and mistral, so the same question got

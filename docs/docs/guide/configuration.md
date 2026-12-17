@@ -27,7 +27,7 @@ flowchart LR
 | 2 | **ConfigStore DB** (SQLite or PostgreSQL) | **Yes** for runtime reads via `get()`. | Saved settings override YAML. |
 | 3 | **`kazma.local.yaml`** | Overrides shipped YAML. | Optional machine-local file; its values seed missing settings on first boot. |
 | 4 | **`kazma.yaml`** | Shipped baseline. | Merged with local YAML before `reconcile_from_yaml()` seeds missing keys. |
-| 5 | **Hardcoded default** | Last resort. | e.g. `gpt-4o-mini`, `DEFAULT_DANGER_TOOLS`. |
+| 5 | **Hardcoded default** | Last resort. | e.g. `DEFAULT_DANGER_TOOLS`. |
 
 ### Override precedence (detailed) {#override-precedence}
 
@@ -151,9 +151,7 @@ Configurable via Settings UI (**Settings → Agent → Non-Stop & Self-Healing**
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `models.default` | string | `gpt-4o-mini` | Default model id. |
-| `models.router` | string | `kazma` | Label for Kazma's own router. **Not** an `import litellm`. Point `base_url` at a LiteLLM proxy if you run one. |
-| `models.fallback` | string | `gpt-4o-mini` | Model used on retry when the primary HTTP call fails. |
+| `models.details` | dict | `{}` | What you set for a model in Settings → Providers & Connectors → Models → Model details, its price among it, under `provider:model` or the model's name. |
 
 ### `llm`
 
@@ -161,12 +159,10 @@ Configurable via Settings UI (**Settings → Agent → Non-Stop & Self-Healing**
 |---|---|---|---|
 | `llm.base_url` | string | `https://api.openai.com/v1` | OpenAI-compatible endpoint. `/v1` is auto-appended if missing (except Ollama :11434 and LiteLLM :4000). |
 | `llm.api_key` | string | `''` | Leave empty to load from env (`OPENAI_API_KEY` → `KAZMA_API_KEY` → `"not-needed"` for local). |
-| `llm.model` | string | `gpt-4o-mini` | Model id sent in the payload. |
+| `llm.model` | string | `gpt-6.1-terra` | Model id of the `custom` profile: an install set up by environment variables alone. An install that already stored one keeps it. |
 | `llm.max_tokens` | int | `4096` | Completion token cap. |
 | `llm.temperature` | float | `0.7` | Sampling temperature. |
 | `llm.timeout` | float | `60.0` | Per-request timeout (seconds). |
-| `llm.input_cost_per_1m` | float | `0.15` | USD per 1M input tokens — used for cost accounting. |
-| `llm.output_cost_per_1m` | float | `0.6` | USD per 1M output tokens. |
 | `llm.gateway.url` | string | `''` | Optional LiteLLM **proxy** for OpenAI-compatible providers. Env `KAZMA_LITELLM_URL` wins. Native four-branch never uses this. |
 | `llm.gateway.api_key` | string | `''` | Proxy master key (`LITELLM_MASTER_KEY`). Vault-encrypted. |
 | `llm.gateway.include_local` | bool | `false` | Also send Ollama/LM Studio through the proxy (`KAZMA_LITELLM_LOCAL=1`). |
@@ -588,7 +584,7 @@ From `kazma-core/kazma_core/providers.py`. Most presets speak the OpenAI Chat Co
 | `lm-studio` | LM Studio (Local) | `http://localhost:1234/v1` | *(none)* | no |
 | `custom` | Custom Endpoint | *(blank)* | `Bearer` | no |
 
-Hardcoded `GEMINI_MODELS` (Vertex AI has no static `/models` endpoint): `gemini-2.5-flash`, `gemini-2.5-pro`, `gemini-2.0-flash`, `gemini-2.0-flash-lite`.
+Hardcoded `GEMINI_MODELS`, for Application Default Credentials (Vertex AI has no static `/models` endpoint, and no region serves a 3.x model): `gemini-2.5-flash`, `gemini-2.5-pro`, `gemini-2.5-flash-lite`. An AI Studio key lists its own models; until it has, `AI_STUDIO_MODELS`.
 
 > **Default-enabled provider:** Only `google` is `enabled=True` out of the box (`model_registry_store.py:117`). All others must be configured before use. `custom` is excluded from preset seeding.
 

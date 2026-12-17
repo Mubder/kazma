@@ -216,7 +216,7 @@ def register_workers_routes(
             )
 
         # Use service or build config
-        worker_config = _build_worker_config(payload) if '_build_worker_config' in globals() else payload
+        worker_config = await asyncio.to_thread(_build_worker_config, payload)  # reads the provider's row
         worker = engine.add_worker(worker_config) if hasattr(engine, 'add_worker') else None
         if worker:
             setattr(worker, "bot_token", payload.get("bot_token"))
@@ -487,10 +487,17 @@ _DEFAULT_WORKER_PROVIDER = "deepseek"
 
 
 def _default_model_for_provider(provider: str) -> str:
-    """That provider's own default model, or "" when we do not know it."""
-    from kazma_core.providers import default_model_for
+    """That provider's own default model, or "" when we do not know it: its
+    row's (a Google row calls in one region, which serves other models)."""
+    from kazma_core.db.pg_helpers import store_errors
+    from kazma_core.model_registry import get_model_registry
+    from kazma_core.providers import default_model_for_row
 
-    return default_model_for(provider)
+    try:
+        row = get_model_registry().get_provider(provider)
+    except store_errors():  # no registry yet: the preset's default
+        row = None
+    return default_model_for_row(row, provider)
 
 
 def _build_worker_config(payload: dict[str, Any]) -> Any:

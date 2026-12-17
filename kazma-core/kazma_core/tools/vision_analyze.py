@@ -286,6 +286,14 @@ def _build_vision_messages(
     ]
 
 
+def _vision_examples() -> str:
+    """Models to name to someone who has none that sees images: three
+    providers' defaults (a test holds that each sees them)."""
+    from kazma_core.providers import default_model_for
+
+    return ", ".join(default_model_for(provider) for provider in ("openai", "google", "anthropic"))
+
+
 def _get_llm_provider():
     """Return a vision-capable LLM provider, or ``None`` with a reason.
 
@@ -406,9 +414,8 @@ async def analyze_image(
             return (
                 "Error: Image analysis needs a vision-capable model, but the active"
                 f" model{active_note} cannot process images, and no vision-capable "
-                "model is configured. Add one in Settings > Models (e.g. gpt-4o, "
-                "gpt-4o-mini, Gemini, or Claude 3.5 Sonnet) and it will be used "
-                "automatically."
+                f"model is configured. Add one in Settings > Models (e.g. {_vision_examples()}) "
+                "and it will be used automatically."
             )
         return (
             "Error: Vision analysis unavailable — LLM provider module not found. "
@@ -428,8 +435,7 @@ async def analyze_image(
         if "vision" in str(exc).lower() or "image" in str(exc).lower():
             return (
                 "Error: The configured model does not appear to support vision. "
-                "Switch to a vision-capable model (e.g. gpt-4o, gpt-4o-mini, "
-                "claude-3.5-sonnet)."
+                f"Switch to a vision-capable model (e.g. {_vision_examples()})."
             )
         logger.debug("[vision_analyze] LLM call failed: %s", exc, exc_info=True)
         return "Error: LLM call failed. Please check your model configuration."

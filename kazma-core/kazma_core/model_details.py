@@ -39,6 +39,7 @@ from typing import Any
 from kazma_core.model_prices import (
     PRICE_FIELDS,
     SHIPPED_PRICES,
+    has_stopped,
     price_ended,
     price_number,
     price_on,
@@ -63,6 +64,7 @@ __all__ = [
     "owner_details",
     "parse_overrides",
     "reported_key",
+    "stopped_models",
 ]
 
 #: The setting holding the owner's details: ``{"provider:model" or "model":
@@ -94,13 +96,15 @@ class ModelDetails:
     where each known field came from: ``owner``, ``provider`` or
     ``catalog``. ``price`` is the price as its source states it, an announced
     next price included; ``input_per_1m`` and its two companions read it for
-    today, so an object kept past the change says the new price."""
+    today, so an object kept past the change says the new price.
+    ``service`` is what Kazma's list says of the end of the model."""
 
     context_window: int | None = None
     max_output: int | None = None
     vision: bool | None = None
     tools: bool | None = None
     price: dict[str, Any] = field(default_factory=dict)
+    service: dict[str, Any] = field(default_factory=dict)
     sources: dict[str, str] = field(default_factory=dict)
 
     @property
@@ -118,10 +122,13 @@ class ModelDetails:
     def as_dict(self) -> dict[str, Any]:
         """Every field as of today; ``price_read_on`` is the day Kazma read a
         catalog price, and ``price_ended`` its last day when that has passed
-        and no next price is known ("" otherwise)."""
+        and no next price is known ("" otherwise); ``stopped`` is that the
+        provider no longer serves the model, and ``stops_on`` the day it
+        stopped, or will ("" when not known)."""
         return {f: getattr(self, f) for f in _FIELDS} | {
             "sources": dict(self.sources), "price_read_on": str(self.price.get("read_on") or ""),
-            "price_ended": price_ended(self.price)}
+            "price_ended": price_ended(self.price), "stopped": has_stopped(self.service),
+            "stops_on": str(self.service.get("deprecated_on") or "")}
 
     def fill(self, values: dict[str, Any], source: str) -> None:
         """Take each field *values* knows that is not known yet. A price is
@@ -178,11 +185,12 @@ def catalog_preset(row: Mapping[str, Any] | None) -> str:
     Credentials. That row calls Agent Platform, whose prices are not AI
     Studio's, the ``google`` rows: Gemini 3.8 Flash is $1.50 there and $0.75
     here until the end of 2026."""
+    from kazma_core.providers import calls_vertex_with_adc
+
     row = row or {}
-    preset = str(row.get("preset") or row.get("name") or "").strip().lower()
-    if preset == "google" and str(row.get("google_mode") or "").strip().lower() == "vertex_ai":
+    if calls_vertex_with_adc(row):
         return "vertex_key"
-    return preset
+    return str(row.get("preset") or row.get("name") or "").strip().lower()
 
 
 def _catalog(preset: str, model: str) -> dict[str, Any]:
@@ -194,6 +202,13 @@ def _catalog(preset: str, model: str) -> dict[str, Any]:
     table = CATALOG.get(str(preset or "").strip().lower()) or {}
     name = str(model or "").strip().lower()
     return dict(table.get(name) or table.get(table_name(table, name) or "") or {})
+
+
+def stopped_models(row: Mapping[str, Any], models: list[str]) -> list[str]:
+    """Those of *models*, chosen for a provider *row*, that the provider no
+    longer serves, as far as Kazma's list says. No I/O."""
+    preset = catalog_preset(row)
+    return [m for m in models if has_stopped(_catalog(preset, m))]
 
 
 # ── What a provider's model list says ───────────────────────────────────
@@ -462,5 +477,7 @@ def details_for(provider: str, model: str, *, preset: str = "", store: Any = Non
         reported = _store_get(store, reported_key(prov))
         if isinstance(reported, dict) and isinstance(reported.get(name), dict):
             out.fill(reported[name], "provider")
-    out.fill(_catalog(preset or prov, name), "catalog")
+    listed = _catalog(preset or prov, name)
+    out.fill(listed, "catalog")
+    out.service = {f: listed[f] for f in ("retired", "deprecated_on") if f in listed}
     return out

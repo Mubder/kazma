@@ -134,7 +134,9 @@ class TestSwarmAddWorker:
         response = client.post("/api/swarm/workers", json={"name": "minimal"})
         assert response.status_code == 201
         worker = response.json()["worker"]
-        assert worker["model"] == "deepseek-chat"
+        from kazma_core.providers import default_model_for
+
+        assert worker["model"] == default_model_for("deepseek")
         assert worker["provider"] == "deepseek"
 
 

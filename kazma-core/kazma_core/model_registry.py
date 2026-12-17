@@ -889,12 +889,12 @@ class ModelRegistry:
             # so the old `self._active_model or ...` sent whatever model was
             # active -- deepseek-chat to Anthropic for an Anthropic-pinned
             # swarm worker, a 404 classed permanent (audit 2026-10-26 AUD-015).
-            from kazma_core.providers import default_model_for
+            from kazma_core.providers import default_model_for_row
 
             effective_model = (
                 self._active_model_if_owned_by(provider_name)
                 or self.probe_model_for(provider_name)
-                or default_model_for(provider_name)
+                or default_model_for_row(entry, provider_name)
             )
         base_url, api_key = self.resolve_provider_credentials(provider_name)
         config = self._client_config(provider_name, base_url, api_key, effective_model, entry)
@@ -1247,10 +1247,10 @@ class ModelRegistry:
                     problem = f"Google could not be reached ({type(exc).__name__})."
                 # A key that was refused, or no answer: never the built-in
                 # list in its place, named as found (FA-107).
-                from kazma_core.providers import GEMINI_MODELS
+                from kazma_core.providers import AI_STUDIO_MODELS
 
                 return DiscoveryResult.failed(
-                    "unreachable", problem, cached=cached or list(GEMINI_MODELS))
+                    "unreachable", problem, cached=cached or list(AI_STUDIO_MODELS))
 
             # Vertex AI has no /models endpoint: the built-in list is the answer.
             from kazma_core.providers import GEMINI_MODELS

@@ -450,11 +450,11 @@ def test_a_google_row_is_priced_by_the_api_it_calls(monkeypatch):
 
 def test_both_google_apis_have_prices_for_the_models_kazma_offers():
     """The models the two Google presets list when an install is made."""
-    from kazma_core.providers import GEMINI_MODELS, vertex_key_models
+    from kazma_core.providers import AI_STUDIO_MODELS, GEMINI_MODELS, vertex_key_models
 
-    unpriced = [m for m in [*vertex_key_models("global"), *GEMINI_MODELS]
-                if model_details._catalog("vertex_key", m).get("input_per_1m") is None]
-    assert unpriced == ["gemini-2.0-flash"], "Agent Platform retired that one before the list was read"
+    offered = [("vertex_key", m) for m in [*vertex_key_models("global"), *GEMINI_MODELS]]
+    offered += [("google", m) for m in AI_STUDIO_MODELS]
+    assert [o for o in offered if model_details._catalog(*o).get("input_per_1m") is None] == []
 
 
 def test_one_model_name_has_each_providers_own_price():

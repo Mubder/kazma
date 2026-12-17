@@ -67,6 +67,7 @@ __all__ = [
     "SHIPPED_PRICES",
     "VENDOR_TABLES",
     "Price",
+    "has_stopped",
     "parse_price_list",
     "price_for",
     "price_number",
@@ -266,6 +267,14 @@ def price_ended(facts: Mapping[str, Any]) -> str:
     next price is known, else ""."""
     last = str(facts.get("valid_until") or "")
     return last if last and _today() > last else ""
+
+
+def has_stopped(facts: Mapping[str, Any], day: str = "") -> bool:
+    """Whether the maker of the model in *facts* (a row) has stopped serving
+    it on *day*, today when none is given: the list says so (``retired``), or
+    the day it gave (``deprecated_on``) has come."""
+    last = str(facts.get("deprecated_on") or "")
+    return bool(facts.get("retired")) or bool(last and (day or _today()) >= last)
 
 
 class _VendorTable(Mapping[str, tuple[float, float]]):

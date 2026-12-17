@@ -11,7 +11,8 @@ reading is corrected. It never removes a model: one a full reading does not
 name is listed for a person to decide.
 
 ``check`` asks OpenRouter's public list where a maker's price differs from
-ours. That is a hint to read the maker's page again, never a source.
+ours. That is a hint to read the maker's page again, never a source. It also
+lists the presets' default models that stop being served within 90 days.
 
 ``diff`` says in plain words what changed between two lists, for the pull
 request.
@@ -109,6 +110,9 @@ OPENROUTER_MAKERS = {
 OPENROUTER_LIST = "https://openrouter.ai/api/v1/models"
 USER_AGENT = "model_prices.py"
 MAX_LIST_BYTES = 32 * 1024 * 1024
+
+#: How long before its last day a preset's default model is said to stop.
+DEFAULT_ENDS_WITHIN_DAYS = 90
 
 #: A price this many times another is a typing error until someone says not.
 BIG_CHANGE = 5.0
@@ -220,7 +224,8 @@ def describe_changes(before: list[Row], after: list[Row]) -> list[str]:
     """What changed from one list to the next, as lines for a pull request."""
     old, new = {key_of(r): r for r in before}, {key_of(r): r for r in after}
     groups: dict[str, list[str]] = {name: [] for name in (
-        "New", "Price changed", "Announced change", "Retired", "Served again", "No longer listed", "Other facts")}
+        "New", "Price changed", "Announced change", "Last day", "Retired", "Served again", "No longer listed",
+        "Other facts")}
     same = 0
     for key in sorted(old.keys() | new.keys()):
         was, now = old.get(key), new.get(key)
@@ -239,6 +244,8 @@ def describe_changes(before: list[Row], after: list[Row]) -> list[str]:
         if say_next(was) != say_next(now):
             said = say_next(now).lstrip("; ") or f"no longer announced (it was {say_next(was).lstrip('; ')})"
             groups["Announced change"].append(f"{name}: {said}")
+        if was.get("deprecated_on") != now.get("deprecated_on") and not now.get("retired"):
+            groups["Last day"].append(f"{name}: {now.get('deprecated_on') or 'no longer given'}")
         if bool(was.get("retired")) != bool(now.get("retired")):
             groups["Retired" if now.get("retired") else "Served again"].append(name)
         facts = [_FACT_WORDS[f, now[f]] for f in ("vision", "tools") if was[f] != now[f]]
@@ -610,13 +617,42 @@ def compare(rows: list[Row], theirs: dict[Key, dict[str, float | None]]) -> tupl
     return differs, agree, absent
 
 
+def defaults_that_end(rows: list[Row], today: str) -> list[str]:
+    """The presets' default models that their provider has stopped serving,
+    or stops within :data:`DEFAULT_ENDS_WITHIN_DAYS` days."""
+    soon = (date.fromisoformat(today) + timedelta(days=DEFAULT_ENDS_WITHIN_DAYS)).isoformat()
+    out = []
+    for preset, declared in presets.items():
+        listed = {row["model"].lower(): row for row in rows if row["preset"] == preset}
+        model = str(declared.get("default_model") or "")
+        row = listed.get(prices.table_name(listed, model) or "")
+        if row is not None and prices.has_stopped(row, soon):
+            said = "no longer served" if prices.has_stopped(row, today) else "still served"
+            out.append(f"{preset}: {model}, {said}; last day {row.get('deprecated_on') or 'not given'}")
+    return out
+
+
 def cmd_check(args: argparse.Namespace, fetch: Callable[[], Any] = fetch_openrouter) -> int:
     try:
         rows = prices.parse_price_list(read_text(args.file))
-        differs, agree, absent = compare(rows, openrouter_prices(fetch()))
+    except (OSError, ValueError) as exc:
+        print(f"{args.file} cannot be read: {exc}", file=sys.stderr)
+        return 1
+    ending = defaults_that_end(rows, datetime.now(UTC).date().isoformat())
+    if ending:
+        print(f"Default models that stop within {DEFAULT_ENDS_WITHIN_DAYS} days ({len(ending)}). Give the preset "
+              "another in kazma-core/kazma_core/providers.py:", *(f"- {line}" for line in ending), "", sep="\n")
+    else:
+        print(f"No preset's default model stops within {DEFAULT_ENDS_WITHIN_DAYS} days.")
+    try:
+        answer = fetch()
+        differs, agree, absent = compare(rows, openrouter_prices(answer))
     except (OSError, ValueError) as exc:  # urllib's errors are OSErrors
         print(f"Nothing was compared: {exc}", file=sys.stderr)
         return 1
+    routed = presets["openrouter"]["default_model"]
+    if routed not in {item.get("id") for item in answer["data"] if isinstance(item, dict)}:
+        print(f"OpenRouter no longer lists its preset's default model, {routed}.", "", sep="\n")
     if differs:
         print(f"OpenRouter lists another price ({len(differs)}). A hint, not a source: read the maker's page again.",
               *(f"- {line}" for line in differs), "", sep="\n")

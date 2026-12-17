@@ -294,6 +294,30 @@ def test_check_says_where_openrouter_differs_and_changes_nothing(desk, capsys):
     assert desk.file.read_bytes() == before
 
 
+def test_check_lists_the_default_models_about_to_stop(desk, capsys, monkeypatch):
+    today = script.datetime.now(script.UTC).date()
+    day = lambda n: (today + script.timedelta(days=n)).isoformat()  # noqa: E731
+    monkeypatch.setattr(script, "presets", {
+        name: {"default_model": model} for name, model in (
+            ("openai", "gpt-5"), ("xai", "grok-4-latest"), ("zai", "glm-4.6"), ("groq", "gone"), ("mistral", "open"),
+            ("openrouter", "openai/gpt-5"), ("azure", ""))})
+    rows = [_line(deprecated_on=day(89)), _line("xai", "grok-4", deprecated_on=day(0)), _line("zai", "glm-4.6", deprecated_on=day(91)),
+            _line("groq", "gone", retired=True), _line("mistral", "open")]
+    assert script.defaults_that_end(rows, today.isoformat()) == [
+        f"openai: gpt-5, still served; last day {day(89)}", f"xai: grok-4-latest, no longer served; last day {day(0)}",
+        "groq: gone, no longer served; last day not given"]
+    desk.has(*rows)
+    args = script.argparse.Namespace(file=desk.file)
+    assert script.cmd_check(args, fetch=lambda: {"data": [_theirs("openai/gpt-6", "0.000001", "0.000002")]}) == 0
+    said = capsys.readouterr().out
+    assert "stop within 90 days (3)" in said and "no longer lists its preset's default model, openai/gpt-5" in said
+    # The control: nothing near its end, and the router lists its default.
+    desk.has(_line(), _line("mistral", "open"))
+    assert script.cmd_check(args, fetch=lambda: {"data": [_theirs("openai/gpt-5", "0.00000125", "0.00001", "0.000000125")]}) == 0
+    said = capsys.readouterr().out
+    assert "No preset's default model stops within 90 days." in said and "no longer lists" not in said
+
+
 def test_check_that_gets_no_list_says_so(desk, capsys):
     def away() -> Any:
         raise OSError("no route")
@@ -328,10 +352,11 @@ def test_diff_says_what_changed_in_plain_words(tmp_path, capsys):
     then = {"from": "2027-01-01", **dict(zip(PRICES, (2.0, 12.0, None), strict=True))}
     old.write_text(script.render([
         _line(), _line(model="gone"), _line(model="same"), _line(model="stops"), _line(model="blind"),
-        _line(model="cache", price=(1.0, 5.0, None)), _line(model="soon")]), encoding="utf-8")
+        _line(model="cache", price=(1.0, 5.0, None)), _line(model="soon"), _line(model="ends")]), encoding="utf-8")
     new.write_text(script.render([
         _line(price=(1.0, 10.0, 0.125)), _line(model="same", read_on="2026-12-17"), _line(model="stops", retired=True),
         _line(model="blind", vision=False), _line(model="cache", price=(1.0, 5.0, 0.1)), _line(model="soon", then=then),
+        _line(model="ends", deprecated_on="2027-01-14"),
         _line(model="added", price=(None, None, None))]), encoding="utf-8")
     assert script.main(["diff", str(old), str(new)]) == 0
     said = capsys.readouterr().out
@@ -340,6 +365,7 @@ def test_diff_says_what_changed_in_plain_words(tmp_path, capsys):
         "Price changed (2):", "- openai:cache: cached input from not known to $0.1",
         "- openai:gpt-5: input from $1.25 to $1 (20% less)", "",
         "Announced change (1):", "- openai:soon: from 2027-01-01: input $2, output $12", "",
+        "Last day (1):", "- openai:ends: 2027-01-14", "",
         "Retired (1):", "- openai:stops", "",
         "No longer listed (1):", "- openai:gone (it was input $1.25, output $10, cached input $0.125)", "",
         "Other facts (1):", "- openai:blind: does not see images", "",

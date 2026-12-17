@@ -46,7 +46,7 @@ price is then unknown, and the log says why.
    next one, write `valid_until` and `then`. Never copy a price from a list
    somebody else keeps.
 
-2. **Ask where to look twice:**
+2. **Ask where to look twice, and which default is about to stop:**
 
    ```bash
    python scripts/model_prices.py check
@@ -55,6 +55,13 @@ price is then unknown, and the log says why.
    It compares the makers' prices with OpenRouter's public list, with no key.
    A difference is a hint to read the maker's page again: OpenRouter's number
    can include another host's price or a markup.
+
+   It also lists each preset's default model that stops being served within 90
+   days, and says when OpenRouter no longer lists its own. Take the provider's
+   next general model at a like price, one its page says can call tools, and
+   change `default_model` in `kazma-core/kazma_core/providers.py`. A new user
+   who adds a key starts with it. An install that already chose a model keeps
+   it: Model details and the provider's page say it stopped.
 
 3. **Merge the reading:**
 
@@ -89,8 +96,12 @@ price is then unknown, and the log says why.
    and run:
 
    ```bash
-   python scripts/wt_pytest.py tests/test_model_price_file.py tests/test_catalog_prices_are_sane.py
+   python scripts/wt_pytest.py tests/test_model_price_file.py tests/test_catalog_prices_are_sane.py tests/test_default_models_are_served.py
    ```
+
+   The last one fails while a default model is shut down, missing from the
+   file without a reason, or not known to call tools, and while a product file
+   offers a model its maker shut down.
 
 ## A reading
 

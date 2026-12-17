@@ -863,6 +863,16 @@
                 : _k('settings.model_details_price_source_catalog', "Kazma's catalog, as of {date}", { date: date });
         },
 
+        /** That a model's provider stopped serving it, or the day it will
+         *  (Kazma's list, kazma_core.model_prices.has_stopped), or nothing. */
+        modelEndLine(m) {
+            if (!m || (!m.stopped && !m.stops_on)) return '';
+            const date = this.modelPriceDay(m.stops_on);
+            if (!m.stopped) return _k('settings.model_details_stops_on', 'Its provider stops serving it on {date}', { date: date });
+            return date ? _k('settings.model_details_stopped_on', 'No longer served since {date}', { date: date })
+                : _k('settings.model_details_stopped', 'No longer served');
+        },
+
         modelDetailFlag(v) {
             if (v === true) return _k('settings.model_details_yes', 'yes');
             if (v === false) return _k('settings.model_details_no', 'no');
