@@ -303,6 +303,10 @@ def _pass_refuses(request: Request, principal: dict[str, Any] | None) -> bool:
 
     from kazma_ui import member_gate, space_binding
 
+    # First: with the check off no account is read, and an account store
+    # that is away signs nobody out of a page that asks only this.
+    if not member_gate.checks_passes():
+        return False
     try:
         return member_gate.pass_refuses(space_binding.account_of(principal), request.headers)
     except IdentityUnavailable:
@@ -695,6 +699,9 @@ def register_auth_routes(self: Any) -> None:
                 user_id=session_uid,
                 tenant_id=session_tenant,
                 device=device_of(request.headers.get("user-agent")),
+                # A code that came this far was right: a wrong one, or one
+                # missing where one is needed, was answered above.
+                second_factor=bool(str(body.get("code") or "").strip()),
             )
             # When the person last signed in, for People (Spaces S2-10).
             from kazma_core.spaces.people import note_sign_in

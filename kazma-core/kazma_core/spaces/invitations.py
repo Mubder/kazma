@@ -23,6 +23,10 @@ or with the name, and needs a second factor before anything else answers it.
   has a token of its own, which no page is ever shown, so an account made
   through it showed the mailbox is theirs (``email_proved_at``); the link the
   page shows is for the admin to pass on by hand and proves nothing.
+* Where Kazma checks Cloudflare's pass, a sign-in comes between the click
+  and the page and drops the token from the address. The pass then opens the
+  one open invitation for the email it names, with no token: it proves the
+  mailbox better than the token does. Every other rule stays.
 * A mail whose end is not known -- the server's answer never came, or Kazma
   stopped in between -- is ``unknown`` and is never sent again by itself:
   only the admin's Resend (:func:`begin_mail` with ``again``) sends another,
@@ -73,6 +77,8 @@ _SENDING_S = 180.0
 #: How a mail ended, as :func:`end_mail` takes it.
 MAIL_ENDS = ("sent", "not_sent", "unknown")
 _LANGUAGES = ("ar", "en")
+#: What a chosen name never holds: the at sign, and its look-alikes.
+_AT_SIGNS = "@\uff20\ufe6b"
 _lock = threading.Lock()
 
 
@@ -341,23 +347,32 @@ def _opened_by(key: str, entry: dict[str, Any], digest: str) -> str:
     return "mailed" if entry.get("mail_digest") and same_secret(str(entry["mail_digest"]), digest) else ""
 
 
-def _live(token: str, now: float) -> tuple[str, dict[str, Any]] | None:
+def _live(token: str, now: float, passed_as: str | None = None) -> tuple[str, dict[str, Any]] | None:
+    """The open invitation *token* opens; with no token, the only open one
+    for *passed_as* (the email Cloudflare's checked pass names)."""
     held = _store().get(INVITATIONS_KEY) or {}
     if not isinstance(held, dict):
         return None
-    digest = _digest(token)
-    for key, entry in held.items():
-        if isinstance(entry, dict) and _opened_by(key, entry, digest):
-            if _public(key, entry, now)["status"] == "open":
-                return key, entry
-    return None
+    digest = _digest(token) if token else ""
+    found = [(key, entry) for key, entry in held.items() if isinstance(entry, dict)
+             and (_opened_by(key, entry, digest) if digest else same_email(entry.get("email"), passed_as))
+             and _public(key, entry, now)["status"] == "open"]
+    return found[0] if len(found) == 1 else None
 
 
-def lookup(token: str) -> dict[str, Any] | None:
-    """The invitation *token* opens while it is open (its suggested name,
-    when it runs out, whom it is for -- masked -- and its language), else
-    None."""
-    found = _live(token, time.time())
+def _not_open(token: str) -> PeopleRefused:
+    """Why nothing opened: a token that was read and is no open invitation's,
+    or none at all (``open_link_again``: it was lost on the way)."""
+    if token:
+        return PeopleRefused("invitation_closed", 410, "This invitation does not work any more.")
+    return PeopleRefused("open_link_again", 400, "Open the link in your email once more.")
+
+
+def lookup(token: str, *, passed_as: str | None = None) -> dict[str, Any] | None:
+    """The invitation *token* opens while it is open, or with no token the
+    one for *passed_as* (its suggested name, when it runs out, whom it is for
+    -- masked -- and its language), else None."""
+    found = _live(token, time.time(), passed_as)
     if found is None:
         return None
     entry = found[1]
@@ -378,7 +393,10 @@ def accept(token: str, name: str, password: str, *, passed_as: str | None = None
     finds it taken), the account made, then the link marked used; an account
     that could not be made gives the claim back. Refused: a link that is not
     open (``invitation_closed``, one answer for one that never was, ran out,
-    was used, revoked or is being used), and every refusal of
+    was used, revoked or is being used; ``open_link_again`` with no token and
+    no invitation for the pass), an ``@`` in the name (``name_is_email``: a
+    name that is an address would be shown to others, say which addresses
+    have accounts and keep one from being invited), and every refusal of
     ``people.create_person`` (a name taken, a short password, the
     preconditions).
 
@@ -392,17 +410,16 @@ def accept(token: str, name: str, password: str, *, passed_as: str | None = None
     claim: anyone may post one before sign-in, and each did one settings
     write (2026-12). The claim still checks again inside its update."""
     now = time.time()
-    found = _live(token, now)
+    found = _live(token, now, passed_as)
     if found is None:
-        raise PeopleRefused("invitation_closed", 410, "This invitation does not work any more.")
+        raise _not_open(token)
     invited = str(found[1].get("email") or "")
     if passed_as is not None and invited and not same_email(invited, passed_as):
         raise PeopleRefused("pass_other_person", 403, "This invitation is for another email.")
-    if invited and "@" in str(name or ""):
-        # A name is shown to the people they share a space with; their email
-        # is shown to nobody.
+    if any(at in str(name or "") for at in _AT_SIGNS):
         raise PeopleRefused("name_is_email", 400, "Choose a name, not an email.")
     digest = _digest(token)
+    the_one = str(found[1].get("id") or "")
     claimed: dict[str, Any] = {}
     held_as: list[str] = []
 
@@ -411,7 +428,8 @@ def accept(token: str, name: str, password: str, *, passed_as: str | None = None
         claimed.clear()
         held_as.clear()
         for key, entry in held.items():
-            if isinstance(entry, dict) and _opened_by(key, entry, digest) \
+            if isinstance(entry, dict) and str(entry.get("id") or "") == the_one \
+                    and (not token or _opened_by(key, entry, digest)) \
                     and _public(key, entry, now)["status"] == "open":
                 held[key] = {**entry, "claimed_at": now}
                 claimed.update(held[key])
@@ -433,7 +451,7 @@ def accept(token: str, name: str, password: str, *, passed_as: str | None = None
     with _lock:
         _store().atomic_update(INVITATIONS_KEY, _claim, category="auth")
         if not claimed:
-            raise PeopleRefused("invitation_closed", 410, "This invitation does not work any more.")
+            raise _not_open(token)
         by_mail = _opened_by(held_as[0], claimed, digest) == "mailed"
         made: dict[str, Any] = {}
         try:

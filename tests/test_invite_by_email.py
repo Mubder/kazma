@@ -166,6 +166,25 @@ def test_what_is_no_address_is_refused(typed: str) -> None:
     assert not typed or typed not in str(refused.value), "a refusal carries what was typed"
 
 
+def test_no_letter_becomes_ascii_on_its_way_in() -> None:
+    """Every character that a change of case, or a compatibility form, turns
+    into ASCII (the Kelvin sign, the dotted I, full-width letters): refused,
+    never kept as the address it looks like."""
+    import sys
+    import unicodedata
+
+    def folds(ch: str) -> list[str]:
+        return [ch.lower(), ch.upper(), ch.casefold(), unicodedata.normalize("NFKC", ch)]
+
+    odd = [ch for ch in map(chr, range(128, sys.maxunicode + 1)) if any(
+        (out.strip() and out.isascii()) or any(c.isascii() and c.isalnum() for c in out) for out in folds(ch))]
+    assert "\u212a" in odd and "\u0130" in odd and "\uff4b" in odd and len(odd) > 500, "the control: they were looked for"
+    kept = [f"U+{ord(ch):04X}" for ch in odd for typed in (f"{ch}im@example.com", f"kim@{ch}example.com")
+            if emails.email_or_none(typed) is not None]
+    assert kept == [], "kept as another address"
+    assert emails.checked_email("KIM@example.com") == "kim@example.com"
+
+
 def test_an_address_is_shown_masked() -> None:
     assert emails.masked_email(EMAIL) == MASKED
     assert emails.masked_email("") == "" and emails.masked_email("not an address") == "***"
@@ -318,6 +337,66 @@ def test_a_mail_cut_off_by_a_stop_is_of_unknown_end(app, admin, mailbox, monkeyp
     assert invitations.list_invitations()[0]["mail"]["state"] == "unknown" and not mailbox.sent
 
 
+def test_once_the_owner_has_a_second_factor_its_code_is_needed(app, mailbox) -> None:
+    """A session is not yet a person: the install's secret, or this
+    computer's auto-login, makes one. Once the owner has a second factor,
+    what Kazma does in their name needs a session that passed it."""
+    browser = {"Accept": "text/html", "Sec-Fetch-Mode": "navigate", "User-Agent": "Mozilla/5.0"}
+    here = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 40001), follow_redirects=False)
+    assert here.get("/login", headers=browser).status_code == 200 and here.cookies.get("kazma-session")
+    assert _invite(here).status_code == 200, "before it, a session on this computer does, and the page says so"
+    owner = _client(app)
+    assert owner.post("/api/auth/login", json={"secret": SECRET}).status_code == 200
+    secret = _set_up(owner)
+    sent = len(mailbox.sent)
+    invitation = invitations.list_invitations()[0]["id"]
+    person = people.create_person("dana", PASSWORD, by=OWNER_ACCOUNT_ID)["id"]
+    # A session of the owner's that no code was given for.
+    from kazma_core.security.web_sessions import create_session
+
+    bare = _client(app, "203.0.113.9")
+    bare.cookies.set("kazma-session", create_session(actor="auto-cookie", role="admin", via="this_computer"))
+    acts = (("POST", "/api/people/invitations", {"email": "b@example.com"}),
+            ("POST", f"/api/people/invitations/{invitation}/resend", {}),
+            ("PUT", f"/api/people/{person}/email", {"email": "dana@example.com"}),
+            ("POST", "/api/people/access-check", {"on": False}),
+            ("POST", f"/api/people/{person}/second-factor/reset", {}))
+    assert bare.get("/api/people").status_code == 200, "the control: it is the owner's session"
+    for method, path, body in acts:
+        got = bare.request(method, path, json=body)
+        assert got.status_code == 403 and got.json()["error"] == "code_session_only", (path, got.text)
+    assert len(mailbox.sent) == sent and not _account("dana").get("email")
+    # The one the factor was turned on in passed it, and one signed in with a code.
+    coded = _client(app, "203.0.113.10")
+    assert coded.post("/api/auth/login", json={"secret": SECRET, "code": _code(secret, 1)}).status_code == 200
+    for client, email in ((owner, "c@example.com"), (coded, "d@example.com")):
+        assert _invite(client, email=email).status_code == 200
+    assert owner.get("/api/people/invitations").json()["owner_second_factor"] is True
+    second_factor.forget(OWNER_ACCOUNT_ID)
+
+
+def test_a_session_ended_meanwhile_is_never_written_back(app, admin) -> None:
+    """Saying that a session passed the second factor writes its record: not
+    one that was ended in between, which would sign it in again."""
+    from kazma_core.security import web_sessions
+
+    cookie = web_sessions.create_session(actor="login", role="admin", user_id="shared-secret")
+    web_sessions.note_second_factor(cookie)
+    assert web_sessions.get_session_payload(cookie)["second_factor"] is True, "the control: a live one"
+    store = get_config_store()
+    real = store.atomic_update
+
+    def ended_first(key: str, updater: Any, category: str = "general") -> Any:
+        web_sessions.revoke_session(cookie)
+        return real(key, updater, category=category)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(store, "atomic_update", ended_first)
+        web_sessions.note_second_factor(cookie)
+    web_sessions._cache.clear()
+    assert web_sessions.get_session_payload(cookie) is None, "an ended session came back"
+
+
 def test_only_a_person_at_the_page_mails_as_the_owner(app, admin, mailbox) -> None:
     """The install's secret is a key programs hold: it makes a link to pass
     on, as before, and never sends mail in the owner's name."""
@@ -349,6 +428,21 @@ def test_an_email_has_one_account_and_one_open_invitation(app, admin, mailbox) -
     assert refused.value.code in ("email_taken", "name_taken")
     people.create_person("omar@example.com", PASSWORD, by=OWNER_ACCOUNT_ID)
     assert _invite(admin, email="omar@example.com").json()["error"] == "email_taken"
+
+
+def test_a_chosen_name_is_never_an_address(app, admin) -> None:
+    """A link with no email, held by anybody: an address as a name told its
+    holder which ones have accounts, and kept one from being invited."""
+    people.create_person("omar", PASSWORD, by=OWNER_ACCOUNT_ID, email="omar@example.com")
+    seen = []
+    for name in ("omar@example.com", "nobody@example.com", "@", "a\uff20b"):
+        token = invitations.create(by=OWNER_ACCOUNT_ID)["token"]
+        _, answer = _accept(app, token, name)
+        seen.append((answer.status_code, answer.json()))
+        assert invitations.lookup(token) is not None, "the refusal spent the link"
+    assert seen == [(400, {"ok": False, "error": "name_is_email"})] * 4, "an address was taken, or told apart"
+    assert not people.email_is_taken("nobody@example.com"), "the address can no longer be invited"
+    assert _accept(app, token, "huda")[1].status_code == 200, "the control: a name"
 
 
 def test_a_link_is_used_once_and_a_revoked_one_never(app, admin, mailbox) -> None:
@@ -399,9 +493,11 @@ def test_a_member_has_nothing_until_their_second_factor_is_on(app, admin, mailbo
     body = {"username": EMAIL, "password": PASSWORD}
     assert again.post("/api/auth/login", json=body).json()["error"] == "second_factor_required"
     assert again.post("/api/auth/login", json={**body, "code": _code(secret, 1)}).status_code == 200
-    # An admin's reset puts them back at the setup, not in with a password.
+    # An admin's reset signs them out; their password then opens the setup only.
     person = _account()["id"]
     assert admin.post(f"/api/people/{person}/second-factor/reset").status_code == 200
+    assert guest.get("/api/account/notices").status_code == 401
+    assert guest.post("/api/auth/login", json={"username": "sara", "password": PASSWORD}).status_code == 200
     assert guest.get("/api/account/notices").json()["code"] == "second_factor_setup"
     joined = next(v for k, v in told.items() if k.startswith("spaces.person_joined"))
     assert joined == f"sara joined with the invitation you made for {MASKED}."
@@ -445,6 +541,144 @@ def test_which_link_proves_the_email(app, admin, mailbox) -> None:
     shown = _invite(admin, email="omar@example.com").json()["path"].split("#")[1]
     assert _accept(app, shown, "omar")[1].status_code == 200
     assert _account("omar")["email"] == "omar@example.com" and not _account("omar")["email_proved_at"]
+
+
+# ── A second factor taken off ─────────────────────────────────────────────
+
+
+def _enrols(client: TestClient) -> bool:
+    """Whether *client* can put an authenticator of its own on the account."""
+    begun = client.post("/api/account/second-factor/begin")
+    if begun.status_code != 200:
+        return False
+    body = {"code": _code(begun.json()["secret"], 1)}
+    return client.post("/api/account/second-factor/confirm", json=body).status_code == 200
+
+
+def _signed_in(app: Any, address: str, code: str, name: str = "sara", password: str = PASSWORD) -> TestClient:
+    client = _client(app, address)
+    got = client.post("/api/auth/login", json={"username": name, "password": password, "code": code})
+    assert got.status_code == 200, got.text
+    return client
+
+
+@pytest.fixture
+def closed(monkeypatch):
+    """Whose live connections were told to close, with whether a session of
+    theirs stayed."""
+    from kazma_core.spaces import departures
+
+    seen: list[tuple[str, bool]] = []
+    stop = departures.on_signed_out(lambda account, kept: seen.append((account, kept)))
+    yield seen
+    stop()
+
+
+def test_a_reset_signs_the_lost_phone_out(app, admin, mailbox, closed) -> None:
+    """The phone that was lost is still signed in. The reset ends that, and
+    its live connections, so whoever holds it is not handed the setup page."""
+    phone = _joined(app, admin, mailbox)
+    _set_up(phone)
+    person = _account()["id"]
+    closed.clear()
+    assert admin.post(f"/api/people/{person}/second-factor/reset").status_code == 200
+    assert not _enrols(phone), "a lost phone put an authenticator of its own on the account"
+    assert phone.get("/api/account/notices").status_code == 401, "the lost phone stayed signed in"
+    assert (person, False) in closed, "its live connections stayed open"
+    # The person signs in with their password, and sets one up.
+    back = _client(app, "192.0.2.70")
+    assert back.post("/api/auth/login", json={"username": "sara", "password": PASSWORD}).status_code == 200
+    assert _enrols(back), "the person cannot set up a new one"
+
+
+def _keeps_every_session(monkeypatch) -> None:
+    """Planted: the sessions are not ended (a store that failed half way, a
+    request already past the door)."""
+    from kazma_core.security import web_sessions
+
+    monkeypatch.setattr(web_sessions, "revoke_user_sessions", lambda **_kw: 0)
+
+
+def test_an_old_session_never_sets_up_the_next_one(app, admin, mailbox, monkeypatch) -> None:
+    """Not by the sessions' end alone: a sign-in older than the reset sets
+    nothing up, whatever became of it."""
+    phone = _joined(app, admin, mailbox)
+    _set_up(phone)
+    person = _account()["id"]
+    with monkeypatch.context() as patch:
+        _keeps_every_session(patch)
+        assert admin.post(f"/api/people/{person}/second-factor/reset").status_code == 200
+    assert phone.get("/second-factor").status_code == 200, "the planted session is live: the control"
+    assert not _enrols(phone), "an old session set up the next second factor"
+    refused = phone.post("/api/account/second-factor/begin")
+    assert refused.status_code == 403 and refused.json()["error"] == "fresh_sign_in"
+
+
+def test_turning_it_off_for_a_new_phone_ends_the_old_one(app, admin, mailbox, monkeypatch) -> None:
+    """The person turns theirs off with a code on one device: that device
+    sets the next one up, and the old phone does not."""
+    laptop = _joined(app, admin, mailbox)
+    secret = _set_up(laptop)
+    phone = _signed_in(app, "192.0.2.71", _code(secret, 1))
+    monkeypatch.setattr(second_factor, "_last_step", lambda account_id: 0)  # the same step's code again
+    with monkeypatch.context() as patch:
+        _keeps_every_session(patch)
+        off = laptop.post("/api/account/second-factor/off", json={"code": _code(secret, 1)})
+        assert off.status_code == 200, off.text
+    assert not _enrols(phone), "an old session set up the next second factor"
+    assert _enrols(laptop), "the device that gave the code cannot go on"
+    assert second_factor.factor_on(_account()["id"])
+
+
+def test_turning_it_off_ends_the_other_sessions(app, admin, mailbox) -> None:
+    laptop = _joined(app, admin, mailbox)
+    secret = _set_up(laptop)
+    phone = _signed_in(app, "192.0.2.71", _code(secret, 1))
+    recovery = _recovery_code(_account()["id"])
+    assert laptop.post("/api/account/second-factor/off", json={"code": recovery}).status_code == 200
+    assert phone.get("/api/account/second-factor").status_code == 401, "the other device stayed signed in"
+    assert laptop.get("/api/account/second-factor").status_code == 200
+
+
+def _recovery_code(account_id: str) -> str:
+    """A recovery code of the account, planted: the ones shown are gone."""
+    held = second_factor._read(second_factor._name(account_id))
+    second_factor._write(second_factor._name(account_id),
+                         {**held, "recovery": [second_factor._digest("ABCDE-FGHJK")]})
+    return "ABCDE-FGHJK"
+
+
+def test_the_command_lines_way_back_ends_the_sessions_too(app, admin, mailbox) -> None:
+    """``kazma account second-factor off`` runs with no server: the sessions
+    are in the store, and would work again at the next start."""
+    phone = _joined(app, admin, mailbox)
+    _set_up(phone)
+    second_factor.break_glass(_account()["id"], by="this machine")
+    assert not _enrols(phone), "a lost phone put an authenticator of its own on the account"
+    assert phone.get("/api/account/second-factor").status_code == 401
+    assert admin.get("/api/people").status_code == 200, "another account's sessions stay"
+
+
+def test_an_admins_password_reset_keeps_the_second_factor(app, admin, mailbox) -> None:
+    """The sibling that was right: the sessions end, and the new password
+    alone opens nothing."""
+    phone = _joined(app, admin, mailbox)
+    _set_up(phone)
+    people.reset_password(_account()["id"], "another-long-password", by=OWNER_ACCOUNT_ID)
+    assert phone.get("/api/account/second-factor").status_code == 401 and not _enrols(phone)
+    again = _client(app, "192.0.2.72").post("/api/auth/login",
+                                            json={"username": "sara", "password": "another-long-password"})
+    assert again.json()["error"] == "second_factor_required"
+
+
+def test_a_changed_email_ends_what_they_have_open(app, admin, closed) -> None:
+    """What is open was let in by the email it had."""
+    person = people.create_person("dana", PASSWORD, by=OWNER_ACCOUNT_ID, email="dana@example.com")["id"]
+    closed.clear()
+    people.set_email(person, "dana.new@example.com", by=OWNER_ACCOUNT_ID)
+    assert closed == [(person, False)], "a live connection outlived the email it was let in by"
+    people.set_email(person, "dana.new@example.com", by=OWNER_ACCOUNT_ID)
+    assert len(closed) == 1, "the control: nothing changed, nothing closed"
 
 
 # ── Signing in with it ────────────────────────────────────────────────────

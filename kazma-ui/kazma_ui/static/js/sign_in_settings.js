@@ -60,6 +60,8 @@
             no_such_session: say('sign_in.err_no_session', 'That session has ended already.'),
             second_factor_paused: say('sign_in.err_paused', 'Too many wrong codes: codes are not checked for a while. Try again later.'),
             session_only: say('sign_in.err_session_only', "This is done from a signed-in admin's session, never with the install's secret or a token."),
+            code_session_only: say('sign_in.err_code_session_only', 'Sign out, then sign in with your password and your code: this needs both.'),
+            fresh_sign_in: say('sign_in.err_fresh_sign_in', 'Your second factor was taken off since you signed in here. Sign out, sign in with your password, then turn a new one on.'),
             own_in_my_account: say('sign_in.err_own_in_my_account', 'Your own second factor is turned off in My account, with a code.'),
             bad_hours: say('sign_in.err_bad_hours', 'An invitation lasts 1 to 72 hours.'),
             spaces_off: say('sign_in.err_spaces_off', 'Invitations work once Spaces is on.'),
@@ -237,6 +239,9 @@
             hours: 24,
             name: '',
             email: '',
+            // Until the owner has a second factor, a program with the
+            // install's secret can make a session and send these: said.
+            noFactor: false,
             language: document.documentElement.lang === 'ar' ? 'ar' : 'en',
             busy: false,
             link: '',
@@ -253,6 +258,7 @@
                 if (!got.ok) { this.failed = true; return; }
                 this.failed = false;
                 this.list = Array.isArray(got.body.invitations) ? got.body.invitations.slice() : [];
+                this.noFactor = got.body.owner_second_factor === false;
                 this.loaded = true;
             },
 
@@ -554,8 +560,8 @@
                 const ok = await window.kazmaConfirm({
                     title: say('sign_in.reset_title', "Reset {name}'s second factor?", { name: iso(this.person.name) }),
                     message: this.person.second_factor_required
-                        ? say('sign_in.reset_confirm_required', 'Their password then opens one page only, where they set up a new one. They are told the next time they sign in.')
-                        : say('sign_in.reset_confirm', 'They sign in with their password alone until they turn a new one on. They are told the next time they sign in.'),
+                        ? say('sign_in.reset_confirm_required', 'They are signed out everywhere. Their password then opens one page only, where they set up a new one. They are told the next time they sign in.')
+                        : say('sign_in.reset_confirm', 'They are signed out everywhere and sign in with their password alone until they turn a new one on. They are told the next time they sign in.'),
                     confirmText: say('sign_in.reset', 'Reset second factor'),
                     danger: true,
                 });

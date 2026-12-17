@@ -193,6 +193,7 @@ def create_session(
     tenant_id: str | None = None,
     via: str | None = None,
     device: dict[str, str] | None = None,
+    second_factor: bool = False,
 ) -> str:
     """Mint a new opaque session id and persist its hash. Returns raw id for cookie.
 
@@ -201,6 +202,9 @@ def create_session(
     *device* is the browser and system it signed in from
     (``session_device.device_of`` of the request's ``User-Agent``): two
     codes from a fixed list, never the header's text.
+    *second_factor*: a code of the account's second factor came with the
+    sign-in (:func:`note_second_factor` says it of the session one was turned
+    on in).
 
     ``role`` is REQUIRED and has no default.
 
@@ -237,6 +241,8 @@ def create_session(
         "user_id": user_id,
         "tenant_id": tenant,
     }
+    if second_factor:
+        payload["second_factor"] = True
     if via:
         payload["via"] = str(via)
     if device:
@@ -551,6 +557,55 @@ def revoke_user_sessions(*, user_id: str = "", username: str = "", keep: str | N
         logger.info("[web_sessions] ended %d other session(s) of one user", len(ended))
     _tell_signed_out(ended, kept=bool(kept))
     return len(ended)
+
+
+def end_account_sessions(account_id: str, *, keep: str | None = None) -> int:
+    """End every session of *account_id* but *keep* (a raw cookie value),
+    and everything the account holds open: a socket, a stream. The one step
+    for what must leave nobody signed in as they were (a second factor taken
+    off). Returns how many sessions were ended. Raises what a store that
+    cannot answer does. Blocking."""
+    try:
+        whose = sessions_of_account(account_id)
+    except LookupError:  # no such account any more: by the id its sign-ins had
+        whose = {"user_id": account_id, "username": "", "actors": ()}
+    ended = revoke_user_sessions(**whose, keep=keep)
+    from kazma_core.spaces import departures
+
+    # Also with no session left to end: a connection may outlive its record.
+    departures.signed_out([account_id], kept=bool(keep))
+    return ended
+
+
+def note_second_factor(session_id: str | None) -> None:
+    """The person turned a second factor on in this session, with a code from
+    it: the session passed it (``create_session``'s *second_factor*)."""
+    if not get_session_payload(session_id):
+        return
+    from kazma_core.config_store import get_config_store
+
+    key = f"{SESSION_KEY_PREFIX}{_hash(str(session_id).strip())}"
+
+    def _passed(current: Any) -> Any:
+        # Ended meanwhile, it stays ended: never written back.
+        return {**current, "second_factor": True} if isinstance(current, dict) else current
+
+    kept = get_config_store().atomic_update(key, _passed, category="auth")
+    if isinstance(kept, dict):
+        _cache_put(key, kept)
+    else:
+        get_config_store().delete(key)
+
+
+def sign_in_of(session_id: str | None) -> dict[str, Any] | None:
+    """How a live session began: ``key`` (its hash, never the id), ``at``
+    (when) and ``actor`` (``login`` for a person's own sign-in), or None for
+    a session that is not live."""
+    payload = get_session_payload(session_id)
+    if not payload:
+        return None
+    return {"key": _hash(str(session_id).strip()), "at": float(payload.get("created_at") or 0),
+            "actor": str(payload.get("actor") or "")}
 
 
 def _tell_signed_out(ended: list[dict[str, Any]], *, kept: bool) -> None:

@@ -46,7 +46,7 @@ from kazma_core.spaces import identity
 from kazma_core.spaces.scope import spaces_enforced
 
 __all__ = ["SECOND_FACTOR_PAGE", "SETUP_ROUTES", "Asked", "GateRefused", "admit", "asked",
-           "pass_refuses", "sign_in_refused"]
+           "checks_passes", "pass_refuses", "sign_in_refused"]
 
 logger = logging.getLogger(__name__)
 
@@ -99,10 +99,12 @@ class Asked:
     code: str = ""
 
 
-def asked(headers: Any) -> Asked:
+def asked(headers: Any, *, wait: bool = False) -> Asked:
     """Read and check the pass *headers* carry. With the check off nothing
     is read but the setting, and not that while Spaces is off. A setting that
-    cannot be read is a pass that cannot be checked, never the check off."""
+    cannot be read is a pass that cannot be checked, never the check off.
+    *wait* (a member's own request only): for Cloudflare's keys while they
+    are being read. A stranger, and the owner, is answered at once."""
     if not spaces_enforced():
         return Asked(on=False)
     from kazma_core.security import cloudflare_access
@@ -111,7 +113,7 @@ def asked(headers: Any) -> Asked:
         cfg = cloudflare_access.config()
         if cfg is None:
             return Asked(on=False)
-        passed = cloudflare_access.passed_as(headers, cfg)
+        passed = cloudflare_access.passed_as(headers, cfg, wait=wait)
     except cloudflare_access.PassRefused as refused:
         return Asked(on=True, code=refused.code)
     except cloudflare_access.KeysUnavailable:
@@ -166,14 +168,29 @@ def sign_in_refused(user_id: str, pass_: Asked) -> bool:
 
 def pass_refuses(account_id: str | None, headers: Any) -> bool:
     """Whether the pass on this request is not *account_id*'s: on an open
-    route their session is then nobody."""
-    pass_ = asked(headers) if account_id else Asked(on=False)
-    account = _member(account_id) if pass_.on else None
-    return account is not None and bool(_refused_by(pass_, account))
+    route their session is then nobody. Who it is comes first: the admin's
+    pass is not looked at, so they never wait for what it is checked with."""
+    account = _member(account_id)
+    return account is not None and bool(_refused_by(asked(headers, wait=True), account))
 
 
-#: When this process last noted each account's pass.
-_NOTED: dict[str, float] = {}
+def checks_passes() -> bool:
+    """Whether a pass is asked of anybody: Spaces is enforced and the check
+    is on. Asked before an account is, where nothing was read before the
+    check existed. A setting that cannot be read counts as on. Blocking
+    (settings)."""
+    if not spaces_enforced():
+        return False
+    from kazma_core.security import cloudflare_access
+
+    try:
+        return cloudflare_access.config() is not None
+    except (RuntimeError, OSError, sqlite3.Error):
+        return True
+
+
+#: When this process last noted each account's pass, and the email in it.
+_NOTED: dict[str, tuple[str, float]] = {}
 _NOTE_EVERY_S = 3600.0
 
 
@@ -185,9 +202,10 @@ def _note_pass(account: dict[str, Any], email: str) -> None:
 
     account_id = str(account.get("id") or "")
     now = time.monotonic()
-    if not account_id or now - _NOTED.get(account_id, float("-inf")) < _NOTE_EVERY_S:
+    noted, at = _NOTED.get(account_id, ("", float("-inf")))
+    if not account_id or (noted == email and now - at < _NOTE_EVERY_S):
         return
-    _NOTED[account_id] = now
+    _NOTED[account_id] = (email, now)
     try:
         people.note_came_through(account_id, email)
     except (RuntimeError, ValueError, OSError, sqlite3.Error):
@@ -220,7 +238,7 @@ def admit(account_id: str | None, method: str, path: str, headers: Any) -> float
     account = _member(account_id)
     if account is None:
         return 0.0
-    pass_ = asked(headers)
+    pass_ = asked(headers, wait=True)
     code = _refused_by(pass_, account)
     if code:
         logger.info("[access] a request of account %s was refused: %s", account_id, code)

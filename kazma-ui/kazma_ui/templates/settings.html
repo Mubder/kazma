@@ -2825,6 +2825,7 @@
         <div class="settings-group mb-6" id="people-invitations" x-data="invitationsPanel()">
             <h3>{{ t('sign_in.invitations_title') }}</h3>
             <p class="form-hint">{{ t('sign_in.invitations_help') }}</p>
+            <p class="form-hint" x-show="loaded && noFactor" x-cloak data-invite-no-factor>{{ t('sign_in.owner_no_factor') }}</p>
             <div class="form-row" style="align-items:flex-end">
                 <div class="form-group">
                     <label class="form-label" for="invite-name">{{ t('sign_in.invite_name') }}</label>

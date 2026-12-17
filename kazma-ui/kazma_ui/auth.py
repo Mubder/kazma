@@ -1702,6 +1702,10 @@ def get_request_principal(request: Request) -> dict[str, Any] | None:
                     else None
                 ),
                 "source": "session",
+                # Whether a code of the account's second factor was given in
+                # this session (sign_in_api: what Kazma does in the owner's
+                # name asks it).
+                "second_factor": payload.get("second_factor") is True,
             }
         except Exception:
             return None
@@ -2259,7 +2263,7 @@ def _bound_request(request: Request, principal: dict[str, Any] | None, named: st
     if not open_route:
         until = space_binding.admit_member(binding.asker, request.method, path, request.headers)
         return dataclasses.replace(binding, until=until)
-    if member_gate.pass_refuses(binding.asker, request.headers):
+    if member_gate.checks_passes() and member_gate.pass_refuses(binding.asker, request.headers):
         return space_binding.Binding(space_id=tenant_id, asker=None)
     return binding
 

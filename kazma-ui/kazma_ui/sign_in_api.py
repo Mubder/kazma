@@ -37,11 +37,18 @@ People (the admin's, once Spaces is enforced: 409 ``spaces_off`` before):
   with an email Kazma sends it, ``kazma_ui.invitation_mail``, and the answer
   says how that went), ``POST /api/people/invitations/{invitation_id}/resend``
   (new links, mailed again) and ``POST
-  /api/people/invitations/{invitation_id}/revoke``. Kazma mails as the owner,
-  so only a signed-in admin's session makes or sends one by email, never the
-  install's secret or a token (``session_only``): the press is the approval;
+  /api/people/invitations/{invitation_id}/revoke``;
 * ``PUT /api/people/{account_id}/email`` (``{"email"}``): a person's email,
   which signs them in as their name does; recorded, and they are told.
+
+What Kazma does in the owner's name there -- an invitation mailed or sent
+again, an email set, a second factor reset, the check of Cloudflare's pass --
+is refused to the install's secret and every token (``session_only``): those
+are keys a program holds. A session alone is not yet a person either: the
+secret makes one, and so does this computer's auto-login. So once the owner
+has a second factor the session must have passed it (``code_session_only``,
+:func:`_not_the_owner`). Until then a program with the secret can do these,
+and the page and the guide say so.
 
 * ``GET /api/people/access-check``, ``POST /api/people/access-check``
   (``{"on", "team", "audience"}``): whether Kazma checks Cloudflare Access's
@@ -49,7 +56,9 @@ People (the admin's, once Spaces is enforced: 409 ``spaces_off`` before):
   admin's session, and turned on only once the team's keys were read.
 
 Open (before sign-in): ``POST /api/invitations/lookup`` -- ``{"token"}``:
-whether the link is open, the name it suggests and whom it is for (masked);
+whether the link is open, the name it suggests and whom it is for (masked).
+Without a token (a sign-in on the way dropped it), the pass Cloudflare signed
+opens the one open invitation for its email, else ``open_link_again``;
 ``POST /api/invitations/accept`` -- ``{"token", "name", "password"}``: the
 invited person's account and personal space (``spaces.invitations.accept``);
 ``"second_factor"`` in its answer says the account sets one up before
@@ -126,24 +135,52 @@ def _admin_refused(request: Request) -> JSONResponse | None:
     return None
 
 
-def _reset_refusal(principal: dict[str, Any], account_id: str, by: str) -> JSONResponse | None:
-    """Why People may not reset this second factor, or None: only from a
-    signed-in admin's session -- the install's secret and every token are
-    keys a program holds, and turning a second factor off is a person's
-    decision -- and never the admin's own, which needs their code, in My
-    account (the review of S4-02, item 2)."""
+def _not_the_owner(request: Request) -> JSONResponse | None:
+    """Why the admin's caller may not act in the owner's name, or None: a
+    mail from their account, an email set, a second factor reset, the check
+    of Cloudflare's pass. The install's secret and every token are keys a
+    program holds, and the secret also makes a session; once the owner has a
+    second factor, the session must have passed it. Blocking."""
+    principal = auth.get_request_principal(request) or {}
     if principal.get("source") != "session":
         return JSONResponse({"ok": False, "error": "session_only"}, status_code=403)
+    if principal.get("second_factor"):
+        return None
+    try:
+        on = second_factor.factor_on(space_binding.account_of(principal) or "")
+    except (second_factor.SecondFactorUnavailable, IdentityUnavailable):
+        return _unavailable()
+    return JSONResponse({"ok": False, "error": "code_session_only"}, status_code=403) if on else None
+
+
+def _reset_refusal(request: Request, account_id: str, by: str) -> JSONResponse | None:
+    """Why People may not reset this second factor, or None: it is done in
+    the owner's name (:func:`_not_the_owner`), and never the admin's own,
+    which needs their code, in My account."""
+    if (refused := _not_the_owner(request)) is not None:
+        return refused
     if account_id == by:
         return JSONResponse({"ok": False, "error": "own_in_my_account"}, status_code=409)
     return None
 
 
-def _person_at_the_page(request: Request) -> bool:
-    """Whether the caller is a person signed in at a page: what an act done
-    in their name needs (a mail from the owner's account). The install's
-    secret and every token are keys a program holds."""
-    return (auth.get_request_principal(request) or {}).get("source") == "session"
+def _session_of(request: Request) -> str:
+    """The session id this request signed in with, or "" for the install's
+    secret, a token or nobody."""
+    provided = auth.extract_provided_credential(request)
+    return provided.removeprefix("session:") if provided.startswith("session:") else ""
+
+
+def _old_sign_in(request: Request, account_id: str) -> JSONResponse | None:
+    """Why this sign-in may not set up *account_id*'s second factor, or None:
+    one was taken off since it began (``second_factor.sign_in_sets_it_up``),
+    and only a fresh sign-in sets up the next. The install's secret, sent
+    with the request itself, is no old sign-in."""
+    session = _session_of(request)
+    if not session or second_factor.sign_in_sets_it_up(account_id, session):
+        return None
+    return JSONResponse({"ok": False, "error": "fresh_sign_in",
+                         "message": "Sign in again with your password first."}, status_code=403)
 
 
 def _label_of(account_id: str) -> str:
@@ -275,6 +312,8 @@ def create_sign_in_router() -> APIRouter:
         if (refused := _own_refused(account)) is not None:
             return refused
         try:
+            if (refused := _old_sign_in(request, account)) is not None:
+                return refused
             made = second_factor.begin(account, _label_of(account))
         except second_factor.SecondFactorRefused as exc:
             return _refused(exc)
@@ -291,6 +330,8 @@ def create_sign_in_router() -> APIRouter:
         if (refused := _own_refused(account)) is not None:
             return refused
         try:
+            if (refused := _old_sign_in(request, account)) is not None:
+                return refused
             codes = second_factor.confirm(account, str(body.get("code") or ""))
         except second_factor.SecondFactorRefused as exc:
             return _refused(exc)
@@ -299,12 +340,13 @@ def create_sign_in_router() -> APIRouter:
         # Every other session of the account ends: one opened before the
         # second factor (by a password alone) must not stay signed in. This
         # one stays.
-        from kazma_core.security.web_sessions import SESSION_COOKIE, revoke_user_sessions
+        from kazma_core.security.web_sessions import SESSION_COOKIE, note_second_factor, revoke_user_sessions
 
         ended = 0
         sessions = _caller_sessions(request)
         if sessions is not None:
             ended = revoke_user_sessions(**sessions, keep=request.cookies.get(SESSION_COOKIE))
+        note_second_factor(_session_of(request))
         return JSONResponse({"ok": True, "recovery_codes": codes, "other_sessions_ended": ended})
 
     @router.post("/api/account/second-factor/confirm",
@@ -320,7 +362,7 @@ def create_sign_in_router() -> APIRouter:
         if (refused := _own_refused(account)) is not None:
             return refused
         try:
-            second_factor.turn_off(account, str(body.get("code") or ""))
+            second_factor.turn_off(account, str(body.get("code") or ""), session=_session_of(request))
         except second_factor.SecondFactorRefused as exc:
             return _refused(exc)
         except (second_factor.SecondFactorUnavailable, IdentityUnavailable):
@@ -398,15 +440,17 @@ def create_sign_in_router() -> APIRouter:
     def reset_second_factor(account_id: str, request: Request) -> JSONResponse:
         if (refused := _admin_refused(request)) is not None:
             return refused
-        principal = auth.get_request_principal(request) or {}
-        by = space_binding.account_of(principal) or ""
-        if (refused := _reset_refusal(principal, account_id, by)) is not None:
+        by = space_binding.account_of(auth.get_request_principal(request)) or ""
+        if (refused := _reset_refusal(request, account_id, by)) is not None:
             return refused
         try:
             second_factor.reset(account_id, by=by)
         except second_factor.SecondFactorRefused as exc:
             return _refused(exc)
-        except (second_factor.SecondFactorUnavailable, IdentityUnavailable):
+        except (RuntimeError, OSError):
+            # A store away (both are RuntimeErrors): their sessions could not
+            # be ended, so nothing was taken off.
+            logger.warning("[auth] a second factor was not reset", exc_info=True)
             return _unavailable()
         return JSONResponse({"ok": True})
 
@@ -417,15 +461,16 @@ def create_sign_in_router() -> APIRouter:
         if (refused := _admin_refused(request)) is not None:
             return refused
         return JSONResponse({"ok": True, "invitations": invitations.list_invitations(),
-                             "hours": invitations.HOURS, "default_hours": invitations.DEFAULT_HOURS})
+                             "hours": invitations.HOURS, "default_hours": invitations.DEFAULT_HOURS,
+                             "owner_second_factor": auth._owner_second_factor_on()})
 
     def _invite(request: Request, body: dict[str, Any]) -> JSONResponse:
         if (refused := _admin_refused(request)) is not None:
             return refused
         by = space_binding.account_of(auth.get_request_principal(request)) or ""
         email = str(body.get("email") or "").strip()
-        if email and not _person_at_the_page(request):
-            return JSONResponse({"ok": False, "error": "session_only"}, status_code=403)
+        if email and (refused := _not_the_owner(request)) is not None:
+            return refused
         try:
             made = invitations.create(by=by, name=str(body.get("name") or ""),
                                       hours=body.get("hours") or invitations.DEFAULT_HOURS,
@@ -461,8 +506,8 @@ def create_sign_in_router() -> APIRouter:
         the only way a second mail is ever sent."""
         if (refused := _admin_refused(request)) is not None:
             return refused
-        if not _person_at_the_page(request):
-            return JSONResponse({"ok": False, "error": "session_only"}, status_code=403)
+        if (refused := _not_the_owner(request)) is not None:
+            return refused
         by = space_binding.account_of(auth.get_request_principal(request)) or ""
         from kazma_ui.invitation_mail import deliver
 
@@ -475,7 +520,7 @@ def create_sign_in_router() -> APIRouter:
         return JSONResponse({"ok": True, "path": f"/invite#{mail.pop('shown')}", "mail": mail})
 
     def _set_email(request: Request, account_id: str, body: dict[str, Any]) -> JSONResponse:
-        if (refused := _admin_refused(request)) is not None:
+        if (refused := _admin_refused(request) or _not_the_owner(request)) is not None:
             return refused
         by = space_binding.account_of(auth.get_request_principal(request)) or ""
         try:
@@ -520,8 +565,8 @@ def create_sign_in_router() -> APIRouter:
     def _set_access_check(request: Request, body: dict[str, Any]) -> JSONResponse:
         if (refused := _admin_refused(request)) is not None:
             return refused
-        if not _person_at_the_page(request):
-            return JSONResponse({"ok": False, "error": "session_only"}, status_code=403)
+        if (refused := _not_the_owner(request)) is not None:
+            return refused
         try:
             problem = _save_access_check(body)
             if problem:
@@ -541,6 +586,11 @@ def create_sign_in_router() -> APIRouter:
 
     # ── Open: an invitation's page asks, then accepts ────────────────────
 
+    def _open_again() -> JSONResponse:
+        """No token came, and no pass opened an invitation instead: the link
+        may well be good, so nothing is said of any invitation."""
+        return JSONResponse({"ok": False, "error": "open_link_again"}, status_code=400)
+
     def _wrong_pass(code: str, pass_: member_gate.Asked) -> JSONResponse:
         """An invitation answered to a request whose pass will not do: the
         code, and the reader's own pass, masked."""
@@ -551,19 +601,22 @@ def create_sign_in_router() -> APIRouter:
 
     def _lookup(headers: Any, body: dict[str, Any]) -> JSONResponse:
         closed = JSONResponse({"ok": False, "error": "invitation_closed"}, status_code=410)
+        token = str(body.get("token") or "")
         if not spaces_enforced():
-            return closed
+            return closed if token else _open_again()
+        pass_ = member_gate.asked(headers)
         try:
-            found = invitations.lookup(str(body.get("token") or ""))
+            found = invitations.lookup(token, passed_as=pass_.email)
         except (IdentityUnavailable, RuntimeError, OSError):
             # The store away (``ConfigStoreUnavailableError`` is a RuntimeError).
             logger.warning("[invite] an invitation could not be read", exc_info=True)
             return _unavailable()
         if not found:
-            return closed
-        pass_ = member_gate.asked(headers)
-        wrong = pass_.code or ("pass_other_person" if pass_.on and not invitations.is_for(
-            str(body.get("token") or ""), pass_.email) else "")
+            if token:
+                return closed
+            return _wrong_pass(pass_.code, pass_) if pass_.code == "pass_unavailable" else _open_again()
+        wrong = pass_.code or ("pass_other_person" if token and pass_.on and not invitations.is_for(
+            token, pass_.email) else "")
         if wrong:
             return _wrong_pass(wrong, pass_)
         return JSONResponse({"ok": True, "name": str(found.get("name") or ""),
@@ -579,15 +632,16 @@ def create_sign_in_router() -> APIRouter:
         return await asyncio.to_thread(_lookup, request.headers, body)
 
     def _accept(headers: Any, body: dict[str, Any]) -> JSONResponse:
+        token = str(body.get("token") or "")
         if not spaces_enforced():
             return JSONResponse({"ok": False, "error": "invitation_closed"}, status_code=410)
         pass_ = member_gate.asked(headers)
-        if pass_.code:
+        if pass_.code and (token or pass_.code == "pass_unavailable"):
             return _wrong_pass(pass_.code, pass_)
         try:
-            made = invitations.accept(str(body.get("token") or ""), str(body.get("name") or ""),
+            made = invitations.accept(token, str(body.get("name") or ""),
                                       str(body.get("password") or ""),
-                                      passed_as=pass_.email if pass_.on else None)
+                                      passed_as=pass_.email if pass_.on and not pass_.code else None)
         except people.PeopleRefused as exc:
             if exc.code == "pass_other_person":
                 return _wrong_pass(exc.code, pass_)

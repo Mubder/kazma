@@ -28,9 +28,12 @@ never from the token:
   :data:`LEEWAY_S`;
 * a person's: it names an email. A service token's pass names none.
 
-The keys are kept in memory. They are read again every :data:`KEYS_FRESH_S`,
-and at once for a key id not among them -- Cloudflare changes them -- but
-never more than once in :data:`REFETCH_MIN_S`, whatever arrives. With the team
+The keys are kept in memory, read at the start (:func:`warm`) and by a thread
+of their own, never by a request. They are read again every
+:data:`KEYS_FRESH_S`, and at once for a key id not among them -- Cloudflare
+changes them -- but never more than once in :data:`REFETCH_MIN_S`, whatever
+arrives. Only a member's own request may wait for a read, for a moment and a
+few at a time (:func:`_key_of`). With the team
 out of reach, kept keys go on for :data:`KEYS_KEPT_S`; after that, or with
 none, :class:`KeysUnavailable`: a member is refused, and the admin is told
 once (``spaces.access_keys_unreadable``) and once when they can be read again.
@@ -48,7 +51,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 __all__ = ["HEADER", "SETTINGS_KEY", "AccessConfig", "BadAccessSetting", "KeysUnavailable", "Pass", "PassRefused",
-           "Report", "checked_setting", "config", "passed_as", "read_keys_now", "report", "save", "state"]
+           "Report", "checked_setting", "config", "passed_as", "read_keys_now", "drain", "report", "save", "state", "warm"]
 
 logger = logging.getLogger(__name__)
 
@@ -68,8 +71,12 @@ KEYS_FRESH_S = 6 * 3600.0
 KEYS_KEPT_S = 24 * 3600.0
 #: The least time between two reads of the keys.
 REFETCH_MIN_S = 60.0
-#: How long one read may take, and how long another request waits for it.
+#: How long one read may take.
 _FETCH_TIMEOUT_S = 8.0
+#: How long a member's request waits for a read in progress, and how many may
+#: wait at once: the rest are refused at once, to try again.
+_WAIT_S = 3.0
+_MAX_WAITING = 4
 _MAX_KEYS_BYTES = 128 * 1024
 #: A pass is about a kilobyte; more is no pass.
 _MAX_PASS_CHARS = 8192
@@ -126,10 +133,10 @@ def _checked_team(raw: object) -> str:
     """A team's address: ``name``, ``name.cloudflareaccess.com`` or that as
     an https address. One label before the suffix, so no other host's keys
     are ever asked for."""
-    text = str(raw or "").strip().lower()
-    text = text.removeprefix("https://").rstrip("/")
+    typed = str(raw or "").strip()
+    text = typed.lower().removeprefix("https://").rstrip("/")
     name = text.removesuffix(TEAM_SUFFIX)
-    if not (0 < len(name) <= 63 and name.isascii() and all(ch.isalnum() or ch == "-" for ch in name)
+    if not (typed.isascii() and 0 < len(name) <= 63 and all(ch.isalnum() or ch == "-" for ch in name)
             and not name.startswith("-") and not name.endswith("-")):
         raise BadAccessSetting("bad_team")
     return name + TEAM_SUFFIX
@@ -203,11 +210,17 @@ class _Held:
     tried_at: float | None = None
     problem: str = ""
     told: bool = False
+    #: A request, or the start of an install that checks passes, needed them
+    #: (not only an admin or ``kazma doctor`` asking whether they can be read).
+    needed: bool = False
     reading: threading.Event | None = None
+    #: The thread reading them, kept so it can be waited for (:func:`drain`).
+    thread: threading.Thread | None = None
 
 
 _lock = threading.Lock()
 _held: dict[str, _Held] = {}
+_waiting = threading.BoundedSemaphore(_MAX_WAITING)
 
 
 def _forget_keys(*, but: str = "") -> None:
@@ -260,7 +273,8 @@ def _fetch(cfg: AccessConfig) -> dict[str, Any]:
 
 
 def _read(cfg: AccessConfig) -> None:
-    """One read of the keys, by the one thread that claimed it."""
+    """One read of the keys, on its own thread (:func:`_begin_read`). With
+    none kept, a read that failed is told to the admin, once."""
     import httpx
 
     from kazma_core.web_acquire.result import AcquisitionError
@@ -281,14 +295,21 @@ def _read(cfg: AccessConfig) -> None:
                 held.keys, held.read_at, held.read_wall = keys, time.monotonic(), time.time()
             held.problem = "" if keys else (problem or "stopped")
             recovered = bool(keys) and held.told
-            if recovered:
-                held.told = False
+            lost = held.needed and not held.told and not _usable(held, time.monotonic())
+            held.told = (held.told or lost) and not recovered
+        if recovered:
+            _say("spaces.access_keys_readable", "Cloudflare's keys can be read again",
+                 "Members can use Kazma again.", severity="info")
+        if lost:
+            _say("spaces.access_keys_unreadable", "Cloudflare's keys cannot be read",
+                 "Kazma checks Cloudflare's pass on every member's request and cannot read the keys it is checked "
+                 "with, so members are refused. You sign in as always. Settings, People shows the check.",
+                 severity="error")
+        with _lock:
+            held = _held.setdefault(cfg.team, _Held())
             waiting, held.reading = held.reading, None
         if waiting is not None:
             waiting.set()
-    if recovered:
-        _say("spaces.access_keys_readable", "Cloudflare's keys can be read again", "Members can use Kazma again.",
-             severity="info")
 
 
 def _say(key: str, title: str, detail: str, *, severity: str) -> None:
@@ -301,52 +322,76 @@ def _usable(held: _Held, now: float) -> bool:
     return bool(held.keys) and held.read_at is not None and now - held.read_at < KEYS_KEPT_S
 
 
-def _claim(cfg: AccessConfig, kid: str) -> tuple[Any, threading.Event | None, bool]:
-    """``(key, wait for, read now)``: the kept key of *kid* when there is
-    one; whether another thread is reading the keys; whether this one is to."""
+def _begin_read(cfg: AccessConfig, held: _Held) -> None:
+    """Start reading *cfg*'s keys on a thread of its own, the one read at a
+    time. :data:`_lock` is held."""
+    held.tried_at = time.monotonic()
+    held.reading = threading.Event()
+    try:
+        held.thread = threading.Thread(target=_read, args=(cfg,), name="kazma-access-keys", daemon=True)
+        held.thread.start()
+    except RuntimeError:  # no thread to be had: as a read that failed
+        logger.warning("[access] Cloudflare's keys could not be read: no thread", exc_info=True)
+        held.problem, held.reading = "no thread", None
+
+
+def _kept_key(cfg: AccessConfig, kid: str) -> tuple[Any, threading.Event | None, bool]:
+    """``(the kept key of *kid*, the read in progress, whether any key is
+    kept)``. A read is started when one is due: for a key id not among them,
+    or for keys grown old, at most once in :data:`REFETCH_MIN_S`."""
     now = time.monotonic()
     with _lock:
         held = _held.setdefault(cfg.team, _Held())
+        held.needed = True
         usable = _usable(held, now)
         key = held.keys.get(kid) if usable else None
         fresh = held.read_at is not None and now - held.read_at < KEYS_FRESH_S
-        if key is not None and (fresh or held.reading is not None):
-            return key, None, False
-        if held.reading is not None:
-            return None, held.reading, False
-        if held.tried_at is None or now - held.tried_at >= REFETCH_MIN_S:
-            held.tried_at = now
-            held.reading = threading.Event()
-            return key, None, True
-        return key, None, False
+        due = held.tried_at is None or now - held.tried_at >= REFETCH_MIN_S
+        if held.reading is None and due and (key is None or not fresh):
+            _begin_read(cfg, held)
+        return key, held.reading, usable
 
 
-def _key_of(cfg: AccessConfig, kid: str) -> Any:
-    """The team's key *kid*. Raises :class:`KeysUnavailable` with no keys to
-    check with, :class:`PassRefused` for an id the team has no key of."""
-    key, reading, mine = _claim(cfg, kid)
-    if mine:
-        _read(cfg)
-    elif reading is not None:
-        reading.wait(_FETCH_TIMEOUT_S)
-    if mine or reading is not None:
-        with _lock:
-            held = _held.setdefault(cfg.team, _Held())
-            key = held.keys.get(kid) if _usable(held, time.monotonic()) else None
+def _key_of(cfg: AccessConfig, kid: str, *, wait: bool) -> Any:
+    """The team's key *kid*. Raises :class:`KeysUnavailable` with nothing to
+    check with yet, :class:`PassRefused` for an id the team has no key of.
+
+    No request reads the keys itself. With *wait*, one that has no key yet
+    waits for the read in progress, at most :data:`_WAIT_S` and at most
+    :data:`_MAX_WAITING` of them at a time; every other is answered at once,
+    so a slow Cloudflare, or a flood of made-up ids, holds no worker the rest
+    of Kazma needs."""
+    key, reading, usable = _kept_key(cfg, kid)
+    if key is None and reading is not None and wait and _waiting.acquire(blocking=False):
+        try:
+            reading.wait(_WAIT_S)
+        finally:
+            _waiting.release()
+        key, reading, usable = _kept_key(cfg, kid)
     if key is not None:
         return key
+    if usable and reading is None:
+        raise PassRefused("pass_invalid")
+    raise KeysUnavailable("Cloudflare's keys are not read")
+
+
+def drain(timeout: float = _FETCH_TIMEOUT_S + 2.0) -> bool:
+    """Wait for every read in progress to end: True when none is left. For a
+    stop, and for tests whose stand-in of Cloudflare goes away after them."""
     with _lock:
-        held = _held.setdefault(cfg.team, _Held())
-        if _usable(held, time.monotonic()):
-            raise PassRefused("pass_invalid")
-        tell = not held.told and bool(held.problem)
-        held.told = held.told or tell
-    if tell:
-        _say("spaces.access_keys_unreadable", "Cloudflare's keys cannot be read",
-             "Kazma checks Cloudflare's pass on every member's request and cannot read the keys it is checked "
-             "with, so members are refused. You sign in as always. Settings, People shows the check.",
-             severity="error")
-    raise KeysUnavailable("Cloudflare's keys cannot be read")
+        threads = [held.thread for held in _held.values() if held.thread is not None]
+    end = time.monotonic() + timeout
+    for thread in threads:
+        thread.join(max(0.0, end - time.monotonic()))
+    return not any(thread.is_alive() for thread in threads)
+
+
+def warm() -> None:
+    """Start reading the keys when the check is on, so the first member after
+    a start finds them. Returns at once. Blocking (settings)."""
+    cfg = config()
+    if cfg is not None:
+        _kept_key(cfg, "")
 
 
 # ── The pass ────────────────────────────────────────────────────────────
@@ -364,9 +409,10 @@ def _token_in(headers: Any) -> str:
     return str(found[0]).strip()
 
 
-def passed_as(headers: Any, cfg: AccessConfig) -> Pass:
+def passed_as(headers: Any, cfg: AccessConfig, *, wait: bool = False) -> Pass:
     """Whose pass *headers* carry, checked. Raises :class:`PassRefused`, or
-    :class:`KeysUnavailable` when nothing can be checked."""
+    :class:`KeysUnavailable` when nothing can be checked. *wait*: for keys
+    being read now (:func:`_key_of`); a member's own request only."""
     import jwt
 
     from kazma_core.spaces.emails import EmailRefused, checked_email
@@ -381,7 +427,7 @@ def passed_as(headers: Any, cfg: AccessConfig) -> Pass:
         if unchecked.get("alg") != "RS256" or not isinstance(kid, str) or not 0 < len(kid) <= 200:
             raise PassRefused("pass_invalid")
         claims = jwt.decode(
-            token, _key_of(cfg, kid), algorithms=["RS256"], audience=cfg.audience, issuer=cfg.issuer,
+            token, _key_of(cfg, kid, wait=wait), algorithms=["RS256"], audience=cfg.audience, issuer=cfg.issuer,
             leeway=LEEWAY_S, options={"require": ["exp", "iat", "iss", "aud"]})
         if claims.get("type") not in (None, "app") or claims.get("common_name"):
             # A program's (a service token names itself, and no email).
@@ -400,19 +446,17 @@ def passed_as(headers: Any, cfg: AccessConfig) -> Pass:
 
 
 def read_keys_now(cfg: AccessConfig) -> str:
-    """Read the team's keys now, whatever was kept: "" when they were, else
-    why not in a few fixed words. For the admin's save, ``kazma doctor`` and
-    the security report, which ask whether they *can* be read."""
+    """Read the team's keys now, whatever was kept, and wait for it: "" when
+    they were, else why not in a few fixed words. For what asks whether they
+    *can* be read: the admin's press of "Check the pass", ``kazma doctor``
+    and the security report."""
     with _lock:
         held = _held.setdefault(cfg.team, _Held())
-        waiting = held.reading
-        if waiting is None:
-            held.tried_at = time.monotonic()
-            held.reading = threading.Event()
-    if waiting is not None:
-        waiting.wait(_FETCH_TIMEOUT_S)
-    else:
-        _read(cfg)
+        if held.reading is None:
+            _begin_read(cfg, held)
+        reading = held.reading
+    if reading is not None and not reading.wait(_FETCH_TIMEOUT_S + 2.0):
+        return "timeout"
     with _lock:
         return _held.setdefault(cfg.team, _Held()).problem
 

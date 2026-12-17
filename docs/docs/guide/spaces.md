@@ -94,6 +94,8 @@ do anything.
    asks again.
 3. They open the link. The page says whom the invitation is for, with the
    address masked (`s***@example.com`), and they choose a name and a password.
+   When another sign-in comes first, such as Cloudflare's, the page may ask
+   them to open the link from the email once more.
 4. They set up an authenticator app. Until that is done, nothing else of
    Kazma answers their account.
 5. You get a note on the bell and wherever your alerts go: the invitation was
@@ -102,6 +104,14 @@ do anything.
 The email holds the link, how long it works, and nothing else: no name, yours
 or theirs. They sign in with their name or their email. A wrong password gets
 the same answer whether the email has an account or not.
+
+**Who can press it.** You, from your own sign-in, and never a program that only
+holds an API token or sends the install's secret. The secret can also make a
+signed-in session, though, so turn on your second factor in **My account**
+first: from then on, inviting by email, **Send again**, **Set email**, resetting
+someone's second factor and the Cloudflare check below all need a session that
+gave your code. Until you do, a program on the computer that holds the secret
+could do them too, and the page says so.
 
 **Before the first one:**
 
@@ -128,7 +138,8 @@ invitation, and using either one closes both. Only the emailed one shows that
 the person holds the mailbox: People then says when their email was proved.
 
 **One email, one account.** An email that has an account, or an open
-invitation, cannot be invited again.
+invitation, cannot be invited again. The name a person chooses is never an
+email.
 
 **Where the email is kept.** In the person's account, and in the invitation
 until it is used or revoked. Pages, notes and logs never show it whole. It is
@@ -139,6 +150,12 @@ as any other.
 **People who joined before** keep working. Kazma asks each one without a
 second sign-in step to add one, and **Set email** on People gives them an email
 to sign in with. They are told when you change it.
+
+**When someone loses their phone**, choose **Reset second factor** on People. It
+signs them out everywhere first, the lost phone too, and only their password in
+a new sign-in can set up the next one. **A linked chat app keeps answering**
+after a reset, and after you take someone off Cloudflare's list: switch **Chat
+apps** off for them on People, or disable the person, to stop it.
 
 ### Check Cloudflare's signed pass
 
@@ -172,7 +189,7 @@ forwarded invitation makes no account.
 |---|---|
 | You, the owner | Nothing. Your session, the install's secret and your tokens never need a pass, so you can sign in on the computer itself when Cloudflare is down, with your password and code |
 | A member | Every page, request and live connection needs a valid pass that names their email. What they have open ends when the pass runs out |
-| Someone joining | The pass must name the invited email. An invitation with no email keeps the pass's |
+| Someone joining | The pass must name the invited email. It also opens that invitation by itself when the link lost its way behind Cloudflare's sign-in. An invitation with no email keeps the pass's |
 | Someone signing in with a pass that is not theirs | Gets a wrong password's answer, even with the right password. The sign-in page says whom the pass names |
 | The chat apps' webhooks and the health page for the outside watch | Nothing. Each webhook checks the chat app's own signature or secret |
 
@@ -181,11 +198,11 @@ pass and is refused. They use the public address.
 
 **When Cloudflare's keys cannot be read**, Kazma goes on with the ones it has
 for up to a day. After that, or with none, members are refused and you are told
-once, then once more when it works again. `kazma doctor` and the security
+once, then once more when it works again. You never wait for them. `kazma doctor` and the security
 report say whether the check is on and whether the keys can be read.
 
 The setting (`security.cloudflare_access`) is saved only from your own sign-in
-on that page. No tool of the agent, no token and no settings restore can change
+on that page, with your code once you have a second factor. No tool of the agent, no token and no settings restore can change
 it. Turning it off there puts everything back as it was.
 
 ## Each person's colour

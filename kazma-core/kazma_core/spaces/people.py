@@ -1079,16 +1079,20 @@ def create_person(name: str, password: str, *, by: str, email: str = "", email_p
 def set_email(account_id: str, email: object, *, by: str) -> str:
     """Set the email of a person who has none, or another one (*email*
     empty: take it away): they sign in with it as with their name. Not
-    proved: the admin typed it. Recorded, and told to the person. Returns it
-    masked."""
+    proved: the admin typed it. Recorded, and told to the person. What they
+    hold open ends: it was let in by the email they had. Their sessions stay
+    and connect again by the new one. Returns it masked."""
+    from kazma_core.spaces import departures
     from kazma_core.spaces.emails import masked_email
 
     _require_enforced()
     kept = _checked_person_email(email) if str(email or "").strip() else ""
+    changed = {"it": False}
 
     def _change(reg: dict[str, Any]) -> None:
         account = _person(reg, account_id)
-        if str(account.get("email") or "") == kept:
+        changed["it"] = str(account.get("email") or "") != kept
+        if not changed["it"]:
             return
         if kept:
             account["email"] = kept
@@ -1099,6 +1103,8 @@ def set_email(account_id: str, email: object, *, by: str) -> str:
         _record(reg, "email_set", account_id, by)
 
     _changed(_change)
+    if changed["it"]:
+        departures.signed_out([account_id])
     logger.warning("[people] email %s id=%s by=%s", "set" if kept else "taken away", account_id, by)
     return masked_email(kept)
 

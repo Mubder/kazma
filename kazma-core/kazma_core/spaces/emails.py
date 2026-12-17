@@ -35,18 +35,22 @@ class EmailRefused(ValueError):
 
 
 def _is_label(label: str) -> bool:
-    return (0 < len(label) <= _LABEL_MAX and label.isascii()
-            and all(ch.isalnum() or ch == "-" for ch in label)
+    return (0 < len(label) <= _LABEL_MAX and all(ch.isalnum() or ch == "-" for ch in label)
             and not label.startswith("-") and not label.endswith("-"))
 
 
 def checked_email(raw: object) -> str:
-    """*raw* as Kazma keeps an address. Raises :class:`EmailRefused`."""
-    text = str(raw or "").strip().lower()
+    """*raw* as Kazma keeps an address. Raises :class:`EmailRefused`.
+    ASCII as it was typed: lower case turns the Kelvin sign into a plain
+    ``k``, and another address would be kept."""
+    text = str(raw or "").strip()
+    if not text.isascii():
+        raise EmailRefused("not an email address")
+    text = text.lower()
     local, at, host = text.partition("@")
     if not at or not local or len(text) > EMAIL_MAX or len(local) > _LOCAL_MAX:
         raise EmailRefused("not an email address")
-    if not local.isascii() or not all(ch.isalnum() or ch in _LOCAL_EXTRA for ch in local):
+    if not all(ch.isalnum() or ch in _LOCAL_EXTRA for ch in local):
         raise EmailRefused("not an email address")
     if local.startswith(".") or local.endswith(".") or ".." in local:
         raise EmailRefused("not an email address")

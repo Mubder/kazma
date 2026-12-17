@@ -130,6 +130,14 @@
           if (res.ok && data.ok) return data;
           // One is on already (set up in another tab): nothing is left to do.
           if (data.error === 'already_on') { window.location.href = '/chat'; return null; }
+          // One was taken off since this sign-in began: the password first.
+          if (data.error === 'fresh_sign_in') {
+            var out = await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+            // Not signed out here: the sign-in page signs this browser in anew either way.
+            if (!out.ok && window.console) console.warn('[second-factor] the old sign-in was not ended');
+            window.location.href = '/login';
+            return null;
+          }
           say(data.error);
         } catch (ex) { say('failed'); }
         return null;

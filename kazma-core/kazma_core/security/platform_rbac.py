@@ -517,7 +517,12 @@ def _signs_in_as(user: dict[str, Any], typed: str) -> bool:
     check and the counting of its failures both ask it. No two accounts share
     a name or an email (``identity._check``)."""
     wanted = typed.lower()
-    return bool(wanted) and wanted in (str(user.get("username", "")).lower(), str(user.get("email") or ""))
+    if not wanted:
+        return False
+    # An address is compared as it was typed but for its case: no other
+    # letter becomes one of its own.
+    return wanted == str(user.get("username", "")).lower() or (
+        typed.isascii() and wanted == str(user.get("email") or ""))
 
 
 def get_user(username: str) -> PlatformUser | None:

@@ -6,9 +6,11 @@ a stand-in of the pinned request, with a key made here.
   team's issuer, this application's audience, in time, and a person's.
 * **The keys**: fetched pinned, kept, fetched again for an unknown id at most
   once a minute; with none, members are refused and the admin is told once.
+  A slow read holds a few members for a moment, and nobody else at all.
 * **The door**: a member's session answers only with a pass that names their
   account's email, on pages, routes and sockets, and what is open ends with
-  the pass. It signs nobody in, at the sign-in or at the join.
+  the pass. It signs nobody in, at the sign-in or at the join; it opens the
+  invitation it names when the link's token was lost on the way.
 * **Who is never asked**: the admin, with no pass at all; the webhooks and
   the health path, which prove themselves otherwise; an install with the
   check off, where nothing is read.
@@ -67,9 +69,12 @@ class Team:
         self.asked: list[str] = []
         self.fails: BaseException | None = None
         self.status = 200
+        self.takes = 0.0
 
     async def __call__(self, method: str, url: str, **_kw: Any) -> httpx.Response:
         self.asked.append(f"{method} {url}")
+        if self.takes:
+            await asyncio.sleep(self.takes)
         if self.fails is not None:
             raise self.fails
         return httpx.Response(self.status, json={"keys": self.keys})
@@ -102,18 +107,36 @@ def team(monkeypatch):
     made = Team()
     monkeypatch.setattr(pinned_request, "pinned_request", made)
     yield made
+    made.takes = 0.0
+    _read_over()  # no read outlives its stand-in
     access._forget_keys()
     get_config_store().delete(access.SETTINGS_KEY)
 
 
+def _until(done: Any, seconds: float = 10.0) -> None:
+    end = time.perf_counter() + seconds
+    while not done():
+        assert time.perf_counter() < end, "it never came"
+        time.sleep(0.01)
+
+
 CFG = access.AccessConfig(TEAM, AUDIENCE)
+
+
+def _passed(headers: Headers) -> access.Pass:
+    """As a member's own request asks: with a moment's wait for the keys."""
+    return access.passed_as(headers, CFG, wait=True)
+
+
+def _read_over() -> None:
+    assert access.drain(10.0), "a read of the keys never ended"
 
 
 # ── The pass ──────────────────────────────────────────────────────────────
 
 
 def test_a_right_pass_says_whose_it_is(team) -> None:
-    passed = access.passed_as(Headers(_through(_pass("Sara@Example.com"))), CFG)
+    passed = _passed(Headers(_through(_pass("Sara@Example.com"))))
     assert passed.email == SARA and 3500 < passed.until - time.time() < 3700
     assert team.asked == [f"GET https://{TEAM}/cdn-cgi/access/certs"], "the team's own address, once"
 
@@ -170,14 +193,14 @@ BAD = {
 @pytest.mark.parametrize("what", BAD)
 def test_a_bad_pass_is_no_pass(team, what: str) -> None:
     with pytest.raises(access.PassRefused) as refused:
-        access.passed_as(Headers(_through(BAD[what]())), CFG)
+        _passed(Headers(_through(BAD[what]())))
     assert refused.value.code == "pass_invalid"
-    assert access.passed_as(Headers(_through(_pass())), CFG).email == SARA, "the control: the same pass, right"
+    assert _passed(Headers(_through(_pass()))).email == SARA, "the control: the same pass, right"
 
 
 def test_a_clock_a_little_off_is_allowed_for(team) -> None:
     for claims in ({"exp": int(time.time()) - 30}, {"nbf": int(time.time()) + 30, "iat": int(time.time()) + 30}):
-        assert access.passed_as(Headers(_through(_pass(**claims))), CFG).email == SARA
+        assert _passed(Headers(_through(_pass(**claims)))).email == SARA
 
 
 @pytest.mark.parametrize("headers", [
@@ -186,14 +209,14 @@ def test_a_clock_a_little_off_is_allowed_for(team) -> None:
     ids=["none", "the plain email header", "the cookie", "empty", "another header", "a bearer token"])
 def test_only_the_signed_header_is_read(team, headers: dict[str, str]) -> None:
     with pytest.raises(access.PassRefused) as refused:
-        access.passed_as(Headers(headers), CFG)
+        _passed(Headers(headers))
     assert refused.value.code == "pass_missing" and not team.asked
 
 
 def test_two_passes_are_none(team) -> None:
     raw = [(access.HEADER.lower().encode(), _pass(who).encode()) for who in (SARA, OMAR)]
     with pytest.raises(access.PassRefused):
-        access.passed_as(Headers(raw=raw), CFG)
+        _passed(Headers(raw=raw))
 
 
 # ── The setting ───────────────────────────────────────────────────────────
@@ -248,41 +271,45 @@ def _clock(monkeypatch) -> dict[str, float]:
 def test_the_keys_are_kept_and_an_unknown_id_asks_again_once_a_minute(team, monkeypatch) -> None:
     moved = _clock(monkeypatch)
     for _ in range(5):
-        access.passed_as(Headers(_through(_pass())), CFG)
+        _passed(Headers(_through(_pass())))
     assert len(team.asked) == 1, "the keys are asked for with every request"
     # Cloudflare changes its key: the new id is found once a read is due.
     team.keys = [_jwk(OTHER_KEY, "k2"), _jwk(KEY, "k1")]
     fresh = _through(_pass(key=OTHER_KEY, kid="k2"))
     for _ in range(5):
         with pytest.raises(access.PassRefused):
-            access.passed_as(Headers(fresh), CFG)
+            _passed(Headers(fresh))
     assert len(team.asked) == 1, "made-up key ids ask Cloudflare as often as they like"
     moved["by"] = access.REFETCH_MIN_S + 1
-    assert access.passed_as(Headers(fresh), CFG).email == SARA
-    assert access.passed_as(Headers(_through(_pass())), CFG).email == SARA, "the old one goes on while it is listed"
+    assert _passed(Headers(fresh)).email == SARA
+    assert _passed(Headers(_through(_pass()))).email == SARA, "the old one goes on while it is listed"
     assert len(team.asked) == 2
     # One that is taken off the list stops at the next read.
     team.keys = [_jwk(OTHER_KEY, "k2")]
     moved["by"] += access.KEYS_FRESH_S
+    _passed(Headers(_through(_pass())))  # starts the read that is due
+    _read_over()
     with pytest.raises(access.PassRefused):
-        access.passed_as(Headers(_through(_pass())), CFG)
+        _passed(Headers(_through(_pass())))
 
 
 def test_kept_keys_outlast_a_short_outage_and_not_a_long_one(team, told, monkeypatch) -> None:
     moved = _clock(monkeypatch)
     right = Headers(_through(_pass(exp=int(time.time()) + 9 * 86400)))
-    access.passed_as(right, CFG)
+    _passed(right)
     team.fails = httpx.ConnectError("no route")
     moved["by"] = access.KEYS_FRESH_S + 1
-    assert access.passed_as(right, CFG).email == SARA and not told
+    assert _passed(right).email == SARA
+    _read_over()
+    assert not told, "told while members are answered"
     moved["by"] = access.KEYS_KEPT_S + 1
     for _ in range(3):
         with pytest.raises(access.KeysUnavailable):
-            access.passed_as(right, CFG)
+            _passed(right)
         moved["by"] += access.REFETCH_MIN_S + 1
     assert told == ["spaces.access_keys_unreadable"], "the admin is told once"
     team.fails = None
-    assert access.passed_as(right, CFG).email == SARA
+    assert _passed(right).email == SARA
     assert told == ["spaces.access_keys_unreadable", "spaces.access_keys_readable"]
 
 
@@ -291,7 +318,7 @@ def test_many_requests_at_once_read_the_keys_once(team) -> None:
 
     token = Headers(_through(_pass()))
     with ThreadPoolExecutor(4) as pool:
-        seen = list(pool.map(lambda _n: access.passed_as(token, CFG).email, range(12)))
+        seen = list(pool.map(lambda _n: _passed(token).email, range(12)))
     assert seen == [SARA] * 12 and len(team.asked) == 1
 
 
@@ -304,7 +331,7 @@ def test_an_answer_that_is_no_key_set_gives_no_key(team, told, answer: str) -> N
     team.keys = {"not a key set": "x", "no key": [], "a short key": [_jwk(short, "k1")], "a private key": [private],
                  "an EC key": [{"kty": "EC", "kid": "k1", "crv": "P-256", "x": "AA", "y": "AA"}]}.get(answer, team.keys)
     with pytest.raises(access.KeysUnavailable):
-        access.passed_as(Headers(_through(_pass())), CFG)
+        _passed(Headers(_through(_pass())))
     assert told == ["spaces.access_keys_unreadable"]
 
 
@@ -334,7 +361,10 @@ def app(monkeypatch, team):
         reset_posture_cache()
 
 
-def _turn_on() -> None:
+def _turn_on(*, read: bool = True) -> None:
+    """As People does: the keys are read, then the check is on."""
+    if read:
+        assert access.read_keys_now(CFG) == ""
     access.save(True, TEAM, AUDIENCE)
 
 
@@ -389,7 +419,8 @@ def test_one_with_no_email_is_refused_until_the_admin_sets_it(app, team) -> None
     assert dana.get("/api/account/notices", headers=through).json()["code"] == "pass_no_email"
     person = next(a["id"] for a in identity.list_accounts() if a["name"] == "dana")
     admin = _client(app)
-    put = admin.put(f"/api/people/{person}/email", json={"email": "dana@example.com"}, headers=OWNER)
+    assert admin.post("/api/auth/login", json={"secret": SECRET}).status_code == 200
+    put = admin.put(f"/api/people/{person}/email", json={"email": "dana@example.com"})
     assert put.status_code == 200, put.text
     assert dana.get("/api/account/notices", headers=through).status_code == 200
     account = identity.read_registry()["accounts"][person]
@@ -413,7 +444,7 @@ def _outages() -> list[BaseException]:
 @pytest.mark.parametrize("outage", _outages(), ids=lambda exc: type(exc).__name__)
 def test_with_no_keys_a_member_is_refused_and_the_admin_is_not(app, team, told, outage) -> None:
     sara = _member(app)
-    _turn_on()
+    _turn_on(read=False)
     team.fails = outage
     answer = sara.get("/api/account/notices", headers=_through(_pass(SARA)))
     assert answer.status_code == 503 and answer.json()["code"] == "pass_unavailable"
@@ -579,6 +610,156 @@ def test_a_link_with_no_email_keeps_the_passes(app, team) -> None:
     assert huda["email"] == "huda@example.com"
 
 
+def test_a_pass_opens_its_own_invitation_when_the_link_lost_its_token(app, team) -> None:
+    """Cloudflare's sign-in comes between the click and the page, and drops
+    what follows the link's '#'. The pass proves the mailbox better than the
+    token did; every other rule stays."""
+    _turn_on()
+    made = invitations.create(by=OWNER_ACCOUNT_ID, email="huda@example.com", name="Huda")
+    guest = _client(app, "192.0.2.82")
+
+    def looked(email: str | None, token: str = "") -> tuple[int, dict[str, Any]]:
+        got = guest.post("/api/invitations/lookup", json={"token": token},
+                         headers=_through(_pass(email)) if email else {})
+        return got.status_code, got.json()
+
+    assert looked("Huda@example.com") == (200, {"ok": True, "name": "Huda", "email": "h***@example.com", "language": "en"})
+    # Nobody else's pass, no pass, and no invitation for them: the link again.
+    again = {"ok": False, "error": "open_link_again"}
+    assert looked(OMAR) == looked(None) == looked("nobody@example.com") == (400, again)
+    assert _accept(app, "", _through(_pass(OMAR))).json() == again
+    # A token that was read is judged as a token.
+    assert looked("huda@example.com", "not-a-token")[1]["error"] == "invitation_closed"
+    joined = _accept(app, "", _through(_pass("huda@example.com")))
+    assert joined.status_code == 200 and joined.json()["second_factor"] is True, joined.text
+    huda = next(a for a in identity.read_registry()["accounts"].values() if a.get("name") == "huda")
+    assert huda["email"] == "huda@example.com" and huda["email_proved_at"]
+    assert looked("huda@example.com") == (400, again), "it opened twice"
+    assert looked("huda@example.com", made["token"])[1]["error"] == "invitation_closed"
+
+
+@pytest.mark.parametrize("state", ["revoked", "ran out", "an account has it", "the check off"])
+def test_a_pass_opens_only_an_open_invitation(app, team, monkeypatch, state: str) -> None:
+    _turn_on()
+    made = invitations.create(by=OWNER_ACCOUNT_ID, email="huda@example.com")
+    through = _through(_pass("huda@example.com", exp=int(time.time()) + 90 * 86400))
+    body = {"token": ""}
+    guest = _client(app, "192.0.2.83")
+    assert guest.post("/api/invitations/lookup", json=body, headers=through).status_code == 200, "the control"
+    if state == "revoked":
+        invitations.revoke(made["id"], by=OWNER_ACCOUNT_ID)
+    elif state == "ran out":
+        real = time.time
+        monkeypatch.setattr(invitations, "time", SimpleNamespace(time=lambda: real() + 25 * 3600))
+    elif state == "an account has it":
+        people.create_person("huda-first", PASSWORD, by=OWNER_ACCOUNT_ID, email="huda@example.com")
+    else:
+        access.save(False, TEAM, AUDIENCE)
+    before = set(identity.read_registry()["accounts"])
+    tried = _accept(app, "", through)
+    assert tried.status_code in (400, 409) and set(identity.read_registry()["accounts"]) == before, tried.text
+    assert tried.json()["error"] == ("email_taken" if state == "an account has it" else "open_link_again")
+
+
+def test_another_site_cannot_join_in_a_persons_name(app, team) -> None:
+    """With no token to guess, the person's own browser could be made to send
+    the join from another page, with a password of that page's choosing."""
+    _turn_on()
+    invitations.create(by=OWNER_ACCOUNT_ID, email="huda@example.com")
+    before = set(identity.read_registry()["accounts"])
+    for origin in ("https://evil.example", "null"):
+        tried = _accept(app, "", {**_through(_pass("huda@example.com")), "Origin": origin})
+        assert tried.status_code == 403 and set(identity.read_registry()["accounts"]) == before, origin
+    assert _accept(app, "", {**_through(_pass("huda@example.com")), "Origin": "http://kazma.example"}).status_code == 200
+
+
+# ── Nobody waits on a slow Cloudflare but a few of its own ────────────────
+
+
+def _timed(call: Any) -> tuple[float, Any]:
+    start = time.perf_counter()
+    got = call()
+    return time.perf_counter() - start, got
+
+
+def test_the_owner_never_waits_for_cloudflares_keys(app, team) -> None:
+    """With the keys out of reach, and a pass on every request: the sign-in
+    page, the sign-in, the pages and My account."""
+    _turn_on(read=False)
+    team.takes = 2.5
+    admin = _client(app)
+    through = _through(_pass("owner@example.com"))
+    steps = [("the sign-in page", lambda: admin.get("/login", headers=through)),
+             ("the sign-in", lambda: admin.post("/api/auth/login", json={"secret": SECRET}, headers=through)),
+             ("by name and secret", lambda: admin.post(
+                 "/api/auth/login", json={"username": "me", "password": SECRET}, headers=through)),
+             ("the status", lambda: admin.get("/api/auth/status", headers=through)),
+             ("an open route", lambda: admin.get("/static/css/kazma.css", headers=through)),
+             ("a page", lambda: admin.get("/chat", headers={"Accept": "text/html", **through})),
+             ("My account", lambda: admin.get("/api/account/second-factor", headers=through)),
+             ("People", lambda: admin.get("/api/people", headers=through))]
+    for what, step in steps:
+        access._forget_keys()  # nothing read, nothing tried: each step alone would start a read
+        took, got = _timed(step)
+        assert got.status_code == 200, (what, got.text[:200])
+        assert took < 2.0, f"the owner waited {took:.1f} s for {what}"
+
+
+def test_a_slow_read_holds_a_few_members_and_no_stranger(app, team) -> None:
+    """Thirty requests at once while the keys are being read: at most a few
+    of the members' wait, for a moment, and everybody else is answered."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    _turn_on(read=False)
+    team.takes = 4.0
+    token = Headers(_through(_pass()))
+    sara = next(a["id"] for a in identity.list_accounts() if a["name"] == "sara")
+
+    def member() -> str:
+        try:
+            member_gate.admit(sara, "GET", "/api/account/notices", token)
+            return "answered"
+        except member_gate.GateRefused as refused:
+            return refused.code
+
+    with ThreadPoolExecutor(30) as pool:
+        waiting = [pool.submit(_timed, member) for _ in range(20)]
+        passing = [pool.submit(_timed, lambda: member_gate.asked(token)) for _ in range(10)]
+        members, strangers = [one.result() for one in waiting], [one.result() for one in passing]
+    slow = [took for took, _ in members if took > 1.0]
+    assert len(slow) <= 4, f"{len(slow)} requests waited on one read"
+    assert all(took < 3.8 for took, _ in members), "a member waited for all of it"
+    assert all(took < 1.0 and got.code == "pass_unavailable" for took, got in strangers), "a stranger waited"
+    assert {code for _, code in members} <= {"answered", "pass_unavailable"}
+    assert len(team.asked) == 1
+
+
+def test_made_up_key_ids_hold_nobody(app, team, monkeypatch) -> None:
+    """With the keys kept, a flood of ids nobody has starts one read a
+    minute, and a right pass is answered meanwhile."""
+    _turn_on()
+    moved = _clock(monkeypatch)
+    moved["by"] = access.REFETCH_MIN_S + 1
+    team.takes = 2.5
+    for n in range(6):
+        took, got = _timed(lambda: member_gate.asked(Headers(_through(_pass(key=OTHER_KEY, kid=f"made-up-{n}")))))
+        assert took < 1.0 and got.code, f"a made-up id held a request {took:.1f} s"
+    took, got = _timed(lambda: member_gate.asked(Headers(_through(_pass()))))
+    assert took < 1.0 and got.email == SARA, "the control: a right pass goes on"
+    assert len(team.asked) == 2
+
+
+def test_the_keys_are_read_at_the_start(app, team) -> None:
+    """So the first member after a start finds them."""
+    _turn_on(read=False)
+    access.warm()
+    _until(lambda: access.state()["keys_read_at"] > 0)
+    assert member_gate.asked(Headers(_through(_pass()))).email == SARA
+    access.save(False, TEAM, AUDIENCE)
+    access.warm()
+    assert len(team.asked) == 1, "read with the check off"
+
+
 # ── What carries no pass, and the check off ───────────────────────────────
 
 
@@ -594,7 +775,7 @@ def test_what_proves_itself_otherwise_goes_on(app, team) -> None:
                                      ("GET", "/login"), ("GET", "/static/css/kazma.css"))]
 
     off = answers()
-    _turn_on()
+    _turn_on(read=False)
     assert answers() == off and not team.asked
 
 
@@ -606,6 +787,35 @@ def test_with_the_check_off_nothing_is_read(app, team, monkeypatch) -> None:
         assert sara.get("/api/auth/status", headers=headers).json()["authenticated"] is True
         assert "came-through" not in _client(app).get("/login", headers=headers).text
     assert not team.asked and not get_config_store().get(people.CAME_THROUGH_KEY)
+
+
+def test_an_account_store_that_is_away_signs_nobody_out(app, team, monkeypatch) -> None:
+    """With Spaces off there is no pass to compare: the sign-in status
+    answers from the session, as before there was one."""
+    admin = _client(app)
+    assert admin.post("/api/auth/login", json={"secret": SECRET}).status_code == 200
+    sara = _member(app)
+    monkeypatch.setattr(scope, "_enforced", False)
+
+    def away(*_a: Any, **_k: Any) -> Any:
+        raise identity.IdentityUnavailable("away")
+
+    monkeypatch.setattr(identity, "read_registry", away)
+    for client in (admin, sara):
+        assert client.get("/api/auth/status").json()["authenticated"] is True, "signed out by an outage"
+
+
+def test_the_account_store_is_not_read_for_the_status_with_the_check_off(app, team, monkeypatch) -> None:
+    from kazma_ui import space_binding
+
+    sara = _member(app)
+    asked: list[Any] = []
+    monkeypatch.setattr(member_gate, "pass_refuses", lambda *a: asked.append(a) or False)
+    real = space_binding.account_of
+    assert sara.get("/api/auth/status").json()["authenticated"] is True and not asked
+    _turn_on()
+    assert sara.get("/api/auth/status", headers=_through(_pass())).json()["authenticated"] is True
+    assert asked and space_binding.account_of is real, "the control: asked with the check on"
 
 
 def test_only_a_signed_in_admin_turns_it_on_and_only_with_readable_keys(app, team) -> None:
@@ -640,7 +850,7 @@ def test_doctor_and_the_security_report_say_it(app, team, told) -> None:
     passed, message, status, row = said()
     assert passed and "does not check" in message and "does not check" in row and status == doctor.INFO
     assert not team.asked, "asked with the check off"
-    _turn_on()
+    _turn_on(read=False)
     passed, message, status, row = said()
     assert passed and "can be read" in message and "can be read" in row and status == doctor.OK
     team.fails = httpx.ConnectError("down")

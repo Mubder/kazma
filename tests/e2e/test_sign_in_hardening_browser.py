@@ -304,6 +304,8 @@ def test_an_invitation_by_email_joins_with_a_second_factor(lang, monkeypatch):
             _open_tab(pg, "settings.tab_people", lang)
             pg.locator("#people-invitations").wait_for(state="visible", timeout=20000)
             assert pg.input_value("#invite-hours") == "24"
+            # The owner has no second factor here: what that means is said.
+            assert pg.locator("[data-invite-no-factor]").inner_text().strip() == _t("sign_in.owner_no_factor", lang)
             assert pg.locator("#invite-make").inner_text().strip() == _t("sign_in.invite_make", lang)
             pg.fill("#invite-email", "Sara.Saleh@example.com")
             assert pg.locator("#invite-make").inner_text().strip() == _t("sign_in.invite_send", lang)
@@ -346,6 +348,14 @@ def test_an_invitation_by_email_joins_with_a_second_factor(lang, monkeypatch):
             gp = guest.new_page()
             gp.goto(h.base + first_path, wait_until="domcontentloaded")
             gp.locator("#invite-closed").wait_for(state="visible", timeout=20000)
+            # The same page with no token (a sign-in on the way dropped it):
+            # the link again, and nothing said of the invitation.
+            gp.goto("about:blank")
+            gp.goto(h.base + "/invite", wait_until="domcontentloaded")
+            gp.locator("#invite-again").wait_for(state="visible", timeout=20000)
+            shown = gp.evaluate("() => document.documentElement.lang")
+            assert gp.locator("#invite-again").inner_text().strip() == _t("invite.open_again", shown)
+            assert not gp.locator("#invite-closed").is_visible()  # never shown
             gp.goto("about:blank")
             gp.goto(h.base + box.path(), wait_until="domcontentloaded")
             gp.wait_for_function("(l) => document.documentElement.lang === l", arg=other, timeout=20000)
@@ -487,6 +497,16 @@ def test_a_member_is_answered_only_with_their_own_pass(lang, monkeypatch):
             gp.locator("#invite-cloudflare-sign-out").wait_for(state="visible", timeout=20000)
             assert "o***@example.com" in gp.locator("#err").inner_text()
             assert not gp.locator("#inviteForm").is_visible()  # never shown
+
+            # ── The one it is for, whose link lost its token on the way ───
+            hp = opened("huda@example.com")
+            hp.goto(f"{h.base}/invite", wait_until="domcontentloaded")
+            hp.locator("#inviteForm").wait_for(state="visible", timeout=20000)
+            assert "h***@example.com" in hp.locator("#invite-for").inner_text()
+            op = opened("omar@example.com")
+            op.goto(f"{h.base}/invite", wait_until="domcontentloaded")
+            op.locator("#invite-again").wait_for(state="visible", timeout=20000)
+            assert op.locator("#invite-again").inner_text().strip() == _t("invite.open_again", lang)
 
             # ── People says whom the pass named for her ───────────────────
             pg.goto(f"{h.base}/chat?space=default", wait_until="domcontentloaded")

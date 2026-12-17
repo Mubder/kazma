@@ -53,6 +53,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "This invitation does not work any more. Ask for a new one.",
         "ar": "هذه الدعوة لم تعد تعمل. اطلب دعوة جديدة.",
     },
+    "invite.open_again": {
+        "en": "Open the link in your email once more. If you signed in on the way here, that can drop the "
+              "invitation from the address the first time.",
+        "ar": "افتح الرابط الذي في بريدك مرة أخرى. إن سجّلت الدخول في طريقك إلى هنا، فقد تسقط الدعوة من "
+              "العنوان في المرة الأولى.",
+    },
     "invite.err_mismatch": {"en": "The passwords are not the same.", "ar": "كلمتا المرور غير متطابقتين."},
     "invite.err_weak_password": {"en": "A password is at least 8 characters.", "ar": "كلمة المرور 8 أحرف على الأقل."},
     "invite.err_bad_name": {"en": "A name is 1 to 64 characters.", "ar": "الاسم من حرف واحد إلى 64 حرفًا."},
@@ -90,9 +96,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "invite_mail.steps": {
         "en": "Open the link and choose a name and a password. Then set up an authenticator app on your phone. "
-              "If you are asked for an email address on the way, use the one this mail came to.",
+              "If you are asked for an email address on the way, use the one this mail came to. If Kazma then "
+              "asks for the link, open it from this mail once more.",
         "ar": "افتح الرابط واختر اسمًا وكلمة مرور، ثم أعدّ تطبيق مصادقة على هاتفك. "
-              "إن طُلب منك بريد إلكتروني في الطريق، فاستخدم العنوان الذي وصلتك عليه هذه الرسالة.",
+              "إن طُلب منك بريد إلكتروني في الطريق، فاستخدم العنوان الذي وصلتك عليه هذه الرسالة. وإن طلب "
+              "كاظمه الرابط بعد ذلك، فافتحه من هذه الرسالة مرة أخرى.",
     },
     "invite_mail.join": {"en": "Join Kazma", "ar": "انضم إلى كاظمه"},
     "invite_mail.lasts.one": {"en": "The link works once, for 1 hour.", "ar": "يعمل الرابط مرة واحدة، لمدة ساعة واحدة."},
@@ -306,6 +314,23 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "This is done from a signed-in admin's session, never with the install's secret or a token.",
         "ar": "يُنفَّذ هذا من جلسة مسؤول مسجّل الدخول، لا بسرّ التثبيت ولا برمز.",
     },
+    "sign_in.err_code_session_only": {
+        "en": "Sign out, then sign in with your password and your code: this needs both.",
+        "ar": "سجّل الخروج، ثم سجّل الدخول بكلمة مرورك ورمزك: يحتاج هذا إلى كليهما.",
+    },
+    "sign_in.err_fresh_sign_in": {
+        "en": "Your second factor was taken off since you signed in here. Sign out, sign in with your password, "
+              "then turn a new one on.",
+        "ar": "أُزيل عامل التحقق الثاني لديك منذ سجّلت الدخول هنا. سجّل الخروج، ثم سجّل الدخول بكلمة مرورك، ثم فعّل "
+              "عاملًا جديدًا.",
+    },
+    "sign_in.owner_no_factor": {
+        "en": "You have no second factor yet. Until you turn one on in My account, a program that holds the "
+              "install's secret could also invite by email in your name, set a person's email or reset their "
+              "second factor.",
+        "ar": "ليس لديك عامل تحقق ثانٍ بعد. وحتى تفعّله في «حسابي»، يستطيع أي برنامج يحمل سرّ التثبيت أن يدعو "
+              "بالبريد باسمك، أو يضبط بريد شخص، أو يعيد ضبط عامل التحقق الثاني لديه.",
+    },
     "sign_in.err_own_in_my_account": {
         "en": "Your own second factor is turned off in My account, with a code.",
         "ar": "يُوقَف عامل التحقق الثاني الخاص بك من «حسابي»، برمز.",
@@ -351,12 +376,16 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "sign_in.reset_of": {"en": "Reset the second factor of {name}", "ar": "إعادة ضبط عامل التحقق الثاني لـ {name}"},
     "sign_in.reset_title": {"en": "Reset {name}'s second factor?", "ar": "إعادة ضبط عامل التحقق الثاني لـ {name}؟"},
     "sign_in.reset_confirm": {
-        "en": "They sign in with their password alone until they turn a new one on. They are told the next time they sign in.",
-        "ar": "يسجّل الدخول بكلمة المرور وحدها حتى يفعّل عاملًا جديدًا، ويُبلَّغ بذلك عند تسجيل دخوله القادم.",
+        "en": "They are signed out everywhere and sign in with their password alone until they turn a new one on. "
+              "They are told the next time they sign in.",
+        "ar": "يُسجَّل خروجه من كل مكان، ثم يسجّل الدخول بكلمة المرور وحدها حتى يفعّل عاملًا جديدًا، ويُبلَّغ بذلك عند "
+              "تسجيل دخوله القادم.",
     },
     "sign_in.reset_confirm_required": {
-        "en": "Their password then opens one page only, where they set up a new one. They are told the next time they sign in.",
-        "ar": "تفتح كلمة مروره بعدها صفحة واحدة فقط يُعدّ فيها عاملًا جديدًا، ويُبلَّغ بذلك عند تسجيل دخوله القادم.",
+        "en": "They are signed out everywhere. Their password then opens one page only, where they set up a new one. "
+              "They are told the next time they sign in.",
+        "ar": "يُسجَّل خروجه من كل مكان، ثم تفتح كلمة مروره صفحة واحدة فقط يُعدّ فيها عاملًا جديدًا، ويُبلَّغ بذلك عند "
+              "تسجيل دخوله القادم.",
     },
     "sign_in.reset_done": {"en": "Their second factor is off.", "ar": "تم إيقاف عامل التحقق الثاني لديه."},
 
