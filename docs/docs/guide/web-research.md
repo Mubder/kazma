@@ -111,7 +111,7 @@ not measure proxy credits; unavailable usage and balances remain unknown.
 4. Full-page acquire → **`sources.json`** metadata (backend, attempts, coded failures, provenance/limits and unknown usage/credits)
 5. **Fail-closed** in deep mode if fewer than min sources (override: `KAZMA_RESEARCH_ALLOW_THIN=1`)  
 6. Digests + heuristic **evidence claims** (`claims.json` / `claims.md`)  
-7. LLM synthesis (cite materials only)  
+7. LLM synthesis (cite materials only); each citation is checked against the exact address of a page read (a redirect the fetch saw joins two addresses; `www.`, a trailing slash or a query never does), and one that no page read backs is listed in the report  
 8. **Gap critic** — follow-up search/acquire + re-synthesize (`gap_loop_0.json`; off: `KAZMA_RESEARCH_GAP_LOOP=0`)  
 9. Structural **rubric** (`rubric.json`)  
 
@@ -205,7 +205,7 @@ The supervisor chooses tools; you do not need to name them unless you want contr
 | `list_research_chunks` | Chunk index + previews for a saved file. |
 | `read_research_chunk` | One chunk by index. |
 | `summarize_research_file` | Light extractive outline. |
-| `digest_research_file` | Walks **all** chunks **in-tool**; returns one **bounded** digest (context-safe). |
+| `digest_research_file` | Reads every chunk **in-tool** when they fit its cap, else chunks spread from the first to the last; returns one **bounded** digest (context-safe) that says which chunks it read. |
 
 Native skill **`advanced-web-crawler`** also registers `web_search_duckduckgo`, `crawl_page`, `parse_document` (auto-loaded; not an Agent Skills marketplace install).
 
@@ -568,7 +568,11 @@ stages require unchanged saved file hashes. Uncertain sources are skipped and
 reported as partial; a failed or uncertain required stage refuses replay. Review
 that job before starting a new run, which may repeat searches or paid requests.
 Dead background owners become interrupted and expose explicit Resume in the
-Research page or `start_deep_research(resume_session_id="…")`. History is capped
+Research page or `start_deep_research(resume_session_id="…")`. A session stopped
+before its durable job existed did nothing, and its Resume starts the run from the
+beginning. A run or resume refused before any stage ran (a changed scope, a refused
+storage reservation) leaves its job and session interrupted with the reason. A restored
+session whose Word copy is gone keeps its verified Markdown report. History is capped
 at 256 rows/128MiB. Legacy chat-search records count toward this storage bound
 even though they are excluded from completion monitoring. An install already
 over the bound refuses new background sessions with a visible capacity error.
