@@ -2662,6 +2662,16 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "كانت هذه الخطوة أكبر من أن تُحفظ كاملة: يمكن قراءتها، لا استعادتها ولا التفريع منها.",
         "en": "This step was too large to keep whole: it can be read, not restored or forked.",
     },
+    # A fork is a new chat, and the card that asks before an outside action
+    # with an unknown outcome runs again is bound to this one (review-6 L6).
+    "replay.refused_effect_unknown": {
+        "ar": "شيء أرسلته هذه المحادثة خارج كاظمه ربما تم وربما لم يتم، ولم يُجب أحد عن بطاقته بعد "
+              "(أو تعذّرت قراءة ذلك الآن)، فلم يُنشأ فرع. تحقّق هل تم، ثم اطلبه مرة أخرى في المحادثة وأجب عن "
+              "بطاقته أولًا.",
+        "en": "Something this chat sent outside Kazma may or may not have happened, and nobody has answered its "
+              "card yet (or that could not be read just now), so nothing was forked. Check whether it happened, "
+              "ask for it again in the chat and answer its card first.",
+    },
     "replay.refused_memory_ledger": {
         "ar": "تعذّر نسخ ما تُبقيه هذه المحادثة خارج الذاكرة إلى الفرع، فلم يُنشأ شيء. سجل الخادم يذكر السبب.",
         "en": "What this chat keeps out of memory could not be copied to the fork, so nothing was forked. The server log says why.",

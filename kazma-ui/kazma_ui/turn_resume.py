@@ -24,7 +24,11 @@ already ended (``turn_failed`` or no next step), never one older than 30
 minutes, never one Stop or a chat's going away ended (``task_status``
 ``abandoned``: LangGraph keeps a paused node as ``next`` once the marker is
 written over its interrupt, 2026-11-27), and never one of an archived chat
-(nobody is looking at it; ``chat_runs_end``). An archived chat's cut turn is
+(nobody is looking at it; ``chat_runs_end``), and never one whose chat or turn
+was forgotten since it started (``forget_journal.forgotten_since``): the
+forget took the receipts that answer a replay of what the turn sent, so it
+is closed as Stop closes it, at the start pass and on Continue, whichever
+came first (the review-6 finding L1). An archived chat's cut turn is
 ended instead -- its checkpoint marked abandoned, Running work listing it
 "The chat was archived", and the chat saying why in the reader's language
 (``chat_runs_end._say_cut_turn_ended``) -- as archiving a chat ends the cut
@@ -71,10 +75,57 @@ class CutTurn:
     target: str = ""
     user_text: str = ""
     unknown: list[str] = field(default_factory=list)   # tools whose effect is unknown
+    turn_uid: str = ""      # the cut turn's id (a forget of it closes it)
+    started: float = 0.0    # when the cut turn started (a forget of its chat since closes it)
 
     @property
     def safe(self) -> bool:
         return not self.unknown
+
+
+#: What Continue answers for a cut turn whose chat or turn was forgotten.
+_FORGOTTEN_WORDS = ("This chat was forgotten after a restart cut its turn off, so the turn was closed: "
+                    "nothing of it runs again.")
+_FORGET_UNREAD_WORDS = "Whether this chat was forgotten could not be read right now; try again."
+
+
+def _forgotten_since_cut(turn: CutTurn) -> bool:
+    """Whether *turn*'s chat, or the turn itself, was forgotten since it
+    started (``forget_journal.forgotten_since``). Raises when the journal
+    cannot be read. Blocking."""
+    from kazma_core.memory.forget_journal import forgotten_since
+
+    return forgotten_since(turn.thread_id, since=turn.started or turn.at, turn_uid=turn.turn_uid)
+
+
+async def _closed_if_forgotten(graph: Any, turn: CutTurn) -> str:
+    """Close *turn* when its chat or the turn was forgotten since it started
+    -- no longer offered, ended in its checkpoint as Stop ends it
+    (``turn_abort.mark_turn_abandoned``), its reply row closed -- and say
+    why; "" when it was not (it may go on). A journal that cannot be read
+    leaves it as it is and says so: it does not go on on a guess."""
+    from kazma_core.db.pg_helpers import store_errors
+
+    try:
+        forgotten = await asyncio.to_thread(_forgotten_since_cut, turn)
+    except (*store_errors(), LookupError):
+        logger.warning("[turn_resume] whether thread=%s's chat was forgotten cannot be read; its cut turn does "
+                       "not go on", turn.thread_id[:12], exc_info=True)
+        return _FORGET_UNREAD_WORDS
+    if not forgotten:
+        return ""
+    from kazma_ui.hitl_answerers import as_the_asker
+    from kazma_ui.reply_sink import close_reply_turn
+    from kazma_ui.turn_abort import mark_turn_abandoned
+
+    whose, _refusal = await _whose_turn_goes_on(turn.thread_id)
+    _left.pop(turn.thread_id, None)
+    with as_the_asker(whose):
+        await mark_turn_abandoned(turn.thread_id, graph)
+    await asyncio.to_thread(close_reply_turn, turn.thread_id)
+    logger.warning("[turn_resume] thread=%s: its chat or turn was forgotten after a restart cut it off; the "
+                   "turn is closed, never continued", turn.thread_id[:12])
+    return _FORGOTTEN_WORDS
 
 
 def register_chat_app_continuer(continuer: Any) -> None:
@@ -247,7 +298,8 @@ async def _find_cut_turns(checkpointer: Any, graph: Any, now: float | None = Non
                 continue
         turn = CutTurn(thread_id=thread_id, at=at, next=tuple(snapshot.next), platform=platform,
                        target=str(routing.get("delivery_target") or ""),
-                       user_text=_last_user_text(values.get("messages") or []), unknown=unknown)
+                       user_text=_last_user_text(values.get("messages") or []), unknown=unknown,
+                       turn_uid=str(values.get("turn_uid") or ""), started=_created_epoch(values.get("created_at")))
         if archived_chat:
             # An archived chat's turn is never resumed: it is ended, and said.
             logger.info("[turn_resume] thread=%s was cut off by a restart in an archived chat: it is not "
@@ -379,6 +431,9 @@ async def continue_turn(graph: Any, turn: CutTurn, *, drive: Any = None) -> tupl
 
     if turn.thread_id in running_turns():
         return False, "The turn is already running."
+    closed = await _closed_if_forgotten(graph, turn)
+    if closed:
+        return False, closed
     config = {"configurable": {"thread_id": turn.thread_id, "checkpoint_ns": ""}}
     if turn.platform in _CHAT_APPS:
         if _continuer is None or not turn.target.startswith(f"{turn.platform}:"):
@@ -578,6 +633,8 @@ async def _continue_running_task(
         target=target,
         user_text=_last_user_text(values.get("messages") or []) or (led.goal or "")[:200],
         unknown=unknown,
+        turn_uid=str(values.get("turn_uid") or ""),
+        started=since,
     )
     if unknown:
         # The question goes to the origin chat once (the 3a-3f review: it
@@ -752,7 +809,11 @@ async def _resume_pass(graph: Any, checkpointer: Any, only: set[str] | None, def
             if not started:
                 logger.info("[turn_resume] thread=%s, cut off by a restart, is not continued: %s",
                             turn.thread_id[:12], words)
+                if words == _FORGET_UNREAD_WORDS:
+                    _left[turn.thread_id] = turn  # the person's Continue asks again
         else:
+            if await _closed_if_forgotten(graph, turn) == _FORGOTTEN_WORDS:
+                continue  # forgotten since: closed, never offered
             _left[turn.thread_id] = turn
             logger.warning("[turn_resume] thread=%s was cut off by a restart while %s ran; its effect is "
                            "unknown, so it waits for the owner (Continue or Close)",

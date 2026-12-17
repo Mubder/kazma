@@ -1025,6 +1025,130 @@ async def test_m2_control_with_spaces_off_every_call_of_the_chat_asks_as_before(
     assert card is not None and card.kind == "unknown"
 
 
+# L1 -- forgetting a chat closes its cut turn: Continue never replays a done send
+
+
+@pytest.fixture
+def cut_turn(plan, monkeypatch):
+    """Turn one sent to Bob (done) and to Sara (its outcome unknown); a
+    restart lost the tool node's checkpoint, so its step is still pending.
+    Continue drives the chat app's turn from that checkpoint: the step's
+    calls run again (``_continuer``, as the gateway's)."""
+    from kazma_core.memory import forget
+    from kazma_ui import turn_resume
+    from kazma_ui.active_turns import unregister_turn
+
+    pending = [_call("a", "email_send"), _call("b", "email_send")]
+    executor = Mock(execute=AsyncMock(return_value={"content": "sent"}))
+    state = {**_turn("one"), "tool_calls_pending": pending}
+    world = SimpleNamespace(executor=executor, pending=pending, continued=[])
+
+    async def continuer(**kwargs: Any) -> None:
+        world.continued.append(kwargs["thread_id"])
+        resumed = {**_turn("one"), "tool_calls_pending": pending}
+        for call, args in zip(pending, (_EMAIL, {**_EMAIL, "to": "sara@example.org"}), strict=True):
+            await _run(executor, resumed, call["id"], args, "email_send")
+
+    async def setup() -> turn_resume.CutTurn:
+        await journal.execute_effect(executor, state, pending[0], _EMAIL)
+        executor.execute.side_effect = [TimeoutError()]
+        await _cut(executor, state, "b", {**_EMAIL, "to": "sara@example.org"})
+        executor.execute.side_effect = None
+        _restart(monkeypatch)
+        return turn_resume.CutTurn(thread_id="t", at=time.time(), next=("tool_worker",), platform="telegram",
+                                   target="telegram:1", unknown=["email_send"], turn_uid="one",
+                                   started=time.time() - 60)
+
+    monkeypatch.setattr(turn_resume, "_continuer", continuer)
+    monkeypatch.setattr(turn_resume, "_whose_turn_goes_on", AsyncMock(return_value=(None, "")))
+    monkeypatch.setattr(forget, "rewind_memory", AsyncMock())  # memory past the request: not this test's
+    world.setup = setup
+    world.graph = SimpleNamespace(aget_state=AsyncMock(return_value=SimpleNamespace(
+        values={"messages": [], **_turn("one")}, next=("tool_worker",), tasks=[])), aupdate_state=AsyncMock())
+    yield world
+    turn_resume._left.pop("t", None)
+    unregister_turn("t")
+
+
+def _forget_the_chat() -> None:
+    """What ``forget.forget_chat`` leaves that this reads: its journal entry
+    naming the chat's keys, and its receipts gone."""
+    from kazma_core.memory import forget_journal
+    from kazma_core.spaces.scope import OWNER_SPACE_ID
+
+    forget_journal.append("chat", tenant_id=OWNER_SPACE_ID, session_key="t",
+                          detail=forget_journal.chat_detail(["t"], []))
+    journal.forget_thread_receipts("t")
+
+
+async def _settle() -> None:
+    from kazma_ui.active_turns import get_active_turn
+
+    task = get_active_turn("t")
+    if task is not None:
+        await task
+
+
+def _abandoned(graph: Any) -> bool:
+    return any((c.args[1] or {}).get("task_status") == "abandoned" for c in graph.aupdate_state.await_args_list)
+
+
+@pytest.mark.parametrize("order", ["forget, then the start pass", "the start pass offers it, forget, Continue"])
+async def test_l1_forgetting_the_chat_closes_its_cut_turn_in_either_order(cut_turn, monkeypatch, order):
+    """The review-6 finding L1: the person forgot the chat while its cut
+    turn was offered; Continue replayed the step, and the send to Bob -- its
+    receipt taken by the forget -- went a second time."""
+    from kazma_ui import turn_resume
+
+    world = cut_turn
+    turn = await world.setup()
+    monkeypatch.setattr(turn_resume, "_resume_runtime_tasks", AsyncMock(return_value=0))
+    monkeypatch.setattr(turn_resume, "_find_cut_turns", AsyncMock(return_value=[turn]))
+    if order.startswith("forget"):
+        _forget_the_chat()
+        assert await turn_resume._resume_pass(world.graph, object(), {"t"}, set()) == 0
+        assert "t" not in turn_resume.cut_turns()  # never offered
+        started, words = await turn_resume.continue_turn(world.graph, turn)  # a Continue of it anyway
+    else:
+        await turn_resume._resume_pass(world.graph, object(), {"t"}, set())
+        assert "t" in turn_resume.cut_turns()  # offered: Continue or Close
+        _forget_the_chat()
+        started, words = await turn_resume.continue_turn(world.graph, turn_resume.cut_turns()["t"])
+    assert not started and "forgotten" in words and "t" not in turn_resume.cut_turns()
+    await _settle()
+    assert world.continued == [] and _abandoned(world.graph)
+    assert world.executor.execute.await_count == 2, "the cut step's done send to Bob went again"
+
+
+async def test_l1_a_forget_journal_that_cannot_be_read_holds_the_turn_unclosed(cut_turn, monkeypatch):
+    from kazma_core.memory import forget_journal
+    from kazma_ui import turn_resume
+
+    world = cut_turn
+    turn = await world.setup()
+    turn_resume._left["t"] = turn
+
+    def locked(*_a: Any, **_k: Any) -> bool:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(forget_journal, "forgotten_since", locked)
+    started, words = await turn_resume.continue_turn(world.graph, turn)
+    await _settle()
+    assert not started and "could not be read" in words and "t" in turn_resume.cut_turns()
+    assert world.continued == [] and not _abandoned(world.graph) and world.executor.execute.await_count == 2
+
+
+async def test_l1_control_without_a_forget_continue_replays_the_receipt_and_sends_nothing(cut_turn):
+    from kazma_ui import turn_resume
+
+    world = cut_turn
+    turn = await world.setup()
+    started, _words = await turn_resume.continue_turn(world.graph, turn)
+    await _settle()
+    assert started and world.continued == ["t"] and not _abandoned(world.graph)
+    assert world.executor.execute.await_count == 2  # Bob's receipt answered; Sara's unknown outcome held
+
+
 # L2 -- an answer whose receipts were forgotten while the card waited
 
 

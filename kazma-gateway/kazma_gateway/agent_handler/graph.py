@@ -2838,6 +2838,10 @@ def create_graph_handler(
                          "can restore it, fork it or delete its steps.",
         "identity_unavailable": "⚠️ Whose chat this is could not be read right now, so nothing "
                                 "was changed. Try again in a moment.",
+        "effect_unknown": "⏸️ Something this chat sent outside Kazma may or may not have happened, and "
+                          "nobody has answered its card yet (or that could not be read just now), so nothing "
+                          "was forked. Check whether it happened, ask for it again here and answer its card "
+                          "first.",
     }
 
     def _refusal_text(refused: Any) -> str:

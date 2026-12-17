@@ -2135,6 +2135,17 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": 'تعذّر التحقق مما إذا كانت المحادثة تنتظر موافقة. حاول مرة أخرى بعد قليل.',
         "en": 'Kazma could not check whether this chat waits for an approval. Try again in a moment.',
     },
+    # A chat holding an outside action whose outcome is unknown and whose card
+    # nobody answered is not moved: the card's guard lives on this chat
+    # (effect_journal.unanswered_unknown; the review-6 finding L6).
+    "chat.move_err_effect_unknown": {
+        "ar": "شيء أرسلته هذه المحادثة خارج كاظمه ربما تم وربما لم يتم، ولم يُجب أحد عن بطاقته بعد "
+              "(أو تعذّرت قراءة ذلك الآن). تحقّق هل تم، ثم اطلبه مرة أخرى في هذه المحادثة وأجب عن بطاقته، "
+              "ثم انقل المحادثة.",
+        "en": "Something this chat sent outside Kazma may or may not have happened, and nobody has answered its "
+              "card yet (or that could not be read just now). Check whether it happened, ask for it again in this "
+              "chat and answer its card, then move the chat.",
+    },
     "chat.move_take_out_ok": {
         "ar": 'انقلها',
         "en": 'Take out',
