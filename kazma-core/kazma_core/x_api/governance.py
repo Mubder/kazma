@@ -255,8 +255,10 @@ _WORDS = {
                   "تعذّر الوصول إلى مصدر راجعته. تحقّق من المراجع المعتمدة."),
     "source_changed": ("The references changed. Generate and review a fresh draft.",
                   "تغيّرت المراجع. أنشئ مسودة جديدة وراجعها."),
-    "source_stale": ("A source would be stale at publication. Refresh the references and review a fresh draft.",
-                  "ستكون صلاحية أحد المصادر منتهية عند النشر. حدّث المراجع وراجع مسودة جديدة."),
+    "source_stale": ("A source would be past its age limit at publication. Review this post again, or refresh the references for a fresh draft.",
+                  "سيتجاوز أحد المصادر حد عمره عند النشر. راجع هذا المنشور مجددًا، أو حدّث المراجع لمسودة جديدة."),
+    "source_unrecorded": ("The version of this draft's references was not recorded. Review this post again before it is sent.",
+                  "لم يُسجَّل إصدار مراجع هذه المسودة. راجع هذا المنشور مجددًا قبل إرساله."),
     "audience": ("The last verified X audience changed. Review the account again.",
                   "تغيّر آخر جمهور مؤكّد في إكس. راجع الحساب مجددًا."),
     "identity_changed": ("X posting permission, account or credentials changed. Verify the account again.",
@@ -283,6 +285,32 @@ _WORDS = {
                   "تم تعليق الإجراء. راجع الحساب والأدلة والأذونات الحالية."),
 }
 REASONS = {code: f"[x.{code}] {english} · {arabic}" for code, (english, arabic) in _WORDS.items()}
+
+#: What a person sending or booking a post is told about its sources. These
+#: stop nothing for them: they are the ones reviewing it.
+_SOURCE_NOTICES = {
+    "days": ("The oldest source of this post is {days} days old at publication. The limit for an unattended post is {limit}. Check that it still holds.",
+             "عمر أقدم مصدر لهذا المنشور عند نشره بالأيام: {days}. الحد للنشر دون مراجعة: {limit}. تأكّد من أنه ما زال صحيحًا."),
+    "unrecorded": ("The version of this post's reference documents was not recorded. Check that they still say the same.",
+                   "لم يُسجَّل إصدار الوثائق المرجعية لهذا المنشور. تأكّد من أن محتواها لم يتغيّر."),
+}
+
+
+def source_notice(told: dict[str, Any] | None) -> dict[str, str]:
+    """``{"en", "ar"}`` for what was found (``references.attended_review_hold``), or empty."""
+    said = [words for key, words in _SOURCE_NOTICES.items() if (told or {}).get(key)]
+    return {lang: " ".join(words[index].format(**(told or {})) for words in said)
+            for index, lang in enumerate(("en", "ar"))} if said else {}
+
+
+def audience_changed(metadata: dict[str, Any], audience: str) -> bool:
+    """Whether the account's *audience* is no longer the one a post was reviewed for.
+
+    "unknown" names no audience. Its review said the audience was unverified,
+    so verifying the account later changes nothing that was relied on.
+    """
+    reviewed = metadata.get("expected_audience")
+    return reviewed in ("public", "protected") and reviewed != audience
 
 
 def record_hold(reason: str, stage: str, operation_id: str = "") -> str:
@@ -349,7 +377,7 @@ def _transport_problem(signed_revision: str) -> str:
                 or credential_revision(cfg.credentials) != row["credential_revision"]
                 or signed_revision != row["credential_revision"]):
             return REASONS["identity_changed"]
-        if metadata.get("expected_audience") and cfg.audience != metadata["expected_audience"]:
+        if audience_changed(metadata, cfg.audience):
             return REASONS["audience"]
         if metadata.get("media_ids"):
             from kazma_core.x_api.media_receipts import attachment_hold

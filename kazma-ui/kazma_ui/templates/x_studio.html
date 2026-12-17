@@ -476,7 +476,7 @@
         <template x-for="row in (health?.uploads || [])" :key="row.id">
           <div class="xs-row">
             <bdi translate="no" x-text="row.fingerprint"></bdi>
-            <span class="xs-meta" x-text="row.state === 'ready' ? t('x_studio.upload_expiry') + ' ' + fmtWhen(row.expires_at * 1000) : t('x_studio.upload_unknown')"></span>
+            <span class="xs-meta" x-text="row.state === 'ready' ? t('x_studio.upload_expiry') + ' ' + fmtWhen(row.expires_at * 1000) : t(row.media_id ? 'x_studio.description_unknown' : 'x_studio.upload_unknown')"></span>
             <button type="button" class="btn btn-sm btn-secondary" x-show="row.state === 'ready'"
                     :disabled="uploadBusy || _mediaList().includes(row.media_id) || _mediaList().length >= 4"
                     @click="attachReceipt(row)">{{ t('x_studio.attach') }}</button>

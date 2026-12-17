@@ -38,6 +38,19 @@ async def test_chat_drafting_reads_the_references_and_saves_under_the_turn(draft
     info = chat_turn.resolve_proposal(item_id)
     assert info["texts"] == ["Kazma asks before it acts."]
     assert info["saved_turn"] == "chat-turn-1" and drafted_this_turn(info)
+    assert "Tell the user before posting" not in answer  # a fresh reference has nothing to say
+
+
+async def test_chat_is_told_a_reference_is_old_before_anyone_approves_a_post(drafting, chat_turn):  # noqa: F811
+    import os
+    import time
+
+    from kazma_skills.native.x_publisher.tools import x_draft_posts
+
+    os.utime(drafting["path"], (time.time() - 40 * 86400,) * 2)
+    answer = await x_draft_posts("A post about why Kazma asks first.", 1)
+    said = next(line for line in answer.splitlines() if line.startswith("Tell the user before posting"))
+    assert "40 days old" in said and "بالأيام: 40" in said
 
 
 async def test_negative_control_without_references_the_answer_says_so(drafting, chat_turn, monkeypatch):  # noqa: F811

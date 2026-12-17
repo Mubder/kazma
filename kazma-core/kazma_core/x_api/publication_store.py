@@ -65,6 +65,13 @@ CREATE TABLE IF NOT EXISTS x_decisions (
 """
 
 
+#: An operation in one of these states is over and X holds nothing of it:
+#: cancelled before a send, or refused, or never sent. Its key may be taken
+#: again under a new revision (``publication_service._reserve_again``). One
+#: being sent, published or whose outcome is unknown has not ended this way.
+ENDED_STATES = frozenset({"cancelled", "failed_permanent", "expired"})
+
+
 class PublicationConflictError(ValueError):
     """The same intent key names another payload or revision."""
 
@@ -238,9 +245,15 @@ class _PublicationStore:
                 proposed = metadata or {}
                 if previous.get("campaign") or proposed.get("campaign_review"):
                     raise PublicationConflictError("Check the existing campaign booking before continuing.")
-                if (existing["payload_hash"] != digest or existing["origin"] != origin
-                        or (previous.get("media_ids") or []) != (proposed.get("media_ids") or [])
-                        or (previous.get("quote_tweet_id") or "") != (proposed.get("quote_tweet_id") or "")):
+                # An ended operation sent nothing and commits to nothing: its
+                # target, action and attachments bind nobody, so the draft can
+                # be booked again with another picture. Its words still do.
+                same = existing["text"] == text and existing["kind"] == kind
+                if same and existing["state"] not in ENDED_STATES:
+                    same = (existing["payload_hash"] == digest and existing["origin"] == origin
+                            and (previous.get("media_ids") or []) == (proposed.get("media_ids") or [])
+                            and (previous.get("quote_tweet_id") or "") == (proposed.get("quote_tweet_id") or ""))
+                if not same:
                     raise PublicationConflictError("The publication key is already bound to different text or target, attachments or action.")
                 # A replay: the caller must judge it (a key already cancelled,
                 # failed or booked at another time is not a new booking --
@@ -507,7 +520,9 @@ class _PublicationStore:
             return True
 
     def reschedule(self, ident: str, *, tenant_id: str, expected_version: int, due_at: float,
-                   max_day: int, max_month: int) -> bool:
+                   max_day: int, max_month: int, source_review: dict[str, Any] | None = None) -> bool:
+        """Move a booking a person reviewed. *source_review* replaces the stored
+        one: it carries what this review told them of the post's sources."""
         if not math.isfinite(due_at) or due_at <= time.time():
             raise ValueError("Choose a future, finite publication time.")
         with self._connection(transaction=True) as conn:
@@ -516,9 +531,12 @@ class _PublicationStore:
                 return False
             self._quota(conn, tenant_id=tenant_id, account_id=row["account_id"], due_at=due_at, max_day=max_day, max_month=max_month, exclude=ident)
             now = time.time()
+            metadata = row["metadata"]
+            if source_review is not None:
+                metadata = json.dumps({**json.loads(metadata), "source_review": source_review}, ensure_ascii=False)
             conn.execute("UPDATE x_operations SET due_at = ?, state = 'scheduled', version = version + 1, "
-                         "updated_at = ?, reviewed_at = ?, reason = '', outcome = '', sent_at = NULL, attempts = 0 "
-                         "WHERE id = ?", (due_at, now, now, ident))
+                         "updated_at = ?, reviewed_at = ?, reason = '', outcome = '', sent_at = NULL, attempts = 0, "
+                         "metadata = ? WHERE id = ?", (due_at, now, now, metadata, ident))
             self._event(conn, conn.execute("SELECT * FROM x_operations WHERE id = ?", (ident,)).fetchone(), {"action": "rescheduled"})
             return True
 

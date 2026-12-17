@@ -230,6 +230,68 @@ async def test_only_the_same_destination_and_attachments_can_be_linked(store, mo
     assert store.get(op["id"], tenant_id="default")["state"] == "outcome_unknown"
 
 
+PHOTO = {"media_ids": ["86"]}
+PHOTO_LINK = "https://x.com/kazma/status/1/photo/1"
+
+
+def _photo_post(text, *links, parent=""):
+    """X's view of a post with the picture: its words, then the link X adds for it."""
+    return {"id": _post_id(_SENT + 1), "text": text, "attachments": {"media_keys": ["3_86"]},
+            "entities": {"urls": [{"url": short, "expanded_url": full} for short, full in links]},
+            **({"referenced_tweets": [{"type": "replied_to", "id": parent}]} if parent else {})}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("words,shown", [
+    ("Harbor at dawn", _photo_post("Harbor at dawn https://t.co/pic", ("https://t.co/pic", PHOTO_LINK))),
+    ("الميناء عند الفجر", _photo_post("الميناء عند الفجر https://t.co/pic")),
+    ("Hours https://example.com/a", _photo_post("Hours https://t.co/one https://t.co/pic",
+     ("https://t.co/one", "https://example.com/a"), ("https://t.co/pic", PHOTO_LINK))),
+    ("Harbor at dawn", _photo_post("Harbor at dawn")),
+], ids=["photo", "no-entities", "own-link-too", "no-link"])
+async def test_a_photo_post_whose_answer_was_lost_can_be_settled(store, monkeypatch, words, shown):
+    from kazma_core.x_api.publication_service import check_on_x
+
+    op = _unknown(store, text=words, metadata=PHOTO)
+    _x(monkeypatch, _X(timeline=[shown]))
+    assert (await check_on_x(op["id"]))["candidate_id"] == shown["id"]
+    result = await check_on_x(op["id"], expected_version=op["version"], candidate_id=shown["id"])
+    assert result["ok"] and store.get(op["id"], tenant_id="default")["state"] == "published"
+
+
+@pytest.mark.asyncio
+async def test_a_photo_reply_matches_under_the_handles_x_adds(store, monkeypatch):
+    from kazma_core.x_api.publication_service import check_on_x
+
+    parent = _post_id(_SENT - 600)
+    op = _unknown(store, text="Here it is.", target=parent, metadata=PHOTO)
+    shown = _photo_post("@someone Here it is. https://t.co/pic", ("https://t.co/pic", PHOTO_LINK), parent=parent)
+    _x(monkeypatch, _X(timeline=[shown]))
+    assert (await check_on_x(op["id"]))["candidate_id"] == shown["id"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("words,metadata,shown", [
+    ("Harbor at dawn", PHOTO, _photo_post("Harbor at dusk https://t.co/pic", ("https://t.co/pic", PHOTO_LINK))),
+    ("Harbor at dawn", PHOTO, _photo_post("Harbor at dawn https://t.co/own", ("https://t.co/own", "https://example.com/a"))),
+    ("Harbor at dawn", PHOTO, _photo_post("Harbor at dawn https://t.co/own https://t.co/pic",
+     ("https://t.co/own", "https://example.com/a"), ("https://t.co/pic", PHOTO_LINK))),
+    ("Hours https://example.com/a", PHOTO, _photo_post("Hours https://t.co/own https://t.co/pic",
+     ("https://t.co/own", "https://example.com/b"), ("https://t.co/pic", PHOTO_LINK))),
+    ("Hours https://example.com/a", PHOTO, _photo_post("Hours https://t.co/pic", ("https://t.co/pic", PHOTO_LINK))),
+    ("Harbor at dawn", PHOTO, _photo_post("Harbor at dawn https://t.co/pic and more", ("https://t.co/pic", PHOTO_LINK))),
+    ("Harbor at dawn", {}, {"id": _post_id(_SENT + 1), "text": "Harbor at dawn https://t.co/pic"}),
+], ids=["other-words", "own-link-last", "own-link-before", "other-own-link", "own-link-missing", "link-inside", "no-media"])
+async def test_posts_that_differ_in_their_own_words_never_match(store, monkeypatch, words, metadata, shown):
+    from kazma_core.x_api.publication_service import check_on_x
+
+    op = _unknown(store, text=words, metadata=metadata)
+    _x(monkeypatch, _X(timeline=[shown]))
+    result = await check_on_x(op["id"])
+    assert result["code"] == "inconclusive"
+    assert store.get(op["id"], tenant_id="default")["state"] == "outcome_unknown"
+
+
 @pytest.mark.asyncio
 async def test_repost_recovery_uses_the_source_id_and_a_fresh_review(store, monkeypatch):
     from kazma_core.x_api.publication_service import check_on_x

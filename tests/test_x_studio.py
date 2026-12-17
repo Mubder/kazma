@@ -212,6 +212,49 @@ def test_schedule_and_reschedule_require_a_live_media_receipt(client, studio_env
     assert queue_inventory()["items"][0]["version"] == row["version"]
 
 
+def test_the_page_says_a_drafts_source_age_before_and_after_it_goes(client, tmp_path, monkeypatch):
+    import os
+    import time
+    from dataclasses import replace
+
+    from kazma_core.agent.artifacts import ArtifactStore
+    from kazma_core.x_api import publication_service, references, stance
+
+    class Stub:
+        async def create_tweet(self, text, reply_to_id=""):
+            return {"id": "12345", "text": text}
+
+    path = tmp_path / "hours.md"
+    path.write_text("Opens at nine.", encoding="utf-8")
+    os.utime(path, (time.time() - 40 * 86400,) * 2)
+    cfg = replace(stance.get_reply_config(), drafting_references=(str(path),))
+    monkeypatch.setattr(stance, "get_reply_config", lambda: cfg)
+    store = ArtifactStore(tmp_path / "proposals.db")
+    monkeypatch.setattr("kazma_core.agent.artifacts.get_artifact_store", lambda: store)
+    monkeypatch.setattr(publication_service, "_client", lambda cfg: Stub())
+    review = {"references": [references.load_references((str(path),))[0].summary()]}
+    texts = ["Opens at nine.", "يفتح عند التاسعة"]
+    now, later = [{"text": item["text"], "proposal_id": item["id"]} for text in texts
+                  for item in store.save_proposal("default", "", "x_posts", [text], reviews=[review])["items"]]
+
+    def notice(url, body, status=200):
+        answer = client.post(url, json=body, headers=_CSRF)
+        assert answer.status_code == status, answer.text
+        return answer.json().get("notice")
+
+    said = notice("/api/x/preview", now)
+    assert "40" in said["en"] and "40" in said["ar"]
+    assert notice("/api/x/preview", {"text": now["text"]}) is None
+    assert notice("/api/x/post", now) == said
+    assert notice("/api/scheduled/x", {**later, "when": "1h"}) == said
+    item = client.get("/api/x/queue").json()["items"][0]
+    assert notice(f"/api/x/queue/{item['id']}/reschedule", {"expected_version": item["version"], "when": "3d"})["en"] != said["en"]
+    path.write_text("Opens at ten.", encoding="utf-8")
+    assert notice("/api/x/preview", later) is None
+    item = client.get("/api/x/queue").json()["items"][0]
+    assert notice(f"/api/x/queue/{item['id']}/reschedule", {"expected_version": item["version"], "when": "4d"}, 400) is None
+
+
 def test_campaign_resumes_only_unbooked_slots_and_preserves_reviewed_terms(client):
     from datetime import datetime, timedelta, timezone
     from uuid import uuid4
@@ -269,7 +312,11 @@ def test_campaign_resumes_only_unbooked_slots_and_preserves_reviewed_terms(clien
     report = get()["campaign_report"]
     assert report[key]["state"] == "cancelled" and report[key]["booked"]["unit_cents"] == 25
     assert report[slots[1]["id"]]["booked"]["unit_cents"] == 90
-    assert client.get("/api/x/queue?include_finished=true").json()["count"] == 2
+    queue = client.get("/api/x/queue?include_finished=true")
+    assert queue.json()["count"] == 2
+    # Everyone in the space reads the queue. The plan's goal and cost are its author's.
+    assert [item["campaign"] for item in queue.json()["items"]] == [{"occasion": "Opening"}] * 2
+    assert plan["objective"] not in queue.text and "unit_cents" not in queue.text
 
 
 def test_post_now_csrf_required(client) -> None:

@@ -910,7 +910,8 @@ function xStudioPage() {
         });
         const data = await response.json();
         if (!response.ok || !data.ok) {
-          const messages = {account_changed: 'review_changed', invalid_image: 'image_format', not_sent: 'upload_refused'};
+          const messages = {account_changed: 'review_changed', invalid_image: 'image_format', not_sent: 'upload_refused',
+            rejected: 'upload_refused', not_uploaded: 'upload_not_sent', description_unknown: 'description_unknown'};
           this.uploadMessage = this.t('x_studio.' + (messages[data.code] || 'upload_unknown'));
           return;
         }
@@ -934,6 +935,17 @@ function xStudioPage() {
       return this.status.verified_account_id ? 'X' : (this.status.handle || 'X');
     },
 
+    // What the server says of a draft's sources, in the page's language.
+    _notice(data) {
+      const words = (data && data.notice) || {};
+      return words[document.documentElement.lang === 'ar' ? 'ar' : 'en'] || '';
+    },
+
+    _sayNotice(data) {
+      const said = this._notice(data);
+      if (said) window.showToast(said, 'warning', 8000);
+    },
+
     audienceNotice() {
       const scope = ['protected', 'public'].includes(this.status.audience) ? this.status.audience : 'unknown';
       return this.t('x_studio.audience_' + scope);
@@ -948,6 +960,7 @@ function xStudioPage() {
       lines.push(this.audienceNotice());
       if (payload.media_ids) lines.push(this.t('x_studio.media_ids') + ' · ' + payload.media_ids.join(', '));
       if (payload.when) lines.push(this.fmtWhen(payload.when), payload.when);
+      if (payload.proposal_id && this._notice(this.preview)) lines.push(this._notice(this.preview));
       const [body, marks] = window.KazmaBidi ? window.KazmaBidi.markHidden(payload.text) : [payload.text, 0];
       if (marks) lines.push(this.t('x_studio.hidden_marks'));
       return body + '\n\n' + lines.join('\n');
@@ -1001,7 +1014,7 @@ function xStudioPage() {
         this._draftText = '';
       }
       this._previewSequence += 1;
-      this.preview = Object.assign({}, this.preview, { allow: false });
+      this.preview = Object.assign({}, this.preview, { allow: false, notice: null });
       clearTimeout(this._previewTimer);
       this._previewTimer = setTimeout(() => this.refreshPreview(), 250);
     },
@@ -1017,6 +1030,7 @@ function xStudioPage() {
           body: JSON.stringify({
             text: this.text || '',
             reply_to_id: this.composeMode === 'quote' ? '' : this.parseTweetId(this.replyToId),
+            proposal_id: this.proposalId || '',
           }),
         });
         const data = await resp.json().catch(() => ({}));
@@ -1496,8 +1510,11 @@ function xStudioPage() {
         if (!await this._confirmPublication(payload)) return;
         const resp = await this._mutating('POST', '/api/x/post', payload);
         const data = await resp.json().catch(() => ({}));
+        // Nothing was sent: the next click is a new request, not this answer again.
+        if (data.retry_allowed === true) this._intentKey = '';
         if (resp.ok && data.ok === true && data.posted === true) {
           window.showToast(this.t('x_studio.posted'), 'success');
+          this._sayNotice(data);
           if (this._samePost(payload)) {
             this.lastPostId = String(data.tweet_id || '');
             this._resetComposer();
@@ -1539,6 +1556,7 @@ function xStudioPage() {
         const data = await resp.json().catch(() => ({}));
         if (resp.ok && data.ok === true && data.scheduled === true) {
           window.showToast(this.t('x_studio.scheduled_ok'), 'success');
+          this._sayNotice(data);
           if (this._samePost(payload)) this._resetComposer();
           await Promise.all([this.loadQueue(), this.loadDrafts()]);
         } else {
@@ -1577,6 +1595,7 @@ function xStudioPage() {
         const data = await resp.json().catch(() => ({}));
         if (resp.ok && data.ok) {
           window.showToast(this.t('x_studio.rescheduled'), 'success');
+          this._sayNotice(data);
           await this.loadQueue();
         } else {
           window.showToast(data.error || this.t('x_studio.reschedule_failed'), 'error');

@@ -79,6 +79,13 @@ const deferred = () => {
     expected_account_id:"123",encoded:"AAAA",alt_text:"new"}}]);
   assert.equal(uploader.mediaIds, "55");
   assert.equal(uploader.uploadImage, "");
+  for (const [code, said] of [["not_uploaded", "upload_not_sent"], ["description_unknown", "description_unknown"],
+    ["rejected", "upload_refused"], ["not_sent", "upload_refused"], ["unknown", "upload_unknown"]]) {
+    const failing = Object.assign(xStudioPage(), {status: uploader.status, uploadImage: "data:image/png;base64,AAAA",
+      uploadAlt: "وصف", _mutating: async () => response({ok:false, code}, false)});
+    await failing.sendImage();
+    assert.equal(failing.uploadMessage, "x_studio." + said);
+  }
   uploader.attachReceipt({state:"unconfirmed", media_id:"99", expires_at:Date.now()/1000 + 1200});
   uploader.attachReceipt({state:"ready", media_id:"98", expires_at:0});
   assert.equal(uploader.mediaIds, "55");
@@ -194,6 +201,46 @@ const deferred = () => {
       assert(!attempted);
       assert.strictEqual(page.text, "مرحبا");
     }
+  }
+  // A draft's source age is in the question, and in what is said after it goes.
+  const toasts = [];
+  global.showToast = (text, kind) => toasts.push([text, kind]);
+  for (const [lang, words] of [["en", "Forty days"], ["ar", "أربعون يومًا"]]) {
+    document.documentElement.lang = lang;
+    for (const method of ["postNow", "schedule"]) {
+      page = composer();
+      page.proposalId = "prop_a:1";
+      page.preview = {notice: {en: "Forty days", ar: "أربعون يومًا"}};
+      let asked = "";
+      global.kazmaConfirm = async options => { asked = options.message; return true; };
+      page._mutating = async () => response({ok: true, posted: true, scheduled: true, notice: page.preview.notice});
+      toasts.length = 0;
+      await page[method]();
+      assert(asked.includes(words));
+      assert.deepStrictEqual(toasts[1], [words, "warning"]);
+    }
+    page = composer();
+    page.preview = {notice: {en: "Forty days", ar: "أربعون يومًا"}};
+    global.kazmaConfirm = async options => { assert(!options.message.includes(words)); return false; };
+    await page.postNow();
+  }
+  document.documentElement.lang = "en";
+  global.showToast = () => {};
+  // Another draft, or other words, never borrow the last one's notice.
+  page = Object.assign(xStudioPage(), {queueComposerSave() {}, refreshPreview() {}, preview: {notice: {en: "Forty days"}}});
+  page.onInput();
+  clearTimeout(page._previewTimer);
+  assert.equal(page._notice(page.preview), "");
+  // A post that was not sent is a new request at the next click; one that may have gone is the same.
+  for (const [again, same] of [[true, false], [false, true]]) {
+    page = composer();
+    const keys = [];
+    global.kazmaConfirm = async () => true;
+    page._mutating = async (_, url, payload) => { keys.push(payload.idempotency_key); return response({ok:false, retry_allowed:again}, false); };
+    await page.postNow();
+    await page.postNow();
+    assert.equal(keys.length, 2);
+    assert.equal(keys[0] === keys[1], same);
   }
   page = composer();
   page.composeMode = "quote";
