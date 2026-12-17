@@ -10,6 +10,7 @@ without a word.
 from __future__ import annotations
 
 import asyncio
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -51,6 +52,53 @@ async def test_negative_control_a_short_page_is_read_whole(monkeypatch, tmp_path
     path.write_text(SENTENCE * 100, encoding="utf-8")
     digest = await read_url.digest_research_file("research/short.md")
     assert "chunks processed: 3 of 3 ·" in digest and "spread across" not in digest
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cap", ["1000", "1400"])
+async def test_a_small_digest_reads_the_first_and_last_chunk(monkeypatch, tmp_path, cap):
+    # Two chunks under the smallest cap allowed: the room was worked out for
+    # one block, so the digest read chunk 0 and said it was "spread across
+    # the whole file (0)", the correction in chunk 1 never read.
+    from kazma_core.tools import read_url
+
+    monkeypatch.setattr(read_url, "_workspace_root", lambda: tmp_path)
+    monkeypatch.setenv("KAZMA_RESEARCH_DIGEST_MAX", cap)
+    source = tmp_path / "research" / "two.md"
+    source.parent.mkdir(parents=True)
+    source.write_text("a" * 3998 + ". " + MARKER + " " + SENTENCE * 15, encoding="utf-8")
+    digest = await read_url.digest_research_file("research/two.md")
+    assert "- **[0]**" in digest and "- **[1]**" in digest, digest
+    assert "Correction: the measured module" in digest
+    assert "chunks processed: 2 of 2 ·" in digest and "spread across" not in digest
+
+
+@pytest.mark.asyncio
+async def test_a_digest_stopped_by_its_cap_names_what_it_read(monkeypatch, tmp_path):
+    # However the visit ends, the header says the chunks really read, and
+    # "spread across the whole file" only when the first and last are among them.
+    from kazma_core.tools import read_url
+
+    monkeypatch.setattr(read_url, "_workspace_root", lambda: tmp_path)
+    # Every chunk planned from the front: the output cap ends the visit.
+    monkeypatch.setattr(read_url, "_spread_chunks", lambda n, room: list(range(n)))
+    monkeypatch.setenv("KAZMA_RESEARCH_DIGEST_MAX", "1000")
+    digest = await read_url.digest_research_file(_long_page(tmp_path))
+    read = [int(n) for n in re.findall(r"- \*\*\[(\d+)\]\*\*", digest)]
+    assert read and read[-1] < 249 and f"chunks processed: {len(read)} of 250" in digest
+    assert "spread across the whole file" not in digest, digest[:400]
+    assert f"chunks processed: {len(read)} of 250 (0-{read[-1]})" in digest
+
+
+@pytest.mark.asyncio
+async def test_negative_control_a_spread_that_reaches_the_end_says_so(monkeypatch, tmp_path):
+    from kazma_core.tools import read_url
+
+    monkeypatch.setattr(read_url, "_workspace_root", lambda: tmp_path)
+    monkeypatch.setenv("KAZMA_RESEARCH_DIGEST_MAX", "1000")
+    digest = await read_url.digest_research_file(_long_page(tmp_path))
+    read = [int(n) for n in re.findall(r"- \*\*\[(\d+)\]\*\*", digest)]
+    assert (read[0], read[-1]) == (0, 249) and "spread across the whole file" in digest
 
 
 def test_every_source_gets_room_in_the_synthesis(monkeypatch, tmp_path):
