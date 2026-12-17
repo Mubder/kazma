@@ -86,8 +86,7 @@ async def test_a_read_cancelled_while_its_folder_is_made_leaves_no_folder(temp_r
     monkeypatch.setattr(tempfile, "mkdtemp", slow)
     read = asyncio.create_task(pdf_source.read_pdf_text(_BODY, max_chars=1000))
     assert await asyncio.to_thread(making.wait, 5)
-    read.cancel()
-    await asyncio.sleep(0.05)
+    read.cancel()  # the read waits on the thread now: the cancel is taken at once
     release.set()
     with pytest.raises(asyncio.CancelledError):
         await read
