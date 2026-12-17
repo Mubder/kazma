@@ -200,7 +200,7 @@
 .cn .pgrid { table-layout: fixed; border-collapse: separate; border-spacing: 0; width: 100%; min-width: 640px; }
 .cn .pgrid .col-p { width: 300px; } .cn .pgrid.n9 col.col-p { width: 270px; } .cn .pgrid.n2 col.col-p { width: 320px; }
 .cn .pgrid thead th { position: sticky; top: -20px; z-index: 5; background: var(--bg); padding: 8px 2px; vertical-align: top; white-space: normal; border-bottom: 1px solid var(--line); text-align: start; font-weight: 600; }
-.cn .pgrid tbody th, .cn .pgrid tbody td { padding: 3px 2px; border-bottom: 1px solid var(--border-subtle); vertical-align: stretch; text-align: start; height: 1px; }
+.cn .pgrid tbody th, .cn .pgrid tbody td { padding: 3px 2px; border-bottom: 1px solid var(--border-subtle); text-align: start; height: 1px; }
 .cn .pgrid thead th.col-p { vertical-align: bottom; }
 .cn .legend { display: flex; flex-wrap: wrap; gap: 5px 11px; font-weight: 400; font-size: 0.86rem; color: var(--text-muted); }
 .cn .legend > span { display: inline-flex; align-items: center; gap: 5px; }

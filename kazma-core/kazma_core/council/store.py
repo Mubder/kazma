@@ -47,7 +47,7 @@ import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 __all__ = [
     "BOOT", "LIVE", "TABLES", "NotDriver", "NotNow", "add_me_message", "ask_to_close", "ask_waiting_again",
@@ -60,6 +60,13 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
+
+
+class _Row(Protocol):
+    """A stored row read by column name (``sqlite3.Row`` under ``row_factory``)."""
+
+    def __getitem__(self, key: str, /) -> Any: ...
+
 
 #: Every table of the store, in the order a delete empties them. A table
 #: added to :data:`_SCHEMA` and not here fails ``tests/test_council_store.py``.
@@ -310,11 +317,11 @@ def _immediate(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
         if not committed and conn.in_transaction:
             conn.execute("ROLLBACK")
         ids, _changed.ids = getattr(_changed, "ids", set()), set()
-    if committed and ids:
-        from kazma_core.council import live
+        if committed and ids:
+            from kazma_core.council import live
 
-        for council_id in ids:
-            live.changed(council_id)
+            for council_id in ids:
+                live.changed(council_id)
 
 
 def _ring(council_id: str) -> None:
@@ -556,7 +563,7 @@ def settle_orphans(tenant: str, asker: str, council_id: str) -> bool:
         return True
 
 
-def _count_cut(conn: sqlite3.Connection, council_id: str, m: sqlite3.Row) -> tuple[float, int]:
+def _count_cut(conn: sqlite3.Connection, council_id: str, m: _Row) -> tuple[float, int]:
     """What a call cut before it settled counts: its reservation, the most
     it can have cost (it may have been sent; no usage report came back)."""
     return float(m["reserved_usd"]), int(m["reserved_tokens"])
@@ -1042,7 +1049,7 @@ STATEMENT_CHARS = 300
 WHY_CHARS = 300
 
 
-def _apply_positions(conn: sqlite3.Connection, council_id: str, msg: sqlite3.Row,
+def _apply_positions(conn: sqlite3.Connection, council_id: str, msg: _Row,
                      items: list[dict[str, Any]], rev: int) -> None:
     """Write a message's positions. The seat is the message's own; a point
     is named only by its number, and a rewording is a new version that
