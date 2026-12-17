@@ -173,7 +173,7 @@ async def text_to_speech(
     import time
 
     from kazma_core.metrics import record_voice_tts, record_voice_utterance
-    from kazma_core.voice.tts import get_last_error, pick_voice_for_text, synthesize
+    from kazma_core.voice.tts import get_last_error, get_replaced_provider, pick_voice_for_text, synthesize
 
     conf = await asyncio.to_thread(
         _read_settings, "voice.tts_provider", "voice.tts_voice", "voice.tts_voice_en",
@@ -243,18 +243,24 @@ async def text_to_speech(
     from kazma_core.voice.audio_format import audio_label
 
     _ext, content_type = audio_label(audio, output_format)
-    return Response(content=audio, media_type=content_type)
+    # Read by another provider: the page says so once (voice.js).
+    replaced = get_replaced_provider()
+    headers = {"X-Kazma-Voice-Instead": f"{replaced[0]} {replaced[1]}"} if replaced else None
+    return Response(content=audio, media_type=content_type, headers=headers)
 
 
 @router.get("/providers")
-def list_providers() -> dict[str, list[str]]:
-    """List available STT and TTS providers."""
+def list_providers() -> dict[str, Any]:
+    """List available STT and TTS providers, and for a TTS provider whose
+    maker stopped it, the one that reads aloud instead (Settings -> Voice
+    says so where that provider is saved)."""
     from kazma_core.voice.stt import list_stt_providers
-    from kazma_core.voice.tts import list_tts_providers
+    from kazma_core.voice.tts import list_tts_providers, stopped_tts_providers, tts_provider_instead
 
     return {
         "stt": list_stt_providers(),
         "tts": list_tts_providers(),
+        "tts_instead": {name: tts_provider_instead(name) for name in sorted(stopped_tts_providers())},
     }
 
 

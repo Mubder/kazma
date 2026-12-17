@@ -273,3 +273,138 @@ async def test_from_its_last_day_speech_says_so_and_makes_no_call(api, monkeypat
         await tts._openai_tts_provider()("hello", voice="nova", api_key=KEY)
     assert caught.value.is_config and "Settings -> Voice" in caught.value.hint
     assert api["seen"] == []
+
+
+# ── from the speech models' last day ────────────────────────────────────
+
+
+@pytest.fixture()
+def voices(monkeypatch):
+    """Edge TTS and OpenAI stand in: each records the voice it was asked
+    for; nothing is installed or called."""
+    from kazma_core.voice import tts
+
+    heard: list[tuple[str, str]] = []
+
+    def provider(name: str):
+        async def speak(text: str, *, voice: str = "default", api_key=None, output_format: str = "mp3"):
+            heard.append((name, voice))
+            return b"ID3" + name.encode()
+
+        return speak
+
+    monkeypatch.setitem(tts._providers, "edgetts", provider("edgetts"))
+    monkeypatch.setitem(tts._providers, "openai", provider("openai"))
+    monkeypatch.setattr(tts, "tts_provider_instead", lambda name: "edgetts" if name == "openai" else name)
+    monkeypatch.setattr(tts, "_said_replaced", set())
+    return heard
+
+
+async def test_the_day_before_the_openai_voice_is_offered_and_speaks(voices, monkeypatch) -> None:
+    from kazma_core.voice import tts
+
+    monkeypatch.setattr(model_prices, "_today", lambda: "2027-01-05")
+    assert "openai" in tts.list_tts_providers() and tts.stopped_tts_providers() == frozenset()
+    assert await tts.synthesize("Hello", provider="openai", voice="nova") == b"ID3openai"
+    assert voices == [("openai", "nova")] and tts.get_replaced_provider() is None
+
+
+async def test_from_its_last_day_the_openai_voice_is_not_offered_and_another_reads(voices, monkeypatch,
+                                                                                   caplog) -> None:
+    import logging
+
+    from kazma_core.voice import tts
+
+    monkeypatch.setattr(model_prices, "_today", lambda: "2027-01-06")
+    assert "openai" not in tts.list_tts_providers() and "edgetts" in tts.list_tts_providers()
+    with caplog.at_level(logging.WARNING, logger="kazma_core.voice.tts"):
+        assert await tts.synthesize("Hello there", provider="openai", voice="nova") == b"ID3edgetts"
+        assert tts.get_replaced_provider() == ("openai", "edgetts")
+        await tts.synthesize("مرحبا بك", provider="openai", voice="alloy")
+    # OpenAI's voice names are its own: Edge reads with its voice for the text.
+    assert voices == [("edgetts", "en-US-AriaNeural"), ("edgetts", "ar-SA-HamedNeural")]
+    assert caplog.text.count("no longer serves its speech models") == 1  # said once
+
+
+async def test_the_stream_of_a_stopped_voice_is_read_by_another(voices, monkeypatch) -> None:
+    from kazma_core.voice import tts
+
+    monkeypatch.setattr(model_prices, "_today", lambda: "2027-01-06")
+    monkeypatch.setattr(tts, "tts_provider_instead", lambda name: "kokoro" if name == "openai" else name)
+
+    async def kokoro(text, *, voice="default", api_key=None, output_format="mp3"):
+        voices.append(("kokoro", voice))
+        return b"RIFFkokoro"
+
+    monkeypatch.setitem(tts._providers, "kokoro", kokoro)
+    assert [c async for c in tts.synthesize_stream("Hello", provider="openai", voice="nova")] == [b"RIFFkokoro"]
+    assert voices == [("kokoro", "default")] and tts.get_replaced_provider() == ("openai", "kokoro")
+
+
+def test_the_provider_that_reads_instead_is_the_first_the_install_has(monkeypatch) -> None:
+    import importlib.util
+
+    from kazma_core.voice import tts
+
+    monkeypatch.setattr(model_prices, "_today", lambda: "2027-01-06")
+    for name in ("NVIDIA_API_KEY", "NGC_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(tts, "_get_provider_api_key_from_db", lambda _name: None)
+    installed: set[str] = set()
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name, *a: object() if name in installed else None)
+    assert tts.tts_provider_instead("openai") == "edgetts"  # none: Edge says how to install itself
+    installed.add("TTS")
+    assert tts.tts_provider_instead("openai") == "coqui"
+    installed.add("edge_tts")
+    assert tts.tts_provider_instead("openai") == "edgetts"
+    assert tts.tts_provider_instead("edgetts") == "edgetts"  # a served provider is itself
+    monkeypatch.setattr(model_prices, "_today", lambda: "2027-01-05")
+    assert tts.tts_provider_instead("openai") == "openai"
+
+
+def test_settings_and_the_reply_say_which_provider_reads(voices, monkeypatch) -> None:
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from kazma_ui import routes_voice
+
+    monkeypatch.setattr(model_prices, "_today", lambda: "2027-01-06")
+    monkeypatch.setattr(routes_voice, "_read_settings", lambda *keys: {
+        **{k: None for k in keys}, "voice.tts_provider": "openai", "voice.tts_voice": "nova"})
+    app = FastAPI()
+    app.include_router(routes_voice.router)
+    with TestClient(app) as client:
+        listed = client.get("/api/voice/providers").json()
+        spoken = client.post("/api/voice/tts", data={"text": "Hello", "provider": "openai"})
+    assert "openai" not in listed["tts"] and listed["tts_instead"] == {"openai": "edgetts"}
+    assert spoken.status_code == 200 and spoken.headers["X-Kazma-Voice-Instead"] == "openai edgetts"
+    # Control: the day before, nothing is said.
+    monkeypatch.setattr(model_prices, "_today", lambda: "2027-01-05")
+    with TestClient(app) as client:
+        assert client.get("/api/voice/providers").json()["tts_instead"] == {}
+        assert "X-Kazma-Voice-Instead" not in client.post("/api/voice/tts", data={"text": "Hello"}).headers
+
+
+def test_the_page_says_it_once_in_both_languages() -> None:
+    from kazma_ui.i18n import t
+
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    script = (root / "kazma-ui/kazma_ui/static/js/voice.js").read_text(encoding="utf-8")
+    assert "X-Kazma-Voice-Instead" in script and "kazma_voice_instead_said:" in script
+    for key in ("voice.ui.openai_voice_stopped", "settings.voice_openai_stopped"):
+        en, ar = t(key, "en"), t(key, "ar")
+        assert "6 January 2027" in en and "6 يناير 2027" in ar and en != ar
+
+
+# ── the install's image backend ─────────────────────────────────────────
+
+
+def test_auto_reads_the_installs_image_backend_first(no_image_keys, monkeypatch) -> None:
+    monkeypatch.setenv("FAL_KEY", KEY)
+    assert router.resolve_provider("auto") == "flux"  # control: no choice, the first with a key
+    monkeypatch.setenv("KAZMA_IMAGE_PROVIDER", "pollinations")
+    assert router.resolve_provider("auto") == router.resolve_provider(None) == "pollinations"
+    assert router.resolve_provider("flux") == "flux"  # a named backend is itself
+    monkeypatch.setenv("KAZMA_IMAGE_PROVIDER", "auto")
+    assert router.resolve_provider("auto") == "flux"

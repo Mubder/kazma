@@ -156,7 +156,7 @@ it and falls back to OpenAI then Groq.
 | Provider | Key | Needs | Notes |
 |---|---|---|---|
 | Edge TTS | `edgetts` | nothing | **Free, no key** — the default. |
-| OpenAI | `openai` | `OPENAI_API_KEY` | `tts-1`. OpenAI stops its speech models on 2027-01-06; from that day Kazma says so instead of calling. |
+| OpenAI | `openai` | `OPENAI_API_KEY` | `tts-1`. OpenAI stops its speech models on 2027-01-06: from that day it is not offered, and a saved OpenAI voice is read by the first of Edge TTS, Kokoro, Coqui or NVIDIA the install has. Settings → Voice and the web chat say so. |
 | NVIDIA NIM | `nvidia` | `NVIDIA_API_KEY` | |
 | Kokoro (local) | `kokoro` | local install | On-device. |
 | Coqui (local) | `coqui` | local install | On-device. |

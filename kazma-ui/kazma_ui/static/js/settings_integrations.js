@@ -264,6 +264,15 @@
             return map[p] || [{ id: 'default', label: 'default' }];
         },
 
+        /** The speech providers offered, and a saved one its maker stopped
+         *  (shown as saved and disabled: Settings says who reads instead). */
+        ttsProviderChoices() {
+            var list = (this.voiceProviders.tts || []).slice();
+            var saved = this.voiceForm.tts_provider;
+            if (saved && (this.voiceProviders.tts_instead || {})[saved] && list.indexOf(saved) === -1) list.push(saved);
+            return list;
+        },
+
         async loadSttModels() {
             var provider = this.voiceForm.stt_provider || 'openai';
             this.sttModelsLoading = true;

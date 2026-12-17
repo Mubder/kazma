@@ -48,8 +48,13 @@ def detect_available_provider() -> str:
 
 
 def resolve_provider(provider: str | None = None) -> str:
-    """Normalize a provider request to a concrete backend name."""
-    p = (provider or os.getenv("KAZMA_IMAGE_PROVIDER", "auto") or "auto").strip().lower()
+    """Normalize a provider request to a concrete backend name. ``auto`` (the
+    tool's own default) and none read the install's choice,
+    ``KAZMA_IMAGE_PROVIDER``, first; only when that is unset or ``auto`` is
+    the first credentialed backend picked. A named backend is itself."""
+    p = (provider or "").strip().lower()
+    if p in ("", "auto"):
+        p = (os.getenv("KAZMA_IMAGE_PROVIDER") or "").strip().lower()
     if p in ("", "auto"):
         return detect_available_provider()
     return p

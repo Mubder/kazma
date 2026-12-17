@@ -149,6 +149,13 @@ KNOWS_OLD_NAMES = {
     "kazma-core/kazma_core/vision_capability.py": "which names see images, old ones too",
     "kazma-core/kazma_core/models/modality.py": "which names speak or transcribe, old ones too",
 }
+#: A stopped model one file may still name, and why: it sends it only while
+#: the model is served (the test of each says so).
+USED_UNTIL_ITS_LAST_DAY = {
+    ("kazma-core/kazma_core/voice/tts.py", "tts-1"): (
+        "OpenAI's speech model: from its last day the OpenAI voice is not offered and a saved one is read by "
+        "another provider (test_on_the_speech_models_last_day_kazma_neither_offers_nor_sends_it)"),
+}
 _PLACEHOLDER = re.compile(r"""(?:placeholder|value)=["']([^"']*)["']""")
 #: A script's comments, and its quoted strings (Settings -> Voice listed
 #: ``whisper-1`` in one until 17 December 2026; the gate read no script).
@@ -180,7 +187,8 @@ def _offers(path: str, text: str, stopped: set[str]) -> list[str]:
     for value in _PLACEHOLDER.findall(text):
         words += re.split(r"[\s,;]+", value)
     if path.endswith((".yaml", ".example", ".toml")):
-        words += re.split(r"[\s=,\"']+", text)
+        # Its values, not its comments.
+        words += re.split(r"[\s=,\"']+", re.sub(r"(^|\s)#.*", r"\1", text, flags=re.M))
     return sorted({w for w in (w.strip(".").lower() for w in words) if w in stopped})
 
 
@@ -194,8 +202,8 @@ def _product_files() -> list[str]:
 def test_no_product_file_offers_a_model_its_maker_shut_down():
     stopped = _stopped_names()
     assert {"gpt-5-mini", "deepseek-chat", "claude-sonnet-4", "dall-e-3", "dall-e-2", "gpt-image-1"} <= stopped
-    found = {p: names for p in _product_files()
-             if p not in KNOWS_OLD_NAMES and (names := _offers(p, (ROOT / p).read_text(encoding="utf-8"), stopped))}
+    found = {p: names for p in _product_files() if p not in KNOWS_OLD_NAMES and (names := [
+        n for n in _offers(p, (ROOT / p).read_text(encoding="utf-8"), stopped) if (p, n) not in USED_UNTIL_ITS_LAST_DAY])}
     assert found == {}, "name a model that is served (kazma_core.providers.default_model_for), or say why not"
 
 
@@ -205,6 +213,7 @@ def test_control_a_planted_offer_is_found():
     assert _offers("a.py", 'x = "Add one (e.g. gpt-5-mini, or Gemini)."\n', stopped) == ["gpt-5-mini"]
     assert _offers("a.html", '<input placeholder="gpt-5-mini, gpt-5">', stopped) == ["gpt-5-mini"]
     assert _offers("kazma.yaml", "llm:\n  model: deepseek-chat\n", stopped) == ["deepseek-chat"]
+    assert _offers("kazma.yaml", "# a stale gpt-5-mini entry\nllm:\n  model: x  # not deepseek-chat\n", stopped) == []
     assert _offers("a.py", '"""It was deepseek-chat."""\n# gpt-5-mini\nx = "gpt-5-mini-tts"\n', stopped) == []
 
 
@@ -237,14 +246,48 @@ def _sent_outside_chat() -> dict[str, str]:
     return {"draws": dall_e.MODEL, "transcribes": stt.OPENAI_STT_MODEL, "speaks": tts.OPENAI_TTS_MODEL}
 
 
-def test_the_image_speech_and_transcription_models_kazma_sends_are_served():
-    """On the last day of one, this fails with the gate above: the model must
-    change, or the way Kazma speaks (``voice/tts.py``: OpenAI names only a
-    Realtime model after ``tts-1``, 2027-01-06)."""
+def _sent_but_stopped() -> list[str]:
+    """The models Kazma sends outside chat that their maker stopped, except
+    one whose provider is no longer offered (OpenAI's voice from the last day
+    of ``tts-1``: another provider reads)."""
+    from kazma_core.voice.tts import list_tts_providers
+
+    out = []
     for does, model in _sent_outside_chat().items():
         facts = model_details._catalog("openai", model)
-        assert facts, f"{model} ({does}) is not in the price list"
-        assert not has_stopped(facts), f"{model} ({does}) is no longer served"
+        if not facts:
+            out.append(f"{model} ({does}) is not in the price list")
+        elif has_stopped(facts) and not (does == "speaks" and "openai" not in list_tts_providers()):
+            out.append(f"{model} ({does}) is no longer served")
+    return out
+
+
+def test_the_image_speech_and_transcription_models_kazma_sends_are_served():
+    assert _sent_but_stopped() == []
+
+
+def test_on_the_speech_models_last_day_kazma_neither_offers_nor_sends_it(monkeypatch):
+    """OpenAI stops ``tts-1`` on 2027-01-06 and names only a Realtime model
+    after it: the OpenAI voice is no longer offered (its replies are read by
+    another provider, ``tests/test_media_models.py``), and the gates pass."""
+    from kazma_core import model_prices
+    from kazma_core.voice.tts import list_tts_providers
+
+    monkeypatch.setattr(model_prices, "_today", lambda: "2027-01-06")
+    assert "openai" not in list_tts_providers() and _sent_but_stopped() == []
+    text = (ROOT / "kazma-core/kazma_core/voice/tts.py").read_text(encoding="utf-8")
+    assert [n for n in _offers("kazma-core/kazma_core/voice/tts.py", text, _stopped_names())
+            if ("kazma-core/kazma_core/voice/tts.py", n) not in USED_UNTIL_ITS_LAST_DAY] == []
+
+
+def test_control_a_stopped_model_still_offered_is_caught(monkeypatch):
+    """The same day, with the OpenAI voice still offered: caught."""
+    from kazma_core import model_prices
+    from kazma_core.voice import tts
+
+    monkeypatch.setattr(model_prices, "_today", lambda: "2027-01-06")
+    monkeypatch.setattr(tts, "stopped_tts_providers", frozenset)
+    assert _sent_but_stopped() == ["tts-1 (speaks) is no longer served"]
 
 
 def test_control_the_gate_finds_the_speech_model_on_its_last_day():
