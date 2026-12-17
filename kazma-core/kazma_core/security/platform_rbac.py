@@ -97,6 +97,10 @@ _ADMIN_PREFIXES = (
     "/api/setup/models",
     "/api/setup/bootstrap",
     "/api/setup/check",
+    # The Kazma Guide's checks read the install (its setup, parts, programs,
+    # chat apps, database and updates): the admin's. The topics and ask
+    # routes beside it are everyone's answers (kazma_ui.guide_api).
+    "/api/guide/check",
 )
 
 # Writes that change the whole install: a credential every chat uses, the

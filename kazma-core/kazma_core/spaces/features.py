@@ -676,6 +676,11 @@ ALWAYS_ON: dict[str, AlwaysOn] = {
                 # Where a member who must have a second factor sets it up.
                 "/second-factor$"),
     ),
+    "guide": AlwaysOn(
+        "Help (the Kazma Guide): reviewed answers about setting up, using and fixing Kazma, for "
+        "everyone signed in; its install checks are the admin's (platform_rbac._ADMIN_PREFIXES).",
+        routes=("/api/guide",),
+    ),
 }
 
 #: The install's own: the admin's tools and commands (never a person's

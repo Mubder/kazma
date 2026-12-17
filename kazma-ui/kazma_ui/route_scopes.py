@@ -173,6 +173,11 @@ ROUTE_SCOPE_RULES: tuple[tuple[Pattern, str], ...] = (
     # A problem report is the install's diagnostics, sent by the admin. The
     # chat excerpt it may carry is a chat of a space the admin is a member of.
     ("/api/support", INSTALL),
+    # The Kazma Guide's Help: the shipped topic catalog, the install's own
+    # memory model reading a question it keeps nothing of, and the
+    # install's checks (the admin's). Its topics and ask are every
+    # member's (auth.MEMBER_INSTALL_ROUTES).
+    ("/api/guide", INSTALL),
     # The chat-app bots, model providers and their keys.
     ("/api/gateway", INSTALL),
     ("/api/connectors", INSTALL),
