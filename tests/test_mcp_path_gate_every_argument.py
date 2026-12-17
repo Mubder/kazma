@@ -87,7 +87,7 @@ def test_maximum_depth_is_still_checked_normally(policy):
     assert policy == ["notes/today.md"]
 
 
-def test_512th_string_is_still_checked_normally(policy):
+def test_the_last_string_read_is_still_checked_normally(policy):
     from kazma_core.mcp.manager import _MAX_ARG_STRINGS
 
     arguments = {
@@ -96,6 +96,22 @@ def test_512th_string_is_still_checked_normally(policy):
     }
     assert _gate("read_file", arguments) is None
     assert policy == ["notes/today.md"]
+
+
+def test_an_ordinary_deep_payload_is_read_not_refused(policy):
+    """A Notion-style page: blocks inside blocks, ten levels down, with prose
+    and one path at the bottom. Read whole and judged; not refused."""
+    page: dict[str, object] = {"path": "notes/today.md", "text": "a paragraph of prose"}
+    for _ in range(10):
+        page = {"children": [{"type": "block", "rich_text": [{"content": "more prose"}], "inner": page}]}
+    assert _gate("create_page", page) is None
+    assert policy == ["notes/today.md"]
+
+
+def test_a_batch_of_a_thousand_rows_is_read_not_refused(policy):
+    rows = [["cell text", "another cell"] for _ in range(1000)]
+    assert _gate("append_rows", {"rows": rows, "path": "notes/sheet.csv"}) is None
+    assert policy == ["notes/sheet.csv"]
 
 
 @pytest.mark.asyncio

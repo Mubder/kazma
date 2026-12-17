@@ -251,8 +251,13 @@ _PATH_SHAPED = re.compile(
     re.IGNORECASE,
 )
 _URL_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
-_MAX_ARG_DEPTH = 6
-_MAX_ARG_STRINGS = 512
+# How far the path check reads an MCP call's arguments. Past either limit
+# the call is refused, not passed unread (the arguments go to the server
+# whole). Wide enough for real payloads: a Notion page's nested blocks run
+# about ten levels deep, a batch of rows thousands of strings; reading
+# 20,000 strings against one pattern takes milliseconds.
+_MAX_ARG_DEPTH = 32
+_MAX_ARG_STRINGS = 20_000
 
 
 def _is_path_key(key: Any) -> bool:
