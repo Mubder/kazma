@@ -34,47 +34,22 @@ class PostDraftResult:
     references: tuple[dict[str, Any], ...] = ()
 
 
-@x_model_turn
-async def draft_posts(brief: str, *, count: int = 1, subject_id: str = "",
-                      passages: tuple[PassageChoice, ...] = (), editorial: tuple[NoteChoice, ...] = ()) -> PostDraftResult:
-    """Generate bounded alternatives for human review without changing chat's model."""
-    from kazma_core.x_api.verification import verify_candidate
+def _operator_policy(subject: Subject) -> dict[str, Any]:
+    """What the model is told of the subject the operator chose."""
+    from kazma_core.x_api.reply_style import stance_contract, style_contract
 
-    brief = (brief or "").strip()
-    if not brief or len(brief) > 4000 or type(count) is not int or not 1 <= count <= 3:
-        raise ValueError("Provide a brief of 1–4000 characters and request 1–3 alternatives.")
-    cfg = await asyncio.to_thread(_stance.get_reply_config)
-    if cfg.config_errors:
-        raise ValueError("; ".join(cfg.config_errors))
-    # Read whole, every draft: an edited file is used at the next Generate.
-    references = await asyncio.to_thread(load_references, cfg.drafting_references) if cfg.drafting_references else ()
-    subject: Subject = implicit_voice_subject()
-    if subject_id:
-        selected = cfg.subject_by_id(subject_id)
-        if selected is None or not selected.allow_draft:
-            raise ValueError("Choose an existing subject that permits drafting.")
-        subject = selected
-    selected_texts = await asyncio.to_thread(read_passages, cfg, subject_id, list(passages)) if passages else []
-    notes = await asyncio.to_thread(resolve, editorial, subject.evidence_max_age_days) if editorial else []
-    if sum(len(ref.text) for ref in references) + sum(len(s["content"]) for s in selected_texts + notes) > MAX_CHARS:
-        raise ReferenceUnreadable("The files and selected passages exceed the combined drafting limit.")
-    from kazma_core.x_api.reply_style import (CONTRACT_VERSION, bind_style, stance_contract, style_contract,
-                                              with_post_length)
+    return {"target": subject.target or subject.id, "side": subject.side, "view": subject.view,
+            "scope": subject.scope, "exceptions": subject.exceptions,
+            "evidence_policy": subject.evidence_policy,
+            "hard_lines": subject.all_hard_lines(), "tone": subject.mood_hint(),
+            "stance_contract": stance_contract(subject.side, subject.target or subject.id),
+            "language_contract": style_contract(subject)}
 
-    subject = with_post_length(bind_style(subject, cfg), cfg.post_length)
-    policy = {"target": subject.target or subject.id, "side": subject.side, "view": subject.view,
-              "scope": subject.scope, "exceptions": subject.exceptions,
-              "evidence_policy": subject.evidence_policy,
-              "hard_lines": subject.all_hard_lines(), "tone": subject.mood_hint(),
-              "stance_contract": stance_contract(subject.side, subject.target or subject.id),
-              "language_contract": style_contract(subject)}
-    provider = await _models.get_x_client("post_drafting")
-    if provider is None:
-        raise DraftFailed("No LLM provider is configured for X post drafting.")
-    from kazma_core.x_api.capabilities import draft_char_cap
 
-    cap = await asyncio.to_thread(draft_char_cap)
-    messages = [
+def _draft_messages(brief: str, *, count: int, cap: int, policy: dict[str, Any], references: tuple[Any, ...],
+                    notes: list[dict[str, Any]], selected_texts: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """The one request: the operator's rules, then every source inside a data fence."""
+    return [
         {"role": "system", "content": (
             "Write X post alternatives for human review. Follow the operator's policy within its scope "
             "and exceptions. Acknowledge supported facts; a preference never overrides evidence. "
@@ -102,15 +77,10 @@ async def draft_posts(brief: str, *, count: int = 1, subject_id: str = "",
             + [format_untrusted_block(s["content"], source=f"x_{s['kind']}:{s['source_id']}") for s in notes]
             + [format_untrusted_block(s["content"], source=s["source_id"]) for s in selected_texts])},
     ]
-    try:
-        response = await x_chat("post_drafting", messages, max_tokens=2400, temperature=0.4)
-        raw = json.loads(str(getattr(response, "content", "") or ""))
-    except asyncio.CancelledError:
-        raise
-    except XDailyLimitReached as exc:
-        raise DraftFailed(str(exc)) from exc
-    except (LLMError, OSError, RuntimeError, ValueError, TypeError, KeyError) as exc:
-        raise DraftFailed("X post drafting failed. Check the selected X model and retry; no post was sent.") from exc
+
+
+def _checked_drafts(raw: Any, *, count: int, subject: Subject, cap: int) -> tuple[str, ...]:
+    """The model's answer as *count* distinct drafts that pass the screen, or ``DraftFailed``."""
     if (not isinstance(raw, dict) or set(raw) != {"drafts"} or not isinstance(raw["drafts"], list)
             or len(raw["drafts"]) != count or any(not isinstance(item, str) for item in raw["drafts"])):
         raise DraftFailed("The X model returned invalid draft JSON; no draft was saved.")
@@ -123,6 +93,54 @@ async def draft_posts(brief: str, *, count: int = 1, subject_id: str = "",
             reason = "Generated alternatives must not mention other accounts."
         if reason:
             raise DraftFailed(f"Draft rejected: {reason}")
+    return drafts
+
+
+@x_model_turn
+async def draft_posts(brief: str, *, count: int = 1, subject_id: str = "",
+                      passages: tuple[PassageChoice, ...] = (), editorial: tuple[NoteChoice, ...] = ()) -> PostDraftResult:
+    """Generate bounded alternatives for human review without changing chat's model."""
+    from kazma_core.x_api.verification import verify_candidate
+
+    brief = (brief or "").strip()
+    if not brief or len(brief) > 4000 or type(count) is not int or not 1 <= count <= 3:
+        raise ValueError("Provide a brief of 1–4000 characters and request 1–3 alternatives.")
+    cfg = await asyncio.to_thread(_stance.get_reply_config)
+    if cfg.config_errors:
+        raise ValueError("; ".join(cfg.config_errors))
+    # Read whole, every draft: an edited file is used at the next Generate.
+    references = await asyncio.to_thread(load_references, cfg.drafting_references) if cfg.drafting_references else ()
+    subject: Subject = implicit_voice_subject()
+    if subject_id:
+        selected = cfg.subject_by_id(subject_id)
+        if selected is None or not selected.allow_draft:
+            raise ValueError("Choose an existing subject that permits drafting.")
+        subject = selected
+    selected_texts = await asyncio.to_thread(read_passages, cfg, subject_id, list(passages)) if passages else []
+    notes = await asyncio.to_thread(resolve, editorial, subject.evidence_max_age_days) if editorial else []
+    if sum(len(ref.text) for ref in references) + sum(len(s["content"]) for s in selected_texts + notes) > MAX_CHARS:
+        raise ReferenceUnreadable("The files and selected passages exceed the combined drafting limit.")
+    from kazma_core.x_api.reply_style import CONTRACT_VERSION, bind_style, with_post_length
+
+    subject = with_post_length(bind_style(subject, cfg), cfg.post_length)
+    provider = await _models.get_x_client("post_drafting")
+    if provider is None:
+        raise DraftFailed("No LLM provider is configured for X post drafting.")
+    from kazma_core.x_api.capabilities import draft_char_cap
+
+    cap = await asyncio.to_thread(draft_char_cap)
+    messages = _draft_messages(brief, count=count, cap=cap, policy=_operator_policy(subject), references=references,
+                               notes=notes, selected_texts=selected_texts)
+    try:
+        response = await x_chat("post_drafting", messages, max_tokens=2400, temperature=0.4)
+        raw = json.loads(str(getattr(response, "content", "") or ""))
+    except asyncio.CancelledError:
+        raise
+    except XDailyLimitReached as exc:
+        raise DraftFailed(str(exc)) from exc
+    except (LLMError, OSError, RuntimeError, ValueError, TypeError, KeyError) as exc:
+        raise DraftFailed("X post drafting failed. Check the selected X model and retry; no post was sent.") from exc
+    drafts = _checked_drafts(raw, count=count, subject=subject, cap=cap)
     context = ContextSnapshot(text=brief)
     # Request count bounds this concurrency and the 4-check-call multiplier.
     evidence = (tuple(ref.evidence() for ref in references)
