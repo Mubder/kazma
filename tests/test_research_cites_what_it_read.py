@@ -186,7 +186,90 @@ async def test_two_redirects_to_one_article_count_once(monkeypatch, tmp_path):
 def test_page_identity_names_one_page_for_its_spellings():
     from kazma_core.tools.research_citations import page_identity
 
-    assert page_identity("HTTPS://WWW.Example.org/a/") == page_identity("https://example.org/a")
+    assert page_identity("HTTPS://Example.org/a") == page_identity("https://example.org/a")
     assert page_identity("https://example.org/a#part") == page_identity("https://example.org/a")
-    assert page_identity("https://example.org/a?id=1") != page_identity("https://example.org/a?id=2")
     assert page_identity("https://example.org:443/a") == page_identity("https://example.org/a")
+    assert page_identity("https://example.org") == page_identity("https://example.org/")
+    # One rule for the text of an address on both sides: an escaped or
+    # typographic apostrophe, and Arabic written escaped or as letters.
+    assert page_identity("https://example.org/O%27Brien") == page_identity("https://example.org/O'Brien")
+    assert page_identity("https://example.org/O’Brien") == page_identity("https://example.org/O'Brien")
+    assert (page_identity("https://ar.example.org/wiki/%D9%83%D9%81%D8%A7%D8%A1%D8%A9")
+            == page_identity("https://ar.example.org/wiki/كفاءة"))
+
+
+def test_negative_control_different_addresses_are_different_pages():
+    from kazma_core.tools.research_citations import page_identity
+
+    # No evidence makes these one document: a host, a trailing slash, an
+    # escaped separator and a query each can name another page.
+    assert page_identity("https://www.example.org/a") != page_identity("https://example.org/a")
+    assert page_identity("https://example.org/a/") != page_identity("https://example.org/a")
+    assert page_identity("https://example.org/a%2Fb") != page_identity("https://example.org/a/b")
+    assert page_identity("https://example.org/a?id=1") != page_identity("https://example.org/a?id=2")
+    assert page_identity("http://example.org/a") != page_identity("https://example.org/a")
+
+
+@pytest.mark.asyncio
+async def test_a_cited_spelling_of_another_address_is_not_the_page_read(monkeypatch, tmp_path):
+    # The run read /panels; the report cites /panels/, an address no fetch
+    # returned. It "resolved" because both sides lost the slash and "www".
+    install(monkeypatch, tmp_path, {A: page(A, SOLAR), B: page(B, SOLAR.replace("22", "23"))},
+            _synthesis(f"Solar panel efficiency ({A}/).", [A + "/"]))
+    result, out = await run(TOPIC)
+    assert "**Citations flagged:** 1" in result, result
+    assert f"{A}/ — {report_words('en')['not_read']}" in _report(out)
+    assert _rubric(out)["checks"]["citations_resolve"] is False
+
+
+@pytest.mark.asyncio
+async def test_two_different_final_addresses_are_two_sources(monkeypatch, tmp_path):
+    # Reached independently, /study and /study/ served different figures:
+    # neither redirect evidence nor identity makes them one document.
+    study = "https://journal.example/study"
+    install(monkeypatch, tmp_path, {
+        A: page(A, SOLAR, final=study),
+        B: page(B, SOLAR.replace("22", "28"), final=study + "/"),
+    }, _synthesis("Silicon panels reach about 22 percent efficiency in the field.", []))
+    result, out = await run(TOPIC)
+    assert not result.startswith("Error:"), result
+    assert sorted(r["read_url"] for r in counted(out)) == [study, study + "/"]
+    assert not any(r.get("duplicate_of") for r in receipts(out))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cited", [
+    "([the study]({url})).",                 # a Markdown link
+    "(see {url}).",                           # a bare address in prose
+    "(see {curly}).",                         # the model curled the apostrophe
+    "«{url}»، كما في الدراسة.",               # Arabic quotation marks and comma
+])
+async def test_a_read_page_with_an_apostrophe_is_the_page_read(monkeypatch, tmp_path, cited):
+    real = "https://solar-a.example/O'Brien"
+    text = "Solar panel efficiency " + cited.format(url=real, curly=real.replace("'", "’"))
+    install(monkeypatch, tmp_path, {A: page(A, SOLAR, final=real), B: page(B, SOLAR.replace("22", "23"))},
+            _synthesis(text, [real]))
+    result, out = await run(TOPIC)
+    assert "Citations flagged" not in result, _report(out)
+    assert _rubric(out)["checks"]["citations_resolve"] is True
+
+
+@pytest.mark.asyncio
+async def test_an_arabic_address_cited_as_letters_is_the_escaped_page_read(monkeypatch, tmp_path):
+    read = "https://ar.solar.example/wiki/%D9%83%D9%81%D8%A7%D8%A1%D8%A9"
+    passage = "تبلغ كفاءة ألواح السيليكون نحو اثنين وعشرين في المئة (https://ar.solar.example/wiki/كفاءة)."
+    install(monkeypatch, tmp_path, {A: page(A, SOLAR, final=read), B: page(B, SOLAR.replace("22", "23"))},
+            _synthesis(passage, []))
+    result, out = await run(TOPIC)
+    assert "Citations flagged" not in result, _report(out)
+
+
+@pytest.mark.asyncio
+async def test_another_name_with_an_apostrophe_is_not_the_page_read(monkeypatch, tmp_path):
+    real = "https://solar-a.example/O'Brien"
+    other = "https://solar-a.example/O'Neill"
+    install(monkeypatch, tmp_path, {A: page(A, SOLAR, final=real), B: page(B, SOLAR.replace("22", "23"))},
+            _synthesis(f"Solar panel efficiency ([study]({other})).", [other]))
+    result, out = await run(TOPIC)
+    assert "**Citations flagged:** 1" in result
+    assert f"{other} — {report_words('en')['not_read']}" in _report(out)

@@ -14,11 +14,17 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlparse
 
-__all__ = ["SearchResult", "extract_urls_from_search", "search"]
+__all__ = ["SearchResult", "extract_urls_from_search", "search", "trim_prose_url", "urls_in_prose"]
 
 logger = logging.getLogger(__name__)
 
-_URL_RE = re.compile(r"https?://[^\s\)\]\>\"']+", re.I)
+#: An address in running text, up to a space or a mark no address holds
+#: unescaped. Brackets and apostrophes stay in (``Mercury_(planet)``,
+#: ``O'Brien``): what ends its sentence comes off after (:func:`trim_prose_url`).
+_PROSE_URL_RE = re.compile(r"https?://[^\s<>\"`]+", re.I)
+#: A Markdown link's destination, ``[label](address)``: the address may hold
+#: balanced parentheses, two levels deep.
+_MD_LINK_RE = re.compile(r"\]\((https?://(?:[^\s()<>]|\((?:[^\s()<>]|\([^\s()<>]*\))*\))+)\)", re.I)
 
 
 @dataclass
@@ -46,8 +52,9 @@ _CLOSERS = {")": "(", "]": "["}
 
 
 #: What may end a sentence, a quotation or Markdown emphasis right after a
-#: URL, in English and Arabic (the Arabic comma, semicolon and question mark).
-_SENTENCE_END = ".,;:!?'\"*`،؛؟»"
+#: URL, in English and Arabic (the Arabic comma, semicolon and question
+#: mark, the closing guillemet), straight or typographic.
+_SENTENCE_END = ".,;:!?'\"*`،؛؟»’”›"
 
 
 def trim_prose_url(raw: str) -> str:
@@ -69,6 +76,31 @@ def trim_prose_url(raw: str) -> str:
     return url
 
 
+def urls_in_prose(text: str) -> list[str]:
+    """The addresses in running text, in order, each exactly as written: a
+    Markdown link's destination whole, and a bare address with its interior
+    brackets and apostrophes, less the punctuation that ends its sentence
+    (:func:`trim_prose_url`). The one reader of addresses out of prose -- a
+    search page with no result lines, a report's citations, a page's text.
+
+    The old pattern stopped at the first ``)``, ``]`` or ``'``: before any
+    trim could keep a balanced bracket, ``Mercury_(planet)`` was
+    ``Mercury_(planet`` and ``/O'Brien`` was ``/O``."""
+    text = text or ""
+    found: list[tuple[int, str]] = []
+    masked = list(text)
+    for link in _MD_LINK_RE.finditer(text):
+        found.append((link.start(1), link.group(1)))
+        # The link's "](...)" is read once, as the link; a label that is an
+        # address itself then ends at its "]" and is read on its own.
+        masked[link.start():link.end()] = " " * (link.end() - link.start())
+    for bare in _PROSE_URL_RE.finditer("".join(masked)):
+        url = trim_prose_url(bare.group(0))
+        if len(url) > len("https://"):
+            found.append((bare.start(), url))
+    return [url for _start, url in sorted(found, key=lambda item: item[0])]
+
+
 def extract_urls_from_search(markdown: str) -> list[str]:
     """Extract unique http(s) URLs from search markdown (order preserved).
 
@@ -78,14 +110,15 @@ def extract_urls_from_search(markdown: str) -> list[str]:
     backends it tried ("searxng:empty@http://host.docker.internal:8088"),
     which made an empty search "ok" with one candidate -- the search engine's
     own address (live 2026-10-31, a deep research). An empty search's text
-    has no result. Markdown with no such lines is read for any URL, its
-    sentence punctuation trimmed (:func:`trim_prose_url`).
+    has no result. Markdown with no such lines is read for any URL as prose
+    is (:func:`urls_in_prose`): each address whole, its sentence punctuation
+    trimmed.
     """
     text = markdown or ""
     if text.lstrip().startswith(_EMPTY_PREFIX):
         return []
     structured = [m.group(1).strip() for m in _RESULT_URL_RE.finditer(text)]
-    found = structured or [trim_prose_url(m.group(0)) for m in _URL_RE.finditer(text)]
+    found = structured or urls_in_prose(text)
     seen: set[str] = set()
     out: list[str] = []
     for u in found:
