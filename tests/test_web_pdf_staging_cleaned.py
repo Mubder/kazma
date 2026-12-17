@@ -71,6 +71,31 @@ async def test_a_read_cancelled_during_the_write_leaves_no_copy(temp_root, monke
 
 
 @pytest.mark.asyncio
+async def test_a_read_cancelled_while_its_folder_is_made_leaves_no_folder(temp_root, monkeypatch):
+    """The folder is made in a thread: a cancellation that arrives first is
+    acknowledged once the thread ends, and the folder it made goes too."""
+    making, release = threading.Event(), threading.Event()
+    real, made = tempfile.mkdtemp, []
+
+    def slow(*a, **k):
+        making.set()
+        release.wait(5)
+        made.append(Path(real(*a, **k)))
+        return str(made[-1])
+
+    monkeypatch.setattr(tempfile, "mkdtemp", slow)
+    read = asyncio.create_task(pdf_source.read_pdf_text(_BODY, max_chars=1000))
+    assert await asyncio.to_thread(making.wait, 5)
+    read.cancel()
+    await asyncio.sleep(0.05)
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await read
+    assert made and made[0].parent == temp_root  # the control: the folder was made, after the cancel
+    assert _left(temp_root) == []
+
+
+@pytest.mark.asyncio
 async def test_a_copy_that_cannot_be_removed_is_said(temp_root, monkeypatch, caplog):
     import shutil
 
