@@ -287,6 +287,7 @@ function scheduledPage() {
             if (task.cancel_pending) bits.push(this.t('scheduled.cancel_pending'));
             // A paused job says why (Spaces S2-07).
             if (task.paused === 'creator_disabled') bits.push(this.t('scheduled.paused_creator_disabled'));
+            if (task.paused === 'chat_apps_off') bits.push(this.t('scheduled.paused_chat_apps_off'));
             return bits.join(' · ');
         },
 

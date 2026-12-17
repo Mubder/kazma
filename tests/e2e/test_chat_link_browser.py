@@ -8,14 +8,21 @@ update path in a direct chat; the page, which reads the links again while the
 code is shown, says the account is linked, and the bot's answer is in the
 page's language.
 
-The server half is ``tests/test_chat_link_flow.py``.
+With Chat apps off for the person (Settings -> People) the panel says so and
+offers no code, and still lists what they linked.
+
+The server half is ``tests/test_chat_link_flow.py`` and
+``tests/test_chat_apps_switch.py``.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import threading
+from collections.abc import Iterator
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -86,8 +93,12 @@ def _send_to_the_bot(adapter: Any, text: str) -> list[Any]:
     return sent
 
 
-@pytest.mark.parametrize("lang", ["en", "ar"])
-def test_a_person_links_telegram_from_my_account(lang):
+@contextlib.contextmanager
+def _my_account(lang: str, name: str) -> Iterator[SimpleNamespace]:
+    """A person signed in with their own name, on Settings -> My account of an
+    install with Spaces on that runs a Telegram bot: ``pg`` (the page),
+    ``panel`` (Chat apps), ``adapter``, ``person``, and ``refused`` (this
+    panel's requests that were answered with an error)."""
     from kazma_core.service_container import get_container
     from kazma_core.spaces import chat_links, people, scope
     from kazma_core.spaces.scope import OWNER_ACCOUNT_ID
@@ -96,7 +107,6 @@ def test_a_person_links_telegram_from_my_account(lang):
     from kazma_gateway.adapters.telegram import TelegramAdapter
     from kazma_gateway.gateway import GatewayManager
 
-    name = f"dana-link-{lang}"
     refused: list[str] = []
     with unified_turn_server(Script(steps=[], final="ok")) as h, sync_playwright() as p:
         os.environ["KAZMA_SECRET"] = "chat-link-test-secret-" + "x" * 24
@@ -133,41 +143,10 @@ def test_a_person_links_telegram_from_my_account(lang):
                   if r.status >= 400 and "/api/account/chat-links" in r.url else None)
             pg.goto(f"{h.base}/chat", wait_until="domcontentloaded")
             pg.wait_for_function("() => !!window.kazmaSpace", timeout=20000)
-            _soft_nav(pg, "/settings")
-            _settings_loaded(pg)
-            pg.locator(".settings-tab", has_text=_t("settings.tab_account", lang)).click()
-
-            panel = pg.locator("#chat-links")
-            panel.wait_for(state="visible", timeout=20000)
-            assert _t("chat_links.title", lang) in panel.inner_text()
-            pg.locator("#chat-links .empty-state", has_text=_t("chat_links.none", lang)).wait_for(
-                state="visible", timeout=20000)
-            link = pg.locator("[data-link-platform='telegram']")
-            link.wait_for(state="visible", timeout=20000)
-            assert link.inner_text().strip() == _t("chat_links.link", lang, platform="Telegram")
-            with pg.expect_response(lambda r: r.url.endswith("/api/account/chat-links/code")) as issued:
-                link.click()
-            assert issued.value.ok, issued.value.text()
-            shown = pg.locator("[data-chat-link-code]")
-            shown.wait_for(state="visible", timeout=20000)
-            send = shown.inner_text().strip()
-            assert send.startswith("/link ") and len(send) == len("/link ABCD-2345"), send
-            box = pg.locator("[data-chat-link-code-box]").inner_text()
-            assert _t("chat_links.send_hint", lang, platform="Telegram") in box
-            assert pg.locator("[data-chat-link-code-box] a[href='https://t.me/kazma_link_test_bot']").is_visible()
-
-            answer = _send_to_the_bot(adapter, send)
-            assert len(answer) == 1
-            assert ("Linked" if lang == "en" else "تمّ الربط") in answer[0].text
-            assert name in answer[0].text
-
-            pg.locator(f"[data-chat-link='telegram:{TG_USER}']").wait_for(state="visible", timeout=20000)
-            done = pg.locator("[data-chat-link-done]")
-            done.wait_for(state="visible", timeout=20000)
-            assert done.inner_text().strip() == _t(
-                "chat_links.done", lang, platform="Telegram", id=str(TG_USER))
-            pg.locator("[data-chat-link-code-box]").wait_for(state="hidden", timeout=10000)  # the code is gone once used
-            assert chat_links._link_of("telegram", TG_USER) == person["id"]
+            seen = SimpleNamespace(pg=pg, panel=pg.locator("#chat-links"), adapter=adapter, person=person,
+                                   refused=refused)
+            _open_my_account(seen, lang)
+            yield seen
         finally:
             browser.close()
             if adapter in gateway.adapters:
@@ -175,4 +154,84 @@ def test_a_person_links_telegram_from_my_account(lang):
             if token is not None:
                 container.release(GatewayManager, token)
             scope.set_enforced(False)
-    assert refused == [], refused
+
+
+def _open_my_account(seen: SimpleNamespace, lang: str) -> None:
+    _soft_nav(seen.pg, "/settings")
+    _settings_loaded(seen.pg)
+    seen.pg.locator(".settings-tab", has_text=_t("settings.tab_account", lang)).click()
+    seen.panel.wait_for(state="visible", timeout=20000)
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_a_person_links_telegram_from_my_account(lang):
+    from kazma_core.spaces import chat_links
+
+    name = f"dana-link-{lang}"
+    with _my_account(lang, name) as seen:
+        pg = seen.pg
+        assert _t("chat_links.title", lang) in seen.panel.inner_text()
+        pg.locator("#chat-links .empty-state", has_text=_t("chat_links.none", lang)).wait_for(
+            state="visible", timeout=20000)
+        assert not pg.locator("[data-chat-apps-off]").is_visible(), "on: nothing says it is off"
+        link = pg.locator("[data-link-platform='telegram']")
+        link.wait_for(state="visible", timeout=20000)
+        assert link.inner_text().strip() == _t("chat_links.link", lang, platform="Telegram")
+        with pg.expect_response(lambda r: r.url.endswith("/api/account/chat-links/code")) as issued:
+            link.click()
+        assert issued.value.ok, issued.value.text()
+        shown = pg.locator("[data-chat-link-code]")
+        shown.wait_for(state="visible", timeout=20000)
+        send = shown.inner_text().strip()
+        assert send.startswith("/link ") and len(send) == len("/link ABCD-2345"), send
+        box = pg.locator("[data-chat-link-code-box]").inner_text()
+        assert _t("chat_links.send_hint", lang, platform="Telegram") in box
+        assert pg.locator("[data-chat-link-code-box] a[href='https://t.me/kazma_link_test_bot']").is_visible()
+
+        answer = _send_to_the_bot(seen.adapter, send)
+        assert len(answer) == 1
+        assert ("Linked" if lang == "en" else "تمّ الربط") in answer[0].text
+        assert name in answer[0].text
+
+        pg.locator(f"[data-chat-link='telegram:{TG_USER}']").wait_for(state="visible", timeout=20000)
+        done = pg.locator("[data-chat-link-done]")
+        done.wait_for(state="visible", timeout=20000)
+        assert done.inner_text().strip() == _t(
+            "chat_links.done", lang, platform="Telegram", id=str(TG_USER))
+        pg.locator("[data-chat-link-code-box]").wait_for(state="hidden", timeout=10000)  # the code is gone once used
+        assert chat_links._link_of("telegram", TG_USER) == seen.person["id"]
+    assert seen.refused == [], seen.refused
+
+
+@pytest.mark.real_features
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_my_account_says_chat_apps_is_off(lang):
+    """Off, as it is for a new person: the panel says so and offers no code.
+    Switched on it offers one; switched off again while the panel is open, the
+    press on Link is answered by the same words, and the link made in between
+    is still listed, with Unlink."""
+    from kazma_core.spaces import chat_links, people
+    from kazma_core.spaces.scope import OWNER_ACCOUNT_ID
+
+    with _my_account(lang, f"omar-off-{lang}") as seen:
+        pg, account = seen.pg, seen.person["id"]
+        off, link = pg.locator("[data-chat-apps-off]"), pg.locator("[data-link-platform='telegram']")
+        off.wait_for(state="visible", timeout=20000)
+        assert off.inner_text().strip() == _t("chat_links.switched_off", lang)
+        assert link.count() == 0 or not link.is_visible(), "no code is offered while it is off"
+
+        people.set_features(account, {"chat_apps": True}, by=OWNER_ACCOUNT_ID)
+        code = chat_links.issue_code(account, "telegram")
+        assert chat_links.redeem("telegram", TG_USER, code["code"], direct=True).outcome == "linked"
+        _soft_nav(pg, "/chat")
+        _open_my_account(seen, lang)
+        link.wait_for(state="visible", timeout=20000)
+        assert not off.is_visible()
+
+        people.set_features(account, {"chat_apps": False}, by=OWNER_ACCOUNT_ID)
+        link.click()
+        off.wait_for(state="visible", timeout=20000)
+        link.wait_for(state="hidden", timeout=10000)
+        assert not pg.locator("[data-chat-link-code-box]").is_visible()
+        assert pg.locator(f"[data-chat-unlink='telegram:{TG_USER}']").is_visible(), "the link is kept, and theirs to remove"
+    assert [r.split(" ")[0] for r in seen.refused] == ["403"], seen.refused

@@ -132,7 +132,8 @@ class ChatPlace:
     #: The sender key the chat's thread is found by: the platform sender in
     #: the owner's space, the sender and the space anywhere else.
     sender_key: str = ""
-    #: Why it does not work: ``not_linked``, ``group_unbound``, ``not_a_member``.
+    #: Why it does not work: ``not_linked``, ``chat_apps_off``,
+    #: ``group_unbound``, ``not_a_member``.
     refusal: str = ""
     #: What the sender is told ("" for nothing).
     reply: str = ""
@@ -311,6 +312,21 @@ def _group_space(reg: dict[str, Any], binding: Any) -> str:
     return bound
 
 
+def _linked_person(reg: dict[str, Any], platform: str, uid: str) -> tuple[str, str]:
+    """The account a chat-app account works as, and why it does not ("" when
+    it does): ``not_linked`` (no link, or the account is gone or disabled),
+    ``chat_apps_off`` (the admin switched Chat apps off for them). Pure."""
+    from kazma_core.spaces import chat_links, features
+
+    account = next((str(link.get("account") or "") for link in reg.get("links") or ()
+                    if isinstance(link, dict) and link.get("platform") == platform
+                    and str(link.get("user_id")) == uid), "")
+    person = (reg.get("accounts") or {}).get(account) or {}
+    if not account or not person or not person.get("enabled", True):
+        return "", chat_links.NOT_LINKED
+    return account, "" if features.chat_apps_on(reg, account) else chat_links.CHAT_APPS_OFF
+
+
 def chat_place(platform: str, meta: dict[str, Any], sender_id: str,
                user_text: str | None = None) -> ChatPlace:
     """Where a chat-app message works once Spaces is enforced (S3-03): its
@@ -318,20 +334,19 @@ def chat_place(platform: str, meta: dict[str, Any], sender_id: str,
     shared space the group is bound to. Blocking (the identity store and the
     bindings): call it off the loop. Raises ``IdentityUnavailable`` when the
     identity store cannot answer (never guessed)."""
-    from kazma_core.spaces import chat_links, identity
+    from kazma_core.spaces import identity
 
     plat = (platform or "").strip().lower()
     uid = _user_of(plat, meta, sender_id)
     reg = identity.read_registry()
-    account = ""
-    for link in reg.get("links") or ():
-        if isinstance(link, dict) and link.get("platform") == plat and str(link.get("user_id")) == uid:
-            account = str(link.get("account") or "")
-    person = (reg.get("accounts") or {}).get(account) or {}
-    if not account or not person or not person.get("enabled", True):
-        return ChatPlace(None, refusal=chat_links.NOT_LINKED)
+    account, refused = _linked_person(reg, plat, uid)
+    direct = _is_direct(plat, meta)
+    if refused:
+        # Queued before the link went, or the switch was turned off: the
+        # adapter refuses the next one and says why. Not run, not answered.
+        return ChatPlace(None, refusal=refused, group=not direct)
     bindings = _bindings()
-    if _is_direct(plat, meta):
+    if direct:
         chosen = str((bindings["direct"].get(f"{plat}:{uid}") or {}).get("space") or "")
         space = chosen if chosen and _member(reg, account, chosen) else _personal_space(reg, account)
         if not space:
@@ -353,17 +368,17 @@ def chat_is_the_askers(space_id: str, asker: str, platform: str, target: str,
     work of *asker* in *space_id* may be delivered to (S3-04): a group bound
     to that space while the asker is a member of it, or the asker's own chat
     in that space (the source thread's record: that space, opened by them).
-    Never another person's chat. Blocking (the identity store, the bindings,
-    the thread record); raises ``IdentityUnavailable`` when who is a member
-    cannot be read."""
-    from kazma_core.spaces import identity, threads
+    Never another person's chat, and none while the asker's Chat apps is
+    off. Blocking (the identity store, the bindings, the thread record);
+    raises ``IdentityUnavailable`` when who is a member cannot be read."""
+    from kazma_core.spaces import features, identity, threads
 
     if not space_id or not asker or ":" not in str(target or ""):
         return False
     reg = identity.read_registry()
     # A member who may still act there: a disabled asker's work reaches no
     # chat, a group's included (2026-12).
-    if not identity._acts_in(reg, asker, space_id):
+    if not identity._acts_in(reg, asker, space_id) or not features.chat_apps_on(reg, asker):
         return False
     plat = (platform or "").strip().lower()
     chat = str(target).split(":", 1)[1]
@@ -378,6 +393,19 @@ def chat_is_the_askers(space_id: str, asker: str, platform: str, target: str,
     from kazma_core.spaces.chat_links import is_own_chat
 
     return is_own_chat(asker, str(target))
+
+
+def group_no_longer_theirs(reg: dict[str, Any], asker: str, target: Any) -> bool:
+    """Whether a reply of *asker*'s own work to the group *target* is dropped:
+    their Chat apps was switched off since the work began, so the group gets
+    nothing of it. Only a bound group: a chat of their own is
+    ``chat_links.address_revoked``'s, and the admin's chats are the admin's.
+    Blocking (the bindings), and only when the switch is off."""
+    from kazma_core.spaces import features
+
+    if str(asker or "") not in (reg.get("accounts") or {}) or features.chat_apps_on(reg, asker):
+        return False
+    return str(target or "").strip() in _bindings()["group"]
 
 
 # ── /space ──────────────────────────────────────────────────────────────
@@ -417,10 +445,13 @@ def space_command(platform: str, meta: dict[str, Any], sender_id: str, text: str
     plat = (platform or "").strip().lower()
     uid = _user_of(plat, meta, sender_id)
     reg = identity.read_registry()
-    account = next((str(link.get("account")) for link in reg.get("links") or ()
-                    if isinstance(link, dict) and link.get("platform") == plat
-                    and str(link.get("user_id")) == uid), "")
-    if not account or not ((reg.get("accounts") or {}).get(account) or {}).get("enabled", True):
+    account, refused = _linked_person(reg, plat, uid)
+    if account and refused:
+        # Chat apps is off for them: nothing is bound, and a group ignores them.
+        from kazma_core.spaces.features import chat_apps_refusal
+
+        return _say(text, chat_apps_refusal("en"), chat_apps_refusal("ar")) if _is_direct(plat, meta) else ""
+    if not account:
         return _say(text, "Link this account to your Kazma account first (My account → Chat apps).",
                     "اربط هذا الحساب بحسابك في كاظمه أولًا (حسابي ← تطبيقات الدردشة).")
     mine = [s for s in identity.spaces_of(account) if not s.get("erasing_at")]

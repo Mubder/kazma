@@ -338,8 +338,9 @@ def _setup(work: Path, args: argparse.Namespace) -> dict[str, Any]:
         key = f"p{n}"
         made = people.create_person(f"soak person {n}", "pw-" + secrets.token_urlsafe(16),
                                     by=scope.OWNER_ACCOUNT_ID)
-        # Scheduled is off for a new person (S2-11): the admin turns it on.
-        people.set_features(made["id"], {"scheduled": True}, by=scope.OWNER_ACCOUNT_ID)
+        # Scheduled and Chat apps are off for a new person (S2-11): the admin
+        # turns them on (their reminders go to their own chat app).
+        people.set_features(made["id"], {"scheduled": True, "chat_apps": True}, by=scope.OWNER_ACCOUNT_ID)
         personal = str(made["personal_space"])
         ledger.people[key] = {"account": made["id"], "name": made["name"], "personal": personal,
                               "address": _link(made["id"], n + 1)}

@@ -698,6 +698,11 @@ class CronScheduler:
             who = creator or await asyncio.to_thread(_acting_account, tenant_id)
             if who != _owner_account() and not await asyncio.to_thread(
                     _their_address, who, delivery_target, tenant_id):
+                from kazma_core.spaces.features import chat_apps_off
+
+                if await asyncio.to_thread(chat_apps_off, who):
+                    # Not an address to link: the admin's switch (People).
+                    raise CronLimitError(_CHAT_APPS_OFF_BOOKING, code="chat_apps_off")
                 # A job of anyone but the owner sends only to that person's
                 # own chat-app address (S3-05: their linked chat, or a group
                 # of the space they are in): never carries their words into
@@ -768,14 +773,15 @@ class CronScheduler:
             scoped, tenant_id = await asyncio.to_thread(_tenant_scope)
         jobs = await self._store.list_all(tenant_id=tenant_id if scoped else None)
         zone, zone_name = await self._zone(zone, zone_name)
-        # A paused job says why (S2-07): its person is disabled.
-        disabled = await self._disabled_accounts() if any(j.creator for j in jobs) else frozenset()
+        # A paused job says why (S2-07): its person is disabled, or their
+        # Chat apps is off.
+        paused = await self._paused_accounts() if any(j.creator for j in jobs) else {}
         out = []
         for job in jobs:
             d = job.to_dict()
             d.update(_fire_times_in_zone(job.next_run, zone, zone_name))
-            if job.creator and job.creator in disabled and job.status.value in ("pending", "running"):
-                d["paused"] = "creator_disabled"
+            if job.creator and job.creator in paused and job.status.value in ("pending", "running"):
+                d["paused"] = paused[job.creator]
             out.append(d)
         return out
 
@@ -1018,7 +1024,7 @@ class CronScheduler:
         settings = None
         held = 0
         waiting = 0
-        paused: frozenset[str] | None = None
+        paused: dict[str, str] | None = None
         from kazma_core.db import availability
         from kazma_core.spaces.scope import spaces_enforced
 
@@ -1050,10 +1056,11 @@ class CronScheduler:
                 held += 1
                 continue
             if spaces_enforced() and job.creator:
-                # A job whose person is disabled waits (S2-07): not claimed,
-                # so not fired; past its window it is missed, with the reason.
+                # A job whose person is disabled waits (S2-07), and one whose
+                # person's Chat apps is off: not claimed, so not fired; past
+                # its window it is missed, with the reason.
                 if paused is None:
-                    paused = await self._disabled_accounts()
+                    paused = await self._paused_accounts()
                 if job.creator in paused:
                     waiting += 1
                     continue
@@ -1070,19 +1077,33 @@ class CronScheduler:
         if held:
             logger.debug("[CronScheduler] %d task fire(s) wait for the database", held)
         if waiting:
-            logger.debug("[CronScheduler] %d job(s) wait: the person who booked them is disabled", waiting)
+            logger.debug("[CronScheduler] %d job(s) wait: the person who booked them is disabled, or their "
+                         "Chat apps is off", waiting)
         await self._drain_deliveries()
         await self._drain_alerts()
 
-    async def _disabled_accounts(self) -> frozenset[str]:
-        """The disabled accounts, read once a pass (S2-07); none when the
-        identity store cannot answer -- the fire's own binding decides then."""
+    async def _paused_accounts(self) -> dict[str, str]:
+        """The accounts whose jobs wait, each with why (a key of
+        ``_PAUSES``), read once a pass: disabled (S2-07), or Chat apps off --
+        a job is said in a chat app. None when the identity store cannot
+        answer -- the fire's own binding decides then."""
         from kazma_core.spaces import identity
+        from kazma_core.spaces.features import chat_apps_on
+        from kazma_core.spaces.scope import spaces_enforced
+
+        def read() -> dict[str, str]:
+            waiting = dict.fromkeys(identity.disabled_accounts(), "creator_disabled")
+            if spaces_enforced():
+                registry = identity.read_registry()
+                for account in registry["accounts"]:
+                    if account not in waiting and not chat_apps_on(registry, account):
+                        waiting[account] = "chat_apps_off"
+            return waiting
 
         try:
-            return await asyncio.to_thread(identity.disabled_accounts)
+            return await asyncio.to_thread(read)
         except identity.IdentityUnavailable:
-            return frozenset()
+            return {}
 
     def _exec_done(self, job_id: str) -> Callable[[asyncio.Task], None]:
         def done(t: asyncio.Task) -> None:
@@ -1604,6 +1625,14 @@ NO_OWN_ADDRESS = (
     "of your own (Settings → My account → Chat apps), then book it again."
 )
 
+#: Why a booking is refused while its person's Chat apps is off (code
+#: ``chat_apps_off``): a job is said in a chat app, and linking one waits for
+#: the same switch.
+_CHAT_APPS_OFF_BOOKING = (
+    "Chat apps is off for you, and a scheduled job is said in a chat app. The admin turns it on in "
+    "Settings → People; then book it again."
+)
+
 #: Why a fire is refused once Spaces is enforced, by outcome.
 _FIRE_REFUSALS = {
     "no_space": "Error: this job belongs to no space of this install, so it does not fire.",
@@ -1617,12 +1646,14 @@ _FIRE_REFUSALS = {
                    "deleted, or the space is being erased), so it does not fire."),
     "creator_disabled": ("Paused: the person who booked this job is disabled, so it does not run "
                          "until the admin enables them (Settings → People)."),
+    "chat_apps_off": ("Paused: Chat apps is off for the person who booked this job, so it does not run "
+                      "until the admin turns it on (Settings → People)."),
 }
 
 #: Refusals that pause a job rather than fail it (S2-07): the fire gives its
 #: claim back, the job waits at its occurrence, and past its catch-up window
 #: the occurrence is missed with the reason -- never a failure.
-_PAUSES = frozenset({"creator_disabled"})
+_PAUSES = frozenset({"creator_disabled", "chat_apps_off"})
 
 #: The refusals said in Arabic too, for a job written in Arabic.
 _FIRE_REFUSALS_AR = {
@@ -1632,6 +1663,8 @@ _FIRE_REFUSALS_AR = {
                    "حسابه أو تُمحى المساحة)، فلا تعمل."),
     "creator_disabled": ("متوقفة مؤقتًا: حساب الشخص الذي حجز هذه المهمة معطّل، فلا تعمل حتى يفعّله "
                          "المسؤول (الإعدادات ← الأشخاص)."),
+    "chat_apps_off": ("متوقفة مؤقتًا: ميزة «تطبيقات المحادثة» غير مفعّلة للشخص الذي حجز هذه المهمة، فلا تعمل "
+                      "حتى يفعّلها المسؤول (الإعدادات ← الأشخاص)."),
 }
 
 
@@ -1699,10 +1732,12 @@ def _fire_binding(job: ScheduledJob) -> _FireBinding | None:
     is not that person's own chat app (``no_own_address``, S3-05). Nor when the person
     it acts for no longer has the feature Scheduled (``feature_off``, S2-11:
     the check made again when the work runs). A job whose person is disabled
-    waits (``creator_disabled``, S2-07: a pause, never a failure).
+    waits (``creator_disabled``, S2-07: a pause, never a failure), and so does
+    one whose person's Chat apps is off (``chat_apps_off``): it is said in a
+    chat app, and goes on once the switch is on again.
     """
     from kazma_core.spaces import identity
-    from kazma_core.spaces.features import grants_of, work_refusal
+    from kazma_core.spaces.features import chat_apps_off, grants_of, work_refusal
     from kazma_core.spaces.scope import spaces_enforced
 
     if not spaces_enforced():
@@ -1724,6 +1759,8 @@ def _fire_binding(job: ScheduledJob) -> _FireBinding | None:
         return _FireBinding(space=space, asker=asker, refusal="creator_disabled")
     if work_refusal("scheduled", asker):
         return _FireBinding(space=space, asker=asker, refusal="feature_off")
+    if chat_apps_off(asker):
+        return _FireBinding(space=space, asker=asker, refusal="chat_apps_off")
     if asker != _owner_account() and not _their_address(asker, job.delivery_target, space):
         return _FireBinding(space=space, asker=asker, refusal="no_own_address")
     return _FireBinding(space=space, asker=asker)

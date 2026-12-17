@@ -188,6 +188,11 @@ def _outbound_refusal(name: str, args: dict[str, Any]) -> str | None:
         for target in targets:
             if target == here or chat_links.is_their_address(person, target, bound.space_id):
                 continue
+            from kazma_core.spaces.features import chat_apps_off
+
+            if chat_apps_off(person):
+                return ("Nothing was sent: Chat apps is off for this person, so Kazma reaches no chat of theirs. "
+                        "Tell the user the admin turns it on in Settings → People.")
             return (f"Kazma's chat apps send a person's messages only to their own linked chat or "
                     f"this conversation, never to {target}. Nothing was sent.")
     except identity.IdentityUnavailable:

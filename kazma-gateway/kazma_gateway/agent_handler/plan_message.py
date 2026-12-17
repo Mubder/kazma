@@ -97,8 +97,18 @@ class _Carry:
     def __init__(self, plan: PlanMessage) -> None:
         self.plan = plan
 
+    def _dropped(self) -> bool:
+        """Whether the chat gets nothing more (its account unlinked, disabled
+        or with Chat apps off while the turn runs): the adapter sends and
+        edits the card itself, past the check the gateway makes on a reply."""
+        from kazma_gateway.gateway import dropped_for_its_person
+
+        return dropped_for_its_person(_build_target_id(self.plan.platform, self.plan.ctx))
+
     async def send(self, text: str) -> str:
         plan = self.plan
+        if self._dropped():
+            return ""
         adapter = plan.manager.adapter_named(plan.platform)
         if plan.platform != "whatsapp" and adapter is not None and hasattr(adapter, "plan_send"):
             sent = str(await adapter.plan_send(plan.target, text) or "")
@@ -117,6 +127,8 @@ class _Carry:
 
     async def edit(self, message_id: str, text: str) -> bool:
         plan = self.plan
+        if self._dropped():
+            return False
         adapter = plan.manager.adapter_named(plan.platform)
         if adapter is None or not hasattr(adapter, "plan_edit"):
             return False

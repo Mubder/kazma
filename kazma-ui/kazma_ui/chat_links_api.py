@@ -1,7 +1,9 @@
 """A person's own chat-app accounts, from My account (Spaces S3-01).
 
-* ``GET /api/account/chat-links`` -- the caller's linked chat-app accounts
-  and the chat apps this install runs (each with where to find its bot);
+* ``GET /api/account/chat-links`` -- the caller's linked chat-app accounts,
+  the chat apps this install runs (each with where to find its bot), and
+  whether the caller may use them (``allowed``: the People switch "Chat
+  apps"). Switched off, their links are still listed and unlinked here;
 * ``POST /api/account/chat-links/code`` -- ``{"platform"}``: a new code to
   send that chat app's bot in a direct chat (one use, ten minutes);
 * ``DELETE /api/account/chat-links`` -- ``{"platform", "user_id"}``: unlink
@@ -10,7 +12,8 @@
 
 They answer for the caller only (an ``account`` route): every signed-in
 person reaches them once Spaces is enforced, and an install that does not
-enforce it lists nothing and issues nothing (409 ``spaces_off``). The code is
+enforce it lists nothing and issues nothing (409 ``spaces_off``). A person
+whose Chat apps is off gets no code (403 ``chat_apps_off``). The code is
 shown once, in the answer; Kazma keeps only its hash.
 
 Only a person's own sign-in -- a browser session -- or a credential with the
@@ -32,6 +35,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from kazma_core.errors import refusal_message
 from kazma_core.spaces import chat_links
+from kazma_core.spaces.features import chat_apps_off
 from kazma_core.spaces.identity import IdentityUnavailable
 from kazma_core.spaces.scope import spaces_enforced
 
@@ -135,11 +139,13 @@ def create_chat_links_router() -> APIRouter:
             return JSONResponse({"ok": True, "enforced": False, "links": [], "platforms": []})
         try:
             links = chat_links.links_of(account)
+            allowed = chat_apps_off(account) is None
         except IdentityUnavailable:
             return _unavailable()
         return JSONResponse({
             "ok": True,
             "enforced": True,
+            "allowed": allowed,
             "links": [
                 {"platform": link.get("platform"),
                  "label": chat_links.PLATFORM_LABELS.get(str(link.get("platform")), ""),
