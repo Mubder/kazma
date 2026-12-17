@@ -651,7 +651,7 @@ class LocalToolRegistry:
                 filter_tool_arguments(dict(_received_arguments), tool.input_schema)
             ) == call_arguments_digest(arguments):
                 _claimed_arguments = _received_arguments
-        except Exception:
+        except (TypeError, ValueError, KeyError, AttributeError):
             logger.debug("[ToolRegistry] could not compare the approved arguments", exc_info=True)
         _hitl_already_approved = claim_call_authority(
             _hitl_approved_ctx, tool_name, _claimed_arguments

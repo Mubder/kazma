@@ -23,13 +23,14 @@ from __future__ import annotations
 
 import contextvars
 import hashlib
-import hmac
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
+
+from kazma_core.security.secret_compare import same_secret
 
 __all__ = [
     "CallAuthority",
@@ -133,7 +134,7 @@ def claim_call_authority(
         or auth.call_id != call_id
         or auth.arguments_digest is None
         or digest is None
-        or not hmac.compare_digest(auth.arguments_digest, digest)
+        or not same_secret(auth.arguments_digest, digest)
     ):
         auth.invalidated = True
         return False
