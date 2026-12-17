@@ -1024,12 +1024,20 @@ def _still_unstarted(session_id: str) -> bool:
 
 
 def _job_resumable(job_id: str) -> bool:
-    """Whether the journal keeps *job_id* a research job its owner may
-    resume. Blocking."""
+    """Whether the journal keeps *job_id* a research job a resume can carry
+    on: interrupted, with no stage that refuses every replay -- a failed
+    one, or a required one whose outcome is unknown (an uncertain source is
+    skipped, and the run ends partial). Blocking."""
     from kazma_core.web_acquire import crawl_jobs
 
     row = crawl_jobs.inspect_jobs(job_id) if job_id else None
-    return bool(row) and row.get("kind") == "research_pipeline" and row.get("status") == "interrupted"
+    if not row or row.get("kind") != "research_pipeline" or row.get("status") != "interrupted":
+        return False
+    for key, effect in (row.get("effects") or {}).items():
+        state = effect.get("status") if isinstance(effect, dict) else None
+        if state == "failed" or (state in ("ambiguous", "running") and not str(key).startswith("acquire:")):
+            return False
+    return True
 
 
 async def _end_resumable(sess: ResearchSession, failure: str, *, began: bool, resuming: bool) -> bool:
