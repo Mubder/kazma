@@ -1452,6 +1452,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "طلبت إعادة إضافة المنشورات أو جدولتها؛ هذا يحذف منشورات منشورة.",
         "en": "You asked to re-add or schedule posts; this deletes published ones.",
     },
+    "chat.hitl_note_already_done": {
+        "ar": "تم هذا من قبل في {when}{said}. هل تريد تنفيذه مرة أخرى؟",
+        "en": "This was already done at {when}{said}. Do it again?",
+    },
     "chat.hitl_note_forget_mentions_forms": {
         "ar": "نسيان كل ما يذكر “{text}”. ما سينساه نهائيًا: {total}. كل صيغ الكلمات في الذاكرة (✓ تُنسى، ○ تبقى):",
         "en": "Forget everything that mentions “{text}”. What it forgets for good: {total}. Every form of the words in memory (✓ forgotten, ○ kept):",

@@ -608,6 +608,7 @@ def forget_episode(
             # turn's id. A rewind leaves this to the restore, which drops the
             # steps after the restored one.
             out["snapshots_deleted"] = _forget_snapshots(keys or [session], turn=turn, uid=uid, space=owner)
+            out["receipts_deleted"] = _forget_receipts(keys or [session], uid)
         return out
     finally:
         if own:
@@ -630,6 +631,19 @@ def _forget_snapshots(keys: list[str], *, turn: int | None, uid: str = "", space
     except (SnapshotStoreError, sqlite3.Error, OSError):
         logger.warning("[forget] the Time Travel steps of %s were NOT deleted", ",".join(keys), exc_info=True)
         return -1
+
+
+def _forget_receipts(keys: list[str], uid: str) -> int:
+    """The forgotten turn's tool receipts: each done one keeps what its call
+    returned (``effect_journal.forget_turn_receipts``). A receipt that could
+    not be removed is a WARNING; the forget itself stands."""
+    from kazma_core.agent.effect_journal import forget_turn_receipts
+
+    try:
+        return forget_turn_receipts(list(keys), uid)
+    except (sqlite3.Error, OSError):
+        logger.warning("[forget] the tool receipts of a forgotten turn were NOT removed", exc_info=True)
+        return 0
 
 
 def _ledger_sha(conn: sqlite3.Connection, eid: str) -> str:

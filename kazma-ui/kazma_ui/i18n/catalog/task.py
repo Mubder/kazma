@@ -140,6 +140,15 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "If it did not happen and you still want it, ask me again.",
         "ar": "إن لم يتم وما زلت تريده، فاطلبه مني مرة أخرى.",
     },
+    # An action outside Kazma whose outcome is unknown waits for this answer
+    # (effect_journal.record_unknown_answer); the words are the ones
+    # task_parking.effect_answer reads, in both languages.
+    "task.unknown_outcome.answer_it": {
+        "en": "Until you answer, I will not try it again. Reply: retry to run it again, done if it happened, "
+              "or skip to leave it.",
+        "ar": "لن أحاول تنفيذه مرة أخرى حتى تجيب. ردّ بـ: «أعد المحاولة» لتنفيذه مرة أخرى، أو «تم» إن كان قد تم، "
+              "أو «تخطى» لتركه.",
+    },
     "task.unknown_outcome.withheld": {
         "en": "I did not start {tool}{target}: it could not be recorded safely first, so nothing was done. "
               "Ask me again in a moment.",

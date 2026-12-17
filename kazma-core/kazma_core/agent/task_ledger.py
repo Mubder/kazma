@@ -348,26 +348,34 @@ class TaskLedger:
 
     def settle_step(self, step: LedgerStep, reason: str) -> None:
         """The person skipped, declined or kept out *step*: blocked and
-        settled by them (:attr:`LedgerStep.settled`), so a "continue" never
-        names it as the next step again (:meth:`next_open_action`)."""
+        settled by them (:attr:`LedgerStep.settled`). A "continue" never
+        goes on with it (:meth:`continuation_step`)."""
         step.status = "blocked"
         step.blocked_reason = str(reason or "")[:240]
         step.settled_by = SETTLED_BY_PERSON
         step.pending_claim = {}
-        if self.next_action and self.next_action == step.text[:400]:
-            self.next_action = self.next_open_action()
         self.touch()
 
+    def continuation_step(self) -> LedgerStep | None:
+        """The step a "continue" goes on with, by its status, never by the
+        declared next action's words (a model's "Now I'll email Bob" can name
+        a step the person declined in other words): the running step, else
+        the first pending one, else the first blocked one the person did not
+        settle. None when nothing is left."""
+        for wanted in ("running", "pending"):
+            step = next((s for s in self.steps if s.status == wanted), None)
+            if step is not None:
+                return step
+        return next((s for s in self.steps if s.status == "blocked" and not s.settled), None)
+
     def next_open_action(self) -> str:
-        """The declared next action, unless it names a step the person
-        settled (a plan saved before :attr:`LedgerStep.settled_by` kept it
-        there); then the first step still open, or "" when none is."""
-        named = [s for s in self.steps if s.text[:400] == self.next_action]
-        if not self.next_action or not named or not all(s.settled for s in named):
-            return self.next_action
-        nxt = next((s for s in self.steps if s.status == "running"), None) or next(
-            (s for s in self.steps if s.status == "pending"), None)
-        return nxt.text[:400] if nxt is not None else ""
+        """What a "continue" binds to: the title of :meth:`continuation_step`
+        for a plan with steps ("" when nothing is left); the declared next
+        action for a record with none."""
+        if self.task_id and self.steps:
+            step = self.continuation_step()
+            return step.text[:400] if step is not None else ""
+        return self.next_action
 
     def mark_step(self, index: int, status: str, result: str = "") -> None:
         if 0 <= index < len(self.steps):

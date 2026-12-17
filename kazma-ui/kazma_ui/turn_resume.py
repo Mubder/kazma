@@ -518,8 +518,27 @@ async def _continue_running_task(
     from kazma_ui.hitl_answerers import as_the_asker
 
     # Check effect journal FIRST: any 'started' receipt -> park effect_uncertain, never re-run.
+    # The read and the park are one step under the drive lock
+    # (task_liveness.unless_driven): a turn that starts meanwhile is not
+    # parked on its own call's receipt, and one that started before is left.
     since = float(led.task_created_at or 0.0) or _created_epoch(values.get("created_at"))
-    unknown = await asyncio.to_thread(_open_effects, tid, since)
+
+    def _read_and_park() -> tuple[list[str], Any, str]:
+        found = _open_effects(tid, since)
+        if not found or identity_unread:
+            return found, None, ""
+        held, asked = _park_task_effect_uncertain(tid, found[0], tool_name=found[0])
+        return found, held, asked
+
+    from kazma_core.agent.task_liveness import unless_driven
+
+    with as_the_asker(whose if not identity_unread else None):
+        decided = await asyncio.to_thread(unless_driven, tid, _read_and_park)
+    if decided is None:
+        logger.info("[turn_resume] thread=%s: a turn started while the start pass read it; it is left",
+                    tid[:12])
+        return 0
+    unknown, parked, question = decided
     origin = led.origin if isinstance(led.origin, dict) else {}
     routing = values.get("_gateway") or {}
     platform = str(origin.get("platform") or routing.get("platform") or "web").lower()
@@ -538,15 +557,6 @@ async def _continue_running_task(
         unknown=unknown,
     )
     if unknown:
-        parked, question = None, ""
-        if not identity_unread:
-            with as_the_asker(whose):
-                parked, question = await asyncio.to_thread(
-                    _park_task_effect_uncertain,
-                    tid,
-                    unknown[0],
-                    tool_name=unknown[0],
-                )
         # The question goes to the origin chat once (the 3a-3f review: it
         # was built and dropped, so nobody was ever asked).
         if parked is not None and question:

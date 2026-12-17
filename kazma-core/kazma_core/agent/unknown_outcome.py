@@ -119,7 +119,7 @@ def step_check(tool: str, target: str, lang: str) -> str:
     return t("task.unknown_outcome.check_step", lang, tool=tool, target=shown, check=check_line(tool, lang))
 
 
-def _words(lang: str, tool: str, target: str, kind: str, reason: str) -> str:
+def _words(lang: str, tool: str, target: str, kind: str, reason: str, *, held: bool = False) -> str:
     from kazma_ui.i18n import t
 
     shown = f" ({target})" if target else ""
@@ -133,7 +133,9 @@ def _words(lang: str, tool: str, target: str, kind: str, reason: str) -> str:
         *said,
         t("task.unknown_outcome.unknown", lang),
         check_line(tool, lang),
-        t("task.unknown_outcome.ask_again", lang),
+        # An action outside is held until the person answers this question
+        # (effect_journal.record_unknown_answer); anything else is asked again.
+        t("task.unknown_outcome.answer_it" if held else "task.unknown_outcome.ask_again", lang),
     ))
 
 
@@ -147,8 +149,12 @@ def unknown_outcome_answer(tool: str, arguments: Any, kind: str, *, user_text: s
     from kazma_core import language_lock
     from kazma_core.agent.effect_journal import OUTCOME_KINDS
 
+    from kazma_core.safety.side_effects import Reach, reach
+
     kind = kind if kind in OUTCOME_KINDS else "dispatch"
     target = step_target(tool, arguments)
     line = " ".join(str(reason or "").split())[:300].rstrip(" .")
+    held = kind != "withheld" and reach(tool, arguments=arguments) == Reach.OUTSIDE
     return language_lock.in_their_language(
-        user_text, _words("en", tool, target, kind, line), _words("ar", tool, target, kind, line))
+        user_text, _words("en", tool, target, kind, line, held=held),
+        _words("ar", tool, target, kind, line, held=held))

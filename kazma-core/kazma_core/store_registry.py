@@ -731,7 +731,9 @@ SPACE_RULES: dict[str, SpaceRule] = {
     "tool_effects.db": SpaceRule(
         "row",
         why="a receipt is found by its identity, which is made from the space, the thread, "
-            "the turn and the call; nothing reads the store by space",
+            "the turn and the call; the check that an outside action is not repeated, the "
+            "answer to an unknown outcome and the inspection read a thread's receipts in its "
+            "own space (the space column); a forgotten turn's and a deleted chat's results go",
         content={"tool_effects": ("result_json",)}, today="carries"),
     "memory_state.db": SpaceRule("row", content=_MEMORY_STATE_CONTENT, today="apart"),
     "memory_ops.db": SpaceRule(

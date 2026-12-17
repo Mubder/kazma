@@ -30,9 +30,11 @@ from __future__ import annotations
 import logging
 import sqlite3
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, TypeVar
+
+T = TypeVar("T")
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +45,7 @@ __all__ = [
     "end_task_without_a_turn",
     "take_unread_of_ended_task",
     "task_is_driven",
+    "unless_driven",
 ]
 
 #: The stop reason of a task ended because no turn drove it any more.
@@ -72,6 +75,21 @@ def driving(thread_id: str) -> Iterator[None]:
                 _drives[tid] = left
             else:
                 _drives.pop(tid, None)
+
+
+def unless_driven(thread_id: str, act: Callable[[], T]) -> T | None:
+    """Run *act* unless a turn drives *thread_id* or is registered for it
+    (then None), holding the lock :func:`driving` takes: no drive of the
+    thread starts while *act* runs. The start pass reads a thread's receipts
+    and parks its task inside it, so a turn that starts meanwhile is never
+    parked on its own call's receipt (the run-3 review). *act* must not take
+    this lock again (it is not reentrant) and must be short: a drive waits
+    for it. Blocking."""
+    tid = str(thread_id or "").strip()
+    with _lock:
+        if not tid or _drives.get(tid, 0) > 0 or _turn_registered(tid):
+            return None
+        return act()
 
 
 def driven_threads() -> frozenset[str]:

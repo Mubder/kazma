@@ -16,6 +16,9 @@ Notes (2026-11-11):
   file, a forward the user shared before), so every call with an effect asks,
   YOLO included (``safety.outside_text_fetch.memory_taint_asks``, the memory
   poisoning fix, 2026-12-01).
+* ``already_done`` -- the same action outside Kazma was already done in this
+  chat: when, and briefly what it returned; the card asks to do it again
+  (``agent.effect_journal.done_before``, 2026-12).
 * ``git_programs`` -- the repository configures programs git runs for this
   command: hooks, filter and diff drivers, an ssh command, a pager
   (``safety.git_repo_programs``).
@@ -56,6 +59,10 @@ NOTE_TEXT: dict[str, dict[str, str]] = {
     "readd_deletes": {
         "en": "You asked to re-add or schedule posts; this deletes published ones.",
         "ar": "طلبت إعادة إضافة المنشورات أو جدولتها؛ هذا يحذف منشورات منشورة.",
+    },
+    "already_done": {
+        "en": "This was already done at {when}{said}. Do it again?",
+        "ar": "تم هذا من قبل في {when}{said}. هل تريد تنفيذه مرة أخرى؟",
     },
     "forget_mentions_forms": {
         "en": "Forget everything that mentions \u201c{text}\u201d. What it forgets for good: {total}. "
@@ -477,9 +484,13 @@ def _note_text(note: dict[str, Any], lang: str) -> str:
         half = _FORGET_BUDGET // 2
         return f"{_forget_lines(note, 'ar', budget=half)}\n{_forget_lines(note, 'en', budget=half)}"
     items = note.get("items") or []
+    said = " ".join(str(note.get("said") or "").split())
     values = {
         "host": str(note.get("host") or ""),
         "items": "; ".join(str(i) for i in items) if isinstance(items, list) else str(items),
+        "when": str(note.get("when") or ""),
+        # What the earlier call returned, briefly, in brackets after the time.
+        "said": f" ({said})" if said else "",
     }
     if lang in ("ar", "en"):
         return text[lang].format(**values)

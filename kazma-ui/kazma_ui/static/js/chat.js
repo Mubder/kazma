@@ -4718,6 +4718,15 @@
     } else if (note.code === 'readd_deletes') {
       return '<p class="hitl-jail-note" dir="auto">' + escapeHtml(tiFmt('hitl_note_readd_deletes',
         'You asked to re-add or schedule posts; this deletes published ones.', {})) + '</p>';
+    } else if (note.code === 'already_done') {
+      // An action done before in this chat (effect_journal.done_before): when
+      // it ran and, briefly, what it returned; the time and the result read
+      // in their own direction.
+      var said = String(note.said || '').trim();
+      return '<p class="hitl-jail-note" dir="auto">' + escapeHtml(tiFmt('hitl_note_already_done',
+        'This was already done at {when}{said}. Do it again?', { when: mark, said: said ? ' (' + '\u0002' + ')' : '' }))
+        .replace(mark, function () { return '<bdi dir="ltr">' + escapeHtml(String(note.when || '')) + '</bdi>'; })
+        .replace('\u0002', function () { return '<bdi dir="auto">' + escapeHtml(said) + '</bdi>'; }) + '</p>';
     } else if (note.code === 'git_programs') {
       value = (Array.isArray(note.items) ? note.items : []).map(String).join('; ');
       text = tiFmt('hitl_note_git_programs',

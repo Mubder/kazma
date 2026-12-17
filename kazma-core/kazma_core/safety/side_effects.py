@@ -28,6 +28,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from enum import Enum
+from typing import Any
 
 from kazma_core.safety.hitl import CANONICAL_DANGER_TOOLS, TOOL_TIERS
 
@@ -35,7 +36,8 @@ __all__ = [
     "CARDED_EFFECTS", "EffectKind", "OUTBOUND_TARGET_FIELDS", "READ_ONLY_ARGUMENTS", "Reach", "SecurityTier",
     "SemanticTier", "UNCARDED_EFFECTS",
     "ToolEffectProfile", "get_effect_profile", "classify_mcp_tool_effect",
-    "is_read_only", "reach", "read_only_arguments", "requires_semantic_check", "requires_security_approval",
+    "REACH", "command_reaches_out", "is_read_only", "reach", "reach_declared", "read_only_arguments",
+    "requires_semantic_check", "requires_security_approval",
 ]
 
 
@@ -480,8 +482,8 @@ class Reach(Enum):
 _LOOKS_ONLY = frozenset({"browser_navigate", "task_plan", "update_scratchpad"})
 #: Local by their profile, but they reach another machine.
 _REACHES_OUT = frozenset({"git_push", "git_push_pull"})
-#: Commands: an external step's command is how that step acts outside
-#: (``curl -X POST``, ``git push``); any other command is local.
+#: Commands: what a command reaches is its own (:func:`command_reaches_out`),
+#: or an external step's: that step acts outside through it.
 _COMMANDS = frozenset({"shell_exec", "code_exec", "python_exec"})
 #: They drive a page or a desktop, and a click may send or submit.
 _DRIVES = frozenset({"browser_click", "browser_fill_form", "browser_eval_js", "computer_use"})
@@ -489,19 +491,119 @@ _LOCAL_EFFECTS = frozenset({
     EffectKind.WRITE_FS, EffectKind.WRITE_MEMORY, EffectKind.CONFIG, EffectKind.SCHEDULE, EffectKind.EXEC,
 })
 
+#: How far each tool that writes or acts with no effect of its own in the
+#: profiles above reaches (known by its tier alone). Every such tool is
+#: declared here: ``tests/test_outside_actions_run_once.py`` fails on one
+#: that is not (:func:`reach_declared`).
+REACH: dict[str, Reach] = {
+    # documents, exports and research: files on this machine
+    "activate_skill": Reach.LOCAL, "convert_document": Reach.LOCAL, "digest_research_file": Reach.LOCAL,
+    "document_cancel": Reach.LOCAL, "document_convert": Reach.LOCAL, "document_import": Reach.LOCAL,
+    "document_index": Reach.LOCAL, "document_redact": Reach.LOCAL, "export_session": Reach.LOCAL,
+    "generate_image": Reach.LOCAL, "generate_markdown_doc": Reach.LOCAL, "generate_pptx": Reach.LOCAL,
+    "generate_ui_mockup": Reach.LOCAL, "ocr_document": Reach.LOCAL, "pdf_fill_form": Reach.LOCAL,
+    "pdf_merge": Reach.LOCAL, "pdf_redact": Reach.LOCAL, "pdf_split": Reach.LOCAL,
+    "read_url_to_file": Reach.LOCAL, "run_research_pipeline": Reach.LOCAL,
+    "summarize_research_file": Reach.LOCAL, "synthesize_from_digests": Reach.LOCAL,
+    # this machine's repository and vault
+    "git_checkout": Reach.LOCAL, "vault_store": Reach.LOCAL,
+    # a skill folder on this machine
+    "install_agent_skill": Reach.LOCAL, "uninstall_agent_skill": Reach.LOCAL,
+    # the person's calendar and GitHub
+    "create_event": Reach.OUTSIDE, "update_event": Reach.OUTSIDE, "delete_event": Reach.OUTSIDE,
+    "github_create_issue": Reach.OUTSIDE, "github_comment_issue": Reach.OUTSIDE,
+}
 
-def reach(tool_name: str, *, step_kind: str = "") -> Reach:
-    """How far a call of *tool_name* may reach, for a plan step of *step_kind*.
+#: The words of a command that send or publish: ``git push``, a ``curl`` or
+#: ``wget`` that sends data, ``gh`` that creates, changes or deletes.
+_SENDING_METHODS = frozenset({"post", "put", "patch", "delete"})
+_CURL_SENDS = frozenset({"-d", "--data", "--data-raw", "--data-binary", "--data-urlencode", "--json", "-F",
+                         "--form", "-T", "--upload-file"})
+_GH_CHANGES = frozenset({"create", "merge", "close", "reopen", "edit", "delete", "comment", "review",
+                         "upload", "fork", "transfer", "archive"})
+_PUBLISHES = {"npm": "publish", "twine": "upload", "docker": "push", "cargo": "publish", "gem": "push"}
+
+
+def _segments(command: str) -> list[list[str]]:
+    """*command*'s simple commands (split at ``;``, ``&&``, ``||`` and
+    ``|``), each its words. Linear: one pass over the text."""
+    import shlex
+
+    try:
+        lexer = shlex.shlex(str(command or ""), posix=True, punctuation_chars=";&|")
+        lexer.whitespace_split = True
+        tokens = list(lexer)
+    except ValueError:
+        tokens = str(command or "").split()
+    out: list[list[str]] = [[]]
+    for token in tokens:
+        if token and set(token) <= set(";&|"):
+            out.append([])
+        else:
+            out[-1].append(token)
+    return [seg for seg in out if seg]
+
+
+def command_reaches_out(command: str) -> bool:
+    """Whether a shell command sends, pushes or publishes outside this
+    machine (module table above). Unknown words are local."""
+    for seg in _segments(command):
+        program = seg[0].replace("\\", "/").rsplit("/", 1)[-1].lower().removesuffix(".exe")
+        rest = [w.lower() for w in seg[1:]]
+        if program == "git" and "push" in rest:
+            return True
+        if program == "curl":
+            if any(w in _CURL_SENDS or w.startswith(("--data", "--form", "--json")) for w in seg[1:]):
+                return True
+            for i, w in enumerate(rest):
+                method = w[2:] if w.startswith("-x") and len(w) > 2 else (
+                    rest[i + 1] if w in ("-x", "--request") and i + 1 < len(rest) else "")
+                if method.split("=")[-1] in _SENDING_METHODS:
+                    return True
+                if w.startswith("--request=") and w.split("=", 1)[1] in _SENDING_METHODS:
+                    return True
+        if program == "wget" and any(w.startswith(("--post", "--method=post", "--method=put",
+                                                   "--method=delete", "--body")) for w in rest):
+            return True
+        if program == "gh" and (any(w in _GH_CHANGES for w in rest[:3]) or (
+                rest[:1] == ["api"] and any(w in ("-x", "--method", "-f", "--field", "--raw-field",
+                                                  "--input") for w in rest))):
+            return True
+        if program in _PUBLISHES and _PUBLISHES[program] in rest:
+            return True
+        if program in ("ssh", "scp", "sftp", "rsync") and (program != "rsync" or any(":" in w for w in rest)):
+            return True
+    return False
+
+
+def reach_declared(tool_name: str) -> bool:
+    """Whether *tool_name*'s reach comes from a declaration: a profile with an
+    effect of its own, the tables above, or the MCP rule -- never a guess."""
+    name = tool_name or ""
+    if name in REACH or name in _LOOKS_ONLY or name in _REACHES_OUT or name in _COMMANDS or name in _DRIVES:
+        return True
+    profile = get_effect_profile(name)
+    if name.startswith("mcp__") or profile.effect != EffectKind.NONE or name in _PROF:
+        return True
+    return profile.security_tier == SecurityTier.SAFE
+
+
+def reach(tool_name: str, *, step_kind: str = "", arguments: Any = None) -> Reach:
+    """How far a call of *tool_name* (with *arguments*) may reach, for a plan
+    step of *step_kind*.
 
     The one answer to "may this call have acted outside this machine": the
     effect receipts never repeat an :attr:`Reach.OUTSIDE` call by themselves
-    after a restart, a "continue" or a scheduled retry
     (``agent.effect_journal``), and a plan step names the calls that can
-    prove it by it (``agent.task_check``). A tool with no profile of its
-    own -- an MCP write, a plugin, a tool known only by its tier -- is
-    ``OUTSIDE``: nothing says it stays here.
+    prove it by it (``agent.step_proof``). Each tool's reach is declared
+    (:func:`reach_declared`); an MCP server's write reaches outside (another
+    program, often another service). A tool nothing declares -- a plugin
+    registered at run time -- is :attr:`Reach.MAYBE`: never held back as an
+    outside action, never refused as a local one.
     """
     name = tool_name or ""
+    if name in REACH:
+        return REACH[name]
     profile = get_effect_profile(name)
     effect = profile.effect
     if name in _LOOKS_ONLY or effect == EffectKind.READ or (
@@ -511,12 +613,16 @@ def reach(tool_name: str, *, step_kind: str = "") -> Reach:
     if name in _REACHES_OUT or effect in (EffectKind.OUTBOUND, EffectKind.IDENTITY, EffectKind.DELEGATE):
         return Reach.OUTSIDE
     if name in _COMMANDS:
-        return Reach.OUTSIDE if str(step_kind or "").strip().lower() == "external" else Reach.LOCAL
+        command = arguments.get("command") or arguments.get("code") if isinstance(arguments, dict) else ""
+        sends = command_reaches_out(str(command or ""))
+        return Reach.OUTSIDE if sends or str(step_kind or "").strip().lower() == "external" else Reach.LOCAL
     if name in _DRIVES:
         return Reach.MAYBE
     if effect in _LOCAL_EFFECTS or (effect == EffectKind.NONE and name in _PROF):
         return Reach.LOCAL
-    return Reach.OUTSIDE
+    if name.startswith("mcp__"):
+        return Reach.OUTSIDE
+    return Reach.MAYBE
 
 
 def requires_semantic_check(tool_name: str, *, enabled: bool = True) -> bool:

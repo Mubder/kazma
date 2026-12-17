@@ -5,14 +5,17 @@ graph checkpoints it. A replay returns that result; an interrupted dispatch
 is held for reconciliation. This cannot make an external API atomic and
 does not authorize whole-agent retries or repeat an unknown effect.
 
-A call that acts outside (``side_effects.reach``) is also never repeated by
-itself under another call id (:class:`Fence`): the same request made in
-another process of the same turn (a restart), in an earlier turn that this
-one only continues ("continue", "yes", a resumed turn), or in an earlier
-attempt of the same scheduled occurrence is not dispatched again. A done one
-answers with a note that says so; one whose outcome is unknown ends the turn
-on the unknown-outcome answer (§30 G). Local writes and commands always run
-again: their result is the file or the output as it is now.
+A call that acts outside (``side_effects.reach``) is never repeated by itself
+under another call id (:class:`Fence`, :meth:`_EffectJournal._standing`):
+an earlier receipt of the same request (``outside_request.request_key``) in
+the thread stands for it. One whose outcome is unknown holds it until the
+person answers the unknown-outcome question (:func:`record_unknown_answer`).
+A done one is not run again without the person's yes on a card that says
+when it ran (``graph_tool_worker``, :func:`done_before`); a scheduled fire's
+retry of the same occurrence is held with no one to ask. Within one turn a
+call is its own unless the state the model works from lost the earlier one
+(a restart), and then the same destination makes it the same request.
+Local writes and commands always run again.
 """
 
 from __future__ import annotations
@@ -55,45 +58,86 @@ CREATE INDEX IF NOT EXISTS idx_tool_effects_thread ON tool_effects(thread_id);
 CREATE INDEX IF NOT EXISTS idx_tool_effects_request ON tool_effects(thread_id, request_hash);
 """
 
-#: This process. A receipt keeps the process that wrote it: the same turn in
-#: another process is a turn continued after a restart.
+#: This process, kept on each receipt: a delegated job started by another
+#: process may have died with it (:func:`_job_stands`).
 _PROCESS = uuid.uuid4().hex
 
-#: The longest earlier result a "not run again" note quotes.
-_NOTE_RESULT_CHARS = 4000
+#: The longest piece of an earlier result a card shows.
+_BRIEF_CHARS = 100
+
+#: A person's answers to an unknown outcome (``task_parking.effect_answer``).
+ANSWERS = frozenset({"retry", "done", "skip"})
 
 
 @dataclass(frozen=True)
 class Fence:
-    """What holds back a call that acts outside: the turn and process it runs
-    in, the scheduled occurrence it serves, and what the person's latest
-    message allows (:func:`_person_allows`). Earlier receipts of the same
-    request in the same thread are read against it (:meth:`holds`)."""
+    """What an outside call is read against: the turn it runs in (its
+    ``created_at``), its process and scheduled occurrence, where it goes
+    (``outside_request.destination_key``), the receipts the state the model
+    works from holds (:func:`_seen_receipts`), and whether the person said yes
+    on the card that asked to do it again."""
 
     turn_at: str
     process: str
     occurrence: str = ""
-    #: "anew": the person asked again in their own words, so an earlier
-    #: turn's call does not hold this one back; "retry": they answered an
-    #: unknown outcome with "retry"; "": they only continued, or no one spoke.
-    allows: str = ""
+    destination: str = ""
+    seen: frozenset[str] = frozenset()
+    again: bool = False
+    turn_uid: str = ""
 
-    def holds(self, turn_at: str, process: str, occurrence: str) -> bool:
-        """Whether an earlier receipt (its turn, process and occurrence)
-        stands for this call, so this call is not dispatched."""
-        if turn_at and turn_at == self.turn_at:
-            # The same turn: in this process a deliberate second call, in
-            # another the turn continued after a restart.
-            return process != self.process
-        if self.occurrence:
-            # A scheduled fire: only an attempt of the same occurrence.
-            return occurrence == self.occurrence
-        return self.allows != "anew"
+    def counts(self, effect_id: str, request_hash: str, own_request: str, turn_at: str, occurrence: str,
+               destination: str) -> bool:
+        """Whether an earlier receipt of the same tool is this call's request.
 
-    def retries(self, turn_at: str, *, unknown: bool) -> bool:
-        """Whether the person's "retry" answers this earlier receipt: one of
-        an earlier turn whose outcome is unknown. The request then runs."""
-        return unknown and self.allows == "retry" and not self.occurrence and turn_at != self.turn_at
+        * A receipt the model's state holds is one it saw: a second call is
+          its own (two sends asked in one turn).
+        * A scheduled fire: only an attempt of the same occurrence.
+        * The same turn, lost from the state (a restart): the same request,
+          or the same destination when the model wrote the body again.
+        * An earlier turn: the same request.
+        """
+        if effect_id in self.seen:
+            return False
+        if self.occurrence and occurrence != self.occurrence:
+            return False
+        if turn_at and turn_at == self.turn_at and not self.occurrence:
+            return request_hash == own_request or bool(self.destination and destination == self.destination)
+        return request_hash == own_request
+
+
+@dataclass(frozen=True)
+class Standing:
+    """An earlier done receipt that stands for a call: when it ran, a brief
+    of what it returned (for the card), and whether it is a scheduled fire's
+    (held with no one to ask)."""
+
+    effect_id: str
+    done_at: float
+    brief: str
+    scheduled: bool = False
+
+
+def _when(done_at: float) -> str:
+    return time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(done_at)) if done_at else ""
+
+
+def _not_run_again(tool: str, standing: Standing, *, declined: bool = False) -> dict[str, Any]:
+    """The tool result of a call an earlier done one stands for. It refers to
+    the earlier call by its receipt and time; it never copies what that call
+    returned (a forgotten turn's words stay forgotten)."""
+    why = ("the person said no to doing it again" if declined else
+           "a scheduled job's retry never repeats what an earlier attempt did" if standing.scheduled else
+           "an action outside Kazma is never repeated without the person's yes")
+    note = (
+        f"Not run again: this same {tool} call already ran at {_when(standing.done_at) or 'an earlier time'} "
+        f"(receipt {standing.effect_id[:12]}), and {why}. Treat it as done; its result is the earlier call's."
+    )
+    return {"content": note, "not_run_again": True, "earlier": standing.effect_id}
+
+
+def _brief(result: dict[str, Any]) -> str:
+    line = " ".join(str(result.get("content") or "").split())
+    return line[:_BRIEF_CHARS] + ("..." if len(line) > _BRIEF_CHARS else "")
 
 
 #: Why an effect is uncertain, as the person is told it
@@ -176,24 +220,6 @@ def unknown_effect_note(kind: str, *, reason: str | None = None) -> str:
     return text
 
 
-def _not_run_again(tool: str, done_at: float, earlier: dict[str, Any]) -> dict[str, Any]:
-    """The tool result of a call an earlier done one stands for: it says it
-    was not run, when the earlier one ran, and what it returned then -- never
-    that result as this call's own."""
-    when = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(done_at)) if done_at else "earlier"
-    said = str(earlier.get("content") or "").strip()
-    if len(said) > _NOTE_RESULT_CHARS:
-        said = said[:_NOTE_RESULT_CHARS] + " [...]"
-    note = (
-        f"Not run again: this same {tool} call already ran at {when}, in the work this turn continues, and "
-        "an action outside Kazma is never repeated by itself. Treat it as done. If the person wants it done "
-        "again, they ask for it again in their own words."
-    )
-    if said:
-        note += "\nWhat it returned then:\n" + said
-    return {"content": note, "not_run_again": True}
-
-
 def tool_safe_reason(result: Any) -> str | None:
     """One line of a tool's own safe error, or None.
 
@@ -262,6 +288,12 @@ class _EffectJournal:
                 ("turn_at", "TEXT NOT NULL DEFAULT ''"),
                 ("process", "TEXT NOT NULL DEFAULT ''"),
                 ("occurrence", "TEXT NOT NULL DEFAULT ''"),
+                ("destination", "TEXT NOT NULL DEFAULT ''"),
+                # The chat turn (``turn_uid``): a forgotten turn's results go
+                # with it (:func:`forget_turn_receipts`).
+                ("turn_uid", "TEXT NOT NULL DEFAULT ''"),
+                # The person's answer to an unknown outcome (:data:`ANSWERS`).
+                ("answer", "TEXT NOT NULL DEFAULT ''"),
             ))
             ready = True
             return conn
@@ -280,15 +312,38 @@ class _EffectJournal:
                 )
                 return int(cur.rowcount or 0)
 
-    def forget_thread(self, thread_id: str) -> int:
-        """Remove the completed receipts of a thread that never runs again.
-        A started one -- an effect whose outcome is unknown -- stays."""
+    def forget_thread(self, thread_id: str, *, turn_uid: str = "") -> int:
+        """Remove the completed receipts -- each holds what its call returned
+        -- of a thread that never runs again, or of its turn *turn_uid* when
+        given. A started one holds no words, only that an outcome is unknown,
+        and stays."""
         if not self.path.exists():
             return 0
+        where, args = "state = 'completed' AND thread_id = ?", [thread_id]
+        if turn_uid:
+            where += " AND turn_uid = ?"
+            args.append(turn_uid)
+        with closing(self._connect()) as conn:
+            with conn:
+                cur = conn.execute("DELETE FROM tool_effects WHERE " + where, args)
+                return int(cur.rowcount or 0)
+
+    def answer(self, thread_id: str, space: str, decision: str) -> int:
+        """Keep the person's *decision* (:data:`ANSWERS`) on every receipt of
+        the thread whose outcome is unknown and not yet answered."""
+        if decision not in ANSWERS or not self.path.exists():
+            return 0
+        from kazma_core.spaces.scope import OWNER_SPACE_ID
+
+        spaces = ("", space) if space in ("", OWNER_SPACE_ID) else (space,)
         with closing(self._connect()) as conn:
             with conn:
                 cur = conn.execute(
-                    "DELETE FROM tool_effects WHERE state = 'completed' AND thread_id = ?", (thread_id,))
+                    "UPDATE tool_effects SET answer = ? WHERE thread_id = ? AND answer = '' AND space IN ("
+                    + ", ".join("?" for _ in spaces) + ") AND (state = 'started' OR "
+                    "json_extract(result_json, '$.effect_uncertain'))",
+                    (decision, thread_id, *spaces),
+                )
                 return int(cur.rowcount or 0)
 
     def begin(
@@ -298,11 +353,11 @@ class _EffectJournal:
         """Admit the call (None), or answer it without dispatch.
 
         A call seen before is answered by its own receipt. A call that acts
-        *outside* is also answered by an earlier receipt of the same request
-        that stands for it (:meth:`Fence.holds`): a done one with a "not run
-        again" note, recorded as this call's result; one whose outcome is
-        unknown raises. A known failure holds nothing back. *fence* is the
-        call's turn, process and occurrence, kept on its receipt.
+        *outside* is also answered by an earlier receipt that stands for it
+        (:meth:`_standing`): done, with a "not run again" note recorded as
+        this call's result; outcome unknown and not yet answered, it raises.
+        *fence* is the call's turn, process, occurrence and destination, kept
+        on its receipt.
         """
         with closing(self._connect()) as conn:
             with conn:
@@ -311,25 +366,27 @@ class _EffectJournal:
                 conn.execute("BEGIN IMMEDIATE")
                 own = conn.execute("SELECT 1 FROM tool_effects WHERE effect_id = ?", (effect_id,)).fetchone()
                 now = time.time()
+                context = (fence.turn_at, fence.process, fence.occurrence, fence.destination,
+                           fence.turn_uid) if fence else ("", _PROCESS, "", "", "")
                 if own is None and outside and fence is not None:
-                    note = self._held_back(conn, request_hash, thread_id, tool, space, fence)
-                    if note is not None:
+                    standing = self._standing(conn, request_hash, thread_id, tool, space, fence)
+                    if standing is not None:
+                        note = _not_run_again(tool, standing)
                         conn.execute(
                             "INSERT INTO tool_effects (effect_id, request_hash, thread_id, tool, state, "
                             "result_json, started_at, completed_at, turn_id, space, turn_at, process, "
-                            "occurrence) VALUES (?, ?, ?, ?, 'completed', ?, ?, ?, ?, ?, ?, ?, ?)",
+                            "occurrence, destination, turn_uid) "
+                            "VALUES (?, ?, ?, ?, 'completed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                             (effect_id, request_hash, thread_id, tool, json.dumps(note, ensure_ascii=False),
-                             now, now, turn_id or "", space or "", fence.turn_at, fence.process,
-                             fence.occurrence),
+                             now, now, turn_id or "", space or "", *context),
                         )
                         return note
                 cur = conn.execute(
                     "INSERT OR IGNORE INTO tool_effects "
                     "(effect_id, request_hash, thread_id, tool, state, started_at, turn_id, space, "
-                    "turn_at, process, occurrence) VALUES (?, ?, ?, ?, 'started', ?, ?, ?, ?, ?, ?)",
-                    (effect_id, request_hash, thread_id, tool, now, turn_id or "", space or "",
-                     fence.turn_at if fence else "", fence.process if fence else _PROCESS,
-                     fence.occurrence if fence else ""),
+                    "turn_at, process, occurrence, destination, turn_uid) "
+                    "VALUES (?, ?, ?, ?, 'started', ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (effect_id, request_hash, thread_id, tool, now, turn_id or "", space or "", *context),
                 )
                 if cur.rowcount == 1:
                     return None
@@ -350,40 +407,54 @@ class _EffectJournal:
                 return result
 
     @staticmethod
-    def _held_back(
+    def _standing(
         conn: sqlite3.Connection, request_hash: str, thread_id: str, tool: str, space: str, fence: Fence,
-    ) -> dict[str, Any] | None:
-        """The answer to a call that an earlier receipt of the same request
-        stands for, or None when nothing holds it back. The newest such
-        receipt decides: done, a "not run again" note; outcome unknown, it
-        raises -- the call is never repeated by itself (§30 G), the person is
-        asked. A known failure, and an earlier note, decide nothing."""
+    ) -> Standing | None:
+        """The earlier done receipt that stands for an outside call, or None
+        when the call may run. The newest receipt that is this call's
+        request (:meth:`Fence.counts`) decides:
+
+        * outcome unknown: the person's answer decides -- "retry" runs it,
+          "done" or "skip" stands; with no answer it raises (§30 G): never
+          dispatched again by itself, the person is asked;
+        * done: it stands, unless the person said yes on the card
+          (``fence.again``) or it started a delegated job that is gone
+          (:func:`_job_stands`); a scheduled fire's stands with no one to ask;
+        * a known failure, or an earlier "not run again" note, decides nothing.
+        """
         from kazma_core.spaces.scope import OWNER_SPACE_ID
 
         spaces = ("", space) if space in ("", OWNER_SPACE_ID) else (space,)
         rows = conn.execute(
-            "SELECT state, result_json, started_at, completed_at, turn_at, process, occurrence "
-            "FROM tool_effects WHERE thread_id = ? AND request_hash = ? AND tool = ? AND space IN ("
+            "SELECT effect_id, request_hash, state, result_json, started_at, completed_at, turn_at, process, "
+            "occurrence, destination, answer FROM tool_effects WHERE thread_id = ? AND tool = ? AND space IN ("
             + ", ".join("?" for _ in spaces) + ") ORDER BY started_at DESC",
-            (thread_id, request_hash, tool, *spaces),
+            (thread_id, tool, *spaces),
         ).fetchall()
-        for state, result_json, started_at, completed_at, turn_at, process, occurrence in rows:
+        for (effect_id, row_request, state, result_json, started_at, completed_at, turn_at, process,
+             occurrence, destination, answer) in rows:
+            if not fence.counts(str(effect_id), str(row_request), request_hash, str(turn_at or ""),
+                                str(occurrence or ""), str(destination or "")):
+                continue
             result: Any = None
             if state == "completed" and result_json is not None:
                 try:
                     result = json.loads(result_json)
                 except ValueError:
                     result = None
-            unknown = not isinstance(result, dict) or bool(result.get("effect_uncertain"))
-            if fence.retries(str(turn_at or ""), unknown=unknown):
-                return None
-            if not fence.holds(str(turn_at or ""), str(process or ""), str(occurrence or "")):
-                continue
-            if unknown:
-                raise EffectUncertain(unknown_effect_note("replay"), kind="replay")
-            if result.get("is_error") or result.get("refused") or result.get("not_run_again"):
+            if not isinstance(result, dict) or result.get("effect_uncertain"):
+                if answer == "retry":
+                    return None
+                if answer not in ("done", "skip"):
+                    raise EffectUncertain(unknown_effect_note("replay"), kind="replay")
+                result = {}
+            elif result.get("is_error") or result.get("refused") or result.get("not_run_again"):
                 continue  # a known failure may be tried again; a note ran nothing
-            return _not_run_again(tool, float(completed_at or started_at or 0.0), result)
+            elif str(process or "") != fence.process and _job_stands(tool, result) is False:
+                return None  # the job it started died with its process: done again
+            standing = Standing(str(effect_id), float(completed_at or started_at or 0.0), _brief(result),
+                                scheduled=bool(fence.occurrence))
+            return None if fence.again and not standing.scheduled else standing
         return None
 
     def finish(self, effect_id: str, result: dict[str, Any]) -> None:
@@ -503,24 +574,9 @@ async def execute_operation(
 _NAMED_OPERATION = "_named_operation"
 
 
-def _person_allows(state: dict[str, Any]) -> str:
-    """What the person's latest message allows an outside call (:class:`Fence`):
-    "anew" when they asked in their own words, "retry" when they answered an
-    unknown outcome with retry, "" when they only continued ("continue",
-    "yes", "done") or nobody spoke (a resumed or scheduled turn)."""
-    from kazma_core.agent.plan_fence import latest_person_text
-    from kazma_core.agent.task_parking import effect_answer
-    from kazma_core.agent.turn_input import is_short_continuation
-
-    text = latest_person_text(state.get("messages") or []).strip()
-    if not text:
-        return ""
-    answer = effect_answer(text)
-    if answer == "retry":
-        return "retry"
-    if answer or is_short_continuation(text):
-        return ""
-    return "anew"
+#: The flag the tool worker sets on a call the person said yes to doing
+#: again (the ``already_done`` card): :class:`Fence` lets it run once.
+AGAIN = "_approved_again"
 
 
 def _running_step_kind(state: dict[str, Any]) -> str:
@@ -539,16 +595,162 @@ def _running_step_kind(state: dict[str, Any]) -> str:
     return str(step.kind or "") if step is not None else ""
 
 
-def _acts_outside(state: dict[str, Any], name: str) -> bool:
+def _acts_outside(state: dict[str, Any], name: str, arguments: Any) -> bool:
     """Whether the call may act outside (``side_effects.reach``). A command
-    is judged by the plan step it serves. Blocking (the plan's record)."""
+    is judged by its words and by the plan step it serves. Blocking (the
+    plan's record)."""
     from kazma_core.safety.side_effects import Reach, reach
 
     if state.get(_NAMED_OPERATION):
         return False
     # Only a command's reach depends on its step: read the plan for it alone.
-    step_kind = "" if reach(name) == reach(name, step_kind="external") else _running_step_kind(state)
-    return reach(name, step_kind=step_kind) == Reach.OUTSIDE
+    step_kind = "" if reach(name, arguments=arguments) == reach(
+        name, step_kind="external", arguments=arguments) else _running_step_kind(state)
+    return reach(name, step_kind=step_kind, arguments=arguments) == Reach.OUTSIDE
+
+
+def _seen_receipts(state: dict[str, Any]) -> frozenset[str]:
+    """The receipts of the calls the state the model works from holds --
+    pending, or with their result: calls the model saw (:class:`Fence`)."""
+    seen: set[str] = set()
+    for call in state.get("tool_calls_pending") or ():
+        try:
+            seen.add(_effect_identity(state, call))
+        except EffectUncertain:
+            continue
+    for cid, result in (state.get("tool_results") or {}).items():
+        if isinstance(result, dict):
+            try:
+                seen.add(_effect_identity({**state, "iteration": result.get("iteration")},
+                                          {"id": cid, "name": result.get("name")}))
+            except EffectUncertain:
+                continue
+    seen.discard("")
+    return frozenset(seen)
+
+
+def _request_of(state: dict[str, Any], name: str, arguments: dict[str, Any], *, outside: bool) -> str:
+    """The receipt's request hash. An outside call's is its normalised request
+    with no workspace (``outside_request.request_key``): it reaches outside
+    whatever folder is open. Blocking (the workspace binding)."""
+    if outside:
+        from kazma_core.agent.outside_request import request_key
+
+        return request_key(name, arguments)
+    from kazma_core.workspace.binding import resolve_active_root
+
+    root = resolve_active_root()
+    return hashlib.sha256(json.dumps(
+        {"arguments": arguments, "workspace": str(root)},
+        sort_keys=True, ensure_ascii=False, allow_nan=False,
+    ).encode()).hexdigest()
+
+
+def _fence_of(state: dict[str, Any], call: dict[str, Any], name: str, arguments: Any) -> Fence:
+    from kazma_core.agent.outside_request import destination_key
+
+    return Fence(
+        turn_at=str(state.get("created_at") or ""), process=_PROCESS,
+        occurrence=str(state.get("scheduled_occurrence") or ""),
+        destination=destination_key(name, arguments), seen=_seen_receipts(state),
+        again=bool(call.get(AGAIN)), turn_uid=str(state.get("turn_uid") or ""),
+    )
+
+
+def done_before(state: dict[str, Any], call: dict[str, Any], arguments: dict[str, Any]) -> dict[str, str] | None:
+    """For the tool worker, before any card: ``{"when", "said"}`` when an
+    earlier done outside call of the same request stands for *call* and the
+    person must say yes before it runs again (the ``already_done`` card);
+    None otherwise -- a scheduled fire's retry is held with no one to ask,
+    and an unknown outcome raises at dispatch, where the person is asked.
+    Changes nothing. Blocking."""
+    name = str(call.get("name") or "")
+    from kazma_core.safety.side_effects import is_read_only
+
+    if is_read_only(name) or call.get(AGAIN) or not _acts_outside(state, name, arguments):
+        return None
+    try:
+        identity = _effect_identity(state, call)
+    except EffectUncertain:
+        return None
+    from kazma_core.paths import tool_effects_db
+
+    path = Path(tool_effects_db(create=False))
+    if not identity or not path.exists():
+        return None
+    fence = _fence_of(state, call, name, arguments)
+    if fence.occurrence:
+        return None
+    journal = _EffectJournal(path)
+    try:
+        with closing(journal._connect()) as conn:
+            if conn.execute("SELECT 1 FROM tool_effects WHERE effect_id = ?", (identity,)).fetchone():
+                return None
+            standing = journal._standing(conn, _request_of(state, name, arguments, outside=True),
+                                         str(state.get("thread_id") or ""), name, space_of_state(state), fence)
+    except EffectUncertain:
+        return None
+    except (sqlite3.Error, OSError):
+        logger.warning("[effects] whether %s ran before could not be read; the call is checked at dispatch",
+                       name, exc_info=True)
+        return None
+    if standing is None:
+        return None
+    return {"when": _when(standing.done_at), "said": standing.brief, "receipt": standing.effect_id}
+
+
+def declined_again(tool: str, earlier: dict[str, str]) -> dict[str, Any]:
+    """The tool result when the person said no to doing it again."""
+    standing = Standing(str(earlier.get("receipt") or ""), 0.0, "")
+    out = _not_run_again(tool, standing, declined=True)
+    if earlier.get("when"):
+        out["content"] = out["content"].replace("at an earlier time", "at " + earlier["when"], 1)
+    return out
+
+
+#: Statuses of a delegated job that still stands: running, waiting or done.
+_JOB_STANDS = frozenset({"pending", "running", "paused", "completed", "cancelling", "partial", "done"})
+
+
+def _job_of(result: dict[str, Any]) -> str:
+    """The job an earlier delegation started, by its own words: a swarm
+    task's ``(id: ...)``, a research session's ``id``."""
+    content = str(result.get("content") or "")
+    try:
+        data = json.loads(content)
+    except ValueError:
+        data = None
+    if isinstance(data, dict) and (data.get("id") or data.get("session_id")):
+        return str(data.get("id") or data.get("session_id"))
+    head, sep, tail = content.partition("(id: ")
+    return tail.split(")", 1)[0].strip() if sep else ""
+
+
+def _job_stands(tool: str, result: dict[str, Any]) -> bool | None:
+    """Whether the background job an earlier *tool* call started still stands
+    (running, waiting or done in its own store); False when it was
+    interrupted, failed or is gone; None for a call that starts no job.
+    Blocking (the job's store)."""
+    if tool not in ("dispatch_swarm", "start_deep_research"):
+        return None
+    job = _job_of(result)
+    if not job:
+        return False
+    try:
+        if tool == "dispatch_swarm":
+            from kazma_core.swarm.task_store import TaskStore
+
+            task = TaskStore().get_task(job)
+            status = getattr(getattr(task, "status", None), "value", getattr(task, "status", "")) if task else ""
+        else:
+            from kazma_core.tools.research_session import get_session
+
+            session = get_session(job)
+            status = getattr(session, "status", "") if session else ""
+    except (sqlite3.Error, OSError, RuntimeError, ValueError, LookupError):
+        logger.warning("[effects] the job %s started cannot be read; it is not taken as done", tool, exc_info=True)
+        return False
+    return str(status or "").lower() in _JOB_STANDS
 
 
 def _note_host_change(name: str) -> None:
@@ -606,21 +808,11 @@ async def execute_effect(
         from kazma_core.paths import tool_effects_db
 
         journal = _EffectJournal(await asyncio.to_thread(tool_effects_db))
-        from kazma_core.workspace.binding import resolve_active_root
-
-        root = await asyncio.to_thread(resolve_active_root)
-        request_hash = hashlib.sha256(json.dumps(
-            {"arguments": arguments, "workspace": str(root)},
-            sort_keys=True, ensure_ascii=False, allow_nan=False,
-        ).encode()).hexdigest()
         # The turn id is a ContextVar: read it here, not in the worker thread.
         turn_id = current_turn_id()
-        outside = await asyncio.to_thread(_acts_outside, state, name)
-        fence = Fence(
-            turn_at=str(state.get("created_at") or ""), process=_PROCESS,
-            occurrence=str(state.get("scheduled_occurrence") or ""),
-            allows=_person_allows(state) if outside else "",
-        )
+        outside = await asyncio.to_thread(_acts_outside, state, name, arguments)
+        request_hash = await asyncio.to_thread(_request_of, state, name, arguments, outside=outside)
+        fence = _fence_of(state, call, name, arguments)
         cached = await asyncio.to_thread(
             journal.begin, identity, request_hash,
             str(state.get("thread_id") or ""), name,
@@ -690,6 +882,39 @@ def forget_thread_receipts(thread_id: str) -> int:
     from kazma_core.paths import tool_effects_db
 
     return _EffectJournal(tool_effects_db(create=False)).forget_thread(thread_id)
+
+
+def forget_turn_receipts(thread_ids: list[str], turn_uid: str) -> int:
+    """Remove the completed receipts of the forgotten turn *turn_uid* under
+    each of its chat's *thread_ids* (§15 I): what its calls returned goes
+    with it. Blocking."""
+    if not turn_uid:
+        return 0
+    from kazma_core.paths import tool_effects_db
+
+    journal = _EffectJournal(tool_effects_db(create=False))
+    return sum(journal.forget_thread(t, turn_uid=turn_uid) for t in dict.fromkeys(thread_ids) if t)
+
+
+def record_unknown_answer(thread_id: str, space: str, text: str) -> str | None:
+    """The person's answer to the unknown-outcome question -- retry, done or
+    skip, in either language (``task_parking.effect_answer``, the one reading
+    of it) -- kept on the thread's unanswered unknown receipts. Only this
+    answer lets the same outside action run again ("retry") or stand as done;
+    anything else the person says leaves it held, and the question is asked
+    again when the action is. Returns the answer kept, or None. Blocking."""
+    from kazma_core.agent.task_parking import effect_answer
+
+    decision = effect_answer(text)
+    if decision is None or not thread_id:
+        return None
+    from kazma_core.paths import tool_effects_db
+
+    kept = _EffectJournal(tool_effects_db(create=False)).answer(thread_id, space, decision)
+    if kept:
+        logger.info("[effects] thread=%s: the person answered %s for %d unknown outcome(s)",
+                    thread_id[:12], decision, kept)
+    return decision if kept else None
 
 
 def inspect_effects(

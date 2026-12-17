@@ -412,7 +412,9 @@ def _fire_turn_state(
     state: dict[str, Any] = {
         "thread_id": f"cron-{job_id}",
         "created_at": stamp,
-        "scheduled_occurrence": f"{job_id}@{due.isoformat() if due is not None else ''}",
+        # With no due time known, each fire is its own occurrence: never one
+        # shared by every fire of the job.
+        "scheduled_occurrence": f"{job_id}@{due.isoformat() if due is not None else 'fire:' + stamp}",
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": prompt},
