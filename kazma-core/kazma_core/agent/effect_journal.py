@@ -155,16 +155,19 @@ class Fence:
     (``outside_request.destination_key``), the plan task and step the turn
     drives (for a delegated job's worker: the dispatch it runs for, and its
     swarm job), the receipts the state the model works from holds
-    (:func:`_seen_receipts`), and whose call it is (*person*, stamped on its
-    receipt; *mine_only* once Spaces is enforced: only that person's earlier
-    receipts, and those that name nobody, are read against it -- and every
-    receipt against a call that names nobody)."""
+    (:func:`_seen_receipts`: *seen*, the step's pending calls with them;
+    *held*, only the calls whose results it holds -- :data:`SEEN_KEY`), and
+    whose call it is (*person*, stamped on its receipt; *mine_only* once
+    Spaces is enforced: only that person's earlier receipts, and those that
+    name nobody, are read against it -- and every receipt against a call that
+    names nobody)."""
 
     turn_at: str
     process: str
     occurrence: str = ""
     destination: str = ""
     seen: frozenset[str] = frozenset()
+    held: frozenset[str] = frozenset()
     task: str = ""
     turn_uid: str = ""
     step: str = ""
@@ -765,17 +768,20 @@ class _EffectJournal:
                 continue
             found.append(Earlier(eid, float(completed_at or started_at or 0.0), unknown, str(scope or ""),
                                  str(destination or "")))
-        if found and fence.seen:
-            # Covered: the person said "again" about it for ANOTHER call this
-            # state holds. Never for the call now running (*own*): the
-            # worker's state holds the step's calls (``tool_calls_pending``),
-            # and the answer given for this very call is what admits it --
-            # and settles an unknown outcome, and keys a re-run by the first
-            # dispatch (:meth:`begin`; the review-6 finding H1).
+        coverers = fence.held - {own}
+        if found and coverers:
+            # Covered: the person said "again" about it for ANOTHER call whose
+            # result this state holds (:data:`SEEN_KEY`) -- one that ran. Never
+            # for a call merely pending in the step (``tool_calls_pending``:
+            # it may be withheld and never run; the review-7 finding R7-1),
+            # and never for the call now running (*own*): the answer given
+            # for this very call is what admits it -- and settles an unknown
+            # outcome, and keys a re-run by the first dispatch (:meth:`begin`;
+            # the review-6 finding H1).
             marks = ", ".join("?" for _ in found)
             covered = {str(r[0]) for r in conn.execute(
                 "SELECT effect_id, for_call FROM tool_effect_answers WHERE answer = 'again' AND effect_id IN ("
-                + marks + ")", [e.effect_id for e in found]).fetchall() if str(r[1]) in fence.seen - {own}}
+                + marks + ")", [e.effect_id for e in found]).fetchall() if str(r[1]) in coverers}
             found = [e for e in found if e.effect_id not in covered]
         return found
 
@@ -1021,20 +1027,25 @@ def _acts_outside(state: dict[str, Any], name: str, arguments: Any) -> bool:
     return reach(name, step_kind=step_kind, arguments=arguments) == Reach.OUTSIDE
 
 
-def _seen_receipts(state: dict[str, Any]) -> frozenset[str]:
+def _seen_receipts(state: dict[str, Any]) -> tuple[frozenset[str], frozenset[str]]:
     """The receipts of the calls the state the model works from holds this
-    turn: those pending now, and the outside calls whose results it holds
-    (:data:`SEEN_KEY`) -- calls the model saw (:class:`Fence`). Keyed by
-    receipt, not by a provider's call id, and never cut to a window."""
-    seen: set[str] = set()
+    turn (:class:`Fence`), keyed by receipt -- not by a provider's call id --
+    and never cut to a window: ``(seen, held)``. *seen*: the step's calls
+    pending now and the outside calls whose results it holds -- calls the
+    model made itself, never read as repeating one another. *held*: only the
+    latter (:data:`SEEN_KEY`), the calls that ran -- the only ones whose
+    card answer may cover an earlier receipt (the review-7 finding R7-1)."""
+    pending: set[str] = set()
     for call in state.get("tool_calls_pending") or ():
         if isinstance(call, dict) and call.get("id"):
-            seen.add(_effect_identity(state, call))
-    held = state.get(SEEN_KEY)
-    if isinstance(held, dict) and str(held.get("turn") or "") == str(state.get("created_at") or ""):
-        seen.update(str(i) for i in held.get("ids") or () if i)
-    seen.discard("")
-    return frozenset(seen)
+            pending.add(_effect_identity(state, call))
+    held: set[str] = set()
+    kept = state.get(SEEN_KEY)
+    if isinstance(kept, dict) and str(kept.get("turn") or "") == str(state.get("created_at") or ""):
+        held.update(str(i) for i in kept.get("ids") or () if i)
+    held.discard("")
+    pending.discard("")
+    return frozenset(pending | held), frozenset(held)
 
 
 def _note_seen(state: dict[str, Any], identity: str) -> None:
@@ -1085,10 +1096,11 @@ def _fence_of(state: dict[str, Any], name: str, arguments: Any, *, outside: bool
         task = scope
     elif outside:
         task, step, _kind = _plan_of(state)
+    seen, held = _seen_receipts(state)
     return Fence(
         turn_at=str(state.get("created_at") or ""), process=_PROCESS,
         occurrence=str(state.get("scheduled_occurrence") or ""), destination=destination,
-        seen=_seen_receipts(state), task=task, turn_uid=str(state.get("turn_uid") or ""),
+        seen=seen, held=held, task=task, turn_uid=str(state.get("turn_uid") or ""),
         step=step, job=str(state.get(EFFECT_JOB_KEY) or "") if scope else "",
         person=str(bound_asker() or ""), mine_only=spaces_enforced(),
     )
@@ -1384,7 +1396,14 @@ def checkpoint_has_effect(values: dict[str, Any], receipt: str) -> bool:
 async def execute_effect(
     executor: Any, state: dict[str, Any], call: dict[str, Any], arguments: dict[str, Any],
 ) -> dict[str, Any]:
-    """Dispatch reads normally; fence checkpoint replays of mutating tools."""
+    """Dispatch reads normally; fence checkpoint replays of mutating tools.
+
+    Whatever a store can raise before admission (``store_errors``, and a
+    lookup that finds nothing) -- the receipts, the plan read strictly for a
+    command's reach and step -- withholds the call: :class:`EffectUncertain`
+    ``withheld``, never an untyped crash of the tool node (the review-7
+    finding R7-3)."""
+    from kazma_core.db.pg_helpers import store_errors
     from kazma_core.safety.side_effects import is_read_only
 
     name = str(call.get("name") or "")
@@ -1419,7 +1438,9 @@ async def execute_effect(
         )
     except EffectUncertain as exc:
         raise exc.for_call(name, arguments)
-    except (sqlite3.Error, OSError, TypeError, ValueError, OverflowError) as exc:
+    except (*store_errors(), LookupError, OverflowError) as exc:
+        logger.warning("[effects] %s withheld: its receipt or the plan it serves could not be read", name,
+                       exc_info=True)
         raise EffectUncertain("The effect receipt is unavailable; dispatch was withheld.",
                               kind="withheld").for_call(name, arguments) from exc
     watched = watched_effects.get()
