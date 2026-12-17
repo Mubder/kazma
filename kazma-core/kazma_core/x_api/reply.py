@@ -1153,9 +1153,9 @@ async def _withdrawn(store: Any, summon_id: str, text: str, facts: dict[str, Any
     from kazma_core.x_api.consent import knows_recipient, opts_out, reply_hold
     from kazma_core.x_api.governance import REASONS
 
-    if _is_mention(summon_id) and opts_out(text):
-        if await asyncio.to_thread(knows_recipient, facts):
-            await asyncio.to_thread(store.suppress, facts["recipient"])
+    if _is_mention(summon_id) and opts_out(text) and (
+            not await asyncio.to_thread(knows_recipient, facts)
+            or await asyncio.to_thread(store.suppress, facts["recipient"], mention_id=summon_id)):
         return REASONS["opt_out"]
     held = await asyncio.to_thread(reply_hold, facts, automatic=False)
     return held if held == REASONS["opt_out"] else ""
@@ -1652,7 +1652,7 @@ async def _learn_recipient(store: Any, rec: Any) -> None:
         if str(post.get("id") or "") != target or not facts["recipient"]:
             return
         if _is_mention(rec.summon_id) and opts_out(source_text(post)):
-            await asyncio.to_thread(store.suppress, facts["recipient"])
+            await asyncio.to_thread(store.suppress, facts["recipient"], mention_id=target)
     if facts != rec.recipient:
         await asyncio.to_thread(store.keep_recipient, rec.summon_id, facts)
 
@@ -1696,6 +1696,12 @@ async def approve_summon(summon_id: str, *, approval_token: str = "", actor: str
         return SummonResult(False, "failed", reason=hold, parent_id=rec.parent_id, summon_id=summon_id)
 
     await _learn_recipient(store, rec)
+    from kazma_core.x_api.consent import reading_hold
+
+    hold = await asyncio.to_thread(reading_hold)
+    if hold:
+        # Asked here too, so the draft keeps waiting instead of failing.
+        return SummonResult(False, "failed", reason=hold, parent_id=rec.parent_id, summon_id=summon_id)
     if not await asyncio.to_thread(store.claim_approval, summon_id, expected_updated_at=rec.updated_at, expected_revision=rec.revision, actor=actor):
         return SummonResult(False, "skipped", reason="approval changed or another action claimed it",
                             parent_id=rec.parent_id, summon_id=summon_id)

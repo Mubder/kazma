@@ -516,7 +516,7 @@ async def test_the_daily_budget_stops_a_flood_of_fresh_mentions(x, model, monkey
     ({"id": "not an id"}, None),
 ])
 def test_when_a_mention_was_written(post, second):
-    assert mentions_fire._written_at(post) == (second if second is None else pytest.approx(second, abs=1))
+    assert mentions_fire.written_at(post) == (second if second is None else pytest.approx(second, abs=1))
 
 
 def test_the_page_says_why_in_both_languages_and_settings_says_it_before_the_switch():

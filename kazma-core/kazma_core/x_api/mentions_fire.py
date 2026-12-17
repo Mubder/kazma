@@ -45,6 +45,7 @@ __all__ = [
     "ensure_mentions_loop",
     "get_mentions_task",
     "poll_once",
+    "read_the_rest",
 ]
 
 _loop_task: asyncio.Task | None = None
@@ -342,12 +343,15 @@ def _snowflake_start_time(tweet_id: str, *, later_s: int = 0) -> str:
     return datetime.fromtimestamp(ms / 1000 + later_s, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+#: Polls one press of "Read the rest now" may take: 800 mentions at X's
+#: smaller page size are 11.
+_REST_POLLS = 12
 #: How far before the first read a mention may have been written and still be
 #: answered: whoever switches replies on does not expect them under old posts.
 _FIRST_READ_ANSWERS_S = 86400.0
 
 
-def _written_at(tweet: dict[str, Any]) -> float | None:
+def written_at(tweet: dict[str, Any]) -> float | None:
     """When X says a post was written, else the time in its id, else None (ids
     from before November 2010 hold no time)."""
     try:
@@ -361,9 +365,9 @@ def _written_at(tweet: dict[str, Any]) -> float | None:
 
 def _read_people(
     store: Any, tweets: list[dict[str, Any]], *, account_id: str, handle: str,
-) -> tuple[dict[str, dict[str, Any]], set[str]]:
-    """Who wrote each mention, and the mentions of people who asked for replies
-    to stop, in this batch or before it.
+) -> tuple[dict[str, dict[str, Any]], set[str], set[str]]:
+    """Who wrote each mention, the mentions of people who asked for replies to
+    stop, in this batch or before it, and of those the ones that ask it.
 
     The whole batch is read for withdrawals before any trigger, classifier,
     draft or send: a later STOP must protect even an earlier pending question.
@@ -372,16 +376,16 @@ def _read_people(
     from kazma_core.x_api.consent import mention_facts, opts_out
     from kazma_core.x_api.context import source_text
 
-    people, stopped = {}, set()
+    people, stopped, asking = {}, set(), set()
     for tweet in tweets:
         tid = str(tweet.get("id") or "")
         people[tid] = who = mention_facts(tweet, account_id=account_id, handle=handle)
         if opts_out(source_text(tweet)):
             stopped.add(tid)
-            if who["recipient"]:
-                store.suppress(who["recipient"])
+            if who["recipient"] and store.suppress(who["recipient"], mention_id=tid):
+                asking.add(tid)
     gone = {key for key in {who["recipient"] for who in people.values()} if key and store.is_suppressed(key)}
-    return people, stopped | {tid for tid, who in people.items() if who["recipient"] in gone}
+    return people, stopped | {tid for tid, who in people.items() if who["recipient"] in gone}, asking
 
 
 def _leave_unanswered(
@@ -396,7 +400,7 @@ def _leave_unanswered(
 
     old = []
     for tweet in tweets:
-        tid, written = str(tweet.get("id") or ""), _written_at(tweet)
+        tid, written = str(tweet.get("id") or ""), written_at(tweet)
         name = str((users.get(str(tweet.get("author_id") or "")) or {}).get("username") or "").lower()
         if tid and tid not in but_not and written is not None and written < before and name != my_handle:
             old.append((tid, name, source_text(tweet), people[tid]))
@@ -650,6 +654,7 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
     stored_since = await asyncio.to_thread(store.get_since_id, account_id=uid)
     since_id = "" if ignore_cursor else stored_since
     until, top = await asyncio.to_thread(store.unread_mentions, account_id=uid)
+    place = (stored_since, until, top)
     going_on = bool(until) and not ignore_cursor
     pages = 0
     try:
@@ -676,23 +681,31 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
     await _read_usage(client)
 
     async def _save_place() -> None:
-        """The cursor moves only over mentions that were read."""
+        """The cursor moves only over mentions that were read. A poll that ran
+        beside this one and got further keeps its place."""
         if _id_key(low) > _id_key(stored_since):
             logger.info("[x-mentions] more mentions than one poll reads; the next poll goes on below %s", low)
-            await asyncio.to_thread(store.set_unread_mentions, low, high, account_id=uid)
+            await asyncio.to_thread(store.move_mentions, account_id=uid, was=place, to=(stored_since, low, high))
         elif until or high != stored_since:
-            await asyncio.to_thread(store.set_since_id, high, account_id=uid)
+            await asyncio.to_thread(store.move_mentions, account_id=uid, was=place, to=(high, "", ""))
 
-    # Mentions nobody has read yet may hold a withdrawal, so nothing is
-    # published without a person while some are left.
-    unread = going_on or _id_key(low) > _id_key(stored_since)
-    if not ignore_cursor:
-        _note_quiet_poll(found_new=bool(tweets) or unread)
     # With no cursor yet, this poll and the next ones work down all the
     # mentions X still has. Old ones are read for withdrawals, not answered.
     answers_from = 0.0
     if not stored_since:
         answers_from = await asyncio.to_thread(store.first_read_at, account_id=uid) - _FIRST_READ_ANSWERS_S
+    # Mentions nobody has read yet may hold a withdrawal, so nothing is
+    # published without a person while some are left.
+    unread = going_on or _id_key(low) > _id_key(stored_since)
+    if unread and not until:
+        # Said before any draft is made: an approval waits for the rest too
+        # (consent.reading_hold). Until this poll ends, all of it counts as
+        # unread, so one that dies here is read again.
+        above = str(int(high) + 1)
+        if await asyncio.to_thread(store.move_mentions, account_id=uid, was=place, to=(stored_since, above, above)):
+            place = (stored_since, above, above)
+    if not ignore_cursor:
+        _note_quiet_poll(found_new=bool(tweets) or unread)
     if not tweets:
         if not ignore_cursor:  # an empty Refresh read nothing
             await _save_place()
@@ -708,9 +721,10 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
     results: list[dict[str, Any]] = []
 
     from kazma_core.x_api.context import source_text
+    from kazma_core.x_api.governance import REASONS
     from kazma_core.x_api.stance import MODE_AUTO, MODE_DRAFT
 
-    facts_by_id, stopped = await asyncio.to_thread(
+    facts_by_id, stopped, asking = await asyncio.to_thread(
         _read_people, store, tweets, account_id=uid, handle=my_handle)
     read = len(tweets)
     if answers_from:
@@ -740,6 +754,7 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
             results.append({"mention": tid, "action": "skipped", "reason": reason})
             if not persist:
                 return
+            kept = REASONS["opt_out"] if tid in asking else reason
             if await asyncio.to_thread(store.seen, tid):
                 return
             claimed = await asyncio.to_thread(
@@ -750,13 +765,15 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
                 )
             )
             if claimed:
-                await asyncio.to_thread(store.mark_skipped, tid, reason)
+                await asyncio.to_thread(store.mark_skipped, tid, kept)
 
         if summoner and summoner == my_handle:
             await _skip("own tweet", persist=False)
             continue
         if tid in stopped:
-            await _skip("recipient opted out", persist=False)
+            # The mention that asks is kept, so the person who looks at it can
+            # tell what was read as a request to stop, and undo a mistake.
+            await _skip("recipient opted out", persist=tid in asking)
             continue
         if cfg.trigger and cfg.trigger not in text.lower():
             await _skip("trigger phrase absent")
@@ -912,6 +929,8 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
         row = result.to_dict()
         row["mention"] = tid
         results.append(row)
+        if unread:
+            await asyncio.to_thread(store.still_reading, account_id=uid)
 
         if result.action == "awaiting_approval":
             _notify_draft(result, parent_handle=parent_handle, summoner=summoner)
@@ -925,6 +944,22 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
         read, len(acted), len(results) - len(acted), high,
     )
     return results
+
+
+async def read_the_rest(cfg: Any = None) -> bool:
+    """Read the mentions earlier polls left unread, one poll after another
+    (X keeps 800). Whether all of them are read now. A person asks for this
+    when polling stopped half way (``POST /api/x/reply/read-rest``)."""
+    from kazma_core.x_api.config import get_x_config
+    from kazma_core.x_api.reply_store import get_reply_store
+
+    store = await asyncio.to_thread(get_reply_store)
+    account = (await asyncio.to_thread(get_x_config)).account_id
+    for _ in range(_REST_POLLS):
+        if not account or await asyncio.to_thread(store.unread_for, account_id=account) is None:
+            return bool(account)
+        await poll_once(cfg=cfg)
+    return await asyncio.to_thread(store.unread_for, account_id=account) is None
 
 
 def _notify_draft(result: Any, *, parent_handle: str, summoner: str) -> None:

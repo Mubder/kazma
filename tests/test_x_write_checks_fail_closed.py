@@ -175,7 +175,7 @@ def _record(**changes):
 def test_the_last_look_passes_an_approved_reply_and_refuses_a_missing_or_damaged_one(account, monkeypatch):
     row = _claimed(origin="reply", metadata={"summon_id": "9", "approval_actor": "owner"})
     stored = {"9": _record()}
-    replies = SimpleNamespace(get=stored.get, is_suppressed=lambda key: False)
+    replies = SimpleNamespace(get=stored.get, is_suppressed=lambda key: False, unread_for=lambda **_: None)
     monkeypatch.setattr("kazma_core.x_api.reply_store.get_reply_store", lambda: replies)
     monkeypatch.setattr("kazma_core.x_api.approval.binding_hold", lambda basis: "")
     assert _last_look(row) == ""
@@ -259,7 +259,7 @@ UNKNOWN = gov.REASONS["permission_unknown"]
 def permitted(account, monkeypatch):
     """Everything an automatic reply needs, so a refusal below has one cause."""
     _save_policy(gov.Policy(permission_account="101", permission_at=1, disclosure_confirmed=True).model_dump())
-    replies = SimpleNamespace(is_suppressed=lambda key: False)
+    replies = SimpleNamespace(is_suppressed=lambda key: False, unread_for=lambda **_: None)
     monkeypatch.setattr("kazma_core.x_api.reply_store.get_reply_store", lambda: replies)
     assert consent.reply_hold(ALLOWED, automatic=True) == ""
     return replies
@@ -267,8 +267,9 @@ def permitted(account, monkeypatch):
 
 @pytest.mark.parametrize("automatic", [True, False])
 @pytest.mark.parametrize("error", STORE_FAILURES, ids=lambda e: type(e).__name__)
-def test_an_opt_out_list_that_cannot_be_read_refuses(permitted, monkeypatch, error, automatic):
-    monkeypatch.setattr(permitted, "is_suppressed", _raises(error))
+@pytest.mark.parametrize("read", ["is_suppressed", "unread_for"])
+def test_an_opt_out_list_that_cannot_be_read_refuses(permitted, monkeypatch, error, automatic, read):
+    monkeypatch.setattr(permitted, read, _raises(error))
     assert consent.reply_hold(ALLOWED, automatic=automatic) == UNKNOWN
 
 

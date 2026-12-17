@@ -395,6 +395,41 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "x_studio.case_high": {"en": "High priority", "ar": "أولوية عالية"},
     "x_studio.case_normal": {"en": "Standard priority", "ar": "أولوية عادية"},
     "x_studio.case_due": {"en": "Due", "ar": "الموعد"},
+    "x_studio.reading": {
+        "ar": "ما زال كاظمه يقرأ إشارات أقدم، فربما طلب أحد إيقاف الردود. يمكن اعتماد الردود بعد أن ينتهي.",
+        "en": "Kazma is still reading older mentions, in case someone asked to stop. Replies can be approved once it has finished.",
+    },
+    "x_studio.reading_stopped": {
+        "ar": "توقف كاظمه عن قراءة الإشارات الأقدم منذ أكثر من ساعة. لا يمكن اعتماد الردود حتى تُقرأ.",
+        "en": "Kazma stopped reading older mentions over an hour ago. Replies cannot be approved until they are read.",
+    },
+    "x_studio.read_rest": {"en": "Read the rest now", "ar": "اقرأ الباقي الآن"},
+    "x_studio.read_rest_left": {
+        "ar": "بقيت إشارات لم تُقرأ. اختر «اقرأ الباقي الآن» مرة أخرى.",
+        "en": "Some mentions are still unread. Choose Read the rest now again.",
+    },
+    "x_studio.opt_out_title": {"en": "@{who} asked for replies to stop.", "ar": "طلب ‎@{who}‎ إيقاف الردود."},
+    "x_studio.opt_out_words_gone": {"en": "The words are no longer kept.", "ar": "لم تعد الكلمات محفوظة."},
+    "x_studio.opt_out_lift": {"en": "Allow replies again", "ar": "السماح بالرد مجددًا"},
+    "x_studio.opt_out_why": {"en": "Why allow replies again?", "ar": "لماذا تسمح بالرد مجددًا؟"},
+    "x_studio.opt_out_why_misread": {"en": "These words did not ask to stop", "ar": "هذه الكلمات لم تكن طلبًا للإيقاف"},
+    "x_studio.opt_out_why_asked_again": {"en": "They asked to hear from us again", "ar": "طلب الشخص أن نرد عليه من جديد"},
+    "x_studio.opt_out_confirm": {"en": "Allow replies to @{who} again?", "ar": "السماح بالرد على ‎@{who}‎ مجددًا؟"},
+    "x_studio.opt_out_warning": {
+        "ar": "من طلب الإيقاف لا يُسمح بالرد عليه، إلا إذا طلب ذلك من جديد أو لم تكن كلماته تعني الإيقاف. "
+              "هذا لا يرسل شيئًا، وأي مسودة معلّقة تبقى بحاجة إلى اعتمادك.",
+        "en": "Do not let a person who asked to stop back in, unless they asked again or their words did not mean that. "
+              "This sends nothing, and a held draft still needs your approval.",
+    },
+    "x_studio.opt_out_done": {"en": "Replies to this person are allowed again.", "ar": "سُمح بالرد على هذا الشخص مجددًا."},
+    "x_studio.opt_out_changed": {
+        "ar": "تغيّر الوضع: رفع شخص آخر الإيقاف، أو طلبه الشخص مرة أخرى. راجع المحادثة.",
+        "en": "This changed: someone else already allowed replies, or the person asked to stop again. Look at it again.",
+    },
+    "x_studio.opt_out_lifted": {
+        "ar": "سمح {who} بالرد على هذا الشخص مجددًا، {when}. السبب: {why}.",
+        "en": "{who} allowed replies to this person again, {when}. Reason: {why}.",
+    },
     "x_studio.take_case": {"en": "Assign to me", "ar": "إسناد إليّ"},
     "x_studio.resolve": {"en": "Resolve case", "ar": "إغلاق الحالة"},
     "x_studio.resolved": {"en": "Resolved", "ar": "تم الحل"},

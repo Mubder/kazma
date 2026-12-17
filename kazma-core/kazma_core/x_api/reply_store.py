@@ -34,6 +34,8 @@ from kazma_core.x_api.ownership import x_tenant_id
 logger = logging.getLogger(__name__)
 
 ReviewIssue = Literal["", "language", "tone", "facts"]
+#: Why an administrator let a person back in after an opt-out.
+LiftReason = Literal["misread", "asked_again"]
 
 __all__ = [
     "ReplyRecord",
@@ -129,6 +131,20 @@ CREATE TABLE IF NOT EXISTS x_reply_opt_outs (
     created_at REAL NOT NULL,
     PRIMARY KEY (tenant_id, recipient)
 );
+-- What happened to each opt-out: the mention that asked, and who lifted it,
+-- when and why. x_reply_opt_outs says how it stands now. The words asked with
+-- stay in the mention's own conversation and expire with it.
+CREATE TABLE IF NOT EXISTS x_reply_opt_out_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tenant_id TEXT NOT NULL,
+    recipient TEXT NOT NULL,
+    event TEXT NOT NULL,
+    at REAL NOT NULL,
+    mention_id TEXT NOT NULL DEFAULT '',
+    actor TEXT NOT NULL DEFAULT '',
+    why TEXT NOT NULL DEFAULT '',
+    UNIQUE (tenant_id, recipient, event, at, mention_id)
+);
 CREATE TABLE IF NOT EXISTS x_thread_permissions (
     tenant_id TEXT NOT NULL,
     conversation_id TEXT NOT NULL,
@@ -146,6 +162,10 @@ def _json_object(raw: Any) -> dict[str, Any]:
     except (ValueError, TypeError):
         return {}
     return value if isinstance(value, dict) else {}
+
+
+def _is_recipient(key: Any) -> bool:
+    return isinstance(key, str) and len(key) == 64 and all(c in "0123456789abcdef" for c in key)
 
 
 class ReplyRecord:
@@ -854,15 +874,82 @@ class XReplyStore:
     def close_conversation(self, conversation_id: str, *, closed_by: str = "") -> None:
         self.set_thread_permission(conversation_id, state="closed", actor=closed_by, reopen=True)
 
-    def suppress(self, recipient: str) -> None:
-        """Persist an account-bound opt-out without retaining the request text."""
+    def suppress(self, recipient: str, *, mention_id: str = "") -> bool:
+        """Persist an account-bound opt-out without retaining the request text.
+
+        *mention_id* names the mention that asked. One that was already counted
+        and then lifted is not counted again when it is read again (a Refresh,
+        a restored cursor): False then. Any other request counts at once.
+        """
         from contextlib import closing
 
-        if len(recipient) != 64 or any(c not in "0123456789abcdef" for c in recipient):
+        if not _is_recipient(recipient):
             raise ValueError("Missing X recipient identity.")
+        tenant = x_tenant_id()
         with self._lock, closing(self._connect()) as conn, conn:
-            conn.execute("INSERT INTO x_reply_opt_outs VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
-                         (x_tenant_id(), recipient, time.time()))
+            conn.execute("BEGIN IMMEDIATE")
+            now = self._next_opt_out_time(conn, tenant, recipient)
+            asked = conn.execute("SELECT at FROM x_reply_opt_out_events WHERE tenant_id = ? AND recipient = ? "
+                                 "AND event = 'asked' AND mention_id = ?", (tenant, recipient, mention_id)).fetchone()
+            if mention_id and asked:
+                return conn.execute("SELECT 1 FROM x_reply_opt_outs WHERE tenant_id = ? AND recipient = ?",
+                                    (tenant, recipient)).fetchone() is not None
+            conn.execute("INSERT INTO x_reply_opt_outs (tenant_id, recipient, created_at) VALUES (?, ?, ?) "
+                         "ON CONFLICT(tenant_id, recipient) DO UPDATE SET created_at = excluded.created_at",
+                         (tenant, recipient, now))
+            conn.execute("INSERT OR IGNORE INTO x_reply_opt_out_events (tenant_id, recipient, event, at, mention_id) "
+                         "VALUES (?, ?, 'asked', ?, ?)", (tenant, recipient, now, mention_id))
+            return True
+
+    @staticmethod
+    def _next_opt_out_time(conn: sqlite3.Connection, tenant: str, recipient: str) -> float:
+        """Now, and later than anything recorded for this person: a restore
+        decides by what happened last."""
+        last = conn.execute("SELECT MAX(at) FROM x_reply_opt_out_events WHERE tenant_id = ? AND recipient = ?",
+                            (tenant, recipient)).fetchone()[0]
+        return max(time.time(), float(last or 0) + 0.001)
+
+    def lift_opt_out(self, recipient: str, *, seen_at: float, actor: str, why: LiftReason) -> bool:
+        """Undo the opt-out recorded at *seen_at*, as a person decided, and keep
+        who did it, when and why. False when it is not there any more, or the
+        person asked again since: nobody has looked at that request yet."""
+        from contextlib import closing
+
+        if why not in get_args(LiftReason) or not actor:
+            raise ValueError("Lifting an opt-out needs a person and their reason.")
+        tenant = x_tenant_id()
+        with self._lock, closing(self._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            gone = conn.execute("DELETE FROM x_reply_opt_outs WHERE tenant_id = ? AND recipient = ? AND created_at = ?",
+                                (tenant, recipient, seen_at)).rowcount
+            if gone:
+                conn.execute("INSERT INTO x_reply_opt_out_events (tenant_id, recipient, event, at, actor, why) "
+                             "VALUES (?, ?, 'lifted', ?, ?, ?)",
+                             (tenant, recipient, self._next_opt_out_time(conn, tenant, recipient), actor[:200], why))
+            return bool(gone)
+
+    def opt_outs(self, recipients: set[str]) -> dict[str, dict[str, Any]]:
+        """How each of these people stands, for those who ever asked: ``state``
+        (``asked`` or ``lifted``), ``at``, and the words of the last request
+        (empty once its conversation expired) or who lifted it and why."""
+        from contextlib import closing
+
+        tenant, found = x_tenant_id(), {}
+        with self._lock, closing(self._connect()) as conn:
+            for key in recipients:
+                now = conn.execute("SELECT created_at FROM x_reply_opt_outs WHERE tenant_id = ? AND recipient = ?",
+                                   (tenant, key)).fetchone()
+                last = {row["event"]: dict(row) for row in conn.execute(
+                    "SELECT e.*, COALESCE(r.summon_text, '') AS words FROM x_reply_opt_out_events e "
+                    "LEFT JOIN x_replies r ON r.tenant_id = e.tenant_id AND r.summon_id = e.mention_id "
+                    "WHERE e.tenant_id = ? AND e.recipient = ? ORDER BY e.at, e.id", (tenant, key))}
+                asked, lifted = last.get("asked", {}), last.get("lifted")
+                if now:
+                    found[key] = {"state": "asked", "at": now["created_at"], "words": asked.get("words", ""),
+                                  "mention_id": asked.get("mention_id", "")}
+                elif lifted:
+                    found[key] = {"state": "lifted", "at": lifted["at"], "actor": lifted["actor"], "why": lifted["why"]}
+        return found
 
     def is_suppressed(self, recipient: str) -> bool:
         from contextlib import closing
@@ -870,7 +957,6 @@ class XReplyStore:
         with self._lock, closing(self._connect()) as conn:
             return conn.execute("SELECT 1 FROM x_reply_opt_outs WHERE tenant_id = ? AND recipient = ?",
                                 (x_tenant_id(), recipient)).fetchone() is not None
-        return
 
     def set_thread_permission(self, conversation_id: str, *, state: str, actor: str, reopen: bool = False) -> None:
         """Persist trusted authority; re-reading an old open post cannot undo close."""
@@ -1022,24 +1108,8 @@ class XReplyStore:
 
     def set_since_id(self, since_id: str, *, account_id: str = "") -> None:
         sid = str(since_id or "").strip()
-        if not sid:
-            return
-        with self._lock:
-            conn = self._connect()
-            try:
-                conn.execute(
-                    """INSERT INTO x_mentions_cursor (k, since_id, updated_at)
-                       VALUES (?, ?, ?)
-                       ON CONFLICT(k) DO UPDATE SET since_id = excluded.since_id,
-                                                    until_id = '', top_id = '',
-                                                    updated_at = excluded.updated_at""",
-                    (self._cursor_key(account_id), sid, time.time()),
-                )
-                conn.commit()
-            finally:
-                if conn.in_transaction:
-                    conn.rollback()
-                conn.close()
+        if sid:
+            self._move_mentions(account_id, None, (sid, "", ""))
 
     def first_read_at(self, *, account_id: str) -> float:
         """When this account's mentions were first read: now, the first time."""
@@ -1064,13 +1134,44 @@ class XReplyStore:
 
     def set_unread_mentions(self, until_id: str, top_id: str, *, account_id: str) -> None:
         """A poll stopped early. The cursor itself stays where it was."""
+        self._move_mentions(account_id, None, (self.get_since_id(account_id=account_id), str(until_id), str(top_id)))
+
+    def _move_mentions(self, account_id: str, was: tuple[str, str, str] | None, to: tuple[str, str, str]) -> bool:
+        """Store how far an account's mentions were read: ``(since_id, until_id,
+        top_id)``. With *was*, only if they still stand there."""
         from contextlib import closing
 
         with self._lock, closing(self._connect()) as conn, conn:
-            conn.execute("INSERT INTO x_mentions_cursor (k, until_id, top_id, updated_at) VALUES (?, ?, ?, ?) "
-                         "ON CONFLICT(k) DO UPDATE SET until_id = excluded.until_id, top_id = excluded.top_id, "
-                         "updated_at = excluded.updated_at",
-                         (self._cursor_key(account_id), str(until_id), str(top_id), time.time()))
+            return conn.execute(
+                "INSERT INTO x_mentions_cursor (k, since_id, until_id, top_id, updated_at) VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(k) DO UPDATE SET since_id = excluded.since_id, until_id = excluded.until_id, "
+                "top_id = excluded.top_id, updated_at = excluded.updated_at "
+                "WHERE ? IS NULL OR (since_id = ? AND until_id = ? AND top_id = ?)",
+                (self._cursor_key(account_id), *to, time.time(), None if was is None else 1, *(was or ("", "", ""))),
+            ).rowcount == 1
+
+    def move_mentions(self, *, account_id: str, was: tuple[str, str, str], to: tuple[str, str, str]) -> bool:
+        """The same for a poll that began at *was*. False when another poll
+        moved meanwhile: its place stands, and nothing either read is lost."""
+        return self._move_mentions(account_id, was, to)
+
+    def unread_for(self, *, account_id: str) -> float | None:
+        """Seconds since older mentions that are still unread were last worked
+        on; None when all of them were read."""
+        from contextlib import closing
+
+        with self._lock, closing(self._connect()) as conn:
+            row = conn.execute("SELECT updated_at FROM x_mentions_cursor WHERE k = ? AND until_id <> ''",
+                               (self._cursor_key(account_id),)).fetchone()
+            return max(0.0, time.time() - float(row["updated_at"])) if row else None
+
+    def still_reading(self, *, account_id: str) -> None:
+        """A poll with mentions left unread is at work (drafting takes a while)."""
+        from contextlib import closing
+
+        with self._lock, closing(self._connect()) as conn, conn:
+            conn.execute("UPDATE x_mentions_cursor SET updated_at = ? WHERE k = ? AND until_id <> ''",
+                         (time.time(), self._cursor_key(account_id)))
 
 
 def _mention_recency_key(rec: ReplyRecord) -> tuple[int, int]:
@@ -1093,6 +1194,10 @@ def keep_reply_protections(installed: Path, current: Path) -> int:
     reply the backup still held as unconfirmed, or as a draft, was resolved
     since. A post the older copy confirmed stays one. Anything it holds that
     has not expired here is left as it is.
+
+    For each person the last thing that happened decides, wherever it was
+    recorded: an opt-out lifted since the copy stays lifted, one asked since
+    stays asked.
     """
     from contextlib import closing
 
@@ -1108,19 +1213,29 @@ def keep_reply_protections(installed: Path, current: Path) -> int:
         columns = {r[1] for r in source.execute("PRAGMA table_info(x_replies)")}
         expired = "retired_at" in columns and source.execute(
             "SELECT 1 FROM x_replies WHERE retired_at IS NOT NULL LIMIT 1").fetchone()
-        if not expired and not source.execute("SELECT 1 FROM x_reply_opt_outs LIMIT 1").fetchone():
+        events = source.execute("SELECT tenant_id, recipient, event, at, mention_id, actor, why "
+                                "FROM x_reply_opt_out_events ORDER BY id").fetchall() if source.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='x_reply_opt_out_events'").fetchone() else []
+        if not expired and not events and not source.execute("SELECT 1 FROM x_reply_opt_outs LIMIT 1").fetchone():
             return 0
         target = XReplyStore(installed)
         with closing(target._connect()) as conn:
             with conn:
                 conn.execute("BEGIN IMMEDIATE")
-                for tenant, key, created in source.execute("SELECT tenant_id, recipient, created_at FROM x_reply_opt_outs"):
-                    if (not tenant or not isinstance(key, str) or len(key) != 64
-                            or any(c not in "0123456789abcdef" for c in key)):
-                        raise ValueError("An X suppression record cannot be verified.")
-                    conn.execute("INSERT INTO x_reply_opt_outs(tenant_id,recipient,created_at) VALUES(?,?,?) "
-                                 "ON CONFLICT(tenant_id,recipient) DO NOTHING", (tenant, key, created))
-                count = conn.total_changes
+                before = {tuple(row) for row in conn.execute("SELECT tenant_id, recipient FROM x_reply_opt_outs")}
+                opt_outs = source.execute("SELECT tenant_id, recipient, created_at FROM x_reply_opt_outs").fetchall()
+                if any(not row[0] or not _is_recipient(row[1]) for row in [*opt_outs, *events]):
+                    raise ValueError("An X suppression record cannot be verified.")
+                conn.executemany("INSERT OR IGNORE INTO x_reply_opt_out_events(tenant_id,recipient,event,at,"
+                                 "mention_id,actor,why) VALUES(?,?,?,?,?,?,?)", [tuple(row) for row in events])
+                conn.executemany("INSERT INTO x_reply_opt_outs(tenant_id,recipient,created_at) VALUES(?,?,?) "
+                                 "ON CONFLICT(tenant_id,recipient) DO UPDATE SET "
+                                 "created_at=MAX(created_at,excluded.created_at)", [tuple(row) for row in opt_outs])
+                conn.execute("DELETE FROM x_reply_opt_outs WHERE EXISTS (SELECT 1 FROM x_reply_opt_out_events e "
+                             "WHERE e.tenant_id=x_reply_opt_outs.tenant_id AND e.recipient=x_reply_opt_outs.recipient "
+                             "AND e.event='lifted' AND e.at>x_reply_opt_outs.created_at)")
+                after = {tuple(row) for row in conn.execute("SELECT tenant_id, recipient FROM x_reply_opt_outs")}
+                count = len(before ^ after)
                 if expired:
                     for tenant, ident, at, *final in source.execute(
                             "SELECT tenant_id, summon_id, retired_at, status, publish_outcome, tweet_id, "

@@ -237,6 +237,37 @@ const deferred = () => {
     }
   }
   document.documentElement.lang = "en";
+  // An opt-out is undone only after its words were shown and a reason chosen.
+  global.kazmaInstallSettings = () => true;
+  const optedOut = {summon_id: "9", liftWhy: "", opt_out: {state: "asked", at: 12.5, said_at: 10, person: "sam",
+    words: "stop the clock", may_lift: true}};
+  for (const [status, kind] of [[200, "success"], [409, "error"]]) {
+    const sent = [];
+    let asked = null;
+    page = Object.assign(xStudioPage(), {loadConversations: async () => {}, convWhen: at => "at " + at});
+    page._mutating = async (method, url, body) => { sent.push([method, url, body]); return {...response({ok: status === 200}, status === 200), status}; };
+    global.kazmaConfirm = async options => { asked = options; return false; };
+    await page.liftOptOut(optedOut);
+    assert.equal(asked, null);  // no reason yet: nothing is asked
+    optedOut.liftWhy = "misread";
+    await page.liftOptOut(optedOut);
+    assert(asked.message.includes("stop the clock") && asked.message.includes("at 10\n"));
+    assert.deepStrictEqual(sent, []);
+    global.kazmaConfirm = async () => true;
+    toasts.length = 0;
+    await page.liftOptOut(optedOut);
+    assert.deepStrictEqual(sent, [["POST", "/api/x/reply/opt-out/lift", {summon_id: "9", seen_at: 12.5, why: "misread"}]]);
+    assert.equal(toasts[0][1], kind);
+    optedOut.liftWhy = "";
+  }
+  page = Object.assign(xStudioPage(), {loadConversations: async () => {}});
+  for (const [answer, kinds] of [[{ok: true, done: true}, []], [{ok: true, done: false}, ["warning"]], [{ok: false, error: "X said no"}, ["error"]]]) {
+    page._mutating = async (method, url) => { assert.equal(url, "/api/x/reply/read-rest"); return response(answer, answer.ok); };
+    toasts.length = 0;
+    page.convLoading = false;
+    await page.readTheRest();
+    assert.deepStrictEqual(toasts.map(toast => toast[1]), kinds);
+  }
   global.showToast = () => {};
   // Another draft, or other words, never borrow the last one's notice.
   page = Object.assign(xStudioPage(), {queueComposerSave() {}, refreshPreview() {}, preview: {notice: {en: "Forty days"}}});

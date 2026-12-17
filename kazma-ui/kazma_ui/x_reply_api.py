@@ -30,7 +30,7 @@ from fastapi.responses import JSONResponse
 from kazma_core.errors import validation_error
 from kazma_core.x_api import editorial, jobs
 from kazma_core.x_api.ownership import x_config_key, x_tenant_id
-from kazma_core.x_api.reply_store import ReviewIssue
+from kazma_core.x_api.reply_store import LiftReason, ReviewIssue
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 logger = logging.getLogger(__name__)
@@ -393,9 +393,18 @@ def x_reply_recent(limit: int = 20) -> JSONResponse:
         return _safe_error(exc)
 
 
+def _may_lift(request: Request | None) -> bool:
+    """An administrator in their own signed-in session: undoing a person's
+    request to stop is a person's decision, never a key's a program holds."""
+    from kazma_ui.auth import admin_decision, get_request_principal
+
+    principal = (get_request_principal(request) or {}) if request else {}
+    return principal.get("source") == "session" and admin_decision(request) == "ok"
+
+
 @router.get("/conversations")
-def x_reply_conversations(limit: int = 30, query: str = "", state: str = "", cursor: str = "",
-                          side: str = "", mood: str = "") -> JSONResponse:
+def x_reply_conversations(request: Request = None, limit: int = 30, query: str = "", state: str = "",  # type: ignore[assignment]
+                          cursor: str = "", side: str = "", mood: str = "") -> JSONResponse:
     """Whole exchanges, newest first — who summoned, what was said, what Kazma said.
 
     Distinct from ``/recent``, which is a state list for the settings panel.
@@ -408,6 +417,7 @@ def x_reply_conversations(limit: int = 30, query: str = "", state: str = "", cur
     """
     try:
         from kazma_core.x_api.approval import source_age_notice
+        from kazma_core.x_api.consent import reading_state, recipient_facts
         from kazma_core.x_api.reply_store import get_reply_store
 
         from kazma_core.x_api.reply import reply_target_id
@@ -415,6 +425,9 @@ def x_reply_conversations(limit: int = 30, query: str = "", state: str = "", cur
         page = get_reply_store().conversation_page(limit=limit, query=query, state=state, cursor=cursor,
                                                    side=side, mood=mood)
         rows = page.pop("rows")
+        people = {r.summon_id: recipient_facts(r).get("recipient", "") for r in rows}
+        opt_outs = get_reply_store().opt_outs(set(people.values()) - {""})
+        may_lift = _may_lift(request)
         out = []
         for r in rows:
             can_approve = bool(r.draft_text) and (r.status == "awaiting_approval" or
@@ -423,6 +436,7 @@ def x_reply_conversations(limit: int = 30, query: str = "", state: str = "", cur
                 "summon_id": r.summon_id,
                 # Said again when Approve is pressed: the draft may have waited.
                 "notice": source_age_notice(r.decision) if can_approve else {},
+                "opt_out": _opt_out_view(r, opt_outs.get(people[r.summon_id]), may_lift),
                 "reply_to_id": reply_target_id(r.summon_id, r.parent_id),
                 "approval_token": r.approval_token,
                 "attempt_no": r.attempt_no,
@@ -464,7 +478,7 @@ def x_reply_conversations(limit: int = 30, query: str = "", state: str = "", cur
                 ),
                 "at": r.created_at,
             })
-        return JSONResponse({"ok": True, **page, "rows": out})
+        return JSONResponse({"ok": True, **page, "rows": out, "reading": reading_state()})
     except ValueError as exc:
         return JSONResponse({"ok": False, "error": validation_error(exc)}, status_code=400)
     except Exception as exc:  # noqa: BLE001
@@ -895,6 +909,66 @@ async def x_reply_poll() -> JSONResponse:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=502)
     except Exception as exc:  # noqa: BLE001
         return _safe_error(exc)
+
+
+@protected_router.post("/read-rest", dependencies=[Depends(_csrf)])
+async def x_reply_read_rest() -> JSONResponse:
+    """Read the older mentions polling left unread. Approvals wait for them."""
+    from kazma_core.db.pg_helpers import store_errors
+    from kazma_core.tenant_context import tenant_scope
+    from kazma_core.x_api.client import XApiError
+    from kazma_core.x_api.mentions_fire import read_the_rest
+
+    try:
+        with tenant_scope(await asyncio.to_thread(x_tenant_id)):
+            return JSONResponse({"ok": True, "done": await read_the_rest()})
+    except XApiError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=502)
+    except store_errors() as exc:
+        return _safe_error(exc)
+
+
+class _LiftBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    summon_id: str = Field(min_length=1, max_length=300)
+    #: The opt-out the person looked at: a request made since is not undone.
+    seen_at: float
+    why: LiftReason
+
+
+def _opt_out_view(record: Any, found: dict[str, Any] | None, may_lift: bool) -> dict[str, Any] | None:
+    """How the person a conversation is with stands, for its card."""
+    from kazma_core.x_api.mentions_fire import written_at
+
+    if not found:
+        return None
+    manual = record.summon_id.lower().startswith("manual:")
+    return {**found, "person": record.target_handle if manual else record.summoner, "may_lift": may_lift,
+            # When it was written: the first read finds requests months old.
+            "said_at": written_at({"id": found.get("mention_id", "")}) or found["at"]}
+
+
+@protected_router.post("/opt-out/lift", dependencies=[Depends(_csrf)])
+def x_reply_lift_opt_out(body: _LiftBody, request: Request) -> JSONResponse:
+    """Let a person be answered again, as an administrator decided. Sends and
+    approves nothing: a held draft still needs its own approval."""
+    from kazma_core.x_api.consent import recipient_facts
+    from kazma_core.x_api.reply_store import get_reply_store
+
+    if not _may_lift(request):
+        return JSONResponse({"ok": False, "code": "session_only",
+                             "error": "Only a signed-in administrator can undo an opt-out."}, status_code=403)
+    store = get_reply_store()
+    record = store.get(body.summon_id)
+    person = recipient_facts(record).get("recipient") if record else ""
+    if not person:
+        return JSONResponse({"ok": False, "code": "not_found", "error": "No such conversation."}, status_code=404)
+    if not store.lift_opt_out(person, seen_at=body.seen_at, actor=_actor(request), why=body.why):
+        return JSONResponse({"ok": False, "code": "conflict",
+                             "error": "The opt-out changed. Refresh and look at it again."}, status_code=409)
+    logger.info("[x-reply] an opt-out was lifted (%s)", body.why)
+    return JSONResponse({"ok": True})
 
 
 class _HandoffBody(SummonIdBody):

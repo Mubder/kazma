@@ -2157,7 +2157,10 @@ async def test_withdrawal_in_batch_blocks_earlier_mention_even_without_trigger(_
     store = get_reply_store()
     assert store.is_suppressed(_recipient_key("1", "2"))
     assert not store.is_suppressed(_recipient_key("1", "3"))
-    assert not store.seen("101")
+    from kazma_core.x_api.governance import REASONS
+
+    asked = store.get("101")  # kept, so a mistake can be looked at and undone
+    assert asked.status == "skipped" and asked.reason == REASONS["opt_out"]
 
 
 @pytest.mark.asyncio
