@@ -1022,6 +1022,17 @@ def _council_nothing_new(text: str) -> bool:
     return is_nothing_new(text)
 
 
+def _council_name_hidden(text: str) -> bool:
+    """Whether a seat naming itself reaches the others as a letter
+    (``council.prompts.hide_names``), in the text's own language."""
+    from kazma_core.council.prompts import hide_names, language_of
+
+    seats = [{"letter": "A", "provider": "openai", "model": "gpt-5.1"},
+             {"letter": "B", "provider": "anthropic", "model": "claude-opus-5-5"}]
+    out = hide_names(text, seats, reader="A", language=language_of(text))
+    return "Claude" not in out and "كلود" not in out and ("Seat B" in out or "المقعد B" in out)
+
+
 def _tidy_sensitive(text: str) -> bool:
     """Whether the tidy-up treats a fact saying *text* as a secret
     (``tidy_graph.is_sensitive``: a credential named beside an id)."""
@@ -1966,6 +1977,8 @@ PAIRS: list[Pair] = [
          "كلام.\n\nالمواقف\nن1: أوافق — الفواتير\nن2: أعارض — لا أرقام\nن3: متردد — لم يُقس\nنهاية",
          _council_stances, ("agree", "disagree", "unsure")),
     Pair("council_nothing_new", (M + "council/prompts.py",), "NOTHING NEW", "لا جديد", _council_nothing_new, True),
+    Pair("council_name_hidden", (M + "council/prompts.py",), "As a Claude-based model, I would wait.",
+         "وبكلود نرى أن الانتظار أفضل.", _council_name_hidden, True),
     Pair("council_something_new", (M + "council/prompts.py",),
          "Nothing new came up about cost, but the staff hours matter.",
          "لا جديد في التكلفة، لكن ساعات الموظفين مهمة.", _council_nothing_new, False),
