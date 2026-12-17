@@ -455,7 +455,8 @@ class PostgresDocumentJobRepository:
             with conn.cursor() as cur:
                 cur.execute(
                     "UPDATE document_jobs SET published_attempt = %s, manifest_sha256 = %s "
-                    "WHERE tenant_id = %s AND id = %s AND state = 'ready' AND manifest_sha256 = ''",
+                    "WHERE tenant_id = %s AND id = %s AND state = 'ready' AND manifest_sha256 = '' "
+                    "AND published_attempt IS NULL",
                     (publication.attempt, publication.sha256, tenant, str(JobId(job_id))),
                 )
                 done = cur.rowcount == 1
@@ -463,14 +464,19 @@ class PostgresDocumentJobRepository:
         return done
 
     @install_statements("every space's ready jobs an older build made, for their record")
-    def unrecorded_ready_jobs(self, *, limit: int = 500) -> list[DocumentJobRecord]:
-        """Ready jobs with no published-parse record (the SQLite store's twin)."""
+    def unrecorded_ready_jobs(
+        self, *, limit: int = 500, after: tuple[str, str] | None = None,
+    ) -> list[DocumentJobRecord]:
+        """Ready jobs with no published-parse record, a page at a time by
+        ``(id, tenant_id)`` after *after* (the SQLite store's twin)."""
+        bound, params = ("", ()) if after is None else (
+            " AND (id, tenant_id) > (%s, %s)", (str(after[0]), str(after[1])))
         with self._pool.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    "SELECT * FROM document_jobs WHERE state = 'ready' AND manifest_sha256 = '' "
-                    "ORDER BY updated_at, id LIMIT %s",
-                    (max(1, min(int(limit), 5000)),),
+                    "SELECT * FROM document_jobs WHERE state = 'ready' AND manifest_sha256 = ''"
+                    f"{bound} ORDER BY id, tenant_id LIMIT %s",  # noqa: S608 - a fixed clause
+                    (*params, max(1, min(int(limit), 5000))),
                 )
                 rows = cur.fetchall()
             conn.commit()

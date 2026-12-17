@@ -3655,53 +3655,105 @@ class DocumentIngestionService:
                          "processed again job=%s", exc.code, ready.job_id)
             return None
 
+    def _legacy_parse(
+        self, tenant: str, document_id: DocumentId, version_id: VersionId, ready: ReadyParse,
+        attempt: int | None,
+    ) -> tuple[int | None, bytes] | None:
+        """``(attempt, bytes)`` of the parse an older build made ready: in
+        place, as the version's manifest (attempt None), else -- a build that
+        staged its parses, cut short between the ready transition and the
+        publication (recheck 4, Z2) -- the job's own staged parse its
+        verification read (the newest of its attempts up to the job's
+        *attempt*, as that build's verification chose it). None when there
+        is neither."""
+        space = self.storage.for_space(tenant)
+        try:
+            return None, space.locate_manifest(document_id=document_id, version_id=version_id).read_bytes()
+        except FileNotFoundError:
+            pass
+        if attempt is None:
+            job = self.jobs.get(tenant_id=tenant, job_id=ready.job_id)
+            if job is None:
+                return None
+            attempt = int(job.attempt)
+        return space.staged_parse(document_id=document_id, version_id=version_id,
+                                  job_id=str(ready.job_id), attempt=int(attempt))
+
     def _record_legacy(
         self, tenant: str, document_id: DocumentId, version_id: VersionId, ready: ReadyParse,
+        *, attempt: int | None = None,
     ) -> PublishedParse | None:
         """The upgrade of one version an older build made ready (its job
-        ready, no record): its parse is where that build wrote it, in place,
-        and is recorded from there once -- only when it is whole and the
-        version's own (``models.checked_manifest``). None when it is not: the
-        version is not readable until it is processed again. Only a READY
-        job is ever recorded; an in-place parse of any other job never is."""
-        space = self.storage.for_space(tenant)
-        path = space.locate_manifest(document_id=document_id, version_id=version_id)
-        try:
-            data = path.read_bytes()
-            checked_manifest(data, document_id=document_id, version_id=version_id)
-        except FileNotFoundError:
+        ready, no record): its parse is where that build left it
+        (:meth:`_legacy_parse`: in place, or staged by the job itself) and is
+        recorded from there once -- only when it is whole and the version's
+        own (``models.checked_manifest``). A staged one is published at once
+        (``publish_staged_manifest``, by the record just made; a failure
+        there is finished by the first read). None when there is no such
+        parse: the version is not readable until it is processed again. Only
+        a READY job is ever recorded; a parse of any other job never is.
+        *attempt*: the job's attempt counter, when the caller has its row."""
+        found = self._legacy_parse(tenant, document_id, version_id, ready, attempt)
+        if found is None:
             logger.warning("[documents.ingestion] a version an older build made ready has no parse to "
                            "record; it reads as not ready until it is processed again job=%s", ready.job_id)
             return None
+        staged_attempt, data = found
+        try:
+            checked_manifest(data, document_id=document_id, version_id=version_id)
         except ManifestDamaged as exc:
             logger.error("[documents.ingestion] a version an older build made ready has a damaged parse "
                          "(%s); it is not recorded and reads as not ready job=%s", exc.code, ready.job_id)
             return None
-        publication = PublishedParse(None, hashlib.sha256(data).hexdigest())
-        if self.jobs.record_publication(tenant_id=tenant, job_id=ready.job_id, publication=publication):
-            logger.info("[documents.ingestion] recorded the published parse of a version an older build "
-                        "made ready job=%s", ready.job_id)
-            return publication
-        # Recorded meanwhile (another reader, the upgrade pass): its record.
-        again = self.jobs.ready_parse(tenant_id=tenant, document_id=document_id, version_id=version_id)
-        return again.publication if again is not None else None
+        publication = PublishedParse(staged_attempt, hashlib.sha256(data).hexdigest())
+        if not self.jobs.record_publication(tenant_id=tenant, job_id=ready.job_id, publication=publication):
+            # Recorded meanwhile (another reader, the upgrade pass): its record.
+            again = self.jobs.ready_parse(tenant_id=tenant, document_id=document_id, version_id=version_id)
+            return again.publication if again is not None else None
+        logger.info("[documents.ingestion] recorded the published parse of a version an older build "
+                    "made ready job=%s", ready.job_id)
+        if staged_attempt is not None:
+            try:
+                self.storage.for_space(tenant).publish_staged_manifest(
+                    document_id=document_id, version_id=version_id, job_id=str(ready.job_id),
+                    publication=publication)
+            except (OSError, ManifestDamaged) as exc:
+                logger.warning("[documents.ingestion] a recorded parse an older build staged was not published "
+                               "yet (%s); its first read publishes it job=%s", type(exc).__name__, ready.job_id)
+        return publication
 
     def record_legacy_publications(self) -> int:
         """The upgrade: record the published parse of every version an older
         build made ready (``_record_legacy``), so backups and garbage
         collection hold it to its record from the first start. Each in its
-        own space; one that cannot be read stays for its first read.
-        Blocking; returns how many were recorded."""
-        recorded = 0
-        for job in self.jobs.unrecorded_ready_jobs(limit=_LEGACY_RECORD_BATCH):
-            ready = ReadyParse(job_id=job.id, publication=None)
-            try:
-                with statements_of(job.tenant_id):
-                    if self._record_legacy(job.tenant_id, job.document_id, job.version_id, ready) is not None:
-                        recorded += 1
-            except _row_errors() as exc:
-                logger.warning("[documents.ingestion] the published parse of a ready version was not recorded "
-                               "(%s); its first read records it job=%s", type(exc).__name__, job.id)
+        own space, a page at a time (``jobs.unrecorded_ready_jobs``): one
+        that cannot be recorded is counted, said, and passed over -- never
+        holding back the ones after it (recheck 4, Z5) -- and is tried again
+        at its first read and at the next start. Blocking; returns how many
+        were recorded."""
+        recorded = left = 0
+        after: tuple[str, str] | None = None
+        while True:
+            page = self.jobs.unrecorded_ready_jobs(limit=_LEGACY_RECORD_BATCH, after=after)
+            for job in page:
+                ready = ReadyParse(job_id=job.id, publication=None)
+                try:
+                    with statements_of(job.tenant_id):
+                        done = self._record_legacy(job.tenant_id, job.document_id, job.version_id, ready,
+                                                   attempt=int(job.attempt)) is not None
+                except _row_errors() as exc:
+                    done = False
+                    logger.warning("[documents.ingestion] the published parse of a ready version was not "
+                                   "recorded (%s) job=%s", type(exc).__name__, job.id)
+                recorded += 1 if done else 0
+                left += 0 if done else 1
+            if len(page) < _LEGACY_RECORD_BATCH:
+                break
+            after = (str(page[-1].id), str(page[-1].tenant_id))
+        if left:
+            logger.warning("[documents.ingestion] %d version(s) an older build made ready could not be recorded; "
+                           "each reads as not ready, keeps its parse, and is tried again at its first read and "
+                           "at the next start", left)
         return recorded
 
     def _transition(

@@ -412,8 +412,12 @@ _JOB_COLUMNS = (
 )
 
 #: A terminal job is immutable, but for its published-parse record, which is
-#: written once: by the ready transition, or by the upgrade on a ready job an
-#: older build made, while it has none (``record_publication``).
+#: written once and whole: by the ready transition, or by the upgrade on a
+#: ready job an older build made, while it has none (``record_publication``).
+#: Once either field is set no update of either is taken, and the first must
+#: be a complete record -- a SHA-256 and an attempt that is a non-negative
+#: integer or none (a parse an older build wrote in place). An attempt alone
+#: was taken twice on an unrecorded ready row (recheck 4, Z3).
 _TRIGGERS = {
     "document_jobs_terminal_no_update": f"""CREATE TRIGGER document_jobs_terminal_no_update
 BEFORE UPDATE OF {", ".join(_JOB_COLUMNS)} ON document_jobs
@@ -423,9 +427,13 @@ BEGIN
 END""",
     "document_jobs_published_once": """CREATE TRIGGER document_jobs_published_once
 BEFORE UPDATE OF published_attempt, manifest_sha256 ON document_jobs
-WHEN OLD.manifest_sha256 <> '' OR NEW.state <> 'ready'
+WHEN NEW.state <> 'ready'
+    OR OLD.manifest_sha256 <> '' OR OLD.published_attempt IS NOT NULL
+    OR length(NEW.manifest_sha256) <> 64 OR NEW.manifest_sha256 GLOB '*[^0-9a-f]*'
+    OR (NEW.published_attempt IS NOT NULL
+        AND (typeof(NEW.published_attempt) <> 'integer' OR NEW.published_attempt < 0))
 BEGIN
-    SELECT RAISE(ABORT, 'a published parse is recorded once, by its ready job');
+    SELECT RAISE(ABORT, 'a published parse is recorded once, whole, by its ready job');
 END""",
 }
 
@@ -903,27 +911,36 @@ class DocumentJobRepository:
     ) -> bool:
         """Record *publication* on a ready job an older build made, which has
         none (the upgrade, ``ingestion.record_legacy_publications``): once;
-        False when the job is not ready or already has its record."""
+        False when the job is not ready or already has its record (either
+        field set: ``document_jobs_published_once``)."""
         tenant = _required(tenant_id, "tenant_id")
         with self._lock:  # one statement on an autocommit connection: atomic
             cursor = self._conn.execute(
                 """
                 UPDATE document_jobs SET published_attempt = ?, manifest_sha256 = ?
                 WHERE tenant_id = ? AND id = ? AND state = 'ready' AND manifest_sha256 = ''
+                  AND published_attempt IS NULL
                 """,
                 (publication.attempt, publication.sha256, tenant, str(JobId(job_id))),
             )
         return cursor.rowcount == 1
 
-    def unrecorded_ready_jobs(self, *, limit: int = 500) -> list[DocumentJobRecord]:
+    def unrecorded_ready_jobs(
+        self, *, limit: int = 500, after: tuple[str, str] | None = None,
+    ) -> list[DocumentJobRecord]:
         """Ready jobs with no published-parse record (made ready by a build
-        before the record), oldest first, at most *limit*: what the upgrade
-        records. Every tenant."""
+        before the record), at most *limit*, by ``(id, tenant_id)`` -- a key
+        recording never changes -- and after *after* (the last of the page
+        before): what the upgrade records, a page at a time, so a job it
+        cannot record never holds back the ones after it (recheck 4, Z5).
+        Every tenant."""
+        bound, params = ("", ()) if after is None else (
+            " AND (id, tenant_id) > (?, ?)", (str(after[0]), str(after[1])))
         with self._lock:
             rows = self._conn.execute(
-                "SELECT * FROM document_jobs WHERE state = 'ready' AND manifest_sha256 = '' "
-                "ORDER BY updated_at, id LIMIT ?",
-                (max(1, min(int(limit), 5000)),),
+                "SELECT * FROM document_jobs WHERE state = 'ready' AND manifest_sha256 = ''"
+                f"{bound} ORDER BY id, tenant_id LIMIT ?",  # noqa: S608 - a fixed clause
+                (*params, max(1, min(int(limit), 5000))),
             ).fetchall()
         return [_job(row) for row in rows]
 

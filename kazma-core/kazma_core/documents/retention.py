@@ -606,12 +606,15 @@ class DocumentGarbageCollector:
         has not ended (it may still be verified), or it is the attempt its
         ready job recorded (``PublishedParse``) and the version's manifest
         (*manifest*) does not hold the recorded bytes yet (recheck 3: an
-        older draft of a ready job, never verified, was kept beside it). A
-        parse of a job that ended without becoming ready (cancelled, failed,
-        rejected), or of a job that does not exist, can never be shown
-        (recheck 2, X9: a cancelled parse's raw text was kept for ever). With
-        no queue to ask, or one that cannot answer, an unpublished parse is
-        kept (the safe side)."""
+        older draft of a ready job, never verified, was kept beside it), or
+        its job is ready with no record yet (an older build's, cut short
+        before its publication: the upgrade records it from this parse, which
+        may be the version's only one -- recheck 4, Z2) while no other job of
+        the version has a record. A parse of a job that ended without
+        becoming ready (cancelled, failed, rejected), or of a job that does
+        not exist, can never be shown (recheck 2, X9: a cancelled parse's raw
+        text was kept for ever). With no queue to ask, or one that cannot
+        answer, an unpublished parse is kept (the safe side)."""
         from .models import DocumentJobState, JobId
 
         published = manifest.is_file()
@@ -638,7 +641,16 @@ class DocumentGarbageCollector:
             return False
         if job.state is DocumentJobState.READY:
             record = job.publication
-            if record is None or record.attempt is None or int(attempt) != int(record.attempt):
+            if record is None:
+                try:
+                    current = self._jobs.ready_parse(tenant_id=job.tenant_id, document_id=job.document_id,
+                                                     version_id=job.version_id)
+                except store_errors() as exc:  # kept, and said in the report
+                    if not any(error.startswith("staged_jobs:") for error in report.errors):
+                        report.errors.append(f"staged_jobs:{type(exc).__name__}")
+                    return True
+                return current is None or current.publication is None
+            if record.attempt is None or int(attempt) != int(record.attempt):
                 return False
             try:
                 return not record.holds(manifest.read_bytes())

@@ -196,3 +196,37 @@ def test_concurrent_postgres_intake_reservations(pg_pool, tmp_path, limits, code
         with pg_pool.connection() as conn:
             conn.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(schema))
             conn.commit()
+
+
+def test_unrecorded_ready_jobs_come_a_page_at_a_time_each_once(pg_pool) -> None:
+    """Recheck 4, Z5: the upgrade reads the unrecorded ready jobs a page at a
+    time after the last one it saw, so one it cannot record never holds back
+    the rest; a recorded one leaves the list."""
+    from kazma_core.documents.jobs_pg import PostgresDocumentJobRepository
+    from kazma_core.documents.models import PublishedParse, new_document_id, new_version_id
+
+    repo = PostgresDocumentJobRepository(pg_pool)
+    tenant = f"t-{os.urandom(4).hex()}"
+    mine = []
+    for n in range(3):
+        job = repo.enqueue(tenant_id=tenant, workspace_id="ws-1", document_id=new_document_id(),
+                           version_id=new_version_id(), idempotency_key=f"legacy-{n}", max_attempts=3)
+        mine.append(str(job.id))
+    # Ready as an older build made them: no record of the published parse.
+    pg_pool.execute("UPDATE document_jobs SET state = 'ready', stage = 'ready' WHERE tenant_id = %s", (tenant,))
+    try:
+        seen: list[str] = []
+        after = None
+        while True:
+            page = repo.unrecorded_ready_jobs(limit=1, after=after)
+            seen += [str(job.id) for job in page if job.tenant_id == tenant]
+            if not page:
+                break
+            after = (str(page[-1].id), page[-1].tenant_id)
+        assert seen == sorted(mine)
+        assert repo.record_publication(tenant_id=tenant, job_id=mine[0], publication=PublishedParse(None, "a" * 64))
+        left = [str(job.id) for job in repo.unrecorded_ready_jobs(limit=5000) if job.tenant_id == tenant]
+        assert left == sorted(mine[1:])
+    finally:
+        pg_pool.execute("DELETE FROM document_jobs WHERE tenant_id = %s", (tenant,))
+
