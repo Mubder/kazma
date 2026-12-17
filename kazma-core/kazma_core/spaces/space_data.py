@@ -1078,6 +1078,25 @@ def _personal_photo(space: str) -> Path | None:
     return path if path.is_file() else None
 
 
+def _personal_account(space: str) -> dict[str, Any] | None:
+    """What the account of the person whose personal space *space* is says of
+    them, for their export: their names, their email and when it was proved,
+    their language, their gender and when the account was made. Never how
+    they sign in."""
+    from kazma_core.spaces import identity
+
+    registry = identity.read_registry()
+    person = str((registry["spaces"].get(space) or {}).get("personal_of") or "")
+    account = registry["accounts"].get(person)
+    if not account:
+        return None
+    return {key: account.get(key) or "" for key in _ACCOUNT_SAYS}
+
+
+#: The fields of a person's account their export carries.
+_ACCOUNT_SAYS = ("name", "display_name", "email", "email_proved_at", "language", "gender", "created_at")
+
+
 def _folders(space: str) -> list[Path]:
     return [p for p in _folder_places(space) if p.exists()]
 
@@ -1162,8 +1181,9 @@ def export_space(space: str, target: Path, *, password: str | None = None) -> di
     (``stores/<store>/<table>.jsonl``; a Postgres database's under
     ``stores/postgres/``), its settings as stored (``settings.json``, each
     secret in them as ``{"secret": true}``), the names of its secrets
-    (``secrets.json``: never a value), its files (``files/...``) and
-    ``manifest.json`` with the counts. Returns the manifest.
+    (``secrets.json``: never a value), its files (``files/...``), a
+    personal space's account (``account.json``: its person's names and email)
+    and ``manifest.json`` with the counts. Returns the manifest.
 
     With *password* the zip is sealed with it (``security.sealed_zip``):
     the plain zip is written beside *target* and removed once sealed."""
@@ -1209,6 +1229,10 @@ def export_space(space: str, target: Path, *, password: str | None = None) -> di
             for path in own_files(folder):
                 zipped.write(path, f"files/{folder.name}/{path.relative_to(folder).as_posix()}")
                 manifest["files"] += 1
+        # A personal space carries what its person's account says of them.
+        account = _personal_account(space)
+        if account is not None:
+            zipped.writestr("account.json", json.dumps(account, ensure_ascii=False, indent=1))
         # A personal space carries its person's profile photo (UI note 7).
         photo = _personal_photo(space)
         if photo is not None:
@@ -1465,7 +1489,10 @@ def erase_space(space: str, *, by: str, chats_gone: Callable[[], None] = lambda:
             logger.warning("[spaces] the photo of space %s could not be removed", space, exc_info=True)
             raise SpaceDataRefused("files_remain", 503, _FILES_REMAIN) from exc
         erased["files"] += 1
-    from kazma_core.spaces import chat_apps
+    # The invitation the deleted person joined by, if that delete left it.
+    from kazma_core.spaces import chat_apps, invitations
+
+    invitations.forget_person(str(found_space.get("personal_of") or ""))
 
     chats_gone()
     chat_apps.forget_bindings(space)

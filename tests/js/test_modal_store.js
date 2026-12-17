@@ -107,6 +107,19 @@ function dialog(title, label, checkbox) {
     store.open === true && store.actions.length === 0 && store.title === "");
 }
 
+
+// A box the dialog asks to be ticked opens ticked; any other opens unticked.
+{
+  const { store } = makeStore(literal);
+  store.show({ ...dialog("Reset Sara's second factor?", "Reset", "Also switch off their chat apps"),
+               checkboxChecked: true });
+  ok("a box asked ticked opens ticked", store.checkboxValue === true, store.checkboxValue);
+  store.show(dialog("Delete chat A?", "Delete", "Also forget"));
+  ok("the control: a box opens unticked", store.checkboxValue === false, store.checkboxValue);
+  store.show({ ...dialog("No box", "OK", ""), checkboxChecked: true });
+  ok("no box, nothing ticked", store.checkboxValue === false, store.checkboxValue);
+}
+
 if (fail) {
   console.log(`\n${fail} failure(s)`);
   process.exit(1);

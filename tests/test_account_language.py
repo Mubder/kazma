@@ -255,7 +255,8 @@ def test_an_invitation_keeps_the_language_it_was_read_in(app, monkeypatch) -> No
 
     account = _person()  # stands for the account the invitation makes
     monkeypatch.setattr(scope, "_enforced", True)
-    monkeypatch.setattr(invitations, "accept", lambda token, name, password: {"id": account, "name": NAME})
+    monkeypatch.setattr(invitations, "accept",
+                        lambda token, name, password, *, passed_as=None: {"id": account, "name": NAME})
     visitor = _browser(app)
     visitor.cookies.set("kazma-lang", "ar")
     answer = visitor.post("/api/invitations/accept", json={"token": "t", "name": NAME, "password": PASSWORD})

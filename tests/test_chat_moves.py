@@ -611,8 +611,8 @@ def test_a_chat_socket_is_watched_by_its_chat(world, monkeypatch) -> None:
     watched: list[tuple[Any, ...]] = []
 
     @contextmanager
-    def note(asker: Any, space: Any, _websocket: Any, *, chat: str = "") -> Any:
-        watched.append((asker, space, chat))
+    def note(asker: Any, space: Any, _websocket: Any, *, chat: str = "", until: float = 0.0) -> Any:
+        watched.append((asker, space, chat, until))
         yield
 
     monkeypatch.setattr(live_connections, "socket_watched", note)
@@ -623,7 +623,8 @@ def test_a_chat_socket_is_watched_by_its_chat(world, monkeypatch) -> None:
     monkeypatch.setattr(auth, "get_websocket_principal", lambda _ws: _principal(i["omar"]))
     with TestClient(app) as client, client.websocket_connect(f"/ws/chat/{session}") as socket:
         socket.close()
-    assert watched == [(i["omar"], i["family"], session)]
+    # No pass asked for (the install does not check Cloudflare's): no end.
+    assert watched == [(i["omar"], i["family"], session, 0.0)]
 
 
 def test_chat_app_pointers_to_it_go(world) -> None:
