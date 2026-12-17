@@ -23,6 +23,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.templating import Jinja2Templates
 
+from kazma_ui.json_body import read_json
 from kazma_ui.rate_limit import rate_limit
 from kazma_ui.sse_utils import sse_frame
 
@@ -52,8 +53,8 @@ def _not_found() -> JSONResponse:
 
 async def _body(request: Request) -> dict[str, Any] | None:
     try:
-        body = await request.json()
-    except ValueError:
+        body = await read_json(request)
+    except ValueError:  # InvalidJsonBody is one
         return None
     return body if isinstance(body, dict) else None
 

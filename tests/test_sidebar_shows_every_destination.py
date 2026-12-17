@@ -48,7 +48,7 @@ def test_every_destination_is_still_present(drawn):
     expected = {
         "/chat", "/workspace", "/ide",
         "/memory", "/knowledge", "/documents", "/research",
-        "/agents", "/swarm", "/scheduled",
+        "/agents", "/swarm", "/council", "/scheduled",
         "/dashboard", "/replay",
         "/activity",  # Spaces S2-09: shown only where Spaces is enforced
 
