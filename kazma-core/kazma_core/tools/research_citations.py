@@ -14,12 +14,16 @@ list and the pipeline log's discovery and failure lines, so an unread link
   query can name another document, and only a redirect seen by the fetch
   is evidence that two addresses name one. Both sides of a comparison --
   the address a citation writes and the address read -- are read by the
-  one rule for an address, which merges only spellings of one request:
-  the scheme and host in their DNS form, an IPv6 address in one spelling,
-  a default port, and an escape of a character that delimits nothing
-  (Arabic written escaped or as letters). Nothing in a path or query is
-  folded as text is: a look-alike of a separator, a ligature or a curled
-  apostrophe is another character, and another address (recheck 2, X2);
+  one rule for an address, which merges only what RFC 3986 calls one
+  request (:func:`page_identity`): the scheme and host case, the host's
+  DNS form (UTS #46 non-transitional: ß, ς and the joiners stay), an IPv6
+  address in one spelling, a default port, an escape's hex case, the
+  escape of an unreserved character, and a character beyond ASCII written
+  as its UTF-8 escapes (RFC 3987, as every client sends it). The escape of
+  any other character stays, so ``%28`` is never ``(`` (recheck 3, Y1),
+  dot-segments are left as written, and nothing is folded as text is: a
+  look-alike of a separator, a ligature or a curled apostrophe is another
+  character, and another address (recheck 2, X2);
 * every cited link and source file in the body is checked against the run's
   manifest of sources read (:class:`ReadSource`): a page not among them is
   flagged ``not_read``; a passage whose words the page's material (what the
@@ -41,6 +45,8 @@ import re
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit, urlunsplit
 
+import idna
+
 from kazma_core.web_acquire.serp import urls_in_prose
 
 __all__ = [
@@ -58,15 +64,10 @@ logger = logging.getLogger(__name__)
 #: An address in running text, only to take it out of a passage's words
 #: (the addresses themselves are read by ``serp.urls_in_prose``).
 _URL_IN_TEXT = re.compile(r"https?://[^\s<>\"`]+", re.I)
-#: A run of escapes in a path or a query (``%E2%80%99``): decoded together,
-#: as the UTF-8 they spell.
-_ESCAPE_RUN = re.compile(r"(?:%[0-9A-Fa-f]{2})+")
-#: What an escape keeps naming as written, decoded or not: RFC 3986's
-#: general delimiters, the sub-delimiters a query or a path parameter is
-#: split at, the escape mark, the backslash (a separator to a browser) and
-#: the control characters. Decoded, each could move where an address's
-#: parts begin or end; a written one is written as its escape too.
-_KEPT_ESCAPED = frozenset(":/?#[]@&=+;,%\\\x7f") | frozenset(map(chr, range(0x20)))
+#: RFC 3986's unreserved characters (section 2.3): the only ones whose
+#: escape names the same request as the character (section 6.2.2.2).
+_UNRESERVED = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+_HEX_DIGITS = frozenset("0123456789ABCDEFabcdef")
 #: Ports a scheme names when it names none.
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 #: Before the text of an address no parse could read: it names only itself,
@@ -91,85 +92,118 @@ def urls_in_text(text: str) -> list[str]:
     return urls_in_prose(text)
 
 
-def _decoded(run: str) -> str:
-    """A run of escapes as the characters it names, those in
-    :data:`_KEPT_ESCAPED` and bytes that are not UTF-8 kept as escapes (hex
-    in upper case)."""
-    out: list[str] = []
-    for char in bytes.fromhex(run.replace("%", "")).decode("utf-8", errors="surrogateescape"):
-        if "\udc80" <= char <= "\udcff":  # a byte that is not UTF-8
-            out.append(f"%{ord(char) - 0xDC00:02X}")
-        elif char in _KEPT_ESCAPED:
-            out.append(f"%{ord(char):02X}")
-        else:
-            out.append(char)
-    return "".join(out)
+def _target_text(text: str, *, path: bool) -> str:
+    """The one normal form of an address's path (*path*) or query, for both
+    sides of every comparison, by RFC 3986 section 6.2.2 and nothing more:
 
+    * an escape's hex in upper case (6.2.2.1);
+    * the escape of an unreserved character is that character (6.2.2.2) --
+      but an escaped dot stays in a path, where it could make a dot-segment;
+    * the escape of every other character stays: a delimiter, a
+      sub-delimiter (``%28`` is not ``(``: a server may route them apart,
+      recheck 3, Y1), ``%`` itself, a control and any byte beyond ASCII;
+    * a character beyond ASCII written as itself is its UTF-8 escapes (an
+      IRI's address, RFC 3987 section 3.1, as every client sends it), so
+      Arabic written as letters or escaped is one request;
+    * every ASCII character written stays as written, and dot-segments
+      (``/./``, ``/../``) are left alone: clients resolve them differently.
 
-def _target_text(text: str) -> str:
-    """The one normal form of an address's path or query, for both sides of
-    every comparison: an escape of a character that delimits nothing is
-    that character (``%27`` is ``'``, ``%D9%83`` is ``ك``), an escape of
-    one that delimits or controls stays (in upper case), and so does every
-    character as written -- no Unicode folding. NFKC made the escaped
-    fullwidth solidus of ``/chapter%EF%BC%8F1`` a ``/``, so an unread
-    address was the page read (recheck 2, X2)."""
+    No Unicode folding: NFKC made the escaped fullwidth solidus of
+    ``/chapter%EF%BC%8F1`` a ``/`` (recheck 2, X2). Raises ValueError for
+    text no request can carry as written (a ``%`` that starts no escape, a
+    control character or a space, a lone surrogate): such an address is
+    only itself (:func:`page_identity`)."""
     out: list[str] = []
     at = 0
-    for run in _ESCAPE_RUN.finditer(text or ""):
-        out.append(_written(text[at:run.start()]))
-        out.append(_decoded(run.group(0)))
-        at = run.end()
-    out.append(_written(text[at:]))
+    while at < len(text):
+        char = text[at]
+        if char == "%":
+            pair = text[at + 1:at + 3]
+            if len(pair) != 2 or not set(pair) <= _HEX_DIGITS:
+                raise ValueError("a % that starts no escape")
+            named = chr(int(pair, 16))
+            out.append(named if named in _UNRESERVED and not (path and named == ".") else f"%{pair.upper()}")
+            at += 3
+            continue
+        if char <= " " or char == "\x7f":
+            raise ValueError("a control character or a space in an address")
+        if char.isascii():
+            out.append(char)
+        else:
+            out.append("".join(f"%{byte:02X}" for byte in char.encode("utf-8")))  # a surrogate raises
+        at += 1
     return "".join(out)
-
-
-def _written(text: str) -> str:
-    """Characters written outside an escape, a control one as its escape."""
-    return "".join(f"%{ord(c):02X}" if c < " " or c == "\x7f" else c for c in text)
 
 
 def _host(name: str) -> str:
-    """A host as the request names it: an IP address in its one spelling
-    (an IPv6 one in its brackets, so its last group is never a port), a
-    name in lower case and its DNS form (IDNA, which maps a name's
-    full-width letters as a browser does)."""
-    if ":" in name:  # an IPv6 address: urlsplit took off its brackets
+    """A host as the request names it: an IPv6 address in its one spelling
+    in its brackets (so its last group is never a port), an ASCII name in
+    lower case, and any other name in its DNS form by UTS #46
+    non-transitional processing (case and width mapped as a browser maps
+    them; ß, ς and the joiners kept, so ``faß.example`` is
+    ``xn--fa-hia.example``, never ``fass.example`` -- the IDNA 2003 codec
+    of the standard library folded them, recheck 3, R1/N11). A name no
+    IDNA processing accepts stays as written: it names only itself."""
+    if name.startswith("["):
+        literal = name[1:-1]
         try:
-            return f"[{ipaddress.IPv6Address(name).compressed}]"
+            return f"[{ipaddress.IPv6Address(literal).compressed}]"
         except ValueError:
-            return f"[{name}]"
-    host = name.lower()
-    if host.isascii():
-        return host
+            return name
+    if name.isascii():
+        return name.lower()
     try:
-        return host.encode("idna").decode("ascii")  # an Arabic host as its DNS name
-    except UnicodeError:
-        return host
+        return idna.encode(name, uts46=True, transitional=False).decode("ascii")
+    except (idna.IDNAError, UnicodeError):
+        return name
+
+
+def _authority(netloc: str) -> tuple[str, str]:
+    """``(userinfo, host)`` of *netloc* as written (the case of the host
+    kept for :func:`_host`; ``urlsplit``'s ``hostname`` lower-cases it by
+    Python's own rules first). The userinfo is part of the request (its
+    credentials go in a header): one address with it and one without are
+    two."""
+    userinfo, at, hostport = netloc.rpartition("@")
+    if hostport.startswith("["):
+        host = hostport[:hostport.index("]") + 1] if "]" in hostport else hostport
+    else:
+        host = hostport.partition(":")[0]
+    return (userinfo + at, host)
 
 
 def page_identity(url: str) -> str:
     """The page an address names, for comparing two exact addresses: the
-    scheme in lower case, the host as the request names it (:func:`_host`),
-    the port unless it is the scheme's default, no fragment, an empty path
-    as ``/``, and the path and query in their normal form
-    (:func:`_target_text`). Nothing else is merged: ``www.``, a trailing
-    slash, a port and the query can each name another page, and the run has
-    no evidence that they do not. An address no parse can read is only
-    itself. Prose punctuation is the reader's to take off
-    (:func:`urls_in_text`), never this rule's: a receipt's address is exact."""
+    scheme in lower case, the userinfo kept, the host as the request names
+    it (:func:`_host`), the port unless it is the scheme's default, no
+    fragment (never sent), an empty path as ``/``, and the path and query
+    in their normal form (:func:`_target_text`); a ``?`` with nothing
+    after it stays (RFC 3986 section 6.2.3). Nothing else is merged:
+    ``www.``, a trailing slash, a port, a reserved character's escape and
+    the query can each name another page, and the run has no evidence that
+    they do not. An address no parse can read is only itself. Prose
+    punctuation is the reader's to take off (:func:`urls_in_text`), never
+    this rule's: a receipt's address is exact."""
     raw = (url or "").strip()
     try:
+        if any(char <= " " or char == "\x7f" for char in raw):
+            raise ValueError("urlsplit drops a tab or a newline: the address is only itself")
         parts = urlsplit(raw)
         port = parts.port
-        host = _host(parts.hostname or "")
+        userinfo, name = _authority(parts.netloc)
+        host = _host(name)
+        scheme = parts.scheme.lower()
+        if port is not None and _DEFAULT_PORTS.get(scheme) != port:
+            host = f"{host}:{port}"
+        path = _target_text(parts.path or ("/" if host else ""), path=True)
+        query = _target_text(parts.query, path=False)
+        userinfo = _target_text(userinfo, path=False)
     except ValueError:
         return _UNPARSED + raw
-    scheme = parts.scheme.lower()
-    if port is not None and _DEFAULT_PORTS.get(scheme) != port:
-        host = f"{host}:{port}"
-    path = parts.path or ("/" if host else "")
-    return urlunsplit((scheme, host, _target_text(path), _target_text(parts.query), ""))
+    identity = urlunsplit((scheme, userinfo + host, path, query, ""))
+    if not query and "?" in raw.partition("#")[0]:
+        identity += "?"  # an empty query is still a query
+    return identity
 
 
 def _sources_heading() -> re.Pattern[str]:
