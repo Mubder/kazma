@@ -235,7 +235,7 @@ async def test_an_approval_waits_until_the_older_mentions_are_read(x):
     held = await approve(x, asked)
     assert not held.ok and held.reason == REASONS["reading"] and x.posted == []
     assert x.store.get(asked).status == "awaiting_approval"  # it keeps waiting, it did not fail
-    assert "still reading older mentions" in held.reason and "ما زال كاظمه يقرأ" in held.reason
+    assert "still reading older mentions" in held.reason and "ما زالت كاظمه تقرأ" in held.reason
     await poll(x)
     assert reading_state() == ""
     assert (await approve(x, asked)).ok and len(x.posted) == 1
