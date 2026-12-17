@@ -306,7 +306,8 @@ short.
 **Dense engine:** sqlite-vec while you stay on one SQLite node. When the
 process already has a Postgres DSN, recall uses **pgvector** (hybrid
 dual-write, or remote-first if `KAZMA_MEMORY_STATE_ROLE=primary`) — if that
-Postgres ships the extension. `postgres:16-alpine` does not; Kazma then
+Postgres ships the extension. `postgres:18.7-alpine`, the image in Kazma's
+compose files, does not; Kazma then
 stays on sqlite-vec, says so once at boot, and Settings → Memory shows why
 ([Postgres & SaaS](../ops/postgres-and-saas) has the states and the fix).
 Postgres-primary ranks the mirror's keyword matches and the index's

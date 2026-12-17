@@ -1296,7 +1296,7 @@ def _isolate_workspace_store():
 # app build had left in a module global, and never closed it; its worker
 # thread kept the chunk's process alive after the last test until fast_test's
 # 25-minute timeout, with the output's last lines never flushed -- the shape of
-# the "chunk hangs on CI" record in docs/KNOWN_GAPS.md. Now each non-daemon
+# the chunk hangs CI had shown since September 2026. Now each non-daemon
 # thread is traced to the test after which it first appeared; one still
 # running at the end of the session (after a 10-second grace) is reported as
 # an ERROR line fast_test counts, and the process ends with exit 1 instead of

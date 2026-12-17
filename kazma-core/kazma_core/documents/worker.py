@@ -221,11 +221,11 @@ class DocumentWorker:
         Forever, in ``TestClient.__exit__`` -> ``wait_shutdown`` ->
         ``Future.result()``, is what CI has been failing on since 2026-09-19:
         every run red, "0 failed" in the totals, the job exiting 1 on a
-        teardown timeout rather than an assertion. ``docs/KNOWN_GAPS.md``
-        attributes that hang to a vault tripwire and the tripwire was reverted
-        to stop it; the tripwire has been gone for days and the hang is still
-        here on every commit, so the attribution was wrong and a safety
-        feature was removed for a cause it did not have.
+        teardown timeout rather than an assertion. The hang was blamed on a
+        vault tripwire, and the tripwire was reverted to stop it; with the
+        tripwire gone for days the hang was still there on every commit, so
+        the attribution was wrong and a safety feature was removed for a
+        cause it did not have.
 
         A stuck thread cannot be forced, so after the grace period the honest
         thing is to stop WAITING on it, say so, and let the process exit. The
