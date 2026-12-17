@@ -1383,16 +1383,24 @@ def _drop_provenance(library_id: str, url: str, store: Any = None) -> None:
     lock (``KnowledgeStore.copies``). A copy that cannot be deleted is a
     WARNING and owed: the repair pass removes every copy whose page the
     library does not hold (:func:`clear_fetched_pages`), and clears the
-    debt only once it did."""
+    debt only once it did. A decision that no longer stands at the unlink
+    (``CopiesHeld.confirm``) is made again (``knowledge.decided_again``)."""
     import sqlite3
 
+    from kazma_core.stores.knowledge import CopiesMoved, decided_again
+
     store = store or _knowledge_store()
-    try:
-        with store.copies(library_id) as current:
-            if current is None or store.holds_page(library_id, url):
+
+    def drop() -> None:
+        with store.copies(library_id) as hold:
+            if hold.generation is None or store.holds_page(library_id, url):
                 return
+            hold.confirm()
             _provenance_file(library_id, url).unlink(missing_ok=True)
-    except OSError as exc:
+
+    try:
+        decided_again(drop)
+    except (OSError, CopiesMoved) as exc:
         logger.warning("[kb_ingest] the fetched copy of removed page %s was not deleted (%s); the repair "
                        "sweep removes it", url[:120], exc)
         try:
@@ -1416,12 +1424,14 @@ def _save_provenance(library_id: str, url: str, text: str, store: Any = None,
     into: one deleted meanwhile (or deleted and made again) raises
     :class:`~kazma_core.stores.knowledge.KnowledgeLibraryGone` and nothing
     is written. Any other failure is a WARNING; the page is stored either
-    way.
+    way. A removal this thread holds open on the library's copies is moved
+    (``knowledge.copies_written``) and removes nothing written here.
     """
-    from kazma_core.stores.knowledge import copies_lock
+    from kazma_core.stores.knowledge import copies_lock, copies_written
 
     store = store or _knowledge_store()
     with store.writing_copies(library_id, generation) if generation is not None else copies_lock(library_id):
+        copies_written(library_id)
         try:
             target = _provenance_file(library_id, url)
             folder = target.parent
@@ -1464,13 +1474,16 @@ def _remove_unheld_copies(store: Any, library_id: str, *, before: float | None =
     library's copies lock, read at that moment: a page is held before its
     copy is written (:func:`_store_page`), so a copy being written now is
     never taken, and with no library at all nothing is touched -- its
-    delete removes the folder (:func:`clear_fetched_pages`). Raises what
+    delete removes the folder (:func:`clear_fetched_pages`). Each unlink
+    first confirms the decision still stands (``CopiesHeld.confirm``): a
+    page this thread wrote inside the hold, or the library made again,
+    raises ``CopiesMoved`` there (the caller decides again). Raises what
     the store or the folder raises."""
     from kazma_core.workspace.real_paths import own_files
 
     folder = _provenance_dir(library_id)
-    with store.copies(library_id) as current:
-        if current is None or not folder.is_dir():
+    with store.copies(library_id) as hold:
+        if hold.generation is None or not folder.is_dir():
             return 0, True
         held = {_provenance_file(library_id, url).name for url in store.web_page_urls(library_id)}
         unreadable: list[Path] = []
@@ -1481,6 +1494,7 @@ def _remove_unheld_copies(store: Any, library_id: str, *, before: float | None =
             try:
                 if before is not None and path.stat().st_mtime >= before:
                     continue
+                hold.confirm()
                 path.unlink()
                 gone += 1
             except FileNotFoundError:
@@ -1499,9 +1513,11 @@ def _sweep_orphan_copies(store: Any, library_id: str, before: float) -> int:
     Blocking."""
     import sqlite3
 
+    from kazma_core.stores.knowledge import CopiesMoved, decided_again
+
     try:
-        gone, clean = _remove_unheld_copies(store, library_id, before=before)
-    except (sqlite3.Error, OSError) as exc:
+        gone, clean = decided_again(lambda: _remove_unheld_copies(store, library_id, before=before))
+    except (sqlite3.Error, OSError, CopiesMoved) as exc:
         logger.warning("[kb_ingest] the fetched copies of library %s were not swept: %s", library_id,
                        type(exc).__name__)
         return 0
@@ -1517,23 +1533,36 @@ def clear_fetched_pages(store: Any, library_id: str) -> bool:
     when no library of this id exists, else each copy of a page it does not
     hold (:func:`_remove_unheld_copies`) -- a library made again under the
     id keeps its own. Decided and done under the library's copies lock
-    (``KnowledgeStore.copies``). True when nothing stale is left; a failure
-    is a WARNING and False (the removal stays owed)."""
+    (``KnowledgeStore.copies``); a decision that no longer stands at the
+    removal (``CopiesHeld.confirm``) removes nothing and is made again
+    (``knowledge.decided_again``). True when nothing stale is left; a
+    failure is a WARNING and False (the removal stays owed)."""
     import shutil
 
+    from kazma_core.stores.knowledge import CopiesMoved, decided_again
+
     folder = _provenance_dir(library_id)
-    with store.copies(library_id) as current:
-        if not folder.exists():
-            return True
-        try:
-            if current is None:
+
+    def clear() -> bool:
+        with store.copies(library_id) as hold:
+            if not folder.exists():
+                return True
+            if hold.generation is None:
+                hold.confirm()
                 shutil.rmtree(folder)
                 return True
             return _remove_unheld_copies(store, library_id)[1]
-        except OSError as exc:
-            logger.warning("[kb_ingest] the fetched pages of library %s were not removed: %s",
-                           library_id, exc)
-            return False
+
+    try:
+        return decided_again(clear)
+    except CopiesMoved:
+        logger.info("[kb_ingest] the fetched pages of library %s kept changing while their removal was "
+                    "decided; the next pass decides again", library_id)
+        return False
+    except OSError as exc:
+        logger.warning("[kb_ingest] the fetched pages of library %s were not removed: %s",
+                       library_id, exc)
+        return False
 
 
 #: The page a fetch landed on, when the acquisition observed it (set by

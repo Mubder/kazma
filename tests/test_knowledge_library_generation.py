@@ -112,6 +112,168 @@ def test_a_repair_never_removes_what_a_library_made_again_meanwhile_holds(kb, mo
     assert kb.store.removals_owed() == []
 
 
+# ── a removal decided, then a library made again on the same thread ──────
+#
+# The copies lock is reentrant: a remover that read "no library" (or which
+# pages the library holds) could reach a writer on its own thread -- a hook,
+# a callback, a nested publication -- and then remove what that writer had
+# just written (recheck 2, N1 and K1). Each removal now confirms, right
+# before it removes, that its decision still stands.
+
+
+def _left_by_its_delete(kb, monkeypatch, copy: str) -> None:
+    """A library whose delete could not remove *copy*: it stays, owed."""
+    _add_page(kb)
+    held = PermissionError("a file in the folder is open in another program")
+    with monkeypatch.context() as failing:
+        if copy == "vectors":
+            failing.setattr(_Client, "delete_collection", lambda self, name: (_ for _ in ()).throw(held))
+        else:
+            failing.setattr(shutil, "rmtree", lambda *a, **k: (_ for _ in ()).throw(held))
+        assert knowledge_lifecycle.delete_library("docs")["pending"] == [copy]
+
+
+@pytest.mark.parametrize("copy", ["vectors", "fetched_pages"])
+def test_a_library_made_again_inside_a_removal_keeps_its_copies(kb, monkeypatch, copy):
+    _left_by_its_delete(kb, monkeypatch, copy)
+    real_generation = kb.store.library_generation
+
+    def made_again_inside(library_id):
+        found = real_generation(library_id)
+        monkeypatch.setattr(kb.store, "library_generation", real_generation)
+        assert found is None  # the removal has decided: no library, the whole copy goes
+        _add_page(kb, url=URL + "/new", text=NEW_PAGE)  # on this thread, inside its hold
+        return found
+
+    monkeypatch.setattr(kb.store, "library_generation", made_again_inside)
+    # The drop decided on "no library" is refused at the drop, and decided
+    # again by the library there now: only what it does not hold goes.
+    assert knowledge_lifecycle.finish_owed_removals(kb.index) == {"finished": 1, "owed": []}
+    assert kb.store.fts_search("hyacinth", "docs") and kb.index.search_sync("hyacinth gateway", "docs")
+    rows = _client().collections["kazma_kb_docs"].rows
+    assert rows, "the new library's vectors were dropped"
+    assert knowledge_ingest._provenance_file("docs", URL + "/new").exists(), "its fetched page went"
+    if copy == "vectors":
+        assert set(rows) == kb.store.held_chunk_ids("docs", list(rows)), "the old library's vectors stayed"
+    else:
+        assert not knowledge_ingest._provenance_file("docs", URL).exists(), "the old library's page stayed"
+    assert kb.store.removals_owed() == []
+
+
+@pytest.mark.parametrize("copy", ["vectors", "fetched_pages"])
+def test_negative_control_a_removal_with_nothing_made_again_removes_the_whole_copy(kb, monkeypatch, copy):
+    _left_by_its_delete(kb, monkeypatch, copy)
+    assert knowledge_lifecycle.finish_owed_removals(kb.index) == {"finished": 1, "owed": []}
+    assert "kazma_kb_docs" not in _client().collections and not _folder(kb).exists()
+
+
+def test_a_page_written_inside_a_sweep_of_the_same_library_is_kept(kb, monkeypatch):
+    """The same generation: the sweep read which pages the library holds,
+    and a page written on its thread after that is not among them."""
+    _add_page(kb)
+    kb.store.owe_removal("docs", "fetched_pages", kb.store.library_generation("docs"))
+    real_urls = kb.store.web_page_urls
+
+    def written_after_the_read(library_id):
+        held = real_urls(library_id)
+        monkeypatch.setattr(kb.store, "web_page_urls", real_urls)
+        _add_page(kb, url=URL + "/new", text=NEW_PAGE)
+        return held
+
+    monkeypatch.setattr(kb.store, "web_page_urls", written_after_the_read)
+    assert knowledge_lifecycle.finish_owed_removals(kb.index) == {"finished": 1, "owed": []}
+    assert knowledge_ingest._provenance_file("docs", URL + "/new").exists(), "the page just written went"
+    assert knowledge_ingest._provenance_file("docs", URL).exists()
+    assert kb.store.removals_owed() == []
+
+
+# ── a delete delayed past another one ────────────────────────────────────
+
+
+def _delete_paused_in(kb, monkeypatch, step: str):
+    """Start a delete in its own thread, paused at the store's *step* until
+    the returned event is set; returns (thread, go, outcome)."""
+    paused, go, outcome = threading.Event(), threading.Event(), {}
+    real = getattr(kb.store, step)
+
+    def delayed(*args, **kwargs):
+        if threading.current_thread().name == "delete-a" and not paused.is_set():
+            paused.set()
+            assert go.wait(10), "the test never let delete A go on"
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(kb.store, step, delayed)
+    thread = threading.Thread(target=lambda: outcome.update(knowledge_lifecycle.delete_library("docs")),
+                              name="delete-a", daemon=True)
+    thread.start()
+    assert paused.wait(10), "delete A never reached its rows"
+    return thread, go, outcome
+
+
+@pytest.mark.parametrize("step", ["delete_library", "library_document_ids"])
+def test_a_delayed_delete_never_erases_the_library_made_again_after_it(kb, monkeypatch, step):
+    """Delete A read the library and paused; delete B finished and a library
+    was made again under the id with its own page. A, let go, removed the
+    new library's row, words, vectors and fetched pages by its id (X1)."""
+    from kazma_core.web_acquire import crawl_jobs
+
+    _add_page(kb)
+    thread, go, outcome = _delete_paused_in(kb, monkeypatch, step)
+    try:
+        assert knowledge_lifecycle.delete_library("docs")["complete"]  # delete B
+        _add_page(kb, url=URL + "/new", text=NEW_PAGE)
+        made = kb.store.library_generation("docs")
+        crawl = crawl_jobs.start("docs", "https://docs.example.test/", dict(
+            mode="local_only", robots=False, max_pages=1, scope="tree", delay_ms=0))
+        crawl.update(lambda row: row.update(generation=made))  # the crawl of the new library
+        crawl.finish("completed")
+    finally:
+        go.set()
+    thread.join(10)
+    assert not thread.is_alive() and outcome, "delete A did not finish"
+    assert outcome["deleted"] is False and outcome["complete"]  # B deleted A's library
+    assert kb.store.library_generation("docs") == made
+    assert kb.store.fts_search("hyacinth", "docs"), "the new library's words were deleted"
+    assert _client().collections["kazma_kb_docs"].rows, "the new library's vectors were dropped"
+    assert knowledge_ingest._provenance_file("docs", URL + "/new").exists(), "its fetched page went"
+    assert crawl_jobs.inspect_jobs(crawl.job_id) is not None, "its finished crawl left the journal"
+    assert kb.store.removals_owed() == []
+
+
+def test_negative_control_a_delayed_delete_with_nothing_in_the_way_deletes_everything(kb, monkeypatch):
+    from kazma_core.web_acquire import crawl_jobs
+
+    _add_page(kb)
+    crawl = crawl_jobs.start("docs", "https://docs.example.test/", dict(
+        mode="local_only", robots=False, max_pages=1, scope="tree", delay_ms=0))
+    crawl.update(lambda row: row.update(generation=kb.store.library_generation("docs")))
+    crawl.finish("completed")
+    thread, go, outcome = _delete_paused_in(kb, monkeypatch, "delete_library")
+    go.set()
+    thread.join(10)
+    assert outcome["deleted"] is True and outcome["complete"] and outcome["crawl_jobs_removed"] == 1
+    assert kb.store.library_generation("docs") is None and not kb.store.fts_search("zephyrine", "docs")
+    assert "kazma_kb_docs" not in _client().collections and not _folder(kb).exists()
+    assert crawl_jobs.inspect_jobs(crawl.job_id) is None
+    assert kb.store.removals_owed() == []
+
+
+def test_a_library_made_again_within_one_clock_step_is_another_generation(kb, monkeypatch):
+    """Windows' clock moves in 15.6 ms steps: a library deleted and made again
+    within one had its predecessor's generation, and every fence above took
+    the new library for the old one."""
+    from kazma_core.stores import knowledge as kb_module
+
+    frozen = datetime(2026, 12, 17, 12, 0, tzinfo=UTC)
+    clock = type("OneStep", (datetime,), {"now": staticmethod(lambda tz=None: frozen)})
+    monkeypatch.setattr(kb_module, "datetime", clock)
+    kb.store.create_library("docs", "Docs")
+    first = kb.store.library_generation("docs")
+    kb.store.delete_library("docs")
+    kb.store.create_library("docs", "Docs again")
+    assert kb.store.library_generation("docs") != first
+
+
 # ── an acknowledgement clears only the removal it names ──────────────────
 
 
@@ -156,9 +318,9 @@ def test_a_delete_owes_again_what_it_could_not_remove_after_a_pass_cleared_its_d
     _add_page(kb)
     real_delete = kb.store.delete_library
 
-    def pass_first(library_id):
+    def pass_first(library_id, *args):
         knowledge_lifecycle.finish_owed_removals(kb.index)
-        return real_delete(library_id)
+        return real_delete(library_id, *args)
 
     monkeypatch.setattr(kb.store, "delete_library", pass_first)
     monkeypatch.setattr(_Client, "delete_collection", lambda self, name: (_ for _ in ()).throw(RuntimeError("held")))

@@ -184,7 +184,9 @@ async def test_public_crawl_resume_skips_completed_and_ambiguous_pages_and_reset
         def library_exists(self, library_id): return True
         def library_generation(self, library_id): return 'made-once'
         @contextlib.contextmanager
-        def copies(self, library_id): yield 'made-once'  # the copies lock, the library there now
+        def copies(self, library_id):  # the copies lock, the library there now
+            from kazma_core.stores.knowledge import CopiesHeld
+            yield CopiesHeld(self, library_id, 'made-once')
         def ensure_capacity(self, library_id=None): return None
         def crawl_scope(self, library_id): return ''
         def count_chunks(self, library_id): return 0

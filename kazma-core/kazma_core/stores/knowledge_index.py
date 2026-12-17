@@ -59,9 +59,11 @@ from kazma_core.memory.vector_store_global import (
 )
 from kazma_core.paths import vector_memory_path
 from kazma_core.stores.knowledge import (
+    CopiesMoved,
     KnowledgeKeywordSearchFailed,
     KnowledgeLibraryGone,
     KnowledgeStore,
+    decided_again,
     get_knowledge_store,
 )
 
@@ -423,12 +425,14 @@ class KnowledgeIndex:
         library made again under the id keeps every vector it holds (a late
         cleanup took the new library's vectors of the same page), and with no
         library at all nothing is touched -- its delete removes the whole
-        collection (:meth:`clear_vectors`). A failing collection raises."""
+        collection (:meth:`clear_vectors`). A failing collection raises, and
+        a decision that no longer stands at the removal raises
+        :class:`~kazma_core.stores.knowledge.CopiesMoved` (nothing removed)."""
         ids = [str(i) for i in ids if i]
         if not ids:
             return 0
-        with self._store.copies(library_id) as current:
-            if current is None:
+        with self._store.copies(library_id) as held:
+            if held.generation is None:
                 return 0
             gone = sorted(set(ids) - self._store.held_chunk_ids(library_id, ids))
             if not gone:
@@ -436,15 +440,17 @@ class KnowledgeIndex:
             vs = self._vector_store_for(library_id)
             if not vs.available:
                 return 0
+            held.confirm()
             return vs.delete_many(gone)
 
     def _retire_vectors(self, library_id: str, ids: Any, what: str) -> None:
         """:meth:`_remove_unheld_vectors`, best effort: a collection that
         refuses (Chroma raises its own error types) leaves them to the
         repair sweep, which removes vectors whose chunk is gone -- a
-        WARNING, never a failed publication."""
+        WARNING, never a failed publication. A decision that moved under it
+        is made again (``knowledge.decided_again``)."""
         try:
-            self._remove_unheld_vectors(library_id, ids)
+            decided_again(lambda: self._remove_unheld_vectors(library_id, ids))
         except Exception as exc:
             logger.warning("[KnowledgeIndex] the vectors of %s stay until the repair sweep: %s", what, exc)
 
@@ -683,7 +689,7 @@ class KnowledgeIndex:
             )
         return dropped
 
-    def delete_library(self, library_id: str) -> bool:
+    def delete_library(self, library_id: str, *, generation: str | None = None) -> bool:
         """Delete a library's chunks and keyword rows, then drop its
         ChromaDB collection; True when the library existed.
 
@@ -700,11 +706,19 @@ class KnowledgeIndex:
         :func:`kazma_core.stores.knowledge_lifecycle.delete_library`, which
         also stops at a running crawl, tells the Documents platform and
         removes the fetched pages.
+
+        *generation*: the library the delete was asked for (read now when
+        not given). Its rows go only while it is still the library of the id
+        (``KnowledgeStore.delete_library``): a delete delayed past another
+        one never removes the library made again meanwhile, and the
+        collection is then cleared of only what that library does not hold.
         """
-        generation = self._store.library_generation(library_id)
+        if generation is None:
+            generation = self._store.library_generation(library_id)
+        deleted = False
         if generation is not None:
             self._store.owe_removal(library_id, "vectors", generation)
-        deleted = self._store.delete_library(library_id)
+            deleted = self._store.delete_library(library_id, generation)
         cleared = self.clear_vectors(library_id)
         if generation is not None:
             if cleared:
@@ -719,12 +733,22 @@ class KnowledgeIndex:
         else every vector no searchable chunk of it stands behind (a
         library made again under the id keeps its own). Decided and done
         under the library's copies lock (``KnowledgeStore.copies``), so a
-        library made again while it runs is never erased. True only when
-        confirmed; a failure is a WARNING and False (the removal stays
+        library made again while it runs is never erased; a decision that
+        no longer stands at the removal (``CopiesHeld.confirm``) removes
+        nothing and is made again (``knowledge.decided_again``). True only
+        when confirmed; a failure is a WARNING and False (the removal stays
         owed)."""
-        with self._store.copies(library_id) as current:
-            if current is None:
-                return self._drop_collection(library_id)
+        try:
+            return decided_again(lambda: self._clear_vectors_once(library_id))
+        except CopiesMoved:
+            logger.info("[KnowledgeIndex] the vectors of library %s kept changing while their removal was "
+                        "decided; the next pass decides again", library_id)
+            return False
+
+    def _clear_vectors_once(self, library_id: str) -> bool:
+        with self._store.copies(library_id) as held:
+            if held.generation is None:
+                return self._drop_collection(library_id, held)
             try:
                 vs = self._vector_store_for(library_id)
                 if not vs.available:
@@ -732,14 +756,19 @@ class KnowledgeIndex:
                                                            self._collection_name(library_id)) is False
                 self._remove_unheld_vectors(library_id, list(vs.models()))
                 return True
+            except CopiesMoved:
+                raise
             except Exception as exc:  # Chroma raises its own types
                 logger.warning("[KnowledgeIndex] the stale vectors of library %s were not removed (%s: %s); "
                                "the removal stays owed", library_id, type(exc).__name__, exc)
                 return False
 
-    def _drop_collection(self, library_id: str) -> bool:
+    def _drop_collection(self, library_id: str, held: Any) -> bool:
         """Drop the collection of a library that no longer exists; True only
-        when it is confirmed gone. Under its copies lock (:meth:`clear_vectors`).
+        when it is confirmed gone. Under its copies lock (:meth:`clear_vectors`),
+        and only while *held* (the hold that found no library) still stands
+        at the drop: else :class:`~kazma_core.stores.knowledge.CopiesMoved`
+        and nothing is dropped.
 
         The collection is opened when this process never used it: dropping
         only a cached one left every library deleted after a restart, before
@@ -748,7 +777,9 @@ class KnowledgeIndex:
         collection is not there (:func:`chroma_local.collection_on_disk`:
         an install with no vector store at all has nothing to remove).
         """
+        held.confirm()
         vs = self._vector_stores.pop(library_id, None) or self._open_vector_store(library_id)
+        held.confirm()
         try:
             if vs.drop():
                 logger.info("[KnowledgeIndex] dropped the meaning vectors of library %s", library_id)

@@ -81,8 +81,10 @@ class _Store:
     def copies(self, lib_id):
         from contextlib import nullcontext
 
+        from kazma_core.stores.knowledge import CopiesHeld
+
         self.seen("store.copies")
-        return nullcontext(self.library_generation(lib_id))
+        return nullcontext(CopiesHeld(self, lib_id, self.library_generation(lib_id)))
 
     def removals_owed(self, lib_id=None):
         self.seen("store.removals_owed")
@@ -170,7 +172,7 @@ class _Index:
         return {"library_id": lib_id, "vector_available": True, "state": "rebuilding",
                 "sqlite_chunks": 2, "vector_chunks": 1}
 
-    def delete_library(self, lib_id):
+    def delete_library(self, lib_id, *, generation=None):
         self.store.seen("index.delete_library")
         return self.store.libs.pop(lib_id, None) is not None
 

@@ -65,6 +65,8 @@ from kazma_core.db.fts5_purge import drop_deleted_rows
 
 __all__ = [
     "KB_FOLD_VERSION",
+    "CopiesHeld",
+    "CopiesMoved",
     "HeldPage",
     "KnowledgeKeywordSearchFailed",
     "KnowledgeLibraryGone",
@@ -109,6 +111,13 @@ class KnowledgeUrlRefused(ValueError):
 
 class KnowledgeLibraryGone(LookupError):
     """The library a write names does not exist (deleted while a crawl ran)."""
+
+
+class CopiesMoved(RuntimeError):
+    """A removal's decision no longer stands: the library of its id was made
+    again or deleted, or its copies were written, since the remover read it
+    (:meth:`CopiesHeld.confirm`). Nothing was removed; the next pass decides
+    again, and the removal stays owed until then."""
 
 
 class HeldPage(NamedTuple):
@@ -481,6 +490,81 @@ def copies_lock(library_id: str) -> Any:
     digest = zlib.crc32(library_name_part(library_id).encode("utf-8"))
     return _COPIES_LOCKS[digest % len(_COPIES_LOCKS)]
 
+
+#: The holds of the copies locks this thread has open, innermost last
+#: (:class:`CopiesHeld`): the lock is reentrant, so only this thread can
+#: write a library's copies, or make the library again, inside one.
+_HOLDS = threading.local()
+
+
+def _open_holds() -> list[CopiesHeld]:
+    holds = getattr(_HOLDS, "open", None)
+    if holds is None:
+        holds = _HOLDS.open = []
+    return holds
+
+
+def copies_written(library_id: str) -> None:
+    """*library_id*'s copies are being written, or the library was made
+    again, on this thread: every hold of its copies this thread has open is
+    moved (:meth:`CopiesHeld.still`). A remover that held the lock and
+    decided, then reached a writer through the reentrant lock -- a callback,
+    a hook, a nested publication -- would remove what that writer just
+    wrote (recheck 2, N1)."""
+    part = library_name_part(library_id)
+    for held in _open_holds():
+        if held.part == part:
+            held.moved = True
+
+
+class CopiesHeld:
+    """One hold of a library's copies lock (:meth:`KnowledgeStore.copies`):
+    the library of its id as the hold began (:attr:`generation`, None: none
+    exists) -- what a remover decides by -- and whether that decision still
+    stands at the moment of each removal (:meth:`confirm`)."""
+
+    __slots__ = ("generation", "library_id", "moved", "part", "_store")
+
+    def __init__(self, store: KnowledgeStore, library_id: str, generation: str | None) -> None:
+        self._store = store
+        self.library_id = library_id
+        self.part = library_name_part(library_id)
+        self.generation = generation
+        self.moved = False
+
+    def still(self) -> bool:
+        """Whether the decision read as the hold began still stands: no
+        writer wrote these copies, and the library was not made again, on
+        this thread inside the hold (:func:`copies_written`; another thread
+        waits for the lock), and the library of this id is still the one
+        read then (re-read now)."""
+        return not self.moved and self._store.library_generation(self.library_id) == self.generation
+
+    def confirm(self) -> None:
+        """Right before a removal: raise :class:`CopiesMoved` unless
+        :meth:`still`. Nothing is removed then."""
+        if not self.still():
+            raise CopiesMoved(f"the copies of knowledge library {self.library_id!r} changed while "
+                              f"their removal was decided")
+
+
+#: How many times a removal whose decision moved (:class:`CopiesMoved`) is
+#: decided again, under a new hold, before it is left to the next pass.
+_DECIDE_AGAIN = 3
+
+
+def decided_again(removal: Callable[[], Any]) -> Any:
+    """Run *removal* -- one that decides under a hold of a library's copies
+    and confirms before each removal (:meth:`CopiesHeld.confirm`) -- and,
+    when its decision moved, run it again: each time it reads which library
+    exists and what it holds anew. The last :class:`CopiesMoved` is raised."""
+    for _attempt in range(_DECIDE_AGAIN - 1):
+        try:
+            return removal()
+        except CopiesMoved:
+            logger.info("[KnowledgeStore] a removal's decision moved under it; deciding again")
+    return removal()
+
 #: Test hook: called with the name of each step of a page publication, a
 #: library delete and its keyword-index purge (fault injection,
 #: ``tests/test_knowledge_publication.py``, ``tests/test_knowledge_store.py``).
@@ -507,6 +591,22 @@ def _fold(value: str) -> str:
 
 def _now_iso() -> str:
     return datetime.now(UTC).isoformat()
+
+
+_MADE_LOCK = threading.Lock()
+_LAST_MADE = [datetime.min.replace(tzinfo=UTC)]
+
+
+def _made_iso() -> str:
+    """When a library is made: its ``created_at``, which is its generation
+    (:meth:`KnowledgeStore.library_generation`), so never one this process
+    gave before. The Windows clock moves in 15.6 ms steps: a library deleted
+    and made again within one step had its predecessor's generation, and
+    every generation fence took the new library for the old one."""
+    with _MADE_LOCK:
+        made = max(datetime.now(UTC), _LAST_MADE[0] + timedelta(microseconds=1))
+        _LAST_MADE[0] = made
+    return made.isoformat()
 
 
 #: A library's chunk count, counted whenever a library is read. The
@@ -969,7 +1069,7 @@ class KnowledgeStore:
         raises :class:`KnowledgeLibraryLimit` (KB-Q01), and one past its
         space's own limit, counted there too, :class:`KnowledgeSpaceLibraryLimit`
         (once Spaces is enforced; the soak S4-09)."""
-        now = _now_iso()
+        now = _made_iso()
         # Library IDs become ChromaDB collection names + URL path segments,
         # so they must be slugs (lowercase [a-z0-9_-]), marked with their
         # space for a space other than the owner's (Spaces S1-13).
@@ -1003,6 +1103,7 @@ class KnowledgeStore:
                 if conn.in_transaction:
                     conn.execute("ROLLBACK")
                 raise
+        copies_written(lib_id)  # a removal this thread holds open decided for another library
         logger.info("[KnowledgeStore] Created library %r tenant=%s", lib_id, tenant_id)
         return self.get_library(lib_id)  # type: ignore[return-value]
 
@@ -1108,27 +1209,41 @@ class KnowledgeStore:
         return str(row[0]) if row is not None else None
 
     @contextmanager
-    def copies(self, library_id: str) -> Iterator[str | None]:
+    def copies(self, library_id: str) -> Iterator[CopiesHeld]:
         """Hold *library_id*'s copies lock (:func:`copies_lock`) and yield
-        which library of this id exists now (:meth:`library_generation`;
-        None: none). The one rule for the copies outside knowledge.db, read
-        at the moment each acts: a writer writes only into the generation
-        it was admitted for (:meth:`writing_copies`); a remover removes a
-        vector or a fetched page only when the library existing now does not
-        hold it, and a whole collection or folder only when none exists."""
+        the hold (:class:`CopiesHeld`): which library of this id exists now
+        (``generation``, :meth:`library_generation`; None: none). The one
+        rule for the copies outside knowledge.db, read at the moment each
+        acts: a writer writes only into the generation it was admitted for
+        (:meth:`writing_copies`); a remover removes a vector or a fetched
+        page only when the library existing now does not hold it, and a
+        whole collection or folder only when none exists -- and confirms,
+        right before each removal, that what it decided by still stands
+        (:meth:`CopiesHeld.confirm`): the lock is reentrant, and a writer
+        this thread reached inside the hold, or a library made again here,
+        moved it."""
         with copies_lock(library_id):
-            yield self.library_generation(library_id)
+            held = CopiesHeld(self, library_id, self.library_generation(library_id))
+            holds = _open_holds()
+            holds.append(held)
+            try:
+                yield held
+            finally:
+                holds.remove(held)
 
     @contextmanager
     def writing_copies(self, library_id: str, generation: str) -> Iterator[None]:
         """Hold *library_id*'s copies lock while it is still the library
         made at *generation*; raises :class:`KnowledgeLibraryGone` when it
         was deleted (or deleted and made again) since -- nothing is
-        written then."""
-        with self.copies(library_id) as current:
-            if current is None or current != generation:
+        written then. Every hold of these copies this thread has open is
+        moved (:func:`copies_written`): a removal decided there never
+        removes what is written here."""
+        with self.copies(library_id) as held:
+            if held.generation is None or held.generation != generation:
                 raise KnowledgeLibraryGone(
                     f"knowledge library {library_id!r} was deleted while the page was stored")
+            copies_written(library_id)
             yield
 
     def holds_page(self, library_id: str, source_url: str) -> bool:
@@ -1334,7 +1449,7 @@ class KnowledgeStore:
                 raise
         return self.get_library(library_id)
 
-    def delete_library(self, library_id: str) -> bool:
+    def delete_library(self, library_id: str, generation: str | None = None) -> bool:
         """Delete a library and all its chunks, in bounded batches (KB-E06).
 
         Each batch deletes up to :data:`_DELETE_BATCH` chunks and their
@@ -1346,13 +1461,28 @@ class KnowledgeStore:
         process killed before the purge ends leaves it to the next open or
         maintenance pass (:meth:`finish_pending_purge`), and a delete that
         finds the chunks already gone still purges.
+
+        *generation* (:meth:`library_generation`), when given, is the library
+        the delete was asked for: every batch and the last transaction
+        check, inside it, that this is still the library of the id, and stop
+        when it is not. A delete delayed past another one, the library made
+        again meanwhile, removed the new library's row and every chunk by
+        its id (recheck 2, X1).
         Returns ``True`` if the library existed and was removed.
         """
+        deleted = False
         while True:
             with self._lock:
                 conn = self._get_conn()
                 try:
                     conn.execute("BEGIN IMMEDIATE")
+                    try:
+                        self._still_generation(conn, library_id, generation)
+                    except KnowledgeLibraryGone:
+                        conn.execute("ROLLBACK")
+                        logger.info("[KnowledgeStore] library %r was deleted (or made again) by another "
+                                    "delete; this one stops", library_id)
+                        break
                     rows = conn.execute(
                         "SELECT rowid, id FROM knowledge_chunks WHERE library_id = ? LIMIT ?",
                         (library_id, _DELETE_BATCH),

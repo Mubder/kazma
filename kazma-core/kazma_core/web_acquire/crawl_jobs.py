@@ -1352,17 +1352,26 @@ def purge_terminal(*, kinds=None, include_interrupted=False):
     return _mutate(change)
 
 
-def forget_library(library_id):
+def forget_library(library_id, *, made_now=None):
     """A deleted Knowledge library's finished crawls leave the journal.
 
     Nothing can resume them (the resume route refuses a library that is
     gone), so kept they only paged "explicit recovery required" for a
     library the owner had deleted (live 2026-11-05). A running crawl is
-    never removed: the delete refuses while one runs. Returns how many."""
+    never removed: the delete refuses while one runs. Returns how many.
+
+    *made_now*: which library of this id exists now (its generation, None:
+    none), read here under the journal's lock. A crawl of the library made
+    again under the id since -- the generation it recorded -- stays, and
+    so does one that recorded none while a library exists: a late delete
+    took the new library's crawls (recheck 2, X1). Without it, none is
+    taken to exist."""
     def change(jobs):
+        now = made_now() if made_now is not None else None
         gone = [key for key, row in jobs.items()
                 if row['library_id'] == library_id and row['status'] in _TERMINAL
-                and row.get('kind', 'site') in _KB_KINDS]
+                and row.get('kind', 'site') in _KB_KINDS
+                and (now is None or row.get('generation') not in (None, now))]
         for key in gone:
             del jobs[key]
         return len(gone)

@@ -773,7 +773,7 @@ def test_negative_control_without_the_purge_the_crawl_stays(fixture, monkeypatch
     store = _library_store(tmp_path, monkeypatch)
     store.create_library('docs', 'Docs')
     _lifecycle_on(store, monkeypatch)
-    monkeypatch.setattr(knowledge_lifecycle, '_forget_finished_crawls', lambda library_id: None)
+    monkeypatch.setattr(knowledge_lifecycle, '_forget_finished_crawls', lambda store, library_id: None)
     job = _kb_crawl('docs', 'interrupted')
     knowledge_lifecycle.delete_library('docs')
     assert crawl_jobs.inspect_jobs(job.job_id) is not None
@@ -789,7 +789,7 @@ def test_a_journal_that_refuses_the_purge_does_not_fail_the_delete(fixture, monk
     store.create_library('docs', 'Docs')
     _lifecycle_on(store, monkeypatch)
 
-    def refused(library_id):
+    def refused(library_id, **kwargs):
         raise OSError('journal unavailable')
 
     monkeypatch.setattr(crawl_jobs, 'forget_library', refused)
@@ -841,7 +841,7 @@ def test_a_journal_that_refuses_the_cleanup_keeps_the_scan_going(fixture, monkey
     _library_store(tmp_path, monkeypatch)
     left = _kb_crawl('deleted-earlier', 'interrupted')
 
-    def refused(library_id):
+    def refused(library_id, **kwargs):
         raise OSError('journal unavailable')
 
     monkeypatch.setattr(crawl_jobs, 'forget_library', refused)

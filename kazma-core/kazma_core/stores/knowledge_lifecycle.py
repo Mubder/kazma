@@ -22,9 +22,15 @@ a library (the Web API, the agent's tool):
   ``pending``) and retried by every repair pass
   (:func:`finish_owed_removals`) until it is. Each removal is decided and
   done under the library's copies lock (``KnowledgeStore.copies``), by what
-  exists at that moment: a library made again under the id keeps what it
+  exists at that moment, and confirmed right before it removes
+  (``CopiesHeld.confirm``): a library made again under the id keeps what it
   holds. The memory copies an older build made are retired by Memory's
   sweep (M04); nothing writes them any more.
+- **A delete acts on the library it read** (recheck 2, X1): the generation
+  read first is carried through the documents it unindexes, the rows it
+  deletes (checked in every batch) and the finished crawls it forgets. A
+  delete delayed past another one, the library made again meanwhile,
+  removed the new library by its id.
 
 The Knowledge Library works on a single-operator install (decision D1,
 KB-S04): libraries, chunks and crawl jobs are not separated per user, so an
@@ -123,17 +129,18 @@ def delete_library(library_id: str) -> dict[str, Any]:
         raise KnowledgeLibraryBusy(library_id, running)
     documents = store.library_document_ids(library_id)
     if documents:
-        _unindex_documents(library_id, documents)
+        _unindex_documents(store, library_id, generation, documents)
     # Owed before anything goes: a process that dies part way leaves the
     # rest to the repair pass, never to no one.
     store.owe_removal(library_id, "fetched_pages", generation)
-    deleted = get_knowledge_index().delete_library(library_id)  # rows, then vectors (owed there)
+    # Rows, then vectors (owed there), only while this is still the library read.
+    deleted = get_knowledge_index().delete_library(library_id, generation=generation)
     removed = clear_fetched_pages(store, library_id)
     if removed:
         store.removal_done(library_id, "fetched_pages", generation)
     else:  # owed again: a repair pass that ran meanwhile may have cleared it
         store.owe_removal(library_id, "fetched_pages", generation)
-    crawls = _forget_finished_crawls(library_id)
+    crawls = _forget_finished_crawls(store, library_id)
     pending = [row["copy"] for row in store.removals_owed(library_id)]
     if pending:
         logger.warning("[knowledge] library %s deleted, but %s could not be removed yet; every repair pass "
@@ -195,30 +202,39 @@ def finish_owed_removals(index: Any) -> dict[str, Any]:
     return out
 
 
-def _forget_finished_crawls(library_id: str) -> int | None:
+def _forget_finished_crawls(store: Any, library_id: str) -> int | None:
     """The library's finished crawls leave the journal (none can resume a
-    deleted library). A journal that cannot be written is a WARNING: the
-    acquisition monitor already leaves a gone library's crawls unreported,
-    and the job is evicted with the journal's other finished jobs."""
+    deleted library) -- never those of a library made again under its id
+    meanwhile, read as the journal changes (``crawl_jobs.forget_library``).
+    A journal that cannot be written is a WARNING: the acquisition monitor
+    already leaves a gone library's crawls unreported, and the job is
+    evicted with the journal's other finished jobs."""
     from kazma_core.config_availability import _storage_failures
     from kazma_core.web_acquire.crawl_jobs import forget_library
     from kazma_core.web_acquire.result import AcquisitionError
 
     try:
-        return forget_library(library_id)
+        return forget_library(library_id, made_now=lambda: store.library_generation(library_id))
     except (AcquisitionError, *_storage_failures()) as exc:
         logger.warning("[knowledge] library %s deleted, but its finished crawls stay in the "
                        "crawl journal: %s", library_id, type(exc).__name__)
         return None
 
 
-def _unindex_documents(library_id: str, documents: list[tuple[str, str]]) -> None:
+def _unindex_documents(store: Any, library_id: str, generation: str,
+                       documents: list[tuple[str, str]]) -> None:
+    """Unindex *documents* from the library through the Documents platform,
+    each only while the library is still the one the delete read: one made
+    again meanwhile keeps the documents indexed into it (its own delete
+    unindexes them)."""
     try:
         from kazma_core.documents.ingestion import get_ingestion_service
         from kazma_core.documents.models import DocumentId
 
         service = get_ingestion_service()
         for tenant, document in documents:
+            if store.library_generation(library_id) != generation:
+                return  # deleted by another delete, or made again: not this delete's to tell
             record = service.repository.get_document(tenant_id=tenant, document_id=DocumentId(document))
             if record is None:
                 continue  # the documents store no longer knows it: nothing to tell

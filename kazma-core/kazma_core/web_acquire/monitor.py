@@ -231,11 +231,14 @@ def _forget_gone_crawls(gone):
     deleted days before, and Resume answers "no longer exists" (live
     2026-11-05). A journal that cannot be written keeps them, said once."""
     global _forget_failed
+    from kazma_core.stores.knowledge import get_knowledge_store
     from kazma_core.web_acquire import crawl_jobs
 
     for library in sorted(gone):
         try:
-            removed = crawl_jobs.forget_library(library)
+            # A library made again since it was found gone keeps its own crawls.
+            removed = crawl_jobs.forget_library(
+                library, made_now=lambda library=library: get_knowledge_store().library_generation(library))
         except (AcquisitionError, *_storage_failures()) as exc:
             if not _forget_failed:
                 logger.warning('[acquisition] the finished crawls of deleted libraries stay in the '
