@@ -505,3 +505,30 @@ async def test_a_single_page_add_that_redirects_loses_the_old_address_text(journ
     assert result.pages_fetched == 1 and not result.errors
     assert B not in site.store.list_source_urls("docs") and not _finds(site, "zebracorn")
     assert target in site.store.list_source_urls("docs")
+
+
+@pytest.mark.asyncio
+async def test_a_single_page_add_never_takes_a_page_from_a_library_made_again(journal, site, monkeypatch):
+    """The add's redirect cleanup is for the library the page went into: made
+    again meanwhile, with its own B, the new library keeps it and the add
+    says the page was not stored."""
+    from kazma_core.stores import knowledge_ingest as ki
+
+    await _crawl(site, "site", "first")
+    target = SEED + "d"
+    site.answers[B] = _redirects(target, "dodoesque")
+    real = ki._store_page
+
+    def then_made_again(index, library_id, url, *a, **k):
+        answer = real(index, library_id, url, *a, **k)
+        monkeypatch.setattr(ki, "_store_page", real)
+        site.store.delete_library("docs")
+        site.store.create_library("docs", "Docs", seed_url=SEED)
+        real(site.index, "docs", B, _text("larkspur"))
+        real(site.index, "docs", target, _text("bluebell"))
+        return answer
+
+    monkeypatch.setattr(ki, "_store_page", then_made_again)
+    result = await ki.ingest_url("docs", B)
+    assert result.pages_failed == 1 and result.errors and "not stored" in result.errors[0]
+    assert sorted(site.store.list_source_urls("docs")) == [B, target] and _finds(site, "larkspur")

@@ -1670,13 +1670,16 @@ async def ingest_url(
         new, unchanged, _ = await asyncio.to_thread(
             _store_page, index, library_id, page_url, text, document_title, generation=generation
         )
+        # The old address's text goes from the library the page went into,
+        # never from one made again since (raises KnowledgeLibraryGone).
+        clean = page_url == url or await asyncio.to_thread(
+            _retire_superseded, index, library_id, [url], generation, keeper=page_url)
     except Exception as exc:
         result.pages_failed = 1
         result.failed_urls.append(url)
         result.errors.append(f"not stored: {url} — {_not_stored_reason(exc, url)}")
         return result
-    if page_url != url and not await asyncio.to_thread(_retire_superseded, index, library_id, [url], generation,
-                                                       keeper=page_url):
+    if not clean:
         # Stored where it landed, but the address asked for still holds its
         # old text: said, never a clean add.
         result.errors.append(f"{url}: {_REMOVAL_FAILED}")
