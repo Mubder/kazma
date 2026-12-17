@@ -332,6 +332,15 @@ def test_every_spaces_page_says_it_is_off_until_switched_on_and_keeps_nothing_fr
         assert "the person who runs the machine" in low or "against the operator" in low, name
 
 
+def test_the_security_policy_takes_reports_about_spaces():
+    """The policy promised reports about one space reaching another "from the
+    release that ships it", and went on saying it was in none after it was."""
+    for name in ("SECURITY.md", "docs/docs/security/security-policy.md", "docs/docs/security/vulnerability-reporting.md"):
+        flat = " ".join((_ROOT / name).read_text(encoding="utf-8").split())
+        assert "one space reaching another space's data is in scope" in flat, name
+        assert "not in any release" not in flat and "once it ships" not in flat, name
+
+
 def _writes_of_the_switch() -> list[str]:
     """Product code that names the Spaces switch's key, beyond the identity
     store (which reads it) and the restore classes (which name its rule)."""
