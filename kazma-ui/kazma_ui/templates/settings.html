@@ -5163,6 +5163,7 @@
                         </div>
                     </template>
                     <p x-show="!xEditorialReady()" x-cloak>{{ t('settings.xt.job_reload') }}</p>
+                    <p id="xr-job-choose-first" class="form-hint" x-show="xEditorialReady() && !xJobActive" x-cloak>{{ t('settings.xt.job_choose_first') }}</p>
                     <p x-show="xEditorialReady()" x-cloak>{{ t('settings.xt.job_help') }}</p>
                     <p class="notice tone-warning" x-show="xJobChanged()" x-cloak>{{ t('settings.xt.job_separate') }}</p>
                     <p class="notice tone-warning" x-show="xReply.jobs?.rebind && !xJobActive" x-cloak>{{ t('settings.xt.hold.job_draft') }}</p>
@@ -5295,6 +5296,7 @@
                         <p x-show="!xEditorialReady()" x-cloak>{{ t('x_studio.editorial_reload') }}</p>
                         <fieldset x-show="xEditorialReady()" x-cloak :disabled="!xEditorialReady()" style="border:0;padding:0;min-width:0;">
                             <p>{{ t('x_studio.editorial_help') }}</p>
+                            <p id="xr-note-rule" class="form-hint">{{ t('x_studio.note_rule') }}</p>
                             <template x-for="(note,i) in xEditorial" :key="note.id">
                                 <div class="form-group">
                                     <label>{{ t('x_studio.note_kind') }}
@@ -5305,16 +5307,16 @@
                                         </select>
                                     </label>
                                     <label>{{ t('x_studio.note_title') }}
-                                        <input class="form-input" dir="auto" maxlength="100" x-model="note.title">
+                                        <input class="form-input" dir="auto" maxlength="100" required aria-describedby="xr-note-rule" x-model="note.title">
                                     </label>
                                     <label>{{ t('x_studio.note_text') }}
-                                        <textarea class="form-input" dir="auto" rows="3" maxlength="1200" x-model="note.text"></textarea>
+                                        <textarea class="form-input" dir="auto" rows="3" maxlength="1200" required aria-describedby="xr-note-rule" x-model="note.text"></textarea>
                                     </label>
                                     <label>{{ t('x_studio.note_start') }}
-                                        <input class="form-input" type="date" x-model="note.day">
+                                        <input class="form-input" type="date" required aria-describedby="xr-note-rule" x-model="note.day">
                                     </label>
                                     <label>{{ t('x_studio.note_end') }}
-                                        <input class="form-input" type="date" x-model="note.through">
+                                        <input class="form-input" type="date" required aria-describedby="xr-note-rule" :min="note.day" x-model="note.through">
                                     </label>
                                     <button type="button" class="btn btn-secondary btn-sm" @click="xEditorial.splice(i,1)">{{ t('x_studio.subjects_remove') }}</button>
                                 </div>
@@ -5575,14 +5577,6 @@
                         :disabled="xReplySaving || !xReplyPolicyChanges().length"
                         @click="saveXSubjectsOnly()">{{ t('x_studio.subjects_save') }}</button>
                 </div>
-                <template x-if="xReplyProblems.length">
-                    <ul style="margin-top:12px;color:var(--danger);font-size:0.85rem;">
-                        <template x-for="p in xReplyProblems" :key="p">
-                            <li x-text="p"></li>
-                        </template>
-                    </ul>
-                </template>
-
                 <section x-show="!xSetupStep || xSetupStep === 'voice'" x-cloak id="xr-style-section" aria-labelledby="xr-style-title" style="margin-top:20px;">
                     <h4 id="xr-style-title" class="x-policy-heading">{{ t('settings.xt.style_title') }}</h4>
                     <div class="xr-guide-row" role="group" aria-label="{{ t('settings.xt.quick_voice') }}">
@@ -5606,6 +5600,22 @@
                             x-text="xReplySaving ? '…' : t('settings.xt.save')"></button>
                     <button class="btn btn-secondary" @click="loadXReplyRecent()">{{ t('settings.xt.recent') }}</button>
                 </div>
+                {# What the last Save could not do, and what it saved with a
+                   warning: beside Save, in every step of the guided setup. #}
+                <template x-if="xReplyProblems.length">
+                    <ul id="xr-problems" role="alert" style="margin-top:12px;color:var(--danger);font-size:0.85rem;">
+                        <template x-for="p in xReplyProblems" :key="p">
+                            <li x-text="p"></li>
+                        </template>
+                    </ul>
+                </template>
+                <template x-if="xReplyWarnings.length">
+                    <ul id="xr-warnings" role="status" class="notice tone-warning" style="margin-top:12px;font-size:0.85rem;">
+                        <template x-for="w in xReplyWarnings" :key="w">
+                            <li translate="no" x-text="w"></li>
+                        </template>
+                    </ul>
+                </template>
 
                 </fieldset>
 

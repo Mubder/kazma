@@ -1884,12 +1884,70 @@
             } finally { this.xReplySaving = false; }
         },
 
+        // What the server would refuse in this form, said before anything is
+        // sent. ReplyConfigBody's job review (jobs.Review), notes
+        // (editorial.Note) and subjects (SubjectBody) are strict: a job
+        // limit changed with no job chosen, a note without a date or text,
+        // an emptied evidence age came back as a 422 (2026-12-17).
+        xReplyFormProblems() {
+            const problems = [];
+            if (this.xJobChanged()) {
+                const limits = this.xJobLimits || {};
+                let known = [];
+                try { known = Object.keys(JSON.parse(this.xJobBaseline).limits || {}); } catch { known = []; }
+                if (!this.xJobActive || !Object.hasOwn(limits, this.xJobActive)) {
+                    problems.push(_k('settings.xt.job_choose_first', 'Choose the active reply job first: a limit changes only for a chosen job.'));
+                } else if (Object.keys(limits).sort().join() !== known.sort().join() ||
+                    Object.values(limits).some(level => level !== 'draft' && level !== 'qualified')) {
+                    problems.push(_k('settings.xt.job_reload', 'Verify the connected account and reload settings to review job permissions.'));
+                }
+            }
+            if (JSON.stringify(this.xEditorial || []) !== (this.xEditorialBaseline || '[]')) {
+                const isDay = value => /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(String(value || '')) &&
+                    !Number.isNaN(Date.parse(value + 'T00:00:00Z'));
+                (this.xEditorial || []).forEach((note, i) => {
+                    const vars = { index: i + 1 };
+                    if (!String(note.title || '').trim()) problems.push(_k('x_studio.note_needs_title', 'Approved note {index}: add a title.', vars));
+                    if (!String(note.text || '').trim()) problems.push(_k('x_studio.note_needs_text', 'Approved note {index}: add the public text.', vars));
+                    if (!isDay(note.day) || !isDay(note.through)) {
+                        problems.push(_k('x_studio.note_needs_dates', 'Approved note {index}: choose both the publication date and the valid-through date.', vars));
+                        return;
+                    }
+                    const days = (Date.parse(note.through + 'T00:00:00Z') - Date.parse(note.day + 'T00:00:00Z')) / 86400000;
+                    if (days < 0 || days >= 366 || note.day < '1971-01-01' || note.through > '2099-12-31') {
+                        problems.push(_k('x_studio.note_dates_range', 'Approved note {index}: the valid-through date must be on or after the publication date and within one year.', vars));
+                    }
+                });
+            }
+            (this.xReply.subjects || []).forEach((s, i) => {
+                const age = s.evidence_max_age_days;
+                if (age !== undefined && !(Number.isInteger(age) && age >= 1 && age <= 3650)) {
+                    problems.push(_k('settings.xt.subject_age_invalid', 'Subject {name}: the maximum evidence age must be a whole number of days from 1 to 3650.',
+                        { name: String(s.target || s.id || i + 1) }));
+                }
+            });
+            return problems;
+        },
+
+        // The notes as the server reads them: the words a person typed,
+        // without the spaces around them (editorial.Note refuses those).
+        xEditorialPayload() {
+            return (this.xEditorial || []).map(({id, kind, title, text, day, through}) =>
+                ({id, kind, title: String(title || '').trim(), text: String(text || '').trim(), day, through}));
+        },
+
         async saveXReply() {
             if (this.xReplySaving || this.xReplyLoading || this.xReplyLoaded === false) return;
             if (this.xSetupStep && this.xReply.mode === 'auto') return;
             this.xReplySaving = true;
             this.xReplyProblems = [];
             try {
+                const blocked = this.xReplyFormProblems();
+                if (blocked.length) {
+                    this.xReplyProblems = blocked;
+                    showToast(blocked.join(' · '), 'error');
+                    return;
+                }
                 const before = this.xReplySettingsSnapshot();
                 const version = this.xReply.settings_revision;
                 let jobReview;
@@ -1906,7 +1964,7 @@
                 let review;
                 if (JSON.stringify(this.xEditorial || []) !== (this.xEditorialBaseline || '[]')) {
                     if (!this.xEditorialReady()) throw Error(root.t('x_studio.editorial_reload'));
-                    review = {account:this.xEditorialAccount,approved:true,notes:JSON.parse(JSON.stringify(this.xEditorial))};
+                    review = {account:this.xEditorialAccount,approved:true,notes:this.xEditorialPayload()};
                     const message = [root.t('x_studio.editorial_confirm') + ' ' + review.account,
                         ...review.notes.map(n => [root.t('x_studio.note_' + n.kind),n.title,n.day,n.through,n.text].join(' · ')),
                         root.t('x_studio.editorial_withdraw')].join('\n\n');
@@ -1959,6 +2017,12 @@
                 const data = await resp.json().catch(function () { return {}; });
                 if (!resp.ok || data.ok !== true) {
                     const lines = window.kazmaErrorLines(data);
+                    // The server could not read what this page sent: a tab
+                    // opened before an update sends the old form.
+                    if (resp.status === 422 && root.KazmaBuildWatch && typeof root.KazmaBuildWatch.outdated === 'function' &&
+                        await root.KazmaBuildWatch.outdated().catch(() => false)) {
+                        lines.unshift(_k('common.outdated_page', 'This page is from an earlier version of Kazma. Reload the page, then try again.'));
+                    }
                     this.xReplyProblems = lines.length ? lines : [_k('settings.int.save_failed_2', 'Save failed')];
                     showToast(this.xReplyProblems.join(' · '), 'error');
                     return;
@@ -1976,9 +2040,11 @@
                 this.xReplyPolicyBaseline = JSON.parse(JSON.stringify(data.subjects || []));
                 this.xReplyPolicyStaged = false;
                 this.xReplySavedSignature = editedDuringSave ? requested : this.xReplySettingsSnapshot();
-                // Warnings are advisory (e.g. anyone + auto): the save
-                // succeeded, the operator should know what they turned on.
-                (data.warnings || []).forEach(function (w) { showToast(w, 'warning'); });
+                // Warnings are advisory (e.g. anyone + auto, a reference
+                // file that is missing): the save succeeded, the operator
+                // should know. Kept on the page beside Save, not only toasted.
+                this.xReplyWarnings = window.kazmaErrorLines(data.warnings || []);
+                this.xReplyWarnings.forEach(function (w) { showToast(w, 'warning'); });
                 if (data.poller_running) {
                     showToast(_k('settings.int.auto_reply_saved_mentions_poller', 'Auto-reply saved. Mentions poller is live.'), 'success');
                 } else if (data.restart_required_for_poller) {

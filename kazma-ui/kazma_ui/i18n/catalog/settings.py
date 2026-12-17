@@ -18,6 +18,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.xt.job_reload": {"en": "Verify the connected account and reload settings to review job permissions.", "ar": "تحقّق من الحساب المتصل وأعد تحميل الإعدادات لمراجعة صلاحيات المهام."},
     "settings.xt.job_separate": {"en": "Save job changes in draft or off mode first. Review the new evaluation before enabling automatic replies.", "ar": "احفظ تغييرات المهمة أولًا في وضع المسودات أو الإيقاف. راجع التقييم الجديد قبل تفعيل الردود التلقائية."},
     "settings.xt.hold.job_draft": {"en": "This job allows drafts only. Review the active job for this account.", "ar": "تسمح هذه المهمة بالمسودات فقط. راجع المهمة النشطة لهذا الحساب."},
+    # What the X form says before it sends a shape the server refuses
+    # (settings_integrations.js xReplyFormProblems).
+    "settings.xt.job_choose_first": {"en": "Choose the active reply job first: a limit changes only for a chosen job.", "ar": "اختر مهمة الردّ النشطة أولًا: لا يتغيّر الحدّ إلا لمهمة مختارة."},
+    "settings.xt.subject_age_invalid": {"en": "Subject {name}: the maximum evidence age must be a whole number of days from 1 to 3650.", "ar": "الموضوع {name}: يجب أن يكون أقصى عمر للأدلة عددًا صحيحًا من الأيام بين 1 و3650."},
     "settings.xt.subjects_saved": {"en": "Subjects saved. Other changes remain in the editor.", "ar": "حُفظت المواضيع. بقيت التغييرات الأخرى في المحرّر."},
     "settings.xt.voice_request": {"en": "Describe the change", "ar": "صِف التغيير"},
     "settings.xt.voice_examples": {"en": "Try “Please reply in Kuwaiti Arabic and keep it short” or “Arabic and English, up to two sentences, no slang”. Review the proposed changes before applying.", "ar": "جرّب «لو سمحت رد باللهجة الكويتية واختصر» أو «بالعربية والإنجليزية، بجملتين، بدون عامية». راجع التغييرات المقترحة قبل تطبيقها."},

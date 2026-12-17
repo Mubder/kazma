@@ -33,6 +33,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     # A refused request's words (static/js/error_words.js, and the server's
     # English in error_envelope.worded_validation): one line per problem.
     "common.answer.field_problem": {"en": "{field}: {problem}", "ar": "{field}: {problem}"},
+    # A save the server could not read (422) from a tab opened before an
+    # update (modules/build_watch.js outdated()).
+    "common.outdated_page": {"en": "This page is from an earlier version of Kazma. Reload the page, then try again.", "ar": "هذه الصفحة من إصدار أقدم من كاظمه. أعد تحميل الصفحة ثم حاول مرة أخرى."},
     "common.answer.field_item": {"en": "{field} {n}", "ar": "{field} {n}"},
     "common.answer.field_path": {"en": "{parent} › {field}", "ar": "{parent} › {field}"},
     "common.answer.field_named": {"en": "“{name}”", "ar": "«{name}»"},

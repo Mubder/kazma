@@ -669,6 +669,8 @@
         xReplyLoaded: false,
         xReplySaving: false,
         xReplyProblems: [],
+        // The last save's advisories (a missing reference file...): kept on the page.
+        xReplyWarnings: [],
         xReplyPolicyBaseline: [],
         xReplyPolicyStaged: false,
         xReplySavedSignature: '',
