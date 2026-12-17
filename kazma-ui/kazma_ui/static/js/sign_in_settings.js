@@ -12,6 +12,9 @@
  * approval): the page says how that went, and Send again is the only way a
  * second mail goes out.
  *
+ * People → Cloudflare's signed pass (accessCheckPanel): whether Kazma checks
+ * it, for which team and application, and whether its keys can be read.
+ *
  * People → each person (personSignIn): their open sessions, each with End,
  * their email (masked) with Set email, and Reset second factor when they
  * lost the phone and the codes.
@@ -107,6 +110,9 @@
             // whether this account must have a second factor.
             email: '',
             required: false,
+            // Whom Cloudflare's pass names on this page (masked), where the
+            // install checks it.
+            cameThrough: '',
             busy: false,
             secret: '',
             uri: '',
@@ -130,6 +136,7 @@
                 this.lastPause = Number(got.body.last_pause || 0);
                 this.email = got.body.email || '';
                 this.required = !!got.body.required;
+                this.cameThrough = got.body.came_through || '';
                 this.loaded = true;
             },
 
@@ -143,6 +150,12 @@
                 if (!this.since) return '';
                 const when = window.KazmaFormat ? window.KazmaFormat.date(this.since) : this.since;
                 return say('sign_in.on_since', 'On since {when}.', { when: when });
+            },
+
+            throughText() {
+                if (!this.cameThrough) return '';
+                return say('access.through', 'You came through Cloudflare as {email}.',
+                    { email: '\u2066' + this.cameThrough + '\u2069' });
             },
 
             pausedText() {
@@ -361,6 +374,85 @@
         };
     }
 
+    function accessCheckPanel() {
+        return {
+            loaded: false,
+            failed: false,
+            on: false,
+            team: '',
+            audience: '',
+            keysReadAt: 0,
+            keysProblem: false,
+            withoutEmail: 0,
+            busy: false,
+            problem: '',
+
+            async init() { await this.load(); },
+
+            keep(body) {
+                this.on = !!body.on;
+                this.team = body.team || '';
+                this.audience = body.audience || '';
+                this.keysReadAt = Number(body.keys_read_at || 0);
+                this.keysProblem = !!body.problem;
+                this.withoutEmail = Number(body.without_email || 0);
+                this.loaded = true;
+            },
+
+            async load() {
+                const got = await call('/api/people/access-check?_=' + Date.now());
+                this.failed = !got.ok;
+                if (got.ok) this.keep(got.body);
+            },
+
+            stateText() {
+                return this.on
+                    ? say('access.is_on', "Checked on every member's request") : say('access.is_off', 'Not checked');
+            },
+
+            keysText() {
+                if (!this.on) return '';
+                if (this.keysProblem) return say('access.keys_unreadable', "Cloudflare's keys cannot be read right now.");
+                if (!this.keysReadAt) return say('access.keys_not_yet', "Cloudflare's keys are read at the next member's request.");
+                const when = window.KazmaFormat ? window.KazmaFormat.dateTime(this.keysReadAt) : '';
+                return say('access.keys_read', "Cloudflare's keys were read {when}.", { when: when });
+            },
+
+            withoutText() {
+                const n = this.withoutEmail;
+                return typeof window.kazmaCount === 'function'
+                    ? window.kazmaCount('access.without_email', n,
+                        { n: window.KazmaFormat ? window.KazmaFormat.number(n) : String(n) })
+                    : String(n);
+            },
+
+            async save(on) {
+                this.busy = true;
+                this.problem = '';
+                const got = await post('/api/people/access-check', { on: on, team: this.team, audience: this.audience });
+                this.busy = false;
+                if (got.ok) { this.keep(got.body); return; }
+                const words = {
+                    bad_team: say('access.err_bad_team', 'A team address looks like name.cloudflareaccess.com.'),
+                    bad_audience: say('access.err_bad_audience', "The AUD tag is 64 letters and digits, on the application's overview at Cloudflare."),
+                    keys_unreadable: say('access.err_keys_unreadable', "Cloudflare's keys could not be read at that address, so nothing was changed. Check the team address."),
+                    session_only: say('access.err_session_only', "This is changed from your own sign-in, never with the install's secret or a token."),
+                };
+                this.problem = words[got.body.error] || refusal(got.body);
+            },
+
+            async turnOff() {
+                const ok = await window.kazmaConfirm({
+                    title: say('access.off_title', "Stop checking Cloudflare's pass?"),
+                    message: say('access.off_confirm', "Anyone who comes through Cloudflare and knows a member's password and code could use that account."),
+                    confirmText: say('access.turn_off', 'Stop checking'),
+                    danger: true,
+                });
+                if (ok) await this.save(false);
+            },
+        };
+    }
+
     function personSignIn(person) {
         return {
             person: person,
@@ -399,6 +491,16 @@
                 if (!this.person.email_proved_at) return say('sign_in.people_email_unproved', 'Not proved');
                 const when = window.KazmaFormat ? window.KazmaFormat.date(this.person.email_proved_at) : '';
                 return say('sign_in.people_email_proved', 'Proved {when}', { when: when });
+            },
+
+            // Whom Cloudflare's pass last named for them, and when.
+            throughText() {
+                const last = this.person.came_through || {};
+                if (!last.email) return '';
+                return say('access.people_through', 'Came through Cloudflare as {email}, {when}', {
+                    email: '\u2066' + last.email + '\u2069',
+                    when: window.KazmaFormat ? window.KazmaFormat.dateTime(last.at) : '',
+                });
             },
 
             async setEmail() {
@@ -468,5 +570,6 @@
 
     window.secondFactorPanel = secondFactorPanel;
     window.invitationsPanel = invitationsPanel;
+    window.accessCheckPanel = accessCheckPanel;
     window.personSignIn = personSignIn;
 })();

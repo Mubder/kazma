@@ -231,6 +231,46 @@ def broken_at(events: list[dict[str, Any]] | None = None) -> int | None:
 # ── Reading ─────────────────────────────────────────────────────────────
 
 
+#: Whom Cloudflare's pass last named for each account (masked), and when:
+#: runtime state, like :data:`LAST_SIGN_IN_KEY`.
+CAME_THROUGH_KEY = "system.people.came_through"
+
+
+def note_came_through(account_id: str, email: str) -> None:
+    """Keep that *account_id* came through Cloudflare's sign-in as *email*
+    (its checked pass said so), for People: masked. The account's own email
+    is proved by it, the first time. Blocking."""
+    from kazma_core.config_store import get_config_store
+    from kazma_core.spaces.emails import masked_email, same_email
+
+    entry = {"email": masked_email(email), "at": _now()}
+
+    def _update(current: Any) -> dict[str, Any]:
+        held = dict(current) if isinstance(current, dict) else {}
+        held[account_id] = entry
+        return dict(sorted(held.items(), key=lambda kv: str((kv[1] or {}).get("at") or ""))[-_LAST_SIGN_IN_MAX:])
+
+    get_config_store().atomic_update(CAME_THROUGH_KEY, _update, category="system")
+
+    def _unproved(reg: dict[str, Any]) -> bool:
+        account = reg["accounts"].get(account_id) or {}
+        return same_email(account.get("email"), email) and not account.get("email_proved_at")
+
+    def _change(reg: dict[str, Any]) -> None:
+        if _unproved(reg):
+            reg["accounts"][account_id]["email_proved_at"] = _now()
+
+    if _unproved(identity.read_registry()):
+        identity.update_registry(_change)
+
+
+def _came_through() -> dict[str, dict[str, Any]]:
+    from kazma_core.config_store import get_config_store
+
+    held = get_config_store().get(CAME_THROUGH_KEY) or {}
+    return {k: v for k, v in held.items() if isinstance(v, dict)} if isinstance(held, dict) else {}
+
+
 def list_people() -> list[dict[str, Any]]:
     """Every account, the owner first: id, name, install role, enabled,
     when made, its personal space, its daily limit (its own, ``None`` for
@@ -245,6 +285,7 @@ def list_people() -> list[dict[str, Any]]:
     personal = {space.get("personal_of"): space_id for space_id, space in reg["spaces"].items()
                 if space.get("personal_of") and not space.get("account_deleted_at")}
     signed_in = _sign_ins(reg)
+    came_through = _came_through()
     people = [
         {
             "id": account_id,
@@ -277,6 +318,8 @@ def list_people() -> list[dict[str, Any]]:
             "email_proved_at": str(account.get("email_proved_at") or ""),
             # Whether their account must have a second factor.
             "second_factor_required": account.get(SECOND_FACTOR_REQUIRED) is True,
+            # Whom Cloudflare's pass last named for them (masked), and when.
+            "came_through": came_through.get(account_id) or {},
         }
         for account_id, account in reg["accounts"].items()
     ]
@@ -1138,6 +1181,7 @@ def delete_person(account_id: str, *, by: str) -> None:
     except (SecondFactorUnavailable, sqlite3.Error, OSError, RuntimeError):
         logger.warning("[people] the second factor of deleted account %s was not removed",
                        account_id, exc_info=True)
+    _forget_came_through(account_id)
     # The invitation they joined by goes too: it named them.
     from kazma_core.spaces import invitations
 
@@ -1169,6 +1213,23 @@ def delete_person(account_id: str, *, by: str) -> None:
             failed = exc
     if failed is not None:
         raise failed
+
+
+def _forget_came_through(account_id: str) -> None:
+    """Whom Cloudflare's pass named for a deleted account goes with it."""
+    from kazma_core.config_store import get_config_store
+
+    def _update(current: Any) -> dict[str, Any]:
+        held = dict(current) if isinstance(current, dict) else {}
+        held.pop(account_id, None)
+        return held
+
+    try:
+        if account_id in _came_through():
+            get_config_store().atomic_update(CAME_THROUGH_KEY, _update, category="system")
+    except (RuntimeError, sqlite3.Error, OSError):
+        logger.warning("[people] whom Cloudflare named for deleted account %s was not removed",
+                       account_id, exc_info=True)
 
 
 def _checked_limit(raw: Any) -> Any:

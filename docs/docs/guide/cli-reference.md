@@ -223,8 +223,10 @@ Answers "which model will this install use, and will it work?"
 (`kazma_cli/doctor.py`). It prints the active provider and model, the
 endpoint each request goes to, whether a usable key is there, and whether the
 model registry would switch to another provider. Exit code 1 when a check
-fails, 0 otherwise. It is read-only: it writes no settings and opens no
-connection.
+fails, 0 otherwise. It is read-only: it writes no settings. It opens no
+connection but one: where Kazma checks Cloudflare's signed pass
+([Spaces](spaces.md#check-cloudflares-signed-pass)), it reads the team's
+public keys to say whether they can be read.
 
 ```bash
 kazma doctor

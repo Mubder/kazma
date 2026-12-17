@@ -231,6 +231,11 @@ CATALOG: tuple[_Entry, ...] = (
          "انضم شخص إلى كاظمه", page="/settings?tab=people"),
     _ops("spaces.invitation_expired.{invitation}", "info", "An invitation ran out unused",
          "انتهت دعوة دون أن تُستخدم", page="/settings?tab=people"),
+    # Cloudflare's pass checked by Kazma (security/cloudflare_access.py).
+    _ops("spaces.access_keys_unreadable", "error", "Cloudflare's keys cannot be read",
+         "تعذّرت قراءة مفاتيح Cloudflare", page="/settings?tab=people", closed_by="spaces.access_keys_readable"),
+    _ops("spaces.access_keys_readable", "info", "Cloudflare's keys can be read again",
+         "عادت مفاتيح Cloudflare مقروءة", page="/settings?tab=people"),
     # -- backups --------------------------------------------------------------------
     _ops("backup.restic_passphrase_missing", "critical", "Encrypted snapshots are skipped: no restic passphrase",
          "تُتخطّى اللقطات المشفّرة: لا توجد كلمة مرور restic", page=_BACKUP),

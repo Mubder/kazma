@@ -36,7 +36,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from kazma_core.spaces import identity
@@ -101,10 +101,13 @@ class SpaceRefused(Exception):
 class Binding:
     """What a request is bound to: its space, and its asker when the sign-in
     is an account (None for a sign-in Kazma has no account for, which only
-    an install that does not enforce Spaces lets through)."""
+    an install that does not enforce Spaces lets through). *until*: the wall
+    clock at which the pass the request came with runs out
+    (``member_gate.admit``; 0.0: no pass was asked for)."""
 
     space_id: str
     asker: str | None
+    until: float = 0.0
 
 
 def account_of(principal: dict[str, Any] | None) -> str | None:
@@ -170,13 +173,13 @@ def space_for_socket(principal: dict[str, Any] | None, websocket: Any) -> Bindin
         binding = space_for_request(principal, named, legacy_tenant=legacy, needs_space=True)
         # What a member needs besides their session (``member_gate``): the
         # middleware that asks it is HTTP only, like the feature check below.
-        admit_member(binding.asker, "WEBSOCKET", str(websocket.url.path))
+        until = admit_member(binding.asker, "WEBSOCKET", str(websocket.url.path), websocket.headers)
         # The tenant middleware is HTTP only: a socket of a feature the
         # person has not got is refused here (Spaces S2-11).
         refused = _socket_feature_refusal(str(websocket.url.path), binding)
         if refused:
             raise SpaceRefused("feature_off", 403, refused)
-        return binding
+        return replace(binding, until=until)
     except identity.IdentityUnavailable:
         if spaces_enforced() or (named is not None and named != legacy):
             # Membership cannot be checked: never guessed.
@@ -187,14 +190,15 @@ def space_for_socket(principal: dict[str, Any] | None, websocket: Any) -> Bindin
         return Binding(space_id=legacy, asker=None)
 
 
-def admit_member(asker: str | None, method: str, path: str) -> None:
-    """Raise :class:`SpaceRefused` when ``member_gate`` says *asker*'s
-    request is not answered yet (a second factor still to set up). Blocking
-    (the identity store); no read unless Spaces is enforced."""
+def admit_member(asker: str | None, method: str, path: str, headers: Any) -> float:
+    """Raise :class:`SpaceRefused` when ``member_gate`` does not answer
+    *asker*'s request (a pass that is not theirs, a second factor still to
+    set up), else return until when its pass is good. Blocking (the identity
+    store); no read unless Spaces is enforced."""
     from kazma_ui.member_gate import GateRefused, admit
 
     try:
-        admit(asker, method, path)
+        return admit(asker, method, path, headers)
     except GateRefused as refused:
         raise SpaceRefused(refused.code, refused.status, refused.message) from None
 

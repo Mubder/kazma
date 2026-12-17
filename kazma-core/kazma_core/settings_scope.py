@@ -161,6 +161,9 @@ SCOPE_RULES: tuple[_ScopeRule, ...] = (
     _ScopeRule("security.tool_integrity", INSTALL,
                "whether this machine's tools run at Windows' Low integrity level "
                "(security.low_integrity): the machine's, one for the install"),
+    _ScopeRule("security.cloudflare_access", INSTALL,
+               "whether members' requests carry Cloudflare Access's signed pass, and for which "
+               "team and application: one for the install, saved on People by its admin"),
     _ScopeRule("shortcuts", INSTALL, "keyboard shortcuts (one for the install)"),
     _ScopeRule("skills.", INSTALL, "skills switched on or off"),
     _ScopeRule("storage.", INSTALL, "where the stores live"),

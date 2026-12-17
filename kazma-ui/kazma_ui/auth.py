@@ -26,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import dataclasses
 import functools
 import logging
 import os
@@ -2244,9 +2245,10 @@ def _bound_request(request: Request, principal: dict[str, Any] | None, named: st
                    tenant_id: str, route_scope: str | None) -> Any:
     """The space and asker of *request* (``space_binding.space_for_request``),
     then what a member needs besides their session
-    (``space_binding.admit_member``), asked of every route but the open ones.
-    Raises ``SpaceRefused`` or ``IdentityUnavailable``. Blocking."""
-    from kazma_ui import space_binding
+    (``space_binding.admit_member``). An open route answers everyone; a
+    member whose pass is another person's is nobody there. Raises
+    ``SpaceRefused`` or ``IdentityUnavailable``. Blocking."""
+    from kazma_ui import member_gate, space_binding
 
     path = judged_path(request)
     open_route = route_scope == "open"
@@ -2255,7 +2257,10 @@ def _bound_request(request: Request, principal: dict[str, Any] | None, named: st
         needs_space=space_binding.must_name_its_space(request.method, path, route_scope),
         open_route=open_route)
     if not open_route:
-        space_binding.admit_member(binding.asker, request.method, path)
+        until = space_binding.admit_member(binding.asker, request.method, path, request.headers)
+        return dataclasses.replace(binding, until=until)
+    if member_gate.pass_refuses(binding.asker, request.headers):
+        return space_binding.Binding(space_id=tenant_id, asker=None)
     return binding
 
 
@@ -2390,11 +2395,12 @@ def create_tenant_middleware() -> Callable[[Request, Callable[[Request], Awaitab
         named = space_binding.named_space(request.headers, request.query_params)
         route_scope = scope_of(request.method, judged_path(request))
         asker: str | None = None
+        until = 0.0
         if principal is not None or named is not None:
             try:
                 binding = await asyncio.to_thread(
                     _bound_request, request, principal, named, tenant_id, route_scope)
-                tenant_id, asker = binding.space_id, binding.asker
+                tenant_id, asker, until = binding.space_id, binding.asker, binding.until
             except space_binding.SpaceRefused as refused:
                 own = await asyncio.to_thread(_own_space_for_page, request, principal)
                 return _space_refusal(request, refused.code, refused.status, refused.message, own_space=own)
@@ -2477,7 +2483,10 @@ def create_tenant_middleware() -> Callable[[Request, Callable[[Request], Awaitab
                     grants_token = remember_page_grants(grants)
             from kazma_core.security.web_sessions import session_lifetime
 
-            with _connecting_here(request), session_lifetime(request.cookies.get(SESSION_COOKIE)):
+            from kazma_ui.live_connections import access_until
+
+            with (_connecting_here(request), session_lifetime(request.cookies.get(SESSION_COOKIE)),
+                  access_until(until)):
                 response = await call_next(request)
             _keep_chosen_tenant(request, response, tenant_id, explicit=explicit_tenant, lab=allow_spoof)
             return response

@@ -140,6 +140,54 @@ as any other.
 second sign-in step to add one, and **Set email** on People gives them an email
 to sign in with. They are told when you change it.
 
+### Check Cloudflare's signed pass
+
+For a Kazma behind [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/).
+Cloudflare asks each visitor to prove their email before anything reaches your
+Kazma, and sends a signed pass with every request that got through. Kazma can
+check that pass and compare it with the person's account. Off unless you turn
+it on.
+
+It **signs nobody in**. It only refuses: a member is answered when the pass
+names the same email as their account, and not otherwise. So a person on your
+Cloudflare list who learns another member's password cannot use it, and a
+forwarded invitation makes no account.
+
+**Turn it on:**
+
+1. In Cloudflare, open the Access application for your Kazma's address. Copy
+   its **Application Audience (AUD) tag**, and note your team's address
+   (`name.cloudflareaccess.com`).
+2. In Kazma, open **Settings → People → Cloudflare's signed pass**, type both,
+   and choose **Check the pass**. Kazma reads Cloudflare's keys first, and
+   changes nothing when it cannot.
+3. The panel says how many people have no email. They are refused while the
+   check is on, so give each one theirs with **Set email**.
+4. Open Kazma as a member, at its public address. **My account** says "You came
+   through Cloudflare as ...", and People says it for each person.
+
+**What it changes:**
+
+| Who | With the check on |
+|---|---|
+| You, the owner | Nothing. Your session, the install's secret and your tokens never need a pass, so you can sign in on the computer itself when Cloudflare is down, with your password and code |
+| A member | Every page, request and live connection needs a valid pass that names their email. What they have open ends when the pass runs out |
+| Someone joining | The pass must name the invited email. An invitation with no email keeps the pass's |
+| Someone signing in with a pass that is not theirs | Gets a wrong password's answer, even with the right password. The sign-in page says whom the pass names |
+| The chat apps' webhooks and the health page for the outside watch | Nothing. Each webhook checks the chat app's own signature or secret |
+
+A member who opens Kazma on the computer it runs on, around Cloudflare, has no
+pass and is refused. They use the public address.
+
+**When Cloudflare's keys cannot be read**, Kazma goes on with the ones it has
+for up to a day. After that, or with none, members are refused and you are told
+once, then once more when it works again. `kazma doctor` and the security
+report say whether the check is on and whether the keys can be read.
+
+The setting (`security.cloudflare_access`) is saved only from your own sign-in
+on that page. No tool of the agent, no token and no settings restore can change
+it. Turning it off there puts everything back as it was.
+
 ## Each person's colour
 
 Once Spaces is on, every person has a colour of their own, so it is plain

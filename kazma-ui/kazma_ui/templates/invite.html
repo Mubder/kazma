@@ -111,6 +111,10 @@
       <p id="invite-done-text">{{ t('invite.done') }}</p>
       <a class="btn btn-primary login-submit" href="/login" id="invite-sign-in">{{ t('invite.sign_in') }}</a>
     </div>
+    <div id="invite-wrong-pass" hidden>
+      {# Cloudflare's own sign-out, at this same address. #}
+      <a class="btn btn-outline login-submit" href="/cdn-cgi/access/logout" id="invite-cloudflare-sign-out">{{ t('invite.cloudflare_sign_out') }}</a>
+    </div>
     <div id="invite-closed-block" hidden>
       <p id="invite-closed">{{ t('invite.closed') }}</p>
       <a class="btn btn-outline login-submit" href="/login">{{ t('invite.sign_in') }}</a>
@@ -133,11 +137,23 @@
         name_taken: {{ t('invite.err_name_taken') | tojson }},
         name_is_email: {{ t('invite.err_name_is_email') | tojson }},
         email_taken: {{ t('invite.err_email_taken') | tojson }},
+        pass_other_person: {{ t('invite.err_pass_other_person') | tojson }},
+        pass_missing: {{ t('invite.err_pass_missing') | tojson }},
+        pass_invalid: {{ t('invite.err_pass_missing') | tojson }},
+        pass_unavailable: {{ t('invite.err_pass_unavailable') | tojson }},
         preconditions_missing: {{ t('invite.err_not_ready') | tojson }},
         spaces_off: {{ t('invite.closed') | tojson }},
         failed: {{ t('invite.err_failed') | tojson }}
       };
       function say(text) { err.textContent = text; err.classList.add('show'); }
+      // Cloudflare's pass names someone else, or there is none (checked by
+      // the server, kazma_ui/member_gate.py): said, with the way out.
+      function wrongPass(data) {
+        if (String(data.error || '').indexOf('pass_') !== 0) return false;
+        say((words[data.error] || words.failed).replace('{email}', '\u2066' + (data.came_through || '') + '\u2069'));
+        show(data.error === 'pass_other_person' ? 'invite-wrong-pass' : 'none');
+        return true;
+      }
       // The language switch: the link's token goes back after the '#' for
       // the page loaded again (never to the server), with the name typed;
       // a password is not kept, and the page says so.
@@ -149,7 +165,7 @@
           !!(document.getElementById('password').value || document.getElementById('confirm').value));
       });
       function show(id) {
-        ['invite-checking', 'invite-open', 'invite-done', 'invite-closed-block'].forEach(function (one) {
+        ['invite-checking', 'invite-open', 'invite-done', 'invite-wrong-pass', 'invite-closed-block'].forEach(function (one) {
           document.getElementById(one).hidden = one !== id;
         });
       }
@@ -169,6 +185,7 @@
         try {
           var got = await post('/api/invitations/lookup', { token: token });
           if (!got.ok) {
+            if (wrongPass(got.data)) return;
             if (got.data.error && got.data.error !== 'invitation_closed') say(words.failed);
             show('invite-closed-block');
             return;
@@ -210,6 +227,7 @@
             token: token, name: document.getElementById('name').value, password: password
           });
           if (!got.ok) {
+            if (wrongPass(got.data)) return;
             say(words[got.data.error] || words.failed);
             btn.disabled = false;
             return;

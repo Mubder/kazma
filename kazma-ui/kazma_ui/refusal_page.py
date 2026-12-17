@@ -124,6 +124,11 @@ _SPACE_REFUSALS: dict[str, tuple[str, str, str]] = {
     "no_space": ("spaces.refused.no_space_title", "spaces.refused.no_space_body", "login"),
     "space_required": ("spaces.refused.not_member_title", "spaces.refused.space_required_body", "own"),
     "identity_unavailable": ("spaces.refused.unavailable_title", "spaces.refused.unavailable_body", "again"),
+    "pass_missing": ("access.refused.title", "access.refused.missing", "again"),
+    "pass_invalid": ("access.refused.title", "access.refused.invalid", "again"),
+    "pass_unavailable": ("access.refused.title", "access.refused.unavailable", "again"),
+    "pass_no_email": ("access.refused.title", "access.refused.no_email", "login"),
+    "pass_other_person": ("access.refused.title", "access.refused.other_person", "login"),
     "second_factor_unavailable": ("spaces.refused.unavailable_title", "spaces.refused.unavailable_body", "again"),
     "host_only": ("spaces.refused.host_only_title", "spaces.refused.host_only_body", "chat"),
 }

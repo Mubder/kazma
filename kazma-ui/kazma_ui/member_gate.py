@@ -4,31 +4,49 @@ A session says who signed in. Where Spaces is enforced, a member's request
 needs more before a page, a route or a socket answers it, and :func:`admit`
 is the one place that says so. Both doors ask it: the tenant middleware
 (every HTTP request) and ``space_binding.space_for_socket`` (every socket's
-handshake).
+handshake). In order:
 
+* **Cloudflare's signed pass, where the install checks it**
+  (``security.cloudflare_access``, off by default): the request carries one,
+  it is real, and it names the email of the account the session is. A pass
+  that names another person, or no pass, is refused, whoever holds the
+  cookie. It signs nobody in. The sign-in and the join ask the same question
+  (:func:`sign_in_refused`, :func:`asked`) before there is a session.
 * **A second factor, when their account must have one** (it was made by an
   email invitation, ``people.SECOND_FACTOR_REQUIRED``): until it is on,
   nothing but setting it up answers them (:data:`SETUP_ROUTES`) -- at the
   join, and again after the admin reset it or they turned it off for a new
   phone. A page sends them to ``/second-factor``.
 
-The admin is never asked here: the owner's session, the install's secret and
-every token are the owner's account, and how the owner signs in is the
-sign-in's own decision (``routes_direct/auth.py``). Nor is a route that is
-open before sign-in (``route_scopes`` ``open``), which answers no one's data.
+Who is never asked, each by what it already proves and never by a header
+that is not there:
 
-Blocking (the identity store, settings, the vault): call it off the loop.
+* the admin: the owner's session, the install's secret and every token are
+  the owner's account. How the owner signs in is the sign-in's own decision,
+  so they sign in on this computer with Cloudflare away, and what runs here
+  with the install's secret (the command line, the guard, a deploy) goes on;
+* a route that is open before sign-in (``route_scopes`` ``open``), which
+  answers no one's data: the health probes, and the chat apps' webhooks,
+  each of which checks the platform's own signature or secret. A member's
+  session is nobody there when its pass is refused.
+
+Blocking (the identity store, settings, the vault, and Cloudflare's keys
+when they are due): call it off the loop.
 """
 
 from __future__ import annotations
 
 import logging
+import sqlite3
+import time
+from dataclasses import dataclass
 from typing import Any
 
 from kazma_core.spaces import identity
 from kazma_core.spaces.scope import spaces_enforced
 
-__all__ = ["SECOND_FACTOR_PAGE", "SETUP_ROUTES", "GateRefused", "admit"]
+__all__ = ["SECOND_FACTOR_PAGE", "SETUP_ROUTES", "Asked", "GateRefused", "admit", "asked",
+           "pass_refuses", "sign_in_refused"]
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +63,15 @@ SETUP_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("POST", "/api/account/second-factor/confirm"),
 })
 
+#: Kazma's sentence for each refusal of the pass (the pages word the code).
+_PASS_WORDS = {
+    "pass_missing": "This request did not come through Cloudflare's sign-in.",
+    "pass_invalid": "Cloudflare's pass on this request is not valid here.",
+    "pass_unavailable": "Cloudflare's pass cannot be checked right now. Try again.",
+    "pass_no_email": "This account has no email to check Cloudflare's pass with. Ask the admin to set it.",
+    "pass_other_person": "Cloudflare's pass is for another email than this account's.",
+}
+
 
 class GateRefused(Exception):
     """A member's request is not answered: a stable code, the answer's
@@ -55,6 +82,58 @@ class GateRefused(Exception):
         self.code = code
         self.status = status
         self.message = message
+
+
+# ── Cloudflare's pass ───────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class Asked:
+    """What one request's pass says, before it is compared with anybody:
+    whether the install checks it (*on*), whose it is (*email*) and until
+    when, or why there is none (*code*)."""
+
+    on: bool
+    email: str = ""
+    until: float = 0.0
+    code: str = ""
+
+
+def asked(headers: Any) -> Asked:
+    """Read and check the pass *headers* carry. With the check off nothing
+    is read but the setting, and not that while Spaces is off. A setting that
+    cannot be read is a pass that cannot be checked, never the check off."""
+    if not spaces_enforced():
+        return Asked(on=False)
+    from kazma_core.security import cloudflare_access
+
+    try:
+        cfg = cloudflare_access.config()
+        if cfg is None:
+            return Asked(on=False)
+        passed = cloudflare_access.passed_as(headers, cfg)
+    except cloudflare_access.PassRefused as refused:
+        return Asked(on=True, code=refused.code)
+    except cloudflare_access.KeysUnavailable:
+        return Asked(on=True, code="pass_unavailable")  # said by the read that failed, and to the admin once
+    except (RuntimeError, OSError, sqlite3.Error):  # the settings store away
+        logger.warning("[access] whether Cloudflare's pass is checked could not be read", exc_info=True)
+        return Asked(on=True, code="pass_unavailable")
+    return Asked(on=True, email=passed.email, until=passed.until)
+
+
+def _refused_by(pass_: Asked, account: dict[str, Any] | None) -> str:
+    """Why *pass_* is not *account*'s, or "": the one comparison."""
+    from kazma_core.spaces.emails import same_email
+
+    if not pass_.on:
+        return ""
+    if pass_.code:
+        return pass_.code
+    email = (account or {}).get("email")
+    if not email:
+        return "pass_no_email"
+    return "" if same_email(email, pass_.email) else "pass_other_person"
 
 
 def _member(account_id: str | None) -> dict[str, Any] | None:
@@ -69,6 +148,55 @@ def _member(account_id: str | None) -> dict[str, Any] | None:
     return registry["accounts"].get(account_id) or {"id": account_id}
 
 
+def sign_in_refused(user_id: str, pass_: Asked) -> bool:
+    """Whether the sign-in of *user_id*, whose password was right, is refused
+    for its pass. Never the admin's. The answer is the same as a wrong
+    password's, so a pass that is not theirs learns nothing of a password it
+    guessed; the log says why."""
+    if not pass_.on:
+        return False
+    from kazma_core.security.second_factor import account_for_sign_in
+
+    account = _member(account_for_sign_in(user_id))
+    code = _refused_by(pass_, account) if account is not None else ""
+    if code:
+        logger.warning("[access] a sign-in to account %s was refused: %s", (account or {}).get("id"), code)
+    return bool(code)
+
+
+def pass_refuses(account_id: str | None, headers: Any) -> bool:
+    """Whether the pass on this request is not *account_id*'s: on an open
+    route their session is then nobody."""
+    pass_ = asked(headers) if account_id else Asked(on=False)
+    account = _member(account_id) if pass_.on else None
+    return account is not None and bool(_refused_by(pass_, account))
+
+
+#: When this process last noted each account's pass.
+_NOTED: dict[str, float] = {}
+_NOTE_EVERY_S = 3600.0
+
+
+def _note_pass(account: dict[str, Any], email: str) -> None:
+    """Keep that *account* came through Cloudflare as *email*, for People, at
+    most hourly, and that the email is proved theirs. A store that cannot
+    keep it is said, and the request goes on."""
+    from kazma_core.spaces import people
+
+    account_id = str(account.get("id") or "")
+    now = time.monotonic()
+    if not account_id or now - _NOTED.get(account_id, float("-inf")) < _NOTE_EVERY_S:
+        return
+    _NOTED[account_id] = now
+    try:
+        people.note_came_through(account_id, email)
+    except (RuntimeError, ValueError, OSError, sqlite3.Error):
+        logger.warning("[access] that %s came through Cloudflare was not kept", account_id, exc_info=True)
+
+
+# ── The second factor ───────────────────────────────────────────────────
+
+
 def _must_set_up_second_factor(account: dict[str, Any]) -> bool:
     """Whether *account* must have a second factor and has none yet. Raises
     ``SecondFactorUnavailable`` when that cannot be read."""
@@ -80,13 +208,27 @@ def _must_set_up_second_factor(account: dict[str, Any]) -> bool:
     return not factor_on(str(account.get("id") or ""))
 
 
-def admit(account_id: str | None, method: str, path: str) -> None:
+# ── The door ────────────────────────────────────────────────────────────
+
+
+def admit(account_id: str | None, method: str, path: str, headers: Any) -> float:
     """Let ``method path`` (``WEBSOCKET`` for a handshake) answer
-    *account_id*, or raise :class:`GateRefused`. Raises
+    *account_id*, or raise :class:`GateRefused`. Returns until when the pass
+    it came with is good (a wall-clock time; 0.0: no pass was asked for), so
+    what stays open can end with it (``live_connections``). Raises
     ``IdentityUnavailable``."""
     account = _member(account_id)
-    if account is None or (method.upper(), path.rstrip("/") or "/") in SETUP_ROUTES:
-        return
+    if account is None:
+        return 0.0
+    pass_ = asked(headers)
+    code = _refused_by(pass_, account)
+    if code:
+        logger.info("[access] a request of account %s was refused: %s", account_id, code)
+        raise GateRefused(code, 503 if code == "pass_unavailable" else 403, _PASS_WORDS[code])
+    if pass_.on:
+        _note_pass(account, pass_.email)
+    if (method.upper(), path.rstrip("/") or "/") in SETUP_ROUTES:
+        return pass_.until
     from kazma_core.security.second_factor import SecondFactorUnavailable
 
     try:
@@ -97,3 +239,4 @@ def admit(account_id: str | None, method: str, path: str) -> None:
                           "Sign-in cannot be checked right now. Try again.") from None
     if due:
         raise GateRefused("second_factor_setup", 403, "Set up your second factor first.")
+    return pass_.until

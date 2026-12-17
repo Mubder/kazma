@@ -21,6 +21,9 @@ saying how that went. The guest's page opens in the invitation's language,
 says whom it is for, masked, and takes them through a name, a password and
 the second factor before anything else of Kazma opens.
 
+Cloudflare's signed pass: the owner turns its check on, and a member's
+browser is answered only with a pass that names them.
+
 Negative controls: ``tests/test_sign_in_hardening.py`` (a password alone
 signing in when a second factor is required) and
 ``tests/test_invite_by_email.py`` (the same at the join).
@@ -391,5 +394,115 @@ def test_an_invitation_by_email_joins_with_a_second_factor(lang, monkeypatch):
         finally:
             browser.close()
             scope.set_enforced(False)
+            monkeypatch.undo()
+            reset_vault()
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_a_member_is_answered_only_with_their_own_pass(lang, monkeypatch):
+    """The owner turns the check of Cloudflare's signed pass on, on People; a
+    member's browser with their own pass goes on and says whose it is, and
+    with another person's is told so, on a page and on an invitation. The
+    owner's browser carries no pass at all."""
+    from kazma_core.security import cloudflare_access, pinned_request
+    from kazma_core.security.vault import reset_vault
+    from kazma_core.spaces import invitations, people, scope
+    from kazma_ui import rate_limit
+    from playwright.sync_api import sync_playwright
+
+    from tests import test_access_pass as passes
+
+    rate_limit.clear()
+    cloudflare_access._forget_keys()
+    monkeypatch.setattr(pinned_request, "pinned_request", passes.Team())
+    monkeypatch.setenv("KAZMA_VAULT_KEY", "1e" * 32)
+    with unified_turn_server(Script(steps=[], final="ok")) as h, sync_playwright() as p:
+        os.environ["KAZMA_SECRET"] = "cloudflare-pass-test-secret-" + "x" * 24
+        reset_vault()
+        scope.set_enforced(True)
+        sara = people.create_person("sara", PASSWORD, by=scope.OWNER_ACCOUNT_ID, email="sara@example.com")
+        people.create_person("dana", PASSWORD, by=scope.OWNER_ACCOUNT_ID)
+        invited = invitations.create(by=scope.OWNER_ACCOUNT_ID, email="huda@example.com")["token"]
+        browser = p.chromium.launch()
+
+        def opened(email=None):
+            headers = {cloudflare_access.HEADER: passes._pass(email)} if email else {}
+            context = browser.new_context(extra_http_headers=headers)
+            context.add_cookies([{"name": "kazma-lang", "value": lang, "url": h.base}])
+            return context.new_page()
+
+        try:
+            # ── The owner, with no pass, turns it on ──────────────────────
+            pg = opened()
+            pg.goto(f"{h.base}/login", wait_until="domcontentloaded")
+            pg.click("#tabs [data-mode='secret']")
+            pg.fill("#secret", os.environ["KAZMA_SECRET"])
+            pg.click("#btnSecret")
+            pg.wait_for_function("() => location.pathname !== '/login'", timeout=20000)
+            pg.wait_for_function("() => !!window.kazmaSpace", timeout=20000)
+            _soft_nav(pg, "/settings")
+            _settings_loaded(pg)
+            _open_tab(pg, "settings.tab_people", lang)
+            panel = pg.locator("#people-access-check")
+            panel.locator("[data-access-check='off']").wait_for(state="visible", timeout=20000)
+            assert _t("access.title", lang) in panel.locator("h3").inner_text()
+            pg.fill("#access-team", "not a team")
+            pg.fill("#access-audience", passes.AUDIENCE)
+            pg.click("#access-turn-on")
+            problem = panel.locator("[data-access-problem]")
+            problem.wait_for(state="visible", timeout=20000)
+            assert problem.inner_text().strip() == _t("access.err_bad_team", lang)
+            pg.fill("#access-team", passes.TEAM)
+            pg.click("#access-turn-on")
+            panel.locator("[data-access-check='on']").wait_for(state="visible", timeout=20000)
+            assert _t("access.is_on", lang) in panel.inner_text()
+            assert panel.locator("[data-access-without-email]").is_visible(), "dana has no email"
+
+            # ── Sara, with her own pass ───────────────────────────────────
+            sp = opened("sara@example.com")
+            sp.goto(f"{h.base}/login", wait_until="domcontentloaded")
+            assert "s***@example.com" in sp.locator("#came-through").inner_text()
+            _sign_in(sp, h.base, "sara")
+            sp.wait_for_function("() => location.pathname !== '/login'", timeout=20000)
+            sp.wait_for_function("() => !!window.kazmaSpace", timeout=20000)
+            _soft_nav(sp, "/settings")
+            _settings_loaded(sp)
+            _open_tab(sp, "settings.tab_account", lang)
+            mine = sp.locator("[data-my-came-through]")
+            mine.wait_for(state="visible", timeout=20000)
+            assert "s***@example.com" in mine.inner_text()
+
+            # ── Her session with Omar's pass ──────────────────────────────
+            sp.context.set_extra_http_headers({cloudflare_access.HEADER: passes._pass("omar@example.com")})
+            sp.goto(f"{h.base}/chat", wait_until="domcontentloaded")
+            refused = sp.locator("#space-refused")
+            refused.wait_for(state="visible", timeout=20000)
+            assert refused.get_attribute("data-code") == "pass_other_person"
+            assert refused.locator("h1").inner_text().strip() == _t("access.refused.title", lang)
+            assert sp.evaluate("() => document.documentElement.lang") == lang
+
+            # ── An invitation for someone else ────────────────────────────
+            gp = opened("omar@example.com")
+            gp.goto(f"{h.base}/invite#{invited}", wait_until="domcontentloaded")
+            gp.locator("#invite-cloudflare-sign-out").wait_for(state="visible", timeout=20000)
+            assert "o***@example.com" in gp.locator("#err").inner_text()
+            assert not gp.locator("#inviteForm").is_visible()  # never shown
+
+            # ── People says whom the pass named for her ───────────────────
+            pg.goto(f"{h.base}/chat?space=default", wait_until="domcontentloaded")
+            pg.wait_for_function("() => !!window.kazmaSpace", timeout=20000)
+            _soft_nav(pg, "/settings")
+            _settings_loaded(pg)
+            _open_tab(pg, "settings.tab_people", lang)
+            through = pg.locator(f"[data-person-came-through='{sara['id']}']")
+            through.wait_for(state="visible", timeout=20000)
+            assert "s***@example.com" in through.inner_text()
+            pg.click("#access-turn-off")
+            pg.locator(".modal-footer button", has_text=_t("access.turn_off", lang)).first.click()
+            pg.locator("[data-access-check='off']").wait_for(state="visible", timeout=20000)
+        finally:
+            browser.close()
+            scope.set_enforced(False)
+            cloudflare_access._forget_keys()
             monkeypatch.undo()
             reset_vault()

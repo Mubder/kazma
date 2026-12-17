@@ -94,6 +94,12 @@
     {% if everyone_signs_in %}
     <p id="everyone-signs-in">{{ t('login.everyone_signs_in') }}</p>
     {% endif %}
+    {% if came_through %}
+    {# Whom Cloudflare's pass names (the reader's own, masked), where the
+       install checks it: a refused sign-in never says why, so this does,
+       whoever tries. #}
+    <p id="came-through" data-code="{{ came_through.code }}">{% if came_through.email %}{{ t('access.login_through', email='\u2066' ~ came_through.email ~ '\u2069') }}{% elif came_through.code == 'pass_unavailable' %}{{ t('access.login_unavailable') }}{% else %}{{ t('access.login_owner_only') }}{% endif %}</p>
+    {% endif %}
     <div id="err" class="login-error" role="alert"></div>
 
     <div class="segmented login-tabs" id="tabs">

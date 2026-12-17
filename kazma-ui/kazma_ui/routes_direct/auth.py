@@ -280,6 +280,35 @@ def _tell_paused_once(told: dict[str, float], key: str, now: float) -> bool:
     return True
 
 
+def _code_answer(verdict: str) -> Response:
+    """The answer to a right password whose code is missing, wrong or paused
+    (:func:`_second_factor_verdict`)."""
+    if verdict == "second_factor_paused":
+        return _JSONResponse(
+            {"detail": "Too many wrong codes: codes for this account are not checked for a "
+                       "while. Try again later.",
+             "error": verdict, "second_factor_required": True},
+            status_code=429, headers={"Retry-After": "900"})
+    return _JSONResponse(
+        {"detail": "Enter the code from your authenticator app."
+         if verdict == "second_factor_required" else "That code is not right.",
+         "error": verdict, "second_factor_required": True},
+        status_code=401)
+
+
+def _pass_refuses(request: Request, principal: dict[str, Any] | None) -> bool:
+    """Whether Cloudflare's pass on this request is another person's than
+    the session's (``member_gate.pass_refuses``). Blocking."""
+    from kazma_core.spaces.identity import IdentityUnavailable
+
+    from kazma_ui import member_gate, space_binding
+
+    try:
+        return member_gate.pass_refuses(space_binding.account_of(principal), request.headers)
+    except IdentityUnavailable:
+        return True
+
+
 def register_auth_routes(self: Any) -> None:
     """Register the auth routes onto ``self.app``."""
     @self.app.get("/api/auth/status")
@@ -325,6 +354,9 @@ def register_auth_routes(self: Any) -> None:
                 "multi_user": multi_user,
             }
         ok = is_authenticated(request, expected)
+        principal = get_request_principal(request) if ok else None
+        if ok and _pass_refuses(request, principal):
+            ok = False  # as every other route: the session is nobody's here
         if not ok:
             # Before sign-in only what the sign-in page needs (FA-219): the
             # proxy check named the trusted proxies and the peer seen, and the
@@ -335,7 +367,6 @@ def register_auth_routes(self: Any) -> None:
                 "mode": "secret",
                 "oidc": oidc,
             }
-        principal = get_request_principal(request)
         return {
             "auth_enabled": True,
             "authenticated": ok,
@@ -384,6 +415,20 @@ def register_auth_routes(self: Any) -> None:
 
         user = get_user(typed)
         return user.username.lower()[:200] if user is not None else ""
+
+    async def _not_their_pass(user_id: str, pass_: Any) -> bool:
+        """Whether a right password is refused for the pass it came with
+        (``member_gate.sign_in_refused``). Accounts that cannot be read
+        refuse: the next check, of the second factor, could not say either."""
+        from kazma_core.spaces.identity import IdentityUnavailable
+
+        from kazma_ui.member_gate import sign_in_refused
+
+        try:
+            return await asyncio.to_thread(sign_in_refused, user_id, pass_)
+        except IdentityUnavailable:
+            logger.warning("[auth] whose pass a sign-in came with cannot be checked", exc_info=True)
+            return True
 
     def _too_many() -> Response:
         return _JSONResponse(
@@ -457,6 +502,7 @@ def register_auth_routes(self: Any) -> None:
             undeclared_forwarding,
             verify_secret,
         )
+        from kazma_ui.member_gate import asked
 
         if undeclared_forwarding(request):
             return _JSONResponse({"error": "undeclared_proxy"}, status_code=403)
@@ -555,6 +601,10 @@ def register_auth_routes(self: Any) -> None:
         # (0.2 s) froze every chat stream per attempt (audit AUD-002).
         if username and password:
             try:
+                # What Cloudflare's pass says, where the install checks it:
+                # read before the password is, so it takes as long whoever
+                # signs in. The install's secret (Path B) never asks.
+                pass_ = await asyncio.to_thread(asked, request.headers)
                 pu = await _checked(username, password)
                 if pu is _BUSY:
                     # Nothing was checked, so nothing failed: every slot
@@ -567,7 +617,10 @@ def register_auth_routes(self: Any) -> None:
                         _release(*account_slot, now)
                     return _busy()
                 if pu is not None:
-                    authenticated = True
+                    # A member's pass must name them (never asked of the
+                    # admin). Refused, this attempt is a wrong password's in
+                    # every way: its answer, its count and what the page says.
+                    authenticated = not await _not_their_pass(str(pu.user_id or ""), pass_)
                     session_user = pu.username
                     session_role = pu.role
                     session_uid = pu.user_id
@@ -608,18 +661,8 @@ def register_auth_routes(self: Any) -> None:
                 {"detail": "Sign-in cannot be checked right now. Try again.",
                  "error": "second_factor_unavailable"},
                 status_code=503, headers={"Retry-After": "5"})
-        if verdict == "second_factor_paused":
-            return _JSONResponse(
-                {"detail": "Too many wrong codes: codes for this account are not checked for a "
-                           "while. Try again later.",
-                 "error": verdict, "second_factor_required": True},
-                status_code=429, headers={"Retry-After": "900"})
         if verdict is not None:
-            return _JSONResponse(
-                {"detail": "Enter the code from your authenticator app."
-                 if verdict == "second_factor_required" else "That code is not right.",
-                 "error": verdict, "second_factor_required": True},
-                status_code=401)
+            return _code_answer(verdict)
 
         # Success — clear failures for this IP and this username
         _login_failures.pop(client_ip, None)

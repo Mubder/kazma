@@ -28,6 +28,19 @@ __all__ = ["register_misc_routes"]
 _resume_inflight: set[str] = set()
 
 
+def _came_through(request: Request) -> dict[str, str] | None:
+    """What the pages before sign-in say of Cloudflare's pass, where the
+    install checks it: the masked email it names, or the code of why there is
+    none (``member_gate.asked``). It is the reader's own pass, and says
+    nothing of any account. None with the check off. Blocking."""
+    from kazma_core.spaces.emails import masked_email
+
+    from kazma_ui.member_gate import asked
+
+    pass_ = asked(request.headers)
+    return {"email": masked_email(pass_.email), "code": pass_.code} if pass_.on else None
+
+
 def _body_interrupt_id(body: dict[str, Any] | None) -> str:
     """Prefer interrupt_id, then gate_id (dashboard/TUI send both)."""
     if not isinstance(body, dict):
@@ -594,7 +607,7 @@ def register_misc_routes(self: Any) -> None:
         return self.templates.TemplateResponse(
             request,
             "login.html",
-            {"everyone_signs_in": everyone_signs_in()},
+            {"everyone_signs_in": everyone_signs_in(), "came_through": _came_through(request)},
         )
     @self.app.get("/invite", response_class=HTMLResponse)
     def _invite_page(request: Request) -> HTMLResponse:
@@ -653,6 +666,7 @@ def register_misc_routes(self: Any) -> None:
         # never sent to it.
         shown: str | None = None
         asker: str | None = None
+        until = 0.0
         if spaces_enforced():
             from kazma_ui import space_binding
 
@@ -661,13 +675,13 @@ def register_misc_routes(self: Any) -> None:
             except space_binding.SpaceRefused as refused:
                 await websocket.close(code=refused.close_code, reason=refused.code)
                 return
-            shown, asker = binding.space_id, binding.asker
+            shown, asker, until = binding.space_id, binding.asker, binding.until
         from kazma_ui.live_connections import socket_watched
 
         store = get_trace_store()
         store.register_ws(websocket, shown)
         # Closed when its person leaves the space (the S2-12 review, finding 7).
-        watched = socket_watched(asker, shown, websocket)
+        watched = socket_watched(asker, shown, websocket, until=until)
         watched.__enter__()
         try:
             import json

@@ -43,12 +43,19 @@ People (the admin's, once Spaces is enforced: 409 ``spaces_off`` before):
 * ``PUT /api/people/{account_id}/email`` (``{"email"}``): a person's email,
   which signs them in as their name does; recorded, and they are told.
 
+* ``GET /api/people/access-check``, ``POST /api/people/access-check``
+  (``{"on", "team", "audience"}``): whether Kazma checks Cloudflare Access's
+  signed pass (``security.cloudflare_access``). Saved only from a signed-in
+  admin's session, and turned on only once the team's keys were read.
+
 Open (before sign-in): ``POST /api/invitations/lookup`` -- ``{"token"}``:
 whether the link is open, the name it suggests and whom it is for (masked);
 ``POST /api/invitations/accept`` -- ``{"token", "name", "password"}``: the
 invited person's account and personal space (``spaces.invitations.accept``);
 ``"second_factor"`` in its answer says the account sets one up before
-anything else answers it (``kazma_ui.member_gate``). Both rate limited. The link is ``/invite#<token>``: the token rides after the
+anything else answers it (``kazma_ui.member_gate``). Where the install checks
+Cloudflare's pass, both refuse one that names another email than the
+invitation's, before anything is changed. Both rate limited. The link is ``/invite#<token>``: the token rides after the
 ``#``, which a browser never sends, so no server or access log sees it.
 """
 
@@ -65,7 +72,7 @@ from kazma_core.spaces import invitations, people
 from kazma_core.spaces.identity import IdentityUnavailable
 from kazma_core.spaces.scope import spaces_enforced
 
-from kazma_ui import auth, space_binding
+from kazma_ui import auth, member_gate, space_binding
 from kazma_ui.json_body import InvalidJsonBody, invalid_json_response, read_json
 from kazma_ui.rate_limit import rate_limit
 
@@ -147,16 +154,56 @@ def _label_of(account_id: str) -> str:
     return f"{account.get('name') or account_id}"
 
 
-def _kept_of(account_id: str) -> dict[str, Any]:
+def _kept_of(account_id: str, request: Request) -> dict[str, Any]:
     """What My account says of the caller's sign-in besides the factor: their
-    email, masked, and whether their account must have a second factor (it
-    was made by an email invitation)."""
+    email, masked, whether their account must have a second factor (it was
+    made by an email invitation), and whom Cloudflare's pass on this request
+    names, masked, where the install checks it."""
     from kazma_core.spaces import identity
     from kazma_core.spaces.emails import masked_email
 
     account = identity.read_registry()["accounts"].get(account_id) or {}
     return {"email": masked_email(account.get("email")),
-            "required": account.get(people.SECOND_FACTOR_REQUIRED) is True}
+            "required": account.get(people.SECOND_FACTOR_REQUIRED) is True,
+            "came_through": masked_email(member_gate.asked(request.headers).email)}
+
+
+def _access_check() -> dict[str, Any]:
+    """The check of Cloudflare's pass as People shows it, with how many
+    members have no email to be checked with (they are refused while it is
+    on)."""
+    from kazma_core.security import cloudflare_access
+    from kazma_core.spaces import identity
+
+    registry = identity.read_registry()
+    admins = identity.admin_accounts(registry)
+    return {**cloudflare_access.state(), "without_email": sum(
+        1 for account_id, account in registry["accounts"].items()
+        if account_id not in admins and not account.get("email"))}
+
+
+def _save_access_check(body: dict[str, Any]) -> str:
+    """Save the check: "" when it was, else the code of why not. Turned on,
+    the team's keys are read first: a wrong address would refuse every
+    member. What members have open is closed, so the check is asked of it."""
+    from kazma_core.security import cloudflare_access
+    from kazma_core.spaces import departures, identity
+
+    on = body.get("on") is True
+    team, audience = body.get("team"), body.get("audience")
+    try:
+        if on:
+            problem = cloudflare_access.read_keys_now(
+                cloudflare_access.checked_setting({"team": team, "audience": audience}))
+            if problem:
+                return "keys_unreadable"
+        cloudflare_access.save(on, team, audience)
+    except cloudflare_access.BadAccessSetting as exc:
+        return exc.code
+    if on:
+        registry = identity.read_registry()
+        departures.signed_out(set(registry["accounts"]) - identity.admin_accounts(registry))
+    return ""
 
 
 def _person_sign_in(account_id: str) -> dict[str, Any]:
@@ -218,7 +265,7 @@ def create_sign_in_router() -> APIRouter:
             owner = account == OWNER_ACCOUNT_ID
             held["auto_login_here"] = owner and not auth.everyone_signs_in()
             held["install_secret"] = owner
-            held.update(_kept_of(account))
+            held.update(_kept_of(account, request))
         except (second_factor.SecondFactorUnavailable, IdentityUnavailable):
             return _unavailable()
         return JSONResponse({"ok": True, **held})
@@ -459,9 +506,50 @@ def create_sign_in_router() -> APIRouter:
             return _unavailable()
         return JSONResponse({"ok": True})
 
+    # ── People: the check of Cloudflare's pass ───────────────────────────
+
+    @router.get("/api/people/access-check")
+    def access_check(request: Request) -> JSONResponse:
+        if (refused := _admin_refused(request)) is not None:
+            return refused
+        try:
+            return JSONResponse({"ok": True, **_access_check()})
+        except IdentityUnavailable:
+            return _unavailable()
+
+    def _set_access_check(request: Request, body: dict[str, Any]) -> JSONResponse:
+        if (refused := _admin_refused(request)) is not None:
+            return refused
+        if not _person_at_the_page(request):
+            return JSONResponse({"ok": False, "error": "session_only"}, status_code=403)
+        try:
+            problem = _save_access_check(body)
+            if problem:
+                return JSONResponse({"ok": False, "error": problem},
+                                    status_code=409 if problem == "keys_unreadable" else 400)
+            return JSONResponse({"ok": True, **_access_check()})
+        except (RuntimeError, OSError):  # the settings or identity store away: nothing was turned on
+            logger.warning("[access] the check of Cloudflare's pass was not saved", exc_info=True)
+            return _unavailable()
+
+    @router.post("/api/people/access-check", dependencies=[Depends(rate_limit("access_check", 10))])
+    async def set_access_check(request: Request) -> JSONResponse:
+        body = await _body(request)
+        if body is None:
+            return invalid_json_response()
+        return await asyncio.to_thread(_set_access_check, request, body)
+
     # ── Open: an invitation's page asks, then accepts ────────────────────
 
-    def _lookup(body: dict[str, Any]) -> JSONResponse:
+    def _wrong_pass(code: str, pass_: member_gate.Asked) -> JSONResponse:
+        """An invitation answered to a request whose pass will not do: the
+        code, and the reader's own pass, masked."""
+        from kazma_core.spaces.emails import masked_email
+
+        return JSONResponse({"ok": False, "error": code, "came_through": masked_email(pass_.email)},
+                            status_code=503 if code == "pass_unavailable" else 403)
+
+    def _lookup(headers: Any, body: dict[str, Any]) -> JSONResponse:
         closed = JSONResponse({"ok": False, "error": "invitation_closed"}, status_code=410)
         if not spaces_enforced():
             return closed
@@ -473,6 +561,11 @@ def create_sign_in_router() -> APIRouter:
             return _unavailable()
         if not found:
             return closed
+        pass_ = member_gate.asked(headers)
+        wrong = pass_.code or ("pass_other_person" if pass_.on and not invitations.is_for(
+            str(body.get("token") or ""), pass_.email) else "")
+        if wrong:
+            return _wrong_pass(wrong, pass_)
         return JSONResponse({"ok": True, "name": str(found.get("name") or ""),
                              "email": str(found.get("email") or ""),
                              "language": str(found.get("language") or "")})
@@ -483,15 +576,21 @@ def create_sign_in_router() -> APIRouter:
         body = await _body(request)
         if body is None:
             return invalid_json_response()
-        return await asyncio.to_thread(_lookup, body)
+        return await asyncio.to_thread(_lookup, request.headers, body)
 
-    def _accept(body: dict[str, Any]) -> JSONResponse:
+    def _accept(headers: Any, body: dict[str, Any]) -> JSONResponse:
         if not spaces_enforced():
             return JSONResponse({"ok": False, "error": "invitation_closed"}, status_code=410)
+        pass_ = member_gate.asked(headers)
+        if pass_.code:
+            return _wrong_pass(pass_.code, pass_)
         try:
             made = invitations.accept(str(body.get("token") or ""), str(body.get("name") or ""),
-                                      str(body.get("password") or ""))
+                                      str(body.get("password") or ""),
+                                      passed_as=pass_.email if pass_.on else None)
         except people.PeopleRefused as exc:
+            if exc.code == "pass_other_person":
+                return _wrong_pass(exc.code, pass_)
             return _refused(exc)
         except IdentityUnavailable:
             return _unavailable()
@@ -515,6 +614,6 @@ def create_sign_in_router() -> APIRouter:
         body = await _body(request)
         if body is None:
             return invalid_json_response()
-        return await asyncio.to_thread(_accept, body)
+        return await asyncio.to_thread(_accept, request.headers, body)
 
     return router

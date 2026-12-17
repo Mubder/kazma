@@ -109,6 +109,123 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "إن لم تكن تتوقع هذه الرسالة، فتجاهلها. لن يحدث شيء ما لم تفتح الرابط وتنضم.",
     },
 
+    # ── Cloudflare's signed pass (member_gate.py) ─────────────────────────
+    "access.refused.title": {"en": "Cloudflare's sign-in is not this account's", "ar": "تسجيل دخول Cloudflare ليس لهذا الحساب"},
+    "access.refused.missing": {
+        "en": "This request did not come through Cloudflare's sign-in. Open Kazma at its public address.",
+        "ar": "لم يمرّ هذا الطلب بتسجيل دخول Cloudflare. افتح كاظمه على عنوانه العام.",
+    },
+    "access.refused.invalid": {
+        "en": "Cloudflare's pass on this request is not valid here. Load the page again; if it goes on, tell the admin.",
+        "ar": "تصريح Cloudflare في هذا الطلب غير صالح هنا. أعد تحميل الصفحة، وإن استمر ذلك فأخبر المسؤول.",
+    },
+    "access.refused.unavailable": {
+        "en": "Kazma cannot check Cloudflare's pass right now. Try again in a minute.",
+        "ar": "لا يستطيع كاظمه التحقق من تصريح Cloudflare الآن. حاول مرة أخرى بعد دقيقة.",
+    },
+    "access.refused.no_email": {
+        "en": "Your account has no email to check Cloudflare's pass with. Ask the admin to set it on People.",
+        "ar": "ليس لحسابك بريد يُقارَن به تصريح Cloudflare. اطلب من المسؤول ضبطه في «الأشخاص».",
+    },
+    "access.refused.other_person": {
+        "en": "You came through Cloudflare with another email than this account's. Sign in to your own account, or "
+              "sign out of Cloudflare and come back with the right email.",
+        "ar": "دخلت عبر Cloudflare ببريد غير بريد هذا الحساب. سجّل الدخول إلى حسابك أنت، أو سجّل الخروج من "
+              "Cloudflare وعُد بالبريد الصحيح.",
+    },
+    "access.through": {"en": "You came through Cloudflare as {email}.", "ar": "دخلت عبر Cloudflare بصفة {email}."},
+    "access.login_through": {
+        "en": "You came through Cloudflare as {email}. Sign in to the Kazma account with that email.",
+        "ar": "دخلت عبر Cloudflare بصفة {email}. سجّل الدخول إلى حساب كاظمه الذي له هذا البريد.",
+    },
+    "access.login_owner_only": {
+        "en": "There is no valid pass from Cloudflare on this page, so only the owner can sign in here. Everyone "
+              "else opens Kazma at its public address.",
+        "ar": "لا يوجد تصريح صالح من Cloudflare في هذه الصفحة، لذلك لا يستطيع تسجيل الدخول هنا إلا المالك. "
+              "يفتح غيره كاظمه على عنوانه العام.",
+    },
+    "access.login_unavailable": {
+        "en": "Kazma cannot check Cloudflare's pass right now, so only the owner can sign in. Try again in a minute.",
+        "ar": "لا يستطيع كاظمه التحقق من تصريح Cloudflare الآن، لذلك لا يستطيع تسجيل الدخول إلا المالك. "
+              "حاول مرة أخرى بعد دقيقة.",
+    },
+    "invite.err_pass_other_person": {
+        "en": "This invitation is for another email than the one you gave Cloudflare ({email}). Sign out of "
+              "Cloudflare, then open the link again with the email the invitation came to.",
+        "ar": "هذه الدعوة لبريد غير الذي أعطيته Cloudflare ({email}). سجّل الخروج من Cloudflare، ثم افتح الرابط "
+              "مرة أخرى بالبريد الذي وصلت إليه الدعوة.",
+    },
+    "invite.err_pass_missing": {
+        "en": "Open the link at Kazma's public address: this page did not come through Cloudflare's sign-in.",
+        "ar": "افتح الرابط على عنوان كاظمه العام: لم تمرّ هذه الصفحة بتسجيل دخول Cloudflare.",
+    },
+    "invite.err_pass_unavailable": {
+        "en": "Kazma cannot check Cloudflare's pass right now. Open the link again in a minute.",
+        "ar": "لا يستطيع كاظمه التحقق من تصريح Cloudflare الآن. افتح الرابط مرة أخرى بعد دقيقة.",
+    },
+    "invite.cloudflare_sign_out": {"en": "Sign out of Cloudflare", "ar": "تسجيل الخروج من Cloudflare"},
+
+    # ── People: the check of Cloudflare's pass ───────────────────────────
+    "access.title": {"en": "Cloudflare's signed pass", "ar": "تصريح Cloudflare الموقّع"},
+    "access.help": {
+        "en": "For a Kazma behind Cloudflare Access. Kazma checks the signed pass Cloudflare sends with each request "
+              "and answers a member only when it names their own email. It signs nobody in. Your own sign-in never "
+              "depends on it.",
+        "ar": "لكاظمه خلف Cloudflare Access. يتحقق كاظمه من التصريح الموقّع الذي ترسله Cloudflare مع كل طلب، ولا "
+              "يجيب العضو إلا إذا حمل التصريح بريده هو. لا يسجّل دخول أحد، ولا يعتمد عليه تسجيل دخولك أنت.",
+    },
+    "access.team": {"en": "Team address", "ar": "عنوان الفريق"},
+    "access.audience": {"en": "Application Audience (AUD) tag", "ar": "وسم جمهور التطبيق (AUD)"},
+    "access.turn_on": {"en": "Check the pass", "ar": "تحقّق من التصريح"},
+    "access.turn_off": {"en": "Stop checking", "ar": "أوقف التحقق"},
+    "access.is_on": {"en": "Checked on every member's request", "ar": "يُتحقَّق منه في كل طلب من عضو"},
+    "access.is_off": {"en": "Not checked", "ar": "لا يُتحقَّق منه"},
+    "access.keys_read": {"en": "Cloudflare's keys were read {when}.", "ar": "قُرئت مفاتيح Cloudflare في {when}."},
+    "access.keys_not_yet": {
+        "en": "Cloudflare's keys are read at the next member's request.",
+        "ar": "تُقرأ مفاتيح Cloudflare عند طلب العضو التالي.",
+    },
+    "access.keys_unreadable": {
+        "en": "Cloudflare's keys cannot be read right now.", "ar": "لا يمكن قراءة مفاتيح Cloudflare الآن."},
+    "access.without_email.zero": {"en": "Every member has an email.", "ar": "لكل عضو بريد."},
+    "access.without_email.one": {
+        "en": "1 person has no email and is refused while this is on. Set it above.",
+        "ar": "شخص واحد ليس له بريد ويُرفض ما دام هذا مفعّلًا. اضبطه أعلاه."},
+    "access.without_email.two": {
+        "en": "{n} people have no email and are refused while this is on. Set it above.",
+        "ar": "شخصان ليس لهما بريد ويُرفضان ما دام هذا مفعّلًا. اضبطه أعلاه."},
+    "access.without_email.few": {
+        "en": "{n} people have no email and are refused while this is on. Set it above.",
+        "ar": "{n} أشخاص ليس لهم بريد ويُرفضون ما دام هذا مفعّلًا. اضبطه أعلاه."},
+    "access.without_email.many": {
+        "en": "{n} people have no email and are refused while this is on. Set it above.",
+        "ar": "{n} شخصًا ليس لهم بريد ويُرفضون ما دام هذا مفعّلًا. اضبطه أعلاه."},
+    "access.without_email.other": {
+        "en": "{n} people have no email and are refused while this is on. Set it above.",
+        "ar": "{n} شخص ليس لهم بريد ويُرفضون ما دام هذا مفعّلًا. اضبطه أعلاه."},
+    "access.err_bad_team": {
+        "en": "A team address looks like name.cloudflareaccess.com.",
+        "ar": "يبدو عنوان الفريق هكذا: name.cloudflareaccess.com.",
+    },
+    "access.err_bad_audience": {
+        "en": "The AUD tag is 64 letters and digits, on the application's overview at Cloudflare.",
+        "ar": "وسم AUD من 64 حرفًا ورقمًا، ويظهر في صفحة التطبيق لدى Cloudflare.",
+    },
+    "access.err_keys_unreadable": {
+        "en": "Cloudflare's keys could not be read at that address, so nothing was changed. Check the team address.",
+        "ar": "تعذّرت قراءة مفاتيح Cloudflare على ذلك العنوان، فلم يتغيّر شيء. تحقّق من عنوان الفريق.",
+    },
+    "access.err_session_only": {
+        "en": "This is changed from your own sign-in, never with the install's secret or a token.",
+        "ar": "يُغيَّر هذا من تسجيل دخولك أنت، لا بسرّ التثبيت ولا برمز.",
+    },
+    "access.off_title": {"en": "Stop checking Cloudflare's pass?", "ar": "إيقاف التحقق من تصريح Cloudflare؟"},
+    "access.off_confirm": {
+        "en": "Anyone who comes through Cloudflare and knows a member's password and code could use that account.",
+        "ar": "سيستطيع كل من يمر عبر Cloudflare ويعرف كلمة مرور عضو ورمزه استخدام ذلك الحساب.",
+    },
+    "access.people_through": {"en": "Came through Cloudflare as {email}, {when}", "ar": "دخل عبر Cloudflare بصفة {email}، {when}"},
+
     # ── Setting up the second factor at the join (second_factor.html) ─────
     "second_factor.page_title": {"en": "Second factor · Kazma", "ar": "عامل التحقق الثاني · كاظمه"},
     "second_factor.title": {"en": "Set up your second factor", "ar": "أعدّ عامل التحقق الثاني"},

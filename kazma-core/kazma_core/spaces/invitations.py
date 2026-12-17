@@ -365,7 +365,14 @@ def lookup(token: str) -> dict[str, Any] | None:
             "email": masked_email(entry.get("email")), "language": str(entry.get("language") or "")}
 
 
-def accept(token: str, name: str, password: str) -> dict[str, Any]:
+def is_for(token: str, email: str) -> bool:
+    """Whether the open invitation of *token* may be used by the person
+    Cloudflare's pass names (*email*): it is for that address, or for none."""
+    found = _live(token, time.time())
+    return found is not None and (not found[1].get("email") or same_email(found[1]["email"], email))
+
+
+def accept(token: str, name: str, password: str, *, passed_as: str | None = None) -> dict[str, Any]:
     """Make the invited person's account and spend the link. The link is
     claimed first (one compare-and-set: a second use at the same moment
     finds it taken), the account made, then the link marked used; an account
@@ -375,6 +382,12 @@ def accept(token: str, name: str, password: str) -> dict[str, Any]:
     ``people.create_person`` (a name taken, a short password, the
     preconditions).
 
+    *passed_as*: the email Cloudflare's signed pass names, where Kazma checks
+    it (``security.cloudflare_access``), else None. An invitation for one
+    address is refused to a pass that names another (``pass_other_person``),
+    before anything is changed; one with no address makes an account with the
+    pass's. It proves the address; it signs nobody in.
+
     A token that opens no invitation is refused on a plain read, before the
     claim: anyone may post one before sign-in, and each did one settings
     write (2026-12). The claim still checks again inside its update."""
@@ -383,6 +396,8 @@ def accept(token: str, name: str, password: str) -> dict[str, Any]:
     if found is None:
         raise PeopleRefused("invitation_closed", 410, "This invitation does not work any more.")
     invited = str(found[1].get("email") or "")
+    if passed_as is not None and invited and not same_email(invited, passed_as):
+        raise PeopleRefused("pass_other_person", 403, "This invitation is for another email.")
     if invited and "@" in str(name or ""):
         # A name is shown to the people they share a space with; their email
         # is shown to nobody.
@@ -423,7 +438,8 @@ def accept(token: str, name: str, password: str) -> dict[str, Any]:
         made: dict[str, Any] = {}
         try:
             made = create_person(name, password, by=str(claimed.get("by") or ""),
-                                 email=str(claimed.get("email") or ""), email_proved=by_mail,
+                                 email=str(claimed.get("email") or "") or (passed_as or ""),
+                                 email_proved=by_mail or passed_as is not None,
                                  second_factor_required=bool(claimed.get("email")))
         finally:
             # Spent once the account is made; else the claim is given back
