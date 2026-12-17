@@ -50,9 +50,9 @@ from pathlib import Path
 from typing import Any
 
 __all__ = [
-    "BOOT", "LIVE", "TABLES", "NotDriver", "add_me_message", "ask_to_close", "begin_turn",
+    "BOOT", "LIVE", "TABLES", "NotDriver", "NotNow", "add_me_message", "ask_to_close", "begin_turn",
     "claim_driver", "create_council", "cut_message", "cut_writing", "delete_council", "ensure_store",
-    "forget_token", "next_attempt", "set_message_note",
+    "forget_token", "mark_waiting", "next_attempt", "note_stop",
     "finish_council", "finish_turn", "let_go_if_idle", "list_councils", "load_state",
     "new_driver_token", "pause", "release_driver", "resume", "runs_for_supervision", "set_closing",
     "set_round", "set_seat", "settle_orphans",
@@ -200,22 +200,57 @@ CREATE TABLE IF NOT EXISTS council_positions (
 CREATE INDEX IF NOT EXISTS idx_council_positions ON council_positions(council_id, point, version);
 """
 
+#: Columns added after the first schema (``db.sqlite_columns``): ``stops``
+#: counts the person's Stops, so a Continue admitted across one is refused.
+_ADDED_COLUMNS = (("councils", (("stops", "INTEGER NOT NULL DEFAULT 0"),)),)
+
+#: Dollars below this are float residue, never money (a reservation let go
+#: leaves ``2.7e-17``): compared and stored with this tolerance.
+USD_EPSILON = 1e-9
+
+#: What of the closing's share is still to be kept back from every other
+#: call, in an expression over a ``councils`` row: the share, less what the
+#: final views being written or written hold or have counted. Before the
+#: closing that is the whole share; once the final views are reserved they
+#: hold it themselves, so a direct question during the closing never keeps
+#: it back a second time. A final view cut by a Stop is asked again, so the
+#: share for it stays kept back.
+_CLOSE_USED_USD = ("(SELECT COALESCE(SUM(m.reserved_usd + m.cost_usd), 0) FROM council_messages m "
+                   "WHERE m.council_id = councils.id AND m.kind = 'close' AND m.state != 'cut')")
+_CLOSE_USED_TOKENS = ("(SELECT COALESCE(SUM(m.reserved_tokens + m.counted_tokens), 0) FROM council_messages m "
+                      "WHERE m.council_id = councils.id AND m.kind = 'close' AND m.state != 'cut')")
+SHARE_LEFT_USD = f"MAX(0, councils.close_reserve_usd - {_CLOSE_USED_USD})"
+SHARE_LEFT_TOKENS = f"MAX(0, councils.close_reserve_tokens - {_CLOSE_USED_TOKENS})"
+
 #: The cap's guard on a reservation. A call is reserved only when what is
 #: spent, what is reserved and this call's worst case stay under the cap,
-#: less the closing's share unless this call is the closing. One ``UPDATE``,
-#: so concurrent reservations are serialized by SQLite and cannot pass the
-#: cap together (``tests/test_council_spend.py`` takes it out as a control).
+#: less what is still kept back for the closing unless this call is the
+#: closing. One ``UPDATE``, so concurrent reservations are serialized by
+#: SQLite and cannot pass the cap together (``tests/test_council_spend.py``
+#: takes it out as a control).
 _CAP_GUARD = (
     "spent_usd + reserved_usd + :usd <= cap_usd"
-    " - (CASE WHEN :closing THEN 0 ELSE close_reserve_usd END) + 1e-9"
+    f" - (CASE WHEN :closing THEN 0 ELSE {SHARE_LEFT_USD} END) + {USD_EPSILON}"
     " AND spent_tokens + reserved_tokens + :tokens <= cap_tokens"
-    " - (CASE WHEN :closing THEN 0 ELSE close_reserve_tokens END)"
+    f" - (CASE WHEN :closing THEN 0 ELSE {SHARE_LEFT_TOKENS} END)"
 )
+
+#: The council statuses each kind of call is sent in. A round's call is
+#: never sent once its council paused (a sibling's refusal at the cap) or
+#: turned to its closing; a direct question is answered while paused too.
+_SENT_IN = {"opening": ("running",), "full": ("running",), "close": ("closing",),
+            "direct": ("running", "closing", "paused")}
 
 
 class NotDriver(RuntimeError):
     """The council is driven by another token now (a Stop, a delete, or a
     second driver): the caller stops without writing."""
+
+
+class NotNow(RuntimeError):
+    """The council is not in a state for this kind of call (a round's call
+    after a pause, or after it turned to its closing): nothing is reserved
+    and nothing is sent, and the caller stops without writing."""
 
 
 def _db_path() -> str:
@@ -242,7 +277,7 @@ def _connection() -> Iterator[sqlite3.Connection]:
         if path not in _schema_ready:
             with _schema_lock:
                 if path not in _schema_ready:
-                    conn.executescript(_SCHEMA)
+                    _make_schema(conn)
                     _schema_ready.add(path)
         yield conn
     finally:
@@ -283,11 +318,19 @@ def _ring(council_id: str) -> None:
         ids.add(council_id)
 
 
+def _make_schema(conn: sqlite3.Connection) -> None:
+    from kazma_core.db.sqlite_columns import add_missing_columns
+
+    conn.executescript(_SCHEMA)
+    for table, columns in _ADDED_COLUMNS:
+        add_missing_columns(conn, table, columns)
+
+
 def ensure_store() -> None:
     """Make the tables when they are missing (a moved space lands in them:
     ``spaces.row_stores``)."""
     with _connection() as conn:
-        conn.executescript(_SCHEMA)
+        _make_schema(conn)
 
 
 #: The driver tokens a live driver of this process holds. A token in a row
@@ -390,7 +433,9 @@ def load_state(tenant: str, asker: str, council_id: str, *, after: int = 0) -> d
     with ``rev`` above *after* (all of them for 0); None for a council that
     is not this person's in this space, exactly as for an unknown one."""
     with _connection() as conn:
-        council = _owned(conn, tenant, asker, council_id)
+        council = conn.execute(
+            f"SELECT *, {_CLOSE_USED_USD} AS close_used_usd, {_CLOSE_USED_TOKENS} AS close_used_tokens "  # nosec B608
+            "FROM councils WHERE id = ? AND tenant_id = ? AND asker = ?", (council_id, tenant, asker)).fetchone()
         if council is None:
             return None
         state = {
@@ -404,7 +449,12 @@ def load_state(tenant: str, asker: str, council_id: str, *, after: int = 0) -> d
             "positions": _rows(conn, "SELECT * FROM council_positions WHERE council_id = ? ORDER BY id",
                                (council_id,)),
         }
-    return _as_read(state)
+    state = _as_read(state)
+    c = state["council"]
+    # What is still kept back for the closing (SHARE_LEFT_*), as read.
+    c["share_left_usd"] = max(0.0, float(c["close_reserve_usd"]) - float(c.pop("close_used_usd") or 0.0))
+    c["share_left_tokens"] = max(0, int(c["close_reserve_tokens"]) - int(c.pop("close_used_tokens") or 0))
+    return state
 
 
 def list_councils(tenant: str, asker: str) -> list[dict[str, Any]]:
@@ -509,16 +559,42 @@ def cut_writing(tenant: str, asker: str, council_id: str, *, note: str = "cut_st
 
 
 def claim_driver(tenant: str, asker: str, council_id: str, token: str) -> bool:
-    """Take an undriven council (a paused one answering a direct question)."""
+    """Take an undriven council (a paused one answering a direct question).
+    A driver taking the council asks every waiting question once more
+    (:func:`_unwait`)."""
     with _connection() as conn, _immediate(conn):
         if _owned(conn, tenant, asker, council_id) is None:
             return False
         cur = conn.execute("UPDATE councils SET driver = ? WHERE id = ? AND driver = '' "
                            "AND status NOT IN ('done', 'cancelled', 'failed')", (token, council_id))
         if cur.rowcount == 1:
-            _bump(conn, council_id)
+            _unwait(conn, council_id, _bump(conn, council_id))
             return True
         return False
+
+
+#: A direct question that a driver could not answer is marked
+#: ``waiting_<reason>`` (``limit``: no free place; ``cap``, ``overrun``,
+#: ``daily_limit``: refused before it was sent; ``error``: the safety
+#: valve). No driver starts it again until a driver takes the council anew.
+WAITING = "waiting_"
+
+
+def _unwait(conn: sqlite3.Connection, council_id: str, rev: int) -> None:
+    """A driver takes the council: every waiting question is asked again,
+    once (it is marked again if it is refused again)."""
+    conn.execute("UPDATE council_messages SET note = '', rev = ? WHERE council_id = ? AND kind = 'me' "
+                 "AND note LIKE 'waiting\\_%' ESCAPE '\\'", (rev, council_id))
+
+
+def mark_waiting(council_id: str, message_id: str, reason: str) -> bool:
+    """Mark a direct question as waiting for *reason* (:data:`WAITING`):
+    kept, said on the page, and not started again by this driver."""
+    with _connection() as conn, _immediate(conn):
+        rev = _bump(conn, council_id)
+        cur = conn.execute("UPDATE council_messages SET note = ?, rev = ? WHERE id = ? AND council_id = ? "
+                           "AND kind = 'me'", (WAITING + str(reason or "error")[:40], rev, message_id, council_id))
+        return cur.rowcount == 1
 
 
 def release_driver(council_id: str, token: str, *, pause_reason: str = "error",
@@ -537,13 +613,15 @@ def release_driver(council_id: str, token: str, *, pause_reason: str = "error",
             _cut(conn, council_id, rev, note=note)
 
 
-def let_go_if_idle(council_id: str, token: str) -> bool:
+def let_go_if_idle(council_id: str, token: str, seen_rev: int) -> bool:
     """The driver's own end: let go of a council that is not running (paused
-    or ended). False when it runs again (a Continue came in): the driver
-    keeps it and looks again."""
+    or ended) and has not changed since the driver's last look
+    (*seen_rev*). False when it runs again (a Continue came in) or changed
+    (a direct question saved in between): the driver keeps it and looks
+    again. True when it let go, or no longer holds it."""
     with _connection() as conn, _immediate(conn):
-        cur = conn.execute("UPDATE councils SET driver = '' WHERE id = ? AND driver = ? "
-                           "AND status NOT IN ('running', 'closing')", (council_id, token))
+        cur = conn.execute("UPDATE councils SET driver = '' WHERE id = ? AND driver = ? AND rev = ? "
+                           "AND status NOT IN ('running', 'closing')", (council_id, token, int(seen_rev)))
         if cur.rowcount == 1:
             _bump(conn, council_id)
             return True
@@ -565,23 +643,19 @@ def cut_message(council_id: str, message_id: str, *, note: str) -> None:
                      (note, time.time(), message_id))
 
 
-def set_message_note(council_id: str, message_id: str, note: str) -> None:
-    """Mark a message (a direct question waiting for a free place)."""
-    with _connection() as conn, _immediate(conn):
-        rev = _bump(conn, council_id)
-        conn.execute("UPDATE council_messages SET note = ?, rev = ? WHERE id = ? AND council_id = ?",
-                     (note, rev, message_id, council_id))
-
-
 def resume(tenant: str, asker: str, council_id: str, token: str, *, own: str = "",
            cap_usd: float | None = None, cap_tokens: int | None = None,
-           closing: bool = False) -> bool:
+           closing: bool = False, stops: int | None = None) -> bool:
     """Continue a paused council: one compare-and-set on its status, so two
     tabs pressing Continue together start one driver. With *own*, the token
     of a driver of this process holding it now (a direct answer), only while
     that driver still holds it: one that has let go leaves the council to a
     new driver (without *own*), never to a token nobody holds. *closing*
-    turns it to its closing."""
+    turns it to its closing. With *stops*, only when no Stop came in since
+    the Continue read it (:func:`note_stop`). The cap it runs under (a new
+    one, or its own) must hold what is counted, what is held for calls in
+    flight and what is still kept back for the closing; a share an overrun
+    ate is never promised again. Every waiting question is asked again."""
     with _connection() as conn, _immediate(conn):
         council = _owned(conn, tenant, asker, council_id)
         if council is None:
@@ -590,21 +664,40 @@ def resume(tenant: str, asker: str, council_id: str, token: str, *, own: str = "
             "UPDATE councils SET status = CASE WHEN closing = 1 OR :closing THEN 'closing' ELSE 'running' END, "
             "closing = CASE WHEN :closing THEN 1 ELSE closing END, pause_reason = '', driver = :token, "
             "cap_usd = COALESCE(:cap_usd, cap_usd), cap_tokens = COALESCE(:cap_tokens, cap_tokens) "
-            "WHERE id = :id AND status = 'paused' AND driver = :held",
+            "WHERE id = :id AND status = 'paused' AND driver = :held AND (:stops IS NULL OR stops = :stops) "
+            f"AND COALESCE(:cap_usd, cap_usd) >= spent_usd + reserved_usd + {SHARE_LEFT_USD} - :eps "  # nosec B608
+            f"AND COALESCE(:cap_tokens, cap_tokens) >= spent_tokens + reserved_tokens + {SHARE_LEFT_TOKENS}",
             {"closing": 1 if closing else 0, "token": token, "held": own or "",
-             "cap_usd": cap_usd, "cap_tokens": cap_tokens, "id": council_id})
+             "cap_usd": cap_usd, "cap_tokens": cap_tokens, "id": council_id,
+             "stops": None if stops is None else int(stops), "eps": USD_EPSILON})
+        if cur.rowcount != 1:
+            return False
+        _unwait(conn, council_id, _bump(conn, council_id))
+        return True
+
+
+def note_stop(tenant: str, asker: str, council_id: str) -> bool:
+    """The person pressed Stop: counted, so a Continue being admitted across
+    it is refused (:func:`resume`'s *stops*)."""
+    with _connection() as conn, _immediate(conn):
+        cur = conn.execute("UPDATE councils SET stops = stops + 1 WHERE id = ? AND tenant_id = ? AND asker = ?",
+                           (council_id, tenant, asker))
         if cur.rowcount != 1:
             return False
         _bump(conn, council_id)
         return True
 
 
-def pause(council_id: str, reason: str, *, token: str | None = None) -> bool:
-    """Pause a running council (a Stop, the cap, too few seats). With
-    *token*, only while that driver holds it."""
+def pause(council_id: str, reason: str, *, token: str | None = None, also_closing: bool = False) -> bool:
+    """Pause a running council (the cap, too few seats, the daily limit).
+    With *token*, only while that driver holds it. A closing pauses only
+    with *also_closing*: the person's Stop, and the closing's own call
+    refused (its share eaten by an overrun, or the daily limit); a refusal
+    of any other call never pauses a closing paid for from the start."""
     with _connection() as conn, _immediate(conn):
-        sql = ("UPDATE councils SET status = 'paused', pause_reason = ? "
-               "WHERE id = ? AND status IN ('running', 'closing')")
+        statuses = "('running', 'closing')" if also_closing else "('running')"
+        sql = (f"UPDATE councils SET status = 'paused', pause_reason = ? "  # nosec B608 - fixed text
+               f"WHERE id = ? AND status IN {statuses}")
         args: tuple[Any, ...] = (reason, council_id)
         if token is not None:
             sql += " AND driver = ?"
@@ -681,9 +774,18 @@ def begin_turn(council_id: str, token: str, *, kind: str, round_no: int, seat: s
 
     None when the reservation would pass the cap (:data:`_CAP_GUARD`):
     nothing is written and nothing is sent. :class:`NotDriver` when *token*
-    no longer holds the council."""
+    no longer holds the council; :class:`NotNow` when the council is not in
+    a state this kind of call is sent in (:data:`_SENT_IN`)."""
     now = time.time()
+    statuses = _SENT_IN.get(kind)
+    if statuses is None:
+        raise ValueError(f"not a kind of call: {kind!r}")
     with _connection() as conn, _immediate(conn):
+        held = conn.execute("SELECT driver, status FROM councils WHERE id = ?", (council_id,)).fetchone()
+        if held is None or str(held["driver"] or "") != token:
+            raise NotDriver(council_id)
+        if str(held["status"]) not in statuses:
+            raise NotNow(council_id)
         cur = conn.execute(
             "UPDATE councils SET reserved_usd = reserved_usd + :usd, "
             "reserved_tokens = reserved_tokens + :tokens "
@@ -691,9 +793,6 @@ def begin_turn(council_id: str, token: str, *, kind: str, round_no: int, seat: s
             {"usd": float(reserve_usd), "tokens": int(reserve_tokens), "closing": 1 if closing else 0,
              "id": council_id, "token": token})
         if cur.rowcount != 1:
-            held = conn.execute("SELECT driver FROM councils WHERE id = ?", (council_id,)).fetchone()
-            if held is None or str(held["driver"] or "") != token:
-                raise NotDriver(council_id)
             return None
         rev = _bump(conn, council_id)
         seq = _next_seq(conn, council_id)
@@ -728,9 +827,12 @@ def finish_turn(council_id: str, message_id: str, *, state: str, text: str = "",
     is ``ok`` (misses back to 0), ``miss`` (one more; *out_after* in a row
     and the seat is out) or ``out:<reason>``.
 
-    When what is counted leaves less than the closing's share of the cap, a
-    running council pauses (``overrun``). Returns False when the message is
-    no longer writing (a Stop cut it): nothing is written."""
+    When what is counted leaves less than what is still kept back for the
+    closing, a running or paused council pauses for that (``overrun``),
+    whatever paused it before: Continue and Close with final views then ask
+    for a raise. A closing is never paused here: its own calls are refused
+    if their share is gone. Returns False when the message is no longer
+    writing (a Stop cut it): nothing is written."""
     if state not in ("done", "failed", "refused"):
         raise ValueError(f"not a settled state: {state!r}")
     with _connection() as conn, _immediate(conn):
@@ -763,45 +865,51 @@ def finish_turn(council_id: str, message_id: str, *, state: str, text: str = "",
             _seat_outcome(conn, council_id, seat, seat_outcome, out_after, rev)
         if not _closing_share_whole(conn, council_id):
             conn.execute("UPDATE councils SET status = 'paused', pause_reason = 'overrun' "
-                         "WHERE id = ? AND status = 'running'", (council_id,))
+                         "WHERE id = ? AND status IN ('running', 'paused')", (council_id,))
         return True
 
 
 def _closing_share_whole(conn: sqlite3.Connection, council_id: str) -> bool:
-    """Whether what is left of the cap still pays for the closing's share:
-    a provider charging past a call's worst case can eat into it."""
-    c = conn.execute("SELECT * FROM councils WHERE id = ?", (council_id,)).fetchone()
-    if c is None:
-        return True
-    left_usd = float(c["cap_usd"]) - float(c["spent_usd"]) - float(c["reserved_usd"])
-    left_tokens = int(c["cap_tokens"]) - int(c["spent_tokens"]) - int(c["reserved_tokens"])
-    return left_usd >= float(c["close_reserve_usd"]) - 1e-9 and left_tokens >= int(c["close_reserve_tokens"])
+    """Whether what is left of the cap still pays for what is kept back for
+    the closing: a provider charging past a call's worst case can eat into
+    it."""
+    row = conn.execute(
+        f"SELECT cap_usd - spent_usd - reserved_usd >= {SHARE_LEFT_USD} - ? AS usd_ok, "  # nosec B608 - fixed text
+        f"cap_tokens - spent_tokens - reserved_tokens >= {SHARE_LEFT_TOKENS} AS tokens_ok "
+        "FROM councils WHERE id = ?", (USD_EPSILON, council_id)).fetchone()
+    return row is None or (bool(row["usd_ok"]) and bool(row["tokens_ok"]))
 
 
 def next_attempt(council_id: str, message_id: str, token: str, *, reserve_usd: float, reserve_tokens: int,
-                 sent: bool, closing: bool = False) -> bool:
+                 sent: bool, closing: bool = False) -> str:
     """Ask a turn's call once more after a failed attempt: the failed
     attempt counts its reservation (an estimate) when it can have been
     *sent*, and the next attempt reserves its own worst case under the cap.
-    False when the cap leaves no room for it: nothing more is reserved."""
+    ``ok`` when it is reserved; else nothing more is reserved and the
+    reason is returned: ``cap`` (no room), ``not_now`` (the council paused
+    or turned to its closing since: a new send is a new call) or ``gone``
+    (the turn is no longer being written)."""
     with _connection() as conn, _immediate(conn):
         msg = conn.execute("SELECT * FROM council_messages WHERE id = ? AND council_id = ? AND state = 'writing'",
                            (message_id, council_id)).fetchone()
         if msg is None:
-            return False
+            return "gone"
         rev = _bump(conn, council_id)
         usd, tokens = _count_cut(conn, council_id, msg) if sent else (0.0, 0)
         _count(conn, council_id, message_id, usd, tokens, estimated=sent, priced=bool(msg["cost_known"]), rev=rev)
+        held = conn.execute("SELECT status FROM councils WHERE id = ? AND driver = ?", (council_id, token)).fetchone()
+        if held is None or str(held["status"]) not in _SENT_IN.get(str(msg["kind"]), ()):
+            return "not_now"
         cur = conn.execute(
             "UPDATE councils SET reserved_usd = reserved_usd + :usd, reserved_tokens = reserved_tokens + :tokens "
             f"WHERE id = :id AND driver = :token AND {_CAP_GUARD}",  # nosec B608 - fixed guard text
             {"usd": float(reserve_usd), "tokens": int(reserve_tokens), "closing": 1 if closing else 0,
              "id": council_id, "token": token})
         if cur.rowcount != 1:
-            return False
+            return "cap"
         conn.execute("UPDATE council_messages SET reserved_usd = ?, reserved_tokens = ? WHERE id = ?",
                      (float(reserve_usd), int(reserve_tokens), message_id))
-        return True
+        return "ok"
 
 
 def _seat_outcome(conn: sqlite3.Connection, council_id: str, seat: str, outcome: str,

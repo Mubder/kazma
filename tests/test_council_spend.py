@@ -25,12 +25,17 @@ from kazma_core.council import engine, prompts, spend, store
 from tests._council_world import make_world, seats_of, wait_for
 
 
+#: A driver token this process holds: its calls in flight read as held,
+#: never as a dead driver's cut calls (``store._as_read``).
+D = store.new_driver_token()
+
+
 def _council(*, cap_usd=1.0, cap_tokens=1_000_000, close_usd=0.0, close_tokens=0) -> str:
     cid = "c" + str(time.monotonic_ns())[-12:]
     store.create_council(tenant="default", asker="owner", council_id=cid, title="t", subject="s", language="en",
                          seats=[{"letter": x, "provider": "p", "model": f"m{x}"} for x in "ABCDEFGHI"],
                          max_rounds=0, cap_usd=cap_usd, cap_tokens=cap_tokens, close_reserve_usd=close_usd,
-                         close_reserve_tokens=close_tokens, sealed_view="", settings={}, driver="d")
+                         close_reserve_tokens=close_tokens, sealed_view="", settings={}, driver=D)
     return cid
 
 
@@ -40,7 +45,7 @@ def _nine_at_once(cid: str, usd: float) -> list[dict | None]:
 
     def one(i: int) -> None:
         barrier.wait()
-        out[i] = store.begin_turn(cid, "d", kind="opening", round_no=1, seat="ABCDEFGHI"[i], provider="p",
+        out[i] = store.begin_turn(cid, D, kind="opening", round_no=1, seat="ABCDEFGHI"[i], provider="p",
                                   model="m", reserve_usd=usd, reserve_tokens=100)
 
     threads = [threading.Thread(target=one, args=(i,)) for i in range(9)]
@@ -71,9 +76,9 @@ def test_control_without_the_guard_nine_calls_overspend(monkeypatch):
 
 def test_the_tokens_cap_holds_a_model_with_no_price():
     cid = _council(cap_usd=1.0, cap_tokens=1000)
-    first = store.begin_turn(cid, "d", kind="opening", round_no=1, seat="A", provider="p", model="m",
+    first = store.begin_turn(cid, D, kind="opening", round_no=1, seat="A", provider="p", model="m",
                              reserve_usd=0.0, reserve_tokens=900, priced=False)
-    second = store.begin_turn(cid, "d", kind="opening", round_no=1, seat="B", provider="p", model="m",
+    second = store.begin_turn(cid, D, kind="opening", round_no=1, seat="B", provider="p", model="m",
                               reserve_usd=0.0, reserve_tokens=200, priced=False)
     assert first is not None and second is None
     store.finish_turn(cid, first["id"], state="done", text="x", tokens_in=300, tokens_out=100, cost_usd=None)
@@ -83,22 +88,24 @@ def test_the_tokens_cap_holds_a_model_with_no_price():
 
 def test_the_closing_is_paid_for_from_the_start():
     cid = _council(cap_usd=1.0, close_usd=0.3)
-    while store.begin_turn(cid, "d", kind="full", round_no=2, seat="A", provider="p", model="m",
+    while store.begin_turn(cid, D, kind="full", round_no=2, seat="A", provider="p", model="m",
                            reserve_usd=0.1, reserve_tokens=10) is not None:
         pass
     council = store.load_state("default", "owner", cid)["council"]
     assert council["reserved_usd"] == pytest.approx(0.7)
     # Rounds can take no more, and the closing still can.
-    closing = store.begin_turn(cid, "d", kind="close", round_no=2, seat="A", provider="p", model="m",
+    assert store.ask_to_close("default", "owner", cid) == "closing"
+    closing = store.begin_turn(cid, D, kind="close", round_no=2, seat="A", provider="p", model="m",
                                reserve_usd=0.3, reserve_tokens=10, closing=True)
     assert closing is not None
     # Control: with nothing kept back, the rounds take it all and the closing
     # is refused.
     bare = _council(cap_usd=1.0, close_usd=0.0)
-    while store.begin_turn(bare, "d", kind="full", round_no=2, seat="A", provider="p", model="m",
+    while store.begin_turn(bare, D, kind="full", round_no=2, seat="A", provider="p", model="m",
                            reserve_usd=0.1, reserve_tokens=10) is not None:
         pass
-    assert store.begin_turn(bare, "d", kind="close", round_no=2, seat="A", provider="p", model="m",
+    assert store.ask_to_close("default", "owner", bare) == "closing"
+    assert store.begin_turn(bare, D, kind="close", round_no=2, seat="A", provider="p", model="m",
                             reserve_usd=0.3, reserve_tokens=10, closing=True) is None
 
 

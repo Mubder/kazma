@@ -2,8 +2,9 @@
 
 A council driven by this process runs; one paused waits for its person
 (raise the cap, continue, close), and so does one whose driver died with a
-restart: it never continues by itself, because it spends money. Its owner
-is this process's driver task.
+restart: it never continues by itself, because it spends money. A paused
+council whose direct question is being answered runs too: a call is in
+flight, and Cancel stops it. Its owner is this process's driver task.
 """
 
 from __future__ import annotations
@@ -33,24 +34,33 @@ class _CouncilAdapter:
 
         native = str(row["status"])
         live = native in ("running", "closing")
-        if live and row.get("orphaned"):
+        orphaned = bool(row.get("orphaned"))
+        # A driver of this process holds it: rounds, a closing, or a paused
+        # council's direct question being answered (a call in flight, which
+        # costs money and can be cancelled).
+        driven = native in ("running", "closing", "paused") and not orphaned and running(str(row["id"]))
+        if live and orphaned:
             # Its driver died with the process: it waits for Continue.
             state = RunState.WAITING_HUMAN
             note = "interrupted by a restart; waits for Continue"
+        elif native == "paused" and driven:
+            state = RunState.RUNNING
+            note = f"paused: {row.get('pause_reason') or 'by its person'}; answering a direct question"
         else:
             state = RunState(self.STATE_MAP.get(native, RunState.UNKNOWN))
             note = (f"paused: {row.get('pause_reason') or 'by its person'}" if native == "paused"
                     else f"round {int(row.get('round') or 1)}")
+        watched = (live and not orphaned) or driven
         return Run(
             run_id=f"council:{row['id']}", kind="council", native_id=str(row["id"]),
             title=str(row.get("title") or "council")[:80], state=state, native_state=native,
             started_at=float(row.get("created_at") or 0.0) or None,
             progress_at=float(row.get("progress_at") or 0.0) or None,
             progress_note=note,
-            owner_alive=running(str(row["id"])) if live and not row.get("orphaned") else None,
+            owner_alive=running(str(row["id"])) if watched else None,
             ended_at=float(row["ended_at"]) if row.get("ended_at") else None,
             version=str(row.get("progress_at") or ""),
-            actions=("cancel",) if live and not row.get("orphaned") else (),
+            actions=("cancel",) if watched else (),
             link="/council",
             detail=str(row.get("stop_reason") or "")[:80] if native == "failed" else "",
             space=str(row.get("tenant_id") or ""),

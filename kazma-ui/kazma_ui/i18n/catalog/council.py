@@ -154,14 +154,32 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "توقف المجلس مؤقتًا: كلّف أحد النماذج أكثر مما يُفترض أن يبلغه.",
     },
     "council.overrun.lead": {
-        "en": "A provider charged more than its call's worst case, so the part kept back for the final views is no longer whole. Raise the cap to close with final views, or end here without them.",
-        "ar": "حسب أحد المزوّدين أكثر من أقصى ما قد تكلّفه مكالمته، فلم يعد الجزء المحجوز للآراء الأخيرة كافيًا. ارفع السقف لتنهي بالآراء الأخيرة، أو أنهِ الآن من دونها.",
+        "en": "A provider charged more than its call's worst case, so the part kept back for the final views is no longer whole. Raise the cap to go on, and then you can close with final views; or end here without them.",
+        "ar": "حسب أحد المزوّدين أكثر من أقصى ما قد تكلّفه مكالمته، فلم يعد الجزء المحجوز للآراء الأخيرة كافيًا. ارفع السقف لتتابع، ثم تستطيع الإنهاء بالآراء الأخيرة؛ أو أنهِ الآن من دونها.",
     },
     "council.paused.overrun": {"en": "Paused: a model cost more than expected", "ar": "متوقف: كلّف نموذج أكثر من المتوقع"},
-    "council.direct_waiting": {
+    "council.direct_waiting.limit": {
         "en": "Not answered yet: Kazma runs as many councils at once as it may. It is answered when this council continues.",
         "ar": "لم يُجَب بعد: تشغّل كاظمه أقصى عدد من المجالس في وقت واحد. ويُجاب حين يتابع هذا المجلس.",
     },
+    "council.direct_waiting.cap": {
+        "en": "Not answered yet: the cap leaves no room for it. Raise the cap to have it answered.",
+        "ar": "لم يُجَب بعد: لا يتسع السقف له. ارفع السقف ليُجاب.",
+    },
+    "council.direct_waiting.daily_limit": {
+        "en": "Not answered yet: the daily limit was reached. It is answered when the council continues and the limit allows it.",
+        "ar": "لم يُجَب بعد: بُلغ الحد اليومي. ويُجاب حين يتابع المجلس ويسمح الحد بذلك.",
+    },
+    "council.direct_waiting.unavailable": {
+        "en": "Not answered yet: accounts could not be read. It is answered when the council continues.",
+        "ar": "لم يُجَب بعد: تعذّرت قراءة الحسابات. ويُجاب حين يتابع المجلس.",
+    },
+    "council.direct_waiting.error": {
+        "en": "Not answered yet: it could not be asked. It is asked again when the council continues.",
+        "ar": "لم يُجَب بعد: تعذّر طرحه. ويُطرح مرة أخرى حين يتابع المجلس.",
+    },
+    "council.direct_unanswered_ended": {"en": "Not answered: the council ended first.",
+                                        "ar": "لم يُجَب: انتهى المجلس قبل ذلك."},
     "council.areas": {"en": "Areas", "ar": "الأقسام"},
     "council.tab.discussion": {"en": "Discussion", "ar": "النقاش"},
     "council.tab.points": {"en": "Points", "ar": "النقاط"},
@@ -238,8 +256,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "council.cap.head": {"en": "The council is paused: it has reached its cap.",
                          "ar": "توقف المجلس مؤقتًا: بلغ سقف الإنفاق."},
     "council.cap.lead": {
-        "en": "Nothing is running and nothing is being spent. {keep} was kept back, so you can always close with each model's final view.",
-        "ar": "لا شيء يعمل الآن ولا يُنفق شيء. وحُجز {keep}، فتستطيع دائمًا الإنهاء برأي كل نموذج الأخير.",
+        "en": "Nothing is running and nothing is being spent. {keep} is kept back for each model's final view: closing with them needs no free place and no more of the cap.",
+        "ar": "لا شيء يعمل الآن ولا يُنفق شيء. وحُجز {keep} لرأي كل نموذج الأخير: فالإنهاء بها لا يحتاج إلى مكان شاغر ولا إلى مزيد من السقف.",
+    },
+    "council.cap.lead_busy": {
+        "en": "Nothing new starts. The answers asked for before the pause are finishing, and they are counted. {keep} is kept back for each model's final view: closing with them needs no free place and no more of the cap.",
+        "ar": "لا يبدأ شيء جديد. وتكتمل الإجابات التي طُلبت قبل التوقف، وتُحسب. وحُجز {keep} لرأي كل نموذج الأخير: فالإنهاء بها لا يحتاج إلى مكان شاغر ولا إلى مزيد من السقف.",
     },
     "council.cap.unpriced": {"en": "{names}: no price on record, counted in tokens only.",
                              "ar": "لا سعر معروف لـ {names}، فيُحسب بالرموز فقط."},
@@ -424,8 +446,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "council.err.seat_count": {"en": "Choose from two to nine models.", "ar": "اختر من نموذجين إلى تسعة."},
     "council.err.bad_rounds": {"en": "That is not a number of rounds.", "ar": "هذا ليس عددًا للجولات."},
     "council.err.bad_cap": {"en": "The cap must be above $0 and at most $20.", "ar": "يجب أن يكون السقف فوق 0 دولار وحتى 20 دولارًا."},
-    "council.err.cap_too_low": {"en": "The cap is too low: the final views alone may need {need}.",
-                                "ar": "السقف منخفض جدًا: قد تحتاج الآراء الأخيرة وحدها إلى {need}."},
+    "council.err.cap_too_low": {
+        "en": "The cap is too low: it must be above {need}, to pay for what is counted and held so far and keep the final views' share.",
+        "ar": "السقف منخفض جدًا: يجب أن يزيد على {need}، ليغطي ما حُسب وما حُجز حتى الآن ويُبقي حصة الآراء الأخيرة.",
+    },
+    "council.err.stopped": {"en": "You stopped the council before it continued.",
+                            "ar": "أوقفتَ المجلس قبل أن يتابع."},
     "council.err.seat_refused": {"en": "Seat {seat} ({model}) cannot be used: {why}. No other model takes its place.",
                                  "ar": "لا يمكن استعمال المقعد {seat} ({model}): {why}. ولا يأخذ نموذج آخر مكانه."},
     "council.err.empty": {"en": "Write something first.", "ar": "اكتب شيئًا أولًا."},

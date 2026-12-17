@@ -20,7 +20,8 @@ logger = logging.getLogger(__name__)
 _COUNCIL_FIELDS = (
     "id", "title", "subject", "language", "status", "pause_reason", "stop_reason", "round", "max_rounds",
     "closing", "cap_usd", "cap_tokens", "spent_usd", "spent_tokens", "reserved_usd", "reserved_tokens",
-    "close_reserve_usd", "close_reserve_tokens", "sealed_view", "created_at", "progress_at", "ended_at", "rev",
+    "close_reserve_usd", "close_reserve_tokens", "share_left_usd", "share_left_tokens", "sealed_view", "created_at",
+    "progress_at", "ended_at", "rev",
 )
 _MESSAGE_FIELDS = (
     "id", "seq", "round", "kind", "seat", "author", "addressed_to", "text", "gist", "state", "error",

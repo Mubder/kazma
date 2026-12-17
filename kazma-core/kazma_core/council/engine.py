@@ -9,8 +9,14 @@ out from the stored rows alone, and does it:
   provider (1 for a model on this computer);
 * each later **round**: one seat at a time, in a rotating order;
 * the person's **direct question** to one seat: answered in a second lane,
-  outside the round, while the round goes on (or while it is paused);
+  outside the round, while the round goes on (or while it is paused). The
+  lane leaves every question answered, being answered, or marked as
+  waiting with its reason (``store.mark_waiting``); it never pauses the
+  council, and no driver starts a waiting question again until a driver
+  takes the council anew;
 * the **closing**: each active seat's final view, paid for from the start.
+  It finishes once no answer to the person is being written, and it never
+  waits for a free place among the councils at once.
 
 Holding a council is one compare-and-set on its row (``store.resume`` and
 ``store.create_council``'s token), so two tabs pressing Continue start one
@@ -20,7 +26,8 @@ was writing is cut, the council waits for Continue.
 
 Spending: each call reserves its worst case before it is sent
 (``store.begin_turn``); at the cap the council pauses and asks the person
-(raise it, close now, or stop). The person who started a council pays: their
+(raise it, close now, or stop), and a round's call is never sent once its
+council paused. The person who started a council pays: their
 daily limit, their allowed models and their own keys apply to every call
 (``resilient_chat`` under their bound scope), and the install's daily limit
 is asked before each call.
@@ -91,6 +98,9 @@ class _Driver:
     lanes: dict[str, asyncio.Task[Any]] = field(default_factory=dict)
     slots: dict[str, asyncio.Semaphore] = field(default_factory=dict)
     release_share: Callable[[], None] | None = None
+    #: The direct questions this driver has started: one driver asks one
+    #: question once (a safety valve against a lane that ends unsaid).
+    asked: set[str] = field(default_factory=set)
 
 
 #: What may end a driver unexpectedly: the store (SQLite, the disk), the
@@ -140,28 +150,34 @@ def _share_key(council_id: str, token: str) -> str:
     return token
 
 
-async def _take_share(council_id: str, token: str, space: str, person: str) -> Callable[[], None]:
+async def _take_share(council_id: str, token: str, space: str, person: str, *,
+                      closing: bool = False) -> Callable[[], None]:
     """Count one running driver for the install, the space and the person,
     or refuse: the install drives :data:`INSTALL_COUNCILS`, a space its
-    ``councils`` limit, a person of a shared space half of it."""
+    ``councils`` limit, a person of a shared space half of it. A *closing*
+    is counted and never refused: it is a few calls paid for from the
+    start, so a council can always be closed with its final views."""
     from kazma_core.spaces.fairness import shares
     from kazma_core.spaces.identity import IdentityUnavailable
     from kazma_core.spaces.space_limits import share_refusal
 
-    try:
-        cap = await asyncio.to_thread(shares, "councils", space)
-    except IdentityUnavailable as exc:
-        raise CouncilRefused("unavailable", "Accounts cannot be read right now.") from exc
+    cap = None
+    if not closing:
+        try:
+            cap = await asyncio.to_thread(shares, "councils", space)
+        except IdentityUnavailable as exc:
+            raise CouncilRefused("unavailable", "Accounts cannot be read right now.") from exc
     with _share_lock:
-        if len(_install_held) >= INSTALL_COUNCILS:
-            raise CouncilRefused("limit", f"Kazma already runs {INSTALL_COUNCILS} councils at once; "
-                                          "try again when one ends.")
         held = _space_held.get(space, 0)
         mine = _person_held.get((space, person), 0)
-        refused = share_refusal("councils", held, cap, person=person,
-                                person_running=mine) if cap is not None else None
-        if refused:
-            raise CouncilRefused("limit", refused)
+        if not closing:
+            if len(_install_held) >= INSTALL_COUNCILS:
+                raise CouncilRefused("limit", f"Kazma already runs {INSTALL_COUNCILS} councils at once; "
+                                              "try again when one ends.")
+            refused = share_refusal("councils", held, cap, person=person,
+                                    person_running=mine) if cap is not None else None
+            if refused:
+                raise CouncilRefused("limit", refused)
         key = _share_key(council_id, token)
         _install_held.add(key)
         _space_held[space] = held + 1
@@ -360,6 +376,8 @@ async def _drive(d: _Driver) -> None:
     with bind_scope(d.tenant, d.asker):
         try:
             await _loop(d)
+            # A driver that ends leaves no lane of its own behind.
+            await _cancel_lanes(d)
         except asyncio.CancelledError:
             await _cancel_lanes(d)
             await asyncio.shield(asyncio.to_thread(store.release_driver, d.council_id, d.token,
@@ -420,11 +438,8 @@ async def _loop(d: _Driver) -> None:
         council = state["council"]
         if council["driver"] != d.token or council["status"] in ("done", "cancelled", "failed"):
             return
-        if "direct" not in d.lanes:
-            pending = steps.pending_direct(state)
-            if pending:
-                question_id, letter = pending[0]
-                _spawn_lane(d, "direct", _direct(d, question_id, letter))
+        if "direct" not in d.lanes and await _start_direct(d, state):
+            continue
         step = None
         if "round" not in d.lanes and council["status"] in store.LIVE:
             step = steps.next_step(state)
@@ -442,7 +457,9 @@ async def _loop(d: _Driver) -> None:
                     await asyncio.to_thread(store.cut_writing, d.tenant, d.asker, d.council_id,
                                             note="cut_restart")
                 continue
-            if await asyncio.to_thread(store.let_go_if_idle, d.council_id, d.token):
+            # Let go only of the council as this look saw it: a question
+            # saved since (its rev) is looked at first.
+            if await asyncio.to_thread(store.let_go_if_idle, d.council_id, d.token, int(council["rev"])):
                 return
             continue
         idle = 0
@@ -450,6 +467,27 @@ async def _loop(d: _Driver) -> None:
             await asyncio.wait_for(d.wake.wait(), timeout=_IDLE_LOOK_S)
         except asyncio.TimeoutError:
             pass
+
+
+async def _start_direct(d: _Driver, state: dict[str, Any]) -> bool:
+    """Start the oldest pending direct question in the direct lane. True
+    when the rows changed instead (a question marked by the safety valve),
+    so the loop looks again at once."""
+    pending = steps.pending_direct(state)
+    if not pending:
+        return False
+    question_id, letter = pending[0]
+    if question_id in d.asked:
+        # One driver asks one question once. A question pending again here
+        # means a lane ended without answering it or saying why: it is
+        # marked, never started again in a loop.
+        logger.warning("[council] a direct question of %s came back unanswered; marked as waiting",
+                       d.council_id)
+        await asyncio.to_thread(store.mark_waiting, d.council_id, question_id, "error")
+        return True
+    d.asked.add(question_id)
+    _spawn_lane(d, "direct", _direct(d, question_id, letter))
+    return False
 
 
 async def _take_step(d: _Driver, state: dict[str, Any], step: steps.Step) -> bool:
@@ -460,7 +498,7 @@ async def _take_step(d: _Driver, state: dict[str, Any], step: steps.Step) -> boo
         _spawn_lane(d, "round", _parallel(d, step))
         return False
     if step.kind == "turn":
-        _spawn_lane(d, "round", _turn(d, step.letters[0], step.round, "full"))
+        _spawn_lane(d, "round", _round_turn(d, step.letters[0], step.round, "full"))
         return False
     if step.kind == "advance":
         try:
@@ -472,6 +510,9 @@ async def _take_step(d: _Driver, state: dict[str, Any], step: steps.Step) -> boo
     if step.kind == "closing":
         return await asyncio.to_thread(store.set_closing, cid, token)
     if step.kind == "finish":
+        if "direct" in d.lanes:
+            # An answer to the person is on its way: the closing waits for it.
+            return False
         await asyncio.to_thread(store.finish_council, cid, "done", "closed", token=token)
         return True
     if step.kind == "pause":
@@ -500,7 +541,7 @@ async def _parallel(d: _Driver, step: steps.Step) -> None:
 
     async def one(letter: str) -> None:
         async with gate:
-            await _turn(d, letter, step.round, kind)
+            await _round_turn(d, letter, step.round, kind)
 
     # A task group: the first fault ends the step and cancels the other
     # seats' turns with it, so none goes on writing for a driver that ended.
@@ -512,8 +553,22 @@ async def _parallel(d: _Driver, step: steps.Step) -> None:
         raise failed.exceptions[0] from None
 
 
+async def _round_turn(d: _Driver, letter: str, round_no: int, kind: str) -> None:
+    """A seat's turn in the round (or its final view). A call refused before
+    it was sent pauses the council and says why; once paused, no sibling's
+    call is sent (``store.begin_turn``)."""
+    refused = await _turn(d, letter, round_no, kind)
+    if refused:
+        await asyncio.to_thread(store.pause, d.council_id, refused, token=d.token, also_closing=kind == "close")
+
+
 async def _direct(d: _Driver, question_id: str, letter: str) -> None:
-    await _turn(d, letter, 0, "direct", question_id=question_id)
+    """The person's direct question. A call refused before it was sent
+    leaves the question marked as waiting, with the reason; it never pauses
+    the council (the round's own calls pause it when they are refused)."""
+    refused = await _turn(d, letter, 0, "direct", question_id=question_id)
+    if refused:
+        await asyncio.to_thread(store.mark_waiting, d.council_id, question_id, refused)
 
 
 def _gist(words: str) -> str:
@@ -530,36 +585,48 @@ def _thinking_shown() -> bool:
     return bool(show_thinking())
 
 
-async def _turn(d: _Driver, letter: str, round_no: int, kind: str, *, question_id: str = "") -> None:
+def _at_cap(kind: str) -> str:
+    """Why a call refused for the cap is refused: in the closing it means a
+    provider charged past a call's worst case and ate the share kept for
+    it."""
+    return "overrun" if kind == "close" else "cap"
+
+
+async def _turn(d: _Driver, letter: str, round_no: int, kind: str, *, question_id: str = "") -> str:
     """One seat's turn: bind its exact model, build its input, reserve its
-    worst case, ask it, and settle what it said."""
+    worst case, ask it, and settle what it said. Returns why it was refused
+    before anything was sent (``cap``, ``overrun``, ``daily_limit``), or ""
+    (sent and settled, or nothing to do): the caller says it."""
     from kazma_core.llm_provider import LLMError
 
     cid, token = d.council_id, d.token
     state = await asyncio.to_thread(store.load_state, d.tenant, d.asker, cid)
     if state is None or state["council"]["driver"] != token:
-        return
+        return ""
     seat = next(s for s in state["seats"] if s["letter"] == letter)
     if kind == "direct":
         round_no = int(state["council"]["round"])
     if await asyncio.to_thread(_install_over):
-        await asyncio.to_thread(store.pause, cid, "daily_limit", token=token)
-        return
+        return "daily_limit"
     local = await asyncio.to_thread(_is_local, str(seat["provider"]))
     async with _slot(d, str(seat["provider"]), local):
         try:
             registry, client = await asyncio.to_thread(bind_seat, seat["provider"], seat["model"])
         except SeatRefused as exc:
-            info = await asyncio.to_thread(
-                store.begin_turn, cid, token, kind=kind, round_no=round_no, seat=letter,
-                provider=seat["provider"], model=seat["model"], reserve_usd=0.0, reserve_tokens=0,
-                closing=kind == "close", addressed_to=question_id)
-            if info is not None:
-                await asyncio.to_thread(store.finish_turn, cid, info["id"], state="refused", sent=False,
-                                        error=exc.code, note="seat_refused", seat_outcome=f"out:{exc.code}")
-            return
+            try:
+                info = await asyncio.to_thread(
+                    store.begin_turn, cid, token, kind=kind, round_no=round_no, seat=letter,
+                    provider=seat["provider"], model=seat["model"], reserve_usd=0.0, reserve_tokens=0,
+                    closing=kind == "close", addressed_to=question_id)
+            except store.NotNow:
+                return ""
+            if info is None:
+                return _at_cap(kind)
+            await asyncio.to_thread(store.finish_turn, cid, info["id"], state="refused", sent=False,
+                                    error=exc.code, note="seat_refused", seat_outcome=f"out:{exc.code}")
+            return ""
         try:
-            await _ask(d, state, seat, client, round_no, kind, question_id, LLMError)
+            return await _ask(d, state, seat, client, round_no, kind, question_id, LLMError)
         finally:
             await registry.release_client(client)
 
@@ -590,7 +657,7 @@ def _passing(exc: BaseException, llm_error: type[Exception]) -> bool:
 
 
 async def _ask(d: _Driver, state: dict[str, Any], seat: dict[str, Any], client: Any, round_no: int,
-               kind: str, question_id: str, llm_error: type[Exception]) -> None:
+               kind: str, question_id: str, llm_error: type[Exception]) -> str:
     cid, token, letter = d.council_id, d.token, str(seat["letter"])
     summaries = points.point_summaries(state["points"], state["positions"], state["seats"])
     read_up_to = max((int(m["seq"]) for m in state["messages"]), default=0)
@@ -607,17 +674,20 @@ async def _ask(d: _Driver, state: dict[str, Any], seat: dict[str, Any], client: 
         messages = prompts.turn_messages(state, summaries, letter, round_no, read_up_to)
         max_tokens = spend.FULL_MAX_TOKENS
     price = price_of(client)
-    usd, tokens = spend.reservation(price, prompts.prompt_chars(messages), max_tokens)
-    # A refusal for the cap: in the closing it means a provider charged past
-    # a call's worst case and ate the share kept for it; say so.
-    at_cap = "overrun" if kind == "close" else "cap"
-    info = await asyncio.to_thread(
-        store.begin_turn, cid, token, kind=kind, round_no=round_no, seat=letter,
-        provider=seat["provider"], model=seat["model"], reserve_usd=usd, reserve_tokens=tokens,
-        closing=kind == "close", addressed_to=question_id, priced=price is not None)
+    model_id = str(seat["model"])
+    usd, tokens = spend.reservation(price, prompts.prompt_chars(messages), max_tokens,
+                                    thinks_outside=spend.thinking_outside(model_id))
+    try:
+        info = await asyncio.to_thread(
+            store.begin_turn, cid, token, kind=kind, round_no=round_no, seat=letter,
+            provider=seat["provider"], model=seat["model"], reserve_usd=usd, reserve_tokens=tokens,
+            closing=kind == "close", addressed_to=question_id, priced=price is not None)
+    except store.NotNow:
+        # Paused (a sibling's refusal at the cap, a Stop) or turned to its
+        # closing since this turn began: nothing is sent.
+        return ""
     if info is None:
-        await asyncio.to_thread(store.pause, cid, at_cap, token=token)
-        return
+        return _at_cap(kind)
     work = "council_close" if kind == "close" else "council_seat"
     for attempt in range(1, ATTEMPTS + 1):
         try:
@@ -630,19 +700,26 @@ async def _ask(d: _Driver, state: dict[str, Any], seat: dict[str, Any], client: 
                 again = await asyncio.to_thread(store.next_attempt, cid, info["id"], token, reserve_usd=usd,
                                                 reserve_tokens=tokens, sent=not _not_sent(exc),
                                                 closing=kind == "close")
-                if again:
+                if again == "ok":
                     continue
+                if again == "not_now":
+                    # The council paused since: the turn is asked again when
+                    # it continues (its failed attempt is counted already).
+                    await asyncio.to_thread(store.cut_message, cid, info["id"], note="cut_stop")
+                    return ""
                 await asyncio.to_thread(store.finish_turn, cid, info["id"], state="failed", sent=False,
                                         error=type(exc).__name__, note="no_answer", seat_outcome="miss")
-                await asyncio.to_thread(store.pause, cid, at_cap, token=token)
-                return
-            await _settle_error(d, info["id"], exc)
-            return
+                return _at_cap(kind) if again == "cap" else ""
+            return await _settle_error(d, info["id"], exc)
         await _settle_answer(d, state, info["id"], kind, answer, price)
-        return
+        return ""
+    return ""
 
 
-async def _settle_error(d: _Driver, message_id: str, exc: BaseException) -> None:
+async def _settle_error(d: _Driver, message_id: str, exc: BaseException) -> str:
+    """Settle a call that failed. Returns ``daily_limit`` for a call the
+    person's daily limit refused before it was sent (cut, counted nothing:
+    the caller pauses the round or marks the question), else ""."""
     from kazma_core.errors import safe_error
 
     cid = d.council_id
@@ -650,8 +727,7 @@ async def _settle_error(d: _Driver, message_id: str, exc: BaseException) -> None
     sent = not _not_sent(exc)
     if kind == "daily_limit":
         await asyncio.to_thread(store.cut_message, cid, message_id, note="daily_limit")
-        await asyncio.to_thread(store.pause, cid, "daily_limit", token=d.token)
-        return
+        return "daily_limit"
     if not isinstance(exc, Exception):
         raise exc
     detail = safe_error(exc) if kind else type(exc).__name__
@@ -665,6 +741,7 @@ async def _settle_error(d: _Driver, message_id: str, exc: BaseException) -> None
         logger.warning("[council] seat of %s did not answer: %s", cid, type(exc).__name__)
         await asyncio.to_thread(store.finish_turn, cid, message_id, state="failed", error=detail, sent=sent,
                                 note=kind or "no_answer", seat_outcome="miss")
+    return ""
 
 
 async def _settle_answer(d: _Driver, state: dict[str, Any], message_id: str, kind: str,
@@ -732,16 +809,28 @@ async def say(council_id: str, text: str, to: str = "all") -> dict[str, Any]:
     if saved is None:
         raise CouncilRefused("ended")
     d = _DRIVERS.get(council_id)
-    if d is not None and running(council_id):
+    if d is not None:
         d.wake.set()
-    elif to != "all":
-        refused = await _drive_direct_only(council_id, space, asker)
-        if refused is not None:
-            # Kept, and said: the question waits for a free place. It is
-            # answered when the council continues (``steps.pending_direct``).
-            await asyncio.to_thread(store.set_message_note, council_id, saved["id"], "waiting_limit")
-            return {**saved, "waiting": refused.code, "note": str(refused)}
+    if to == "all":
+        return saved
+    # A driver holding the council answers it: saving the question changed
+    # the council's rev, so that driver looks again before it can let go
+    # (``store.let_go_if_idle``). With none holding it, one is started.
+    if await asyncio.to_thread(_held_by_a_driver, space, asker, council_id):
+        return saved
+    refused = await _drive_direct_only(council_id, space, asker)
+    if refused is not None:
+        # Kept, and said: the question waits for a free place. It is
+        # answered when a driver takes the council (Continue, or the next
+        # question with a place free).
+        await asyncio.to_thread(store.mark_waiting, council_id, saved["id"], refused.code)
+        return {**saved, "waiting": refused.code, "note": str(refused)}
     return saved
+
+
+def _held_by_a_driver(space: str, asker: str, council_id: str) -> bool:
+    state = store.load_state(space, asker, council_id)
+    return bool(state and state["council"].get("driver") and not state["council"].get("orphaned"))
 
 
 async def _drive_direct_only(council_id: str, space: str, asker: str) -> CouncilRefused | None:
@@ -765,8 +854,10 @@ async def _drive_direct_only(council_id: str, space: str, asker: str) -> Council
 
 async def stop(council_id: str) -> None:
     """Stop: the council pauses, the turn being written is cut (what it had
-    written is not kept) and that seat speaks again first on Continue."""
+    written is not kept) and that seat speaks again first on Continue. A
+    Continue still being admitted when Stop lands is refused (``stops``)."""
     space, asker, _state = await _settled_state(council_id)
+    await asyncio.to_thread(store.note_stop, space, asker, council_id)
     await asyncio.to_thread(_pause_owned, space, asker, council_id, "person")
     d = _DRIVERS.get(council_id)
     if d is not None and d.task is not None and not d.task.done():
@@ -785,58 +876,99 @@ async def stop(council_id: str) -> None:
 
 
 def _pause_owned(space: str, asker: str, council_id: str, reason: str) -> bool:
+    """The person's own pause (Stop, End, Delete): it pauses a closing too."""
     if store.load_state(space, asker, council_id) is None:
         return False
-    return store.pause(council_id, reason)
+    return store.pause(council_id, reason, also_closing=True)
+
+
+def _room(council: dict[str, Any]) -> tuple[float, int]:
+    """The least cap a council goes on under: what is counted, what is held
+    for calls in flight, and what is still kept back for the closing (as
+    ``store.load_state`` reads it)."""
+    return (float(council["spent_usd"]) + float(council["reserved_usd"]) + float(council.get("share_left_usd") or 0),
+            int(council["spent_tokens"]) + int(council["reserved_tokens"])
+            + int(council.get("share_left_tokens") or 0))
+
+
+def _too_low(need_usd: float, need_tokens: int) -> CouncilRefused:
+    return CouncilRefused("cap_too_low", need_usd=round(need_usd + 0.00005, 4), need_tokens=need_tokens)
 
 
 async def continue_council(council_id: str, *, cap_usd: Any = None, cap_tokens: Any = None,
                            closing: bool = False) -> None:
     """Continue a paused council (raising its cap when given). One
-    compare-and-set: a second press, from another tab, is refused ``busy``."""
+    compare-and-set: a second press, from another tab, is refused ``busy``;
+    a press a Stop overtook while it was admitted is refused ``stopped``.
+    The cap must hold what is counted, what calls in flight hold and the
+    closing's share: a raise that does not is refused, and so is going on
+    (or closing with final views) after an overrun ate that share."""
     space, asker, state = await _settled_state(council_id)
     council = state["council"]
     if council["status"] != "paused":
         raise CouncilRefused("busy" if council["status"] in store.LIVE else "ended")
+    seen_stops = int(council.get("stops") or 0)
+    need_usd, need_tokens = _room(council)
     new_usd = new_tokens = None
     if cap_usd not in (None, "") or cap_tokens not in (None, ""):
         new_usd, new_tokens = _bounded_cap(cap_usd if cap_usd not in (None, "") else council["cap_usd"],
                                            cap_tokens if cap_tokens not in (None, "") else council["cap_tokens"])
-        # As at the start: a cap must leave room for the closing's share
-        # beyond what is already counted.
-        need_usd = float(council["spent_usd"]) + float(council["close_reserve_usd"])
-        need_tokens = int(council["spent_tokens"]) + int(council["close_reserve_tokens"])
-        if new_usd <= need_usd or new_tokens <= need_tokens:
-            raise CouncilRefused("cap_too_low", need_usd=round(need_usd, 4), need_tokens=need_tokens)
+        if new_usd <= need_usd + store.USD_EPSILON or new_tokens <= need_tokens:
+            raise _too_low(need_usd, need_tokens)
+    elif (float(council["cap_usd"]) < need_usd - store.USD_EPSILON
+          or int(council["cap_tokens"]) < need_tokens):
+        raise _too_low(need_usd, need_tokens)
     await _admit(space, asker)
     if await asyncio.to_thread(_install_over):
         raise CouncilRefused("daily_limit")
     existing = _DRIVERS.get(council_id)
     own = existing.token if existing is not None and running(council_id) else ""
     if own and await asyncio.to_thread(store.resume, space, asker, council_id, own, own=own,
-                                       cap_usd=new_usd, cap_tokens=new_tokens, closing=closing):
-        # The driver answering a direct question takes the rounds on.
+                                       cap_usd=new_usd, cap_tokens=new_tokens, closing=closing,
+                                       stops=seen_stops):
+        # The driver answering a direct question takes the rounds on, and
+        # asks every waiting question once more.
+        existing.asked.clear()  # type: ignore[union-attr]
         existing.wake.set()  # type: ignore[union-attr]
         return
     # No driver of this process holds it (or the one that did let go just
-    # now): a new driver takes it, by its own compare-and-set.
+    # now): a new driver takes it, by its own compare-and-set. A closing
+    # never waits for a free place.
     token = store.new_driver_token()
     try:
-        release = await _take_share(council_id, token, space, asker)
+        release = await _take_share(council_id, token, space, asker,
+                                    closing=closing or bool(council.get("closing")))
     except CouncilRefused:
         store.forget_token(token)
         raise
     resumed = False
     try:
         resumed = await asyncio.to_thread(store.resume, space, asker, council_id, token,
-                                          cap_usd=new_usd, cap_tokens=new_tokens, closing=closing)
+                                          cap_usd=new_usd, cap_tokens=new_tokens, closing=closing,
+                                          stops=seen_stops)
     finally:
         if not resumed:
             store.forget_token(token)
             release()
     if not resumed:
-        raise CouncilRefused("busy")
+        raise await _not_resumed(space, asker, council_id, seen_stops)
     _launch(council_id, space, asker, token, release)
+
+
+async def _not_resumed(space: str, asker: str, council_id: str, seen_stops: int) -> CouncilRefused:
+    """Why a Continue's compare-and-set did not take the council."""
+    state = await asyncio.to_thread(store.load_state, space, asker, council_id)
+    if state is None:
+        return CouncilRefused("not_found")
+    council = state["council"]
+    if int(council.get("stops") or 0) != seen_stops:
+        return CouncilRefused("stopped")
+    if council["status"] != "paused":
+        return CouncilRefused("busy" if council["status"] in store.LIVE else "ended")
+    need_usd, need_tokens = _room(council)
+    if float(council["cap_usd"]) < need_usd - store.USD_EPSILON or int(council["cap_tokens"]) < need_tokens:
+        return _too_low(need_usd, need_tokens)
+    return CouncilRefused("busy")
 
 
 async def close(council_id: str, *, final_views: bool = True) -> None:

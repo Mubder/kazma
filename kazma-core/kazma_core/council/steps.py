@@ -13,7 +13,10 @@ asked again, once, when the council continues: the cut row stays as it is.
 * The council closes when the person asks, when its most rounds are
   reached, or when every active seat had nothing new in a round and no
   message of the person's is unread. Closing asks each active seat for its
-  final view.
+  final view, and finishes once they are settled and no answer to the
+  person is being written.
+* A direct question is pending until it is answered, being answered, or
+  marked as waiting (:func:`pending_direct`).
 """
 
 from __future__ import annotations
@@ -111,6 +114,9 @@ def next_step(state: dict[str, Any]) -> Step:
             return Step("close", pending, round=int(council["round"]))
         if any(_writing(ms) for ms in closes_any.values()):
             return Step("idle")
+        if any(m["kind"] == "direct" and m["state"] == "writing" for m in state["messages"]):
+            # An answer to the person in flight is waited for, never cut.
+            return Step("idle")
         return Step("finish")
     if status != "running":
         return Step("idle")
@@ -143,17 +149,24 @@ def next_step(state: dict[str, Any]) -> Step:
     return Step("advance", round=round_no + 1)
 
 
+def _waiting(m: dict[str, Any]) -> bool:
+    """A question a driver could not answer, marked so (``store.WAITING``):
+    no driver starts it again until one takes the council anew."""
+    return any(n.startswith("waiting_") for n in str(m.get("note") or "").split(","))
+
+
 def pending_direct(state: dict[str, Any]) -> list[tuple[str, str]]:
-    """The person's direct questions not yet answered nor being answered:
-    ``(question message id, seat letter)``, oldest first. A seat that is out
-    answers none."""
+    """The person's direct questions not yet answered nor being answered
+    nor marked as waiting: ``(question message id, seat letter)``, oldest
+    first. A seat that is out answers none."""
     status = {str(s["letter"]): s["status"] for s in state["seats"]}
     answered = {str(m["addressed_to"]) for m in state["messages"]
                 if m["kind"] == "direct" and (m["state"] in SETTLED or m["state"] == "writing")}
     out = []
     for m in state["messages"]:
         to = str(m["addressed_to"])
-        if m["kind"] == "me" and to in status and status[to] != "out" and str(m["id"]) not in answered:
+        if (m["kind"] == "me" and to in status and status[to] != "out" and str(m["id"]) not in answered
+                and not _waiting(m)):
             out.append((str(m["id"]), to))
     return out
 

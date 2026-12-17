@@ -165,16 +165,19 @@ def test_close_after_an_overrun_says_so_instead_of_pausing_silently_at_the_cap(m
     cid = state["council"]["id"]
 
     async def close():
-        await engine.close(cid, final_views=True)
-        return await wait_for(cid, ("paused", "done"))
+        refused = None
+        try:
+            await engine.close(cid, final_views=True)
+        except engine.CouncilRefused as exc:
+            refused = exc.code
+        return refused, await wait_for(cid, ("paused", "done"))
 
-    after = _run(close())
+    refused, after = _run(close())
     c = after["council"]
-    finals = [m for m in after["messages"] if m["kind"] == "close" and m["state"] == "done"]
-    if c["status"] == "done":
-        assert len(finals) == 2
-    else:
-        assert c["pause_reason"] == "overrun", c["pause_reason"]
+    # The share kept for the final views is no longer whole: closing with
+    # them is refused until the cap is raised, and the pause still says why.
+    assert refused == "cap_too_low"
+    assert c["status"] == "paused" and c["pause_reason"] == "overrun", c["pause_reason"]
 
 
 # ── 2. Every call sent is counted ───────────────────────────────────────

@@ -146,7 +146,7 @@ def test_a_direct_question_while_the_install_is_full_waits_and_says_so(monkeypat
 def test_the_waiting_note_reads_in_both_languages():
     from kazma_ui.i18n.catalog.council import TRANSLATIONS
 
-    words = TRANSLATIONS["council.direct_waiting"]
+    words = TRANSLATIONS["council.direct_waiting.limit"]
     assert words["en"] and words["ar"] and words["en"] != words["ar"]
 
 
@@ -205,7 +205,8 @@ def test_continue_racing_a_direct_answers_release_never_answers_ok_with_nothing_
 
 
 def test_control_the_old_resume_answers_ok_with_nothing_running(monkeypatch):
-    def old_resume(tenant, asker, council_id, token, *, own="", cap_usd=None, cap_tokens=None, closing=False):
+    def old_resume(tenant, asker, council_id, token, *, own="", cap_usd=None, cap_tokens=None, closing=False,
+                   stops=None):
         with store._connection() as conn, store._immediate(conn):
             cur = conn.execute(
                 "UPDATE councils SET status = 'running', pause_reason = '', driver = ? "
