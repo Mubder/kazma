@@ -62,11 +62,14 @@ from kazma_core.spaces.scope import OWNER_ACCOUNT_ID, OWNER_SPACE_ID, new_space_
 
 __all__ = [
     "PeopleRefused",
+    "SECOND_FACTOR_REQUIRED",
     "add_member",
+    "asked_for_second_factor",
     "broken_at",
     "close_space",
     "closed_spaces",
     "create_person",
+    "email_is_taken",
     "create_shared_space",
     "forget_space",
     "delete_person",
@@ -77,11 +80,13 @@ __all__ = [
     "mark_seen",
     "note_key_changed",
     "notices_for",
+    "pause_chat_apps",
     "remove_member",
     "reset_password",
     "set_daily_limit",
     "set_default_daily_limit",
     "set_features",
+    "set_email",
     "set_enabled",
     "set_models",
     "set_default_space_limits",
@@ -113,9 +118,19 @@ _KINDS += ("gender_set",)
 _KINDS += ("second_factor_on", "second_factor_off", "second_factor_reset", "invitation_made",
            "invitation_used", "invitation_revoked", "session_ended", "sign_in_paused",
            "second_factor_paused")
+#: Invitations by email: one mailed (or tried), one that ran out unused, and
+#: a person's email set by the admin. The address is in no event.
+_KINDS += ("invitation_mailed", "invitation_expired", "email_set")
+#: A person's Chat apps switched off by the reset of their second factor (a
+#: lost phone may still have their chat app): told, never undone by itself.
+_KINDS += ("chat_apps_paused",)
 #: The events a person is told about, when someone else made them.
 _TOLD = ("password_reset", "member_added", "member_removed", "sessions_ended", "chat_linked",
-         "second_factor_reset", "session_ended", "sign_in_paused", "second_factor_paused")
+         "second_factor_reset", "session_ended", "sign_in_paused", "second_factor_paused", "email_set",
+         "chat_apps_paused")
+#: On an account (True): it must have a second factor before anything but
+#: setting one up answers it. Set at the join by an email invitation.
+SECOND_FACTOR_REQUIRED = "second_factor_required"
 _NAME_MAX = 64
 #: One shared-space create at a time in this process (the review, finding 10).
 _CREATE_LOCK = threading.Lock()
@@ -221,6 +236,46 @@ def broken_at(events: list[dict[str, Any]] | None = None) -> int | None:
 # ── Reading ─────────────────────────────────────────────────────────────
 
 
+#: Whom Cloudflare's pass last named for each account (masked), and when:
+#: runtime state, like :data:`LAST_SIGN_IN_KEY`.
+CAME_THROUGH_KEY = "system.people.came_through"
+
+
+def note_came_through(account_id: str, email: str) -> None:
+    """Keep that *account_id* came through Cloudflare's sign-in as *email*
+    (its checked pass said so), for People: masked. The account's own email
+    is proved by it, the first time. Blocking."""
+    from kazma_core.config_store import get_config_store
+    from kazma_core.spaces.emails import masked_email, same_email
+
+    entry = {"email": masked_email(email), "at": _now()}
+
+    def _update(current: Any) -> dict[str, Any]:
+        held = dict(current) if isinstance(current, dict) else {}
+        held[account_id] = entry
+        return dict(sorted(held.items(), key=lambda kv: str((kv[1] or {}).get("at") or ""))[-_LAST_SIGN_IN_MAX:])
+
+    get_config_store().atomic_update(CAME_THROUGH_KEY, _update, category="system")
+
+    def _unproved(reg: dict[str, Any]) -> bool:
+        account = reg["accounts"].get(account_id) or {}
+        return same_email(account.get("email"), email) and not account.get("email_proved_at")
+
+    def _change(reg: dict[str, Any]) -> None:
+        if _unproved(reg):
+            reg["accounts"][account_id]["email_proved_at"] = _now()
+
+    if _unproved(identity.read_registry()):
+        identity.update_registry(_change)
+
+
+def _came_through() -> dict[str, dict[str, Any]]:
+    from kazma_core.config_store import get_config_store
+
+    held = get_config_store().get(CAME_THROUGH_KEY) or {}
+    return {k: v for k, v in held.items() if isinstance(v, dict)} if isinstance(held, dict) else {}
+
+
 def list_people() -> list[dict[str, Any]]:
     """Every account, the owner first: id, name, install role, enabled,
     when made, its personal space, its daily limit (its own, ``None`` for
@@ -229,11 +284,13 @@ def list_people() -> list[dict[str, Any]]:
     how many sessions it has open (``sessions``). Never a password hash, a
     session id, or a word of a space's data."""
     from kazma_core.spaces.daily_limits import limit_of
+    from kazma_core.spaces.emails import masked_email
 
     reg = identity.read_registry()
     personal = {space.get("personal_of"): space_id for space_id, space in reg["spaces"].items()
                 if space.get("personal_of") and not space.get("account_deleted_at")}
     signed_in = _sign_ins(reg)
+    came_through = _came_through()
     people = [
         {
             "id": account_id,
@@ -260,6 +317,14 @@ def list_people() -> list[dict[str, Any]]:
             # What their account records of their gender ("" not said): the
             # People page shows it and the admin corrects it there.
             "gender": str(account.get("gender") or ""),
+            # Their email, masked (the address itself is shown to nobody),
+            # and whether they proved it is theirs.
+            "email": masked_email(account.get("email")),
+            "email_proved_at": str(account.get("email_proved_at") or ""),
+            # Whether their account must have a second factor.
+            "second_factor_required": account.get(SECOND_FACTOR_REQUIRED) is True,
+            # Whom Cloudflare's pass last named for them (masked), and when.
+            "came_through": came_through.get(account_id) or {},
         }
         for account_id, account in reg["accounts"].items()
     ]
@@ -273,6 +338,17 @@ def _second_factor_on(account_id: str) -> bool | None:
         return bool(state(account_id)["on"])
     except SecondFactorUnavailable:
         return None
+
+
+def asked_for_second_factor(account_id: str) -> bool:
+    """Whether *account_id*'s person is asked to add a second factor: a
+    member who has none. Asked only: an account made before email invitations,
+    or without one, goes on working. A vault that cannot say asks nothing.
+    Raises ``IdentityUnavailable``. Blocking."""
+    account = identity.read_registry()["accounts"].get(account_id)
+    if account is None or account_id == OWNER_ACCOUNT_ID:
+        return False
+    return _second_factor_on(account_id) is False
 
 
 def _spaces_of(reg: dict[str, Any], account_id: str) -> list[dict[str, Any]]:
@@ -393,7 +469,7 @@ def end_sessions(account_id: str, *, by: str) -> int:
     from kazma_core.security.web_sessions import revoke_user_sessions
 
     ended = revoke_user_sessions(user_id=str(account.get("legacy_user_id") or account_id))
-    logger.warning("[people] sessions ended id=%s count=%d by=%s", account_id, ended, by)
+    logger.warning("[people] an admin ended a person's sessions: %d", ended)
     return ended
 
 
@@ -510,7 +586,7 @@ def create_shared_space(name: str, *, kind: str = "sandboxed", project_folder: s
                 raise PeopleRefused(f"folder_{found}", 400, "That folder cannot be this space's project folder.")
             workspace_id = _make_project_workspace(space_id, name, project_folder, by)
         _record_shared_space(space_id, name, kind, by, workspace_id)
-    logger.info("[people] shared space created id=%s kind=%s by=%s", space_id, kind, by)
+    logger.info("[people] shared space created id=%s kind=%s", space_id, kind)
     return next(space for space in list_shared_spaces() if space["id"] == space_id)
 
 
@@ -561,7 +637,7 @@ def record_moved_space(space_id: str, name: str, owner: str, *, by: str) -> None
         _record(reg, "space_imported", owner, by, space=space_id)
 
     _changed(_change)
-    logger.info("[people] space moved in id=%s owner=%s by=%s", space_id, owner, by)
+    logger.info("[people] space moved in id=%s", space_id)
 
 
 def _drop_orphan_rows() -> None:
@@ -681,7 +757,7 @@ def add_member(space_id: str, account_id: str, *, by: str, gender: str | None = 
         _record(reg, "member_added", account_id, by, space=space_id)
 
     _changed(_change)
-    logger.info("[people] member added space=%s id=%s by=%s", space_id, account_id, by)
+    logger.info("[people] member added space=%s", space_id)
 
 
 def leave_space(space_id: str, *, by: str) -> dict[str, Any]:
@@ -697,7 +773,7 @@ def leave_space(space_id: str, *, by: str) -> dict[str, Any]:
         _record(reg, "member_left", by, by, space=space_id)
 
     seq, disconnected = _journal_then(_change, space_id, by)
-    logger.info("[people] member left space=%s id=%s", space_id, by)
+    logger.info("[people] member left space=%s", space_id)
     return {**_after_leaving(space_id, by, seq), "disconnected": disconnected}
 
 
@@ -725,7 +801,7 @@ def remove_member(space_id: str, account_id: str, *, by: str) -> dict[str, Any]:
         if exc.code == "not_yours":
             raise PeopleRefused(exc.code, 403, str(exc)) from exc
         raise
-    logger.info("[people] member removed space=%s id=%s by=%s", space_id, account_id, by)
+    logger.info("[people] member removed space=%s", space_id)
     return {**_after_leaving(space_id, account_id, seq), "disconnected": disconnected}
 
 
@@ -775,8 +851,8 @@ def _journal_entry_forget(space_id: str, account_id: str) -> int:
     try:
         return forget_journal.append("entry", tenant_id=space_id, session_key=entry_id(account_id))
     except (sqlite3.Error, OSError) as exc:
-        logger.warning("[people] the forget of %s in %s could not be journaled: %s",
-                       account_id, space_id, type(exc).__name__)
+        logger.warning("[people] the forget of a person in %s could not be journaled: %s",
+                       space_id, type(exc).__name__)
         raise PeopleRefused(
             "memory_unavailable", 503,
             refused_sentence("settings.people_err.memory_unavailable"),
@@ -825,8 +901,8 @@ def _leave_behind(space_id: str, account_id: str, seq: int | None) -> dict[str, 
     try:
         forgotten = forget.forget_entry(entry_id(account_id), tenant_id=space_id, journal_seq=seq)
     except (sqlite3.Error, OSError) as exc:
-        logger.warning("[people] the facts of %s in %s could not be forgotten: %s",
-                       account_id, space_id, type(exc).__name__, exc_info=True)
+        logger.warning("[people] the facts of a person in %s could not be forgotten: %s",
+                       space_id, type(exc).__name__, exc_info=True)
         raise PeopleRefused(
             "forget_failed", 503,
             "The person is out of the space, but the facts under their entry there "
@@ -877,8 +953,8 @@ def _entry_forgotten(account_id: str, space_id: str) -> bool:
     try:
         return forget.entry_forgotten(entry_id(account_id), tenant_id=space_id)
     except (sqlite3.Error, OSError):
-        logger.warning("[people] whether %s's facts in %s were forgotten could not be read",
-                       account_id, space_id, exc_info=True)
+        logger.warning("[people] whether a person's facts in %s were forgotten could not be read",
+                       space_id, exc_info=True)
         return False
 
 
@@ -936,13 +1012,36 @@ def _person(reg: dict[str, Any], account_id: str) -> dict[str, Any]:
     return account
 
 
-def create_person(name: str, password: str, *, by: str) -> dict[str, Any]:
+def _checked_person_email(email: object) -> str:
+    from kazma_core.spaces.emails import EmailRefused, checked_email
+
+    try:
+        return checked_email(email)
+    except EmailRefused:
+        raise PeopleRefused("bad_email", 400, "That is not an email address.") from None
+
+
+def email_is_taken(email: str, reg: dict[str, Any] | None = None) -> bool:
+    """Whether an account signs in with *email*, as its email or its name.
+    For the admin's own pages: nothing before sign-in answers it."""
+    accounts = (identity.read_registry() if reg is None else reg)["accounts"].values()
+    return any(email in (str(a.get("email") or ""), str(a.get("name") or "").strip().lower()) for a in accounts)
+
+
+def create_person(name: str, password: str, *, by: str, email: str = "", email_proved: bool = False,
+                  second_factor_required: bool = False) -> dict[str, Any]:
     """A new person: an account that signs in with *name* and *password*,
     and its personal space. Recorded. Returns the person as
-    :func:`list_people` lists them."""
+    :func:`list_people` lists them.
+
+    *email* (an email invitation's) is kept with the account and is a second
+    sign-in name; *email_proved* says they showed it is theirs, now.
+    *second_factor_required*: nothing but setting up a second factor answers
+    them until they have one (``kazma_ui.member_gate``)."""
     _require_enforced()
     _require_preconditions()
     name = _checked_name(name)
+    kept_email = _checked_person_email(email) if email else ""
     password_hash = _password_hash(_checked_password(password))
     account_id = f"p{secrets.token_hex(6)}"
     space_id = new_space_id()
@@ -962,6 +1061,8 @@ def create_person(name: str, password: str, *, by: str) -> dict[str, Any]:
             "legacy_user_id": account_id,
             "meta": {},
             "created_at": now,
+            **({"email": kept_email, "email_proved_at": now if email_proved else ""} if kept_email else {}),
+            **({SECOND_FACTOR_REQUIRED: True} if second_factor_required else {}),
         }
         reg["spaces"][space_id] = {
             "id": space_id, "name": name, "kind": "sandboxed", "personal_of": account_id,
@@ -971,13 +1072,46 @@ def create_person(name: str, password: str, *, by: str) -> dict[str, Any]:
         _record(reg, "account_created", account_id, by)
 
     _changed(_change)
-    logger.info("[people] account created id=%s by=%s", account_id, by)
+    logger.info("[people] account created")
     # Everyone signs in from now on, the owner too (S4-02): the sessions the
     # peer address made for nothing go with the peer trust that made them.
     from kazma_core.security.web_sessions import end_peer_trust_sessions
 
     end_peer_trust_sessions()
     return next(p for p in list_people() if p["id"] == account_id)
+
+
+def set_email(account_id: str, email: object, *, by: str) -> str:
+    """Set the email of a person who has none, or another one (*email*
+    empty: take it away): they sign in with it as with their name. Not
+    proved: the admin typed it. Recorded, and told to the person. What they
+    hold open ends: it was let in by the email they had. Their sessions stay
+    and connect again by the new one. Returns it masked."""
+    from kazma_core.spaces import departures
+    from kazma_core.spaces.emails import masked_email
+
+    _require_enforced()
+    kept = _checked_person_email(email) if str(email or "").strip() else ""
+    changed = {"it": False}
+
+    def _change(reg: dict[str, Any]) -> None:
+        account = _person(reg, account_id)
+        changed["it"] = str(account.get("email") or "") != kept
+        if not changed["it"]:
+            return
+        if kept:
+            account["email"] = kept
+            account["email_proved_at"] = ""
+        else:
+            account.pop("email", None)
+            account.pop("email_proved_at", None)
+        _record(reg, "email_set", account_id, by)
+
+    _changed(_change)
+    if changed["it"]:
+        departures.signed_out([account_id])
+    logger.warning("[people] a person's email was %s", "set" if kept else "taken away")
+    return masked_email(kept)
 
 
 def reset_password(account_id: str, password: str, *, by: str) -> None:
@@ -998,7 +1132,7 @@ def reset_password(account_id: str, password: str, *, by: str) -> None:
 
     reg = _changed(_change)
     _end_sessions(reg, account_id)
-    logger.warning("[people] password reset id=%s by=%s", account_id, by)
+    logger.warning("[people] a person's password was reset")
 
 
 def delete_person(account_id: str, *, by: str) -> None:
@@ -1056,21 +1190,27 @@ def delete_person(account_id: str, *, by: str) -> None:
     try:
         forget(account_id)
     except (SecondFactorUnavailable, sqlite3.Error, OSError, RuntimeError):
-        logger.warning("[people] the second factor of deleted account %s was not removed",
-                       account_id, exc_info=True)
+        logger.warning("[people] the second factor of a deleted account was not removed", exc_info=True)
+    _forget_came_through(account_id)
+    # The invitation they joined by goes too: it named them.
+    from kazma_core.spaces import invitations
+
+    try:
+        invitations.forget_person(account_id)
+    except (RuntimeError, sqlite3.Error, OSError):
+        logger.warning("[people] the invitation of a deleted account was not removed", exc_info=True)
     # Their profile photo goes too (UI note 7).
     from kazma_core.spaces import photos
 
     try:
         photos.remove_photo(account_id)
     except OSError:
-        logger.warning("[people] the photo of deleted account %s was not removed",
-                       account_id, exc_info=True)
+        logger.warning("[people] the photo of a deleted account was not removed", exc_info=True)
     # Their browsers' push subscriptions go too (2026-12: they stayed listed).
     from kazma_ui.push import forget_account_devices
 
     forget_account_devices(account_id)
-    logger.warning("[people] account deleted id=%s by=%s", account_id, by)
+    logger.warning("[people] account deleted")
     # Every shared space they were in forgets the facts under their entry,
     # as if they had left it (N36); all are tried before a failure is said.
     failed = None
@@ -1081,6 +1221,22 @@ def delete_person(account_id: str, *, by: str) -> None:
             failed = exc
     if failed is not None:
         raise failed
+
+
+def _forget_came_through(account_id: str) -> None:
+    """Whom Cloudflare's pass named for a deleted account goes with it."""
+    from kazma_core.config_store import get_config_store
+
+    def _update(current: Any) -> dict[str, Any]:
+        held = dict(current) if isinstance(current, dict) else {}
+        held.pop(account_id, None)
+        return held
+
+    try:
+        if account_id in _came_through():
+            get_config_store().atomic_update(CAME_THROUGH_KEY, _update, category="system")
+    except (RuntimeError, sqlite3.Error, OSError):
+        logger.warning("[people] whom Cloudflare named for a deleted account was not removed", exc_info=True)
 
 
 def _checked_limit(raw: Any) -> Any:
@@ -1111,7 +1267,7 @@ def set_daily_limit(account_id: str, raw: dict[str, Any] | None, *, by: str) -> 
         _record(reg, "daily_limit_set", account_id, by)
 
     _changed(_change)
-    logger.info("[people] daily limit set id=%s by=%s", account_id, by)
+    logger.info("[people] a person's daily limit was set")
 
 
 def set_default_daily_limit(raw: dict[str, Any] | None, *, by: str) -> None:
@@ -1128,7 +1284,7 @@ def set_default_daily_limit(raw: dict[str, Any] | None, *, by: str) -> None:
         _record(reg, "default_daily_limit_set", "", by)
 
     _changed(_change)
-    logger.info("[people] the daily limit for people was set by=%s", by)
+    logger.info("[people] the daily limit for people was set")
 
 
 # ── Limits per space (S2-08) ────────────────────────────────────────────
@@ -1161,7 +1317,7 @@ def set_space_limits(space_id: str, raw: dict[str, Any] | None, *, by: str) -> N
         _record(reg, "space_limits_set", "", by, space=space_id)
 
     _changed(_change)
-    logger.info("[people] limits set space=%s by=%s", space_id, by)
+    logger.info("[people] limits set space=%s", space_id)
 
 
 def set_default_space_limits(raw: dict[str, Any] | None, *, by: str) -> None:
@@ -1178,7 +1334,7 @@ def set_default_space_limits(raw: dict[str, Any] | None, *, by: str) -> None:
         _record(reg, "default_space_limits_set", "", by)
 
     _changed(_change)
-    logger.info("[people] the limits for spaces were set by=%s", by)
+    logger.info("[people] the limits for spaces were set")
 
 
 def spaces_usage() -> dict[str, Any]:
@@ -1234,7 +1390,36 @@ def set_features(account_id: str, changes: dict[str, Any], *, by: str) -> None:
         if exc.code in ("unknown_feature", "bad_switch"):
             raise PeopleRefused(exc.code, 400, str(exc)) from exc
         raise
-    logger.info("[people] features set id=%s by=%s", account_id, by)
+    logger.info("[people] a person's features were set")
+
+
+def pause_chat_apps(account_id: str, *, by: str) -> bool:
+    """Switch a person's Chat apps off as part of resetting their second
+    factor: the lost phone may still have their chat app, linked and acting
+    as them. One step, recorded as the reset's (``chat_apps_paused``) and told
+    to them; only the admin switches it on again. False when it was off
+    already. Refused: the owner."""
+    _require_enforced()
+    from kazma_core.spaces import features
+
+    paused = {"it": False}
+
+    def _change(reg: dict[str, Any]) -> None:
+        _person(reg, account_id)
+        paused["it"] = features.chat_apps_on(reg, account_id)
+        if not paused["it"]:
+            return
+        try:
+            checked = features.checked_change(account_id, {"chat_apps": False}, reg)
+        except features.FeatureRefused as exc:
+            raise identity.IdentityError(exc.code, str(exc)) from exc
+        features.apply_change(reg, account_id, checked)
+        _record(reg, "chat_apps_paused", account_id, by, detail="second_factor_reset")
+
+    _changed(_change)
+    if paused["it"]:
+        logger.warning("[people] a person's chat apps were switched off with a second-factor reset")
+    return paused["it"]
 
 
 def set_tools(account_id: str, off: Any, *, by: str) -> list[str]:
@@ -1265,7 +1450,7 @@ def set_tools(account_id: str, off: Any, *, by: str) -> list[str]:
         if exc.code in ("unknown_tool", "bad_tools"):
             raise PeopleRefused(exc.code, 400, str(exc)) from exc
         raise
-    logger.info("[people] tools set id=%s off=%d by=%s", account_id, len(kept), by)
+    logger.info("[people] a person's tools were set off=%d", len(kept))
     return kept
 
 
@@ -1311,7 +1496,7 @@ def set_code_network(account_id: str, allowed: Any, *, by: str) -> None:
         _record(reg, "code_network_set", account_id, by)
 
     _changed(_change)
-    logger.info("[people] code network %s id=%s by=%s", "allowed" if allowed else "off", account_id, by)
+    logger.info("[people] a person's code network is %s", "allowed" if allowed else "off")
 
 
 def set_enabled(account_id: str, enabled: Any, *, by: str) -> None:
@@ -1333,7 +1518,7 @@ def set_enabled(account_id: str, enabled: Any, *, by: str) -> None:
     reg = _changed(_change)
     if not enabled:
         _end_sessions(reg, account_id)
-    logger.warning("[people] account %s id=%s by=%s", "enabled" if enabled else "disabled", account_id, by)
+    logger.warning("[people] an account was %s", "enabled" if enabled else "disabled")
 
 
 def set_models(account_id: str, allowed: Any, default: Any, *, by: str) -> dict[str, Any]:
@@ -1366,8 +1551,8 @@ def set_models(account_id: str, allowed: Any, default: Any, *, by: str) -> dict[
         if exc.code in ("bad_models", "default_not_allowed", "no_models"):
             raise PeopleRefused(exc.code, 400, str(exc)) from exc
         raise
-    logger.info("[people] models set id=%s allowed=%s by=%s", account_id,
-                "every" if kept.get("allowed") is None else len(kept["allowed"]), by)
+    logger.info("[people] a person's models were set allowed=%s",
+                "every" if kept.get("allowed") is None else len(kept["allowed"]))
     return kept
 
 

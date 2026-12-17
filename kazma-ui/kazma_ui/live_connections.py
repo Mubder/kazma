@@ -20,6 +20,12 @@ chat in the space it left), has every socket and stream of it closed or ended
 (:func:`chat_gone`, told ``deleted`` or ``moved``): the page does not connect
 to it again, and says so at its next message.
 
+Where the install checks Cloudflare's pass (``kazma_ui.member_gate``), a
+member's socket and streams also end when the pass they were opened with
+runs out (:func:`access_until`): the page connects again, with the pass it
+has then, or is refused. Taking someone off Cloudflare's list so ends what
+they had open too.
+
 Every other stream that stays open goes through :func:`ends_with_access`,
 which ends it at the same moments: the Research and Swarm progress streams
 asked who was reading only when they opened, and went on sending that
@@ -36,9 +42,10 @@ import threading
 import time
 from collections.abc import AsyncGenerator, Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
-__all__ = ["chat_gone", "ends_with_access", "is_gone", "socket_watched", "stream_watched"]
+__all__ = ["access_until", "chat_gone", "ends_with_access", "is_gone", "socket_watched", "stream_watched"]
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +61,34 @@ CLOSE_CODE = 4403
 SIGNED_OUT_CODE = 4401
 
 
+#: Until when (wall clock) the pass of the request being answered is good;
+#: 0.0 when none was asked for. A streaming response keeps the value it was
+#: opened with, as it keeps its session (``web_sessions.session_lifetime``).
+_UNTIL: ContextVar[float] = ContextVar("kazma_access_until", default=0.0)
+
+
+@contextmanager
+def access_until(until: float) -> Iterator[None]:
+    """What opens in the block is open until *until* at most (a wall-clock
+    time; 0.0: no such end)."""
+    token = _UNTIL.set(float(until or 0.0))
+    try:
+        yield
+    finally:
+        _UNTIL.reset(token)
+
+
+@contextmanager
+def _at(until: float, loop: asyncio.AbstractEventLoop, fn: Any, *args: Any) -> Iterator[None]:
+    """Call *fn* at the wall-clock time *until*, unless the block ends first."""
+    timer = loop.call_later(max(0.0, until - time.time()), fn, *args) if until else None
+    try:
+        yield
+    finally:
+        if timer is not None:
+            timer.cancel()
+
+
 def _install() -> None:
     with _LOCK:
         if _INSTALLED:
@@ -66,18 +101,21 @@ def _install() -> None:
 
 @contextmanager
 def socket_watched(asker: str | None, space: str | None, websocket: Any, *,
-                   chat: str = "") -> Iterator[None]:
+                   chat: str = "", until: float = 0.0) -> Iterator[None]:
     """Register *websocket* as *asker*'s in *space* while the block runs;
-    *chat* is the chat it shows (a session or thread id), when it shows one."""
+    *chat* is the chat it shows (a session or thread id), when it shows one;
+    *until* when its pass runs out (``space_binding.Binding.until``)."""
     if not asker or not space:
         yield
         return
     _install()
     token = next(_TOKENS)
+    loop = asyncio.get_running_loop()
     with _LOCK:
-        _SOCKETS[token] = (str(asker), str(space), websocket, asyncio.get_running_loop(), str(chat or ""))
+        _SOCKETS[token] = (str(asker), str(space), websocket, loop, str(chat or ""))
     try:
-        yield
+        with _at(until, loop, _close, websocket, "pass_ended", SIGNED_OUT_CODE):
+            yield
     finally:
         with _LOCK:
             _SOCKETS.pop(token, None)
@@ -95,19 +133,29 @@ def stream_watched(asker: str | None, space: str | None, queue: Any, wake: Any, 
         if not queue.full():
             queue.put_nowait(wake)
 
-    with watch_session(lambda: _on_loop(loop, signal)) as ended:
-        if not asker or not space:
-            yield ended
-            return
-        _install()
-        token = next(_TOKENS)
-        with _LOCK:
-            _STREAMS[token] = (str(asker), str(space), queue, wake, loop, str(chat or ""))
-        try:
-            yield ended
-        finally:
+    until = _UNTIL.get()
+    with watch_session(lambda: _on_loop(loop, signal)) as session_ended:
+        # What says the stream is over: its session's end, or its pass's.
+        ended = session_ended or (threading.Event() if until else None)
+
+        def run_out() -> None:
+            if ended is not None:
+                ended.set()
+                signal()
+
+        with _at(until, loop, run_out):
+            if not asker or not space:
+                yield ended
+                return
+            _install()
+            token = next(_TOKENS)
             with _LOCK:
-                _STREAMS.pop(token, None)
+                _STREAMS[token] = (str(asker), str(space), queue, wake, loop, str(chat or ""))
+            try:
+                yield ended
+            finally:
+                with _LOCK:
+                    _STREAMS.pop(token, None)
 
 
 async def ends_with_access(frames: AsyncGenerator[str, None], *, what: str) -> AsyncGenerator[str, None]:

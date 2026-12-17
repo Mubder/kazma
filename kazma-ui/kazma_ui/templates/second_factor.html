@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="{{ lang()|default('en') }}" dir="{{ dir()|default('ltr') }}" data-theme="{{ theme()|default('light') }}"{% set _accent = accent_style() if accent_style is defined else '' %}{% if _accent %} style="{{ _accent }}"{% endif %}>
+<head>
+  <meta charset="utf-8">
+  {# The invitation page's card, for the step after it. #}
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="{{ theme()|default('light') }}">
+  <meta name="supported-color-schemes" content="{{ theme()|default('light') }}">
+  <title>{{ t('second_factor.page_title') }}</title>
+  <link rel="icon" href="/static/img/favicon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Kazma">
+  <link rel="apple-touch-icon" href="/static/img/apple-touch-icon.png">
+  <link rel="stylesheet" href="/static/css/fonts.css?v={{ css_version() }}">
+  <link rel="stylesheet" href="/static/css/kazma.css?v={{ css_version() }}">
+  <link rel="stylesheet" href="/static/css/kazma.v5.css?v={{ css_version() }}">
+  <style>
+    html, body.login-page {
+      min-height: 100%;
+      min-height: 100dvh;
+      overflow: auto;
+      height: auto;
+      background-color: var(--bg);
+    }
+    body.login-page {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin: 0;
+      padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+               env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+      font-family: var(--font-sans, system-ui, sans-serif);
+    }
+    /* The card is the shared .card (the wall's own colour, the soft
+       shadow); the fields, buttons and tabs are the shared classes. Only
+       the sign-in layout is this page's. */
+    .login-card { width: min(440px, 92vw); box-sizing: border-box; }
+    .login-card h1 { margin: 0 0 6px; font-size: 1.25rem; font-weight: 600; color: var(--text-primary); }
+    .login-card p { margin: 0 0 14px; font-size: 0.85rem; color: var(--text-muted); line-height: 1.45; }
+    .login-card label {
+      display: block; font-size: 0.85rem; font-weight: 600;
+      color: var(--text-primary); margin-bottom: 6px;
+    }
+    .login-card .form-input { width: 100%; box-sizing: border-box; margin-bottom: 14px; }
+    .login-submit { width: 100%; margin-bottom: 8px; box-sizing: border-box; }
+    /* A message, tinted in its own tone: an error is the danger tone, a
+       session that ended is the warning tone. Readable in both themes. */
+    .login-error {
+      display: none; margin-bottom: 12px; padding: 10px 12px; border-radius: 8px;
+      background: var(--danger-subtle); color: var(--danger); font-size: 0.85rem;
+    }
+    .login-error.show { display: block; }
+    .login-error.info { background: var(--warning-subtle); color: var(--warning); }
+    .login-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
+    .login-brand img { height: 32px; width: 32px; border-radius: 6px; object-fit: contain; }
+    .login-brand .login-lang { margin-inline-start: auto; }
+    .factor-key {
+      display: inline-block; margin-bottom: 8px; font-size: 1rem;
+      letter-spacing: 0.04em; word-break: break-all;
+    }
+    .factor-codes { margin: 0 0 12px; padding-inline-start: 18px; }
+  </style>
+</head>
+<body class="login-page">
+  <div class="card login-card" id="second-factor-card">
+    <div class="login-brand">
+      <img src="/static/img/kazma-icon-dark-theme.png" alt="Kazma" class="brand-on-dark"><img src="/static/img/kazma-icon.png" alt="Kazma" class="brand-on-light">
+      <div><h1>{{ t('second_factor.title') }}</h1></div>
+      {% set _other = 'en' if lang() == 'ar' else 'ar' %}
+      <button type="button" class="btn btn-ghost btn-sm login-lang" id="sign-in-language" data-lang="{{ _other }}"
+              aria-label="{{ t('language.switch_other') }}" title="{{ t('language.switch_other') }}"><span lang="{{ _other }}">{{ t('language.other_name') }}</span></button>
+    </div>
+    <div id="err" class="login-error" role="alert"></div>
+    <div id="factor-start">
+      <p>{{ t('second_factor.intro') }}</p>
+      {# The password again: the session alone turns nothing on. #}
+      <form id="factorPasswordForm" autocomplete="on">
+        <label for="factor-password">{{ t('sign_in.password_again') }}</label>
+        <input id="factor-password" class="form-input" type="password" autocomplete="current-password" required>
+        <button type="submit" class="btn btn-primary login-submit" id="factor-begin">{{ t('second_factor.start') }}</button>
+      </form>
+    </div>
+    <div id="factor-setup" hidden>
+      <p>{{ t('sign_in.scan_or_type') }}</p>
+      <code class="factor-key" translate="no" dir="ltr" id="factor-secret"></code>
+      <p><a class="btn btn-sm btn-secondary" id="factor-uri" translate="no" href="#">{{ t('sign_in.open_in_app') }}</a></p>
+      <form id="factorForm" autocomplete="off">
+        <label for="factor-code">{{ t('sign_in.first_code') }}</label>
+        <input id="factor-code" class="form-input" type="text" inputmode="numeric" autocomplete="one-time-code" dir="ltr" translate="no" maxlength="8" required>
+        <button type="submit" class="btn btn-primary login-submit" id="factor-confirm">{{ t('second_factor.finish') }}</button>
+      </form>
+    </div>
+    <div id="factor-done" hidden>
+      <p>{{ t('sign_in.recovery_once') }}</p>
+      <ul class="factor-codes" id="factor-codes"></ul>
+      <button type="button" class="btn btn-secondary login-submit" id="factor-copy">{{ t('sign_in.copy_codes') }}</button>
+      <a class="btn btn-primary login-submit" href="/chat" id="factor-continue">{{ t('second_factor.continue') }}</a>
+    </div>
+    <button type="button" class="btn btn-ghost btn-sm" id="factor-sign-out">{{ t('second_factor.sign_out') }}</button>
+  </div>
+  <script src="/static/js/sign_in_language.js?v={{ js_version() }}"></script>
+  <script>
+    (function () {
+      // A member who must have a second factor sets it up here before
+      // anything else answers them (kazma_ui/member_gate.py): the same three
+      // calls My account makes.
+      var err = document.getElementById('err');
+      var words = {
+        wrong_code: {{ t('sign_in.err_wrong_code') | tojson }},
+        wrong_password: {{ t('sign_in.err_wrong_password') | tojson }},
+        no_password: {{ t('sign_in.err_no_password') | tojson }},
+        nothing_begun: {{ t('sign_in.err_nothing_begun') | tojson }},
+        begun_too_long_ago: {{ t('sign_in.err_too_long_ago') | tojson }},
+        no_vault: {{ t('sign_in.err_no_vault') | tojson }},
+        unavailable: {{ t('sign_in.err_unavailable') | tojson }},
+        failed: {{ t('sign_in.err_failed') | tojson }}
+      };
+      var codes = [];
+      function say(code) { err.textContent = words[code] || words.failed; err.classList.add('show'); }
+      function show(id) {
+        ['factor-start', 'factor-setup', 'factor-done'].forEach(function (one) {
+          document.getElementById(one).hidden = one !== id;
+        });
+        // The codes are shown once: the language switch would lose them.
+        document.getElementById('sign-in-language').hidden = id !== 'factor-start';
+      }
+      async function post(url, body) {
+        err.classList.remove('show');
+        try {
+          var res = await fetch(url, {
+            method: 'POST', credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {})
+          });
+          if (res.status === 401) { window.location.href = '/login'; return null; }
+          var data = await res.json();
+          if (res.ok && data.ok) return data;
+          // One is on already (set up in another tab): nothing is left to do.
+          if (data.error === 'already_on') { window.location.href = '/chat'; return null; }
+          // One was taken off since this sign-in began: the password first.
+          if (data.error === 'fresh_sign_in') {
+            var out = await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+            // Not signed out here: the sign-in page signs this browser in anew either way.
+            if (!out.ok && window.console) console.warn('[second-factor] the old sign-in was not ended');
+            window.location.href = '/login';
+            return null;
+          }
+          say(data.error);
+        } catch (ex) { say('failed'); }
+        return null;
+      }
+      document.getElementById('sign-in-language').addEventListener('click', function (e) {
+        window.kazmaSignInLanguage.switchTo(e.currentTarget.getAttribute('data-lang'), {}, false);
+      });
+      document.getElementById('factorPasswordForm').addEventListener('submit', async function (e) {
+        e.preventDefault();
+        var btn = document.getElementById('factor-begin');
+        var typed = document.getElementById('factor-password');
+        btn.disabled = true;
+        var got = await post('/api/account/second-factor/begin', { password: typed.value });
+        typed.value = '';
+        btn.disabled = false;
+        if (!got) return;
+        document.getElementById('factor-secret').textContent = got.secret || '';
+        if (String(got.uri || '').indexOf('otpauth://') === 0) document.getElementById('factor-uri').href = got.uri;
+        show('factor-setup');
+        document.getElementById('factor-code').focus();
+      });
+      document.getElementById('factorForm').addEventListener('submit', async function (e) {
+        e.preventDefault();
+        var btn = document.getElementById('factor-confirm');
+        btn.disabled = true;
+        var got = await post('/api/account/second-factor/confirm', { code: document.getElementById('factor-code').value });
+        btn.disabled = false;
+        if (!got) return;
+        codes = Array.isArray(got.recovery_codes) ? got.recovery_codes : [];
+        var list = document.getElementById('factor-codes');
+        codes.forEach(function (one) {
+          var row = document.createElement('li');
+          var code = document.createElement('code');
+          code.textContent = one;
+          code.dir = 'ltr';
+          code.setAttribute('translate', 'no');
+          row.appendChild(code);
+          list.appendChild(row);
+        });
+        document.getElementById('factor-secret').textContent = '';
+        show('factor-done');
+      });
+      document.getElementById('factor-copy').addEventListener('click', async function (e) {
+        var btn = e.currentTarget;
+        try {
+          await navigator.clipboard.writeText(codes.join('\n'));
+          btn.textContent = {{ t('sign_in.copied') | tojson }};
+        } catch (ex) { /* the codes are on the page to write down */ }
+      });
+      document.getElementById('factor-sign-out').addEventListener('click', async function () {
+        try { await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }); } catch (ex) { /* the sign-in page asks again */ }
+        window.location.href = '/login';
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -94,7 +94,7 @@ def enforced(monkeypatch):
 
 
 def _turn_on(client: TestClient, headers: dict[str, str] | None = None) -> tuple[str, list[str]]:
-    begun = client.post("/api/account/second-factor/begin", headers=headers or {})
+    begun = client.post("/api/account/second-factor/begin", headers=headers or {}, json={"password": PASSWORD})
     assert begun.status_code == 200, begun.text
     secret = begun.json()["secret"]
     assert begun.json()["uri"].startswith("otpauth://totp/")

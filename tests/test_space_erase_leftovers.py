@@ -600,6 +600,8 @@ async def test_control_the_sign_out_of_before_leaves_the_socket_open(world, monk
 NOT_A_SIGN_OUT = {
     "get_session_payload": "an expired record found on a read: it signed nobody in any more",
     "revoke_session": "the asking page's own sign-out: that page leaves, and its person's other sessions stand",
+    "note_second_factor": "marks a live session; a record ended meanwhile was told of by what ended it, and "
+                          "this removes only the empty value the mark wrote in its place",
 }
 
 

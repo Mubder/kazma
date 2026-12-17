@@ -17,6 +17,13 @@ workspace has files. These gates read every template instead: the directive
 expressions are compiled by node exactly as Alpine compiles them (as an async
 function body), and a ``<template x-for>`` may carry only ``x-for`` and its
 key. Each has a negative control built from the shape that shipped.
+
+* ``settings.html`` (2026-12-17) quoted a catalog text in an ``x-text``:
+  ``'{{ t('sign_in.password_secret') }}'``, and the English text has an
+  apostrophe ("The install's secret"). Every Settings tab threw
+  "Unexpected identifier 's'". A Jinja expression read as a placeholder hid
+  it, so each ``{{ t('key') }}`` is compiled as the page renders it, in
+  English and in Arabic.
 """
 
 from __future__ import annotations
@@ -43,6 +50,11 @@ _DIRECTIVE = re.compile(
 #: statement tag disappears.
 _JINJA_EXPR = re.compile(r"\{\{.*?\}\}", re.S)
 _JINJA_STMT = re.compile(r"\{%.*?%\}|\{#.*?#\}", re.S)
+#: A catalog text written as it is: Jinja's autoescape turns its apostrophe
+#: into ``&#39;``, and the browser turns that back before Alpine reads the
+#: attribute. ``| tojson | forceescape`` makes a JavaScript string instead.
+_PLAIN_T = re.compile(r"""\{\{\s*t\(\s*(['"])([\w.-]+)\1\s*\)\s*\}\}""")
+LANGS = ("en", "ar")
 
 
 class _Directives(HTMLParser):
@@ -68,7 +80,14 @@ class _Directives(HTMLParser):
             self.found.append((line, name, value))
 
 
-def directives_of(markup: str) -> _Directives:
+def directives_of(markup: str, lang: str | None = None) -> _Directives:
+    """The directives of *markup*. With *lang*, each ``{{ t('key') }}`` is
+    that language's catalog text, escaped as the page serves it."""
+    if lang:
+        from kazma_ui.i18n import t
+        from markupsafe import escape
+
+        markup = _PLAIN_T.sub(lambda m: str(escape(t(m.group(2), lang))), markup)
     parser = _Directives()
     parser.feed(_JINJA_STMT.sub("", _JINJA_EXPR.sub("__jinja__", markup)))
     return parser
@@ -107,12 +126,13 @@ def _templates() -> list[Path]:
     return sorted(TEMPLATES.rglob("*.html"))
 
 
-def test_every_template_directive_compiles() -> None:
+@pytest.mark.parametrize("lang", LANGS)
+def test_every_template_directive_compiles(lang: str) -> None:
     sites: list[str] = []
     values: list[str] = []
     for path in _templates():
         rel = path.relative_to(REPO).as_posix()
-        for line, name, value in directives_of(path.read_text(encoding="utf-8")).found:
+        for line, name, value in directives_of(path.read_text(encoding="utf-8"), lang).found:
             sites.append(f"{rel}:{line} {name}")
             values.append(value)
     assert len(values) > 1000, f"the scan found only {len(values)} directives"
@@ -131,6 +151,23 @@ def test_negative_control_the_shape_that_shipped_is_caught() -> None:
     found = directives_of(shipped).found + directives_of(fine).found
     bad = uncompilable([value for _, _, value in found])
     assert sorted(bad) == [0], (found, bad)
+
+
+@pytest.mark.parametrize("lang", LANGS)
+def test_negative_control_a_quoted_catalog_text_with_an_apostrophe_is_caught(lang, monkeypatch) -> None:
+    from kazma_ui.i18n import TRANSLATIONS
+
+    monkeypatch.setitem(TRANSLATIONS, "x.with_apostrophe", {"en": "The install's secret", "ar": "سرّ 'التثبيت'"})
+    monkeypatch.setitem(TRANSLATIONS, "x.plain", {"en": "Your password", "ar": "كلمة مرورك"})
+    shipped = """<label x-text="k === 'secret' ? '{{ t('x.with_apostrophe') }}' : '{{ t('x.plain') }}'"></label>"""
+    fixed = ("""<label x-text="k === 'secret' ? {{ t('x.with_apostrophe') | tojson | forceescape }}"""
+             """ : '{{ t('x.plain') }}'"></label>""")
+    found = directives_of(shipped, lang).found + directives_of(fixed, lang).found
+    assert len(found) == 2, found
+    bad = uncompilable([value for _, _, value in found])
+    assert sorted(bad) == [0], (found, bad)
+    # Read as a placeholder, as before, the shipped shape passed.
+    assert uncompilable([value for _, _, value in directives_of(shipped).found]) == {}
 
 
 #: What a <template x-for> element may carry. Anything else is evaluated in the
