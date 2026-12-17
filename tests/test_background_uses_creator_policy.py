@@ -69,7 +69,8 @@ def y(monkeypatch):
     with Matrix() as matrix:
         matrix.telegram = (messages._message_backends, backend)
         monkeypatch.setattr(sm, "_owner_account", lambda: matrix.account_a)
-        people.set_features(matrix.account_a, {"scheduled": True}, by=OWNER_ACCOUNT_ID)
+        # Scheduled, and the chat app their jobs are said in: both off at first.
+        people.set_features(matrix.account_a, {"scheduled": True, "chat_apps": True}, by=OWNER_ACCOUNT_ID)
         matrix.monkeypatch = monkeypatch
         yield matrix
 

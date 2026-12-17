@@ -6,7 +6,10 @@ gate reads what exists -- the real app's routes, the tool registry, the chat
 commands, the background loops -- and every one belongs to a feature or is
 declared always on (chat, memory, My account) or the install's own (the
 admin's, Kazma's own loops); a new one with neither fails, and so does a
-declaration that names nothing. Each gate finds a planted one.
+declaration that names nothing. Each gate finds a planted one. And every
+switch People shows is read: with it off at least one door closes -- a tool,
+a route, a chat command, or a function that asks for it ("Chat apps" was
+shown and read by nothing until 2026-12-17).
 
 With X Studio on for Y and off for G:
 
@@ -29,6 +32,7 @@ The browser half is ``tests/e2e/test_feature_grants_browser.py``.
 
 from __future__ import annotations
 
+import ast
 import asyncio
 from dataclasses import replace
 from pathlib import Path
@@ -217,6 +221,82 @@ def test_the_command_and_loop_gates_find_planted_ones() -> None:
     planted = "kazma-core/kazma_core/planted.py::_loop"
     assert findings("background", _loops() | {planted}) == [f"{planted}: no feature"]
     assert findings("commands", _commands() - {"x"}) == ["x: declared, does not exist"]
+
+
+# ── every switch People shows is read by a door ─────────────────────────
+
+
+def _asks(place: str, names: frozenset[str], source: str | None = None) -> bool:
+    """Whether the function *place* (``path::qualified.name``) exists and
+    names one of *names* in its body (a nested helper of it counts)."""
+    from tests.test_feature_admissions import _function
+
+    path, qualname = place.split("::", 1)
+    function = _function(path, qualname, source)
+    return function is not None and any(
+        (n.id if isinstance(n, ast.Name) else n.attr) in names
+        for n in ast.walk(function) if isinstance(n, (ast.Name, ast.Attribute)))
+
+
+#: How a declared door asks for its feature, by name.
+_ASKS_WORK = frozenset({"work_refusal"})
+_ASKS_SWITCH = {"chat_apps": frozenset({"chat_apps_on", "chat_apps_off"})}
+
+
+def doors_that_close(fid: str, served: list[tuple[str, str]]) -> list[str]:
+    """What stops working for a person when *fid* alone is switched off: the
+    real rules are asked twice, with every feature and with every one but it
+    (a tool call, a route, a chat command), and each declared door is read."""
+    from kazma_ui.auth import _lacking_feature
+    from kazma_ui.route_scopes import features_of_route
+
+    everything = features.Grants("p", frozenset(features.FEATURES))
+    without = features.Grants("p", frozenset(features.FEATURES) - {fid})
+    found = [f"tool {name}" for name in sorted({t["name"] for t in _registry().list_tools()})
+             if features.tool_refusal(name, without) and not features.tool_refusal(name, everything)]
+    for method, path in served:
+        needed = features_of_route(path, method)
+        if _lacking_feature(needed, without) and not _lacking_feature(needed, everything):
+            found.append(f"route {method} {path}")
+    found += [f"command /{c}" for c in sorted(_commands()) if features._feature_of_command(c) == fid]
+    found += [f"admission {place}" for place in features.ADMISSIONS.get(fid, ()) if _asks(place, _ASKS_WORK)]
+    found += [f"door {place}" for place in features.SWITCH_DOORS.get(fid, ())
+              if _asks(place, _ASKS_SWITCH.get(fid, frozenset()))]
+    return found
+
+
+def unread_switches(served: list[tuple[str, str]]) -> list[str]:
+    """The features People shows whose switch closes nothing."""
+    shown = features.listed(features.Grants("p", frozenset()))
+    return sorted(f["id"] for f in shown if not doors_that_close(f["id"], served))
+
+
+def test_every_switch_people_shows_is_read_by_a_door(routes) -> None:
+    unread = unread_switches(routes)
+    assert not unread, (
+        "People shows these switches and nothing reads them: turned off, the person goes on as before. Give each "
+        "a tool, a route, an admission or a door (kazma_core/spaces/features.py, SWITCH_DOORS): " + ", ".join(unread))
+
+
+def test_every_declared_door_exists_and_asks() -> None:
+    assert set(features.SWITCH_DOORS) == set(_ASKS_SWITCH)
+    lost = [f"{fid}: {place}" for fid, places in features.SWITCH_DOORS.items() for place in places
+            if not _asks(place, _ASKS_SWITCH[fid])]
+    assert not lost, lost
+
+
+def test_control_the_switch_nothing_read_is_found(routes, monkeypatch) -> None:
+    """Chat apps as it was: in the table, with a reason for no admission and
+    no door; and a planted feature that only names a menu entry."""
+    monkeypatch.setattr(features, "SWITCH_DOORS", {})
+    monkeypatch.setitem(features.FEATURES, "planted", features.Feature("planted", "space", False, pages=("/planted",)))
+    assert unread_switches(routes) == ["chat_apps", "planted"]
+
+
+def test_control_a_declared_door_that_does_not_ask_is_no_door(routes, monkeypatch) -> None:
+    quiet = "kazma-core/kazma_core/spaces/chat_links.py::links_known"
+    monkeypatch.setattr(features, "SWITCH_DOORS", {"chat_apps": (quiet, "kazma-core/kazma_core/spaces/chat_links.py::gone")})
+    assert unread_switches(routes) == ["chat_apps"]
 
 
 def test_every_feature_page_in_the_sidebar_is_inside_its_rule() -> None:

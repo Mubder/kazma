@@ -84,6 +84,7 @@ def world(monkeypatch, tmp_path):
     for person in (reem, omar):
         people.add_member(team, person, by=OWNER_ACCOUNT_ID)
     uid = f"8{uuid4().int % 10**8}"
+    people.set_features(reem, {"chat_apps": True}, by=OWNER_ACCOUNT_ID)
     code = chat_links.issue_code(reem, "telegram")
     assert chat_links.redeem("telegram", uid, code["code"], direct=True,
                              target=f"telegram:{uid}").outcome == "linked"

@@ -686,7 +686,10 @@ class DiscordAdapter(SenderGate, BaseAdapter):
                 "[discord] Ignoring interaction (allowlist fail-closed) user=%s action=%s",
                 _ia_user_id, action.kind,
             )
-            await _ack({"type": 6})
+            # Only the person who pressed sees why (flags 64), when they are
+            # someone Kazma knows; anyone else's press is left as it was.
+            why = self.press_refusal_text(_ia_user_id)
+            await _ack({"type": 4, "data": {"content": why, "flags": 64}} if why else {"type": 6})
             return
         # The server allowlist too, as messages and slash commands apply it
         # (audit 2026-10-26 AUD-066): a button pressed in a server Kazma is

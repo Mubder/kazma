@@ -120,6 +120,24 @@ async def handle(adapter: Any, ws: Any, envelope: dict[str, Any]) -> None:
         )
 
 
+async def tell_refused_press(adapter: Any, payload: dict[str, Any], user: str) -> bool:
+    """Tell *user*, whose button press the sender rule refused, why -- only
+    them, through the press's own reply address -- when they are someone Kazma
+    knows (``SenderGate.press_refusal_text``). Returns whether they were told."""
+    why = adapter.press_refusal_text(user)
+    url = str(payload.get("response_url") or "")
+    if not why or not safe_response_url(url, interaction=True):
+        return False
+    try:
+        response = await adapter._http.post(
+            url, json={"text": why, "response_type": "ephemeral", "replace_original": False}, timeout=2.5)
+        response.raise_for_status()
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.warning("[slack] a refused press was not answered (%s)", type(exc).__name__)
+        return False
+    return True
+
+
 def prepare_callback(adapter: Any, payload: dict[str, Any], key: str, user: str, channel: str) -> str | None:
     """Keep private button responses private using the fresh interaction URL."""
     url = str(payload.get("response_url") or "")

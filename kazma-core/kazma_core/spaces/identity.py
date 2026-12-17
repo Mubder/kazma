@@ -77,6 +77,7 @@ from kazma_core.spaces.scope import (
 )
 
 __all__ = [
+    "CHAT_APPS_READ",
     "DEPARTED_ACCOUNT",
     "ENFORCED_KEY",
     "GENDERS",
@@ -122,6 +123,10 @@ ENFORCED_KEY = "identity.enforced"
 
 #: The old list this store replaces.
 _PLATFORM_USERS_KEY = "platform.users"
+
+#: True once the registry gave "Chat apps" to whoever had a chat app linked
+#: before anything read that switch (:func:`_keep_linked_people`).
+CHAT_APPS_READ = "chat_apps_read"
 
 _INSTALL_ROLES = ("admin", "member")
 _SPACE_ROLES = ("owner", "member")
@@ -215,12 +220,38 @@ def _empty_registry() -> dict[str, Any]:
         "events": [],
         "events_seen": {},
         "moved_platform_users": False,
+        CHAT_APPS_READ: True,
     }
 
 
-def _normalized(raw: Any) -> dict[str, Any]:
+def _keep_linked_people(reg: dict[str, Any]) -> list[str]:
+    """Turn "Chat apps" on, in *reg*, for each person who has a chat app
+    linked, and return them. Until 2026-12 the switch was shown in People and
+    read by nothing, so a person linked and used a chat app while it was off;
+    reading it would have cut them off without a word. A switch the admin set
+    by hand stays as it is; the admin needs none. Pure (on *reg*)."""
+    kept: list[str] = []
+    for link in reg["links"]:
+        account_id = str(link.get("account") or "") if isinstance(link, dict) else ""
+        account_ = reg["accounts"].get(account_id)
+        if not isinstance(account_, dict) or account_id in kept or account_id == OWNER_ACCOUNT_ID:
+            continue
+        stored = reg["policies"].get(account_id)
+        policy = dict(stored) if isinstance(stored, dict) else {}
+        switches = dict(policy["features"]) if isinstance(policy.get("features"), dict) else {}
+        if isinstance(switches.get("chat_apps"), bool):
+            continue
+        reg["policies"][account_id] = {**policy, "features": {**switches, "chat_apps": True}}
+        kept.append(account_id)
+    return kept
+
+
+def _normalized(raw: Any, kept: list[str] | None = None) -> dict[str, Any]:
     """A stored value as a whole registry: the owner and the owner's space
-    are always in it, and every table is of its type."""
+    are always in it, and every table is of its type. A registry of a release
+    that read no "Chat apps" switch reads with that switch on for whoever had
+    a chat app linked (:func:`_keep_linked_people`; named in *kept*): the same
+    answer at every read until the first write stores it, so never twice."""
     if raw is None:
         return _empty_registry()
     if not isinstance(raw, dict):
@@ -248,6 +279,11 @@ def _normalized(raw: Any) -> dict[str, Any]:
         reg["memberships"].append(base["memberships"][0])
     reg["version"] = int(reg.get("version") or 0)
     reg["moved_platform_users"] = bool(reg.get("moved_platform_users"))
+    if reg.get(CHAT_APPS_READ) is not True:
+        given = _keep_linked_people(reg)
+        reg[CHAT_APPS_READ] = True
+        if kept is not None:
+            kept.extend(given)
     return reg
 
 
@@ -309,9 +345,16 @@ def update_registry(change: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
     written: list[dict[str, Any]] = []
     spaces_before: list[set[str]] = []
     members_before: list[set[tuple[str, str]]] = []
+    kept: list[str] = []
 
     def _updater(current: Any) -> Any:
-        reg = _normalized(current)
+        kept.clear()
+        reg = _normalized(current, kept)
+        if kept:
+            from kazma_core.spaces import people
+
+            for account_id in kept:
+                people.record_event(reg, "features_set", account_id, "kazma:update", detail="chat_apps")
         spaces_before[:] = [set(reg["spaces"])]
         members_before[:] = [_active_pairs(reg)]
         if not reg["moved_platform_users"]:
@@ -342,6 +385,9 @@ def update_registry(change: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
     store.atomic_update(REGISTRY_KEY, _updater, category="auth")
     if refused:
         raise refused[0]
+    if written and kept:
+        logger.warning("[identity] Chat apps was turned on for %d account(s) with a chat app linked before "
+                       "that switch was read: %s", len(kept), ", ".join(kept))
     if written and spaces_before:
         _key_new_spaces(set(written[-1]["spaces"]) - spaces_before[0])
     if written and members_before:

@@ -47,7 +47,10 @@ work (:data:`INTENT_HANDLERS`), and its work is checked where it is admitted
 (:data:`ADMISSIONS`: every door to the work passes one of them, and each
 asks :func:`work_refusal` for the person the work is for). Work that cannot
 run waits (:class:`FeatureOff`): nothing is failed or changed, and it goes on
-once the feature is on again.
+once the feature is on again. "Chat apps" has no page, route or tool of its
+own: who may use Kazma from a chat app, and what is sent there, is asked at
+:data:`SWITCH_DOORS`. A switch no door reads fails
+``tests/test_feature_grants.py``.
 
 Nothing here acts unless Spaces is enforced: an install with one account
 behaves as before.
@@ -77,6 +80,7 @@ __all__ = [
     "NAMES",
     "NO_ADMISSION",
     "NOT_A_TOOL_DOOR",
+    "SWITCH_DOORS",
     "TOOLS_OFF_POLICY",
     "TOOL_ROUTE_DOORS",
     "TOOL_WORK_DOORS",
@@ -86,6 +90,9 @@ __all__ = [
     "FeatureRefused",
     "Grants",
     "ToolOff",
+    "chat_apps_off",
+    "chat_apps_on",
+    "chat_apps_refusal",
     "command_refusal",
     "feature_here",
     "feature_refusal",
@@ -261,8 +268,9 @@ FEATURES: dict[str, Feature] = {f.id: f for f in (
         tools=frozenset({"generate_image", "generate_ui_mockup", "download_image", "analyze_image",
                          "analyze_local_image"}),
     ),
-    # Linking a chat app to a person's account is stage 3: nothing of it
-    # exists yet, so the switch has nothing to act on until then.
+    # Kazma from a chat app of the person's own. No page, route or tool is
+    # its own -- My account lists and unlinks whatever the switch says -- so
+    # its doors are declared in SWITCH_DOORS.
     Feature("chat_apps", "space", False),
     Feature(
         "development", "host", False,
@@ -359,8 +367,29 @@ NO_ADMISSION: dict[str, str] = {
     "code": "one tool (python_exec), run in its call",
     "web": "tools only: a fetch, a search or a crawl runs in its tool call",
     "browser": "tools only: a page is driven in its tool call",
-    "chat_apps": "nothing of it exists until stage 3 links chat apps to accounts",
+    "chat_apps": ("no work of its own: what a person asks from a chat app is admitted by the feature it uses; "
+                  "who may ask there, and what is sent there, is SWITCH_DOORS'"),
     "development": "host tools and routes (S1-20's group rule, checked at the offer, the call and the route)",
+}
+
+#: The doors of a feature that has no route, tool, command or admission of
+#: its own, as ``path::qualified.name``: each asks :func:`chat_apps_on` or
+#: :func:`chat_apps_off`. A gate reads them, and checks that every switch
+#: People shows closes at least one door (``tests/test_feature_grants.py``:
+#: ``chat_apps`` was shown and read by nothing until 2026-12).
+SWITCH_DOORS: dict[str, tuple[str, ...]] = {
+    "chat_apps": (
+        "kazma-core/kazma_core/spaces/chat_links.py::issue_code",
+        "kazma-core/kazma_core/spaces/chat_links.py::_link",
+        # The sender rule, and every chat no reply may go to (from memory).
+        "kazma-core/kazma_core/spaces/chat_links.py::_remember",
+        "kazma-core/kazma_core/spaces/chat_links.py::_links_in_use",
+        "kazma-core/kazma_core/spaces/chat_apps.py::_linked_person",
+        "kazma-core/kazma_core/spaces/chat_apps.py::chat_is_the_askers",
+        "kazma-core/kazma_core/spaces/chat_apps.py::group_no_longer_theirs",
+        "kazma-core/kazma_core/cron/scheduler.py::_fire_binding",
+        "kazma-core/kazma_core/cron/scheduler.py::_waits_for_chat_apps",
+    ),
 }
 
 
@@ -837,6 +866,35 @@ def grants_here() -> Grants | None:
     registry = identity.read_registry()
     grants = grants_of(registry, bound.asker)
     return replace(grants, left=True) if identity.left_here(registry, bound.space_id, bound.asker) else grants
+
+
+def chat_apps_on(registry: dict[str, Any], account_id: str) -> bool:
+    """Whether *account_id* may use Kazma from a chat app: the People switch
+    "Chat apps" (the admin always has it). A disabled person's switch is as
+    stored: the sender rule refuses them for being disabled. Pure."""
+    return "chat_apps" in grants_of(registry, account_id).on
+
+
+def chat_apps_off(account_id: str | None, lang: str = "both") -> str | None:
+    """Why *account_id* does not use Kazma from a chat app now, in *lang*
+    ("en", "ar", or "both": Arabic first), or None: they do, they never were
+    a person of this install (Kazma's own work), or Spaces is not enforced
+    (nothing is read then). A deleted person is told they are gone. Raises
+    ``identity.IdentityUnavailable``. Blocking."""
+    if not spaces_enforced() or not account_id:
+        return None
+    from kazma_core.spaces import identity
+
+    registry = identity.read_registry()
+    if str(account_id) not in (registry.get("accounts") or {}):
+        return _left_refusal(lang) if _former_person(registry, str(account_id)) else None
+    return None if chat_apps_on(registry, str(account_id)) else chat_apps_refusal(lang)
+
+
+def chat_apps_refusal(lang: str = "both") -> str:
+    """What a person whose Chat apps is off is told, in *lang* ("en", "ar",
+    or "both": Arabic first). No I/O."""
+    return _refusal("chat_apps", lang)
 
 
 def _english(feature: str) -> str:

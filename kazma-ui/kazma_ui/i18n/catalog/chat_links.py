@@ -19,6 +19,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "chat_links.col_app": {"en": "Chat app", "ar": "التطبيق"},
     "chat_links.col_account": {"en": "Your account there", "ar": "حسابك فيه"},
     "chat_links.col_linked": {"en": "Linked", "ar": "رُبط في"},
+    "chat_links.switched_off": {
+        "en": "Chat apps is off for you, so no chat app can be linked and Kazma does not answer the ones "
+              "you linked. They are kept. The admin turns it on in Settings → People.",
+        "ar": "ميزة «تطبيقات المحادثة» غير مفعّلة لك، فلا يمكن ربط تطبيق ولا يرد كاظمه على ما ربطته من قبل. "
+              "يبقى ربطها محفوظًا. يفعّلها المسؤول من الإعدادات ← الأشخاص.",
+    },
     "chat_links.none": {
         "en": "No chat app is linked to your account yet.",
         "ar": "لا يوجد تطبيق دردشة مربوط بحسابك بعد.",
