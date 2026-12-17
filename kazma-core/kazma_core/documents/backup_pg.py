@@ -52,7 +52,7 @@ from pathlib import Path
 from typing import Any
 from kazma_core.atomic_files import atomic_write_text
 
-from .backup import copy_object, damaged_entries
+from .backup import copy_object, damaged_entries, held_object_damage
 from .storage import blob_digest
 
 logger = logging.getLogger(__name__)
@@ -343,14 +343,15 @@ def verify_pg_document_backup(backup_dir: str | Path) -> dict[str, Any]:
     corrupt: list[str] = list(dict.fromkeys(
         [*map(str, manifest.get("damaged_at_backup") or []), *damaged_entries(checksums)]))
     for rel, expected in checksums.items():
-        path = (out / rel).resolve()
-        if not path.is_relative_to(out):
+        if not (out / rel).resolve().is_relative_to(out):
             problems.append("unsafe_inventory_path")
             continue
-        if not path.is_file():
+        # The bytes it recorded, and the stored-object rule on them: an older
+        # backup that copied a damaged manifest by its own digest fails too.
+        damage = held_object_damage(out, rel, expected)
+        if damage == "missing":
             missing.append(rel)
-            continue
-        if _sha256_file(path) != expected and rel not in corrupt:
+        elif damage is not None and rel not in corrupt:
             corrupt.append(rel)
     dump = out / "documents.pgdump"
     if dump.is_file():
@@ -432,9 +433,10 @@ def restore_pg_document_backup(
     for rel, expected in manifest["checksums"].items():
         if rel == "documents.pgdump":
             continue
-        # Checked as it is put back, against the digest the backup verified.
-        digest, _intact = copy_object(source / rel, root / rel, rel)
-        if digest != expected:
+        # Checked as it is put back, against the digest the backup verified
+        # and by the stored-object rule (``backup._object_damage``).
+        digest, intact = copy_object(source / rel, root / rel, rel)
+        if digest != expected or not intact:
             raise RuntimeError(f"restored document file does not match its digest: {rel}")
     timings["files_seconds"] = round(time.monotonic() - files_started, 3)
     with psycopg.connect(target_dsn, row_factory=dict_row) as conn:

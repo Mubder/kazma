@@ -60,21 +60,42 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def _object_damage(path: Path, rel: str, digest: str) -> str | None:
+    """Why the stored object at *path* (its place *rel*, the bytes hashing to
+    *digest*) is damaged, or None when it is intact.
+
+    The one rule every copy and every verification of the document store
+    keeps (both backups and their offline verification, a restore, the
+    migration export and import): a content blob is intact only when its
+    bytes hash to the digest the catalog holds for it (its content-addressed
+    name, ``storage.blob_digest``); a version manifest only when it is whole
+    and the version's own (``models.checked_manifest``: a JSON object whose
+    IR matches the digest it carries and names the document and version its
+    place names). A digest taken of the copy alone certified an original
+    already damaged on disk; a manifest without its digest (``{}``, recheck 2
+    X5) was kept as a hand-made fixture. Either way retention then removed
+    the last good backup.
+    """
+    from .models import ManifestDamaged, checked_manifest
+    from .storage import blob_digest, manifest_identity
+
+    named = blob_digest(rel)
+    if named is not None:
+        return None if digest == named else "digest_mismatch"
+    identity = manifest_identity(rel)
+    if identity is None:
+        return None
+    try:
+        checked_manifest(path.read_bytes(), document_id=identity[0], version_id=identity[1])
+    except ManifestDamaged as exc:
+        return exc.code
+    return None
+
+
 def copy_object(src: Path, dst: Path, rel: str) -> tuple[str, bool]:
     """Copy one stored object into a backup or a bundle and say whether the
-    original was intact: ``(digest of the bytes copied, intact)``.
-
-    The one rule every copy of the document store keeps (both backups and
-    the migration export): a content blob is intact only when its bytes hash
-    to the digest the catalog holds for it (its content-addressed name,
-    ``storage.blob_digest``); a version manifest only when it is a JSON
-    object whose IR matches the digest it carries (``models.manifest_ir``). A digest taken of the copy
-    alone certified an original already damaged on disk, and retention then
-    removed the last good backup. Hashed as it is copied (one read).
-    """
-    from .models import ManifestDamaged, manifest_ir
-    from .storage import blob_digest
-
+    original was intact: ``(digest of the bytes copied, intact)``, by
+    :func:`_object_damage`. Hashed as it is copied (one read)."""
     digest = hashlib.sha256()
     dst.parent.mkdir(parents=True, exist_ok=True)
     with src.open("rb") as reader, dst.open("wb") as writer:
@@ -83,21 +104,7 @@ def copy_object(src: Path, dst: Path, rel: str) -> tuple[str, bool]:
             writer.write(block)
     shutil.copystat(src, dst)
     actual = digest.hexdigest()
-    named = blob_digest(rel)
-    if named is not None:
-        return actual, actual == named
-    if rel.endswith(".json") and "/manifests/" in f"/{rel}":
-        try:
-            manifest = json.loads(dst.read_text(encoding="utf-8"))
-            if not isinstance(manifest, dict):
-                return actual, False
-            # Every manifest the product writes carries its IR's digest; one
-            # without (a hand-made fixture, nothing to compare) is kept as is.
-            if "ir_sha256" in manifest:
-                manifest_ir(manifest)
-        except (ValueError, ManifestDamaged):
-            return actual, False
-    return actual, True
+    return actual, _object_damage(dst, rel, actual) is None
 
 
 def damaged_entries(checksums: dict[str, str]) -> list[str]:
@@ -108,6 +115,24 @@ def damaged_entries(checksums: dict[str, str]) -> list[str]:
 
     return [rel for rel, expected in checksums.items()
             if isinstance(rel, str) and (named := blob_digest(rel)) is not None and expected != named]
+
+
+def held_object_damage(folder: Path, rel: str, expected: str) -> str | None:
+    """Why the object a backup holds at *rel* fails, read from the backup
+    alone: ``missing``, ``checksum`` (not the bytes it recorded) or the
+    stored-object rule's answer (:func:`_object_damage`), so an older backup
+    that copied a damaged manifest by its own digest stops verifying too.
+    The offline verification of both backends asks this."""
+    path = folder / rel
+    if not path.is_file():
+        return "missing"
+    try:
+        actual = _sha256_file(path)
+    except OSError:
+        return "checksum"
+    if actual != expected:
+        return "checksum"
+    return _object_damage(path, rel, actual)
 
 
 def _blob_rel_path(kind: str, sha: str) -> Path:
@@ -532,6 +557,13 @@ def verify_document_backup(
             try:
                 stored = json.loads(manifest_path.read_text(encoding="utf-8"))
                 checksums = stored["checksums"]
+                if stored.get("jobs_backend") == "postgres" and (
+                        stored.get("promoted_versions") is None or stored.get("ready_versions") is None):
+                    # The queue was elsewhere: which sources left quarantine and
+                    # which versions were ready is known only from what the
+                    # backup recorded of it. Without that the snapshot cannot
+                    # say what is required (recheck 2, D5): unverifiable.
+                    invalid_inventory.append("queue_inventory_missing")
                 if promoted_versions is None and stored.get("promoted_versions") is not None:
                     promoted_versions = {str(v) for v in stored["promoted_versions"]}
                 if ready_versions is None and stored.get("ready_versions") is not None:
@@ -588,18 +620,13 @@ def verify_document_backup(
         if not isinstance(rel, str) or not isinstance(expected, str) or len(expected) != 64:
             invalid_inventory.append("invalid_checksum_entry")
             continue
-        path = (out / rel).resolve()
-        if not path.is_relative_to(out):
+        if not (out / rel).resolve().is_relative_to(out):
             invalid_inventory.append("unsafe_inventory_path")
             continue
-        if not path.is_file():
+        damage = held_object_damage(out, rel, expected)
+        if damage == "missing":
             missing.append(rel)
-            continue
-        try:
-            matches = _sha256_file(path) == expected
-        except OSError:
-            matches = False
-        if not matches:
+        elif damage is not None:
             corrupt.append(rel)
     corrupt += [rel for rel in [*damaged_entries(checksums), *(damaged_at_backup or [])] if rel not in corrupt]
     return {

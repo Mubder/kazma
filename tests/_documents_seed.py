@@ -7,8 +7,9 @@ machine), and none of that is what those tests are about: they check which
 space and which account a surface reads as. So a document is written the way
 a finished intake leaves it -- its original's bytes in the space's content
 store, its blob, document, version and job rows, and the parsed manifest
-whose text is the marker -- through the product's own storage and
-repositories. ``tests/test_document_spaces.py`` keeps one real intake per
+whose text is the marker, with its IR's digest as every manifest the product
+writes (a backup holds one without it as damaged) -- through the product's
+own storage and repositories. ``tests/test_document_spaces.py`` keeps one real intake per
 surface beside these.
 """
 
@@ -27,6 +28,7 @@ from kazma_core.documents.models import (
     DocumentIR,
     DocumentPage,
     Provenance,
+    ir_digest,
 )
 
 from tests._as_request import in_space
@@ -89,7 +91,7 @@ def _seeded(svc: DocumentIngestionService, *, tenant_id: str, owner: str, marker
     )
     svc.storage.for_space(tenant_id).write_manifest(
         document_id=record.id, version_id=version.id,
-        manifest={"policy_revision": "seed", "ir": ir.to_dict()},
+        manifest={"policy_revision": "seed", "ir": ir.to_dict(), "ir_sha256": ir_digest(ir)},
     )
     return Seeded(tenant_id=tenant_id, document_id=str(record.id), version_id=str(version.id),
                   job_id=str(job.id), sha256=sha)

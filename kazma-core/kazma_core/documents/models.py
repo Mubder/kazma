@@ -29,6 +29,7 @@ __all__ = [
     "Provenance",
     "SCHEMA_VERSION",
     "VersionId",
+    "checked_manifest",
     "ir_digest",
     "manifest_ir",
     "new_artifact_id",
@@ -536,20 +537,31 @@ def ir_digest(ir: DocumentIR) -> str:
 
 
 class ManifestDamaged(ValueError):
-    """A version manifest whose IR cannot be read (``ir_invalid``) or does
-    not match the digest it carries (``ir_hash_mismatch``)."""
+    """A version manifest that is not whole (``manifest_unreadable``: not a
+    JSON object, empty or zero-length), whose IR cannot be read
+    (``ir_invalid``), does not match the digest it carries
+    (``ir_hash_mismatch``, a manifest without one too), names another
+    document or version (``ir_identity_mismatch``), or whose bytes are not
+    the ones verified (``manifest_changed``)."""
 
     def __init__(self, code: str) -> None:
         super().__init__(code)
         self.code = code
 
 
-def manifest_ir(manifest: Mapping[str, Any]) -> DocumentIR:
-    """The IR of a version manifest, checked against the digest it carries.
+def manifest_ir(
+    manifest: Mapping[str, Any], *, document_id: Any = None, version_id: Any = None,
+) -> DocumentIR:
+    """The IR of a version manifest, checked against the digest it carries
+    and, when given, against the document and version it must be of.
 
     One check for every reader that must not trust a damaged manifest: the
-    verification stage before a version is ready, and the backups and the
-    migration before they keep a copy. Raises :class:`ManifestDamaged`.
+    verification stage before a version is ready, its publication, and the
+    backups, their restore and the migration before they keep a copy. Every
+    manifest the product ever wrote carries its IR and that IR's digest, so
+    one without either is damaged (recheck 2, X5: ``{}`` was kept as a
+    hand-made fixture and displaced the last good backup). Raises
+    :class:`ManifestDamaged`.
     """
     try:
         ir = DocumentIR.from_dict(manifest["ir"])
@@ -557,4 +569,25 @@ def manifest_ir(manifest: Mapping[str, Any]) -> DocumentIR:
         raise ManifestDamaged("ir_invalid") from exc
     if manifest.get("ir_sha256") != ir_digest(ir):
         raise ManifestDamaged("ir_hash_mismatch")
+    if (document_id is not None and str(ir.document_id) != str(document_id)) or (
+            version_id is not None and str(ir.version_id) != str(version_id)):
+        raise ManifestDamaged("ir_identity_mismatch")
     return ir
+
+
+def checked_manifest(
+    data: bytes, *, document_id: Any, version_id: Any, sha256: str | None = None,
+) -> tuple[dict[str, Any], DocumentIR]:
+    """``(manifest, IR)`` of a stored manifest's bytes, by the one rule
+    (:func:`manifest_ir`) for the version it must be of; *sha256*, the
+    digest of the bytes a verification read, when the bytes must be those.
+    Raises :class:`ManifestDamaged`."""
+    if sha256 is not None and hashlib.sha256(data).hexdigest() != sha256:
+        raise ManifestDamaged("manifest_changed")
+    try:
+        manifest = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise ManifestDamaged("manifest_unreadable") from exc
+    if not isinstance(manifest, dict) or not manifest:
+        raise ManifestDamaged("manifest_unreadable")
+    return manifest, manifest_ir(manifest, document_id=document_id, version_id=version_id)

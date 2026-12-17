@@ -61,6 +61,7 @@ __all__ = [
     "blob_rels",
     "bounded_stream_digest",
     "first_present",
+    "manifest_identity",
     "manifest_rel",
     "manifest_rels",
     "parse_staged_manifest_name",
@@ -173,6 +174,20 @@ def blob_digest(rel: str) -> str | None:
     if match is None or not match.group(3).startswith(match.group(1) + match.group(2)):
         return None
     return match.group(3)
+
+
+_MANIFEST_REL_RE = re.compile(r"^(?:spaces/[^/]+/)?manifests/([^/]+)/([^/]+)\.json$")
+
+
+def manifest_identity(rel: str) -> tuple[str, str] | None:
+    """``(document id, version id)`` a version manifest at *rel* must be of
+    (a path :func:`manifest_rel` or :func:`legacy_manifest_rel` made), or
+    None when *rel* names no manifest (a blob, a catalog file). A copy of a
+    manifest is intact only when it is that version's, whole
+    (``models.checked_manifest``); any other ``.json`` under ``manifests/``
+    names no version and is damaged by the same rule."""
+    match = _MANIFEST_REL_RE.match(str(rel).replace("\\", "/"))
+    return (match.group(1), match.group(2)) if match else None
 
 
 def first_present(root: Path, rels: tuple[str, ...]) -> str:
