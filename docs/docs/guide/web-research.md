@@ -406,7 +406,10 @@ Each request also counts against its provider's and its space's UTC day:
 `KAZMA_REMOTE_PROVIDER_DAY_REQUESTS` and `KAZMA_REMOTE_SPACE_DAY_REQUESTS` (0–4096)
 default to the install's day and only narrow it, so one provider or one space
 spending its day leaves the others theirs. A refusal names the allowance that ran
-out; local acquisition continues. Zero denies dispatch. Redirects/retries/failures and uncertain effects consume
+out; local acquisition continues. A provider's or space's count is kept for its
+UTC day and never dropped while that day lasts: once 2,048 providers and spaces
+have used requests today, a new one is refused until the next UTC day, and a
+refused request adds no count. Zero denies dispatch. Redirects/retries/failures and uncertain effects consume
 allowance; reservations are never refunds or observed provider charges. Active
 limits can narrow but cannot widen mid-allowance. Storage failure refuses dispatch.
 The ledger uses the existing SQLite/PostgreSQL settings backend with conditional
