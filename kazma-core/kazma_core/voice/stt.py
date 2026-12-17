@@ -9,7 +9,7 @@ Providers are registered via ``register_stt_provider()`` and discovered
 via ``get_stt_provider()`` / ``list_stt_providers()``.
 
 Supported providers:
-- ``openai``   — OpenAI Whisper API (cloud)
+- ``openai``   — OpenAI's transcription API (cloud; :data:`OPENAI_STT_MODEL`)
 - ``groq``     — Groq Whisper API (cloud, free tier)
 - ``cohere``   — Cohere Transcribe (cloud)
 - ``nvidia``   — NVIDIA NIM ASR (cloud API)
@@ -30,6 +30,7 @@ import httpx
 from kazma_core.http_tls import shared_ssl_context
 
 __all__ = [
+    "OPENAI_STT_MODEL",
     "STTProvider",
     "get_last_error",
     "get_stt_provider",
@@ -312,8 +313,42 @@ async def transcribe_with_fallback(
 # ── Built-in providers ─────────────────────────────────────────────────
 
 
+#: OpenAI's model for transcribing recorded speech: the first choice of its
+#: speech-to-text guide, read on 2026-12-17 ($0.0045 a minute).
+#: ``whisper-1`` and the ``gpt-4o-*-transcribe`` models stop on 2027-02-26.
+OPENAI_STT_MODEL = "gpt-transcribe"
+
+
+def _openai_stt_model() -> str:
+    """The model an OpenAI transcription is sent to: the one chosen on
+    Settings -> Voice, else :data:`OPENAI_STT_MODEL`. A chosen model that
+    OpenAI no longer serves (Kazma's price list) is not sent: every request
+    with it would fail, so the current model transcribes and the log says so.
+    Reads the settings: call it off the loop."""
+    chosen = _get_configured_stt_model("openai")
+    if not chosen:
+        return OPENAI_STT_MODEL
+    from kazma_core.model_details import stopped_models
+
+    if stopped_models({"name": "openai"}, [chosen]):
+        logger.warning("[STT/openai] %s is no longer served by OpenAI; transcribing with %s "
+                       "(choose it on Settings -> Voice)", chosen, OPENAI_STT_MODEL)
+        return OPENAI_STT_MODEL
+    return chosen
+
+
+def _openai_stt_fields(model: str, language: str) -> dict[str, Any]:
+    """The form fields of a transcription with *model*: ``gpt-transcribe``
+    takes the expected languages as ``languages`` and refuses a request that
+    also sends ``language``; the older models take ``language`` and the
+    temperature Kazma always sent (0, the API's own default)."""
+    if model == OPENAI_STT_MODEL or model.startswith(OPENAI_STT_MODEL + "-"):
+        return {"model": model, **({} if language == "auto" else {"languages[]": [language]})}
+    return {"model": model, "temperature": "0", **({} if language == "auto" else {"language": language})}
+
+
 def _openai_stt() -> STTProvider:
-    """OpenAI Whisper API STT provider."""
+    """OpenAI's transcription API STT provider."""
 
     async def _transcribe(
         audio_bytes: bytes,
@@ -342,11 +377,7 @@ def _openai_stt() -> STTProvider:
                     "https://api.openai.com/v1/audio/transcriptions",
                     headers={"Authorization": f"Bearer {key}"},
                     files={"file": (f"audio.{ext}", audio_bytes, mime)},
-                    data={
-                        "model": await asyncio.to_thread(_get_configured_stt_model, "openai") or "whisper-1",
-                        "temperature": "0",
-                        **({} if language == "auto" else {"language": language}),
-                    },
+                    data=_openai_stt_fields(await asyncio.to_thread(_openai_stt_model), language),
                 )
                 resp.raise_for_status()
                 text = resp.json().get("text", "").strip()

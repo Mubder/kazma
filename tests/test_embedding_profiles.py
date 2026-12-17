@@ -594,3 +594,32 @@ def test_the_page_is_told_whether_a_model_was_chosen_before(store, tmp_path, mon
     assert body["chosen_before"] == said
     js = (Path(__file__).resolve().parents[1] / "kazma-ui/kazma_ui/static/js/memory_model.js").read_text(encoding="utf-8")
     assert "this.firstChoice = data.chosen_before === null;" in js
+
+
+def test_a_saved_model_that_does_not_exist_is_said_and_kept(store, memdb, tmp_path, monkeypatch):
+    """Settings offered ``sentence-transformers/paraphrase-multilingual-mistral``,
+    which Hugging Face does not have (2026-12-17): the list offers a model
+    that exists, and a saved one stays the owner's while the page says it
+    makes no vectors."""
+    from fastapi import FastAPI
+    from fastapi.templating import Jinja2Templates
+    from fastapi.testclient import TestClient
+    from kazma_ui.settings import create_settings_router
+
+    gone = "sentence-transformers/paraphrase-multilingual-mistral"
+    store.set("embedding.provider", "local")
+    store.set("embedding.model", gone)
+    store.set("embedding.dim", 768)
+    monkeypatch.setattr(embedding_profiles, "_detect_hardware", lambda: Hardware(ram_gb=32, cpu_count=8, gpu=False))
+    (tmp_path / "templates").mkdir()
+    app = FastAPI()
+    app.include_router(create_settings_router(MagicMock(), store, Jinja2Templates(directory=str(tmp_path / "templates"))))
+    with TestClient(app) as client:
+        body = client.get("/api/settings/embedder").json()
+    offered = [p["model"] for p in body["presets"]]
+    assert gone not in offered and "sentence-transformers/paraphrase-multilingual-mpnet-base-v2" in offered
+    assert body["missing_models"] == [gone] and body["store"]["model"] == gone
+    assert store.get("embedding.model") == gone  # never changed
+    script = (Path(__file__).resolve().parents[1] / "kazma-ui/kazma_ui/static/js/settings_core.js").read_text(
+        encoding="utf-8")
+    assert gone not in script and "sentence-transformers/paraphrase-multilingual-mpnet-base-v2" in script

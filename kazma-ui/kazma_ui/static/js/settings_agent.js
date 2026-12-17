@@ -766,6 +766,7 @@
                     db: data.db || { episodes: {}, beliefs: {} },
                 };
                 this.embedderLoaded = true;
+                this.embedderMissing = Array.isArray(data.missing_models) ? data.missing_models : [];
                 const store = data.store || {};
                 if (store.model) {
                     this.embedder = {

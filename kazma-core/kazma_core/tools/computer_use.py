@@ -236,7 +236,7 @@ async def _default_chat(messages: list[dict[str, Any]]) -> Any:
     if provider is None:
         raise RuntimeError(
             "No vision-capable model is configured for computer_use "
-            f"({reason}). Set a GPT-4o / Claude / Gemini vision model, "
+            f"({reason}). Set a vision model (OpenAI GPT-6.1 Terra, Claude or Gemini) "
             "or KAZMA_VISION_MODELS."
         )
     try:

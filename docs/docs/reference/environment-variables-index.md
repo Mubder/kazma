@@ -128,7 +128,7 @@ the undocumented count is on a ratchet that may only go down.
 | `KAZMA_HUB_DB` | (none) | `kazma_core.hub.cli`, `kazma_core.paths`, `kazma_core.store_registry` | yes |
 | `KAZMA_HUB_URL` | (none) | `kazma_core.hub.cli` | yes |
 | `KAZMA_IDE_LSP` | (none) | `kazma_core.ide.lsp` | yes |
-| `KAZMA_IMAGE_PROVIDER` | `"auto"` | `kazma_core.tools.image_backends.router` | yes |
+| `KAZMA_IMAGE_PROVIDER` | (none) | `kazma_core.tools.image_backends.router` | yes |
 | `KAZMA_INTENT_ENGINE` | (none) | `kazma_core.agent.intent.config` | yes |
 | `KAZMA_INTENT_EXECUTE` | (none) | `kazma_core.agent.intent.config` | yes |
 | `KAZMA_INTENT_TIER2` | (none) | `kazma_core.agent.intent.config` | yes |
