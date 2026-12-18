@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from rich.markup import escape
 from kazma_tui.i18n import word
 from textual.reactive import reactive
@@ -10,8 +11,8 @@ from textual.widgets import Static
 
 __all__ = ["KazmaHeader"]
 
-
-
+logger = logging.getLogger(__name__)
+_FALLBACK_TEXT = word("server.nomodel", lang="en")
 
 class KazmaHeader(Static):
     """Top chrome: brand · connection · provider/model.
@@ -57,7 +58,8 @@ class KazmaHeader(Static):
                 f"[dim]│[/]  "
                 f"[dim]{escape(provider)}[/][dim]/[/][$text]{escape(model)}[/]"
             )
-        except Exception:
+        except Exception as exc:
+            logger.debug("Model information unavailable (%s)", type(exc).__name__)
             return (
                 f"[bold $primary]◆ KAZMA[/]  "
                 f"[dim]│[/]  "
