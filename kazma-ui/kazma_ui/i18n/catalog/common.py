@@ -725,6 +725,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "سجل التفرعات واللقطات",
         "en": "Time Travel",
     },
+    "nav.council": {
+        "ar": "مجلس النماذج",
+        "en": "Council",
+    },
     "nav.research": {
         "ar": "الأبحاث",
         "en": "Research",

@@ -47,6 +47,7 @@ __all__ = [
     "ToolCall",
     "cost_from_usage",
     "hoist_system_messages",
+    "never_connected",
     "retry_after_seconds",
 ]
 
@@ -441,6 +442,42 @@ def retry_after_seconds(headers: Any, default: float = 30.0) -> float:
 
 
 # ── Configuration ─────────────────────────────────────────────────────
+
+
+def _may_send_again(failed: BaseException | None = None) -> bool:
+    """Whether the client may send a call's request a second time inside one
+    ``chat()`` (a cut-off answer at twice the limit, a direct send after the
+    gateway failed, a blocking call after a stream failed). Always, outside
+    a bound that sends once (``call_bounds.CallBound.send_once``: a council
+    seat reserved one send's worst case); under one, only when the *failed*
+    send certainly never reached the provider (its connection never
+    opened)."""
+    from kazma_core.call_bounds import sends_once
+
+    if not sends_once():
+        return True
+    return never_connected(failed)
+
+
+#: A send whose connection never opened: nothing reached the provider.
+_NEVER_CONNECTED = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, ConnectionRefusedError)
+
+
+def never_connected(failed: BaseException | None) -> bool:
+    """Whether *failed* is a send whose connection never opened, so nothing
+    reached the provider: the transport error itself, or the one an error
+    was raised from (``__cause__``, as :class:`LLMError` wraps it). The
+    first transport error in that chain decides: a read that timed out
+    after the request left may have been sent."""
+    for _hop in range(8):
+        if failed is None:
+            return False
+        if isinstance(failed, _NEVER_CONNECTED):
+            return True
+        if isinstance(failed, (httpx.TransportError, OSError)):
+            return False
+        failed = failed.__cause__
+    return False
 
 
 @dataclass
@@ -1863,7 +1900,7 @@ class LLMProvider:
         # No re-entrancy guard needed: the retry is an inline client.post
         # (never a recursive chat() call), so an instance-level flag would
         # only make CONCURRENT truncating calls skip their own retry.
-        if response.finish_reason == "length":
+        if response.finish_reason == "length" and _may_send_again():
             limit = "max_completion_tokens" if "max_completion_tokens" in payload else "max_tokens"
             current_cap = int(payload.get(limit) or self.config.max_tokens)
             retry_cap = min(current_cap * 2, self.config.max_tokens * 4, 32768)
@@ -2471,7 +2508,7 @@ class LLMProvider:
                 httpx.ReadError,
                 httpx.RemoteProtocolError,
             ) as e:
-                if self._via_gateway:
+                if self._via_gateway and _may_send_again(e):
                     try:
                         from kazma_core.llm_gateway import get_litellm_gateway
 
@@ -2662,8 +2699,10 @@ class LLMProvider:
     async def _retry_direct_after_gateway_fail(
         self, payload: dict[str, Any], exc: BaseException
     ) -> LLMResponse | None:
-        """If the LiteLLM proxy is down and fallback_direct is on, one direct retry."""
-        if type(self) is not LLMProvider or not self._via_gateway:
+        """If the LiteLLM proxy is down and fallback_direct is on, one direct
+        retry: never after a send that may have reached the provider, under
+        a bound that sends once (:func:`_may_send_again`)."""
+        if type(self) is not LLMProvider or not self._via_gateway or not _may_send_again(exc):
             return None
         try:
             from kazma_core.llm_gateway import get_litellm_gateway

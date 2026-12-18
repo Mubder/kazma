@@ -187,6 +187,8 @@ STORES: dict[str, Store] = {
     "swarm_tasks.db": Store("swarm tasks and their results", "bundle"),
     "pipeline_logs.db": Store("swarm pipeline logs", "bundle"),
     "research_sessions.db": Store("deep-research sessions", "bundle"),
+    "council.db": Store("councils of models: seats, messages, points and positions (kazma_core.council.store)",
+                        "bundle"),
     # ── X ──────────────────────────────────────────────────────────────
     "x_posts.db": Store(
         "the X post ledger: what was posted (duplicate and cap checks)", "bundle"),
@@ -354,6 +356,7 @@ RETENTION: dict[str, str] = {
     "pipeline_logs.db": "the pipeline log retention sweep, with the swarm task retention's days",
     "research_sessions.db": "bounded: 256 runs and 128 MiB of research, 1024 rows and 32 MiB of chat "
                             "web searches",
+    "council.db": "kept: a council and every row of it until its person deletes it or its space is erased",
     "x_posts.db": "kept: the duplicate and daily-cap checks read every post published",
     "x_scheduled.db": "kept: every scheduled post and its outcome (the daily and monthly caps count them)",
     "x_replies.db": "closed reply content, history and notices by opt-in Space period on the X cycle. Keep deduplication, unresolved outcomes and suppression keys",
@@ -793,6 +796,13 @@ SPACE_RULES: dict[str, SpaceRule] = {
         "row",
         content={"research_sessions": (
             "topic", "message", "log_json", "report_path", "summary", "error", "meta_json")},
+        today="apart"),
+    "council.db": SpaceRule(
+        "row",
+        content={"councils": ("title", "subject", "sealed_view", "settings_json"),
+                 "council_messages": ("text", "gist", "thinking", "error", "parts_json"),
+                 "council_points": ("name", "statement"),
+                 "council_positions": ("why", "changed_because")},
         today="apart"),
     # ── X ──────────────────────────────────────────────────────────────
     "x_posts.db": SpaceRule("row", content={"x_posts": ("text_preview",)}, today="apart"),

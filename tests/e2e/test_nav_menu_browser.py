@@ -11,8 +11,9 @@ puts back what was changed; Reset brings the default back, kept over a
 reload. On a phone width the Edit controls fit the drawer.
 
 Negative control: the first look at the page is the default menu (the IDE
-under Agents & tools, Time Travel shown), so the checks after the reload are
-the saved layout's, not the page's own.
+under Agents & tools, Time Travel shown, Council under Work: its feature is
+on for the owner), so the checks after the reload are the saved layout's,
+not the page's own.
 """
 
 from __future__ import annotations
@@ -35,6 +36,11 @@ def _soft_nav(pg, href: str) -> None:
     pg.evaluate(
         "(href) => document.querySelector('.sidebar .nav-links a[href=\"' + href + '\"]').click()", href)
     pg.wait_for_function("(p) => location.pathname === p", arg=href, timeout=20000)
+
+
+#: Work as the catalog draws it for the owner (``nav_menu.ITEMS``; Council
+#: is shown where its feature is on, ``tests/test_nav_menu.py``).
+_WORK = ["chat", "workspace", "council"]
 
 
 def _items(pg, group: str) -> list[str]:
@@ -87,7 +93,7 @@ def test_a_person_arranges_the_menu_and_it_is_kept(lang):
             assert pg.evaluate("() => document.documentElement.dir") == ("rtl" if lang == "ar" else "ltr")
 
             # The default menu (the control): the IDE under Agents & tools.
-            assert _items(pg, "work") == ["chat", "workspace"]
+            assert _items(pg, "work") == _WORK
             assert _items(pg, "agents")[-1] == "ide"
             assert pg.locator('[data-nav-item="replay"]').is_visible()
             # Outside Edit mode a link drags as the browser drags it (to a
@@ -109,7 +115,7 @@ def test_a_person_arranges_the_menu_and_it_is_kept(lang):
             pg.get_by_role("button", name=_t("nav.move_up", lang, item=ide)).click()
             assert _items(pg, "agents")[-2:] == ["ide", "mcp"]
             pg.get_by_role("combobox", name=_t("nav.move_to_group", lang, item=ide)).select_option("work")
-            assert _items(pg, "work") == ["chat", "workspace", "ide"]
+            assert _items(pg, "work") == [*_WORK, "ide"]
             # Drag and drop, by the handle: Memory above Chat.
             pg.locator('[data-nav-item="memory"] .nav-drag-handle').drag_to(
                 pg.locator('[data-nav-item="chat"] .nav-link'), target_position={"x": 20, "y": 4})
@@ -126,7 +132,7 @@ def test_a_person_arranges_the_menu_and_it_is_kept(lang):
             pg.reload(wait_until="domcontentloaded")
             _wait_ready(pg)
             assert _title(pg, "work") == name
-            assert _items(pg, "work") == ["memory", "chat", "workspace", "ide"]
+            assert _items(pg, "work") == ["memory", *_WORK, "ide"]
             assert "ide" not in _items(pg, "agents") and "memory" not in _items(pg, "knowledge")
             assert pg.locator('[data-nav-item="replay"]').get_attribute("hidden") is not None
             assert not pg.locator('[data-nav-item="replay"]').is_visible()  # never shown
@@ -145,10 +151,10 @@ def test_a_person_arranges_the_menu_and_it_is_kept(lang):
                 pg.locator("[data-nav-reset]").click()
             assert answer.value.status == 200
             pg.locator("[data-nav-arrange]").wait_for(state="visible", timeout=10000)
-            assert _items(pg, "work") == ["chat", "workspace"]
+            assert _items(pg, "work") == _WORK
             pg.reload(wait_until="domcontentloaded")
             _wait_ready(pg)
-            assert _items(pg, "work") == ["chat", "workspace"]
+            assert _items(pg, "work") == _WORK
             assert _items(pg, "agents")[-1] == "ide"
             assert _title(pg, "work") == _t("nav.primary", lang)
             assert pg.locator('[data-nav-item="replay"]').is_visible()

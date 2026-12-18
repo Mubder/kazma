@@ -38,6 +38,7 @@
     {"source": "docs/docs/guide/memory-and-rag.md", "site": "memory-and-rag"},
     {"source": "docs/docs/guide/memory-best-path.md", "site": "memory-best-path"},
     {"source": "docs/docs/guide/web-research.md", "site": "web-research"},
+    {"source": "docs/docs/guide/council.md", "site": "council"},
     {"source": "docs/docs/guide/skills-mcp-and-tools.md", "site": "skills-mcp-and-tools"},
     {"source": "docs/docs/guide/native-skills.md", "site": "native-skills"},
     {"source": "docs/docs/guide/voice-and-media.md", "site": "voice-and-media"},

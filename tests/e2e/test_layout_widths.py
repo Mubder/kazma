@@ -102,3 +102,16 @@ def test_the_providers_panel_does_not_overflow(harness: Harness) -> None:
         finally:
             context.close()
             browser.close()
+
+
+# The Council page, laid out by the width it has: nine seats on a phone and
+# two on a computer, in both languages. Its cases and seeding are in their
+# own module, run here with this file's browser job.
+from tests.e2e._council_browser_cases import (  # noqa: E402,F401
+    council_harness,
+    test_a_cap_pause_with_a_turn_in_flight_says_so_and_the_list_reads_as_the_store_counts,
+    test_a_final_view_and_a_question_waiting_say_so_as_the_store_keeps_them,
+    test_nine_seats_fit_a_phone_with_no_sideways_scroll,
+    test_the_closing_shows_each_final_view_and_claims_no_agreement,
+    test_two_seats_on_a_computer_show_and_stop,
+)

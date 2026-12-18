@@ -462,6 +462,12 @@ EXTERNAL_STORES: tuple[MemoryStore, ...] = (
         forget="not memory: forgetting a memory does not delete the conversation (§15I)",
         export="", excluded="the conversation itself",
     ),
+    MemoryStore(
+        "councils (council.db)", "external", "retention", "turn_text",
+        forget="not memory: nothing from a council enters memory, and Forget does not search councils; "
+               "deleting a council removes every row of it (kazma_core.council.store.delete_council)",
+        export="", excluded="a council is not memory: it is kept with its space's stores",
+    ),
 )
 
 def _external_space_rules() -> dict[str, Any]:
@@ -497,6 +503,7 @@ def _external_space_rules() -> dict[str, Any]:
             ("hitl_gates.db", "checkpoints.db"),
         "task ledgers (task_ledgers.db)": ("task_ledgers.db",),
         "chat store and checkpoints": ("chat_sessions.db", "checkpoints.db"),
+        "councils (council.db)": ("council.db",),
     }
 
 

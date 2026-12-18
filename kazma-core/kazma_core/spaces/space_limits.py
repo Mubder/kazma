@@ -25,7 +25,8 @@ limits, beside the install's own (which still bound the whole install):
 * **work running at once**: Knowledge crawls (``crawls``), research runs
   (``research``) and swarm tasks (``swarm``) -- a space's share of the
   install's slots, so one space's work never takes them all -- and its
-  turns (``turns``) and scheduled jobs (``scheduled``, S4-04). In a shared
+  turns (``turns``), scheduled jobs (``scheduled``, S4-04) and councils
+  of models (``councils``: one a space, of the install's two). In a shared
   space each person holds at most half its share (``spaces.fairness``).
 
 Whose limits
@@ -97,6 +98,8 @@ class SpaceLimits:
     turns: int
     #: Scheduled jobs firing at once (S4-04, ``fairness.scheduled_slots``).
     scheduled: int
+    #: Councils of models running at once (``council.engine``).
+    councils: int
 
     def as_dict(self) -> dict[str, int]:
         return {f.name: int(getattr(self, f.name)) for f in fields(self)}
@@ -105,7 +108,7 @@ class SpaceLimits:
 #: The names of the limits, in the order the People page shows them.
 LIMIT_NAMES: tuple[str, ...] = tuple(f.name for f in fields(SpaceLimits))
 #: The kinds of work a space runs at once, each a share of the install's.
-RUNNING_KINDS: tuple[str, ...] = ("crawls", "research", "swarm", "turns", "scheduled")
+RUNNING_KINDS: tuple[str, ...] = ("crawls", "research", "swarm", "turns", "scheduled", "councils")
 
 
 def _shipped() -> SpaceLimits:
@@ -122,7 +125,7 @@ def _shipped() -> SpaceLimits:
     numbers here. A hundred libraries, a fifth of the install's 500: one
     space at its limit leaves four hundred to the others."""
     return SpaceLimits(disk_bytes=2 * _GIB, documents_bytes=10 * _GIB, knowledge_bytes=256 * _MIB,
-                       libraries=100, crawls=2, research=2, swarm=5, turns=8, scheduled=2)
+                       libraries=100, crawls=2, research=2, swarm=5, turns=8, scheduled=2, councils=1)
 
 
 #: The limits for a space when the admin has set none.
@@ -131,7 +134,8 @@ SHIPPED = _shipped()
 #: The most each limit may be set to: bytes up to 1 TiB, libraries up to 1,000
 #: (the install's own ceiling is lower, and still holds), work up to 100 at once.
 _MAX = {"disk_bytes": 1024 * _GIB, "documents_bytes": 1024 * _GIB, "knowledge_bytes": 1024 * _GIB,
-        "libraries": 1000, "crawls": 100, "research": 100, "swarm": 100, "turns": 100, "scheduled": 100}
+        "libraries": 1000, "crawls": 100, "research": 100, "swarm": 100, "turns": 100, "scheduled": 100,
+        "councils": 100}
 
 
 class LimitsRefused(ValueError):
@@ -384,7 +388,7 @@ def share_refusal(kind: str, running: int, shares: tuple[int, int], *, person: s
 
 
 _KIND_WORDS = {"crawls": "Knowledge crawls", "research": "research runs", "swarm": "swarm tasks",
-               "turns": "turns", "scheduled": "scheduled jobs"}
+               "turns": "turns", "scheduled": "scheduled jobs", "councils": "councils"}
 
 
 def _size_words(size: int) -> str:
@@ -475,6 +479,7 @@ def _running_of(space_id: str) -> dict[str, int | None]:
     """The space's crawls, research runs, swarm tasks, turns and scheduled
     jobs running now (the swarm's None when no engine runs in this
     process; turns and scheduled jobs this process counts)."""
+    from kazma_core.council.engine import councils_running_in
     from kazma_core.spaces.fairness import scheduled_slots, turn_slots
     from kazma_core.swarm import get_swarm_engine
     from kazma_core.web_acquire import crawl_jobs
@@ -485,4 +490,5 @@ def _running_of(space_id: str) -> dict[str, int | None]:
             "research": research_running_in(space_id),
             "swarm": engine.running_in(space_id) if engine is not None else None,
             "turns": turn_slots.running(space_id),
-            "scheduled": scheduled_slots.running(space_id)}
+            "scheduled": scheduled_slots.running(space_id),
+            "councils": councils_running_in(space_id)}

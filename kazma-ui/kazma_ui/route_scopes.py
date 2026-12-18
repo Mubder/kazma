@@ -283,6 +283,8 @@ ROUTE_SCOPE_RULES: tuple[tuple[Pattern, str], ...] = (
     # allowance, and names one research job's report when asked by its id.
     ("/research$", SPACE),
     ("/api/research", SPACE),
+    ("/council$", SPACE),
+    ("/api/council", SPACE),
     ("/api/runs", SPACE),
     # Connected accounts belong to the space that connected them (plan 4.6):
     # X today, mail, calendar and GitHub with spaces. The mail app

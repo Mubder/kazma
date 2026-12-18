@@ -148,6 +148,10 @@ KNOWS_OLD_NAMES = {
     "kazma-core/kazma_core/anthropic_llm.py": "the output limits of old Claude models",
     "kazma-core/kazma_core/vision_capability.py": "which names see images, old ones too",
     "kazma-core/kazma_core/models/modality.py": "which names speak or transcribe, old ones too",
+    "kazma-core/kazma_core/council/prompts.py": "the names a seat's family is hidden by in the others' words, "
+                                                "old ones too (o3): a model still writes them",
+    "kazma-core/kazma_core/council/spend.py": "the thinking a retired reasoner billed outside its output limit: "
+                                              "a seat still named so is held for it, so the cap holds",
 }
 #: A stopped model one file may still name, and why: it sends it only while
 #: the model is served (the test of each says so).
