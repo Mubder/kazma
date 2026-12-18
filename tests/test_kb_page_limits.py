@@ -542,3 +542,41 @@ def test_damaged_limit_is_repairable_but_does_not_authorize_a_crawl(site, journa
         assert settings.put(path, json={"max_pages": 7}).status_code == 200
         assert client.get("/api/kb/libraries").json()["page_cap"] == 7
         assert _complete(client, _post(client, 7))["fetched"] == 7
+
+
+@pytest.mark.parametrize("channel", ["page", "chat"])
+@pytest.mark.parametrize("choice", [None, 2])
+def test_only_an_explicit_choice_pins_a_limit(site, journal, monkeypatch, channel, choice):
+    from kazma_core.security import platform_rbac
+    from tests.test_kb_gateway_commands import _say, commands
+
+    async def reply(*args):
+        pass
+
+    monkeypatch.setattr(commands, "_send_model_reply", reply)
+    monkeypatch.setattr(platform_rbac, "_load_users_from_store", lambda: [])
+    journal.set("knowledge.max_pages", 2, category="knowledge")
+    store = site["store"]
+    store.create_library("docs", "Docs", seed_url=DOCS)
+    with _client() as client:
+        def crawl(limit):
+            if channel == "chat":
+                suffix = "" if limit is None else f" {limit}"
+                assert _say(f"/kb crawl docs {DOCS}{suffix}")
+            else:
+                request = dict(library_id="docs", url=DOCS, mode="site", scope="site")
+                if limit is not None:
+                    request["max_pages"] = limit
+                _complete(client, client.post("/api/kb/ingest", json=request))
+
+        crawl(choice)
+        assert store.crawl_page_limit("docs") == choice
+        assert len(site["fetched"]) == 2
+        journal.set("knowledge.max_pages", 5, category="knowledge")
+        if channel == "chat":
+            assert _say("/kb refresh docs")
+        else:
+            _complete(client, client.post("/api/kb/libraries/docs/refresh"))
+        assert len(site["fetched"]) == 2 + (choice or 5)
+        crawl(None)
+        assert store.crawl_page_limit("docs") == choice

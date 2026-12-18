@@ -36,6 +36,13 @@ async function run() {
   window.kazmaConfirm = async () => true;
   await page.ingest("site");
   assert.equal(sent[0].max_pages, 0);
+  page.form = { id: "docs", seed_url: "https://example.test/", scope: "site" };
+  await page.ingest("site");
+  assert.equal(sent[1].max_pages, null);
+  page.form = { id: "docs", seed_url: "https://example.test/", scope: "site" };
+  page.pageLimit = "200";
+  await page.ingest("site");
+  assert.equal(sent[2].max_pages, 200);
   let continued;
   page.activeJob = { job_id: "docs:abc", after: 200, next_pages: 39 };
   global.fetch = async url => {

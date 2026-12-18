@@ -1038,7 +1038,7 @@ async def _kb_run_crawl(msg, store, manager, thread_id, lib_id: str, url: str, *
                 kb_store.create_library(lib_id, name or lib_id, seed_url=url)
             elif kind != "refresh":
                 kb_store.update_library(lib_id, seed_url=url)
-            if kind == "site":
+            if kind == "site" and max_pages is not None:
                 kb_store.set_crawl_page_limit(lib_id, prepared[3])
 
         await asyncio.to_thread(_ensure_library)

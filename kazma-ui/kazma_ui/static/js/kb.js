@@ -241,7 +241,7 @@ function knowledgePage() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ library_id: lib_id, name: name, url: url, mode: mode,
-                                 max_pages: mode === "site" ? limit : null,
+                                 max_pages: mode === "site" && this.pageLimit !== "" ? limit : null,
                                  scope: mode === "site" ? (this.form.scope || null) : null }),
         });
         const data = await r.json();

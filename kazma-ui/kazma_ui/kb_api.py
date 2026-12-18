@@ -673,7 +673,7 @@ def create_kb_router() -> APIRouter:
                     store.update_library(lib_id, seed_url=url)
                 if scope is not None:
                     store.set_crawl_scope(lib_id, scope)  # its refreshes keep it
-                if kind == "site" and not resume_job_id:
+                if kind == "site" and not resume_job_id and max_pages is not None:
                     store.set_crawl_page_limit(lib_id, prepared[3])
 
             if not resume_job_id:
