@@ -9,6 +9,9 @@ from textual._context import active_app
 logger = logging.getLogger(__name__)
 
 CATALOG = {
+    "config.profile": ("Personality · {name}", "الشخصية · {name}"),
+    "config.model": ("Server model · {name}", "نموذج الخادم · {name}"),
+    "config.rounds": ("Maximum rounds · {n}", "الحد الأقصى للجولات · {n}"),
     "ui.next": ("Next tab", "علامة التبويب التالية"),
     "ui.prev": ("Previous tab", "علامة التبويب السابقة"),
     "ui.copy": ("Copy selection", "نسخ التحديد"),

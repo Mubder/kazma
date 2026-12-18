@@ -1,7 +1,4 @@
-"""Settings tab — SelectionList for feature toggles, persisted to ConfigStore.
-
-Enhanced with theme switching and user preferences.
-"""
+"""Live settings for this TUI. Administration stays on the web."""
 
 from __future__ import annotations
 
@@ -22,22 +19,12 @@ __all__ = ["SettingsPanel"]
 
 logger = logging.getLogger(__name__)
 
-# Toggling this off removes the human-approval gate for danger tools
-# (file writes, shell exec, code exec) — see AGENTS.md "HITL Approval
-# Gates". Disabling it is a safety-relevant action, so it needs an
-# explicit confirmation rather than taking effect on a single checkbox
-# click like the other feature toggles.
+# This safety switch is read-only here. The web settings page handles confirmation.
 _HITL_KEY = "safety.hitl_enabled"
 
 
 class SettingsPanel(VerticalScroll):
-    """Settings: SelectionList toggles read/written to ConfigStore.
-    
-    Features:
-    - Feature toggles persisted to ConfigStore
-    - Theme switching with preview
-    - User preferences management
-    """
+    """Display confirmed settings and restore refused edits."""
 
     DEFAULT_CSS = """
     SettingsPanel {

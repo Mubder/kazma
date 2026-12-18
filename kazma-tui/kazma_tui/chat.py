@@ -738,266 +738,70 @@ class ChatPanel(Vertical):
         return f"{label} — {desc}" if desc else label
 
     async def _cmd_personality(self, text: str = "/personality") -> None:
-        parts = text.strip().split()
-        sub = parts[1].lower() if len(parts) > 1 else ""
+        parts = text.lower().split()[1:]
+        if parts not in ([], ["current"], ["list"]):
+            self.write("system", handoff("settings.web"))
+            return
         try:
-            agent = await self._api("GET", "/api/settings/agent") or {}
-            plist_raw = await self._api("GET", "/api/settings/agent/personalities") or []
-            plist = [p for p in plist_raw if isinstance(p, dict)]
-        except Exception as e:
-            self.write("error", f"Personality API unavailable: {e}")
-            return
-
-        current = str(agent.get("personality") or "default")
-        by_name = {
-            str(p.get("name") or "").strip().lower(): p
-            for p in plist
-            if str(p.get("name") or "").strip()
-        }
-        cur = by_name.get(current.lower(), {"name": current, "emoji": "", "description": ""})
-
-        if not sub or sub == "current":
-            self.write(
-                "system",
-                f"Current personality (live server): {self._format_personality_row(cur)}\n"
-                "Available: "
-                + ", ".join(
-                    f"{p.get('name')} {p.get('emoji') or ''}".strip() for p in plist
-                )
-                + "\nSwitch: /personality <name>",
-            )
-            return
-
-        if sub == "list":
-            lines = ["Available personalities (live server):"]
-            for p in plist:
-                mark = " *" if str(p.get("name") or "").lower() == current.lower() else ""
-                lines.append(f"  {self._format_personality_row(p)}{mark}")
-            lines.append("Switch: /personality <name>")
+            agent = await self._api("GET", "/api/settings/agent")
+            profiles = await self._api("GET", "/api/settings/agent/personalities")
+            current = agent.get("personality") or "default"
+            lines = [word("config.profile", name=current)]
+            for profile in profiles:
+                if isinstance(profile, dict):
+                    lines.append(self._format_personality_row(profile))
             self.write("system", "\n".join(lines))
-            return
-
-        hit = by_name.get(sub)
-        if hit is None:
-            available = ", ".join(str(p.get("name") or "") for p in plist) or "(none)"
-            self.write(
-                "system",
-                f"Unknown personality {sub!r}. Available: {available}",
-            )
-            return
-        name = str(hit.get("name") or sub)
-        try:
-            await self._api("PUT", "/api/settings/agent", {"personality": name})
-        except Exception as e:
-            self.write("error", f"Personality switch failed: {e}")
-            return
-        self.write(
-            "system",
-            f"Switched personality to {self._format_personality_row(hit)} (live server).",
-        )
+        except Exception:
+            self.write("error", handoff("settings.web"))
 
     async def _cmd_config(self, text: str = "/config") -> None:
-        parts = text.strip().split()
-        sub = parts[1].lower() if len(parts) > 1 else "show"
-
-        if sub in ("help", "?"):
-            self.write(
-                "system",
-                "Config (live /api/settings — protected keys stay denied):\n"
-                "  /config show\n"
-                "  /config model [name]\n"
-                "  /config personality [name]\n"
-                "  /config memory [on|off]\n"
-                "  /config tools list | /config tools toggle <name>\n"
-                "  /config export",
-            )
+        args = text.lower().split()[1:] or ["show"]
+        if args[0] in ("help", "?"):
+            self.write("system", word("cmd.config") + "\n/config show · /config model · "
+                       "/config personality · /config memory on|off · /config tools list")
+            return
+        if args[0] == "personality":
+            await self._cmd_personality(" ".join(["/personality", *args[1:]]))
             return
 
-        if sub == "personality":
-            rest = parts[2] if len(parts) > 2 else ""
-            await self._cmd_personality(
-                f"/personality {rest}".strip() if rest else "/personality"
-            )
-            return
+        def state(value: object) -> str:
+            if not isinstance(value, bool):
+                return "—"
+            return word("common.enabled" if value else "common.disabled")
 
         try:
-            if sub in ("show", ""):
-                agent = await self._api("GET", "/api/settings/agent") or {}
-                active: dict[str, Any] = {}
-                try:
-                    active = await self._api("GET", "/api/provider/active") or {}
-                except Exception:
-                    active = {}
-                mem_on = True
-                try:
-                    grouped = await self._api("GET", "/api/settings") or {}
-                    for keys in grouped.values() if isinstance(grouped, dict) else []:
-                        if isinstance(keys, dict) and "memory.enabled" in keys:
-                            mem_on = bool(keys.get("memory.enabled"))
-                            break
-                except Exception:
-                    pass
-                model = (
-                    self._session_model
-                    or active.get("model")
-                    or "none"
-                )
-                model_note = " (this season)" if self._session_model else " (server default)"
-                lines = [
-                    "Current configuration (live server)",
-                    f"  Name:         {agent.get('name') or 'kazma'}",
-                    f"  Language:     {agent.get('language') or '?'}",
-                    f"  Model:        {model}{model_note}",
-                    f"  Personality:  {agent.get('personality') or 'default'}",
-                    f"  Max rounds:   {agent.get('max_iterations') or '?'}",
-                    f"  Memory:       {'enabled' if mem_on else 'disabled'}",
-                    "  Change: /config model|personality|memory|tools|export",
-                ]
-                self.write("system", "\n".join(lines))
-                return
-
-            if sub == "model":
-                if len(parts) < 3:
-                    active = {}
-                    try:
-                        active = await self._api("GET", "/api/provider/active") or {}
-                    except Exception:
-                        active = {}
-                    current = self._session_model or active.get("model") or "none"
-                    self.write(
-                        "system",
-                        f"Current model: {current}\n"
-                        "Usage: /config model <name>  (server active model)\n"
-                        "Season-only pin: /model set <name>",
-                    )
-                    return
-                model_name = parts[2].strip()
-                data = await self._api(
-                    "PUT", "/api/settings/active_model", {"model": model_name}
-                )
-                if isinstance(data, dict) and data.get("status") == "error":
-                    self.write(
-                        "error",
-                        data.get("error") or data.get("detail") or "model switch failed",
-                    )
-                    return
-                self.write("system", f"Server active model → {model_name}")
-                return
-
-            if sub == "memory":
-                if len(parts) < 3 or parts[2].lower() not in ("on", "off"):
-                    grouped = await self._api("GET", "/api/settings") or {}
-                    mem_on = True
-                    for keys in grouped.values() if isinstance(grouped, dict) else []:
-                        if isinstance(keys, dict) and "memory.enabled" in keys:
-                            mem_on = bool(keys.get("memory.enabled"))
-                            break
-                    state = "enabled" if mem_on else "disabled"
-                    self.write(
-                        "system",
-                        f"Memory is {state}. Usage: /config memory on|off",
-                    )
-                    return
-                enabled = parts[2].lower() == "on"
-                await self._api(
-                    "PUT",
-                    "/api/settings/single",
-                    {
-                        "key": "memory.enabled",
-                        "value": enabled,
-                        "category": "memory",
-                    },
-                )
-                self.write(
-                    "system",
-                    f"Memory {'ON' if enabled else 'OFF'} (live ConfigStore).",
-                )
-                return
-
-            if sub == "tools":
-                action = parts[2].lower() if len(parts) > 2 else "list"
-                tools = await self._api("GET", "/api/settings/tools") or []
-                if not isinstance(tools, list):
-                    tools = []
-                if action == "list" or action == "":
-                    if not tools:
-                        self.write("system", "No tools reported by /api/settings/tools.")
-                        return
-                    lines = ["Tools (live server):"]
-                    for t in tools[:80]:
-                        if not isinstance(t, dict):
-                            continue
-                        name = t.get("name") or "?"
-                        on = t.get("enabled", True)
-                        lines.append(f"  {'on ' if on else 'off'}  {name}")
-                    if len(tools) > 80:
-                        lines.append(f"  … {len(tools) - 80} more")
-                    lines.append("Toggle: /config tools toggle <name>")
-                    self.write("system", "\n".join(lines))
-                    return
-                if action == "toggle" and len(parts) >= 4:
-                    tool_name = parts[3]
-                    current = next(
-                        (
-                            t
-                            for t in tools
-                            if isinstance(t, dict)
-                            and str(t.get("name") or "").lower() == tool_name.lower()
-                        ),
-                        None,
-                    )
-                    if current is None:
-                        self.write("system", f"Unknown tool: {tool_name}")
-                        return
-                    new_on = not bool(current.get("enabled", True))
-                    await self._api(
-                        "PUT",
-                        f"/api/settings/tools/{current.get('name')}/toggle",
-                        {"enabled": new_on},
-                    )
-                    self.write(
-                        "system",
-                        f"Tool {current.get('name')} "
-                        f"{'enabled' if new_on else 'disabled'} (live server).",
-                    )
-                    return
-                self.write(
-                    "system",
-                    "Usage: /config tools list | /config tools toggle <name>",
-                )
-                return
-
-            if sub == "export":
-                grouped = await self._api("GET", "/api/settings") or {}
-                from datetime import datetime
-                import json
-
-                # exports_dir(), not a CWD-relative literal. It honours
-                # KAZMA_DATA_DIR / KAZMA_EXPORTS_DIR and creates the dir.
-                # The hardcoded path wrote wherever the TUI happened to be
-                # STARTED from, and ignored a relocated data dir entirely —
-                # so on a production layout the operator's exports landed
-                # outside the data directory being backed up.
-                from kazma_core.paths import exports_dir
-                export_dir = exports_dir()
-                ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-                path = export_dir / f"config_{ts}.json"
-                path.write_text(
-                    json.dumps(grouped, indent=2, ensure_ascii=False, default=str),
-                    encoding="utf-8",
-                )
-                self.write(
-                    "system",
-                    f"Wrote live /api/settings (secrets masked) to {path}",
-                )
-                return
-
-            self.write(
-                "system",
-                "Unknown /config sub-command. Try /config help.",
-            )
-        except Exception as e:
-            self.write("error", f"Config command failed: {e}")
+            lines = []
+            if args in (["show"], ["model"]):
+                active = await self._api("GET", "/api/provider/active")
+                lines.append(word("config.model", name=active.get("model") or "—"))
+                if self._session_model:
+                    lines.append(word("cmd.pin", model=self._session_model))
+                if args == ["show"]:
+                    agent = await self._api("GET", "/api/settings/agent")
+                    lines.extend([word("common.name") + " · " + (agent.get("name") or "—"),
+                                  word("settings.language") + " · " + (agent.get("language") or "—"),
+                                  word("config.profile", name=agent.get("personality") or "default"),
+                                  word("config.rounds", n=agent.get("max_iterations") or "—")])
+            if args in (["show"], ["memory"]):
+                grouped = await self._api("GET", "/api/settings")
+                setting = next((group["memory.enabled"] for group in grouped.values()
+                                if isinstance(group, dict) and "memory.enabled" in group), None)
+                lines.append(word("nav.memory") + " · " + state(setting))
+            elif args in (["memory", "on"], ["memory", "off"]):
+                result = await self._api("PUT", "/api/settings/single", {
+                    "key": "memory.enabled", "value": args[1] == "on", "category": "memory",
+                })
+                if result.get("status") != "ok":
+                    raise ValueError("Unconfirmed write")
+                lines.append(word("settings.saved"))
+            elif args in (["tools"], ["tools", "list"]):
+                items = await self._api("GET", "/api/settings/tools")
+                lines.append(word("nav.tools" if items else "settings.no_tools"))
+                for item in items:
+                    lines.append(state(item.get("enabled")) + " · " + item["name"])
+            self.write("system", "\n".join(lines) or handoff("settings.web"))
+        except Exception:
+            self.write("error", word("settings.unavailable") + " " + handoff("settings.web"))
 
     async def _replay_steps(self, thread_id: str) -> list[dict]:
         """This season's saved steps from the live server, oldest first."""
