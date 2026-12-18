@@ -26,7 +26,7 @@ class Shell(KazmaTUI):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("case", ["removed", "expired", "escape", "other", "danger", "deny", "approve", "timeout"])
+@pytest.mark.parametrize("case", ["removed", "expired", "escape", "other", "danger", "deny", "approve", "timeout", "next", "mismatch"])
 async def test_live_card_only(case, monkeypatch, tmp_path):
     monkeypatch.setattr("kazma_core.paths.preferences_path", lambda: tmp_path / "prefs.json")
     monkeypatch.setattr(KazmaTUI, "on_mount", lambda self: self.theme_manager.apply_theme(self))
@@ -39,6 +39,8 @@ async def test_live_card_only(case, monkeypatch, tmp_path):
                 arguments={"path": "sample.txt"})
     if case == "other":
         item["thread_id"] = "different"
+    if case == "mismatch":
+        item["gate_id"] = "old"
     pending, calls = [item], []
 
     def server(req):
@@ -67,7 +69,16 @@ async def test_live_card_only(case, monkeypatch, tmp_path):
             await app._poll_approvals()
             await p.pause()
             assert not isinstance(app.screen, HitlApprovalScreen)
-        elif case in ("danger", "other"):
+        elif case == "next":
+            item.update(interrupt_id="next", gate_id="next")
+            turn.apply("approval_required", {"thread_id": sid, "interrupt_id": "next"})
+            await app._poll_approvals()
+            await p.pause()
+            await app._poll_approvals()
+            await p.pause()
+            assert app.screen.gate_key == "next"
+            assert app.screen.actionable
+        elif case in ("danger", "other", "mismatch"):
             assert not app.screen.query("#hitl-btn-approve")
             await p.press("enter")
         elif case == "escape":

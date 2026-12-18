@@ -535,7 +535,8 @@ class KazmaTUI(App[None]):
         return bool(
             turn and turn.state == "wait" and turn.gate and turn.thread
             and turn.session == chat._session_id and turn.thread == item.get("thread_id")
-            and turn.gate == item.get("interrupt_id") and self._gate_key(item)
+            and turn.gate == item.get("interrupt_id") == self._gate_key(item)
+            and isinstance(item.get("arguments"), dict)
             and item.get("mechanism") == "graph" and item.get("kind") == "security"
             and not any(item.get(k) for k in ("items", "tools", "effect_card", "always_ask", "asker", "card_notes"))
             and get_tool_tier(item.get("tool_name", "")) == "read"
@@ -560,7 +561,9 @@ class KazmaTUI(App[None]):
             rows = response.json()["pending"]
             previous = self._pending
             self._pending = {self._gate_key(row): row for row in rows if self._pending_now(row)}
-            self._shown_approvals.intersection_update(self._pending)
+            self._shown_approvals.intersection_update(
+                key for key, row in self._pending.items() if previous.get(key) == row
+            )
             for modal in self.screen_stack:
                 if isinstance(modal, HitlApprovalScreen):
                     key = modal.gate_key
@@ -580,7 +583,12 @@ class KazmaTUI(App[None]):
                 )
 
                 def decide(choice: bool | None, _gid=key, _item=item, _receipt=shown) -> None:
-                    if choice is None or not self._own_read(_item):
+                    if choice is None:
+                        if self._pending.get(_gid) == _item and self._pending_now(_item):
+                            self.notify(handoff("gate.web"))
+                        return
+                    if self._pending.get(_gid) != _item or not self._own_read(_item):
+                        self.notify(word("gate.expired"), severity="warning")
                         return
                     self.run_worker(self._submit_hitl_decision(
                         client, _item["thread_id"], choice, gate_id=_gid,
@@ -624,7 +632,9 @@ class KazmaTUI(App[None]):
             )
             response.raise_for_status()
             result = response.json()
-            if result.get("ok") is not True or result.get("approved") is not approved:
+            if (result.get("ok") is not True or result.get("approved") is not approved
+                    or result.get("thread_id", thread_id) != thread_id
+                    or result.get("interrupt_id", interrupt_id) != interrupt_id):
                 raise ValueError("Decision not confirmed")
             self.notify(word("chat.approved" if approved else "chat.denied"))
         except Exception as exc:
