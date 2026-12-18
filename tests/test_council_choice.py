@@ -118,3 +118,49 @@ def test_the_form_marks_the_unserved_model_and_it_cannot_be_chosen(served):
     assert ("common.ui.model_not_served_here" in kept) is not served, kept
     assert (" disabled" in kept) is not served, kept
     assert "common.ui.model_not_served_here" not in other and " disabled" not in other
+
+
+def _listed_failing(failing: str) -> dict:
+    """Two providers: one whose last check gave *failing* ("" when it
+    passed), and one that passed."""
+    return {"default": "openai:gpt-5", "options": [
+        {"ref": "openai:gpt-5", "provider": "openai", "provider_label": "OpenAI", "model": "gpt-5",
+         "local": False, "failing": ""},
+        {"ref": "qwen:qwen-max", "provider": "qwen", "provider_label": "Qwen", "model": "qwen-max",
+         "local": False, "failing": failing},
+    ]}
+
+
+@pytest.mark.parametrize("failing", ["chat_failing", ""])
+def test_a_model_whose_provider_fails_to_chat_is_carried_and_never_suggested(monkeypatch, failing):
+    """The list's ``failing`` reaches the page (the chat's picker marks it
+    from the same list); such a model is never suggested. Control: its
+    provider's check passed, so it is carried as "" and suggested."""
+    import kazma_core.council.choice as here
+    import kazma_core.models.options as options
+
+    monkeypatch.setattr(here, "_price", lambda registry, p, m: spend.Price(1.0, 2.0))
+    monkeypatch.setattr(options, "model_options", lambda registry, details=True: _listed_failing(failing))
+    offered = choice.options(None)
+    assert {o["ref"]: o["failing"] for o in offered["options"]} == {"openai:gpt-5": "", "qwen:qwen-max": failing}
+    assert ("qwen:qwen-max" in offered["suggested"]) is not bool(failing), offered["suggested"]
+
+
+@needs_node
+@pytest.mark.parametrize("failing", ["chat_failing", "down", ""])
+def test_the_form_marks_a_failing_model_unavailable_and_it_cannot_be_chosen(failing):
+    """As the chat's picker marks it (``failing``): the line says why it is
+    unavailable and its box is off, unless it already sits. Control: a
+    provider whose check passed gives a plain, choosable line."""
+    words = {"chat_failing": "common.ui.model_provider_chat_failing", "down": "common.ui.model_provider_down"}
+    options = _form_options(_listed_failing(failing))
+    line = _option_line(_new_form(options, []), "qwen-max")
+    other = _option_line(_new_form(options, []), "gpt-5")
+    if failing:
+        assert words[failing] in line and " disabled" in line, line
+    else:
+        assert not any(w in line for w in words.values()) and " disabled" not in line, line
+    assert not any(w in other for w in words.values()) and " disabled" not in other, other
+    # Already sitting, it stays choosable (it can be taken off), still marked.
+    sitting = _option_line(_new_form(options, ["qwen:qwen-max", "openai:gpt-5"]), "qwen-max")
+    assert " disabled" not in sitting and (words.get(failing, "\0") in sitting) is bool(failing), sitting

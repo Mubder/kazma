@@ -795,13 +795,17 @@
     /* The list every picker reads (models/options.py): the default a
        provider's location does not serve (`served` false) is listed, marked
        as the other pickers mark it, and cannot be chosen: its seat would be
-       refused (council/seat.py check_seat). */
+       refused (council/seat.py check_seat). A model whose provider's last
+       check failed to chat (`failing`) is marked unavailable, and why, as the
+       chat's picker marks it, and cannot be chosen unless it already sits. */
     function option(o) {
       var on = picks.indexOf(o.ref) >= 0;
       var unserved = o.served === false;
-      var off = (full || unserved) && !on;
+      var failing = o.failing ? String(o.failing) : '';
+      var off = (full || unserved || failing) && !on;
       var add = S.est && S.est.adds ? S.est.adds[o.ref] : undefined;
       var price = unserved ? '<span class="warn">' + esc(W('common.ui.model_not_served_here')) + '</span>'
+        : failing ? '<span class="warn">' + esc(failing === 'down' ? W('common.ui.model_provider_down') : W('common.ui.model_provider_chat_failing')) + '</span>'
         : !o.price ? '<span class="warn">' + esc(W('council.cost_unknown')) + '</span>'
         : (Number(o.price.input) === 0 && Number(o.price.output) === 0) ? esc(W('council.free'))
           : add != null ? '<bdi dir="ltr" class="num">' + (on ? '' : '+') + '$' + Number(add).toFixed(2) + '</bdi>' : '';

@@ -50,7 +50,9 @@ def options(account: str | None) -> dict[str, Any]:
     Each keeps the list's ``served``: the active model a provider's location
     does not serve is listed so the page can say why it cannot sit (marked
     and not choosable); ``seat.check_seat`` refuses it, and it is never
-    suggested."""
+    suggested. A provider that was down at its last check is not offered;
+    one whose last check failed to chat keeps the list's ``failing``, so the
+    page marks it as the chat's picker does, and it is never suggested."""
     from kazma_core.model_registry import get_model_registry
     from kazma_core.models.options import model_options
     from kazma_core.provider_check import credentials_problem
@@ -68,6 +70,7 @@ def options(account: str | None) -> dict[str, Any]:
         rows.append({
             "ref": o["ref"], "provider": o["provider"], "provider_label": o.get("provider_label") or o["provider"],
             "model": o["model"], "local": bool(o.get("local")), "served": o.get("served") is not False,
+            "failing": str(o.get("failing") or ""),
             "price": None if price is None else {"input": price.input_per_1m, "output": price.output_per_1m},
         })
     offered_providers = {r["provider"] for r in rows}
@@ -85,10 +88,11 @@ def options(account: str | None) -> dict[str, Any]:
 def _suggest(rows: list[dict[str, Any]], default: Any) -> list[str]:
     """Three seats from three providers where it can: the person's default
     model first, then priced models of other providers, then any. Never a
-    model its provider's location does not serve: the seat would be refused."""
+    model its provider's location does not serve: the seat would be refused;
+    nor one whose provider's last check failed: the page marks it unavailable."""
     chosen: list[str] = []
     providers: set[str] = set()
-    ordered = sorted((r for r in rows if r.get("served", True)),
+    ordered = sorted((r for r in rows if r.get("served", True) and not r.get("failing")),
                      key=lambda r: (r["ref"] != default, r["price"] is None, r["local"]))
     for r in ordered:
         if r["provider"] not in providers:
