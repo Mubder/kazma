@@ -966,27 +966,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
 #: Who reviewed each key's Arabic, and when ("owner 2026-12-20"); "" is
 #: awaiting the owner's review. Every Arabic text here was written for Phase 1
 #: and waits for him (plan §5.2): the Guide's answers do not ship before.
-#: The owner approved every Arabic text on 18 Dec 2026 after a spot check.
-#: Written or rewritten after that review (the Guide review's fixes, 18 Dec
-#: 2026): each waits for the owner again.
-_CHANGED_SINCE_REVIEW = (
-    "guide.reason.unavailable",
-    "guide.chat.admin_in_private",
-    "guide.models.switch_default.answer",
-    "guide.chat_apps.not_replying.answer",
-    "guide.documents.what_reads_what.answer",
-    "guide.documents.scans_unreadable.result.OCR_ARABIC_MISSING",
-    "guide.documents.scans_unreadable.result.OCR_ENGLISH_MISSING",
-    "guide.documents.scans_unreadable.result.OCR_READY",
-    "guide.problems.private_search.result.DOCKER_MISSING",
-    "guide.problems.private_search.result.DOCKER_NO_ACCESS",
-    "guide.problems.private_search.result.DOCKER_NOT_ANSWERING",
-    "guide.problems.private_search.result.DOCKER_READY",
-    # The re-review's fixes (18 Dec 2026, round 2).
-    "guide.problems.private_search.result.PRIVATE_SEARCH_NOT_IN_PLACE",
-    "guide.opening.choose_one",
-    # Round 4 (re-review 3, F2): new.
-    "guide.chat.outage_not_kept",
-)
-ARABIC_REVIEW: dict[str, str] = {**dict.fromkeys(TRANSLATIONS, "owner 2026-12-18"),
-                                 **dict.fromkeys(_CHANGED_SINCE_REVIEW, "")}
+#: The owner approved every Arabic text on 18 Dec 2026, the texts rewritten
+#: by the Guide review's fixes included. A text written or changed later is
+#: listed here as "" until he reviews it: ``tests/fixtures/guide/arabic_reviewed.json``
+#: holds a print of each text he reviewed, and a reviewed mark on any other
+#: text fails ``test_a_reviewed_arabic_text_is_the_one_the_owner_reviewed``.
+ARABIC_REVIEW: dict[str, str] = dict.fromkeys(TRANSLATIONS, "owner 2026-12-18")
