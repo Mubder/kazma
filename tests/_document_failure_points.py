@@ -51,6 +51,7 @@ from __future__ import annotations
 import builtins
 import errno
 import io
+import json
 import os
 import sqlite3
 import subprocess
@@ -86,8 +87,9 @@ FAILURES: dict[str, tuple[str, ...]] = {
 _LOOKS = ("os.stat", "os.lstat", "os.scandir", "os.listdir", "os.fstat")
 #: Statements that write: also failed AFTER they ran.
 _WRITES = ("INSERT", "UPDATE", "DELETE", "REPLACE")
-#: A step repeated at most this often is failed at every occurrence.
-ALL_UP_TO = 6
+#: A step repeated at most this often is failed at every occurrence; one
+#: repeated more often, at this many of them (:func:`occurrences`).
+ALL_UP_TO = 7
 
 Key = tuple[str, str, str]  # (family, what, site)
 
@@ -128,12 +130,17 @@ def remade_by_the_pool(key: Key) -> bool:
 
 def occurrences(count: int) -> list[int]:
     """Which occurrences of a step repeated *count* times are failed: every
-    one up to :data:`ALL_UP_TO`, else first, second, the quartiles and the
-    median, second to last and last (the middle ones a loop reaches with
-    work done before and after them)."""
+    one up to :data:`ALL_UP_TO`, else exactly that many -- first, second,
+    second to last and last, and the ones nearest the first quartile, the
+    median and the third quartile, each a different one (the middle ones a
+    loop reaches with work done before and after them; recheck 10, R10-Q2:
+    the quartiles fell together for 7 to 11 calls and six were failed)."""
     if count <= ALL_UP_TO:
         return list(range(1, count + 1))
-    picks = {1, 2, max(1, count // 4), max(1, count // 2), max(1, (3 * count) // 4), count - 1, count}
+    picks = {1, 2, count - 1, count}
+    for target in (count / 4, count / 2, 3 * count / 4):
+        nearest = min((n for n in range(3, count - 1) if n not in picks), key=lambda n: (abs(n - target), n))
+        picks.add(nearest)
     return sorted(picks)
 
 
@@ -146,7 +153,14 @@ class Fault:
     key: Key
     occurrence: int
     failure: str
+    #: Reached: the step came at its occurrence and the failure was given.
     fired: str = ""
+    #: Delivered: the failure happened as planned (recheck 10, R10-Q1: a
+    #: connection loss whose termination the server refused, and whose
+    #: statement then ran, was counted). Most are delivered by being given;
+    #: a connection loss only once the session is seen to be gone.
+    delivered: bool = False
+    undelivered: str = ""
 
     def label(self) -> str:
         where = f"{self.key[0]} {self.key[1]} @ {self.key[2]}"
@@ -166,12 +180,24 @@ class Plan:
     after: dict[str, Counter] = field(default_factory=lambda: {"run": Counter(), "retry": Counter()})
     #: Steps seen at least once inside a Postgres transaction.
     in_transaction: set[Key] = field(default_factory=set)
+    #: Every step of the run phase in order, with its occurrence.
+    events: list[tuple[Key, int]] = field(default_factory=list)
     #: The process ends at the fault (a restart sequence's crash).
     crash_code: int = 0
+    #: Before a crash: where to say which steps of *crash_counts* already ran.
+    crash_note: str = ""
+    crash_counts: Callable[[Key], bool] | None = None
+    #: The fault given last, until its delivery is known.
+    pending: Fault | None = None
+
+    @property
+    def reached(self) -> bool:
+        return bool(self.faults) and all(f.fired for f in self.faults)
 
     @property
     def fired(self) -> bool:
-        return bool(self.faults) and all(f.fired for f in self.faults)
+        """Every planned fault reached its step and was delivered."""
+        return self.reached and all(f.delivered for f in self.faults)
 
 
 _LOCK = threading.RLock()
@@ -254,6 +280,8 @@ def _step(family: str, what: str, *, path: Any = None, pathless: bool = False, i
         phase = plan.phase
         seen = plan.seen[phase]
         seen[key] += 1
+        if phase == "run":
+            plan.events.append((key, seen[key]))
         if in_transaction:
             plan.in_transaction.add(key)
         if any(f.fired and f.phase == phase for f in plan.faults):
@@ -261,10 +289,39 @@ def _step(family: str, what: str, *, path: Any = None, pathless: bool = False, i
         for fault in plan.faults:
             if not fault.fired and fault.phase == phase and fault.key == key and seen[key] == fault.occurrence:
                 fault.fired = f"{fault.failure}: {what} at {site} #{fault.occurrence}"
+                fault.delivered = fault.failure not in _CONFIRMED
+                plan.pending = fault
                 if plan.crash_code:
+                    _say_crash(plan, key)
                     os._exit(plan.crash_code)  # the process dies here: nothing after it runs
                 return fault.failure
     return ""
+
+
+#: Failures delivered only once their effect is seen (:func:`_lose`).
+_CONFIRMED = frozenset({"connection_lost", "applied_then_lost"})
+
+
+def _delivery(delivered: bool, why: str = "") -> None:
+    """Say whether the fault given last happened (a connection loss)."""
+    plan = _PLAN[-1] if _PLAN else None
+    fault = plan.pending if plan is not None else None
+    if fault is None or fault.delivered:
+        return
+    if not delivered:
+        fault.undelivered = "; ".join(part for part in (fault.undelivered, why) if part)
+    elif not fault.undelivered:  # a refused termination is never made good by a later error
+        fault.delivered = True
+
+
+def _say_crash(plan: Plan, key: Key) -> None:
+    """Before the process ends at its fault: which of the steps the restart
+    sequence counts had already run (the crashing one has not)."""
+    if not plan.crash_note or plan.crash_counts is None:
+        return
+    ran = [f"{k[0]} {k[1]} @ {k[2]} x{n - (k == key)}" for k, n in plan.seen["run"].items()
+           if plan.crash_counts(k) and n - (k == key) > 0]
+    Path(plan.crash_note).write_text(json.dumps(ran), encoding="utf-8")
 
 
 def _file_error(failure: str, what: str) -> BaseException:
@@ -321,12 +378,19 @@ def _fd_hook(real: Callable[..., Any], what: str) -> Callable[..., Any]:
 # ── streams: what is done with a file once it is open ───────────────────
 
 
+def _writable(mode: Any) -> bool:
+    return isinstance(mode, str) and any(flag in mode for flag in "wax+")
+
+
 class _Stream:
     """A file opened under a case's folder: each read, write, flush and
-    close a step of its own (the open's site is where it was opened)."""
+    close a step of its own (the open's site is where it was opened). A
+    flush and a close carry the handle's mode (``:w`` / ``:r``): closing a
+    file that was only read changes nothing stored (recheck 10, R10-Q3)."""
 
-    def __init__(self, real: Any) -> None:
+    def __init__(self, real: Any, writable: bool) -> None:
         object.__setattr__(self, "_real", real)
+        object.__setattr__(self, "_mode", "w" if writable else "r")
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._real, name)
@@ -351,7 +415,7 @@ class _Stream:
         if not _PLAN:
             return ""
         failure = _step("stream", what, pathless=True)
-        if failure == "io_error" and what != "close":
+        if failure == "io_error" and not what.startswith("close"):
             raise OSError(errno.EIO, f"injected: I/O error ({what})")
         return failure
 
@@ -382,11 +446,11 @@ class _Stream:
             self.write(line)
 
     def flush(self) -> Any:
-        self._fail("flush")
+        self._fail(f"flush:{self._mode}")
         return self._real.flush()
 
     def close(self) -> Any:
-        failure = self._fail("close")
+        failure = self._fail(f"close:{self._mode}")
         self._real.close()  # a close that fails still lets the descriptor go
         if failure == "io_error":
             raise OSError(errno.EIO, "injected: I/O error (close)")
@@ -397,16 +461,18 @@ def _open_hook(real: Callable[..., Any]) -> Callable[..., Any]:
         if not _PLAN:
             return real(*args, **kwargs)
         path = args[0] if args else kwargs.get("file")
+        mode = args[1] if len(args) > 1 else kwargs.get("mode", "r")
+        what = f"open:{'w' if _writable(mode) else 'r'}"  # the access, as a step (R10-Q3)
         if not isinstance(path, int):  # a descriptor's open was its os.open step
-            failure = _step("file", "open", path=path)
+            failure = _step("file", what, path=path)
             if failure:
-                raise _file_error(failure, "open")
+                raise _file_error(failure, what)
         handle = real(*args, **kwargs)
         plan = _active()
         if plan is not None and _under(path, plan.root):
             if isinstance(path, int):
                 _FD_PATHS.pop(path, None)
-            return _Stream(handle)
+            return _Stream(handle, _writable(mode))
         return handle
     hook.__wrapped__ = real  # type: ignore[attr-defined]
     return hook
@@ -626,10 +692,12 @@ def _connect_hook(real: Callable[..., Any]) -> Callable[..., Any]:
 # ── psycopg ────────────────────────────────────────────────────────────────
 
 
-def _lose(conn: Any) -> None:
+def _lose(conn: Any) -> bool:
     """End the server's side of *conn* for real (``pg_terminate_backend``
     from a session of the harness's own): the next statement meets a
-    connection that is gone, as a crash or a network cut leaves it."""
+    connection that is gone, as a crash or a network cut leaves it. Whether
+    the server said it ended the session; a refusal leaves the fault
+    undelivered (recheck 10, R10-Q1)."""
     pid = conn.info.backend_pid
     _BUSY.on = True
     try:
@@ -637,9 +705,27 @@ def _lose(conn: Any) -> None:
         if admin is None or admin.closed:
             admin = _ADMIN["conn"] = _ADMIN["connect"](_ADMIN["dsn"], autocommit=True)
         # Waits (up to 10 s) until the session has ended.
-        _ADMIN["execute"](admin.cursor(), "SELECT pg_catalog.pg_terminate_backend(%s, 10000)", (pid,))
+        answer = _ADMIN["execute"](admin.cursor(), "SELECT pg_catalog.pg_terminate_backend(%s, 10000)", (pid,))
+        row = answer.fetchone() if answer is not None else None
     finally:
         _BUSY.on = False
+    ended = bool(row and row[0])
+    if not ended:
+        _delivery(False, "the server did not end the session")
+    return ended
+
+
+def _gone(call: Callable[[], Any], lost: type[BaseException], what: str) -> Any:
+    """Run *call* on a connection whose session was ended: it must fail as a
+    lost connection does -- the evidence the loss was delivered. One that
+    succeeds leaves the fault undelivered, whatever the operation does next."""
+    try:
+        result = call()
+    except lost:
+        _delivery(True)
+        raise
+    _delivery(False, f"{what} ran on a session that should have ended")
+    return result
 
 
 def _psycopg_hooks() -> list[tuple[Any, str, Any]]:
@@ -666,10 +752,13 @@ def _psycopg_hooks() -> list[tuple[Any, str, Any]]:
                 raise psycopg.OperationalError(f"injected: the server refused ({head})")
             if failure == "connection_lost":
                 _lose(self.connection)
+                return _gone(lambda: real_execute(self, query, *args, **kwargs), psycopg.OperationalError,
+                             "the statement")
         result = real_execute(self, query, *args, **kwargs)
         if failure == "applied_then_lost":
             _lose(self.connection)
-            real_execute(self, "SELECT 1")  # meets the connection gone: the answer is lost
+            # Meets the connection gone: the answer is lost.
+            _gone(lambda: real_execute(self, "SELECT 1"), psycopg.OperationalError, "the next statement")
         return result
 
     def commit(self: Any) -> None:
@@ -679,6 +768,7 @@ def _psycopg_hooks() -> list[tuple[Any, str, Any]]:
             raise psycopg.errors.SerializationFailure("injected: could not serialize; rolled back at commit")
         if failure == "connection_lost":
             _lose(self)
+            return _gone(lambda: real_commit(self), psycopg.OperationalError, "the commit")
         real_commit(self)
         if failure == "uncertain":
             raise psycopg.OperationalError("injected: the connection was lost after the commit")
@@ -772,6 +862,10 @@ class Row:
     problems: list[str]
     kind: str = "injected"  # "baseline", "injected" (first fault), "after_error", "recovery"
     families: list[str] = field(default_factory=list)
+    #: Reached its steps (``fired`` is reached AND delivered); and why a
+    #: reached fault was not delivered.
+    reached: bool | None = None
+    undelivered: str = ""
 
     @property
     def ok(self) -> bool:
@@ -943,7 +1037,7 @@ def _matrix_rows(
             return rows
         plan, _outcome, error, problems = _cell(op, base, root, n, [fault])
         rows.append(Row(op.name, backend, fault.label(), fault.failure, plan.fired, error, problems,
-                        families=[fault.key[0]]))
+                        families=[fault.key[0]], reached=plan.reached, undelivered=_undelivered(plan)))
         for phase, found in (("run", undo), ("retry", recovery)):
             source = plan.after["run"] if phase == "run" else plan.seen["retry"]
             for key, count in source.items():
@@ -961,22 +1055,31 @@ def _matrix_rows(
                     plan, _outcome, error, problems = _cell(op, base, root, n, [lead, second])
                     rows.append(Row(op.name, backend, f"{lead.label()} [{lead.failure}], then {second.label()}",
                                     failure, plan.fired, error, problems, kind=kind,
-                                    families=[lead.key[0], key[0]]))
+                                    families=[lead.key[0], key[0]], reached=plan.reached,
+                                    undelivered=_undelivered(plan)))
     return rows
 
 
+def _undelivered(plan: Plan) -> str:
+    return "; ".join(f.undelivered or "not delivered" for f in plan.faults if f.fired and not f.delivered)
+
+
 def summary(rows: list[Row]) -> dict[str, Any]:
-    """What a matrix did, said apart: baseline runs, faults that fired, and
-    planned faults that never fired (each a finding); and the families of
-    step that got a real injection."""
+    """What a matrix did, said apart: baseline runs; cells scheduled; cells
+    whose faults all reached their step and were delivered (injected);
+    cells whose fault never reached its step (unreachable) or reached it
+    and was not delivered (undelivered) -- each of the last two a finding;
+    and the families of step that got a real injection."""
     baseline = [r for r in rows if r.kind == "baseline"]
     planned = [r for r in rows if r.kind != "baseline"]
     injected = [r for r in planned if r.fired]
-    unreachable = [r for r in planned if not r.fired]
+    unreachable = [r for r in planned if not r.fired and not r.reached]
+    undelivered = [r for r in planned if not r.fired and r.reached]
     families = Counter(r.families[0] for r in injected if r.kind == "injected" and r.families)
     later = Counter(r.families[-1] for r in injected if r.kind != "injected" and r.families)
     return {
-        "baseline": len(baseline), "injected": len(injected), "unreachable": len(unreachable),
+        "baseline": len(baseline), "scheduled": len(planned), "injected": len(injected),
+        "unreachable": len(unreachable), "undelivered": len(undelivered),
         "after_error": sum(1 for r in injected if r.kind == "after_error"),
         "recovery": sum(1 for r in injected if r.kind == "recovery"),
         "families": dict(sorted(families.items())),
@@ -989,7 +1092,7 @@ def table(rows: list[Row]) -> str:
     lines = []
     for row in rows:
         mark = "ok  " if row.ok else "FAIL"
-        reached = "" if row.fired else " (NEVER FIRED)"
+        reached = "" if row.fired else (f" (NOT DELIVERED: {row.undelivered})" if row.reached else " (NEVER FIRED)")
         error = f" -> {row.error}" if row.error else ""
         found = "" if row.ok else "  " + "; ".join(row.problems)
         lines.append(f"{mark} {row.op}/{row.backend} {row.step} [{row.failure}]{reached}{error}{found}")

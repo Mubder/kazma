@@ -71,6 +71,7 @@ import multiprocessing
 import os
 import shutil
 import sqlite3
+import tempfile
 import threading
 import time
 import traceback
@@ -1339,7 +1340,7 @@ def _plant(control: str, monkeypatch: Any) -> Callable[[points.Key], bool]:
         from kazma_core.documents import backup_pg
 
         monkeypatch.setattr(backup_pg, "_undo", lambda *_a, **_k: backup_pg._UndoOutcome())
-        return lambda key: key[0] == "process" or (key[1] == "open" and "backup_pg.py" in key[2])
+        return lambda key: key[0] == "process" or (key[1].startswith("open") and "backup_pg.py" in key[2])
     raise ValueError(control)
 
 
@@ -1502,17 +1503,26 @@ def test_every_step_of_an_operation_failed_in_turn_on_postgres(op_name, group, t
 
 # ── a fault, then a restart ───────────────────────────────────────────────
 
-#: A step that changes what a later run finds: the crash is put at the
-#: middle one of them.
-_DURABLE_FILE = ("os.replace", "os.rename", "os.unlink", "os.remove", "os.rmdir", "os.mkdir", "os.open", "open",
-                 "os.utime", "os.fsync")
+#: A step that changes what a later run finds (recheck 10, R10-Q3: an open
+#: or a close is one only on a handle opened to write; a read's close changes
+#: nothing stored). The crash is put at the middle one of a run's such steps,
+#: never the first, so something has changed when it dies.
+_DURABLE_FILE = ("os.replace", "os.rename", "os.unlink", "os.remove", "os.rmdir", "os.mkdir", "os.open", "open:w",
+                 "os.utime")
 
 
 def _durable(key: points.Key) -> bool:
     family, what, _site = key
-    return ((family == "file" and what in _DURABLE_FILE) or (family == "stream" and what in ("write", "close"))
+    return ((family == "file" and what in _DURABLE_FILE)
+            or (family == "stream" and what in ("write", "flush:w", "close:w"))
             or family in ("commit", "process", "backup")
             or (family == "statement" and what.removeprefix("pg:").upper().startswith(points._WRITES)))
+
+
+def _tree_state(base: Path) -> dict[str, tuple[int, int]]:
+    """Every file under *base* with its size and time: what a crash changed."""
+    return {p.relative_to(base).as_posix(): (p.stat().st_size, p.stat().st_mtime_ns)
+            for p in base.rglob("*") if p.is_file()}
 
 
 def _crash_child(op_name: str, backend: str, base: str, admin_dsn: str, dsn: str, queue: Any) -> None:
@@ -1542,20 +1552,25 @@ def _crash_child(op_name: str, backend: str, base: str, admin_dsn: str, dsn: str
         with tests_own(), points.installed(patch, admin_dsn=admin_dsn):
             op.prepare(Path(base))
             dry = points.Plan(root=root)
-            case = op.case(Path(base) / "dry")
-            with points.running(dry):
-                op.run(case)
-            op.close(case)
-            durable = [key for key in dry.seen["run"] if _durable(key)]
-            key = durable[len(durable) // 2]
-            nth = (dry.seen["run"][key] + 1) // 2
-            case = op.case(Path(base) / "crash")
-            state = {name: value for name, value in vars(op).items() if name != "svc"}
-            queue.put(("case", pickle.dumps((state, {k: v for k, v in vars(case).items() if k != "svc"},
-                                             f"{key[0]} {key[1]} @ {key[2]} #{nth}"))))
-            plan = points.Plan(faults=[points.Fault("run", key, nth, "crash")], root=root, crash_code=70)
-            with points.running(plan):
-                op.run(case)
+            with points.same_ids(0):
+                case = op.case(Path(base) / "dry")
+                with points.running(dry):
+                    op.run(case)
+                op.close(case)
+            durable = [(key, nth) for key, nth in dry.events if _durable(key)]
+            assert len(durable) >= 2, f"{op_name}: no step that changes something before another"
+            key, nth = durable[max(1, len(durable) // 2)]
+            note = Path(tempfile.mkdtemp(prefix="crash-note-")) / "ran.json"
+            with points.same_ids(1):
+                case = op.case(Path(base) / "crash")
+                state = {name: value for name, value in vars(op).items() if name != "svc"}
+                queue.put(("case", pickle.dumps((state, {k: v for k, v in vars(case).items() if k != "svc"},
+                                                 f"{key[0]} {key[1]} @ {key[2]} #{nth}", _tree_state(Path(base)),
+                                                 str(note)))))
+                plan = points.Plan(faults=[points.Fault("run", key, nth, "crash")], root=root, crash_code=70,
+                                   crash_note=str(note), crash_counts=_durable)
+                with points.running(plan):
+                    op.run(case)
         queue.put(("survived", "the crash never came: the run finished"))
     except BaseException:  # noqa: BLE001 - reported to the parent
         queue.put(("error", traceback.format_exc()))
@@ -1581,7 +1596,15 @@ def _restart(op_name: str, backend: str, base: Path, *, admin_dsn: str = "", dsn
         if child.is_alive():
             child.kill()
             child.join(10)
-    state, fields, label = pickle.loads(value)
+    state, fields, label, before, note = pickle.loads(value)
+    # The intended intermediate state was reached (recheck 10, R10-Q3): steps
+    # that change something ran before the crash, and those on disk show.
+    ran = json.loads(Path(note).read_text(encoding="utf-8")) if Path(note).is_file() else []
+    reached: list[str] = []
+    if not ran:
+        reached.append("the run died before any step that changes something ran")
+    elif any(step.startswith(("file ", "stream ")) for step in ran) and _tree_state(base) == before:
+        reached.append(f"the run died after {ran}, and nothing on disk changed")
     stores = Stores(backend, base)
     cls = OPERATIONS[op_name]
     op = cls(stores, admin_dsn=admin_dsn) if issubclass(cls, Restore) else cls(stores)
@@ -1592,7 +1615,7 @@ def _restart(op_name: str, backend: str, base: Path, *, admin_dsn: str = "", dsn
         case.svc = op.svc
     try:
         with points.checking():
-            problems = op.after_failure(case, None, ProcessDied("the process died at its fault"))
+            problems = reached + op.after_failure(case, None, ProcessDied("the process died at its fault"))
         problems += op.after_retry(case)
     finally:
         op.close(case)
@@ -1855,18 +1878,24 @@ def _toy_write(folder: Path, *, bug: bool) -> int:
         raise
 
 
+def _toy_read(path: Path) -> str:
+    """The toy's read: a file opened, read and closed."""
+    with open(path, encoding="utf-8") as handle:
+        return handle.read()
+
+
 @pytest.fixture
 def toy(monkeypatch):
     """The toy's body placed in a ``documents`` module, so the harness counts
     its steps as an operation's own."""
     from kazma_core.documents import backup
 
-    code = compile(
-        "\n" * (_toy_write.__code__.co_firstlineno - 1) + "import os\n" + _source_of(_toy_write),
-        backup.__file__, "exec")
-    namespace: dict[str, Any] = {"Path": Path, "os": os}
-    exec(code, namespace)  # noqa: S102 - the test's own toy, given a product module's file name
-    monkeypatch.setattr(backup, "_toy_write", namespace["_toy_write"], raising=False)
+    for func in (_toy_write, _toy_read):
+        code = compile(
+            "\n" * (func.__code__.co_firstlineno - 1) + _source_of(func), backup.__file__, "exec")
+        namespace: dict[str, Any] = {"Path": Path, "os": os}
+        exec(code, namespace)  # noqa: S102 - the test's own toy, given a product module's file name
+        monkeypatch.setattr(backup, func.__name__, namespace[func.__name__], raising=False)
 
 
 def _source_of(func: Callable) -> str:
@@ -1886,7 +1915,7 @@ def test_control_the_harness_fails_every_occurrence_and_the_undo_path(tmp_path, 
     counts = points.summary(rows)
     assert counts["unreachable"] == 0 and counts["after_error"] > 0, points.table(rows)
     assert {"file", "stream", "iterator"} <= set(counts["families"]), counts
-    opens = sorted(row.step for row in rows if row.kind == "injected" and " open @" in row.step)
+    opens = sorted(row.step for row in rows if row.kind == "injected" and " open:w @" in row.step)
     assert any(step.endswith("#2") for step in opens) and any(step.endswith("#3") for step in opens), opens
     assert any(row.failure == "short_write" and row.fired for row in rows)
     found = [row for row in rows if not row.ok]
@@ -1896,8 +1925,90 @@ def test_control_the_harness_fails_every_occurrence_and_the_undo_path(tmp_path, 
     assert all(row.ok for row in clean), points.table(clean)
 
 
-def test_control_the_harness_occurrences_include_the_middle_ones():
-    assert points.occurrences(4) == [1, 2, 3, 4]
-    assert points.occurrences(6) == [1, 2, 3, 4, 5, 6]
-    sample = points.occurrences(40)
-    assert sample[0] == 1 and sample[-1] == 40 and {10, 20, 30} <= set(sample) and len(sample) <= 7
+def test_the_harness_fails_seven_occurrences_with_the_middle_ones():
+    """Recheck 10, R10-Q2: for 7 to 11 calls the quartiles fell together and
+    six were failed (seven calls: 1, 2, 3, 5, 6, 7 -- never the fourth).
+    Every occurrence up to seven; past that exactly seven, the first two and
+    last two and the ones nearest each quartile and the median."""
+    for count in range(1, 8):
+        assert points.occurrences(count) == list(range(1, count + 1)), count
+    for count in range(8, 200):
+        sample = points.occurrences(count)
+        assert len(sample) == 7 and sample == sorted(set(sample)), (count, sample)
+        assert sample[:2] == [1, 2] and sample[-2:] == [count - 1, count], (count, sample)
+        middle = sample[2:5]
+        for target in (count / 4, count / 2, 3 * count / 4):
+            assert min(abs(n - target) for n in middle) <= 1.5, (count, sample, target)
+
+
+def test_control_a_refused_termination_is_not_an_injection(monkeypatch):
+    """Recheck 10, R10-Q1 (Astra's ``test_connection_loss_control``): the
+    server refused to end the session and the statement then ran; the cell
+    was counted as one injection. It is undelivered now, and the report
+    fails on it. Control: a termination that ends the session, whose
+    statement then fails, is delivered."""
+    psycopg = pytest.importorskip("psycopg")
+    from types import SimpleNamespace
+
+    def cell(ended: bool) -> points.Row:
+        calls: list[str] = []
+
+        def terminate(*_args):
+            calls.append("terminate")
+            return SimpleNamespace(fetchone=lambda: (ended,))
+
+        def statement(*_args, **_kwargs):
+            calls.append("statement")
+            if ended:
+                raise psycopg.OperationalError("the server closed the connection")
+            return 1
+
+        monkeypatch.setattr(psycopg.Cursor, "execute", statement)
+        monkeypatch.setitem(points._ADMIN, "conn", SimpleNamespace(closed=False, cursor=lambda: None))
+        monkeypatch.setitem(points._ADMIN, "execute", terminate)
+        hook = next(f for owner, name, f in points._psycopg_hooks() if owner is psycopg.Cursor and name == "execute")
+        cursor = SimpleNamespace(connection=SimpleNamespace(info=SimpleNamespace(
+            backend_pid=123, transaction_status=psycopg.pq.TransactionStatus.INTRANS)))
+        monkeypatch.setattr(points, "_site", lambda: "toy")
+        plan = points.Plan([points.Fault("run", ("statement", "pg:SELECT 1", "toy"), 1, "connection_lost")])
+        with points.running(plan):
+            try:
+                hook(cursor, "SELECT 1")
+            except psycopg.OperationalError:
+                pass  # the operation may catch it: delivery is the harness's to judge
+        assert calls == ["terminate", "statement"]
+        return points.Row("demo", "postgres", "SELECT 1", "connection_lost", plan.fired, "", [],
+                          families=["statement"], reached=plan.reached, undelivered=points._undelivered(plan))
+
+    baseline = points.Row("demo", "postgres", "(no failure)", "", True, "", [], kind="baseline")
+    refused = cell(ended=False)
+    assert refused.reached and not refused.fired and "did not end the session" in refused.undelivered
+    with pytest.raises(AssertionError, match="never fired"):
+        _report([baseline, refused], lambda *_a: None, expected=frozenset({"statement"}))
+    assert points.summary([baseline, refused])["undelivered"] == 1
+    delivered = cell(ended=True)
+    assert delivered.fired
+    assert _report([baseline, delivered], lambda *_a: None, expected=frozenset({"statement"}))["injected"] == 1
+
+
+def test_a_read_handles_close_is_not_a_step_that_changes_something(tmp_path, monkeypatch, toy):
+    """Recheck 10, R10-Q3: two restart points were the close of a file only
+    read. A stream's flush and close carry the handle's mode, and only a
+    write handle's are steps that change something (where a restart's crash
+    goes)."""
+    from kazma_core.documents import backup
+
+    folder = tmp_path / "case"
+    folder.mkdir()
+    (folder / "read-me.txt").write_text("x", encoding="utf-8")
+    root = os.path.normcase(str(tmp_path.resolve())) + os.sep
+    plan = points.Plan(root=root)
+    with points.installed(monkeypatch), points.running(plan):
+        backup._toy_write(folder, bug=False)
+        backup._toy_read(folder / "read-me.txt")
+    closes = {key for key in plan.seen["run"] if key[0] == "stream" and key[1].startswith("close")}
+    assert {key[1] for key in closes} == {"close:w", "close:r"}, closes
+    assert all(_durable(key) == (key[1] == "close:w") for key in closes), closes
+    opens = {key for key in plan.seen["run"] if key[0] == "file" and key[1].startswith("open")}
+    assert {key[1] for key in opens} == {"open:w", "open:r"}, opens
+    assert all(_durable(key) == (key[1] == "open:w") for key in opens), opens
