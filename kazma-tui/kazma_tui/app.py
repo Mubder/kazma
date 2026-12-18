@@ -118,21 +118,21 @@ class KazmaTUI(App[None]):
             yield NavRail(id="nav-rail")
             with Vertical(id="main-column"):
                 with TabbedContent(initial="dashboard", id="main-tabs"):
-                    with TabPane("Dashboard", id="dashboard"):
+                    with TabPane(TAB_LABELS[self.theme_manager.language]["dashboard"], id="dashboard"):
                         yield MetricsDashboard()
-                    with TabPane("Memory", id="memory"):
+                    with TabPane(TAB_LABELS[self.theme_manager.language]["memory"], id="memory"):
                         yield MemoryTab()
-                    with TabPane("Chat", id="chat"):
+                    with TabPane(TAB_LABELS[self.theme_manager.language]["chat"], id="chat"):
                         yield ChatPanel()
-                    with TabPane("Files", id="files"):
+                    with TabPane(TAB_LABELS[self.theme_manager.language]["files"], id="files"):
                         yield FilesPanel()
-                    with TabPane("Traces", id="traces"):
+                    with TabPane(TAB_LABELS[self.theme_manager.language]["traces"], id="traces"):
                         yield TracesPanel()
-                    with TabPane("Swarm", id="swarm"):
+                    with TabPane(TAB_LABELS[self.theme_manager.language]["swarm"], id="swarm"):
                         yield SwarmPanel()
-                    with TabPane("Settings", id="settings"):
+                    with TabPane(TAB_LABELS[self.theme_manager.language]["settings"], id="settings"):
                         yield SettingsPanel()
-                    with TabPane("Documents", id="documents"):
+                    with TabPane(TAB_LABELS[self.theme_manager.language]["documents"], id="documents"):
                         yield DocumentsPanel()
         yield KazmaStatusBar(id="status-bar")
         yield Footer()
@@ -289,9 +289,9 @@ class KazmaTUI(App[None]):
         try:
             chat = self.query_one(ChatPanel)
             if chat.copy_to_clipboard():
-                self.push_screen(Toast("Copied to clipboard", "success", duration=1.5))
+                self.push_screen(Toast(word("ui.copied"), "success", duration=1.5))
             else:
-                self.push_screen(Toast("Nothing to copy", "warning", duration=1.5))
+                self.push_screen(Toast(word("ui.nocopy"), "warning", duration=1.5))
         except Exception as exc:
             logger.debug("Copy to clipboard failed: %s", exc)
 
@@ -314,12 +314,11 @@ class KazmaTUI(App[None]):
             def on_confirm(confirmed: bool) -> None:
                 if confirmed:
                     chat.query_one(RichLog).clear()
-                    self.push_screen(Toast("Chat cleared", "success", duration=1.5))
+                    self.push_screen(Toast(word("ui.cleared"), "success", duration=1.5))
 
             dialog = ConfirmDialog(
-                "Are you sure you want to clear the chat history?",
-                title="Clear Chat",
-                confirm_text="Clear",
+                word("ui.clear"), title=word("nav.chat"), confirm_text=word("cmd.clear"),
+                cancel_text=word("common.cancel"),
             )
             self.push_screen(dialog, on_confirm)
         except Exception as e:
@@ -330,6 +329,9 @@ class KazmaTUI(App[None]):
         self.action_help_screen()
 
     def action_list_models(self) -> None:
+        self.run_worker(self._show_models())
+
+    async def _show_models(self) -> None:
         """List available models."""
         try:
             from kazma_tui.chat import ChatPanel
@@ -337,10 +339,11 @@ class KazmaTUI(App[None]):
             chat = self.query_one(ChatPanel)
             from kazma_core.settings.model_registry import get_model_list_text
 
-            chat.write("system", get_model_list_text("tui", self.theme_manager.language))
-            self.push_screen(Toast("Model list displayed", "info", duration=2.0))
-        except Exception as e:
-            self.push_screen(Toast(f"Error listing models: {e}", "error", duration=3.0))
+            listing = await asyncio.to_thread(lambda: get_model_list_text("tui", self.theme_manager.language))
+            chat.write("system", listing)
+            self.push_screen(Toast(word("ui.model_list"), "info", duration=2.0))
+        except Exception:
+            self.notify(handoff("settings.web"), severity="error")
 
     def action_refresh_all(self) -> None:
         """Reload data panels without replacing the active chat or editor."""
@@ -456,17 +459,10 @@ class KazmaTUI(App[None]):
         try:
             tabs = self.query_one("#main-tabs", TabbedContent)
             current = tabs.active
-            help_messages = {
-                "dashboard": "Dashboard: metrics + compact memory health. Keys 1–8 / left rail.",
-                "memory": "Memory: full stack health, L2 graph stats, component table. Press r via settings to save flags.",
-                "chat": "Chat: Type message, Enter send, / for commands, Ctrl+P palette",
-                "files": "Files: Browse workspace, e = open editor",
-                "traces": "Traces: Filter audit trail, select row for details",
-                "swarm": "Swarm: Workers, active tasks, history, topology + live sparklines",
-                "settings": "Settings: Feature toggles (memory, consolidator, HITL), themes",
-                "documents": "Documents: library list + processing state + preview (refresh to reload)",
-            }
-            msg = help_messages.get(current, "Press Ctrl+P for command palette")
+            help_keys = {"dashboard": "tour.nav", "files": "tour.files", "memory": "ui.memory_help",
+                         "traces": "ui.traces_help", "chat": "turn.banner", "swarm": "tour.swarm",
+                         "settings": "tour.settings", "documents": "docs.choose"}
+            msg = word(help_keys.get(current, "tour.end"))
             self.push_screen(Toast(msg, "info", duration=3.0))
         except Exception as exc:
             logger.debug("Help screen failed: %s", exc)
@@ -493,12 +489,10 @@ class KazmaTUI(App[None]):
             return
         try:
             enabled = self._high_contrast.toggle()
-        except Exception as exc:
-            logger.exception("Failed to toggle high contrast mode")
-            self.push_screen(Toast(f"High contrast toggle failed: {exc}", "error"))
+        except Exception:
+            self.notify(word("theme.error"), severity="error")
             return
-        mode = "enabled" if enabled else "disabled"
-        self.push_screen(Toast(f"High contrast mode {mode}", "info", duration=2.0))
+        self.notify(word("ui.contrast" if enabled else "ui.standard"))
 
     def action_toggle_language(self) -> None:
         """Switch the interface between English and Arabic; the choice is saved.
@@ -514,8 +508,7 @@ class KazmaTUI(App[None]):
         except ValueError:
             logger.warning("[tui] could not re-apply the theme for %s", lang, exc_info=True)
         self.update_localization()
-        name = "Arabic" if lang == "ar" else "English"
-        self.push_screen(Toast(f"Language: {name}", "info", duration=2.0))
+        self.push_screen(Toast(word("ui.changed", lang=lang), "info", duration=2.0))
 
     def action_record_activity(self) -> None:
         """Record user activity (no-op — adaptive refresh removed)."""
@@ -683,6 +676,19 @@ class KazmaTUI(App[None]):
 
         from kazma_tui.acquisition_status import AcquisitionStatus
 
+        for panel in main.query(ChatPanel):
+            panel.query_one("#chat-input").placeholder = word("turn.input", lang=lang)
+            panel.query_one("#chat-banner").update(word("turn.banner", lang=lang))
+            panel._model_cache.clear()
+        for settings in main.query(SettingsPanel):
+            if settings._settings_source == "server" and not settings._loading:
+                settings._display()
+        for documents in main.query(DocumentsPanel):
+            documents.query_one("#docs-refresh").label = word("common.refresh", lang=lang)
+            documents.query_one(".docs-banner").update(word("nav.documents", lang=lang))
+        for files in main.query(FilesPanel):
+            files.query_one("#open-editor").label = word("files.open", lang=lang)
+            files.query_one(".files-banner").update(word("files.title", lang=lang))
         for panel in main.query(AcquisitionStatus):
             panel.set_language(lang)
 

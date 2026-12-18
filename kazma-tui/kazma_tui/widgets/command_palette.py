@@ -9,7 +9,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, ListItem, ListView, Static, TabbedContent, RichLog
 from textual.binding import Binding
 
-from kazma_core.english_count import count_noun
+from kazma_tui.i18n import word
 
 logger = logging.getLogger(__name__)
 
@@ -107,23 +107,23 @@ class CommandPalette(ModalScreen[str | None]):
     # Categorized commands with icons
     COMMANDS = {
         "Navigation": [
-            ("tab:chat", "Switch to Chat tab", None),
-            ("tab:files", "Switch to Files tab", None),
-            ("tab:swarm", "Switch to Swarm tab", None),
-            ("tab:settings", "Switch to Settings", None),
-            ("next-tab", "Next tab", "Ctrl+N"),
-            ("prev-tab", "Previous tab", "Ctrl+B"),
+            ("tab:chat", "nav.chat", None),
+            ("tab:files", "files.title", None),
+            ("tab:swarm", "swarm.title", None),
+            ("tab:settings", "nav.settings", None),
+            ("next-tab", "ui.next", "Ctrl+N"),
+            ("prev-tab", "ui.prev", "Ctrl+B"),
         ],
         "Chat": [
-            ("/clear", "Clear chat history", None),
-            ("/help", "Show help", None),
-            ("/model", "List models", None),
-            ("copy-selection", "Copy selection", "Ctrl+Shift+C"),
+            ("/clear", "cmd.clear", None),
+            ("/help", "cmd.help", None),
+            ("/model", "ui.models", None),
+            ("copy-selection", "ui.copy", "Ctrl+Shift+C"),
         ],
         "System": [
-            ("toggle-language", "Switch language (English / Arabic)", "Ctrl+L"),
-            ("quit", "Exit Kazma", "Ctrl+Q"),
-            ("refresh", "Refresh", None),
+            ("toggle-language", "ui.language", "Ctrl+L"),
+            ("quit", "cmd.quit", "Ctrl+Q"),
+            ("refresh", "common.refresh", None),
         ],
     }
 
@@ -207,13 +207,14 @@ class CommandPalette(ModalScreen[str | None]):
         self._all_commands = []
         for category, cmds in self.COMMANDS.items():
             for cmd_id, desc, shortcut in cmds:
+                desc = word(desc)
                 searchable_text = f"{category} {cmd_id} {desc}"
                 self._all_commands.append((cmd_id, desc, shortcut, searchable_text))
 
     def compose(self) -> ComposeResult:
         with Container():
-            yield Static("🔍 Command Palette", classes="palette-header")
-            yield Input(placeholder="Type to search commands...", id="palette-search")
+            yield Static(word("ui.palette"), classes="palette-header")
+            yield Input(placeholder=word("ui.find"), id="palette-search")
             yield Static("", id="search-info", classes="search-info")
             items: list[ListItem] = []
             for cmd_id, desc, shortcut, _ in self._all_commands:
@@ -226,7 +227,7 @@ class CommandPalette(ModalScreen[str | None]):
         content = f"  {cmd_id:<20} {desc}"
         if shortcut:
             content += f"  [{shortcut:>10}]"
-        item = ListItem(Static(content))
+        item = ListItem(Static(content, markup=False))
         item._cmd_id = cmd_id
         item._cmd_desc = desc
         return item
@@ -270,9 +271,9 @@ class CommandPalette(ModalScreen[str | None]):
             info = self.query_one("#search-info", Static)
             if query:
                 total = len(self._all_commands)
-                info.update(f"{count_noun(count or 0, 'match', 'matches')} of {total} • ESC to close")
+                info.update(word("ui.matches", count=count or 0, total=total))
             else:
-                info.update(f"{count_noun(len(self._all_commands), 'command')} • Type to filter")
+                info.update(word("ui.commands", count=len(self._all_commands)))
         except Exception as exc:
             logger.debug("Search info update failed: %s", exc)
 

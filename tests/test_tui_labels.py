@@ -115,7 +115,13 @@ async def test_ctrl_l_switches_the_language_and_keeps_it(tmp_path, monkeypatch):
         assert str(tab.label) == TAB_LABELS["ar"]["dashboard"]
         assert main.has_class("rtl-mode")
         assert json.loads(path.read_text(encoding="utf-8"))["language"] == "ar"
-        assert [s.message for s in pushed if isinstance(s, Toast)] == ["Language: Arabic"]
+        from kazma_tui.i18n import word
+        assert [s.message for s in pushed if isinstance(s, Toast)] == [word("ui.changed", lang="ar")]
+        for key, selector, attr in (("turn.input", "#chat-input", "placeholder"),
+                                    ("files.open", "#open-editor", "label"),
+                                    ("common.refresh", "#docs-refresh", "label")):
+            assert word(key, lang="ar") != word(key, lang="en")
+            assert str(getattr(main.query_one(selector), attr)) == word(key, lang="ar")
 
         # Again with another screen on top, as the command palette would be:
         # the main screen changes all the same. The switch's own toast goes
@@ -128,6 +134,7 @@ async def test_ctrl_l_switches_the_language_and_keeps_it(tmp_path, monkeypatch):
         await pilot.pause()
         assert str(tab.label) == "Dashboard"
         assert not main.has_class("rtl-mode")
+        assert main.query_one("#chat-input").placeholder == word("turn.input", lang="en")
         assert json.loads(path.read_text(encoding="utf-8"))["language"] == "en"
 
 
