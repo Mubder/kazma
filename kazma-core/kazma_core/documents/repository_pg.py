@@ -47,6 +47,7 @@ from .repository import (
     _json_object,
     _required,
     _sha256,
+    require_still_published,
 )
 
 logger = logging.getLogger(__name__)
@@ -281,6 +282,20 @@ def _cell(row: Any, name: str, index: int) -> Any:
     position, so on a Postgres catalog every pass failed at the mark with a
     ``KeyError`` and collected nothing (2026-11, found by FA-205's test)."""
     return row[name] if isinstance(row, dict) else row[index]
+
+
+def _lock_document_index(cur: Any, tenant: str, document: DocumentId) -> None:
+    """Serialize, for one document, a publication's record of its chunks
+    with an unindex's mark of that record: a transaction-scoped advisory
+    lock, taken first by both. Row locks alone do not: a document's first
+    record in a library inserts rows the mark cannot see or lock, so a mark
+    found nothing, the record landed after it, and was left for chunks the
+    unindex had taken out (the sixth re-check, Part 1). SQLite's write lock
+    serializes the same two there."""
+    cur.execute(
+        "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(%s, 0::bigint))",
+        (f"kazma-document-index:{tenant}:{document}",),
+    )
 
 
 class PostgresDocumentRepository:
@@ -882,7 +897,11 @@ class PostgresDocumentRepository:
         document_id: DocumentId,
         version_id: VersionId,
         chunks: list[Any],
+        still_published: StillSearchable | None = None,
     ) -> list[DocumentChunkRecord]:
+        """Postgres twin of ``DocumentRepository.record_indexed_version``:
+        serialized with an unindex's mark of the document
+        (:func:`_lock_document_index`), *still_published* asked inside it."""
         tenant = _required(tenant_id, "tenant_id")
         library = _required(library_id, "library_id")
         document = DocumentId(document_id)
@@ -893,6 +912,7 @@ class PostgresDocumentRepository:
         with self._pool.connection() as conn:
             try:
                 with conn.cursor() as cur:
+                    _lock_document_index(cur, tenant, document)
                     cur.execute(
                         """SELECT source_sha256 FROM document_versions
                            WHERE tenant_id = %s AND document_id = %s AND id = %s""",
@@ -904,6 +924,8 @@ class PostgresDocumentRepository:
                             "document version is unavailable in this tenant"
                         )
                     src_sha = _as_dict(version_row)["source_sha256"]
+                    if still_published is not None:
+                        require_still_published(still_published, chunks)
                     cur.execute(
                         """UPDATE document_chunks SET active = FALSE, updated_at = %s
                            WHERE tenant_id = %s AND library_id = %s AND document_id = %s""",
@@ -1014,7 +1036,8 @@ class PostgresDocumentRepository:
         still_searchable: StillSearchable | None = None,
     ) -> int:
         """Postgres twin of ``DocumentRepository.tombstone_document_chunks``:
-        with *still_searchable* the rows are locked (``FOR UPDATE``), the
+        with *still_searchable* the document's records are locked
+        (:func:`_lock_document_index`, then the rows ``FOR UPDATE``), the
         library asked and the rows it does not hold marked in one
         transaction, so a publication's record written meanwhile waits."""
         tenant = _required(tenant_id, "tenant_id")
@@ -1024,6 +1047,7 @@ class PostgresDocumentRepository:
             # One transaction: committed at the block's end, rolled back by
             # any failure -- a reader that fails marks nothing.
             with self._pool.connection() as conn, conn.transaction(), conn.cursor() as cur:
+                _lock_document_index(cur, tenant, document)
                 cur.execute(
                     """SELECT id FROM document_chunks
                        WHERE tenant_id = %s AND library_id = %s AND document_id = %s

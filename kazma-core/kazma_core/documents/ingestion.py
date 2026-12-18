@@ -57,7 +57,15 @@ from kazma_core.spaces.row_work import SpaceErasing, install_loops, install_stat
 from kazma_core.spaces.scope import NoSpaceBound, spaces_enforced
 
 from . import live_scratch, ocr_progress, telemetry
-from .admission import IntakeAdmissionStore, current_owner, holding, is_live, lease_lapsed, owner_state
+from .admission import (
+    IntakeAdmissionStore,
+    current_owner,
+    holding,
+    is_live,
+    lease_lapsed,
+    owner_state,
+    provably_over,
+)
 from .audit import DocumentAuditStore
 from .capacity import CapacityError, DocumentCapacityGuard
 from .config import DocumentConfig, get_document_rollout
@@ -666,6 +674,8 @@ class DocumentIngestionService:
         )
         if reservation is None:
             return False
+        if is_live(str(reservation.get("token") or "")):
+            return True  # code in this process works on it, whatever its record reads
         state = owner_state(str(reservation.get("owner") or ""))
         if state in {"self", "alive"}:
             return True
@@ -1188,12 +1198,12 @@ class DocumentIngestionService:
                 return recovered  # stopping: the next start or sweep takes the rest
             owner = str(row.get("owner") or "")
             token = str(row["token"])
-            state = owner_state(owner)
-            if state == "dead" or (state == "self" and not is_live(token)):
-                # A "self" owner no code here works on was left by a service of
-                # this process that stopped: no one will finish it (2026-11-08).
+            held = is_live(token)  # code here works on it: never taken back, whatever its record reads
+            if provably_over(owner, held=held):
+                # Its process is gone, or it is this one and no code here works
+                # on it: a service of this process that stopped left it (2026-11-08).
                 expected_heartbeat = None
-            elif state != "self" and lease_lapsed(row, now):
+            elif not held and lease_lapsed(row, now):
                 expected_heartbeat = float(row["heartbeat_epoch"])
             else:
                 continue

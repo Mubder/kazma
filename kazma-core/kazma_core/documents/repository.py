@@ -36,6 +36,7 @@ __all__ = [
     "DocumentRecord",
     "DocumentChunkRecord",
     "DocumentRepository",
+    "PublicationNotHeld",
     "StillSearchable",
     "TombstoneRecord",
     "VersionRecord",
@@ -287,6 +288,28 @@ class ArtifactRecord:
 #: (:meth:`DocumentRepository.tombstone_document_chunks`): which of these
 #: chunk ids the library holds searchable now -- rows that keep their record.
 StillSearchable = Callable[[list[str]], Collection[str]]
+
+
+class PublicationNotHeld(RuntimeError):
+    """A publication's record refused: the library no longer holds every
+    chunk it would record (:meth:`DocumentRepository.record_indexed_version`
+    with ``still_published``) -- a delete or an unindex took them out after
+    they were written. Nothing was recorded."""
+
+
+def require_still_published(still_published: StillSearchable, chunks: list[Any]) -> None:
+    """Inside a record's write transaction: raise :class:`PublicationNotHeld`
+    unless *still_published* says the library holds every chunk of *chunks*
+    now. Both metadata backends ask it, serialized with an unindex's mark of
+    the same document (``tombstone_document_chunks(still_searchable=...)``):
+    whichever writes first, a record is never left for chunks a delete or
+    an unindex took out (the sixth re-check, Part 1)."""
+    wanted = [str(item.chunk_id) for item in chunks]
+    held = set(still_published(wanted))
+    missing = sum(1 for chunk in wanted if chunk not in held)
+    if missing:
+        raise PublicationNotHeld(
+            f"the library no longer holds {missing} of the {len(wanted)} chunks this record is for")
 
 
 @dataclass(frozen=True, slots=True)
@@ -997,8 +1020,16 @@ class DocumentRepository:
         document_id: DocumentId,
         version_id: VersionId,
         chunks: list[Any],
+        still_published: StillSearchable | None = None,
     ) -> list[DocumentChunkRecord]:
-        """Atomically record citation metadata and activate one indexed version."""
+        """Atomically record citation metadata and activate one indexed version.
+
+        *still_published* (a publication's record) is asked, inside the
+        transaction that writes, which of the chunk ids the library holds
+        now: unless it holds every one, nothing is recorded
+        (:class:`PublicationNotHeld`). An unindex's mark of the document
+        asks the library inside its own write transaction, so whichever
+        comes first, no record is left for chunks the library lost."""
         tenant = _required(tenant_id, "tenant_id")
         library = _required(library_id, "library_id")
         document = DocumentId(document_id)
@@ -1016,6 +1047,8 @@ class DocumentRepository:
                 ).fetchone()
                 if version_row is None:
                     raise DocumentAccessError("document version is unavailable in this tenant")
+                if still_published is not None:
+                    require_still_published(still_published, chunks)
                 self._conn.execute(
                     """UPDATE document_chunks SET active = 0, updated_at = ?
                        WHERE tenant_id = ? AND library_id = ? AND document_id = ?""",

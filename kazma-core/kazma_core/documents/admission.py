@@ -145,7 +145,13 @@ def current_owner() -> str:
 
 
 def owner_state(owner: str) -> str:
-    """``self``, ``alive``, ``dead`` (provably) or ``unknown`` (never taken over)."""
+    """``self``, ``alive``, ``dead`` (provably) or ``unknown`` (never taken over).
+
+    ``dead`` only on positive evidence: the process ended (or is a zombie),
+    or its pid is now a process whose start can be read and differs from the
+    one recorded. A recorded start or stamp that cannot be read settles
+    nothing (``process_start.start_verdict``): ``unknown``, whatever process
+    has the pid now -- this one included (the sixth re-check, B1)."""
 
     import psutil
 
@@ -189,6 +195,24 @@ def owner_state(owner: str) -> str:
         return "dead"
     except psutil.Error:
         return "unknown"  # access denied or unreadable: not proof of death
+
+
+def provably_over(owner: str, *, held: bool) -> bool:
+    """Whether the work a record names under *owner* is provably over, so
+    that the record may be cleared or rolled back without waiting: a
+    document intake's reservation (``ingestion._recover_stranded_intakes``)
+    and a library delete's closure to new documents
+    (``stores.knowledge._closure_left_behind``).
+
+    Never while code in this process holds it (*held*), whatever its record
+    reads -- a damaged record of a running holder is still running (the
+    sixth re-check, B1). Otherwise when its process is provably gone
+    (:func:`owner_state` ``dead``), or it is this process (``self``) and no
+    code here holds it: a service of this process that stopped left it. A
+    holder that cannot be proven gone (``alive``, ``unknown``) is not."""
+    if held:
+        return False
+    return owner_state(owner) in ("dead", "self")
 
 
 def _refuse(code: str, status: int, reason: str, message: str) -> CapacityError:

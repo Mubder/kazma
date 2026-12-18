@@ -43,7 +43,13 @@ a library (the Web API, the agent's tool):
   read was removed with the library and its Documents record left behind.
   The closure is a row of knowledge.db, so a publication of every process
   is refused (recheck 5); one a dead process left is cleared once that
-  process is provably gone (``KnowledgeStore.closed_to_documents``).
+  process is provably gone (``KnowledgeStore.closed_to_documents``), never
+  while its record cannot be read (recheck 6, B1). A publication whose
+  chunks were written before the closure and whose Documents record comes
+  after the delete took them out records nothing (``library_not_found``):
+  the record asks the library inside its own transaction, serialized per
+  document with the unindex's mark of it (recheck 6,
+  ``documents.knowledge``).
 
 The Knowledge Library works on a single-operator install (decision D1,
 KB-S04): libraries, chunks and crawl jobs are not separated per user, so an

@@ -162,6 +162,100 @@ def test_a_record_written_while_the_library_is_read_waits_and_is_never_marked(re
     assert _searchable(repo, tenant, document) == {c.chunk_id for c in chunks}
 
 
+# ── a publication's record is written only while the library holds it ─────
+#
+# The sixth re-check (Part 1, "Closure"): a publisher in another process
+# recorded its chunks after the library's delete had taken them out and
+# removed the library -- a record of a library that no longer existed.
+# ``record_indexed_version(still_published=...)`` asks the library inside the
+# transaction that writes the record, serialized per document with the
+# unindex's mark above, and records nothing when it does not hold every chunk.
+
+
+@pytest.fixture()
+def unrecorded(repo, tmp_path):
+    """A document of a fresh tenant with one version and no record in "docs"."""
+    tenant = f"rec-{uuid.uuid4().hex[:10]}"
+    document = repo.create_document(tenant_id=tenant, owner_id="owner", title="Runbook")
+    version, chunks = _publication(repo, tmp_path, tenant, document, "inspecting relief valves")
+    return repo, tenant, document, version, chunks
+
+
+def test_a_record_is_written_while_the_library_holds_every_chunk(unrecorded):
+    repo, tenant, document, version, chunks = unrecorded
+    asked: list[list[str]] = []
+
+    def held(ids):
+        asked.append(sorted(ids))
+        return set(ids)
+
+    repo.record_indexed_version(tenant_id=tenant, library_id="docs", document_id=document.id,
+                                version_id=version.id, chunks=chunks, still_published=held)
+    assert asked == [sorted(c.chunk_id for c in chunks)]
+    assert _searchable(repo, tenant, document) == {c.chunk_id for c in chunks}
+
+
+@pytest.mark.parametrize("held", ["one_missing", "none"])
+def test_a_record_of_chunks_the_library_no_longer_holds_writes_nothing(recorded, tmp_path, held):
+    """The record already there (an earlier version) stays as it was."""
+    from kazma_core.documents.repository import PublicationNotHeld
+
+    repo, tenant, document = recorded
+    before = _searchable(repo, tenant, document)
+    version, chunks = _publication(repo, tmp_path, tenant, document, "rotating keys every month")
+    keep = {chunks[0].chunk_id} if held == "one_missing" and len(chunks) > 1 else set()
+    with pytest.raises(PublicationNotHeld):
+        repo.record_indexed_version(tenant_id=tenant, library_id="docs", document_id=document.id,
+                                    version_id=version.id, chunks=chunks, still_published=lambda ids: keep)
+    assert _searchable(repo, tenant, document) == before
+
+
+def test_a_record_whose_reader_fails_writes_nothing(recorded, tmp_path):
+    repo, tenant, document = recorded
+    before = _searchable(repo, tenant, document)
+    version, chunks = _publication(repo, tmp_path, tenant, document, "rotating keys every week")
+
+    def unreadable(ids):
+        raise RuntimeError("knowledge store unavailable")
+
+    with pytest.raises(RuntimeError):
+        repo.record_indexed_version(tenant_id=tenant, library_id="docs", document_id=document.id,
+                                    version_id=version.id, chunks=chunks, still_published=unreadable)
+    assert _searchable(repo, tenant, document) == before
+
+
+def test_an_unindex_mark_waits_for_a_first_record_being_written_and_marks_it(unrecorded):
+    """The document's first record in the library: no row of it exists yet
+    for the mark to lock, so only the record's own serialization makes the
+    mark (another thread's) wait. Run outside, it found no record, marked
+    nothing, and the record landed after it."""
+    repo, tenant, document, version, chunks = unrecorded
+    marked: list[BaseException | int] = []
+
+    def unindex() -> None:
+        with tests_own():
+            try:
+                marked.append(repo.tombstone_document_chunks(
+                    tenant_id=tenant, document_id=document.id, library_id="docs",
+                    still_searchable=lambda ids: set()))
+            except BaseException as exc:  # noqa: BLE001 - said to the test below
+                marked.append(exc)
+
+    marker = threading.Thread(target=unindex, name="mark-meanwhile")
+
+    def held(ids):
+        marker.start()
+        marker.join(timeout=0.5)
+        assert marker.is_alive(), "an unindex marked the document between the record's check and its write"
+        return set(ids)
+
+    repo.record_indexed_version(tenant_id=tenant, library_id="docs", document_id=document.id,
+                                version_id=version.id, chunks=chunks, still_published=held)
+    marker.join(timeout=30)
+    assert marked == [len(chunks)]
+    assert _searchable(repo, tenant, document) == set()
+
+
 # ── the class: a library's record is never marked by the library's id alone ──
 
 
@@ -199,3 +293,36 @@ def test_negative_control_the_gate_finds_a_mark_by_id_alone():
         "repo.tombstone_document_chunks(tenant_id=t, document_id=d, library_id=lib,\n"
         "                               still_searchable=held)\n") == []
     assert _marked_by_id_alone("repo.tombstone_document_chunks(tenant_id=t, document_id=d)\n") == []
+
+
+def _recorded_without_asking(source: str) -> list[int]:
+    """Lines of *source* that record a publication's chunks with no reader of
+    what the library holds (``record_indexed_version`` without
+    ``still_published=``)."""
+    return [node.lineno for node in ast.walk(ast.parse(source))
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "record_indexed_version"
+            and "still_published" not in {keyword.arg for keyword in node.keywords}]
+
+
+def test_no_product_code_records_a_publication_without_asking_the_library():
+    """Every product record of a publication's chunks is written only while
+    the library holds them (the sixth re-check: one written after the
+    library's delete was left behind)."""
+    found = []
+    for base in PRODUCT_DIRS:
+        for path in base.rglob("*.py"):
+            text = path.read_text(encoding="utf-8")
+            if "record_indexed_version(" in text:
+                found += [f"{path.relative_to(REPO_ROOT).as_posix()}:{line}"
+                          for line in _recorded_without_asking(text)]
+    assert found == []
+
+
+def test_negative_control_the_gate_finds_a_record_without_asking():
+    assert _recorded_without_asking(
+        "repo.record_indexed_version(tenant_id=t, library_id=lib, document_id=d,\n"
+        "                            version_id=v, chunks=c)\n") == [1]
+    assert _recorded_without_asking(
+        "repo.record_indexed_version(tenant_id=t, library_id=lib, document_id=d,\n"
+        "                            version_id=v, chunks=c, still_published=held)\n") == []

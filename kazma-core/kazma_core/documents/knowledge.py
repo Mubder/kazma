@@ -26,7 +26,7 @@ from .config import DocumentConfig
 from .indexer import chunk_document_ir, knowledge_chunk_id
 from .models import DocumentIR, DocumentResult
 from .policy import DocumentPolicy, policy_operation
-from .repository import DocumentAccessError, DocumentRepository
+from .repository import DocumentAccessError, DocumentRepository, PublicationNotHeld
 
 __all__ = [
     "DocumentIndexResult",
@@ -270,14 +270,23 @@ class DocumentKnowledgeAdapter:
                 source_sha256=version.source_sha256,
                 chunks=payload,
             )
+            generation = str(publication["generation"])
             try:
+                # Recorded only while the library made at *generation* still
+                # holds every chunk, asked inside the record's transaction: a
+                # delete (another process's) that took them out after they
+                # were written leaves no record behind (the sixth re-check).
                 self.repository.record_indexed_version(
                     tenant_id=tenant_id,
                     library_id=library_id,
                     document_id=document.document_id,
                     version_id=document.version_id,
                     chunks=chunks,
+                    still_published=lambda ids: self._searchable_now(library_id, ids, generation=generation),
                 )
+            except PublicationNotHeld:
+                # Nothing to put back: what the record was for is gone already.
+                return self._not_recorded(document, library_id, generation)
             except Exception:
                 try:
                     if previous:
@@ -462,12 +471,37 @@ class DocumentKnowledgeAdapter:
             document_id=record.id,
         )
 
-    def _searchable_now(self, library_id: str, chunk_ids: list[str]) -> set[str]:
+    def _searchable_now(self, library_id: str, chunk_ids: list[str], *,
+                        generation: str | None = None) -> set[str]:
         """Which of the documents store's *chunk_ids* the library holds
-        searchable now, whichever library of the id it is."""
+        searchable now: whichever library of the id it is, or with
+        *generation* only the library made then (none of them otherwise)."""
         held = self.store.held_chunk_ids(
-            library_id, [knowledge_chunk_id(library_id, chunk) for chunk in chunk_ids])
+            library_id, [knowledge_chunk_id(library_id, chunk) for chunk in chunk_ids],
+            generation=generation)
         return {chunk for chunk in chunk_ids if knowledge_chunk_id(library_id, chunk) in held}
+
+    def _not_recorded(self, document: DocumentIR, library_id: str,
+                      generation: str) -> DocumentResult[DocumentIndexResult]:
+        """The answer for a publication whose record was refused
+        (:class:`PublicationNotHeld`): the library deleted, made again or
+        being deleted reads as gone; a library that stays had the document
+        taken out meanwhile (another unindex), a failure a retry can fix."""
+        closing = any(row["generation"] == generation for row in self.store.library_closures(library_id))
+        if closing or self.store.library_generation(library_id) != generation:
+            logger.info("[documents.knowledge] document %s not recorded in %s: the library was deleted "
+                        "after its chunks were written", document.document_id, library_id)
+            return _library_not_found(document.document_id, document.version_id)
+        logger.info("[documents.knowledge] document %s not recorded in %s: it was taken out of the "
+                    "library after its chunks were written", document.document_id, library_id)
+        return DocumentResult(
+            ok=False,
+            code="document_index_failed",
+            message="Document indexing failed safely and can be retried",
+            document_id=document.document_id,
+            version_id=document.version_id,
+            retryable=True,
+        )
 
     async def search_document(
         self,

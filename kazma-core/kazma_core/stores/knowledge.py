@@ -528,21 +528,20 @@ _CLOSURES_LOCK = threading.Lock()
 
 
 def _closure_left_behind(token: str, holder: str) -> bool:
-    """Whether the delete that wrote a closure is provably over: its process
-    is gone -- the same install and host, the process ended or its pid now
-    another program's (``documents.admission.owner_state``, which matches
-    the start through ``process_start``) -- or it is this process and no
-    delete here holds it (its removal failed). A holder that cannot be
-    proven gone (another host or install, a process whose start cannot be
-    read) keeps the library closed: a library whose delete may still be
-    running is never opened; that library's next delete clears it."""
-    from kazma_core.documents.admission import owner_state
+    """Whether the delete that wrote a closure is provably over -- the one
+    answer documents intakes use too (``documents.admission.provably_over``):
+    never while a delete here holds it, whatever its record reads; its
+    process gone (the same install and host, the process ended or its pid
+    now a process whose start can be read and differs); or this process with
+    no delete here holding it (its removal failed). A holder that cannot be
+    proven gone (another host or install, a process or a recorded start that
+    cannot be read) keeps the library closed: a library whose delete may
+    still be running is never opened; that library's next delete clears it."""
+    from kazma_core.documents.admission import provably_over
 
-    state = owner_state(holder)
-    if state == "self":
-        with _CLOSURES_LOCK:
-            return token not in _CLOSURES_HELD
-    return state == "dead"
+    with _CLOSURES_LOCK:
+        held = token in _CLOSURES_HELD
+    return provably_over(holder, held=held)
 
 
 #: The holds of the copies locks this thread has open, innermost last
@@ -1348,19 +1347,35 @@ class KnowledgeStore:
             ).fetchone()
         return row is not None
 
-    def held_chunk_ids(self, library_id: str, chunk_ids: list[str]) -> set[str]:
-        """Which of *chunk_ids* the library holds as searchable chunks."""
+    def held_chunk_ids(self, library_id: str, chunk_ids: list[str], *,
+                       generation: str | None = None) -> set[str]:
+        """Which of *chunk_ids* the library holds as searchable chunks. With
+        *generation*: none unless the library of this id is still the one
+        made then (:meth:`library_generation`), read in one snapshot with
+        the chunks -- a publication's record asks it of the library it
+        published into (``documents.knowledge``)."""
         held: set[str] = set()
         with self._lock:
             conn = self._get_conn()
-            for start in range(0, len(chunk_ids), 500):
-                part = chunk_ids[start:start + 500]
-                rows = conn.execute(
-                    f"""SELECT id FROM knowledge_chunks WHERE library_id = ? AND active = 1
-                          AND tombstoned = 0 AND id IN ({",".join("?" * len(part))})""",
-                    (library_id, *part),
-                ).fetchall()
-                held.update(str(r[0]) for r in rows)
+            snapshot = not conn.in_transaction
+            if snapshot:
+                conn.execute("BEGIN")  # one read: the library and every chunk
+            try:
+                try:
+                    self._still_generation(conn, library_id, generation)
+                except KnowledgeLibraryGone:
+                    return held  # deleted, or deleted and made again: holds none of them
+                for start in range(0, len(chunk_ids), 500):
+                    part = chunk_ids[start:start + 500]
+                    rows = conn.execute(
+                        f"""SELECT id FROM knowledge_chunks WHERE library_id = ? AND active = 1
+                              AND tombstoned = 0 AND id IN ({",".join("?" * len(part))})""",
+                        (library_id, *part),
+                    ).fetchall()
+                    held.update(str(r[0]) for r in rows)
+            finally:
+                if snapshot and conn.in_transaction:
+                    conn.execute("COMMIT")
         return held
 
     # ── copies a delete still owes the removal of (REMOVAL_COPIES) ──────
