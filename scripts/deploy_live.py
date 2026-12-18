@@ -362,7 +362,7 @@ def wait_for_build(server: Server, commit: str, timeout: float = 900.0) -> str:
         status, data = server.json("GET", "/health/live", timeout=10)
         build = (data.get("build") or {}) if isinstance(data, dict) else {}
         seen = str(build.get("commit") or "")
-        if status == 200 and seen and commit.startswith(seen[:7]):
+        if status == 200 and re.fullmatch(r"[0-9a-f]{7,64}", seen) and commit.startswith(seen):
             return ""
         time.sleep(5)
     return f"the server did not come back on {commit[:12]} within {int(timeout)} s (it answers {seen or 'nothing'})"
