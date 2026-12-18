@@ -110,7 +110,10 @@ function makeTab(pageSpace, href, sharedStorage, enforced, who) {
 {
   const { win, store } = makeTab("family");
   win.kazmaSpace.openChat("default", "s & 1");
-  const opened = new URL(win.location.assigned);
+  // A path on this server, never an absolute address (Sonar S6105).
+  assert("the moved chat is opened by a path on this server", win.location.assigned.charAt(0) === "/"
+    && win.location.assigned.charAt(1) !== "/", win.location.assigned);
+  const opened = new URL(win.location.assigned, ORIGIN);
   assert("the moved chat is opened where it lives", opened.pathname === "/chat"
     && opened.searchParams.get("s") === "s & 1" && opened.searchParams.get("space") === "default", opened.href);
   assert("and the tab stays in that space", rememberedIn(store) === "default", store);
@@ -200,7 +203,7 @@ function makeTab(pageSpace, href, sharedStorage, enforced, who) {
   // first space. The page loads again for the tab's space instead.
   const second = makeTab("default", ORIGIN + "/memory", store);
   assert("a bare link reloads the page for the tab's space",
-    second.win.location.replaced === ORIGIN + "/memory?space=family", second.win.location.replaced);
+    second.win.location.replaced === "/memory?space=family", second.win.location.replaced);
 
   // A link that names a space is a choice: the tab moves to it.
   const third = makeTab("default", ORIGIN + "/memory?space=default", store);
@@ -209,7 +212,7 @@ function makeTab(pageSpace, href, sharedStorage, enforced, who) {
 
   third.win.kazmaSpace.switchTo("family");
   assert("switching loads the page for the chosen space",
-    third.win.location.assigned === ORIGIN + "/memory?space=family", third.win.location.assigned);
+    third.win.location.assigned === "/memory?space=family", third.win.location.assigned);
   third.win.location.assigned = null;
   third.win.kazmaSpace.switchTo("Bad Id");
   assert("a malformed space is not switched to", third.win.location.assigned === null);
@@ -250,7 +253,7 @@ function makeTab(pageSpace, href, sharedStorage, enforced, who) {
   // names the drawn one on every call: what an older install then refused.
   const control = makeTab("default", ORIGIN + "/memory", { "kazma.space": entry("owner", "acme") }, true);
   assert("control: naming regardless of the install sends the tab to the old space",
-    control.win.location.replaced === ORIGIN + "/memory?space=acme", control.win.location.replaced);
+    control.win.location.replaced === "/memory?space=acme", control.win.location.replaced);
   const naming = makeTab("default", ORIGIN + "/chat", {}, true);
   naming.win.fetch("/api/chat/sessions");
   assert("control: naming regardless of the install names the drawn space",
@@ -278,7 +281,7 @@ function makeTab(pageSpace, href, sharedStorage, enforced, who) {
   const owners = { "kazma.space": entry("owner", "family") };
   const owner = makeTab("default", ORIGIN + "/chat", owners);
   assert("control: the owner's tab goes back to the owner's remembered space",
-    owner.win.location.replaced === ORIGIN + "/chat?space=family", owner.win.location.replaced);
+    owner.win.location.replaced === "/chat?space=family", owner.win.location.replaced);
 
   // Control: the same entry read for the account it names does steer, so the
   // member's case above is decided by the account, not by chance.
@@ -539,6 +542,47 @@ function fakeMenu() {
   assert("a reloading page has the helper", typeof reloading.win.kazmaSpaceUrl === "function"
     && reloading.win.kazmaSpace === undefined
     && reloading.win.kazmaSpaceUrl("/api/x") === "/api/x");
+}
+
+// ── Every navigation is a path on this server (Sonar S6105, 2026-12-18) ─
+// The tab's remembered space comes from its storage, and the page's address
+// from its location: neither may send the tab to another host. Each place
+// that moves the tab (the reload into the remembered space, switching,
+// opening a moved chat, a new private chat) goes to a path built by
+// spacePath -- pathname, query, fragment -- or nowhere.
+{
+  for (const bad of ["//evil.example", "evil.example/x", "Family", "a b", "", "x".repeat(65)]) {
+    const store = { "kazma.space": entry("owner", bad) };
+    const tab = makeTab("default", ORIGIN + "/memory", store, true,
+      { account: "owner", spaces: OWNER_SPACES.concat([bad]) });
+    assert("a remembered space that is no space id never navigates: " + JSON.stringify(bad),
+      tab.win.location.replaced === null && tab.win.location.assigned === null, tab.win.location);
+  }
+  // The page's own address begins "//host" in its path: the way back to the
+  // tab's space stays on this server.
+  const store = { "kazma.space": entry("owner", "family") };
+  const odd = makeTab("default", ORIGIN + "//evil.example/memory?x=1#top", store);
+  assert("a path that begins '//' never becomes another host",
+    odd.win.location.replaced === "/evil.example/memory?x=1&space=family#top", odd.win.location.replaced);
+  const { win } = makeTab("family");
+  for (const bad of ["//evil.example", "https://evil.example/", "Bad Id"]) {
+    win.kazmaSpace.switchTo(bad);
+    win.kazmaSpace.openChat(bad, "s1");
+  }
+  assert("switching or opening a chat in no valid space goes nowhere", win.location.assigned === null, win.location);
+  win.kazmaSpace.openChat("default", "//evil.example");
+  assert("a chat id is a query value, never an address",
+    win.location.assigned === "/chat?s=%2F%2Fevil.example&space=default", win.location.assigned);
+  assert("spacePath: another site is not this server's", scope.spacePath("https://evil.example/x", ORIGIN, "family") === "");
+  assert("spacePath: no space id, no path", scope.spacePath("/chat", ORIGIN, "//evil.example") === "");
+  assert("spacePath: this server's page in a space",
+    scope.spacePath(ORIGIN + "/memory?a=1#f", ORIGIN, "family") === "/memory?a=1&space=family#f");
+  // Negative control: the address the old reload built from the page's own
+  // location was absolute, and a path that began "//" stayed "//" as a path.
+  const old = new URL(ORIGIN + "//evil.example/memory");
+  old.searchParams.set("space", "family");
+  assert("negative control: the old target was an absolute address with a '//' path",
+    old.toString().indexOf(ORIGIN + "//evil.example") === 0 && old.pathname.indexOf("//") === 0);
 }
 
 process.exit(fail ? 1 : 0);

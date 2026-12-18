@@ -153,3 +153,69 @@ test("negative control: the old patterns grow faster than their input", () => {
   // 30,000 characters a run took 0.02 ms, and noise passed for growth).
   assert.ok(!grows((s) => s.replace(/\[([^\][]+)\]\(([^)[]+)\)/g, "x"), (n) => "[".repeat(n), 1000000));
 });
+
+// ── unesc: a shared file's label as text, read without a regex (2026-12-18)
+// The label of a chat picture or file card goes back to text before it is
+// written into an attribute (streaming.js unesc). Its first form,
+// .replace(/<[^>]*>/g, '').replace(/\x00[^\x00]*\x00/g, ''), read to the end
+// of the reply from every "<" with no ">" after it: quadratic on outside text
+// (3.7 ms at 4,000 "<", 1 s at 64,000; Sonar S8786, PR #297). It is one
+// indexOf pass now, with the same answers.
+function loadUnesc(source) {
+  const start = source.indexOf("    function dropRuns(text, open, close) {");
+  const at = source.indexOf("    function unesc(html) {", start);
+  const end = source.indexOf("\n    }\n", at);
+  assert.ok(start >= 0 && at > start && end > at, "unesc not found in streaming.js");
+  // eslint-disable-next-line no-eval
+  return eval("(function () {\n" + source.slice(start, end + 7) + "\nreturn unesc;\n})()");
+}
+const unesc = loadUnesc(SRC);
+const NUL = String.fromCharCode(0);
+function oldUnesc(html) {
+  return String(html).replace(/<[^>]*>/g, "").replace(new RegExp(NUL + "[^" + NUL + "]*" + NUL, "g"), "")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+}
+
+test("unesc answers as its regex form did", () => {
+  const rnd = seeded(20261218);
+  const tokens = ["<", ">", NUL, "&lt;", "&gt;", "&quot;", "&#39;", "&amp;", "&", "a", " ", "<b>", "&amp;lt;"];
+  for (let i = 0; i < 30000; i++) {
+    let text = "";
+    const k = Math.floor(rnd() * 14);
+    for (let j = 0; j < k; j++) text += tokens[Math.floor(rnd() * tokens.length)];
+    assert.equal(unesc(text), oldUnesc(text), JSON.stringify(text));
+  }
+  assert.equal(unesc('a <strong>b</strong> ' + NUL + "KZCODE0" + NUL + " &quot;c&quot; &amp;lt;"), 'a b  "c" &lt;');
+});
+
+test("unesc reads a hostile label at once, alone and through the renderer", () => {
+  const file = "/api/chat/files/att_" + "a".repeat(32);
+  for (const text of ["<".repeat(50000), NUL.repeat(50000), "<a" + "<".repeat(50000),
+    (NUL + "x").repeat(25000) + NUL, "&".repeat(50000)]) {
+    const seconds = timed(() => unesc(text));
+    assert.ok(seconds < 0.2, `${JSON.stringify(text.slice(0, 6))}: ${seconds.toFixed(3)} s`);
+  }
+  for (const label of [NUL.repeat(50000), "<".repeat(50000), (NUL + "a").repeat(25000)]) {
+    for (const md of ["![" + label + "](" + file + ")", "[" + label + "](" + file + ")"]) {
+      const seconds = timed(() => render(md));
+      assert.ok(seconds < 1, `${JSON.stringify(md.slice(0, 6))}: ${seconds.toFixed(3)} s`);
+    }
+  }
+});
+
+test("negative control: unesc's regex form grows faster than its input", () => {
+  const grows = (fn, make, n) => {
+    fn(make(n));
+    const once = () => {
+      const small = Math.min(...[0, 1, 2, 3, 4].map(() => timed(() => fn(make(n)))));
+      const large = Math.min(...[0, 1, 2, 3, 4].map(() => timed(() => fn(make(4 * n)))));
+      return large > 6 * small;
+    };
+    const first = once();
+    const second = once();
+    return first === second ? first : once();
+  };
+  assert.ok(grows(oldUnesc, (n) => "<".repeat(n), 4000));
+  assert.ok(!grows(unesc, (n) => "<".repeat(n), 1000000));
+});

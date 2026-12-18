@@ -145,6 +145,32 @@
     }
 
     /**
+     * Where the tab goes to be in space *id*: the page *base* (this page's
+     * own address, or a path of this server) with *id* -- and *params* --
+     * in its query, as a path on this server: pathname, query and fragment,
+     * never an absolute address, and never one that starts "//" (which a
+     * browser reads as another host). '' when *id* is not a space id or
+     * *base* is not this server's. Every navigation here goes through it:
+     * a remembered space comes from the tab's storage, and an address from
+     * the page's own location (Sonar S6105).
+     */
+    function spacePath(base, origin, id, params) {
+        if (!validId(id)) return '';
+        var next;
+        try {
+            next = new URL(String(base), origin + '/');
+        } catch (e) {
+            return '';
+        }
+        if (next.origin !== origin) return '';
+        Object.keys(params || {}).forEach(function (name) { next.searchParams.set(name, String(params[name])); });
+        next.searchParams.set(QUERY, id);
+        var path = next.pathname;
+        while (path.charAt(1) === '/' || path.charAt(1) === '\\') path = path.slice(1);
+        return path.charAt(0) === '/' ? path + next.search + next.hash : '';
+    }
+
+    /**
      * Name the space on the addresses a page drew with a fixed `href` or
      * `src` (a template's download link) and marked `data-space-named`:
      * the browser follows such an address itself, with no header, and a
@@ -350,11 +376,14 @@
         // The tab was in another space than the one this page was rendered
         // for (a reload, or a link with no space): load the page for the
         // tab's space, so what the server drew and what the page asks agree.
-        var current = new URL(win.location.href);
-        if (tabSpace && pageSpace && tabSpace !== pageSpace && !current.searchParams.has(QUERY)) {
-            current.searchParams.set(QUERY, tabSpace);
-            win.location.replace(current.toString());
-            return;
+        var named = false;
+        try { named = new URL(win.location.href).searchParams.has(QUERY); } catch (e) { named = true; }
+        if (validId(tabSpace) && pageSpace && tabSpace !== pageSpace && !named) {
+            var back = spacePath(win.location.href, origin, tabSpace);
+            if (back) {
+                win.location.replace(back);
+                return;
+            }
         }
         if (enforced && pageSpace) remember(storage, account, pageSpace);
 
@@ -421,32 +450,30 @@
             newPrivateChat: function () {
                 var own = state.personal;
                 if (!enforced || !own || !validId(own.id)) return;
+                var next = spacePath('/chat', origin, own.id, { 'new': '1' });
+                if (!next) return;
                 invalidateSessions();
                 remember(storage, account, own.id);
-                var next = new URL('/chat', origin + '/');
-                next.searchParams.set('new', '1');
-                next.searchParams.set(QUERY, own.id);
-                win.location.assign(next.toString());
+                win.location.assign(next);
             },
             /** Open a chat of another space of the person's (a chat they just
              * moved there, S2-12): the tab moves to that space with it. */
             openChat: function (id, sessionId) {
                 if (!enforced || !validId(id) || !sessionId) return;
+                var next = spacePath('/chat', origin, id, { s: sessionId });
+                if (!next) return;
                 invalidateSessions();
                 remember(storage, account, id);
-                var next = new URL('/chat', origin + '/');
-                next.searchParams.set('s', String(sessionId));
-                next.searchParams.set(QUERY, id);
-                win.location.assign(next.toString());
+                win.location.assign(next);
             },
             /** Switch this tab to another space: the page loads again for it. */
             switchTo: function (id) {
                 if (!enforced || !validId(id) || id === state.id) return;
+                var next = spacePath(win.location.href, origin, id);
+                if (!next) return;
                 invalidateSessions();
                 remember(storage, account, id);
-                var next = new URL(win.location.href);
-                next.searchParams.set(QUERY, id);
-                win.location.assign(next.toString());
+                win.location.assign(next);
             },
         };
 
@@ -471,6 +498,7 @@
         storageKey: storageKey,
         sameOrigin: sameOrigin,
         withSpace: withSpace,
+        spacePath: spacePath,
         nameLinks: nameLinks,
         wrapFetch: wrapFetch,
         wrapUrlConstructor: wrapUrlConstructor,

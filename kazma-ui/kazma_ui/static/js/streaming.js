@@ -509,13 +509,33 @@ var KazmaStream = (function() {
       return '<span aria-hidden="true">' + glyph + '</span>';
     }
 
+    // *text* without each run from *open* to the next *close* after it; an
+    // opener with no closer after it keeps the rest as it is. One pass of
+    // indexOf: this reads a model's reply, which is outside text, and a
+    // pattern that tried every opener read to the end from each (quadratic
+    // on a reply of 50,000 "<" with no ">"; Sonar S8786, §66).
+    function dropRuns(text, open, close) {
+      var out = '';
+      var at = 0;
+      while (at < text.length) {
+        var start = text.indexOf(open, at);
+        if (start < 0) break;
+        var end = text.indexOf(close, start + 1);
+        if (end < 0) break;
+        out += text.slice(at, start);
+        at = end + 1;
+      }
+      return out + text.slice(at);
+    }
+
     // Text the first pass escaped, as text again (it is escaped once more
-    // where it is written): no tag, and no stashed code span's token, which
-    // would come back as markup inside an attribute.
+    // where it is written): no tag, and no stashed code span's token (it
+    // opens and closes with U+0000), which would come back as markup
+    // inside an attribute.
     function unesc(html) {
-      return String(html).replace(/<[^>]*>/g, '').replace(/\x00[^\x00]*\x00/g, '')
-        .replace(/&lt;/g, '<').replace(/&gt;/g, '>')
-        .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+      var text = dropRuns(dropRuns(String(html), '<', '>'), '\u0000', '\u0000');
+      return text.split('&lt;').join('<').split('&gt;').join('>').split('&quot;').join('"')
+        .split('&#39;').join("'").split('&amp;').join('&');
     }
 
     // ── A file Kazma shared into this chat (kazma_core.chat_files) ──
