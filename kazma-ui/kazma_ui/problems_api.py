@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse
 from kazma_ui.rate_limit import rate_limit
 from kazma_ui.same_origin import verify_same_origin
 
-__all__ = ["create_problems_router"]
+__all__ = ["create_problems_router", "word_problem"]
 
 _ID = re.compile(r"^[0-9a-f]{16}$")
 
@@ -71,6 +71,16 @@ def _word_advisory(problem: dict, lang: str) -> None:
     problem["names"] = []  # said in the sentence
 
 
+def word_problem(problem: dict, lang: str) -> None:
+    """One open problem in *lang*, as the Dashboard shows it: its reason,
+    its counted title and an advisory's state. The one answer for the
+    Dashboard's card and the Kazma Guide's open-problems check
+    (``guide.checks``). Pure: the catalog only."""
+    _word_reason(problem, lang)
+    _word_title(problem, lang)
+    _word_advisory(problem, lang)
+
+
 def create_problems_router() -> APIRouter:
     router = APIRouter()
 
@@ -82,9 +92,7 @@ def create_problems_router() -> APIRouter:
         lang = current_language()
         data = await asyncio.to_thread(open_problems, lang, include_hidden=bool(hidden))
         for problem in data.get("problems") or []:
-            _word_reason(problem, lang)
-            _word_title(problem, lang)
-            _word_advisory(problem, lang)
+            word_problem(problem, lang)
         return JSONResponse({"ok": True, **data})
 
     async def _decide(request: Request, problem_id: str, how: str) -> JSONResponse:

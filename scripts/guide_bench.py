@@ -87,6 +87,7 @@ def set_problems() -> list[str]:
 def catalog_problems_here() -> list[str]:
     """The catalog validator against what a script can read without the web
     app (the words in both languages, the checks, docs ids, alerts, parts)."""
+    from kazma_core.atomic_files import read_shared_text
     from kazma_core.guide.checks import CHECKS
     from kazma_core.guide.topics import TOPICS, CatalogSources, catalog_problems
     from kazma_core.install_components import COMPONENTS
@@ -95,7 +96,7 @@ def catalog_problems_here() -> list[str]:
     sys.path.insert(0, str(REPO / "kazma-ui"))
     from kazma_ui.i18n.catalog import merged
 
-    pages = json.loads((REPO / "docs" / "website-pages.json").read_text(encoding="utf-8"))["pages"]
+    pages = json.loads(read_shared_text(REPO / "docs" / "website-pages.json"))["pages"]
     sources = CatalogSources(translations=merged(), checks={n: s.codes for n, s in CHECKS.items()},
                              docs={p["site"] for p in pages if p.get("site")}, alerts={e.key for e in CATALOG},
                              parts=[c.id for c in COMPONENTS])
@@ -453,7 +454,7 @@ def _cmd_run(names: list[str], as_json: bool) -> int:
             entry["judging_half"] = summarize([r for r, q in zip(rows, questions) if half(q) == "judge"])
         report[name] = entry
     if as_json:
-        print(json.dumps(report, ensure_ascii=False, indent=1))
+        print(json.dumps(report, ensure_ascii=True, indent=1))  # any console encoding reads ASCII
         return 0
     for name, entry in report.items():
         loo = entry["leave_one_out"]["styles"]

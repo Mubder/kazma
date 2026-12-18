@@ -1235,7 +1235,7 @@ def test_the_inventory_sees_a_check_remove_a_file(monkeypatch, tmp_path, watched
     was exempt)."""
     from kazma_core import paths
 
-    monkeypatch.setattr(paths, "data_dir", lambda: tmp_path)
+    monkeypatch.setattr(paths, "data_dir", lambda **_: tmp_path)
     monkeypatch.setattr(paths, "user_home", lambda: tmp_path)
     base, victim = tmp_path / "notes", tmp_path / "notes-shm"
     base.write_bytes(b"ordinary file")

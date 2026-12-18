@@ -5,7 +5,8 @@ Every sentence comes from the interface catalog's ``guide`` slice
 model and never from the person's question. A text names a page or button
 as ``{label:<catalog key>}`` (one wording for it everywhere) and a typed
 value as ``{slot}``: a port, a model, a count, a part's name, filled only
-from a check's typed fields. In Arabic a value is isolated by its own
+from a check's typed fields, or in an answer from the code that owns the
+value (:func:`_answer_slots`). In Arabic a value is isolated by its own
 direction (U+2068 ... U+2069), so a model name or a port reads left to
 right inside a right-to-left sentence.
 
@@ -136,12 +137,21 @@ def _actions(tp: Topic, lang: str, *, admin: bool) -> tuple[dict[str, str], ...]
                  for a in tp.actions if admin or not a.admin)
 
 
+def _answer_slots() -> dict[str, Any]:
+    """The typed values a topic's reviewed answer may name, from the code
+    that owns them: Kazma's default port (``kazma_core.server_port``), never
+    a number written into the catalog (``tests/test_server_port.py``)."""
+    from kazma_core.server_port import DEFAULT_PORT
+
+    return {"port": DEFAULT_PORT}
+
+
 def topic_reply(topic_id: str, lang: str, *, admin: bool, results: Iterable[CheckResult] = ()) -> Reply:
     """A topic's reply: its reviewed answer, each check result's line, the
     actions the reader may take, and, for a member reading an install
     topic, who can act."""
     tp = topic(topic_id)
-    lines = [render(tp.answer, lang)]
+    lines = [render(tp.answer, lang, _answer_slots())]
     shown = []
     for result in results:
         shown.append({"check": result.check, "code": result.code, "status": result.status,

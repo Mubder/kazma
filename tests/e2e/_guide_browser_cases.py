@@ -172,7 +172,8 @@ def test_the_menu_is_the_whole_panel_while_questions_are_not_understood(stubbed,
             _arrive(page, h.base)
             _open_help(page)
             panel = page.locator("#guide-panel")
-            assert not panel.locator("#guide-question").is_visible(), "no question box"
+            # No question box: waited for, as the panel draws the topics' reply.
+            panel.locator("#guide-question").wait_for(state="hidden", timeout=10000)
             assert "memory is off" in panel.locator(".guide-reply").inner_text()
             panel.locator(".guide-menu button.guide-topic[data-topic='memory.forget']").click()
             panel.locator("#guide-answer-title").wait_for(state="visible")

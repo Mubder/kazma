@@ -246,6 +246,32 @@ def _answer(topic_id: str, lang: str) -> str:
     return topic_reply(topic_id, lang, admin=True).lines[0]
 
 
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_the_change_port_answer_names_the_port_server_port_owns(monkeypatch, lang) -> None:
+    """Kazma's default port comes from ``kazma_core.server_port``, never a
+    number written into the catalog (``tests/test_server_port.py``)."""
+    from kazma_core import server_port
+
+    assert str(server_port.DEFAULT_PORT) in _answer("problems.change_port", lang)
+    monkeypatch.setattr(server_port, "DEFAULT_PORT", 9191)
+    words = _answer("problems.change_port", lang)
+    assert "9191" in words and "9090" not in words
+
+
+_UNFILLED = re.compile(r"\{[a-z_]+\}")
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_every_answer_fills_every_value_it_names(lang) -> None:
+    from kazma_core.guide.answers import render
+
+    for each in tp.TOPICS:
+        words = _answer(each.id, lang)
+        assert not _UNFILLED.search(words), (each.id, words)
+    # Control: the same answer rendered with no values keeps its {port}.
+    assert _UNFILLED.search(render(tp.topic("problems.change_port").answer, lang))
+
+
 @pytest.mark.parametrize("lang, legacy, modern", [("en", ".doc", ".docx"), ("ar", "DOC", "DOCX")])
 def test_the_office_answer_names_which_files_need_libreoffice(monkeypatch, lang, legacy, modern) -> None:
     """L5: "Word, Excel and PowerPoint files need LibreOffice", while

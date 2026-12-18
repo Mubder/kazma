@@ -864,11 +864,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "حين يشغل برنامج آخر منفذ كاظمه.",
     },
     "guide.problems.change_port.answer": {
-        "en": "Kazma's page listens on one port of this computer, 9090 unless another was chosen. The port command "
+        "en": "Kazma's page listens on one port of this computer, {port} unless another was chosen. The port command "
               "below says which port Kazma uses; with --check and a number it says whether that port can be "
               "used, without changing anything, and with a number alone it keeps that port and reloads Kazma once "
               "no chat is running. It stops no other program.",
-        "ar": "تعمل صفحة كاظمه على منفذ واحد في هذا الجهاز، هو 9090 ما لم يُختر غيره. ويعرض أمر المنفذ أدناه "
+        "ar": "تعمل صفحة كاظمه على منفذ واحد في هذا الجهاز، هو {port} ما لم يُختر غيره. ويعرض أمر المنفذ أدناه "
               "المنفذ الذي تستخدمه كاظمه، ومع الخيار --check ورقم يبيّن هل يصلح ذلك المنفذ دون أن يغيّر شيئًا، ومع "
               "رقم وحده يحفظ ذلك المنفذ ويعيد تحميل كاظمه حين لا تجري محادثة. ولا يوقف أي برنامج آخر.",
     },

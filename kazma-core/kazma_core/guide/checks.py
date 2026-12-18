@@ -318,9 +318,10 @@ def _chat_apps(name: str, ctx: CheckContext) -> CheckResult:
 def _open_problems(name: str, ctx: CheckContext) -> CheckResult:
     from kazma_core.observability.open_problems import open_problems
 
+    lang = "ar" if ctx.language == "ar" else "en"
     # Passive: the observer's last summary, never a request (the Guide
     # review, H5); an unread source is named, never "none".
-    found = open_problems("ar" if ctx.language == "ar" else "en", passive=True)
+    found = open_problems(lang, passive=True)
     problems = found.get("problems") if isinstance(found, Mapping) else None
     unreadable = found.get("unreadable") if isinstance(found, Mapping) else None
     if not isinstance(problems, list) or not isinstance(unreadable, list):
@@ -329,10 +330,28 @@ def _open_problems(name: str, ctx: CheckContext) -> CheckResult:
         # Titles are the sources' own words: shown as data, in the answer's
         # language where the source gives it.
         return _result(name, "OPEN_PROBLEMS", "problem", count=len(problems),
-                       titles=[str(p.get("title") or "") if isinstance(p, Mapping) else "" for p in problems[:5]])
+                       titles=[_problem_title(p, lang) for p in problems[:5]])
     if unreadable:
         return _inconclusive(name, ", ".join(str(u) for u in unreadable))
     return _result(name, "NONE_OPEN", "ok")
+
+
+def _problem_title(problem: Any, lang: str) -> str:
+    """One open problem's title as the Dashboard words it
+    (``problems_api.word_problem``, one answer for both): its counted title
+    in *lang*, and beside an advisory no release fixes yet what the
+    Dashboard says of it -- no fixed version released yet, the installed
+    version and what Kazma does meanwhile
+    (``tests/test_advisory_without_a_fix_says_so.py``). Pure."""
+    if not isinstance(problem, Mapping):
+        return ""
+    from kazma_ui.problems_api import word_problem
+
+    shown = dict(problem)
+    word_problem(shown, lang)
+    title = str(shown.get("title") or "")
+    said = str(shown.get("todo") or "") if shown.get("source") == "advisory" else ""
+    return f"{title} ({said})" if said else title
 
 
 def _database(name: str, ctx: CheckContext) -> CheckResult:
