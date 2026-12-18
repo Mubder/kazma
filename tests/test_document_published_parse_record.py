@@ -343,12 +343,12 @@ def test_an_unreadable_queue_is_said_as_unavailable(svc, monkeypatch):
 
 
 def test_a_ready_row_is_immutable_but_for_its_record_written_once(svc):
-    from kazma_core.documents.jobs import _JOB_COLUMNS, PUBLICATION_COLUMNS
+    from kazma_core.documents.jobs import _JOB_COLUMNS, SETTLEMENT_COLUMNS
 
     with svc.jobs._lock:
         columns = {row[1] for row in svc.jobs._conn.execute("PRAGMA table_info(document_jobs)")}
-    # The terminal trigger names every column but the record's.
-    assert columns == set(_JOB_COLUMNS) | set(PUBLICATION_COLUMNS)
+    # The terminal trigger names every column but the settlement's (the record, or why it is unresolved).
+    assert columns == set(_JOB_COLUMNS) | set(SETTLEMENT_COLUMNS)
     _record, job = _queued(svc)
     _run(svc)
     conn = svc.jobs._conn

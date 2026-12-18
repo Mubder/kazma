@@ -25,8 +25,9 @@ import logging
 import math
 import os
 import random
-from collections.abc import Callable
-from contextlib import nullcontext
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -55,6 +56,7 @@ from .jobs import (
     ready_parse_of,
     retried_clause,
     retry_key,
+    unresolved_reason_text,
 )
 from .models import DocumentId, DocumentJobState, JobId, PublishedParse, VersionId, new_job_id
 
@@ -97,6 +99,7 @@ CREATE TABLE IF NOT EXISTS document_jobs (
     updated_at TIMESTAMPTZ NOT NULL,
     published_attempt INTEGER,
     manifest_sha256 TEXT NOT NULL DEFAULT '',
+    unresolved_reason TEXT NOT NULL DEFAULT '',
     CONSTRAINT document_jobs_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
 
@@ -129,7 +132,20 @@ ALTER TABLE document_jobs ADD COLUMN IF NOT EXISTS request_digest TEXT NOT NULL 
 ALTER TABLE document_jobs ADD COLUMN IF NOT EXISTS force_ocr BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE document_jobs ADD COLUMN IF NOT EXISTS published_attempt INTEGER;
 ALTER TABLE document_jobs ADD COLUMN IF NOT EXISTS manifest_sha256 TEXT NOT NULL DEFAULT '';
+ALTER TABLE document_jobs ADD COLUMN IF NOT EXISTS unresolved_reason TEXT NOT NULL DEFAULT '';
 """
+
+#: How long a publication waits for another process's publication of the
+#: same document (``publication_guard``) before it is left for the next read.
+_PUBLICATION_LOCK_TIMEOUT = "30s"
+#: At most this many publications of one process hold a connection for their
+#: lock at once, so the reads they make inside it always find one in the pool.
+_GUARDS = threading.BoundedSemaphore(2)
+_HELD = threading.local()
+#: Why the statements inside a publication guard may check out a connection
+#: of the space while the guard holds one (``row_security.space_inside_a_space``).
+_GUARD_HOLDS_NO_ROW_LOCK = ("a document publication guard's transaction holds only its advisory lock, which "
+                            "no statement inside the guard waits for")
 
 _CLAIMABLE = ("ready_to_parse", "ocr_required")
 
@@ -177,6 +193,7 @@ def _row_to_record(row: dict[str, Any]) -> DocumentJobRecord:
         # As stored: read through ``jobs.publication_of``, never converted here.
         published_attempt=row.get("published_attempt"),
         manifest_sha256=row.get("manifest_sha256", ""),
+        unresolved_reason=row.get("unresolved_reason") or "",
     )
 
 
@@ -436,7 +453,7 @@ class PostgresDocumentJobRepository:
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    SELECT id, attempt, published_attempt, manifest_sha256,
+                    SELECT id, attempt, published_attempt, manifest_sha256, unresolved_reason,
                            (SELECT COUNT(*) FROM document_jobs r
                             WHERE r.tenant_id = j.tenant_id AND r.document_id = j.document_id
                               AND r.version_id = j.version_id AND r.state = 'ready') AS ready_jobs
@@ -465,20 +482,77 @@ class PostgresDocumentJobRepository:
                 cur.execute(
                     "UPDATE document_jobs SET published_attempt = %s, manifest_sha256 = %s "
                     "WHERE tenant_id = %s AND id = %s AND state = 'ready' AND manifest_sha256 = '' "
-                    "AND published_attempt IS NULL",
+                    "AND published_attempt IS NULL AND unresolved_reason = ''",
                     (publication.attempt, str(publication.sha256), tenant, str(JobId(job_id))),
                 )
                 done = cur.rowcount == 1
             conn.commit()
         return done
 
+    def mark_unresolved(self, *, tenant_id: str, job_id: JobId | str, reason: str) -> bool:
+        """Settle a ready job with no record and no reason as unresolved, and
+        store why, once (the SQLite store's twin; recheck 6, B2)."""
+        tenant = _required(tenant_id, "tenant_id")
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE document_jobs SET unresolved_reason = %s "
+                    "WHERE tenant_id = %s AND id = %s AND state = 'ready' AND manifest_sha256 = '' "
+                    "AND published_attempt IS NULL AND unresolved_reason = ''",
+                    (unresolved_reason_text(reason), tenant, str(JobId(job_id))),
+                )
+                done = cur.rowcount == 1
+            conn.commit()
+        return done
+
+    @contextmanager
+    def publication_guard(self, *, tenant_id: str, document_id: DocumentId | str) -> Iterator[None]:
+        """Hold the document's publication lock IN THE DATABASE (recheck 6,
+        A3): a transaction-scoped advisory lock, so the re-read of a version's
+        record and the move of its manifest are one step across every process
+        on this database -- a replica that rechecked, then paused, can no
+        longer move an older job's parse over the one a newer job published
+        meanwhile. Released with its transaction (and when its connection
+        dies with its process). A wait past :data:`_PUBLICATION_LOCK_TIMEOUT`
+        raises (a store error): the publication is left for the next read.
+        Taken once per thread: a guard held already is not taken again.
+
+        The statements inside (the record re-read and written, the version's
+        source looked up) check out their own connections of the same space
+        while this one is held: declared safe (``row_security.
+        space_inside_a_space``), since this transaction holds no lock but the
+        advisory one, which none of them waits for."""
+        from kazma_core.db import row_security
+
+        tenant = _required(tenant_id, "tenant_id")
+        key = f"kazma.documents.publication\x1f{tenant}\x1f{DocumentId(document_id)}"
+        held: set[str] = getattr(_HELD, "keys", None) or set()
+        _HELD.keys = held
+        if key in held:
+            yield
+            return
+        with _GUARDS, self._pool.connection() as conn:
+            try:
+                with conn.cursor() as cur:
+                    cur.execute(f"SET LOCAL lock_timeout = '{_PUBLICATION_LOCK_TIMEOUT}'")
+                    cur.execute("SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(%s, 0::bigint))",
+                                (key,))
+                held.add(key)
+                try:
+                    with row_security.space_inside_a_space(_GUARD_HOLDS_NO_ROW_LOCK):
+                        yield
+                finally:
+                    held.discard(key)
+            finally:
+                conn.rollback()  # the lock goes with the transaction
+
     @install_statements("every space's ready jobs an older build made, for their record")
     def unsettled_ready_jobs(
-        self, *, limit: int = 500, after: tuple[str, str] | None = None,
+        self, *, limit: int = 500, after: tuple[Any, Any] | None = None,
     ) -> JobPage:
         """Each version's authoritative job whose record is not whole, a page
         at a time by the raw ``(id, tenant_id)`` after *after* (the SQLite
-        store's twin)."""
+        store's twin; both columns are text here)."""
         bound, params = ("", ()) if after is None else (
             " AND (j.id, j.tenant_id) > (%s, %s)", (str(after[0]), str(after[1])))
         size = max(1, min(int(limit), 5000))
@@ -486,7 +560,7 @@ class PostgresDocumentJobRepository:
             with conn.cursor() as cur:
                 cur.execute(
                     "SELECT j.* FROM document_jobs j WHERE j.state = 'ready'"
-                    " AND NOT (j.manifest_sha256 ~ '^[0-9a-f]{64}$'"
+                    " AND NOT (j.manifest_sha256 ~ '^[0-9a-f]{64}$' AND j.unresolved_reason = ''"
                     " AND (j.published_attempt IS NULL OR j.published_attempt >= 0))"
                     " AND NOT EXISTS (SELECT 1 FROM document_jobs n"
                     " WHERE n.tenant_id = j.tenant_id AND n.document_id = j.document_id"
