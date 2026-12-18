@@ -23,14 +23,13 @@ class Shell(KazmaTUI):
     def compose(self):
         yield ChatPanel()
 
-    def on_mount(self):
-        self.theme_manager.apply_theme(self)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("case", ["removed", "expired", "escape", "other", "danger", "deny", "approve", "timeout"])
 async def test_live_card_only(case, monkeypatch, tmp_path):
     monkeypatch.setattr("kazma_core.paths.preferences_path", lambda: tmp_path / "prefs.json")
+    monkeypatch.setattr(KazmaTUI, "on_mount", lambda self: self.theme_manager.apply_theme(self))
     sid = new_session_id()
     turn = Turn(sid)
     data = {"thread_id": sid, "interrupt_id": "g"}
