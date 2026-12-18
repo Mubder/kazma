@@ -2631,6 +2631,26 @@ def _knowledge_off_now(asker: str | None) -> str:
         return "Accounts cannot be read right now; the crawl waits for a Resume."
 
 
+async def _crawl_frontier(checkpoint, store: Any, library_id: str, seed_url: str, scope_mode: str,
+                          saved: dict, pages: list[str], page_cap: int) -> tuple[list[str], set[str]]:
+    """The pages this run of :func:`_ingest_site_impl` walks, and those of
+    them already settled.
+
+    A fresh discovery is recorded in the journal first
+    (:func:`_new_frontier`), without the pages the job already holds."""
+    if not saved['discovered']:
+        seen = {page['url'] for page in saved['pages']}
+        pages = await _new_frontier(checkpoint, store, library_id, seed_url, scope_mode,
+                                    [url for url in pages if url not in seen],
+                                    page_cap, refresh=not seen and saved.get('kind') == 'refresh')
+    # History remains in the same job for counts, redirects and duplicate
+    # text. A resume or continuation never claims a settled page again.
+    settled = {page['url'] for page in saved['pages'] if page['status'] != 'pending'}
+    if not saved['discovered'] and settled:
+        pages = [page['url'] for page in saved['pages']] + pages
+    return pages, settled
+
+
 async def _ingest_site_impl(
     library_id: str,
     seed_url: str,
@@ -2740,16 +2760,8 @@ async def _ingest_site_impl(
 
     index = await call(_knowledge_index)
     store = await call(_knowledge_store)
-    if not saved['discovered']:
-        seen = {page['url'] for page in saved['pages']}
-        pages = await _new_frontier(checkpoint, store, library_id, seed_url, scope_mode,
-                                    [url for url in pages if url not in seen],
-                                    page_cap, refresh=not seen and saved.get('kind') == 'refresh')
-    # History remains in the same job for counts, redirects and duplicate
-    # text. A resume or continuation never claims a settled page again.
-    settled = {page['url'] for page in saved['pages'] if page['status'] != 'pending'}
-    if not saved['discovered'] and settled:
-        pages = [page['url'] for page in saved['pages']] + pages
+    pages, settled = await _crawl_frontier(checkpoint, store, library_id, seed_url, scope_mode,
+                                           saved, pages, page_cap)
     result.pages_discovered = len(pages)
     yield ProgressUpdate(
         phase="discover", discovered=len(pages), started_at=started,

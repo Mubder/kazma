@@ -780,6 +780,70 @@ def _save_tail(row, urls):
         row.update(page_capped=True, pages_left=len(urls) + len(queue), remainder=_pack_list([urls, queue, known]))
 
 
+def _evict_for_room(jobs, job_id, row, now):
+    """Evict finished jobs from *jobs* (in place) until *job_id* fits, or
+    refuse it. Part of :func:`start`'s change: it runs inside the one
+    revision-checked :func:`_mutate`.
+
+    Retain a bounded number of outcomes, by count AND bytes, never an
+    active job and never one waiting for Resume: room is kept for this
+    job to grow to its full budget, or the job is refused."""
+    old = sorted((key for key, other in jobs.items() if other['status'] in _TERMINAL and key != job_id
+                  and not _waits_for_resume(other, now)),
+        key=lambda key: jobs[key]['updated_at'])
+    while old:
+        need = _terminal_bytes_to_free(jobs, job_id)
+        if need <= 0 and (row is not None or len(jobs) < _MAX_JOBS):
+            break
+        # Keep small jobs when evicting one older large job is enough.
+        victim = max(old, key=lambda key: min(need, _job_bytes(jobs[key])))
+        old.remove(victim)
+        del jobs[victim]
+    if (row is None and len(jobs) >= _MAX_JOBS) or _terminal_bytes_to_free(jobs, job_id) > 0:
+        raise AcquisitionError(FetchErrorCode.LIMIT,
+            'The crawl journal is full of running work and stopped crawls waiting for Resume; resume or '
+            'remove one (kazma acquisition purge-finished --include-interrupted), or retry after a job '
+            'finishes.', transient=True)
+
+
+def _new_row(job_id, library, seed, policy, now, *, asker, space, own_keys):
+    """A new job's journal row, before :func:`start` claims it."""
+    row = dict(job_id=job_id, library_id=library, seed=seed, policy=policy, pages=[], discovered=False,
+        created_at=now, fetched=0, failed=0, ingested=0, skipped=0, pages_unchanged=0, progress={})
+    if asker:
+        # Who started it (Spaces S2-11): a resume after a restart
+        # runs as them and is held to their features.
+        row['asker'] = asker
+    if space:
+        # Whose share it runs in (S2-08).
+        row['space'] = space
+    if own_keys:
+        # Started in a turn past its person's daily limit (S2-04): a
+        # resume after a restart is held to the same rule
+        # (kb_api.resume_job binds it), never the install's paid keys.
+        row['own_keys_only'] = True
+    return row
+
+
+def _reopen_knowledge_row(row):
+    """Clear a resumed Knowledge crawl's stop, in place, before
+    :func:`start` claims it again."""
+    if row.get('interrupted_by') == 'site_refusing':
+        # The owner's Resume of a crawl the refusing site stopped
+        # asks the site again from a clean run. Any other resume
+        # keeps the run it stopped with, and the retries it spent.
+        row.pop('refusal_streak', None)
+    row.pop('interrupted_by', None)
+    row.pop('refusal', None)  # the site is asked again (a refusing site stopped it)
+    row.pop('notes', None)  # the resumed crawl's own, written when it ends (crawl_verdict)
+    # A Knowledge page's effect is idempotent (one transaction per
+    # page, KB-E02): an explicit resume replays the pages a crash
+    # left uncertain.
+    for page in row['pages']:
+        if page['status'] == 'ambiguous':
+            page.update(status='pending', receipt=None, error='')
+
+
 def start(library, seed, policy, *, job_id=None, resume=False, kind=None, after=None, hold_generation=None):
     from kazma_core.web_acquire.policy import acquisition_policy
     policy = dict(policy, browser_network=acquisition_policy().browser_network)
@@ -832,56 +896,12 @@ def start(library, seed, policy, *, job_id=None, resume=False, kind=None, after=
                 other['status'] == 'running' and other['library_id'] == library
                 and other.get('kind', 'site') in _KB_KINDS and key != job_id for key, other in jobs.items()):
             raise CrawlLibraryBusy(library)
-        # Retain a bounded number of outcomes, by count AND bytes, never an
-        # active job and never one waiting for Resume: room is kept for this
-        # job to grow to its full budget, or the job is refused.
-        old = sorted((key for key, other in jobs.items() if other['status'] in _TERMINAL and key != job_id
-                      and not _waits_for_resume(other, now)),
-            key=lambda key: jobs[key]['updated_at'])
-        while old:
-            need = _terminal_bytes_to_free(jobs, job_id)
-            if need <= 0 and (row is not None or len(jobs) < _MAX_JOBS):
-                break
-            # Keep small jobs when evicting one older large job is enough.
-            victim = max(old, key=lambda key: min(need, _job_bytes(jobs[key])))
-            old.remove(victim)
-            del jobs[victim]
-        if (row is None and len(jobs) >= _MAX_JOBS) or _terminal_bytes_to_free(jobs, job_id) > 0:
-            raise AcquisitionError(FetchErrorCode.LIMIT,
-                'The crawl journal is full of running work and stopped crawls waiting for Resume; resume or '
-                'remove one (kazma acquisition purge-finished --include-interrupted), or retry after a job '
-                'finishes.', transient=True)
+        _evict_for_room(jobs, job_id, row, now)
         if row is None:
-            row = dict(job_id=job_id, library_id=library, seed=seed, policy=policy, pages=[], discovered=False,
-                created_at=now, fetched=0, failed=0, ingested=0, skipped=0, pages_unchanged=0, progress={})
-            if asker:
-                # Who started it (Spaces S2-11): a resume after a restart
-                # runs as them and is held to their features.
-                row['asker'] = asker
-            if space:
-                # Whose share it runs in (S2-08).
-                row['space'] = space
-            if own_keys:
-                # Started in a turn past its person's daily limit (S2-04): a
-                # resume after a restart is held to the same rule
-                # (kb_api.resume_job binds it), never the install's paid keys.
-                row['own_keys_only'] = True
+            row = _new_row(job_id, library, seed, policy, now, asker=asker, space=space, own_keys=own_keys)
             jobs[job_id] = row
         elif (row.get('kind', 'site') in _KB_KINDS):
-            if row.get('interrupted_by') == 'site_refusing':
-                # The owner's Resume of a crawl the refusing site stopped
-                # asks the site again from a clean run. Any other resume
-                # keeps the run it stopped with, and the retries it spent.
-                row.pop('refusal_streak', None)
-            row.pop('interrupted_by', None)
-            row.pop('refusal', None)  # the site is asked again (a refusing site stopped it)
-            row.pop('notes', None)  # the resumed crawl's own, written when it ends (crawl_verdict)
-            # A Knowledge page's effect is idempotent (one transaction per
-            # page, KB-E02): an explicit resume replays the pages a crash
-            # left uncertain.
-            for page in row['pages']:
-                if page['status'] == 'ambiguous':
-                    page.update(status='pending', receipt=None, error='')
+            _reopen_knowledge_row(row)
         if kind is not None:
             row['kind'] = kind
         if space and not row.get('space'):
