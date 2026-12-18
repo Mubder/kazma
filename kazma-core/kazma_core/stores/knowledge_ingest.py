@@ -381,7 +381,7 @@ async def _llms_txt_discover(seed: str) -> list[str]:
     return found
 
 
-def _page_priority(seed: str):
+def _page_priority(seed: str, scope_mode: str):
     """Stable tiers within a site's scope, with an unprefixed language of its own."""
     def locale(path):
         first = path.lstrip("/").partition("/")[0]
@@ -397,12 +397,15 @@ def _page_priority(seed: str):
         path = urlparse(url).path
         if locale(path) != language:
             return 3
-        return 1 if path.startswith(prefix) else 2
+        # A tree crawl has already selected one section via _in_scope.
+        # It may span prefixes (e.g. /book/ and /stable/book/). Keep
+        # discovery order there, including across link-walk depths.
+        return 1 if scope_mode == "tree" or path.startswith(prefix) else 2
 
     return rank
 
 
-def _order_urls_seed_first(seed: str, urls: list[str]) -> list[str]:
+def _order_urls_seed_first(seed: str, urls: list[str], scope_mode: str = "domain") -> list[str]:
     """De-dupe by canonical form (seed first). Entries are canonical URLs."""
     seen: set[str] = set()
     ordered: list[str] = []
@@ -414,7 +417,7 @@ def _order_urls_seed_first(seed: str, urls: list[str]) -> list[str]:
             continue
         seen.add(key)
         ordered.append(key)
-    return sorted(ordered, key=_page_priority(seed))
+    return sorted(ordered, key=_page_priority(seed, scope_mode))
 
 
 def _is_sparse_discovery(seed: str, urls: list[str], *, min_others: int = 3) -> bool:
@@ -936,14 +939,15 @@ async def kb_discover_pages(
         if saved.get('discovery') is not None:
             retained = saved['discovery'].get('extra', [])
             resumed = await _bfs_discover(seed, scope_mode, on_progress=on_progress)
-            return _order_urls_seed_first(seed, [url for url in resumed + retained if _in_scope(seed, url, scope_mode)])
+            in_scope = [url for url in resumed + retained if _in_scope(seed, url, scope_mode)]
+            return _order_urls_seed_first(seed, in_scope, scope_mode)
 
     def _scope_and_order(raw: list[str]) -> list[str]:
         in_scope = [
             u for u in raw
             if not _is_infra_url(u) and _in_scope(seed, u, scope_mode)
         ]
-        ordered = _order_urls_seed_first(seed, in_scope)
+        ordered = _order_urls_seed_first(seed, in_scope, scope_mode)
         dropped = max(0, len({_canonical_page_url(u) for u in raw if u}) - len(ordered))
         if dropped >= 10 and len(raw) >= 10 and len(ordered) < 5:
             logger.warning(
@@ -1100,7 +1104,7 @@ async def _bfs_discover(
         queue = deque((url, depth) for url, depth in state['queue'])
         queued, ordered = dict.fromkeys(state['known']), list(state['ordered'])
         visited, limited = state['visited'], state['limited']
-    rank = _page_priority(seed)
+    rank = _page_priority(seed, scope_mode)
     tiers = [deque() for _ in range(4)]
     for node in queue:
         tiers[rank(node[0])].append(node)
@@ -2065,7 +2069,7 @@ async def preview_site(seed_url: str, *, scope: str | None = None) -> dict[str, 
         elif mode == chosen:
             urls = list(dict.fromkeys(pages + report.get("waiting", [])))
         elif raw is not None:
-            urls = _order_urls_seed_first(seed, [url for url in raw if _in_scope(seed, url, mode)])
+            urls = _order_urls_seed_first(seed, [url for url in raw if _in_scope(seed, url, mode)], mode)
         else:
             urls = None
         scopes[word] = None if urls is None else {"pages": len(urls), "sample": urls[:_PREVIEW_SAMPLE]}

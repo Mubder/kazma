@@ -286,6 +286,15 @@ def test_english_docs_survive_an_arabic_first_sitemap(site, limit, expected, mon
         assert all(site["store"].holds_page("docs", url) for url in english)
 
 
+def test_section_keeps_discovery_order_across_prefixes_in_the_same_language():
+    seed = SEED + "book/"
+    translated, versioned, local = SEED + "ar/book/", SEED + "stable/book/", seed + "intro"
+    pages = [translated, versioned, local]
+    assert all(ki._in_scope(seed, page, "tree") for page in pages)
+    assert ki._order_urls_seed_first(seed, pages, "tree") == [seed, versioned, local, translated]
+    assert ki._order_urls_seed_first(seed, pages, "domain") == [seed, local, versioned, translated]
+
+
 def test_section_and_locale_are_stable():
     seed = SEED + "ar/docs/intro"
     pages = [SEED + path for path in ("docs/a", "ar/blog", "fr/docs", "ar/docs/z", "ar/docs/a")]
