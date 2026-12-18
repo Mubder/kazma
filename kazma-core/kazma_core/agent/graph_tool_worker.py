@@ -1948,8 +1948,13 @@ async def tool_worker_node(
             from kazma_core.safety.yolo import yolo_allowed as _yolo_allowed
             from kazma_core.safety.hitl import ALWAYS_HITL_TOOLS as _ALWAYS_HITL
 
+            # A one-time card: what asks every time, a grant or YOLO
+            # included (_always_asks: a git write too, whose card offered a
+            # YOLO window it never honours), takes no standing approval on
+            # any surface (hitl_grants.one_time_only reads this mark).
             _batch_always = any(tc["name"] in _ALWAYS_HITL or str(tc.get("id") or "") in _tainted
                                 or str(tc.get("id") or "") in _repeat or str(tc.get("id") or "") in _unread
+                                or _tc_is_git_write(tc)
                                 for tc in danger_tools)
             try:
                 from kazma_core.tools.code_exec import jail_note_for_tool as _jail_note

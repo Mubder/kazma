@@ -678,3 +678,199 @@ def test_every_reason_is_given_by_the_decision():
     given = {code for code in REASON_CODES if f'"code": "{code}"' in source} | set(FLOOR_REASONS)
     given |= {"already_done", "repeat_unknown"}  # effect_journal.Repeat.note
     assert given == set(REASON_CODES), sorted(set(REASON_CODES) - given)
+
+
+# ── a one-time card offers one-time answers, everywhere ─────────────────────
+#
+# A card whose payload says always_ask (memory that quotes outside text, a
+# possible repeat, a git write, an always-ask tool) takes a one-time approval
+# only. The chat apps offered "Approve for task" on it and took the press:
+# a poisoned memory could lead the person to grant the tool for the rest of
+# the task. The buttons and every grant route ask one decision
+# (``hitl_grants.one_time_only`` with the live card).
+
+PLATFORMS = ["telegram", "discord", "slack", "whatsapp"]
+
+
+def _taint_card(monkeypatch) -> dict:
+    card = _card_for("outside_memory", monkeypatch)
+    assert card["always_ask"] is True
+    return {**card, "interrupt_id": "g1"}
+
+
+def _risk_card(monkeypatch) -> dict:
+    card = _card_for("risk_tier", monkeypatch)
+    assert card["always_ask"] is False
+    return {**card, "interrupt_id": "g1"}
+
+
+def _markup(card: dict, platform: str) -> str:
+    from kazma_gateway.agent_handler.hitl import _build_approval_prompt
+
+    out = _build_approval_prompt(card, "t", platform=platform)
+    return json.dumps(out["markup"], ensure_ascii=False, default=str)
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_a_chat_app_card_for_a_tainted_call_offers_no_grant(worker, monkeypatch, platform):
+    markup = _markup(_taint_card(monkeypatch), platform)
+    assert "approve_task" not in markup, markup
+    assert "hitl:approve:t~g1" in markup and "hitl:deny:t~g1" in markup, markup
+
+
+@pytest.mark.parametrize("platform", PLATFORMS)
+def test_control_an_ordinary_card_still_offers_the_grant(worker, monkeypatch, platform):
+    markup = _markup(_risk_card(monkeypatch), platform)
+    assert "hitl:approve_task:t~g1" in markup, markup
+
+
+def test_a_one_time_card_says_its_reason_not_asks_every_time(worker, monkeypatch):
+    """The chat apps' "asks you every time" is an always-ask tool's line: a
+    tainted card says its own reason, and the image tool asks only now."""
+    from kazma_gateway.agent_handler.hitl import _build_approval_prompt
+
+    text = _build_approval_prompt(_taint_card(monkeypatch), "t", platform="telegram")["text"]
+    assert NOTE_TEXT["outside_memory"]["en"] in text and NOTE_TEXT["always_ask"]["en"] not in text
+
+
+def test_the_one_decision_reads_the_live_card():
+    from kazma_core.safety.hitl_grants import one_time_only
+
+    tools = [{"name": "generate_image"}, {"name": "file_write"}]
+    assert one_time_only(tools, "2 tools", card={"always_ask": True}) == ["generate_image", "file_write"]
+    assert one_time_only(tools, "2 tools", card={"always_ask": False}) == []  # control
+    assert one_time_only(tools, "2 tools") == []
+    assert one_time_only([], "", card={"always_ask": True}) == [""]  # never empty: no YOLO either
+    assert one_time_only([{"name": "x_post"}], "x_post") == ["x_post"]  # the always-ask tools, as before
+
+
+async def _press(card: dict, action: str, monkeypatch):
+    """A chat app's press (a button, or a typed ``/hitl approve_task``) on a
+    live card, through the gateway's handler; recording the decision stops it."""
+    from unittest.mock import AsyncMock
+    from types import SimpleNamespace
+
+    import kazma_ui.hitl_decision as decisions
+    from kazma_core.sessions.directory import record_thread_owner
+    from kazma_gateway.agent_handler.hitl import _handle_hitl_resume
+    from kazma_gateway.gateway import IncomingMessage
+
+    recorder = AsyncMock(side_effect=RuntimeError("stop after recording"))
+    monkeypatch.setattr(decisions, "record_gate_decision", recorder)
+    interrupt = SimpleNamespace(id="gate-1", value={**card, "interrupt_id": "gate-1"})
+    graph = SimpleNamespace(
+        aget_state=AsyncMock(return_value=SimpleNamespace(
+            next=("tool_worker",), tasks=[SimpleNamespace(interrupts=[interrupt])])),
+        ainvoke=AsyncMock(),
+    )
+    store = SimpleNamespace(get=AsyncMock(return_value={"sender_id": "user"}))
+    manager = SimpleNamespace(send=AsyncMock())
+    monkeypatch.setenv("KAZMA_GATEWAY_ADMINS", "telegram:user")
+    record_thread_owner("thread", "telegram:user")
+    message = IncomingMessage("telegram", "user", f"/hitl {action} thread~gate-1",
+                              context_metadata={"chat_id": 123, "callback_query_id": "button"})
+    assert await _handle_hitl_resume(message, graph, {}, "thread", store, manager)
+    return recorder, graph, manager
+
+
+def test_a_grant_press_on_a_tainted_card_is_refused_and_grants_nothing(worker, monkeypatch):
+    from kazma_core.safety.task_grants import has_task_grant
+
+    card = _taint_card(monkeypatch)
+    recorder, graph, manager = asyncio.run(_press(card, "approve_task", monkeypatch))
+    recorder.assert_not_awaited()
+    graph.ainvoke.assert_not_awaited()
+    assert "Nothing was approved" in manager.send.call_args.args[0].text
+    assert has_task_grant("thread") is False
+
+
+def test_control_a_grant_press_on_an_ordinary_card_reaches_the_decision(worker, monkeypatch):
+    recorder, _graph, _manager = asyncio.run(_press(_risk_card(monkeypatch), "approve_task", monkeypatch))
+    recorder.assert_awaited()
+
+
+def test_an_approve_once_on_a_tainted_card_reaches_the_decision(worker, monkeypatch):
+    """Control: the one-time answer is still taken."""
+    recorder, _graph, _manager = asyncio.run(_press(_taint_card(monkeypatch), "approve", monkeypatch))
+    recorder.assert_awaited()
+
+
+def _approve_route(card: dict, scope: str) -> tuple[Any, str]:
+    """``POST /api/approve`` with *scope* on a chat paused at *card*, over the
+    real gate registry: the response and the thread."""
+    import secrets
+    import tempfile
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from kazma_core.safety import hitl_gates
+    from kazma_ui import auth
+    from kazma_ui.hitl_gate_bridge import gate_pending_from_payload
+    from kazma_ui.routes_direct import misc
+    from kazma_ui.session_manager import get_session_manager
+    from kazma_ui.sse_chat import _streaming
+    from types import SimpleNamespace
+
+    from tests.test_forget_card_every_surface import _PausedGraph
+
+    thread_id, session_id = f"t{secrets.token_hex(8)}", f"s{secrets.token_hex(8)}"
+    card = {**card, "thread_id": thread_id, "interrupt_id": f"i{secrets.token_hex(6)}"}
+
+    async def _drive(*_a, **_k) -> None:
+        return None
+
+    async def _no_secret() -> str:
+        return ""
+
+    with pytest.MonkeyPatch.context() as patch, tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        patch.setattr(auth, "aget_kazma_secret", _no_secret)
+        patch.setattr(hitl_gates, "_db_path_override", str(Path(tmp) / "hitl_gates.db"))
+        patch.setattr(hitl_gates, "_schema_ready", False)
+        patch.setattr(_streaming, "_drive_graph_to_journal", _drive)
+        store = get_session_manager()
+        session = store.get_or_create(session_id, thread_id=thread_id)
+        session.add_message("user", ASK["en"])
+        store.put(session)
+        asyncio.run(gate_pending_from_payload(card, session_id=session_id))
+        holder = SimpleNamespace(
+            app=FastAPI(), templates=None, agent=None, gateway=None, chat_adapters=None, _init_errors=[],
+            session_store=None, _graph_holder={},
+            _hitl_state={"graph": _PausedGraph(card, card["interrupt_id"]), "checkpointer": object()})
+        holder.app.middleware("http")(auth.create_tenant_middleware())
+        misc.register_misc_routes(holder)
+        with TestClient(holder.app) as client:
+            body = {"action": "approve", "interrupt_id": card["interrupt_id"], "scope": scope,
+                    "tool": card["tool"]}
+            answer = client.post(f"/api/approve/{thread_id}", json=body,
+                                 headers={"x-requested-with": "XMLHttpRequest"})
+            state = hitl_gates.gate_for(card["interrupt_id"])
+            return answer, thread_id, (state.state if state is not None else "missing")
+
+
+@pytest.mark.parametrize("scope", ["tool", "yolo"])
+def test_the_approve_route_refuses_a_grant_on_a_tainted_card(worker, monkeypatch, scope):
+    """A crafted or stale "Allow tool" / YOLO on a one-time card: 409, nothing
+    claimed, nothing granted, the card still waiting for Approve once or Deny."""
+    from kazma_core.safety.hitl_grants import has_tool_grant
+    from kazma_core.safety.yolo import is_yolo_active
+
+    answer, thread, state = _approve_route(_taint_card(monkeypatch), scope)
+    assert answer.status_code == 409 and answer.json()["reason"] == "one_time_only", answer.text
+    assert state == "pending"
+    assert has_tool_grant(thread, "generate_image") is False and is_yolo_active(thread) is False
+
+
+def test_control_the_approve_route_grants_an_ordinary_card(worker, monkeypatch):
+    from kazma_core.safety.hitl_grants import has_tool_grant
+
+    answer, thread, state = _approve_route(_risk_card(monkeypatch), "tool")
+    assert answer.status_code == 200, answer.text
+    assert state != "pending" and has_tool_grant(thread, "git_push_pull") is True
+
+
+def test_a_git_write_card_is_one_time(worker, monkeypatch):
+    """A git write asks every time, YOLO included: its card offered a YOLO
+    window it never honoured. It takes a one-time approval now."""
+    card = _card_for("git_write", monkeypatch)
+    assert card["always_ask"] is True and card["yolo_allowed"] is False
+    assert "approve_task" not in _markup({**card, "interrupt_id": "g1"}, "telegram")

@@ -407,7 +407,8 @@ def _grant_asked_tools(thread_id: str, payload: dict[str, Any], *, actor: str) -
         return []  # a repeat card takes its own answers, never a grant (_decide_once)
     tools = payload.get("tools") if isinstance(payload.get("tools"), list) else []
     tool = str(payload.get("tool") or "")
-    one_time = set(one_time_only(tools, tool))
+    # The card's own word too: a one-time card (always_ask) grants nothing.
+    one_time = set(one_time_only(tools, tool, card=payload))
     granted: list[str] = []
     for name in tools_to_grant(tools, tool):
         if name in one_time:

@@ -142,6 +142,14 @@ card, the Dashboard's approvals panel, the chat apps' messages and the
 terminal UI show it. A reason is its code and at most a host, never a
 memory's words.
 
+**A one-time card takes no grant.** A card whose payload says `always_ask` (an
+always-ask tool, a call after memory that quotes outside text, a possible
+repeat, a git write) offers only Approve once and Deny on every surface, the
+chat apps included. A task, tool or YOLO answer for it -- a stale button, a
+crafted request, a typed `/hitl approve_task` -- is refused before anything is
+recorded, and nothing is granted: `/api/approve`, the chat apps' press and
+`kazma ask` ask one decision, `hitl_grants.one_time_only` with the live card.
+
 Web paints from `_serverGates` / TurnDocument (`chat.js`). `close_turn` keeps the turn **open** while a pending row exists. Absence of a row is an unregistered pending gate (backfill), never an inferred Approved stamp.
 
 The registry keeps no credential. A row holds the call's arguments as an

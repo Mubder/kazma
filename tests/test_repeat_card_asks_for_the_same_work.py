@@ -1348,8 +1348,10 @@ async def test_l5_always_on_a_repeat_card_stores_no_grant_and_asks_again(monkeyp
     assert ask._grant_asked_tools("thread-1", _repeat_payload(), actor="cli-allow-always") == [] and granted == []
     then_once = iter([{"approved": True, "always": True}, {"approved": True}])
     assert await ask._decide_once(lambda p: next(then_once), _repeat_payload(), events.append) == {"approved": True}
-    # Control: an ordinary card's "always" grants its tool for the chat.
-    plain = {k: v for k, v in _repeat_payload().items() if k != "effect_card"}
+    # Control: an ordinary card's "always" grants its tool for the chat. Not
+    # one-time either: a card that says always_ask takes no grant at all
+    # (hitl_grants.one_time_only reads the card, 2026-12-18).
+    plain = {k: v for k, v in _repeat_payload().items() if k not in ("effect_card", "always_ask")}
     assert (await ask._decide_once(lambda p: {"approved": True, "always": True}, plain, events.append))["always"]
     assert ask._grant_asked_tools("thread-1", plain, actor="cli-allow-always") == ["email_send"]
 
