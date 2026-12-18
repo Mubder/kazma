@@ -7416,11 +7416,12 @@
     KS.toast(ti('edit_resend_hint', 'Edit your message and press Enter to resend'), 'info', 2500);
   }
 
+  // Copies go through copy_text.js (clipboard, then the copy command, then
+  // the text shown selected); the check shows only when it was copied.
   function copyMessage(msgEl, btn) {
     var text = msgEl.querySelector('.message-text').textContent;
-    navigator.clipboard.writeText(text).then(function() {
-      KS.toast(ti('copied', 'Copied to clipboard'), 'success', 2000);
-      _flashCopied(btn);
+    window.kazmaCopyText(text, { copied: ti('copied', 'Copied to clipboard') }).then(function(got) {
+      if (got.copied) _flashCopied(btn);
     });
   }
 
@@ -7436,9 +7437,8 @@
       KS.toast(ti('nothing_to_read', 'Nothing to read in this message'), 'info', 2000);
       return;
     }
-    navigator.clipboard.writeText(text).then(function() {
-      KS.toast(ti('copied', 'Copied to clipboard'), 'success', 2000);
-      _flashCopied(btn);
+    window.kazmaCopyText(text, { copied: ti('copied', 'Copied to clipboard') }).then(function(got) {
+      if (got.copied) _flashCopied(btn);
     });
   }
 
@@ -8540,20 +8540,13 @@
     var text = String(sessionId || '');
     var link = window.location.origin + '/chat?s=' + encodeURIComponent(text);
     var payload = text + '\n' + link;
-    var done = function() {
-      if (window.KS && KS.toast) KS.toast(tiFmt('copied_session_id', 'Copied ID — /session {id} on Telegram/Discord', { id: text.slice(-8) }), 'success', 3500);
-    };
-    // No clipboard: show the id in a field the user can copy from.
-    var showForCopy = function() {
-      var label = ti('session_id_label', 'Session ID');
-      if (window.kazmaPrompt) window.kazmaPrompt({ title: label, defaultValue: text });
-      else window.prompt(label, text);
-    };
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(payload).then(done).catch(showForCopy);
-    } else {
-      showForCopy();
-    }
+    // Not copied: the helper's last step shows the id and link selected,
+    // headed "Session ID", to copy by hand.
+    window.kazmaCopyText(payload, {
+      copied: tiFmt('copied_session_id', 'Copied ID — /session {id} on Telegram/Discord', { id: text.slice(-8) }),
+      ms: 3500,
+      title: ti('session_id_label', 'Session ID'),
+    });
   }
 
   async function renameSession(sessionId) {

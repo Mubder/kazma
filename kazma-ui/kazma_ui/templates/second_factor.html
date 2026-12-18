@@ -100,6 +100,7 @@
     <button type="button" class="btn btn-ghost btn-sm" id="factor-sign-out">{{ t('second_factor.sign_out') }}</button>
   </div>
   <script src="/static/js/sign_in_language.js?v={{ js_version() }}"></script>
+  <script src="/static/js/copy_text.js?v={{ js_version() }}"></script>
   <script>
     (function () {
       // A member who must have a second factor sets it up here before
@@ -187,12 +188,20 @@
         document.getElementById('factor-secret').textContent = '';
         show('factor-done');
       });
+      // This page has no catalog: the copy words come with it.
+      var copyWords = {
+        'common.copy.copied': {{ t('common.copy.copied') | tojson }},
+        'common.copy.not_copied': {{ t('common.copy.not_copied') | tojson }},
+        'common.copy.failed': {{ t('common.copy.failed') | tojson }},
+        'common.copy.manual_title': {{ t('common.copy.manual_title') | tojson }},
+        'common.copy.manual_hint': {{ t('common.copy.manual_hint') | tojson }},
+        'common.close': {{ t('common.close') | tojson }}
+      };
       document.getElementById('factor-copy').addEventListener('click', async function (e) {
         var btn = e.currentTarget;
-        try {
-          await navigator.clipboard.writeText(codes.join('\n'));
-          btn.textContent = {{ t('sign_in.copied') | tojson }};
-        } catch (ex) { /* the codes are on the page to write down */ }
+        // Not copied: the dialog shows the codes selected (they are on the page too).
+        var got = await window.kazmaCopyText(codes.join('\n'), { words: copyWords, copied: false });
+        if (got.copied) btn.textContent = {{ t('sign_in.copied') | tojson }};
       });
       document.getElementById('factor-sign-out').addEventListener('click', async function () {
         try { await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }); } catch (ex) { /* the sign-in page asks again */ }

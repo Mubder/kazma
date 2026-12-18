@@ -47,6 +47,7 @@ const GLOBAL_LIB_PATHS = [
     '/static/js/person_colours.js',
     '/static/js/shell_actions.js',
     '/static/js/error_words.js',
+    '/static/js/copy_text.js',
     '/static/js/auth-guard.js',
     '/static/js/locale_format.js',
     '/static/js/account_notices.js',

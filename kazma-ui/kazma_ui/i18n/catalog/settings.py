@@ -5060,17 +5060,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "نُسخ الرمز إلى الحافظة",
         "en": "Token copied to clipboard",
     },
-    "settings.copy_failed_manual": {
-        "ar": "فشل النسخ — حدّد الرمز وانسخه يدوياً",
-        "en": "Copy failed — select the token and copy manually",
-    },
     "settings.curl_copied": {
         "ar": "نُسخ مثال curl",
         "en": "curl example copied",
-    },
-    "settings.copy_failed": {
-        "ar": "فشل النسخ",
-        "en": "Copy failed",
     },
     "settings.missing_token_id": {
         "ar": "معرّف الرمز مفقود",

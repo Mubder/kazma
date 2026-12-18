@@ -128,12 +128,10 @@ export const KazmaUtils = {
         return Math.floor(seconds / 86400) + 'd ago';
     },
 
+    // The one copy (static/js/copy_text.js, loaded by base.html): the
+    // clipboard, then the copy command, then the text shown selected.
     copyToClipboard(text) {
-        navigator.clipboard.writeText(text).then(() => {
-            showToast(window.kazmaT('common.ui.copied', 'Copied to clipboard'), 'success', 2000);
-        }).catch(() => {
-            showToast(window.kazmaT('common.ui.copy_failed', 'Failed to copy'), 'error');
-        });
+        return window.kazmaCopyText(text, { copied: window.kazmaT('common.ui.copied', 'Copied to clipboard') });
     },
 
     escapeHtml(str) {

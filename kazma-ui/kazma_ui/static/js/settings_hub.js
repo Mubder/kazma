@@ -621,8 +621,14 @@
             const token = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
             this.adapterRouting.waVerifyToken = token;
             this.routingShow.waVerifyToken = true;
-            try { navigator.clipboard.writeText(token); } catch (eCopy) { /* shown on the card */ }
-            showToast(_k('settings.hub.whatsapp_generated', "A verify token was made and copied. Paste it into Meta's webhook setup, then Save here."), 'info');
+            // "Copied" only when it was; else copy_text.js shows it selected
+            // (it is on the card too).
+            return window.kazmaCopyText(token, {
+                copied: false,
+                title: _k('settings.hub.whatsapp_verify_token', 'Webhook verify token'),
+            }).then((got) => {
+                if (got.copied) showToast(_k('settings.hub.whatsapp_generated', "A verify token was made and copied. Paste it into Meta's webhook setup, then Save here."), 'info');
+            });
         },
 
         connectorLinkOk(link) {

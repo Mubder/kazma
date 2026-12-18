@@ -231,10 +231,8 @@
             },
 
             async copyCodes() {
-                try {
-                    await navigator.clipboard.writeText(this.recoveryCodes.join('\n'));
-                    toast(say('sign_in.copied', 'Copied'), 'success');
-                } catch (e) { /* the codes are on the page to write down */ }
+                // Not copied: copy_text.js shows the codes selected (they are on the page too).
+                await window.kazmaCopyText(this.recoveryCodes.join('\n'), { copied: say('sign_in.copied', 'Copied') });
             },
         };
     }
@@ -350,10 +348,8 @@
             },
 
             async copy() {
-                try {
-                    await navigator.clipboard.writeText(this.link);
-                    toast(say('sign_in.copied', 'Copied'), 'success');
-                } catch (e) { /* the link is on the page to copy by hand */ }
+                // Not copied: copy_text.js shows the link selected (it is on the page too).
+                await window.kazmaCopyText(this.link, { copied: say('sign_in.copied', 'Copied') });
             },
 
             async revoke(invitation) {
