@@ -7,7 +7,7 @@ license = { text = "MIT" }
 requires-python = ">=3.11.5,<3.15"
 dependencies = [
     "fastapi>=0.166.0",
-    "uvicorn[standard]>=0.54.0",
+    "uvicorn[standard]>=0.57.0",
     "langgraph>=1.3.0",
     "langgraph-checkpoint-sqlite>=3.1.3",
     # Imported unconditionally at module level (FastAPI request models;
