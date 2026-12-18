@@ -6,7 +6,9 @@ Alternate themes only override color tokens; structural CSS comes from
 
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -115,14 +117,10 @@ RTL_CSS_OVERRIDES = """
 
 def _preferences_paths() -> tuple[Path, Path]:
     """Return (config_dir, preferences_file) under project-local Kazma home."""
-    try:
-        from kazma_core.paths import preferences_path
+    from kazma_core.paths import preferences_path
 
-        prefs = preferences_path()
-        return prefs.parent, prefs
-    except Exception:
-        d = Path.cwd() / ".kazma"
-        return d, d / "preferences.json"
+    prefs = preferences_path()
+    return prefs.parent, prefs
 
 
 class ThemeManager:
@@ -139,6 +137,7 @@ class ThemeManager:
     def __init__(self) -> None:
         self.CONFIG_DIR, self.CONFIG_FILE = _preferences_paths()
         self._preferences = self.DEFAULT_PREFERENCES.copy()
+        self._writer = threading.Lock()
         self.load()
 
     @property
@@ -184,14 +183,29 @@ class ThemeManager:
             logger.debug("[theme] could not read %s", self.CONFIG_FILE, exc_info=True)
 
     def save(self) -> None:
+        from textual._context import active_app
+
+        app = active_app.get(None)
+        if app and getattr(app, "theme_manager", None) is self:
+            app.run_worker(self._save_preferences(app), group="preferences", exit_on_error=False)
+        else:
+            self._write_preferences()
+
+    async def _save_preferences(self, app: App) -> None:
+        from kazma_tui.i18n import word
+
+        if not await asyncio.to_thread(self._write_preferences):
+            app.notify(word("tour.save"), severity="warning")
+
+    def _write_preferences(self) -> bool:
         try:
-            self.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-            self.CONFIG_FILE.write_text(
-                json.dumps(self._preferences, indent=2),
-                encoding="utf-8",
-            )
-        except Exception:
-            logger.warning("[theme] could not save preferences to %s", self.CONFIG_FILE, exc_info=True)
+            with self._writer:
+                self.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+                self.CONFIG_FILE.write_text(json.dumps(self._preferences.copy(), indent=2), encoding="utf-8")
+            return True
+        except Exception as exc:
+            logger.warning("Could not save terminal preferences (%s)", type(exc).__name__)
+            return False
 
     def set_theme(self, theme_name: str) -> None:
         if theme_name not in THEMES and theme_name != "kazma-dark":

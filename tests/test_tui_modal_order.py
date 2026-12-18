@@ -41,6 +41,16 @@ async def test_approval_after_navigation(tmp_path, monkeypatch):
 
     app = KazmaTUI()
     app.terminal_client.http = httpx.AsyncClient(base_url="http://test", transport=httpx.MockTransport(server))
+    import threading
+    loop_thread = threading.get_ident()
+    saved = []
+    save = app.theme_manager._write_preferences
+
+    def persist():
+        saved.append(threading.get_ident())
+        return save()
+
+    monkeypatch.setattr(app.theme_manager, "_write_preferences", persist)
     async with app.run_test(size=(150, 50)) as pilot:
         for screen in (TutorialScreen(), ModelPicker(), ConfirmDialog("Example"),
                        EditorScreen("sample.txt", tmp_path), PromptScreen("Example"), CommandPalette()):
@@ -58,8 +68,13 @@ async def test_approval_after_navigation(tmp_path, monkeypatch):
         await pilot.pause()
         assert isinstance(app.screen, Toast) and app.screen.level == "success"
         assert app.theme_manager.current_theme == "light"
+        assert saved and loop_thread not in saved
         await app.pop_screen()
         await app.pop_screen()
+        await app.push_screen(CommandPalette())
+        app.screen._execute_command("tab:chat")
+        await pilot.pause()
+        assert app.query_one("#main-tabs").active == "chat"
         pending.append(dict(thread_id=new_session_id(), interrupt_id="g", tool_name="file_read"))
         await app._poll_approvals()
         await pilot.pause()
