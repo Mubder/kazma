@@ -485,3 +485,34 @@ def test_the_routes_refuse_without_echo_and_are_the_installs(app, caplog) -> Non
                      headers=ADMIN)
         assert reply.status == 422 and QUESTION.encode() not in reply.body
     assert QUESTION not in rendered_log(caplog)
+
+
+# ── the Guide re-review (2026-12-18, round 2) ────────────────────────────
+
+
+def test_a_model_error_of_any_ordinary_class_never_escapes_the_app(app, monkeypatch, caplog) -> None:
+    """R3 (H4, through the whole app): an encoder error derived from
+    Exception escaped the handler, and the question reached the rendered
+    log and the server's error output. Failed at 82603adcf."""
+    from tests.test_guide_understanding import released_embedder, rendered_log, warm
+
+    from kazma_core.guide import understanding
+
+    class EncoderError(Exception):
+        pass
+
+    monkeypatch.setattr(guide, "understand_async", understanding.understand_async)
+    caplog.set_level(1)
+    held = released_embedder(monkeypatch)
+    warm(held)
+
+    def reject(text, **_kw):
+        raise EncoderError("bad input " + text)
+
+    held._model = SimpleNamespace(encode=reject)
+    try:
+        reply = _ask(app, {"question": QUESTION}, ADMIN)
+        result = (reply.status, reply.json().get("kind"))
+    except EncoderError:
+        result = ("escaped",)
+    assert result == (200, "menu") and QUESTION not in rendered_log(caplog)

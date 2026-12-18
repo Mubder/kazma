@@ -393,6 +393,7 @@ def test_the_examples_can_be_encoded_again_after_a_failure(monkeypatch) -> None:
     from unittest.mock import Mock
 
     held = released_embedder(monkeypatch)
+    held._model = object()  # loaded: the batch below fails, not a load
     held.encode_batch = Mock(side_effect=TypeError("batch unsupported"))
     key = _identity(held)
     assert und._VECTORS.claim(key)
@@ -455,3 +456,139 @@ async def test_two_at_once_a_cancel_and_the_deadline(monkeypatch) -> None:
         assert (await und.understand_async(QUESTION)).decision.reason == "busy"
     finally:
         release_threads.set()
+
+
+# ── the Guide re-review (2026-12-18, round 2) ────────────────────────────
+# Each case below failed at 82603adcf.
+
+
+class _LibraryError(Exception):
+    """A model library's own error class, derived from Exception directly."""
+
+
+def test_a_model_error_of_any_ordinary_class_gives_the_menu(monkeypatch, caplog) -> None:
+    """R3 (H4): an encoder error derived from Exception escaped the Guide,
+    quoting the question, into the server's error log."""
+    from types import SimpleNamespace
+
+    caplog.set_level(1)
+    held = released_embedder(monkeypatch)
+    warm(held)
+
+    def reject(text, **_kw):
+        raise _LibraryError("bad input " + text)
+
+    held._model = SimpleNamespace(encode=reject)
+    assert und.understand(QUESTION)[0].decision.reason == "embedder_failing"
+    shown = rendered_log(caplog)
+    assert QUESTION not in shown and "_LibraryError" in shown, "the type is said, never the words"
+
+
+def test_a_state_read_error_of_any_ordinary_class_gives_unavailable(monkeypatch) -> None:
+    """R3 (M4): a settings read raising its own Exception class escaped the
+    menu's fallback."""
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(emb, "get_embedding_config", Mock(side_effect=_LibraryError()))
+    assert und.model_state() == ("", "unavailable")
+    assert und.understand(QUESTION)[0].decision.reason == "unavailable"
+
+
+def test_the_examples_encoding_survives_an_error_of_any_ordinary_class(monkeypatch) -> None:
+    """R3: the queued example encoding follows the same rule; the claim is
+    released for the next question."""
+    from unittest.mock import Mock
+
+    held = released_embedder(monkeypatch)
+    held._model = object()
+    held.encode_batch = Mock(side_effect=_LibraryError("batch"))
+    key = _identity(held)
+    assert und._VECTORS.claim(key)
+    assert und._warm_examples(held, key) is False
+    assert und._VECTORS.claim(key)
+
+
+@pytest.mark.parametrize("stop", [KeyboardInterrupt, SystemExit, asyncio.CancelledError])
+def test_a_cancel_or_a_process_exit_is_never_swallowed(monkeypatch, stop) -> None:
+    """Control for R3: only ordinary exceptions are contained; a cancel, an
+    interrupt and an exit go on."""
+    from types import SimpleNamespace
+
+    held = released_embedder(monkeypatch)
+    warm(held)
+
+    def stopped(text, **_kw):
+        raise stop()
+
+    held._model = SimpleNamespace(encode=stopped)
+    with pytest.raises(stop):
+        und.understand(QUESTION)
+    monkeypatch.setattr(emb, "get_embedding_config", lambda: (_ for _ in ()).throw(stop()))
+    with pytest.raises(stop):
+        und.model_state()
+
+
+def _standin_library(monkeypatch, factory):
+    import sys
+    from types import SimpleNamespace
+
+    monkeypatch.setitem(sys.modules, "sentence_transformers", SimpleNamespace(SentenceTransformer=factory))
+
+
+def test_help_loads_the_model_from_this_computer_only(monkeypatch) -> None:
+    """R2 (H3): with the cache answering "on disk", the Guide's first encode
+    built the model through the shared loader with downloads allowed. Help
+    loads it from this computer's cache only, under the model lock; a load
+    that fails is the menu, and memory's breaker is left alone."""
+    from unittest.mock import Mock
+
+    held = released_embedder(monkeypatch)
+    monkeypatch.setattr(emb, "local_model_downloaded", Mock(return_value=True))
+    factory = Mock(side_effect=OSError("synthetic cache miss"))
+    _standin_library(monkeypatch, factory)
+    understood, _ = und.understand(QUESTION, warm_inline=True)
+    assert understood.decision.kind == "menu"
+    assert factory.called and factory.call_args.kwargs.get("local_files_only") is True, factory.call_args
+    assert factory.call_args.kwargs.get("revision") == emb.DEFAULT_MODEL_REVISION
+    assert held.breaker.state()["state"] != "open" and held.breaker.allow(), "memory's own load may still run"
+    # A load that works is used: one load, and the question is encoded.
+    model = Mock()
+    model.encode = Mock(return_value=[[1.0, 0.0]])
+    factory.side_effect, factory.return_value = None, model
+    assert held.load_from_disk() and held.loaded
+
+
+async def test_a_cache_gone_before_the_background_warm_up_loads_nothing(monkeypatch) -> None:
+    """R2: the warm-up was queued while the cache said "on disk"; the cache
+    went before it ran, and it built the model by name with downloads
+    allowed. The worker asks again at its start."""
+    from unittest.mock import Mock
+
+    from kazma_core import background
+
+    held = released_embedder(monkeypatch)
+    assert held._allow_download and not held.loaded
+    queued: list = []
+    monkeypatch.setattr(background, "spawn_background", lambda coro, **kw: queued.append(coro))
+    on_disk = Mock(return_value=True)
+    monkeypatch.setattr(emb, "local_model_downloaded", on_disk)
+    factory = Mock(side_effect=OSError("offline synthetic loader"))
+    _standin_library(monkeypatch, factory)
+    answer = await und.understand_async("how can I read a scan?")
+    assert len(queued) == 1 and answer.decision.reason == "warming"
+    on_disk.return_value = False
+    await queued.pop()
+    assert not factory.called or factory.call_args.kwargs.get("local_files_only") is True, factory.call_args
+    assert und._VECTORS.claim(_identity(held)), "the claim is released for the next question"
+
+
+def test_memorys_own_load_still_downloads(monkeypatch) -> None:
+    """Control for R2: memory's ordinary load keeps its downloads (the
+    loader Help uses is a separate, local-only one)."""
+    from unittest.mock import Mock
+
+    loader = emb.LocalSentenceTransformerEmbedder()
+    factory = Mock(return_value=Mock(encode=Mock(return_value=[0.1, 0.2])))
+    _standin_library(monkeypatch, factory)
+    assert loader.encode("a memory") == [0.1, 0.2]
+    assert "local_files_only" not in factory.call_args.kwargs

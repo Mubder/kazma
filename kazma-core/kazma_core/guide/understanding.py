@@ -35,20 +35,27 @@ for bge-m3), never stored. Until they are ready the menu answers; the
 encoding runs in the background (``spawn_background``) and the Guide never
 waits on it.
 
+The model is loaded from this computer only (``load_from_disk``: the
+library told never to fetch, under the model lock), by the background
+worker that encodes the examples, which asks the instance again first: a
+cache that went away after the question was read is a refusal, never a
+download (the Guide re-review, R2). Memory's own loads are unchanged.
+
 A Help question is not a memory: it is never stored, never sent to recall
 and never logged. The log carries the topic id, the decision and the
 evidence, at DEBUG. A token-shaped question (``token_shapes.has_token``) is
 refused before anything sees it: it is not embedded, logged or echoed. A
-failure of the model is caught where the Guide asks and named by its type
-only -- a library's message may quote what it was given -- and the menu
-answers (the Guide review, H4).
+failure of the model or of reading Kazma's state -- any ordinary exception,
+a library's own class included -- is caught where the Guide asks and named
+by its type only (a library's message may quote what it was given), and the
+menu answers; a cancel, an interrupt or an exit goes on (the Guide review,
+H4; re-review, R3).
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
-import sqlite3
 import threading
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -82,10 +89,12 @@ _IN_FLIGHT = 2
 READINESS_DEADLINE_S = 1.0
 
 #: What reading Kazma's state or using the memory model may raise: a
-#: settings outage, a missing file, a model library's own error. Caught where
-#: the Guide asks, by type: the menu answers and the log names the type only.
-_FAILURES = (OSError, RuntimeError, ValueError, TypeError, LookupError, AttributeError, ArithmeticError,
-             ImportError, MemoryError, AssertionError, sqlite3.Error)
+#: settings outage, a missing file, a model library's own error -- any
+#: ordinary exception (a library's class may derive from Exception directly:
+#: it escaped a list of kinds, the Guide re-review, R3). Caught where the
+#: Guide asks: the menu answers and the log names the type only. A cancel,
+#: an interrupt and an exit are BaseException's: never caught here.
+_FAILURES: tuple[type[Exception], ...] = (Exception,)
 
 
 @dataclass(frozen=True)
@@ -257,6 +266,13 @@ def _warm_examples(embedder: Any, identity: str, rows: Iterable[Mapping[str, str
         rows = list(examples() if rows is None else rows)
         texts = [r["text"] for r in rows]
         try:
+            # Asked again at the worker's start: the cache may have gone
+            # since the question was read, and a load here fetches nothing.
+            why = _instance_problem(embedder)
+            if why or not embedder.load_from_disk():
+                logger.warning("[guide] the memory model is not usable for Help now (%s): the menu answers",
+                               why or "not_downloaded")
+                return False
             encoded = _encode_all(embedder, texts)
         except _FAILURES as exc:
             logger.warning("[guide] the examples could not be encoded (%s): the Help menu answers until they are",
@@ -319,6 +335,8 @@ def _understood(question: str, model: str, *, warm_inline: bool) -> tuple[Unders
         if not (_VECTORS.claim(identity) and _warm_examples(embedder, identity)):
             return _menu("warming", model), None
         vectors = _VECTORS.get(identity) or ExampleSet({})
+    if not embedder.load_from_disk():
+        return _menu("not_downloaded", model), None
     if not _in_flight.acquire(blocking=False):
         return _menu("busy", model), None
     try:

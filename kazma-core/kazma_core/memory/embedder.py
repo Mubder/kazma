@@ -435,6 +435,32 @@ class LocalSentenceTransformerEmbedder:
                 logger.warning("[Embedder:local] load failed: %s; next try in %.0f s", exc, period)
             return self._model
 
+    def load_from_disk(self) -> bool:
+        """Load the model from this computer's model cache only -- never a
+        download -- under the model lock every load takes, and say whether
+        it is in memory now. For a reader that may not reach the network
+        (the Kazma Guide's Help): a cache that went away between its check
+        and this load is a refusal here, never a fetch (the Guide re-review,
+        R2). A failed load leaves the breaker alone, so memory's own next
+        encode loads as it always did (``allow_download``). Blocking."""
+        if self._model is not None:
+            return True
+        with self._model_lock:
+            if self._model is not None:
+                return True
+            try:
+                from sentence_transformers import SentenceTransformer
+
+                self._model = SentenceTransformer(self._model_name, revision=self._revision, local_files_only=True,
+                                                  **_load_kwargs(self._model_name))
+            except Exception as exc:  # noqa: BLE001 -- not on this computer, or no library to load it: not loaded
+                logger.warning("[Embedder:local] %s could not be loaded from this computer (%s)", self._model_name,
+                               type(exc).__name__)
+                return False
+            logger.info("[Embedder:local] Loaded %s (revision %s) from this computer", self._model_name,
+                        self._revision or "unpinned")
+            return True
+
     @property
     def dim(self) -> int:
         return self._dim

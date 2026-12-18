@@ -350,7 +350,9 @@ class _PathEmbedder:
         light = model == MODELS["light"]
         kwargs = {"model_kwargs": {"dtype": "float32"}} if light else {}
         self.model_name = model
-        self._model = SentenceTransformer(str(path), **kwargs)
+        # A folder of the pinned model's files: no hub, so no branch to
+        # follow (revision None, said for tests/test_embedding_model_pinned.py).
+        self._model = SentenceTransformer(str(path), revision=None, local_files_only=True, **kwargs)
         self.dim = int(self._model.get_sentence_embedding_dimension() or 0)
 
     def encode(self, text: str) -> list[float]:
