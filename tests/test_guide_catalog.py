@@ -326,10 +326,28 @@ def test_the_default_model_answer_says_it_switches_at_once(lang, promise) -> Non
     assert ("at once" if lang == "en" else "فورًا") in words
 
 
-def test_the_texts_rewritten_after_the_owners_review_wait_for_him() -> None:
+#: Each Arabic text as the owner reviewed it (a SHA-256 prefix of its words).
+#: A reviewed text changed later fails below until its review mark is "" (it
+#: waits for him); when he approves it again, its mark and print are renewed.
+ARABIC_REVIEWED = ROOT / "tests" / "fixtures" / "guide" / "arabic_reviewed.json"
+
+
+def _arabic_changed_since_review(translations: dict, review: dict, prints: dict) -> list[str]:
+    """Keys marked reviewed whose Arabic is not the text the owner reviewed."""
+    import hashlib
+
+    return sorted(key for key, who in review.items() if who and prints.get(key) != hashlib.sha256(
+        str(translations[key]["ar"]).encode("utf-8")).hexdigest()[:16])
+
+
+def test_a_reviewed_arabic_text_is_the_one_the_owner_reviewed() -> None:
     from kazma_ui.i18n.catalog import guide
 
-    changed = {"guide.models.switch_default.answer", "guide.chat_apps.not_replying.answer",
-               "guide.documents.what_reads_what.answer", "guide.reason.unavailable", "guide.chat.admin_in_private",
-               "guide.chat.outage_not_kept"}
-    assert {k for k in changed if guide.ARABIC_REVIEW[k]} == set()
+    prints = json.loads(ARABIC_REVIEWED.read_text(encoding="utf-8"))
+    assert _arabic_changed_since_review(guide.TRANSLATIONS, guide.ARABIC_REVIEW, prints) == []
+    # Negative control: one reviewed answer reworded after the review is caught;
+    # marked "" (waiting for the owner), it passes.
+    key = "guide.chat.outage_not_kept"
+    edited = {**guide.TRANSLATIONS, key: {**guide.TRANSLATIONS[key], "ar": guide.TRANSLATIONS[key]["ar"] + " "}}
+    assert _arabic_changed_since_review(edited, guide.ARABIC_REVIEW, prints) == [key]
+    assert _arabic_changed_since_review(edited, {**guide.ARABIC_REVIEW, key: ""}, prints) == []
