@@ -375,7 +375,16 @@ async def _do_dispatch(
 
     status = data.get("status")
     if status == "ok":
-        console.print(f"[green]Task dispatched[/green] to {', '.join(data.get('dispatched', workers))}")
+        outcome = data.get("result_status")
+        failed = outcome in {"failed", "error", "timeout", "cancelled", "aborted", "rejected"}
+        if outcome and outcome != "success":
+            from kazma_ui.i18n import current_language, t
+
+            console.print(t("swarm.status", current_language()), outcome, markup=False)
+        if failed:
+            console.print(data.get("error") or data.get("message") or outcome, style="red", markup=False)
+        else:
+            console.print(f"[green]Task dispatched[/green] to {', '.join(data.get('dispatched', workers))}")
         task_id = data.get("task_id")
         if task_id:
             console.print(f"Task ID: [cyan]{task_id}[/cyan]")
@@ -385,6 +394,8 @@ async def _do_dispatch(
         aggregated = data.get("aggregated_output")
         if aggregated:
             console.print(f"\n[bold]Aggregated output:[/bold]\n{aggregated}")
+        if failed:
+            return 1
     elif status == "warning":
         console.print(f"[yellow]Warning:[/yellow] {data.get('message', '')}")
         missing = data.get("missing", []) or []
