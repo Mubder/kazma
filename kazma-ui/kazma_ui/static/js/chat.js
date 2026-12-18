@@ -4704,8 +4704,70 @@
       _hitlButtonHtml('deny', ti('hitl_effect_no', 'No'), '');
   }
 
+  /** Why a card asked, for each reason that carries no value of its own
+   *  (kazma_core safety/card_notes.py REASON_CODES), in the reader's
+   *  language. A fetch's host and a repeat's time, tool and place are drawn
+   *  with their notes below. */
+  var _HITL_REASONS = {
+    outside_memory: function () {
+      return ti('hitl_note_outside_memory', 'This chat recalled a memory that quotes outside text ' +
+        '(a web page, a file or a forward), so Kazma asks before each action.');
+    },
+    repeat_unread: function () {
+      return ti('hitl_note_repeat_unread', 'Kazma could not check whether this repeats something done earlier ' +
+        'in this chat, so it will not run it now; it asks again once it can check.');
+    },
+    // Quoted: a key named like a card's field is not a card (the page-card
+    // gate, tests/test_forget_card_every_surface.py).
+    'always_ask': function () {
+      return ti('hitl_note_always_ask', 'This tool asks you every time: YOLO and grants cannot skip it.');
+    },
+    git_write: function () {
+      return ti('hitl_note_git_write', 'This git command changes the repository, so it asks every time, YOLO included.');
+    },
+    set_to_ask: function () {
+      return ti('hitl_note_set_to_ask', 'This tool is on the list of tools that require approval (Settings), so it asks first.');
+    },
+    risk_tier: function () { return ti('hitl_note_risk_tier', 'This tool is marked as risky, so it asks before it runs.'); },
+    unclassified: function () {
+      return ti('hitl_note_unclassified', 'Kazma has no risk level for this tool, so it asks before it runs.');
+    },
+    mcp_not_allowlisted: function () {
+      return ti('hitl_note_mcp_not_allowlisted', 'This tool comes from a connected MCP server and is not on the ' +
+        'list of its tools that run without asking.');
+    },
+    mcp_outside_space: function () {
+      return ti('hitl_note_mcp_outside_space', 'In this space every tool from a connected MCP server asks first.');
+    },
+    answered_card: function () {
+      return ti('hitl_note_answered_card', 'This call was on a card that was already answered, and that answer decides it.');
+    },
+  };
+
+  /** A note's line (its HTML), and on a card of several calls the tools a
+   *  reason is about (card_notes.reason_notes `of`), each a name shown as
+   *  it is. */
+  function _hitlNoteLine(html, note) {
+    var of = (note && Array.isArray(note.of)) ? note.of : [];
+    if (of.length) {
+      var reasonMark = '\u0004';
+      var toolsMark = '\u0005';
+      var sep = (window.KAZMA_LANG === 'ar') ? '، ' : ', ';
+      var tools = of.map(function (tool) {
+        return '<bdi dir="ltr" translate="no"><code>' + escapeHtml(String(tool)) + '</code></bdi>';
+      }).join(sep);
+      html = escapeHtml(tiFmt('hitl_note_reason_of', '{reason} ({tools})', { reason: reasonMark, tools: toolsMark }))
+        .replace(reasonMark, function () { return html; })
+        .replace(toolsMark, function () { return tools; });
+    }
+    return '<p class="hitl-jail-note hitl-reason" dir="auto">' + html + '</p>';
+  }
+
   function _hitlCardNoteHtml(note) {
     if (!note || typeof note !== 'object') return '';
+    var reason = Object.prototype.hasOwnProperty.call(_HITL_REASONS, note.code) ? _HITL_REASONS[note.code] : null;
+    // A reason with no value is its code: drawn from it, kept or not.
+    if (reason) return _hitlNoteLine(escapeHtml(reason()), note);
     // A note as the chat keeps it (card_notes.card_for_storage): its code
     // alone, drawn when the card is shown, from the pending list
     // (_hitlFillForgetExamples) -- a forget's forms and a repository's
@@ -4715,12 +4777,12 @@
     var value = '';
     var text = '';
     if (note.code === 'outside_fetch') {
-      value = String(note.host || '');
-      text = tiFmt('hitl_note_outside_fetch',
-        'This address came from text Kazma read, not from you or a search result: {host}', { host: mark });
-    } else if (note.code === 'outside_memory') {
-      return '<p class="hitl-jail-note" dir="auto">' + escapeHtml(tiFmt('hitl_note_outside_memory',
-        "Kazma's memory in this turn quotes a page, a file or a forwarded message you shared before, so every action asks you first.", {})) + '</p>';
+      // Why it asked, naming the host: content, shown as it is.
+      return _hitlNoteLine(escapeHtml(tiFmt('hitl_note_outside_fetch',
+        'This address came from text Kazma read, not from you or a search result: {host}', { host: mark }))
+        .replace(mark, function () {
+          return '<bdi dir="ltr" translate="no">' + escapeHtml(String(note.host || '')) + '</bdi>';
+        }), note);
     } else if (note.code === 'readd_deletes') {
       return '<p class="hitl-jail-note" dir="auto">' + escapeHtml(tiFmt('hitl_note_readd_deletes',
         'You asked to re-add or schedule posts; this deletes published ones.', {})) + '</p>';
@@ -4860,7 +4922,20 @@
 
   function _hitlHasNoteRefs(data) {
     var notes = Array.isArray(data && data.card_notes) ? data.card_notes : [];
-    return notes.some(function (n) { return n && n.ref; });
+    // A reason with no value is drawn from its reference (_HITL_REASONS).
+    return notes.some(function (n) {
+      return n && n.ref && !Object.prototype.hasOwnProperty.call(_HITL_REASONS, n.code);
+    });
+  }
+
+  /** A card's notes as it draws them (_hitlCardNoteHtml), in order: a public
+   *  action's card says itself that it asks every time (hitl_public_note),
+   *  so its always_ask reason is not said twice. */
+  function _hitlNotesHtml(data, notes) {
+    var list = Array.isArray(notes) ? notes : [];
+    var isPublic = !!(data && data.always_ask === true && _publicActionOf(data));
+    return list.filter(function (n) { return !(isPublic && n && n.code === 'always_ask'); })
+      .map(_hitlCardNoteHtml).join('');
   }
 
   function _hitlFillForgetExamples(card, data, opts) {
@@ -4930,7 +5005,7 @@
           }
           data.card_notes = mine.card_notes;
           var box = card.querySelector('.hitl-card-notes');
-          if (box) box.innerHTML = mine.card_notes.map(_hitlCardNoteHtml).join('');
+          if (box) box.innerHTML = _hitlNotesHtml(data, mine.card_notes);
           if (_hitlHasNoteRefs(data)) {
             notesUnread();
             return;
@@ -7075,19 +7150,22 @@
         (data.jail_note
           ? '<p class="hitl-jail-note" dir="auto">' + escapeHtml(String(data.jail_note)) + '</p>'
           : '') +
-        '<div class="hitl-card-notes">' +
-          (Array.isArray(data.card_notes) ? data.card_notes.map(_hitlCardNoteHtml).join('') : '') +
-        '</div>' +
+        '<div class="hitl-card-notes">' + _hitlNotesHtml(data, data.card_notes) + '</div>' +
         (messageHtml ? '<p class="hitl-message" dir="auto">' + messageHtml + '</p>' : '') +
         '<p class="hitl-scope-hint" style="font-size:0.72rem;color:var(--text-muted);margin-top:6px;">' +
           (effectCard
             ? escapeHtml(ti('hitl_effect_tip', 'This may repeat something done before, and Kazma does not decide that: only the person whose task it is, or this space\'s owner, answers here.'))
             : publicAction
             ? escapeHtml(ti('hitl_public_note', 'This is a public action and asks you every time. Read the text above before you answer.'))
+            // What the card takes, never why it asked (its reasons above):
+            // "This tool always requires approval" stood on a card that asked
+            // for this chat's memory, and on every card where YOLO is off.
+            : alwaysAsk
+            ? ti('hitl_tip_always', 'This card takes a <strong>one-time approval</strong> only: YOLO and session grants cannot skip it.')
             : yoloOk
             ? ti('hitl_tip_yolo', 'Tip: <strong>Allow tool</strong> stops repeat prompts for this tool only. ' +
               '<strong>YOLO session</strong> skips every danger tool (native + MCP) until you <code>/yolo off</code> or TTL.')
-            : ti('hitl_tip_always', 'This tool <strong>always requires approval</strong> (safety fail-safe) — YOLO and session grants cannot skip it.')) +
+            : ti('hitl_tip_tool', 'Tip: <strong>Allow tool</strong> stops repeat prompts for this tool only.')) +
         '</p>' +
       '</div>' +
       (effectCard

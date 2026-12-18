@@ -1430,9 +1430,17 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "⚠️ النموذج {model} ليس من النماذج المتاحة لك، فلم يُرسل شيء. اختر نموذجًا آخر من قائمة النماذج، أو اطلب من المسؤول، فهو يختار نماذج كل شخص في الإعدادات > الأشخاص.",
         "en": "⚠️ The model {model} is not one you may use, so nothing was sent. Choose another model in the model picker, or ask the admin, who chooses each person's models in Settings > People.",
     },
+    # What a one-time card takes (its answers): why it asked is its reasons'
+    # (chat.hitl_note_*). It said "This tool always requires approval" on a
+    # card that asked for another reason (the card's reasons, 2026-12-18).
     "chat.hitl_tip_always": {
-        "ar": "هذه الأداة <strong>تتطلب الموافقة دائمًا</strong> (حماية أمان) — لا يتخطاها YOLO ولا أذونات الجلسة.",
-        "en": "This tool <strong>always requires approval</strong> (safety fail-safe) — YOLO and session grants cannot skip it.",
+        "ar": "هذه البطاقة تقبل <strong>موافقة لمرة واحدة</strong> فقط: لا يتخطاها YOLO ولا أذونات الجلسة.",
+        "en": "This card takes a <strong>one-time approval</strong> only: YOLO and session grants cannot skip it.",
+    },
+    # The tip where YOLO is off for the install: Allow tool alone.
+    "chat.hitl_tip_tool": {
+        "ar": "تلميح: <strong>السماح بالأداة</strong> يوقف تكرار الطلب لهذه الأداة فقط.",
+        "en": "Tip: <strong>Allow tool</strong> stops repeat prompts for this tool only.",
     },
     # The card's notes: the same words as kazma_core/safety/card_notes.py
     # NOTE_TEXT (tests/test_outside_text_fetch.py holds them equal).
@@ -1441,8 +1449,54 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "This address came from text Kazma read, not from you or a search result: {host}",
     },
     "chat.hitl_note_outside_memory": {
-        "ar": "ذاكرة كاظمه في هذا الدور فيها اقتباس من صفحة أو ملف أو رسالة محوّلة شاركتها قبل، لذلك كل إجراء يستأذنك أولًا.",
-        "en": "Kazma's memory in this turn quotes a page, a file or a forwarded message you shared before, so every action asks you first.",
+        "ar": "استدعت هذه المحادثة ذكرى تقتبس نصًا من الخارج (صفحة ويب أو ملف أو رسالة محوّلة)، لذلك تستأذنك "
+              "كاظمه قبل كل إجراء.",
+        "en": "This chat recalled a memory that quotes outside text (a web page, a file or a forward), so Kazma "
+              "asks before each action.",
+    },
+    # Why a card asked (card_notes.REASON_CODES), each said on every surface.
+    "chat.hitl_note_repeat_unread": {
+        "ar": "لم تستطع كاظمه التحقق إن كان هذا يكرر شيئًا تم من قبل في هذه المحادثة، لذلك لن تنفّذه الآن، "
+              "وستسأل مرة أخرى حين تستطيع التحقق.",
+        "en": "Kazma could not check whether this repeats something done earlier in this chat, so it will not "
+              "run it now; it asks again once it can check.",
+    },
+    "chat.hitl_note_always_ask": {
+        "ar": "هذه الأداة تطلب موافقتك في كل مرة: لا يتخطاها YOLO ولا الأذونات.",
+        "en": "This tool asks you every time: YOLO and grants cannot skip it.",
+    },
+    "chat.hitl_note_git_write": {
+        "ar": "أمر git هذا يغيّر المستودع، لذلك يطلب موافقتك في كل مرة، حتى في وضع YOLO.",
+        "en": "This git command changes the repository, so it asks every time, YOLO included.",
+    },
+    "chat.hitl_note_set_to_ask": {
+        "ar": "هذه الأداة في قائمة الأدوات التي تتطلب موافقة (الإعدادات)، لذلك تطلب موافقتك أولًا.",
+        "en": "This tool is on the list of tools that require approval (Settings), so it asks first.",
+    },
+    "chat.hitl_note_risk_tier": {
+        "ar": "هذه الأداة مصنّفة خطرة، لذلك تطلب موافقتك قبل أن تعمل.",
+        "en": "This tool is marked as risky, so it asks before it runs.",
+    },
+    "chat.hitl_note_unclassified": {
+        "ar": "لا تعرف كاظمه درجة خطورة هذه الأداة، لذلك تطلب موافقتك قبل أن تعمل.",
+        "en": "Kazma has no risk level for this tool, so it asks before it runs.",
+    },
+    "chat.hitl_note_mcp_not_allowlisted": {
+        "ar": "هذه الأداة من خادم MCP متصل، وليست في قائمة أدواته التي تعمل دون موافقة.",
+        "en": "This tool comes from a connected MCP server and is not on the list of its tools that run "
+              "without asking.",
+    },
+    "chat.hitl_note_mcp_outside_space": {
+        "ar": "في هذه المساحة تطلب كل أداة من خادم MCP متصل موافقتك أولًا.",
+        "en": "In this space every tool from a connected MCP server asks first.",
+    },
+    "chat.hitl_note_answered_card": {
+        "ar": "كان هذا الاستدعاء في بطاقة أُجيب عنها، وتلك الإجابة هي التي تقرّر أمره.",
+        "en": "This call was on a card that was already answered, and that answer decides it.",
+    },
+    "chat.hitl_note_reason_of": {
+        "ar": "{reason} ({tools})",
+        "en": "{reason} ({tools})",
     },
     "chat.hitl_note_git_programs": {
         "ar": "هذا المستودع يحدد برامج يشغّلها git لهذا الأمر: {items}",

@@ -37,7 +37,7 @@ from kazma_tui.widgets.confirm_dialog import ConfirmDialog
 from kazma_tui.widgets.status_bar import KazmaStatusBar
 from kazma_tui.widgets.toast import Toast
 from kazma_tui.widgets.tutorial import TutorialScreen
-from kazma_tui.widgets.hitl_modal import HitlApprovalScreen, card_notes_for
+from kazma_tui.widgets.hitl_modal import HitlApprovalScreen, card_notes_for, card_reasons_for
 from kazma_core.http_tls import shared_ssl_context
 
 __all__ = ["KazmaTUI", "main"]
@@ -560,6 +560,7 @@ class KazmaTUI(App[None]):
                         interrupt_id = str(item.get("interrupt_id") or item.get("gate_id") or "")
                         gate_id = str(item.get("gate_id") or interrupt_id)
                         notes, shown = card_notes_for(item)
+                        reasons = card_reasons_for(item)
 
                         def handle_dismiss(
                             approved: bool | None,
@@ -580,6 +581,7 @@ class KazmaTUI(App[None]):
                             arguments=arguments or {},
                             message=message,
                             notes=notes,
+                            reasons=reasons,
                         )
                         self.push_screen(screen, handle_dismiss)
                         break  # Show one modal at a time

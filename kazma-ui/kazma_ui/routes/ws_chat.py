@@ -265,6 +265,9 @@ def create_ws_chat_router(
                                     "[WS-Chat] interrupt_id stamp skipped",
                                     exc_info=True,
                                 )
+                            from kazma_core.safety.card_notes import card_fields
+                            from kazma_ui.hitl_answerers import card_who
+
                             approval_ev = EventBridge.create_approval_event(
                                 thread_id=thread_id,
                                 tool_name=payload.get("tool", ""),
@@ -276,6 +279,9 @@ def create_ws_chat_router(
                                 interrupt_id=iid or None,
                                 yolo_allowed=payload.get("yolo_allowed"),
                                 always_ask=payload.get("always_ask"),
+                                # Why it asked and whose it is, as the
+                                # stream's card carries them.
+                                card={**card_fields(payload), **card_who(payload)},
                             )
                             await websocket.send_json(approval_ev.to_dict())
                             logger.info(

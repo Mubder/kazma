@@ -32,6 +32,21 @@ Notes (2026-11-11):
   the word alone). The note carries references to its examples, never their
   text: the web renders them live; a chat app's card says where they are.
   Its lines come from the ``forget_*`` texts.
+
+Why a card asked (2026-12-18, the owner's "Yes, add the reason": a card that
+said only "generate_image · Approve" read as random). Every reason the chat
+graph's tool worker cards a call for is a note of :data:`REASON_CODES`, set
+where the decision is made (``graph_tool_worker._ask``, which every call the
+card holds goes through) and said on every surface from this table:
+``outside_fetch``, ``outside_memory``, ``already_done`` / ``repeat_unknown``
+above; ``repeat_unread`` (whether it repeats an earlier action could not be
+read); ``git_write``; ``answered_card`` (a call an answered card showed); and
+the approval floor's reasons (``hitl.FLOOR_REASONS``: ``always_ask``,
+``mcp_outside_space``, ``mcp_not_allowlisted``, ``set_to_ask``, ``risk_tier``,
+``unclassified``). A reason is its code and at most a host: never a memory's
+words, an argument or anything of another space. On a card of several calls,
+a reason that is not every call's names its tools (``of``,
+:func:`reason_notes`).
 """
 
 from __future__ import annotations
@@ -42,8 +57,9 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["NOTE_TEXT", "card_fields", "card_language", "forget_card_fits", "forget_fingerprints",
-           "forget_not_shown", "forget_note_fingerprints", "forget_shown", "is_forget_note", "note_lines"]
+__all__ = ["NOTE_TEXT", "REASON_CODES", "card_fields", "card_language", "forget_card_fits", "forget_fingerprints",
+           "forget_not_shown", "forget_note_fingerprints", "forget_shown", "is_forget_note", "is_reason",
+           "note_lines", "reason_notes"]
 
 #: code -> {"en": ..., "ar": ...}. ``{host}`` / ``{items}`` are filled from the note.
 NOTE_TEXT: dict[str, dict[str, str]] = {
@@ -52,8 +68,56 @@ NOTE_TEXT: dict[str, dict[str, str]] = {
         "ar": "هذا العنوان جاء من نص قرأته كاظمه، لا منك ولا من نتيجة بحث: {host}",
     },
     "outside_memory": {
-        "en": "Kazma's memory in this turn quotes a page, a file or a forwarded message you shared before, so every action asks you first.",
-        "ar": "ذاكرة كاظمه في هذا الدور فيها اقتباس من صفحة أو ملف أو رسالة محوّلة شاركتها قبل، لذلك كل إجراء يستأذنك أولًا.",
+        "en": "This chat recalled a memory that quotes outside text (a web page, a file or a forward), so Kazma "
+              "asks before each action.",
+        "ar": "استدعت هذه المحادثة ذكرى تقتبس نصًا من الخارج (صفحة ويب أو ملف أو رسالة محوّلة)، لذلك تستأذنك "
+              "كاظمه قبل كل إجراء.",
+    },
+    "repeat_unread": {
+        "en": "Kazma could not check whether this repeats something done earlier in this chat, so it will not "
+              "run it now; it asks again once it can check.",
+        "ar": "لم تستطع كاظمه التحقق إن كان هذا يكرر شيئًا تم من قبل في هذه المحادثة، لذلك لن تنفّذه الآن، "
+              "وستسأل مرة أخرى حين تستطيع التحقق.",
+    },
+    # The same words as the chat apps' gateway.hitl.asks_every_time, which a
+    # card that carries no reasons (an older one) still says.
+    "always_ask": {
+        "en": "This tool asks you every time: YOLO and grants cannot skip it.",
+        "ar": "هذه الأداة تطلب موافقتك في كل مرة: لا يتخطاها YOLO ولا الأذونات.",
+    },
+    "git_write": {
+        "en": "This git command changes the repository, so it asks every time, YOLO included.",
+        "ar": "أمر git هذا يغيّر المستودع، لذلك يطلب موافقتك في كل مرة، حتى في وضع YOLO.",
+    },
+    "set_to_ask": {
+        "en": "This tool is on the list of tools that require approval (Settings), so it asks first.",
+        "ar": "هذه الأداة في قائمة الأدوات التي تتطلب موافقة (الإعدادات)، لذلك تطلب موافقتك أولًا.",
+    },
+    "risk_tier": {
+        "en": "This tool is marked as risky, so it asks before it runs.",
+        "ar": "هذه الأداة مصنّفة خطرة، لذلك تطلب موافقتك قبل أن تعمل.",
+    },
+    "unclassified": {
+        "en": "Kazma has no risk level for this tool, so it asks before it runs.",
+        "ar": "لا تعرف كاظمه درجة خطورة هذه الأداة، لذلك تطلب موافقتك قبل أن تعمل.",
+    },
+    "mcp_not_allowlisted": {
+        "en": "This tool comes from a connected MCP server and is not on the list of its tools that run "
+              "without asking.",
+        "ar": "هذه الأداة من خادم MCP متصل، وليست في قائمة أدواته التي تعمل دون موافقة.",
+    },
+    "mcp_outside_space": {
+        "en": "In this space every tool from a connected MCP server asks first.",
+        "ar": "في هذه المساحة تطلب كل أداة من خادم MCP متصل موافقتك أولًا.",
+    },
+    "answered_card": {
+        "en": "This call was on a card that was already answered, and that answer decides it.",
+        "ar": "كان هذا الاستدعاء في بطاقة أُجيب عنها، وتلك الإجابة هي التي تقرّر أمره.",
+    },
+    # A reason of some of a card's several calls: which ones.
+    "reason_of": {
+        "en": "{reason} ({tools})",
+        "ar": "{reason} ({tools})",
     },
     "git_programs": {
         "en": "This repository sets programs git runs for this command: {items}",
@@ -140,6 +204,63 @@ NOTE_TEXT: dict[str, dict[str, str]] = {
 #: The notes of a forget by text: a header, then one line per form, then how
 #: to choose others (:func:`_forget_lines`).
 _FORGET_NOTES = ("forget_mentions_forms", "forget_mentions_none")
+
+#: The notes that say why a card asked: one for each reason the tool worker
+#: cards a call for (``graph_tool_worker._ask``; ``hitl.FLOOR_REASONS`` are
+#: the approval floor's). ``tests/test_approval_card_says_why.py`` holds
+#: every one to a reason the tool worker gives and to its words here.
+REASON_CODES: frozenset[str] = frozenset({
+    "outside_fetch", "outside_memory", "already_done", "repeat_unknown", "repeat_unread", "git_write",
+    "answered_card", "always_ask", "mcp_outside_space", "mcp_not_allowlisted", "set_to_ask", "risk_tier",
+    "unclassified",
+})
+
+#: Reasons whose note names its own call (when, which tool, where): one per
+#: call, never merged with another's.
+_REASONS_PER_CALL = frozenset({"already_done", "repeat_unknown"})
+
+#: Between the tools a reason of several calls names, by language.
+_TOOLS_SEPARATOR = {"en": ", ", "ar": "، "}
+
+#: Texts of the table that are parts of another note's line, never a note.
+_PARTS_OF_NOTES = frozenset({"note_where", "reason_of"})
+
+
+def is_reason(note: Any) -> bool:
+    """Whether *note* says why its card asked (:data:`REASON_CODES`)."""
+    return isinstance(note, dict) and note.get("code") in REASON_CODES
+
+
+def reason_notes(calls: list[tuple[str, list[dict[str, Any]]]]) -> list[dict[str, Any]]:
+    """The notes that say why a card asked, from each of its calls' reasons
+    (``(tool, reasons)`` per call, in the card's order): the same reason of
+    several calls is one note, and on a card of several calls a reason that
+    is not every call's names its tools (``of``). A repeat's note names its
+    own call and stays one per call."""
+    out: list[dict[str, Any]] = []
+    merged: dict[tuple[str, str], dict[str, Any]] = {}
+    held: dict[tuple[str, str], list[int]] = {}
+    for at, (_tool, reasons) in enumerate(calls):
+        for reason in reasons:
+            if not is_reason(reason):
+                continue
+            code = str(reason["code"])
+            if code in _REASONS_PER_CALL:
+                out.append(dict(reason))
+                continue
+            key = (code, str(reason.get("host") or ""))
+            if key not in merged:
+                merged[key] = dict(reason)
+                held[key] = []
+                out.append(merged[key])
+            if at not in held[key]:
+                held[key].append(at)
+    if len(calls) > 1:
+        for key, note in merged.items():
+            if len(held[key]) < len(calls):
+                tools = [str(calls[at][0]) for at in held[key]]
+                note["of"] = [tool for i, tool in enumerate(tools) if tool and tool not in tools[:i]]
+    return out
 
 
 def card_language(user_text: str | None) -> str:
@@ -293,6 +414,11 @@ def _note_reference(note: Any) -> dict[str, Any]:
     for key in _REFERENCE_KEYS:
         if note.get(key):
             ref[key] = str(note[key])
+    # The tools a reason of several calls names: the card keeps their names
+    # anyway (its ``tools``), and a reason with no value is drawn from its
+    # reference alone (the chat page's _hitlCardNoteHtml).
+    if is_reason(note) and isinstance(note.get("of"), list):
+        ref["of"] = [str(tool) for tool in note["of"]]
     return ref
 
 
@@ -492,7 +618,7 @@ def _note_text(note: dict[str, Any], lang: str) -> str:
     """One note in *lang*: ``"ar"``, ``"en"``, or both (Arabic first) for ``""``."""
     code = str(note.get("code") or "")
     text = NOTE_TEXT.get(code)
-    if text is None:
+    if text is None or code in _PARTS_OF_NOTES:
         return ""
     if code in _FORGET_NOTES:
         if lang in ("ar", "en"):
@@ -512,19 +638,34 @@ def _note_text(note: dict[str, Any], lang: str) -> str:
             "where": NOTE_TEXT["note_where"][each].format(destination=destination) if destination else "",
         }
 
+    of = [str(tool) for tool in note.get("of") or () if tool] if isinstance(note.get("of"), list) else []
+
+    def worded(each: str) -> str:
+        line = text[each].format(**values(each))
+        if of:
+            # Which of the card's calls the reason is about.
+            line = NOTE_TEXT["reason_of"][each].format(reason=line, tools=_TOOLS_SEPARATOR[each].join(of))
+        return line
+
     if lang in ("ar", "en"):
-        return text[lang].format(**values(lang))
-    return f"{text['ar'].format(**values('ar'))}\n{text['en'].format(**values('en'))}"
+        return worded(lang)
+    return f"{worded('ar')}\n{worded('en')}"
 
 
-def note_lines(notes: Any, lang: str = "") -> list[str]:
-    """Every note of a card's ``card_notes``, worded, in order."""
+def note_lines(notes: Any, lang: str = "", *, reasons: bool | None = None, public: bool = False) -> list[str]:
+    """Every note of a card's ``card_notes``, worded, in order. *reasons*:
+    True for only the notes that say why it asked (:func:`is_reason`), False
+    for only the others. *public*: the card is a public action's, whose own
+    words say it asks every time, so ``always_ask`` is not said again."""
     if not isinstance(notes, list):
         return []
     out = []
     for note in notes:
-        if isinstance(note, dict):
-            line = _note_text(note, lang)
-            if line:
-                out.append(line)
+        if not isinstance(note, dict) or (reasons is not None and is_reason(note) is not reasons):
+            continue
+        if public and note.get("code") == "always_ask":
+            continue
+        line = _note_text(note, lang)
+        if line:
+            out.append(line)
     return out

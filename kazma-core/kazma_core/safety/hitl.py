@@ -29,12 +29,15 @@ __all__ = [
     "CANONICAL_DANGER_TOOLS",
     "DEFAULT_APPROVAL_TIMEOUT_SECONDS",
     "DEFAULT_DANGER_TOOLS",
+    "FLOOR_REASONS",
     "TOOL_TIERS",
     "approval_deadline_from",
     "get_hitl_config",
     "get_tool_tier",
     "approval_floor",
+    "approval_floor_reason",
     "approval_need",
+    "approval_need_reason",
     "requires_approval",
     "standing_approval",
     "yolo_holds",
@@ -702,19 +705,28 @@ def approval_need(tool_name: str, hitl_config: dict[str, Any]) -> tuple[bool, st
     The second is set only for a call its card WOULD have asked about, so a
     read tool under YOLO is not "ran without asking" (``safety.unasked``).
     """
+    why, by = approval_need_reason(tool_name, hitl_config)
+    return bool(why), by
+
+
+def approval_need_reason(tool_name: str, hitl_config: dict[str, Any]) -> tuple[str, str | None]:
+    """:func:`approval_need` with why: ``(the code of the card's note that
+    says why the call asks, "" for no card; the standing approval that lets
+    it run unasked)``. The one decision, which the chat graph's card words
+    (:data:`FLOOR_REASONS`, ``safety.card_notes``)."""
     if tool_name in ALWAYS_HITL_TOOLS:
-        return True, None
+        return "always_ask", None
 
     tid = get_current_thread_id()
     by = standing_approval(tid, tool_name) if tid else None
     if by:
         asked = bool(hitl_config.get("enabled", True)) and approval_floor(tool_name, hitl_config)
-        return False, (by if asked else None)
+        return "", (by if asked else None)
 
     if not hitl_config.get("enabled", True):
-        return False, None
+        return "", None
 
-    return approval_floor(tool_name, hitl_config), None
+    return approval_floor_reason(tool_name, hitl_config), None
 
 
 def standing_approval(thread_id: str | None, tool_name: str) -> str | None:
@@ -789,6 +801,16 @@ def yolo_holds(thread_id: str | None, only_by: Any = _READ_NOW) -> bool:
     return only_by is None or yolo_by(thread_id) in only_by
 
 
+#: Why the approval floor asks for a tool (:func:`approval_floor_reason`),
+#: each the code of the card's note that says so (``safety.card_notes``): an
+#: always-asked tool; an MCP tool in a space outside the admin's own; an MCP
+#: tool off the operator's allowlist; a tool on Settings' list of tools that
+#: require approval; a tool whose risk tier asks; a tool with no tier.
+FLOOR_REASONS: tuple[str, ...] = (
+    "always_ask", "mcp_outside_space", "mcp_not_allowlisted", "set_to_ask", "risk_tier", "unclassified",
+)
+
+
 def approval_floor(tool_name: str, hitl_config: dict[str, Any]) -> bool:
     """Whether *tool_name* is gated by classification alone: the always-asked
     tools, an MCP tool not on the operator's allowlist, the configured
@@ -800,15 +822,22 @@ def approval_floor(tool_name: str, hitl_config: dict[str, Any]) -> bool:
     ``check`` applies YOLO and grants) both ask this one rule (Swarm audit
     SW-S11: the bus gated only tiers danger/unsafe, so a tool with no tier
     the graph would gate ran from a swarm worker unasked)."""
+    return bool(approval_floor_reason(tool_name, hitl_config))
+
+
+def approval_floor_reason(tool_name: str, hitl_config: dict[str, Any]) -> str:
+    """:func:`approval_floor` with why: the code of the card's note that says
+    why *tool_name* asks (:data:`FLOOR_REASONS`), "" when the floor lets it
+    run. The one rule; the floor is whether it names a reason."""
     if tool_name in ALWAYS_HITL_TOOLS:
-        return True
+        return "always_ask"
 
     # The install's MCP servers outside the admin's personal space ask,
     # whatever the tier or the allowlist say (2026-12; spaces.tools).
     from kazma_core.spaces.tools import mcp_asks_here
 
     if mcp_asks_here(tool_name):
-        return True
+        return "mcp_outside_space"
 
     if tool_name.startswith("mcp__"):
         # The server chooses the name. ``classify_mcp_tool`` still labels
@@ -822,17 +851,17 @@ def approval_floor(tool_name: str, hitl_config: dict[str, Any]) -> bool:
             from kazma_core.mcp.manager import mcp_safe_allowlisted
 
             if mcp_safe_allowlisted(tool_name):
-                return False
+                return ""
         except Exception as exc:
             logger.warning(
                 "MCP allowlist check failed for %r — requiring approval: %s",
                 tool_name, exc,
             )
-        return True
+        return "mcp_not_allowlisted"
 
     danger_tools = hitl_config.get("require_approval_for", set())
     if tool_name in danger_tools:
-        return True
+        return "set_to_ask"
 
     # Default-deny (audit F-04). This used to end at `tool_name in
     # danger_tools`, so any tool nobody remembered to add ran unapproved —
@@ -841,12 +870,14 @@ def approval_floor(tool_name: str, hitl_config: dict[str, Any]) -> bool:
     # matches how the HTTP layer treats new /api routes.
     tier = get_tool_tier(tool_name)
     if tier in AUTO_APPROVED_TIERS:
-        return False
+        return ""
+    if tier != "unknown":
+        return "risk_tier"
     logger.info(
         "[HITL] %r has no tier — requiring approval (add it to TOOL_TIERS)",
         tool_name,
     )
-    return True
+    return "unclassified"
 
 
 def get_tool_tier(tool_name: str) -> str:
