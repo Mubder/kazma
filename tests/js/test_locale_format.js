@@ -106,6 +106,15 @@ const arStored = ar.projectMonths(null, ["2026-06", "2026-09"]);
 ok("Arabic stored months are يونيو to سبتمبر",
   arStored.from.indexOf("يونيو") !== -1 && arStored.to.indexOf("سبتمبر") !== -1, JSON.stringify(arStored));
 
+// A shared file's size on its chat card (2026-12-18): English symbols; in
+// Arabic the unit word, after the number, with Latin digits.
+ok("English file sizes", en.fileSize(532) === "532 B" && en.fileSize(1536) === "1.5 KB"
+  && en.fileSize(12 * 1024 * 1024) === "12 MB", [en.fileSize(532), en.fileSize(1536), en.fileSize(12 * 1048576)]);
+ok("a missing size is nought", en.fileSize(undefined) === "0 B" && en.fileSize(-5) === "0 B");
+const arSize = ar.fileSize(2.3 * 1024 * 1024);
+ok("an Arabic file size is an Arabic unit word with Latin digits",
+  /^2\.3 /.test(arSize) && ARABIC.test(arSize) && !/MB|[٠-٩]/.test(arSize), arSize);
+
 if (fail) {
   console.log(fail + " failed");
   process.exit(1);

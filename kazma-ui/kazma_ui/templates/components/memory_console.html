@@ -503,10 +503,10 @@
               <button id="v2g-export-svg" type="button" class="dropdown-item" role="menuitem">
                 <span class="dropdown-item-text"><span class="dropdown-item-title">{{ t('memory.page.export_svg') }}</span><span class="dropdown-item-sub">{{ t('memory.page.export_svg_sub') }}</span></span>
               </button>
-              <a id="v2g-export-json" href="/api/memory/v2/graph/export?format=json" class="dropdown-item" role="menuitem" download>
+              <a id="v2g-export-json" href="/api/memory/v2/graph/export?format=json" data-space-named class="dropdown-item" role="menuitem" download>
                 <span class="dropdown-item-text"><span class="dropdown-item-title">{{ t('memory.page.export_json') }}</span><span class="dropdown-item-sub">{{ t('memory.page.export_json_sub') }}</span></span>
               </a>
-              <a id="v2g-export-graphml" href="/api/memory/v2/graph/export?format=graphml" class="dropdown-item" role="menuitem" download>
+              <a id="v2g-export-graphml" href="/api/memory/v2/graph/export?format=graphml" data-space-named class="dropdown-item" role="menuitem" download>
                 <span class="dropdown-item-text"><span class="dropdown-item-title">{{ t('memory.page.export_graphml') }}</span><span class="dropdown-item-sub">{{ t('memory.page.export_graphml_sub') }}</span></span>
               </a>
             </div>
@@ -673,7 +673,7 @@
             <p class="mem-card-hint">{{ t('memory.page.memories_hint') }}</p>
           </div>
           <span class="mem-actions-row">
-            <a id="v2-memory-export" class="btn btn-secondary btn-xs" href="/api/memory/v2/export" download title="{{ t('memory.mc.download_everything_kazma_remembers_as') }}"><span class="ki" data-icon="download" aria-hidden="true"></span> {{ t('memory.page.export_all') }}</a>
+            <a id="v2-memory-export" class="btn btn-secondary btn-xs" href="/api/memory/v2/export" data-space-named download title="{{ t('memory.mc.download_everything_kazma_remembers_as') }}"><span class="ki" data-icon="download" aria-hidden="true"></span> {{ t('memory.page.export_all') }}</a>
             <button id="v2-memories-refresh" type="button" class="btn btn-ghost btn-xs" aria-label="{{ t('memory.page.refresh_memories') }}" title="{{ t('memory.page.refresh_memories') }}"><span class="ki" data-icon="refresh" aria-hidden="true"></span></button>
           </span>
         </div>

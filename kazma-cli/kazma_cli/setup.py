@@ -1869,6 +1869,19 @@ def run_restore(args: list[str]) -> int:
     if gen is not rec:
         _say(f"That time is before the move to PostgreSQL {rec.get('major')}: the restore is of the server it "
              f"replaced (PostgreSQL {gen.get('major')}), and is started with its programs ({gen.get('bin_dir')}).")
+    # The database comes back with X as it was then: X stays paused from now
+    # until its account is tested again, and an owner override accepted
+    # before this is off (backup.restore_marker).
+    from kazma_core.backup import restore_marker
+    from kazma_core.paths import data_dir
+
+    try:
+        restore_marker.write(data_dir(), source="postgres point-in-time")
+        _say("X publishing is paused until the X account is tested again in Settings and publishing is "
+             "resumed in X Studio.")
+    except OSError as exc:
+        _say(f"The restore's note for X could not be written ({exc}): pause X publishing in X Studio "
+             "before starting on the restored database.")
     _say("Laid out. What is left:")
     for i, step in enumerate(steps, 1):
         _say(f"  {i}. {step}")

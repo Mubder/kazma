@@ -93,11 +93,10 @@ _OWNER_SETTING = "an address the owner set"
 
 #: ``"<file>::<function>"`` -> why its fetch's address is nobody else's choice.
 UNFIXED_URLS: dict[str, str] = {
-    # Kazma's own server (the CLI, the terminal app, the turn client).
+    # Kazma's own server (the CLI, the terminal app).
     "kazma-cli/kazma_cli/gateway.py::_request": _OWN_SERVER + " (`kazma gateway`)",
     "kazma-cli/kazma_cli/install.py::_answers": _OWN_SERVER + " (setup waits for it to answer)",
     "kazma-cli/kazma_cli/maintenance.py::_deep_ok": _OWN_SERVER + " (`/health/deep` after an update window)",
-    "kazma-core/kazma_core/agent/turn_client.py::stream_chat_turn": _OWN_SERVER + " (a client of its chat stream)",
     "kazma-core/kazma_core/runtime/local_api.py::request_json": _OWN_SERVER + " (runtime.local_api.candidate_api_bases)",
     "kazma-core/kazma_core/runtime/local_api.py::request_json_async": _OWN_SERVER + " (runtime.local_api.candidate_api_bases)",
     "kazma-core/kazma_core/support/problem_report.py::_readiness": _OWN_SERVER + " (http://127.0.0.1:<port>/health/ready)",

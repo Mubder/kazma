@@ -366,6 +366,14 @@ def _filtered_stream_off(value: Any) -> bool:
     raise SettingRejected("Filtered stream stays off.")
 
 
+def _x_owner_override(_value: Any) -> Any:
+    """The owner's override of the X release qualification is never written
+    as a setting: only its switch (``PUT /api/x/reply/owner-override``, the
+    admin's) writes it, after its confirmation (``x_api.owner_override``)."""
+    raise SettingRejected("The X owner override is changed only with its switch in Settings → X, "
+                          "by the administrator.")
+
+
 def _strict_bool(value: Any) -> Any:
     if isinstance(value, bool):
         return value
@@ -670,6 +678,7 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
     from kazma_core.x_api.capabilities import CAPABILITIES_KEY
     from kazma_core.x_api.editorial import EDITORIAL_KEY
     from kazma_core.x_api.jobs import JOBS_KEY
+    from kazma_core.x_api.owner_override import OVERRIDE_KEY as X_OWNER_OVERRIDE_KEY
     from kazma_core.x_api.filtered_stream import FILTERED_STREAM_KEY
     from kazma_core.x_api.governance import CONTROL_KEY
     from kazma_core.documents.config import OCR_ENGINE_KEY
@@ -699,6 +708,8 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
         CONTROL_KEY: (_x_governance, "connectors"),
         EDITORIAL_KEY: (_x_editorial, "connectors"),
         JOBS_KEY: (_x_jobs, "connectors"),
+        # Written only by its own switch, never as a setting (x_api.owner_override).
+        X_OWNER_OVERRIDE_KEY: (_x_owner_override, "connectors"),
         FILTERED_STREAM_KEY: (_filtered_stream_off, "connectors"),
         API_KEY_ENV_KEY: (_embedding_key_env, "embedding"),
         OCR_ENGINE_KEY: (_ocr_engine, "documents"),
@@ -775,6 +786,11 @@ def validate_setting(key: str, value: Any) -> tuple[Any, str | None]:
     )
 
     name = base_key(key)
+    from kazma_core.x_api.owner_override import OVERRIDE_KEY as X_OWNER_OVERRIDE_KEY
+
+    # Its fields too: a row under the key is read back as part of it.
+    if name.startswith(X_OWNER_OVERRIDE_KEY + "."):
+        _x_owner_override(value)
     try:
         if name == WORKSPACE_ROOTS_KEY:
             return normalize_workspace_roots(value), "security"

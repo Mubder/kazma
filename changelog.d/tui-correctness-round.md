@@ -1,0 +1,5 @@
+## The terminal app follows chat turns and approvals correctly, in both languages (2026-12-18)
+
+**Developer** · The terminal app (TUI) fixes 34 problems from its first audit: a message is never sent twice after a timeout, a draft or partial answer is never shown as complete, pauses and approvals follow the server, and the document, session and swarm screens show what was chosen.
+
+Chat follows the server's turn delivery: one original send, the server's final answer is the answer, Stop works, and a turn whose outcome is unclear points to the web Chat instead of guessing. Approval windows always appear when a decision waits, after moving between screens too, and a dismissed or expired one is withdrawn. Swarm help and config no longer start work, the live log and Active tab no longer close the app, settings read without blocking and refresh honestly, and the status line and dashboard say what they measure. The terminal's words come from the catalog in English and Arabic. Actions the terminal cannot do safely yet name the web page that does them.

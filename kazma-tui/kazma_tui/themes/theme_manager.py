@@ -6,7 +6,9 @@ Alternate themes only override color tokens; structural CSS comes from
 
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -45,7 +47,7 @@ $error:      #dc2626;
 $success:    #059669;
 $warning:    #d97706;
 $surface:    #f8fafc;
-$panel:      #ffffff;
+$kazma-panel:      #ffffff;
 $boost:      #f1f5f9;
 $border:     #cbd5e1;
 $border-dim: #e2e8f0;
@@ -65,7 +67,7 @@ $error:      #ff5555;
 $success:    #55ff55;
 $warning:    #ffff55;
 $surface:    #000000;
-$panel:      #121212;
+$kazma-panel:      #121212;
 $boost:      #1e1e1e;
 $border:     #ffffff;
 $border-dim: #aaaaaa;
@@ -85,7 +87,7 @@ $error:      #f92672;
 $success:    #a6e22e;
 $warning:    #e6db74;
 $surface:    #272822;
-$panel:      #1e1f1c;
+$kazma-panel:      #1e1f1c;
 $boost:      #3e3d32;
 $border:     #49483e;
 $border-dim: #3e3d32;
@@ -115,14 +117,10 @@ RTL_CSS_OVERRIDES = """
 
 def _preferences_paths() -> tuple[Path, Path]:
     """Return (config_dir, preferences_file) under project-local Kazma home."""
-    try:
-        from kazma_core.paths import preferences_path
+    from kazma_core.paths import preferences_path
 
-        prefs = preferences_path()
-        return prefs.parent, prefs
-    except Exception:
-        d = Path.cwd() / ".kazma"
-        return d, d / "preferences.json"
+    prefs = preferences_path()
+    return prefs.parent, prefs
 
 
 class ThemeManager:
@@ -139,6 +137,7 @@ class ThemeManager:
     def __init__(self) -> None:
         self.CONFIG_DIR, self.CONFIG_FILE = _preferences_paths()
         self._preferences = self.DEFAULT_PREFERENCES.copy()
+        self._writer = threading.Lock()
         self.load()
 
     @property
@@ -184,14 +183,29 @@ class ThemeManager:
             logger.debug("[theme] could not read %s", self.CONFIG_FILE, exc_info=True)
 
     def save(self) -> None:
+        from textual._context import active_app
+
+        app = active_app.get(None)
+        if app and getattr(app, "theme_manager", None) is self:
+            app.run_worker(self._save_preferences(app), group="preferences", exit_on_error=False)
+        else:
+            self._write_preferences()
+
+    async def _save_preferences(self, app: App) -> None:
+        from kazma_tui.i18n import word
+
+        if not await asyncio.to_thread(self._write_preferences):
+            app.notify(word("tour.save"), severity="warning")
+
+    def _write_preferences(self) -> bool:
         try:
-            self.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-            self.CONFIG_FILE.write_text(
-                json.dumps(self._preferences, indent=2),
-                encoding="utf-8",
-            )
-        except Exception:
-            logger.warning("[theme] could not save preferences to %s", self.CONFIG_FILE, exc_info=True)
+            with self._writer:
+                self.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+                self.CONFIG_FILE.write_text(json.dumps(self._preferences.copy(), indent=2), encoding="utf-8")
+            return True
+        except Exception as exc:
+            logger.warning("Could not save terminal preferences (%s)", type(exc).__name__)
+            return False
 
     def set_theme(self, theme_name: str) -> None:
         if theme_name not in THEMES and theme_name != "kazma-dark":
@@ -220,7 +234,7 @@ class ThemeManager:
 
         from textual.css.stylesheet import Stylesheet
 
-        new_stylesheet = Stylesheet()
+        new_stylesheet = Stylesheet(variables=app.get_css_variables())
         for key, source in app.stylesheet.source.items():
             if source.is_defaults:
                 new_stylesheet.add_source(

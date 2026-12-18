@@ -264,6 +264,7 @@ def _reserve(cfg: XConfig, *, text: str, reply_to_id: str, due_at: float,
         # Authority comes from the atomic claim's snapshot, never caller metadata.
         metadata.pop("approval_actor", None)
         metadata.pop("approval_revision", None)
+        metadata.pop("owner_override", None)
         history = replies.history(rec.summon_id, limit=1)
         if history and history[0]["event"] == "approved" and not shadow_transport_blocked():
             before = history[0]["record"]
@@ -275,6 +276,10 @@ def _reserve(cfg: XConfig, *, text: str, reply_to_id: str, due_at: float,
             raise PublicationPolicyError(record_hold(hold, "reply"))
         metadata.update(reply_target=rec.target_handle, reply_conversation=rec.parent_id,
                         operator_summon=get_reply_config().is_trusted_summoner(rec.summoner))
+        # Released by the owner's override, as the stored row says: the hold it waived.
+        released = rec.decision.get("owner_override")
+        if isinstance(released, dict) and released.get("waived") and not metadata.get("approval_actor"):
+            metadata["owner_override"] = str(released["waived"])
     held = hold_reason(Action(automatic_reply=origin == "reply" and not metadata.get("approval_actor"),
                               scheduled=origin == "schedule", booking=True, reviewed_at=time.time(), due_at=due_at),
                        stage="reserve")

@@ -11,6 +11,9 @@ Features:
 from __future__ import annotations
 
 import logging
+
+from rich.text import Text
+from kazma_tui.i18n import word
 from datetime import datetime
 
 from textual.app import ComposeResult
@@ -33,7 +36,7 @@ __all__ = [
 class StatusIndicator(Static):
     """Animated connection status indicator."""
     
-    status = reactive("online")
+    status = reactive("connecting")
     
     DEFAULT_CSS = """
     StatusIndicator {
@@ -133,7 +136,7 @@ class TokenCounter(Static):
     
     def watch_tokens(self, new_count: int) -> None:
         """Update display when token count changes."""
-        self.update(f"Tokens: {new_count:,}")
+        self.update(word("server.tokens", n=f"{new_count:,}"))
 
 
 class OperationStatus(Static):
@@ -185,8 +188,8 @@ class KazmaStatusBar(Widget):
     
     def __init__(
         self,
-        provider: str = "Unknown",
-        model: str = "Unknown",
+        provider: str = "—",
+        model: str = "—",
         **kwargs
     ) -> None:
         super().__init__(**kwargs)
@@ -216,8 +219,8 @@ class KazmaStatusBar(Widget):
     def on_mount(self) -> None:
         """Initialize status bar."""
         # Set initial status
-        self.set_status("online")
-        self.set_operation("Ready", "idle")
+        self.set_status("connecting")
+        self.set_operation(word("server.check"), "idle")
     
     def set_status(self, status: str) -> None:
         """Set connection status (online, offline, connecting)."""
@@ -255,8 +258,6 @@ class KazmaStatusBar(Widget):
         """Update provider and model information."""
         try:
             model_info = self.query_one("#model-info", Static)
-            model_info.update(
-                f"[dim]{provider}[/] [bold $primary]|[/] [bold]{model}[/]"
-            )
+            model_info.update(Text(f"{provider} | {model}"))
         except Exception as e:
             logger.debug(f"Error updating model info: {e}")

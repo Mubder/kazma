@@ -132,6 +132,13 @@
     </div>
   </div>
 
+  {# The owner's override of the release qualification is on (x_api.owner_override). #}
+  <div id="xs-owner-override" class="notice tone-warning xs-warn" role="status" x-show="qualification?.owner_override?.active" x-cloak>
+    <span class="ki" aria-hidden="true" x-html="KazmaIcons.get('alert')"></span>
+    <strong>{{ t('settings.xt.override.banner') }}</strong>
+    <a href="/settings?tab=x#xr-owner-override" style="color:var(--accent-light);margin-inline-start:.5rem;">{{ t('x_studio.override_turn_off') }}</a>
+  </div>
+
   <template x-for="section in Object.keys(loadStates)" :key="section">
     <div class="notice tone-warning xs-warn" x-show="loadStates[section].error" role="alert" x-cloak>
       <span class="ki" aria-hidden="true" x-html="KazmaIcons.get('alert')"></span>
@@ -1006,6 +1013,7 @@
                   :title="check.reason" x-text="t('x_studio.check_' + check.check) + ': ' + t('x_studio.verdict_' + check.verdict)"></span>
           </template>
           <span class="badge xs-pill" :class="c.status === 'failed' ? 'badge-danger' : 'badge-neutral'" x-text="tOr('x_studio.status_' + c.status, c.status)"></span>
+          <span class="badge badge-warning xs-pill" x-show="c.owner_override" x-cloak>{{ t('x_studio.owner_override') }}</span>
           <span x-show="c.subject" x-cloak translate="no" x-text="c.subject"></span>
           <span x-text="convWhen(c.at)"></span>
           <a x-show="c.url" x-cloak :href="c.url" target="_blank" rel="noopener"

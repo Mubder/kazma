@@ -45,6 +45,8 @@ const ALLOWED_ATTRS = new Set([
   "start", "type", "disabled", "checked", "translate", "lang", "colspan",
   "rowspan", "align", "style", "data-lang", "data-code", "id", "role",
   "aria-label", "aria-hidden", "tabindex", "onclick-none",
+  // A shared chat file's Download button (bare: the server names the file).
+  "download",
 ]);
 const TAG = /<\/?[a-zA-Z][a-zA-Z0-9]*((?:\s+[a-zA-Z_:][-a-zA-Z0-9_:.]*(?:="[^"<>]*")?)*)\s*\/?>/g;
 const ATTR = /\s+([a-zA-Z_:][-a-zA-Z0-9_:.]*)(?:="[^"<>]*")?/g;
@@ -148,14 +150,16 @@ const img = mdRender("![chart](/api/chat/files/abc123)");
 assert("this server's image loads", /<img src="\/api\/chat\/files\/abc123" alt="chart" loading="lazy" class="md-img">/.test(img), img);
 const off = mdRender("![chart](https://other.example/c.png)");
 assert("another host's image is a link", /<a href="https:\/\/other\.example\/c\.png"[^>]*class="md-img-link"/.test(off) && !/<img/.test(off), off);
+const shared = mdRender("![chart](/api/chat/files/att_" + "b".repeat(32) + ") and [a `b` \"c\".pdf](/api/chat/files/att_" + "c".repeat(32) + ")");
+assert("a shared picture and a file card", /md-file-download/.test(shared) && /md-file-card/.test(shared), shared);
 const local = mdRender("[settings](/settings?tab=alerts)");
 assert("a local link renders", /<a href="\/settings\?tab=alerts">settings<\/a>/.test(local), local);
 const mail = mdRender("[mail](mailto:someone@example.com)");
 assert("a mailto link renders", /<a href="mailto:someone@example\.com"/.test(mail), mail);
-[link, auto, www, coded, bold, urlText, img, off, local, mail].forEach(function (out, i) {
+[link, auto, www, coded, bold, urlText, img, off, local, mail, shared].forEach(function (out, i) {
   assert("normal " + i + " is whole tags", problems(out).length === 0, problems(out).join("; ") + " :: " + out);
 });
-assert("no stash token is left behind", ![link, auto, coded, bold, urlText, img, off].some(function (o) { return /\x00|KZCODE/.test(o); }));
+assert("no stash token is left behind", ![link, auto, coded, bold, urlText, img, off, shared].some(function (o) { return /\x00|KZCODE/.test(o); }));
 
 if (fail) {
   console.error(fail + " failed");

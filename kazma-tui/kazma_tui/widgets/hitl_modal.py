@@ -5,6 +5,9 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from kazma_core.security.approval_args import redact_arguments, redact_text
+from kazma_tui.i18n import word, handoff
+
 from textual.app import ComposeResult
 from textual.containers import Container, Horizontal, Vertical
 from textual.screen import ModalScreen
@@ -12,11 +15,20 @@ from textual.widgets import Button, Static
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["HitlApprovalScreen"]
+__all__ = ["HitlApprovalScreen", "card_notes_for", "card_reasons_for"]
+
+
+def card_reasons_for(item: dict[str, Any]) -> list[str]:
+    """Why a pending card asked, worded in its language: its reasons
+    (``safety.card_notes.REASON_CODES``), which the modal shows first."""
+    from kazma_core.safety.card_notes import note_lines
+
+    return note_lines(item.get("card_notes"), str(item.get("card_lang") or ""), reasons=True)
 
 
 def card_notes_for(item: dict[str, Any]) -> tuple[list[str], str]:
-    """A pending card's notes worded in its language (``safety.card_notes``),
+    """A pending card's other notes worded in its language
+    (``safety.card_notes``; its reasons are :func:`card_reasons_for`'s),
     and, when the modal shows a forget by text's every chosen form, the
     receipt the pending list issued where it delivered them
     (``kazma_ui.forget_receipt``): "" otherwise -- the server refuses an
@@ -26,14 +38,11 @@ def card_notes_for(item: dict[str, Any]) -> tuple[list[str], str]:
     lang = str(item.get("card_lang") or "")
     notes = item.get("card_notes")
     receipt = str(item.get("forget_receipt") or "") if forget_card_fits(notes, lang) else ""
-    return note_lines(notes, lang), receipt
+    return note_lines(notes, lang, reasons=False), receipt
 
 
-class HitlApprovalScreen(ModalScreen[bool]):
-    """High-impact color-coded security gate dialog for approving dangerous tool actions.
-
-    Renders tool parameters and Risk Tiers with enter/escape hotkey support.
-    """
+class HitlApprovalScreen(ModalScreen[bool | None]):
+    """A close, expiry or escape never sends a human decision."""
 
     DEFAULT_CSS = """
     HitlApprovalScreen {
@@ -110,6 +119,11 @@ class HitlApprovalScreen(ModalScreen[bool]):
         color: $text-muted;
     }
 
+    .hitl-reason {
+        color: $warning;
+        margin-bottom: 1;
+    }
+
     .hitl-actions {
         align: center middle;
         height: auto;
@@ -129,82 +143,65 @@ class HitlApprovalScreen(ModalScreen[bool]):
         arguments: dict[str, Any],
         message: str = "",
         notes: list[str] | None = None,
+        reasons: list[str] | None = None,
+        *,
+        gate_key: str = "",
+        actionable: bool = False,
     ) -> None:
         super().__init__()
         self.thread_id = thread_id
         self.tool_name = tool_name
-        self.arguments = arguments
-        self.message = message or "Dangerous operations require immediate administrative approval."
-        #: The card's notes, worded (``safety.card_notes``): a forget by
-        #: text's every form, as every surface shows them.
+        self.arguments = redact_arguments(tool_name, arguments)
+        self.message = redact_text(message)
         self.notes = list(notes or [])
+        #: Why the card asked, worded (:func:`card_reasons_for`): shown
+        #: above the arguments, each line in its own language, whether this
+        #: terminal answers the card or hands it to the web page.
+        self.reasons = list(reasons or [])
+        self.gate_key = gate_key
+        self.actionable = actionable
 
     def compose(self) -> ComposeResult:
         import json
 
-        try:
-            formatted_args = json.dumps(self.arguments, indent=2)
-        except Exception:
-            formatted_args = str(self.arguments)
-
         with Container():
-            yield Static("Approval Required", classes="hitl-title")
-            yield Static(self.message, classes="hitl-subtitle")
-
-            with Vertical(classes="hitl-meta-grid"):
+            yield Static(word("chat.waiting_approval"), classes="hitl-title")
+            yield Static(self.message if self.actionable else handoff("gate.web"),
+                         classes="hitl-subtitle", markup=False)
+            for key, value in (("gate.thread", self.thread_id), ("gate.tool", self.tool_name)):
                 with Horizontal(classes="hitl-meta-row"):
-                    yield Static("Thread ID:", classes="hitl-meta-label")
-                    yield Static(self.thread_id, classes="hitl-meta-value")
-                with Horizontal(classes="hitl-meta-row"):
-                    yield Static("Tool Name:", classes="hitl-meta-label")
-                    yield Static(f"[bold $error]{self.tool_name}[/bold $error]", classes="hitl-meta-value")
-                with Horizontal(classes="hitl-meta-row"):
-                    yield Static("Risk Rating:", classes="hitl-meta-label")
-                    yield Static("[bold $error]CRITICAL DANGER[/bold $error]", classes="hitl-meta-value")
-
-            yield Static("Target Arguments:", classes="hitl-args-title")
-            with Vertical(classes="hitl-args-scroll"):
-                yield Static(formatted_args, classes="hitl-args-text", markup=False)
-                for note in self.notes:
-                    yield Static(note, classes="hitl-args-text", markup=False)
-
+                    yield Static(word(key), classes="hitl-meta-label")
+                    yield Static(value, classes="hitl-meta-value", markup=False)
+            for reason in self.reasons:
+                yield Static(redact_text(reason), classes="hitl-reason", markup=False)
+            if self.actionable:
+                yield Static(word("gate.args"), classes="hitl-args-title")
+                with Vertical(classes="hitl-args-scroll"):
+                    yield Static(json.dumps(self.arguments, indent=2, ensure_ascii=False),
+                                 classes="hitl-args-text", markup=False)
+                    for note in self.notes:
+                        yield Static(redact_text(note), classes="hitl-args-text", markup=False)
             with Horizontal(classes="hitl-actions"):
-                yield Button(
-                    "❌ Reject (Esc)",
-                    variant="error",
-                    id="hitl-btn-deny",
-                )
-                yield Button(
-                    "✅ Approve (Enter)",
-                    variant="success",
-                    id="hitl-btn-approve",
-                )
+                yield Button(word("common.close"), id="hitl-close")
+                if self.actionable:
+                    yield Button(word("common.deny"), variant="error", id="hitl-btn-deny")
+                    yield Button(word("common.approve"), variant="success", id="hitl-btn-approve")
 
     def on_mount(self) -> None:
-        """Focus on the deny button initially for fail-safe security."""
-        self.query_one("#hitl-btn-deny", Button).focus()
+        self.query_one("#hitl-close", Button).focus()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        """Handle manual button press and dismiss."""
-        approved = event.button.id == "hitl-btn-approve"
-        self._safe_dismiss(approved)
-
-    def key_enter(self) -> None:
-        """Enter activates the focused button."""
-        focused = self.focused
-        if focused is not None and isinstance(focused, Button):
-            approved = focused.id == "hitl-btn-approve"
-            self._safe_dismiss(approved)
-        else:
-            # Safe default
-            self._safe_dismiss(False)
+        event.stop()
+        choice = {"hitl-btn-approve": True, "hitl-btn-deny": False}.get(event.button.id)
+        self.dismiss(choice if self.actionable else None)
 
     def key_escape(self) -> None:
-        """Escape cancels and denies the tool execution."""
-        self._safe_dismiss(False)
+        self.dismiss(None)
 
-    def _safe_dismiss(self, result: bool) -> None:
-        try:
-            self.dismiss(result)
-        except Exception as exc:
-            logger.debug("HitlApprovalScreen dismiss failed: %s", exc)
+    def expire(self) -> None:
+        self.actionable = False
+        for button in self.query(Button):
+            button.disabled = button.id != "hitl-close"
+        self.query_one(".hitl-subtitle", Static).update(word("gate.expired"))
+        if self.app.screen is self:
+            self.dismiss(None)

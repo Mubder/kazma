@@ -21,7 +21,7 @@ $error:      #f87171;
 $success:    #34d399;
 $warning:    #fbbf24;
 $surface:    #0a0f14;
-$panel:      #11171f;
+$kazma-panel:      #11171f;
 $boost:      #161d27;
 $border:     #243044;
 $border-dim: #1a2332;
@@ -44,11 +44,11 @@ Screen {
 
 /* Do not set hatch here. Textual's default is `hatch: right $panel` (character
    + color). `hatch: right 12%` is invalid (percentage is not a color) and
-   crashes launch. `hatch: right $panel 12%` also fails after variable
+   crashes launch. `hatch: right $kazma-panel 12%` also fails after variable
    substitution (too many tokens). */
 
 Header {
-    background: $panel;
+    background: $kazma-panel;
     color: $text-muted;
     text-style: bold;
     dock: top;
@@ -57,7 +57,7 @@ Header {
 }
 
 Footer {
-    background: $panel;
+    background: $kazma-panel;
     color: $text-muted;
     dock: bottom;
     height: 1;
@@ -98,7 +98,7 @@ TabPane {
 }
 
 ContentTabs {
-    background: $panel;
+    background: $kazma-panel;
     border-bottom: solid $border;
     height: 3;
     padding: 0 1;
@@ -166,7 +166,7 @@ ChatPanel > Input {
     dock: bottom;
     height: 3;
     margin: 0 1 1 1;
-    background: $panel;
+    background: $kazma-panel;
     border: tall $border;
     color: $text;
     padding: 0 1;
@@ -183,7 +183,7 @@ ChatPanel > #autocomplete {
     width: auto;
     min-width: 36;
     max-height: 16;
-    background: $panel;
+    background: $kazma-panel;
     border: tall $primary;
     padding: 0 1;
     display: none;
@@ -236,7 +236,7 @@ MetricCard {
     max-height: 7;
     padding: 1 2;
     margin: 0 1;
-    background: $panel;
+    background: $kazma-panel;
     border: tall $border;
     layout: vertical;
 }
@@ -270,7 +270,7 @@ MetricCard > Sparkline {
 NavRail {
     dock: left;
     width: 20;
-    background: $panel;
+    background: $kazma-panel;
     border-right: solid $border;
     height: 1fr;
 }
@@ -341,7 +341,7 @@ MemoryHealthPanel {
     height: auto;
     margin: 0 1 1 1;
     padding: 1 2;
-    background: $panel;
+    background: $kazma-panel;
     border: tall $border;
 }
 
@@ -353,7 +353,7 @@ DataTable {
 }
 
 DataTable > .datatable--header {
-    background: $panel;
+    background: $kazma-panel;
     color: $primary;
     text-style: bold;
 }
@@ -368,14 +368,14 @@ DataTable > .datatable--hover {
 
 RichLog {
     background: transparent;
-    scrollbar-color: $border $panel;
+    scrollbar-color: $border $kazma-panel;
     scrollbar-color-hover: $primary 50%;
     scrollbar-color-active: $primary;
     scrollbar-size: 1 1;
 }
 
 Input {
-    background: $panel;
+    background: $kazma-panel;
     border: tall $border;
     color: $text;
     padding: 0 1;
@@ -387,7 +387,7 @@ Input:focus {
 }
 
 Button {
-    background: $panel;
+    background: $kazma-panel;
     border: tall $border;
     color: $text;
     min-width: 12;
@@ -466,7 +466,7 @@ ModalScreen {
 }
 
 Toast {
-    background: $panel;
+    background: $kazma-panel;
     border: tall $primary;
     color: $text;
     padding: 0 2;

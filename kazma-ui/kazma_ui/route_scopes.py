@@ -297,6 +297,9 @@ ROUTE_SCOPE_RULES: tuple[tuple[Pattern, str], ...] = (
     # accounts sign in through -- and the mail presets (Kazma's own host
     # list) are the install's (Spaces S1-17).
     ("/x$", SPACE),
+    # The admin's own-risk override of the X release qualification: a record
+    # of the space's X account, bound to its verified id (x_api.owner_override).
+    ("/api/x/reply/owner-override$", SPACE),
     ("/api/x", SPACE),
     ("/api/email/presets$", INSTALL),
     ("/api/email/oauth/gmail/client$", INSTALL),

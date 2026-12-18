@@ -7,6 +7,13 @@
  * cannot carry a header (an event stream, a socket, a download link). The
  * server checks each time that the signed-in person is a member.
  *
+ * An address the browser requests by itself -- an image, a link opened in a
+ * new tab or downloaded, window.open, a location change -- goes through
+ * `window.kazmaSpaceUrl(url)`, or, fixed in a template, carries
+ * `data-space-named`. A chat picture drawn as a bare <img> was refused for a
+ * person in two spaces and showed as an empty box (live, 2026-12-18;
+ * tests/test_space_named_addresses.py holds every such address to it).
+ *
  * The space is the tab's, never the session's: two tabs in two spaces send
  * two different names and cannot mix. A tab remembers its space in
  * sessionStorage (per tab), so a reload or a link with no `space` value
@@ -135,6 +142,57 @@
         } catch (e) {
             return url;
         }
+    }
+
+    /**
+     * Where the tab goes to be in space *id*: the page *base* (this page's
+     * own address, or a path of this server) with *id* -- and *params* --
+     * in its query, as a path on this server: pathname, query and fragment,
+     * never an absolute address, and never one that starts "//" (which a
+     * browser reads as another host). '' when *id* is not a space id or
+     * *base* is not this server's. Every navigation here goes through it:
+     * a remembered space comes from the tab's storage, and an address from
+     * the page's own location (Sonar S6105).
+     */
+    function spacePath(base, origin, id, params) {
+        if (!validId(id)) return '';
+        var next;
+        try {
+            next = new URL(String(base), origin + '/');
+        } catch (e) {
+            return '';
+        }
+        if (next.origin !== origin) return '';
+        Object.keys(params || {}).forEach(function (name) { next.searchParams.set(name, String(params[name])); });
+        next.searchParams.set(QUERY, id);
+        var path = next.pathname;
+        while (path.charAt(1) === '/' || path.charAt(1) === '\\') path = path.slice(1);
+        return path.charAt(0) === '/' ? path + next.search + next.hash : '';
+    }
+
+    /**
+     * Name the space on the addresses a page drew with a fixed `href` or
+     * `src` (a template's download link) and marked `data-space-named`:
+     * the browser follows such an address itself, with no header, and a
+     * person in two spaces had it refused (400 space_required). Returns how
+     * many it changed. Nothing changes while the page names no space.
+     */
+    function nameLinks(root, id, origin) {
+        if (!validId(id) || !root || typeof root.querySelectorAll !== 'function') return 0;
+        var changed = 0;
+        var found = root.querySelectorAll('[data-space-named]');
+        for (var i = 0; i < found.length; i++) {
+            ['href', 'src'].forEach(function (attr) {
+                var value = found[i].getAttribute(attr);
+                if (!value) return;
+                var named = withSpace(value, id, origin);
+                if (named !== value) {
+                    found[i].setAttribute(attr, named);
+                    changed += 1;
+                }
+            });
+        }
+        return changed;
     }
 
     /** fetch() that names the space on every request to this server. */
@@ -285,6 +343,16 @@
     }
 
     function install(win) {
+        // The one helper for an address the browser requests by itself -- an
+        // <img>, an <a> opened in a new tab or downloaded, window.open, a
+        // location change: none can carry the header, so the address names
+        // the space (`withSpace`). Defined first, so it is there even when
+        // this page reloads for the tab's space below; with no kazmaSpace it
+        // gives the address back unchanged (tests/test_space_named_addresses.py).
+        win.kazmaSpaceUrl = function (url) {
+            var named = win.kazmaSpace;
+            return named && typeof named.url === 'function' ? named.url(url) : url;
+        };
         function invalidateSessions() {
             if (win.dispatchEvent) win.dispatchEvent(new Event('kazma:space-leave'));
         }
@@ -308,11 +376,14 @@
         // The tab was in another space than the one this page was rendered
         // for (a reload, or a link with no space): load the page for the
         // tab's space, so what the server drew and what the page asks agree.
-        var current = new URL(win.location.href);
-        if (tabSpace && pageSpace && tabSpace !== pageSpace && !current.searchParams.has(QUERY)) {
-            current.searchParams.set(QUERY, tabSpace);
-            win.location.replace(current.toString());
-            return;
+        var named = false;
+        try { named = new URL(win.location.href).searchParams.has(QUERY); } catch (e) { named = true; }
+        if (validId(tabSpace) && pageSpace && tabSpace !== pageSpace && !named) {
+            var back = spacePath(win.location.href, origin, tabSpace);
+            if (back) {
+                win.location.replace(back);
+                return;
+            }
         }
         if (enforced && pageSpace) remember(storage, account, pageSpace);
 
@@ -365,6 +436,10 @@
             },
             /** `url` with this tab's space, for a link or a download. */
             url: function (url) { return withSpace(url, getId(), origin); },
+            /** Name the space on *root*'s `data-space-named` addresses
+             * (`nameLinks`); the page shell does it on load and after each
+             * soft navigation. */
+            nameLinks: function (root) { return nameLinks(root || win.document, getId(), origin); },
             /** The browser-storage key for *base* in this account and space
              * (see `storageKey`): what a page keeps about where the person is. */
             storageKey: function (base) { return storageKey(base, account, state.id, enforced); },
@@ -375,34 +450,42 @@
             newPrivateChat: function () {
                 var own = state.personal;
                 if (!enforced || !own || !validId(own.id)) return;
+                var next = spacePath('/chat', origin, own.id, { 'new': '1' });
+                if (!next) return;
                 invalidateSessions();
                 remember(storage, account, own.id);
-                var next = new URL('/chat', origin + '/');
-                next.searchParams.set('new', '1');
-                next.searchParams.set(QUERY, own.id);
-                win.location.assign(next.toString());
+                win.location.assign(next);
             },
             /** Open a chat of another space of the person's (a chat they just
              * moved there, S2-12): the tab moves to that space with it. */
             openChat: function (id, sessionId) {
                 if (!enforced || !validId(id) || !sessionId) return;
+                var next = spacePath('/chat', origin, id, { s: sessionId });
+                if (!next) return;
                 invalidateSessions();
                 remember(storage, account, id);
-                var next = new URL('/chat', origin + '/');
-                next.searchParams.set('s', String(sessionId));
-                next.searchParams.set(QUERY, id);
-                win.location.assign(next.toString());
+                win.location.assign(next);
             },
             /** Switch this tab to another space: the page loads again for it. */
             switchTo: function (id) {
                 if (!enforced || !validId(id) || id === state.id) return;
+                var next = spacePath(win.location.href, origin, id);
+                if (!next) return;
                 invalidateSessions();
                 remember(storage, account, id);
-                var next = new URL(win.location.href);
-                next.searchParams.set(QUERY, id);
-                win.location.assign(next.toString());
+                win.location.assign(next);
             },
         };
+
+        // A template's fixed links: named once the page is there, and again
+        // after soft navigation swapped the page in (modules/nav.js).
+        function nameThePage() { win.kazmaSpace.nameLinks(win.document); }
+        if (doc.readyState === 'loading' && doc.addEventListener) {
+            doc.addEventListener('DOMContentLoaded', nameThePage);
+        } else {
+            nameThePage();
+        }
+        if (typeof win.addEventListener === 'function') win.addEventListener('kazma:shell-enter', nameThePage);
     }
 
     var api = {
@@ -415,6 +498,8 @@
         storageKey: storageKey,
         sameOrigin: sameOrigin,
         withSpace: withSpace,
+        spacePath: spacePath,
+        nameLinks: nameLinks,
         wrapFetch: wrapFetch,
         wrapUrlConstructor: wrapUrlConstructor,
         spaceLabel: spaceLabel,

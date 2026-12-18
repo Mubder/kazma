@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+
+from kazma_core.errors import redact_secrets
+from kazma_tui.i18n import word, handoff
 from pathlib import Path
 
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, VerticalScroll
 from textual.widgets import Button, DirectoryTree, Markdown, RichLog, Static
+
+logger = logging.getLogger(__name__)
 
 __all__ = ["FilesPanel"]
 
@@ -77,48 +83,45 @@ class FilesPanel(VerticalScroll):
 
     def compose(self) -> ComposeResult:
         cwd = str(Path.cwd())
-        yield Static("  FILES  ·  browser · preview · editor", classes="files-banner")
-        yield Static(f"[dim]workspace[/]  {cwd}", classes="section-label")
-        yield Button("Open in editor (e)", id="open-editor", variant="primary")
+        yield Static(word("files.title"), classes="files-banner")
+        yield Static(cwd, markup=False, classes="section-label")
+        yield Button(word("files.open"), id="open-editor", variant="primary")
         with Horizontal():
             yield DirectoryTree(cwd, id="file-tree")
-            yield Static("Select a file to preview", id="file-preview", classes="preview")
+            yield Static(word("files.select"), id="file-preview", classes="preview")
 
     def on_directory_tree_file_selected(self, event: DirectoryTree.FileSelected) -> None:
         path = event.path
         self._selected_path = path
         self.run_worker(self._show_preview(path), exclusive=True)
 
-    def _rel_path_for(self, path) -> "str | None":
-        """Return the workspace-relative path, or None if outside the workspace."""
-        # Import lazily to avoid import cycles with kazma_core.
+    @staticmethod
+    def _editor_target(path: Path) -> tuple[str, Path]:
         from kazma_core.ide.service import get_ide_service
 
-        root = get_ide_service().root
-        try:
-            return str(Path(path).resolve().relative_to(root.resolve()))
-        except ValueError:
-            return None
+        root = get_ide_service().root.resolve()
+        return str(path.resolve().relative_to(root)), root
 
-    def action_open_editor(self) -> None:
-        if self._selected_path is None:
-            return
-        rel = self._rel_path_for(self._selected_path)
-        if rel is None:
-            from kazma_tui.widgets.toast import Toast
+    async def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "open-editor":
+            event.stop()
+            await self.action_open_editor()
 
-            self.app.push_screen(
-                Toast("Selected file is outside the workspace root", "error", duration=2.5)
-            )
-            return
-        # Lazy import keeps kazma_core out of the module import graph.
+    async def action_open_editor(self) -> None:
         from kazma_tui.editor import EditorScreen
-        from kazma_core.ide.service import get_ide_service
 
-        self.app.push_screen(
-            EditorScreen(rel_path=rel, workspace_root=get_ide_service().root)
-        )
-
+        path = self._selected_path
+        if path is None:
+            self.notify(word("files.select"))
+            return
+        try:
+            rel, root = await asyncio.to_thread(self._editor_target, path)
+        except Exception as exc:
+            logger.warning("Editor path unavailable (%s)", type(exc).__name__)
+            self.notify(handoff("files.unavailable"), severity="warning")
+            return
+        if self._selected_path == path:
+            self.app.push_screen(EditorScreen(rel_path=rel, workspace_root=root))
 
     @staticmethod
     def _read_preview_text(path: Path, limit: int) -> tuple[str, bool]:
@@ -150,16 +153,16 @@ class FilesPanel(VerticalScroll):
             content, truncated = await asyncio.to_thread(
                 self._read_preview_text, path, _PREVIEW_MAX_CHARS
             )
+            content = redact_secrets(content)
             if truncated:
-                content += "\n\n[dim]… (truncated preview)[/]"
+                content += "\n\n" + word("files.cut")
             if path.suffix in (".md", ".markdown", ".MD"):
                 container.mount(Markdown(content))
             else:
-                log = RichLog(highlight=True, markup=True)
+                log = RichLog(highlight=True, markup=False)
                 container.mount(log)
-                log.write(f"[bold $primary]{path.name}[/]\n")
+                log.write(path.name + "\n")
                 log.write(content)
-        except UnicodeDecodeError:
-            container.mount(Static("[dim](binary file)[/]"))
-        except Exception as e:
-            container.mount(Static(f"[#ef4444]Error: {e}[/]"))
+        except Exception as exc:
+            logger.warning("File preview unavailable (%s)", type(exc).__name__)
+            container.mount(Static(handoff("files.unavailable"), markup=False))

@@ -17,7 +17,7 @@ import pytest
 from kazma_core.safety import hitl
 from kazma_core.safety.hitl import (
     ALWAYS_HITL_TOOLS,
-    approval_need,
+    approval_need_reason,
     reset_current_thread_id,
     set_current_thread_id,
 )
@@ -72,15 +72,15 @@ def test_it_is_an_always_ask_tool():
 @pytest.mark.parametrize(("kind", "by"), [("yolo", BY_YOLO), ("task", BY_TASK_GRANT)])
 def test_it_asks_under_each_standing_approval(kind, by):
     _standing(kind)
-    assert approval_need(TOOL, HITL_ON) == (True, None)
-    assert approval_need("memory_invalidate", HITL_ON) == (False, by)  # the approval is on
+    assert approval_need_reason(TOOL, HITL_ON) == ("always_ask", None)
+    assert approval_need_reason("memory_invalidate", HITL_ON) == ("", by)  # the approval is on
 
 
 @pytest.mark.parametrize(("kind", "by"), [("yolo", BY_YOLO), ("task", BY_TASK_GRANT)])
 def test_with_the_old_list_it_ran_unasked(kind, by, monkeypatch):
     _old_list(monkeypatch)
     _standing(kind)
-    assert approval_need(TOOL, HITL_ON) == (False, by)
+    assert approval_need_reason(TOOL, HITL_ON) == ("", by)
 
 
 def test_its_card_takes_a_one_time_approval_only(monkeypatch):
@@ -88,10 +88,10 @@ def test_its_card_takes_a_one_time_approval_only(monkeypatch):
     assert one_time_only([{"name": "memory_invalidate"}, {"name": TOOL}]) == [TOOL]
     refused = grant_tool(TID, TOOL, actor=ADMIN)
     assert refused["active"] is False and refused.get("error") == "one_time_only"
-    assert approval_need(TOOL, HITL_ON) == (True, None)
+    assert approval_need_reason(TOOL, HITL_ON) == ("always_ask", None)
     _old_list(monkeypatch)  # control
     assert grant_tool(TID, TOOL, actor=ADMIN)["active"] is True
-    assert approval_need(TOOL, HITL_ON) == (False, BY_TOOL_GRANT)
+    assert approval_need_reason(TOOL, HITL_ON) == ("", BY_TOOL_GRANT)
 
 
 def test_a_grant_made_before_does_not_skip_it(monkeypatch):
@@ -101,13 +101,13 @@ def test_a_grant_made_before_does_not_skip_it(monkeypatch):
     assert grant_tool(TID, TOOL, actor=ADMIN)["active"] is True
     monkeypatch.undo()
     assert TOOL in hitl.ALWAYS_HITL_TOOLS
-    assert approval_need(TOOL, HITL_ON) == (True, None)
+    assert approval_need_reason(TOOL, HITL_ON) == ("always_ask", None)
 
 
 def test_with_approvals_off_it_still_needs_a_card(monkeypatch):
-    assert approval_need(TOOL, HITL_OFF) == (True, None)
+    assert approval_need_reason(TOOL, HITL_OFF) == ("always_ask", None)
     _old_list(monkeypatch)  # control: off ran it
-    assert approval_need(TOOL, HITL_OFF) == (False, None)
+    assert approval_need_reason(TOOL, HITL_OFF) == ("", None)
 
 
 def _bus_allows() -> bool:

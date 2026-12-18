@@ -391,5 +391,5 @@ def test_the_answer_is_read_where_the_step_classifies():
     the YOLO re-check never answers an answered card."""
     source = WORKER.read_text(encoding="utf-8")
     node = source[source.index("async def tool_worker_node("):]
-    assert node.index("_card_answer(") < node.index("approval_need(")
+    assert node.index("_card_answer(") < node.index("approval_need_reason(")
     assert "and _answer is None" in node[node.index("yolo_holds"):][:400]

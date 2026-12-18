@@ -27,7 +27,7 @@ import pytest
 from kazma_core.observability import daily_digest
 from kazma_core.safety import unasked
 from kazma_core.safety.hitl import (
-    approval_need,
+    approval_need_reason,
     reset_current_thread_id,
     set_current_thread_id,
 )
@@ -295,9 +295,9 @@ def test_a_call_no_card_would_ask_about_is_not_noted():
     enable_yolo("thr-yolo-a", actor="web:admin:abc")
     token = set_current_thread_id("thr-yolo-a")
     try:
-        assert approval_need("file_read", {"enabled": True}) == (False, None)
-        assert approval_need("file_write", {"enabled": True}) == (False, BY_YOLO)
-        assert approval_need("x_post", {"enabled": True}) == (True, None)
+        assert approval_need_reason("file_read", {"enabled": True}) == ("", None)
+        assert approval_need_reason("file_write", {"enabled": True}) == ("", BY_YOLO)
+        assert approval_need_reason("x_post", {"enabled": True}) == ("always_ask", None)
     finally:
         reset_current_thread_id(token)
 
@@ -322,14 +322,14 @@ def test_the_swarm_bus_says_it_in_the_same_line(grant, by, caplog):
 
 #: The functions that read a standing approval to let a call run unasked.
 _READERS = {"is_yolo_active", "has_task_grant", "has_tool_grant", "yolo_holds",
-            "standing_approval", "approval_need"}
+            "standing_approval", "approval_need_reason"}
 
 #: Functions that read one and are not where a call skips its card, with why.
 DECLARED = {
     "safety/hitl.py:get_hitl_config": "turns the graph's gate off under YOLO; "
     "the call goes to the bus or the MCP gate, which say it",
-    "safety/hitl.py:approval_need": "returns the standing approval; the chat graph says it",
-    "safety/hitl.py:requires_approval": "a predicate over approval_need",
+    "safety/hitl.py:approval_need_reason": "returns the standing approval; the chat graph says it",
+    "safety/hitl.py:requires_approval": "a predicate over approval_need_reason",
     "safety/hitl.py:standing_approval": "the answer itself",
     "safety/hitl.py:yolo_holds": "the answer for a YOLO window (approvers read now)",
     "safety/hitl_grants.py:list_grants": "lists the grants for a page",

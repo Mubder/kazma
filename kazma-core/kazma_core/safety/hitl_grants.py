@@ -80,17 +80,29 @@ def tools_to_grant(
     return list(dict.fromkeys(asked))
 
 
-def one_time_only(pending_tools: Any, pending_tool_name: str = "") -> list[str]:
-    """The always-ask tools (``ALWAYS_HITL_TOOLS``: X writes, folder access)
-    a question asks about. They take a one-time approval only: a grant can never skip them
-    (``requires_approval`` checks the list first), so "allow for this chat"
-    on their card only approved THIS call -- live 2026-10-16 a click on it
-    published a post the owner read as "it will still ask me before posting".
-    The approve route refuses that answer; :func:`grant_tool` never stores it.
+def one_time_only(pending_tools: Any, pending_tool_name: str = "", *, card: Any = None) -> list[str]:
+    """The tools a question asks about that take a one-time approval only:
+    the always-ask tools (``ALWAYS_HITL_TOOLS``: X writes, folder access) --
+    a grant can never skip them (``requires_approval`` checks the list
+    first), so "allow for this chat" on their card only approved THIS call:
+    live 2026-10-16 a click on it published a post the owner read as "it
+    will still ask me before posting" -- and, when the card's payload
+    (*card*, read from its live interrupt, never from a client) says
+    ``always_ask``, every tool it asks about: a call after memory that quotes
+    outside text, a possible repeat, a git write (``graph_tool_worker``). A
+    poisoned memory must never lead the person to a grant that outlives its
+    card (2026-12-18). The one answer for every surface's grant buttons and
+    every grant route (``/api/approve``'s tool and YOLO scopes, the chat
+    apps' task approval, ``kazma ask``'s "always"), which refuse it before
+    anything is recorded; :func:`grant_tool` never stores an always-ask tool.
     """
     from kazma_core.safety.hitl import ALWAYS_HITL_TOOLS
 
     asked = tools_to_grant(pending_tools, pending_tool_name)
+    if isinstance(card, dict) and card.get("always_ask") is True:
+        # Never empty: a one-time card takes no grant even when it names no
+        # tool it could be granted for (a YOLO window grants the thread).
+        return asked or [str(pending_tool_name or "")]
     return [name for name in asked if name in ALWAYS_HITL_TOOLS]
 
 

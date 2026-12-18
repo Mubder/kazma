@@ -66,6 +66,9 @@ NOT_KAZMAS: dict[tuple[str, str], str] = {
         "is one of Kazma's stores is refused as its target",
     ("kazma-core/kazma_core/backup/restore.py", "restore_files"):
         "the operator's restore target, laid out as a new install: its .env is that install's own",
+    ("kazma-tui/kazma_tui/chat.py", "_export_files"):
+        "the operator's own chat export (/export) in the exports folder, which is_kazma_store leaves "
+        "to the person; owner-only keeps other accounts out of the conversation, not the owner's tools",
     ("kazma-core/kazma_core/security/file_access.py", "write_private"): "the shared writer itself",
     ("kazma-core/kazma_core/security/file_access.py", "copy_private"): "the shared writer itself",
     ("kazma-core/kazma_core/security/file_access.py", "create_private"): "the shared writer itself",

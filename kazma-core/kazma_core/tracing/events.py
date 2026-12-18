@@ -221,11 +221,18 @@ class EventBridge:
         interrupt_id: Optional[str] = None,
         yolo_allowed: Optional[bool] = None,
         always_ask: Optional[bool] = None,
+        card: Optional[Dict[str, Any]] = None,
     ) -> TelemetryEvent:
         """Create a TelemetryEvent for HITL tool approval required.
 
         ``always_ask`` marks an always-ask tool (X writes): one-time approval
         only, so the card offers no "Allow tool" (2026-10-16).
+
+        *card* is what the card carries beside its call (its notes -- why it
+        asked above all -- their language, a repeat's answers, whose card it
+        is: ``safety.card_notes.card_fields``, ``hitl_answerers.card_who``).
+        The socket's card on reconnect dropped them, and a card painted from
+        it said no reason (2026-12-18).
 
         For semantic clarify/confirm interrupts, pass ``kind`` (e.g.
         ``"semantic_clarify"``) and ``items`` (the clarify payload's ``items``
@@ -252,6 +259,8 @@ class EventBridge:
             data["yolo_allowed"] = bool(yolo_allowed)
         if always_ask:
             data["always_ask"] = True
+        for key, value in (card or {}).items():
+            data.setdefault(key, value)
         return TelemetryEvent(type="status_update", data=data, thread_id=thread_id)
 
     @staticmethod

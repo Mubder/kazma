@@ -212,9 +212,11 @@ def _live_server_detected() -> tuple[bool, str]:
     return False, ""
 
 
-def _guard_restored_x(swapped: list[str], report: ImportReport) -> bool:
+def _guard_restored_x(swapped: list[str], report: ImportReport, *, settings_whole: bool = False) -> bool:
     # Restoring a publishing database never restores unattended authority.
-    if any(name in swapped for name in ("x_publications.db", "x_scheduled.db", "x_replies.db")):
+    # Nor does a Postgres dump, which brings every settings row back whole:
+    # X's account binding and an owner override of its qualification with them.
+    if settings_whole or any(name in swapped for name in ("x_publications.db", "x_scheduled.db", "x_replies.db")):
         try:
             from kazma_core.x_api.restore import pause_restored_publishing
 
@@ -570,7 +572,7 @@ def _import_bundle(
     # leaves (``get`` rebuilds a missing row from its children).
     _restore_settings(staging, bundle, report, _log)
 
-    if not _guard_restored_x(swapped, report):
+    if not _guard_restored_x(swapped, report, settings_whole=bundle.has_file("data/postgres.dump")):
         _log("  X restore guard failed — rolling back installed SQLite files")
         return report
 

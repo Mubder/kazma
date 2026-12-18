@@ -1206,11 +1206,14 @@ def register_misc_routes(self: Any) -> None:
             # "Allow tool (session)" published a post the owner read as "it
             # will still ask me before posting". Refused here, before anything
             # is claimed or resumed, so that click does nothing at all; the
-            # gate stays pending for Approve once or Deny.
+            # gate stays pending for Approve once or Deny. A card whose live
+            # payload says always_ask (memory that quotes outside text, a
+            # possible repeat, a git write) is one-time too: a crafted or
+            # stale grant is refused the same way (2026-12-18).
             if approved and scope in ("tool", "yolo"):
                 from kazma_core.safety.hitl_grants import one_time_only
 
-                _always = one_time_only(pending_tools, pending_tool_name)
+                _always = one_time_only(pending_tools, pending_tool_name, card=_live_payload)
                 if _always:
                     logger.warning(
                         "[HITL] %s approval refused: always-ask tool(s) %s take a "

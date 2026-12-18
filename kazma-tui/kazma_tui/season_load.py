@@ -5,7 +5,9 @@ from __future__ import annotations
 import logging
 from typing import Any
 from urllib.parse import quote
-from kazma_core.http_tls import shared_ssl_context
+import httpx
+
+from kazma_tui.client import TerminalClient, current
 
 logger = logging.getLogger(__name__)
 
@@ -53,9 +55,12 @@ def coerce_visible_messages(raw: Any) -> list[dict[str, Any]]:
         if role not in ("user", "assistant"):
             continue
         text = message_text(msg)
-        if not str(text).strip():
+        if not str(text).strip() and not msg.get("turn_id"):
             continue
         row = {"role": role, "content": text}
+        for key in ("turn_id", "parts", "lifecycle", "open", "pending", "closed_at", "interrupted"):
+            if key in msg:
+                row[key] = msg[key]
         ts = msg.get("ts") or msg.get("timestamp")
         if ts:
             row["ts"] = ts
@@ -148,58 +153,22 @@ def load_season_messages(session_id: str, thread_id: str = "") -> list[dict[str,
 
 
 async def fetch_season_messages_http_async(
-    session_id: str,
-    *,
-    timeout: float = 4.0,
-    connect: float = 1.0,
+    session_id: str, *, client: httpx.AsyncClient, timeout: float = 8,
 ) -> list[dict[str, Any]]:
-    """GET /api/chat/sessions/{id}/messages from the live server asynchronously."""
-    import httpx
-
-    from kazma_core.runtime.local_api import auth_headers, candidate_api_bases
-
-    headers = dict(auth_headers())
-    last_status = 0
-    try:
-        timeout_cfg = httpx.Timeout(timeout, connect=connect)
-    except Exception:
-        timeout_cfg = timeout
-    for base in candidate_api_bases():
-        url = session_messages_url(base, session_id)
-        try:
-            async with httpx.AsyncClient(timeout=timeout_cfg, verify=shared_ssl_context()) as client:
-                resp = await client.get(url, headers=headers)
-        except Exception:
-            continue
-        last_status = resp.status_code
-        if resp.status_code >= 400:
-            continue
-        try:
-            data = resp.json()
-        except Exception:
-            continue
-        rows = coerce_visible_messages(data)
-        if rows:
-            return rows
-    if last_status in (401, 403):
-        logger.info(
-            "TUI season HTTP %s for %s — set KAZMA_SECRET to the server secret",
-            last_status,
-            session_id[-8:] if session_id else "?",
-        )
-    return []
+    response = await client.get(session_messages_url(str(client.base_url), session_id), timeout=timeout)
+    response.raise_for_status()
+    data = response.json()
+    if not isinstance(data, list) and not (isinstance(data, dict) and isinstance(data.get("messages"), list)):
+        raise ValueError("Unexpected transcript")
+    return coerce_visible_messages(data)
 
 
 async def load_season_messages_async(session_id: str, thread_id: str = "") -> list[dict[str, Any]]:
-    """Local store first (instant), then async HTTP if that row is empty."""
-    import asyncio
-
-    rows = await asyncio.to_thread(local_season_messages, session_id, thread_id)
-    if rows:
-        return rows
-    rows = await fetch_season_messages_http_async(session_id)
-    if rows:
-        return rows
-    if thread_id and thread_id != session_id:
-        return await fetch_season_messages_http_async(thread_id)
-    return []
+    """The live UI trusts even an empty server history over an old process cache."""
+    shared = current()
+    pool = shared or TerminalClient()
+    try:
+        return await fetch_season_messages_http_async(session_id, client=await pool.http_client())
+    finally:
+        if shared is None:
+            await pool.close()

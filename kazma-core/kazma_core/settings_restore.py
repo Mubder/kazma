@@ -236,6 +236,9 @@ KEY_RULES: tuple[KeyRule, ...] = (
     KeyRule("connectors.x.governance", RUNTIME, "a restore must never lift a newer X pause or release held work"),
     KeyRule("connectors.x.drafting.editorial", RUNTIME, "restoring settings cannot reapprove withdrawn X sources"),
     KeyRule("connectors.x.jobs", RUNTIME, "job authority must be reviewed for the connected X account"),
+    KeyRule("connectors.x.reply.owner_override", RUNTIME, "the owner's override of the X release "
+            "qualification (x_api.owner_override): accepted by the admin on its own switch; a restore "
+            "or an import never turns it on"),
     KeyRule("connectors.x.entitlements", RUNTIME, "the last X entitlement probe: allowed, 403 or 429 "
             "for mentions, recent search and stream rules; a restore must not overwrite a newer probe"),
     KeyRule("connectors.x.capabilities", RUNTIME, "the last media and note-write check; a restore "

@@ -213,7 +213,7 @@ The multimodal content follows the OpenAI vision format
 | Telegram | Photo / document / video / animation captured (was silently dropped) | `sendPhoto` / `sendDocument` / `sendVideo` / `sendAudio` |
 | Discord | Attachments + image embeds | Multipart file upload |
 | Slack | `files` (Socket Mode primary path) | `getUploadURLExternal` → upload → `completeUploadExternal` |
-| Web UI | `POST /api/chat/upload` (multipart, 20 MB cap) | Download links |
+| Web UI | `POST /api/chat/upload` (multipart, 20 MB cap) | Shown in the chat, each with a Download button |
 
 ### Sending media on the Web UI
 
@@ -225,7 +225,15 @@ The multimodal content follows the OpenAI vision format
 
 The agent can also **produce** media to send back — e.g. `generate_image`
 (multi-backend) writes to `kazma-data/images/` and the path flows out as an
-attachment on supported platforms.
+attachment on supported platforms. The tool reports the format and size read
+from the picture it received, and saves it with the matching file ending.
+
+In a web chat, a file Kazma shares (`send_file`, `generate_image`) shows in
+the reply: a picture inline, which opens full size in a new tab, and a
+document, video or sound as a card with its name, type and size. Each has a
+**Download** button that saves the file under its own name, on a phone too
+(`GET /api/chat/files/{id}?download=1`). Only someone who may read the chat
+can open its files.
 
 ---
 

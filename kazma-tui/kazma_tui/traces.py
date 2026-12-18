@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -9,6 +10,8 @@ from datetime import datetime
 from typing import Any
 
 from rich.markup import escape
+from kazma_tui.i18n import word
+from kazma_core.errors import redact_secrets
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.widgets import DataTable, Input, RichLog, Static
@@ -100,12 +103,12 @@ class TracesPanel(Vertical):
 
     def compose(self) -> ComposeResult:
         yield Static(
-            "  TRACES  ·  this TUI process  ·  server traces live on the Web Traces page",
+            word("trace.title"),  # Local entries only. Web Traces provides server traces.
             classes="section-label",
         )
         with Horizontal(classes="toolbar"):
-            yield Input(placeholder="Filter traces (text or regex)…", id="trace-search")
-            yield Static("0 traces · 0 tok · $0", id="trace-stats", classes="stats-bar")
+            yield Input(placeholder=word("trace.filter"), id="trace-search")
+            yield Static("—", id="trace-stats", classes="stats-bar")
 
         with Horizontal():
             table = DataTable(id="trace-table")
@@ -118,7 +121,8 @@ class TracesPanel(Vertical):
     async def on_mount(self) -> None:
         """Initialize datatable and start refresh cycle."""
         table = self.query_one("#trace-table", DataTable)
-        table.add_columns("Time", "Type", "Label", "Status", "Duration")
+        table.add_columns(word("trace.time"), word("swarm.type"), word("trace.label"),
+                          word("swarm.status_col"), word("swarm.duration"))
         
         await self._refresh_data()
         self.set_interval(2.0, self._refresh_data)
@@ -136,25 +140,22 @@ class TracesPanel(Vertical):
 
     async def _refresh_data(self) -> None:
         """Pull latest traces from TraceStore and update table."""
-        store = self._get_trace_store()
+        store = await asyncio.to_thread(self._get_trace_store)
         if store is None:
             return
 
         try:
             # Stats update
-            stats = store.stats()
+            stats = await asyncio.to_thread(store.stats)
             stats_widget = self.query_one("#trace-stats", Static)
-            stats_widget.update(
-                f"[dim]Traces:[/] {stats.get('total_traces', 0)}  ·  "
-                f"[dim]Tokens:[/] {stats.get('total_tokens', 0):,}  ·  "
-                f"[dim]Cost:[/] ${stats.get('total_cost', 0.0):.4f}"
-            )
+            stats_widget.update(word("trace.stats", n=stats.get("total_traces", 0),
+                                     tokens=f"{stats.get('total_tokens', 0):,}", cost=f"{stats.get('total_cost', 0.0):.4f}"))
 
-            # Retrieve entries
-            self._all_entries = store.recent(limit=300)
+            self._all_entries = await asyncio.to_thread(store.recent, limit=300)
             self._apply_filter()
         except Exception as e:
-            logger.debug(f"Traces refresh failed: {e}", exc_info=True)
+            logger.warning("Trace refresh failed (%s)", type(e).__name__)
+            self.query_one("#trace-stats", Static).update(word("refresh.failure"))
 
     def on_input_changed(self, event: Input.Changed) -> None:
         """Handle real-time typing inside the search input box."""
@@ -209,12 +210,12 @@ class TracesPanel(Vertical):
             # completion / on an error path may have duration_ms=None, which
             # made `None >= 0` raise TypeError and blanked the traces refresh)
             _ms = entry.duration_ms
-            dur_str = f"{_ms:.0f}ms" if (_ms is not None and _ms >= 0) else "N/A"
+            dur_str = f"{_ms:.0f}ms" if (_ms is not None and _ms >= 0) else "—"
             
             table.add_row(
                 time_str,
                 type_markup,
-                escape(entry.label),
+                escape(redact_secrets(entry.label)),
                 status_markup,
                 dur_str,
                 key=str(idx),
@@ -267,24 +268,17 @@ class TracesPanel(Vertical):
         # a trace carries (label, type, details: tool output, JSON with
         # brackets) is escaped, never read as markup.
         time_str = datetime.fromtimestamp(entry.timestamp).strftime("%Y-%m-%d %H:%M:%S")
-        status_color = self._status_color(entry.status)
 
-        details_pane.write("[bold]TRACE METRICS[/]")
-        details_pane.write(f"  [dim]Timestamp:[/]  {time_str}")
-        details_pane.write(f"  [dim]Type:[/]       {escape(entry.trace_type.upper())}")
-        details_pane.write(f"  [dim]Label:[/]      {escape(entry.label)}")
-        details_pane.write(f"  [dim]Status:[/]     [{status_color}]{escape(entry.status.upper())}[/]")
-        details_pane.write(f"  [dim]Duration:[/]   {entry.duration_ms:.1f} ms")
 
+        for key, value in (("trace.time", time_str), ("swarm.type", entry.trace_type.upper()),
+                           ("trace.label", entry.label), ("swarm.status_col", entry.status.upper()),
+                           ("swarm.duration", f"{entry.duration_ms:.1f} ms")):
+            details_pane.write(word(key) + " · " + escape(redact_secrets(value)))
         if entry.tokens > 0:
-            details_pane.write(f"  [dim]Tokens:[/]     {entry.tokens:,}")
-            details_pane.write(f"  [dim]Cost:[/]       ${entry.cost:.4f}")
-
-        details_pane.write("\n" + "─" * 40 + "\n")
-        details_pane.write("[bold]TRACE BODY / DIAGNOSTIC DETAILS[/]\n")
-        
-        # Details text formatting (JSON pretty-printed, else as it came)
-        raw_details = entry.details or ""
+            details_pane.write(word("server.tokens", n=f"{entry.tokens:,}"))
+            details_pane.write(word("usage.cost", amount=f"{entry.cost:.4f}"))
+        details_pane.write(word("trace.detail"))
+        raw_details = redact_secrets(entry.details or "")
         if raw_details.strip().startswith(("{", "[")):
             try:
                 details_pane.write(escape(json.dumps(json.loads(raw_details), indent=2)))

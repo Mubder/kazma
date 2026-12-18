@@ -261,3 +261,54 @@ def test_control_a_plain_queue_handler_writes_the_forged_record(tmp_path, monkey
     assert sum(read_app_line(line) is not None for line in lines) > 3
     _counts, _turns, alerts, _chats, _unread = _digest_reads(tmp_path, monkeypatch, text)
     assert "forged.key" in alerts, alerts
+
+
+# -- the swarm bus gate writes no value of the call ---------------------------
+#
+# SonarCloud S5145 (2026-12-18, PR #299) named 13 lines of the swarm bus gate
+# (``swarm/safety.py``: ``check``, ``_ask_the_bus``, ``_notify_cron_denial``):
+# each wrote the call's tool, task or arguments, which a request (an IDE call,
+# a swarm task) chose. The handler above made them one line all along -- these
+# tests pass through it -- but a taint analysis cannot see a handler, and the
+# lines need no caller value: the card and the gate record name the call. The
+# test drives each path (headless approve, no bus, a bus nobody answers) with
+# a tool name, task and arguments that carry a forged record.
+
+
+def _call_values_written(records: list[logging.LogRecord], marker: str) -> list[str]:
+    """The swarm gate's records whose message holds *marker*."""
+    return [r.getMessage() for r in records if r.name == "kazma_core.swarm.safety" and marker in r.getMessage()]
+
+
+def _hostile_call(marker: str) -> dict:
+    return {"tool_name": f"x_{marker}\n{_forged_record()}", "tool_args": '{"path": "%s"}' % marker,
+            "task_id": f"task-{marker}", "worker_name": f"worker-{marker}", "force_danger": True}
+
+
+@pytest.mark.parametrize("path", ["headless", "no bus", "bus"])
+def test_the_swarm_gate_writes_no_value_of_the_call(caplog, monkeypatch, path):
+    import asyncio
+
+    from kazma_core.swarm.safety import SafetyMiddleware
+
+    marker = "FORGED" + uuid.uuid4().hex[:8]
+    if path == "bus":
+        from tests.test_swarm_bus_approvals import _Card, _middleware
+
+        middleware = _middleware(monkeypatch, _Card("telegram", monkeypatch).adapter, timeout=0.3)
+    else:
+        middleware = SafetyMiddleware(enabled=True, allow_headless_danger=path == "headless")
+    caplog.set_level(logging.DEBUG, logger="kazma_core.swarm.safety")
+    asyncio.run(middleware.check(**_hostile_call(marker)))
+    written = [r for r in caplog.records if r.name == "kazma_core.swarm.safety"]
+    assert written, "the instrument reads the gate's lines"
+    assert _call_values_written(caplog.records, marker) == [], [r.getMessage() for r in written]
+
+
+def test_control_a_line_that_writes_the_call_is_found(caplog):
+    """Negative control: the line as it was (``Danger tool REJECTED: %s``)."""
+    marker = "FORGED" + uuid.uuid4().hex[:8]
+    caplog.set_level(logging.DEBUG, logger="kazma_core.swarm.safety")
+    logging.getLogger("kazma_core.swarm.safety").warning(
+        "[Safety] Danger tool REJECTED: %s (task=%s)", _hostile_call(marker)["tool_name"], f"task-{marker}")
+    assert len(_call_values_written(caplog.records, marker)) == 1

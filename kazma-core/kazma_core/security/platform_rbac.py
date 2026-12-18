@@ -328,6 +328,8 @@ def role_allows(role: str, path: str, method: str = "GET") -> bool:
             or path.rstrip("/") in ("/api/x/credentials", "/api/x/disconnect", "/api/x/resume")
             # Letting a person be answered again after they asked to stop.
             or path.rstrip("/") == "/api/x/reply/opt-out/lift"
+            # The owner's own-risk override of the release qualification.
+            or path.rstrip("/") == "/api/x/reply/owner-override"
             # The whole X API's credentials: the app's Bearer token, the OAuth
             # 2.0 client and Sign in with X (2026-11-17).
             or path.rstrip("/") in ("/api/x/oauth2/start", "/api/x/oauth2/sign-out")

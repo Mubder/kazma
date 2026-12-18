@@ -3438,7 +3438,7 @@ def test_the_install_check_reads_no_standing_approval():
     from kazma_core.safety import install_edits
 
     source = inspect.getsource(install_edits)
-    for reader in ("approval_need", "standing_approval", "is_yolo_active", "has_tool_grant",
+    for reader in ("approval_need_reason", "standing_approval", "is_yolo_active", "has_tool_grant",
                    "has_task_grant"):
         assert f"{reader}(" not in source, reader
 

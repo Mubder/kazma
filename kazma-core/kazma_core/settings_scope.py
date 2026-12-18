@@ -88,6 +88,8 @@ SCOPE_RULES: tuple[_ScopeRule, ...] = (
     _ScopeRule("connectors.x.jobs", SPACE, "reviewed reply limits per job for the verified X account"),
     _ScopeRule("connectors.x.reply.", INSTALL, "the reply bot's policy: continuing authority, the "
               "admin's (it answers the owner's account)"),
+    _ScopeRule("connectors.x.reply.owner_override", INSTALL, "the admin's own-risk override of the X "
+              "release qualification, bound to the verified account (x_api.owner_override)"),
     _ScopeRule("connectors.github.", SPACE, "the owner's space's GitHub sign-in and the GitHub App "
               "(every other space's is under tenant.<id>., S1-17 part c)"),
     _ScopeRule("email.accounts", SPACE, "the owner's space's extra mail accounts"),

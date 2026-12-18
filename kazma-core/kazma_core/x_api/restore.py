@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import logging
 import time
+
+logger = logging.getLogger(__name__)
 
 
 def restore_paused() -> bool:
+    """Paused after a restore: by the stored pause, or by a restore's note the
+    install has not acted on yet (``backup.restore_marker``)."""
+    from kazma_core.backup.restore_marker import pending
     from kazma_core.config_store import get_config_store
 
-    return bool(get_config_store().get("system.x.restore_paused", False))
+    return bool(get_config_store().get("system.x.restore_paused", False)) or pending()
 
 
 def pause_restored_publishing() -> None:
@@ -46,10 +52,15 @@ def pause_restored_publishing() -> None:
 
 def resume_verified_account() -> None:
     """Resume new work; old held/unknown operations are never released here."""
+    from kazma_core.backup.restore_marker import apply_pending
     from kazma_core.config_store import get_config_store
     from kazma_core.x_api.config import get_x_config
     from kazma_core.x_api.ownership import x_config_key
 
+    # A restore's note no start has acted on yet is acted on first: its pause
+    # and its time, so the account is tested after the restore.
+    if apply_pending():
+        logger.info("[x-restore] a restore's note was acted on before resuming: the account is tested again first")
     account = get_config_store().get(x_config_key("connectors.x.account")) or {}
     restored_at = get_config_store().get("system.x.restore_verification_after", 0)
     if (not isinstance(account, dict) or type(account.get("verified_at")) not in (int, float)

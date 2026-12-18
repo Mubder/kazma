@@ -461,6 +461,7 @@ def test_each_effect_has_its_switch_and_does_what_it_says(harness: Harness, lang
 @pytest.mark.parametrize("width", [1280, 390])
 @pytest.mark.parametrize("lang", ["en", "ar"])
 def test_search_panel_and_the_kept_features(harness: Harness, lang: str, width: int) -> None:
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
     from playwright.sync_api import sync_playwright
 
     _seed_rich()
@@ -503,10 +504,28 @@ def test_search_panel_and_the_kept_features(harness: Harness, lang: str, width: 
             panel.wait_for(state="visible")
             assert panel.locator(".v2g-edge-act[data-act='unlink']").count() == 1
             pg.locator(".v2g-inspect-close").click()
-            # Double-click: the list is told, and scrolls to its row.
-            pg.evaluate("() => { window.__sel = null; window.addEventListener('kazma:memory-graph-select', e => { window.__sel = e.detail; }); }")
+            # Double-click: the list is told, and scrolls to its row. The map
+            # comes to rest first: the line's panel closing left it moving,
+            # and the dot had left the place the double-click was aimed at
+            # (CI, [en-1280]: the wait for the list's event ran out).
+            panel.wait_for(state="hidden")
+            _settle(pg)
+            pg.evaluate("""() => { window.__sel = null; window.__dbl = null;
+                window.addEventListener('kazma:memory-graph-select', e => { window.__sel = e.detail; });
+                window._v2gGetMap().cy().container().addEventListener('dblclick',
+                    e => { window.__dbl = { x: e.clientX, y: e.clientY }; }, { capture: true }); }""")
             _click_node(pg, "chess", clicks=2, upper=True)
-            pg.wait_for_function("() => window.__sel && window.__sel.scrollOps === true && window.__sel.id === 'chess'")
+            # The browser's own double-click reached the map, then the list
+            # was told: each wait names what did not happen.
+            pg.wait_for_function("() => window.__dbl !== null", timeout=10000)
+            try:
+                pg.wait_for_function(
+                    "() => window.__sel && window.__sel.scrollOps === true && window.__sel.id === 'chess'",
+                    timeout=10000)
+            except PlaywrightTimeout:
+                state = pg.evaluate("""() => ({ sel: window.__sel, dbl: window.__dbl,
+                    dot: window._v2gGetNodePos('chess').rendered, view: window._v2gGetView() })""")
+                raise AssertionError(f"the double-click told the list nothing: {state}") from None
             pg.locator("#console").scroll_into_view_if_needed()
             # Drag a dot: it stays there, through a reload of the data.
             if width >= 600:

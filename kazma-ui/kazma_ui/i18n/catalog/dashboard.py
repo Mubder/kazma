@@ -1068,9 +1068,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "معزولة",
         "en": "Isolated",
     },
+    # What a one-time card takes; why it asked is its reasons' (chat.hitl_note_*).
     "dashboard.hitl_always_note": {
-        "ar": "هذه الأداة تتطلب الموافقة دائمًا — لا يستطيع YOLO تخطّيها.",
-        "en": "This tool always requires approval — YOLO cannot skip it.",
+        "ar": "هذه البطاقة تقبل موافقة لمرة واحدة فقط — لا يستطيع YOLO تخطّيها.",
+        "en": "This card takes a one-time approval only — YOLO cannot skip it.",
     },
     # A forget by text is approved in the chat, where its card draws every
     # form it forgets; the approvals panel draws none (the high review's L3).

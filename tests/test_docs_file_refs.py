@@ -52,6 +52,8 @@ NOT_REPOSITORY_FILES = {
     ".kazma/boot_status.json": "what a booting server waits for, written by the server for its guard",
     "kazma_pages.json": "Kazma's page receipts, written by the server beside the guard's state file",
     "settings_snapshot.yaml": "the settings' local copy, written every 15 minutes in the data folder",
+    "restored_from_backup.json": "a restore's note in the data folder it restored, removed by the next start "
+                                 "(kazma_core/backup/restore_marker.py)",
     "kazma-data/setup_record.json": "what kazma setup postgres installed, written by it",
     "topgrade.toml": "the operator's own topgrade configuration",
     "agent_evolution.json": "the pre-ConfigStore Soul file; migrated and renamed at boot",

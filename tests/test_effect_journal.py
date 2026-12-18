@@ -326,10 +326,27 @@ async def test_mutator_timeout_surfaces_unknown_effect_and_prevents_replay(monke
     state["messages"] = [{"role": "user", "content": "remember this fixture"}]
     call = {"id": "remember-1", "name": "memory_store", "arguments": {"subject": "fixture"}}
     state["tool_calls_pending"] = [call]
+    entered = asyncio.Event()
 
     async def stalled(*args):
+        entered.set()
         await asyncio.Event().wait()
 
+    # The 1 s bound counts from when the tool runs, as a hung tool's does:
+    # the receipt's write before it took over 1 s on a cold Windows runner
+    # (#286's CI, 2026-12-18), and the bound fired before the tool was
+    # called at all (await_count 0).
+    from kazma_core import bounded_cancel
+
+    bounded = bounded_cancel.wait_for_bounded
+
+    async def bound_from_the_tool_start(aw, timeout, *, what, **kw):
+        task = asyncio.ensure_future(aw)
+        if what == "tool memory_store":
+            await asyncio.wait_for(entered.wait(), timeout=30)
+        return await bounded(task, timeout, what=what, **kw)
+
+    monkeypatch.setattr(bounded_cancel, "wait_for_bounded", bound_from_the_tool_start)
     executor = Mock(execute=AsyncMock(side_effect=stalled))
     out = await graph_tool_worker.tool_worker_node(
         state, tool_executor=executor, tracer=Mock(), hitl_config=None,

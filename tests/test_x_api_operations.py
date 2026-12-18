@@ -338,7 +338,7 @@ def test_every_x_write_asks_and_no_worker_runs_it():
     assert "x_api_act" in hitl.ALWAYS_HITL_TOOLS and "x_api_act" in _ALWAYS_HITL_FALLBACK
     assert "x_api_act" in hitl.CANONICAL_DANGER_TOOLS and "x_api_act" in PUBLIC_ACTIONS
     # Asked even with the gate off (YOLO cannot skip it).
-    assert hitl.approval_need("x_api_act", {"enabled": False, "require_approval_for": set()})[0]
+    assert hitl.approval_need_reason("x_api_act", {"enabled": False, "require_approval_for": set()})[0]
     assert get_effect_profile("x_api_act").semantic_tier == SemanticTier.CRITICAL
     assert hitl.get_tool_tier("x_api_read") == "read" and hitl.get_tool_tier("x_api_operations") == "read"
 

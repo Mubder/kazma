@@ -725,7 +725,7 @@ async def clear_thread_snapshots(
     thread_id: str, *, actor: str, surface: str, recorder: Any = None,
 ) -> int:
     """Delete every saved step of a conversation, under each of its keys
-    (``/replay clear``, the page's Delete). Raises ``SnapshotStoreError``,
+    (``/replay clear`` in the terminal app). Raises ``SnapshotStoreError``,
     and :class:`RewindRefused` for a chat the person asking may not change
     (:func:`_theirs_to_change`, once Spaces is enforced)."""
     from kazma_core.time_travel import forget_thread_snapshots, process_recorder

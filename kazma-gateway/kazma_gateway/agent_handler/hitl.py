@@ -754,7 +754,7 @@ def _gate_request_id(thread_id: str, payload: dict[str, Any]) -> str:
     return f"{thread_id}~{gate_id}" if gate_id else thread_id
 
 
-def _public_card(tool: Any, tools: Any, lang: str) -> tuple[str | None, dict[str, Any], int]:
+def _public_card(tool: Any, tools: Any, lang: str, card: Any = None) -> tuple[str | None, dict[str, Any], int]:
     """``(public action's header, keyboard labels, draft clip)`` for a card,
     its words in *lang* (the header) and the buttons' language.
 
@@ -762,16 +762,28 @@ def _public_card(tool: Any, tools: Any, lang: str) -> tuple[str | None, dict[str
     names the public action it approves ("Post now") and shows the post whole,
     so it cannot be read as one more step of the work around it (2026-10-16:
     an x_post card was approved as part of "check the metrics"). The words
-    are the web card's (``chat.hitl_public_<tool>`` and ``_btn``).
+    are the web card's (``chat.hitl_public_<tool>`` and ``_btn``). A card
+    whose payload (*card*) says ``always_ask`` -- memory that quotes outside
+    text, a possible repeat, a git write -- offers no task approval either
+    (``hitl_grants.one_time_only``, 2026-12-18).
     """
     from kazma_core.safety.hitl_grants import one_time_only
     from kazma_core.safety.public_actions import PUBLIC_ACTIONS
 
-    one_time = one_time_only(tools if isinstance(tools, list) else [], str(tool or ""))
+    one_time = one_time_only(tools if isinstance(tools, list) else [], str(tool or ""), card=card)
     public_tool = next((str(t) for t in one_time if str(t or "").strip() in PUBLIC_ACTIONS), "")
     header = say_key(f"chat.hitl_public_{public_tool.strip()}", lang) if public_tool else None
     labels: dict[str, Any] = {"task": not one_time, **button_labels(lang, public_tool.strip())}
     return header, labels, (600 if one_time else 240)
+
+
+def _always_asks_tool(tool: Any, tools: Any) -> bool:
+    """Whether the card asks about an always-ask tool (``ALWAYS_HITL_TOOLS``),
+    the one card the chat apps' own "asks you every time" line is true of: a
+    one-time card for another reason says its reason instead."""
+    from kazma_core.safety.hitl_grants import one_time_only
+
+    return bool(one_time_only(tools if isinstance(tools, list) else [], str(tool or "")))
 
 
 def _asks_every_time(lang: str) -> str:
@@ -780,14 +792,22 @@ def _asks_every_time(lang: str) -> str:
     return say_key("gateway.hitl.asks_every_time", lang)
 
 
-def _card_note_lines(payload: dict[str, Any]) -> list[str]:
-    """The card's notes, worded: why a fetch asks, what a repository makes
-    git run -- in the language of the message the card answers
-    (``safety.card_notes``)."""
+def _card_note_lines(payload: dict[str, Any], *, public: bool = False) -> list[str]:
+    """The card's notes, worded: first why it asked, then what a repository
+    makes git run and what a forget forgets -- in the language of the
+    message the card answers (``safety.card_notes``). A public action's card
+    (*public*) says itself that it asks every time."""
     from kazma_core.safety.card_notes import note_lines
 
     lang = str(payload.get("card_lang") or "")
-    return [f"⚠️ {line}" for line in note_lines(payload.get("card_notes"), lang)]
+    return [f"⚠️ {line}" for line in note_lines(payload.get("card_notes"), lang, public=public)]
+
+
+def _says_it_always_asks(payload: dict[str, Any]) -> bool:
+    """Whether the card's own reasons say its tool asks every time (the
+    ``always_ask`` note, ``gateway.hitl.asks_every_time``'s words): the line
+    is then not said twice. A card with no reasons (an older one) says it."""
+    return any(isinstance(n, dict) and n.get("code") == "always_ask" for n in payload.get("card_notes") or ())
 
 
 def _call_lines(tool: Any, args_str: str, lang: str) -> str:
@@ -901,8 +921,12 @@ def _approval_prompt(
     else:
         args_str = _format_args_for_approval(tool, redact_arguments(tool, args), lang=lang)
     tools = payload.get("tools") or []
-    _public, _labels, _clip = _public_card(tool, tools, lang)
-    _note_lines = _card_note_lines(payload)
+    _public, _labels, _clip = _public_card(tool, tools, lang, card=payload)
+    # "Asks you every time" is an always-ask tool's line; a card one-time
+    # for another reason (its reasons say which) has no task button only.
+    _always_tool = _always_asks_tool(tool, tools)
+    _note_lines = _card_note_lines(payload, public=bool(_public))
+    _always_said = _says_it_always_asks(payload)
     _forget_refused = _forget_card_refusal(payload, lang)
     proposal_lines = _proposal_lines(payload, tools, lang, _clip)
     if isinstance(tools, list) and len(tools) > 1:
@@ -936,7 +960,7 @@ def _approval_prompt(
                 lines.extend([*heads, f"{last} {tstr}"])
         lines.extend(_note_lines)
         lines.extend(proposal_lines)
-        if not _labels["task"] and not _public:
+        if _always_tool and not _public and not _always_said:
             lines.extend(["", _asks_every_time(lang)])
         lines.extend(["", *_decision_lines(request_id, approve=chat_approve, why=why_multi, lang=lang)])
         text_multi = "\n".join(lines)
@@ -972,7 +996,7 @@ def _approval_prompt(
                     and not _command_cut)
     _why = _forget_refused or (say_key("gateway.hitl.command_cut", lang) if _command_cut else "")
     text = _single_tool_card_text(
-        tool, args_str, proposal_lines, request_id, _public, always=not _labels["task"],
+        tool, args_str, proposal_lines, request_id, _public, always=_always_tool and not _always_said,
         notes=_note_lines, approve=chat_approve, why=_why, lang=lang,
     )
     from kazma_gateway.adapters.markup import approval_markup
@@ -1712,8 +1736,11 @@ async def _chat_approval_stopped(
                 context_metadata=ctx,
             ))
             return True
+        # The live card's own word too (always_ask: memory that quotes
+        # outside text, a repeat, a git write): a stale button or a typed
+        # approve_task grants nothing on a one-time card (2026-12-18).
         always = one_time_only(
-            list(pending.get("tools") or []), str(pending.get("tool") or "")
+            list(pending.get("tools") or []), str(pending.get("tool") or ""), card=pending
         )
         if always:
             logger.warning(

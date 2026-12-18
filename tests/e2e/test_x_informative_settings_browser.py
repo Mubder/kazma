@@ -53,3 +53,11 @@ def test_an_informative_card_survives_a_settings_save_of_another_field():
             assert stored and stored[0]["id"] == "harbor" and stored[0]["libraries"] == ["harbor-notes"]
         finally:
             browser.close()
+
+
+# The owner's override of the release qualification, beside Mode on this same
+# Settings -> X page, in English and Arabic. Its cases are in their own
+# module, run here with this file's browser job.
+from tests.e2e._x_owner_override_browser_cases import (  # noqa: E402,F401
+    test_the_owner_override_switch_asks_first_and_x_agent_says_it_is_on,
+)
