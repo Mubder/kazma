@@ -39,7 +39,10 @@ from kazma_tui.widgets.status_bar import KazmaStatusBar
 from kazma_tui.widgets.toast import Toast
 from kazma_tui.widgets.tutorial import TutorialScreen
 from kazma_tui.widgets.hitl_modal import HitlApprovalScreen, card_notes_for
-from kazma_core.http_tls import shared_ssl_context
+from kazma_tui.i18n import handoff, word
+from kazma_core.safety.hitl import get_tool_tier
+from urllib.parse import quote
+import time
 
 __all__ = ["KazmaTUI", "main"]
 
@@ -98,10 +101,9 @@ class KazmaTUI(App[None]):
         self._high_contrast: Optional[HighContrastMode] = None
         self._status_bar: Optional[KazmaStatusBar] = None
         self._shown_approvals: set[str] = set()
-        # Shared HTTP client for the 3s HITL poll (a fresh client per poll
-        # leaked a connection pool every 3 seconds).
-        self._hitl_http: Any = None
-        # When True, user manually toggled the nav rail — skip auto collapse.
+        self._pending: dict[str, dict] = {}
+        self._polling = False
+        self._deciding = False
         self._nav_user_set: bool = False
 
     async def on_unmount(self) -> None:
@@ -511,139 +513,120 @@ class KazmaTUI(App[None]):
         """Record user activity (no-op — adaptive refresh removed)."""
         pass
 
-    async def _check_pending_approvals(self) -> None:
-        """Background checker for pending HITL approval tasks."""
-        import httpx
+    @staticmethod
+    def _gate_key(item: dict) -> str:
+        return str(item.get("gate_id") or item.get("interrupt_id") or "").strip()
+
+    @staticmethod
+    def _pending_now(item: dict) -> bool:
+        deadline = item.get("approval_deadline")
         try:
-            headers = {}
-            from kazma_core.runtime.local_api import auth_headers, candidate_api_bases
+            return item.get("state", "pending") == "pending" and (
+                deadline is None or float(deadline) > time.time()
+            )
+        except (ValueError, TypeError):
+            return False
 
-            headers = dict(auth_headers())
-            if self._hitl_http is None:
-                self._hitl_http = httpx.AsyncClient(timeout=2.0, verify=shared_ssl_context())
-            response = None
-            for _base in candidate_api_bases():
-                try:
-                    response = await self._hitl_http.get(
-                        f"{_base}/api/pending-approvals", headers=headers
-                    )
-                    if response.status_code < 500:
-                        break
-                except Exception:
-                    response = None
-            if response is None:
-                return
-            if response.status_code == 200:
-                data = response.json()
-                pending_list = data.get("pending", [])
+    def _own_read(self, item: dict) -> bool:
+        """Only the named simple read that paused this terminal's live turn."""
+        chat = next(iter(self.screen_stack[0].query(ChatPanel)), None)
+        turn = getattr(chat, "_turn", None)
+        return bool(
+            turn and turn.state == "wait" and turn.gate and turn.thread
+            and turn.session == chat._session_id and turn.thread == item.get("thread_id")
+            and turn.gate == item.get("interrupt_id") and self._gate_key(item)
+            and item.get("mechanism") == "graph" and item.get("kind") == "security"
+            and not any(item.get(k) for k in ("items", "tools", "effect_card", "always_ask", "asker", "card_notes"))
+            and get_tool_tier(item.get("tool_name", "")) == "read"
+            and self._pending_now(item)
+        )
 
-                def _gate_key(it: dict) -> str:
-                    return str(
-                        (it or {}).get("gate_id")
-                        or (it or {}).get("interrupt_id")
-                        or (it or {}).get("thread_id")
-                        or ""
-                    )
+    async def _check_pending_approvals(self) -> None:
+        if self._polling or self._deciding:
+            return
+        self._polling = True
+        try:
+            client = await self.terminal_client.connection()
+            response = await client.get(f"{str(client.base_url).rstrip('/')}/api/pending-approvals", timeout=3)
+            response.raise_for_status()
+            rows = response.json()["pending"]
+            previous = self._pending
+            self._pending = {self._gate_key(row): row for row in rows if self._pending_now(row)}
+            self._shown_approvals.intersection_update(self._pending)
+            for modal in self.screen_stack:
+                if isinstance(modal, HitlApprovalScreen):
+                    key = modal.gate_key
+                    item = self._pending.get(key)
+                    if item != previous.get(key) or not item or self._own_read(item) != modal.actionable:
+                        self._shown_approvals.discard(key)
+                        modal.expire()
+                    return
+            for key, item in self._pending.items():
+                if key in self._shown_approvals:
+                    continue
+                notes, shown = card_notes_for(item)
+                screen = HitlApprovalScreen(
+                    str(item.get("thread_id") or ""), str(item.get("tool_name") or ""),
+                    item.get("arguments") or {}, item.get("message") or "", notes,
+                    gate_key=key, actionable=self._own_read(item),
+                )
 
-                # Reconcile: gates no longer pending were resolved elsewhere.
-                # Key by gate, not thread — a sequential second pause on the
-                # same thread must still surface (HITL_VIEW_MODEL D).
-                _live = {_gate_key(i) for i in pending_list if _gate_key(i)}
-                self._shown_approvals &= _live
+                def decide(choice: bool | None, _gid=key, _item=item, _receipt=shown) -> None:
+                    if choice is None or not self._own_read(_item):
+                        return
+                    self.run_worker(self._submit_hitl_decision(
+                        _item["thread_id"], choice, gate_id=_gid,
+                        interrupt_id=_item["interrupt_id"], forget_receipt=_receipt,
+                    ))
 
-                for item in pending_list:
-                    thread_id = item.get("thread_id")
-                    gate_key = _gate_key(item)
-                    if gate_key and gate_key not in self._shown_approvals:
-                        # Don't stack multiple modals — skip if one is already open
-                        if isinstance(self.screen, HitlApprovalScreen):
-                            break
-                        self._shown_approvals.add(gate_key)
-                        tool_name = item.get("tool_name", "unknown")
-                        arguments = item.get("arguments", {})
-                        message = item.get("message", "")
-                        interrupt_id = str(item.get("interrupt_id") or item.get("gate_id") or "")
-                        gate_id = str(item.get("gate_id") or interrupt_id)
-                        notes, shown = card_notes_for(item)
-
-                        def handle_dismiss(
-                            approved: bool | None,
-                            _tid: str = str(thread_id or ""),
-                            _gid: str = gate_id,
-                            _iid: str = interrupt_id,
-                            _shown: str = shown,
-                        ) -> None:
-                            self.run_worker(
-                                self._submit_hitl_decision(
-                                    _tid, approved, gate_id=_gid, interrupt_id=_iid, forget_receipt=_shown
-                                )
-                            )
-
-                        screen = HitlApprovalScreen(
-                            thread_id=str(thread_id or ""),
-                            tool_name=tool_name,
-                            arguments=arguments or {},
-                            message=message,
-                            notes=notes,
-                        )
-                        self.push_screen(screen, handle_dismiss)
-                        break  # Show one modal at a time
+                await self.push_screen(screen, decide)
+                self._shown_approvals.add(key)
+                if item.get("approval_deadline") is not None:
+                    self.set_timer(max(0.01, float(item["approval_deadline"]) - time.time()),
+                                   self._check_pending_approvals)
+                break
         except Exception as exc:
-            logger.debug("Failed to check pending approvals: %s", exc)
+            logger.debug("Pending approval refresh failed (%s)", type(exc).__name__)
+            if self._pending:
+                self.notify(handoff("gate.web"), severity="warning")
+            self._pending.clear()
+            self._shown_approvals.clear()
+            for modal in self.screen_stack:
+                if isinstance(modal, HitlApprovalScreen):
+                    modal.expire()
+        finally:
+            self._polling = False
 
-    async def _submit_hitl_decision(
-        self,
-        thread_id: str,
-        approved: bool | None,
-        *,
-        gate_id: str = "",
-        interrupt_id: str = "",
-        forget_receipt: str = "",
-    ) -> None:
-        """Post the user's HITL decision back to the FastAPI backend, with the
-        receipt of a forget by text whose forms the card showed
-        (``card_notes_for``)."""
-        import httpx
-        from kazma_tui.widgets.toast import Toast
-
-        decision = "approve" if approved else "deny"
-        body: dict = {"action": decision}
-        if interrupt_id:
-            body["interrupt_id"] = interrupt_id
-        if gate_id:
-            body["gate_id"] = gate_id
+    async def _submit_hitl_decision(self, thread_id: str, approved: bool | None, *,
+                                    gate_id: str = "", interrupt_id: str = "",
+                                    forget_receipt: str = "") -> None:
+        item = self._pending.get(gate_id)
+        if (self._deciding or approved is None or not item or not self._own_read(item)
+                or thread_id != item.get("thread_id") or interrupt_id != item.get("interrupt_id")):
+            return
+        self._deciding = True
+        body = {"action": "approve" if approved else "deny", "interrupt_id": interrupt_id}
+        body["gate_id"] = gate_id
         if forget_receipt:
             body["forget_receipt"] = forget_receipt
         try:
-            from kazma_core.runtime.local_api import auth_headers, candidate_api_bases
-
-            headers = dict(auth_headers())
-            response = None
-            async with httpx.AsyncClient(timeout=5.0, verify=shared_ssl_context()) as client:
-                for _base in candidate_api_bases():
-                    try:
-                        response = await client.post(
-                            f"{_base}/api/approve/{thread_id}",
-                            json=body,
-                            headers=headers,
-                        )
-                        if response.status_code < 500:
-                            break
-                    except Exception:
-                        response = None
-            if response is None:
-                raise RuntimeError("Kazma server not reachable")
-            if response.status_code in (200, 202):
-                self.push_screen(Toast(f"HITL task {decision}d successfully", "success"))
-            else:
-                self.push_screen(Toast(f"Error submitting decision: {response.text}", "error"))
+            client = await self.terminal_client.connection()
+            response = await client.post(
+                f"{str(client.base_url).rstrip('/')}/api/approve/{quote(thread_id, safe='')}",
+                json=body, timeout=5,
+            )
+            response.raise_for_status()
+            result = response.json()
+            if result.get("ok") is not True or result.get("approved") is not approved:
+                raise ValueError("Decision not confirmed")
+            self.notify(word("chat.approved" if approved else "chat.denied"))
         except Exception as exc:
-            logger.exception("Failed to submit HITL decision")
-            self.push_screen(Toast(f"Failed to submit decision: {exc}", "error"))
+            logger.warning("Approval not confirmed (%s)", type(exc).__name__)
+            self.notify(word("gate.failed") + " " + handoff("gate.web"), severity="warning")
         finally:
-            key = gate_id or interrupt_id or thread_id
-            if key in self._shown_approvals:
-                self._shown_approvals.remove(key)
+            self._deciding = False
+            self._pending.pop(gate_id, None)
+            self._shown_approvals.discard(gate_id)
 
     def update_localization(self) -> None:
         """Apply the preferred language: right-to-left styling and the labels.

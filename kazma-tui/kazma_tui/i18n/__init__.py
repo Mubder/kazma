@@ -9,6 +9,12 @@ from textual._context import active_app
 logger = logging.getLogger(__name__)
 
 CATALOG = {
+    "gate.web": ("Review this request in web Chat (/chat).", "راجع هذا الطلب في محادثة الويب (/chat)."),
+    "gate.expired": ("This request is no longer pending.", "لم يعد هذا الطلب معلّقًا."),
+    "gate.thread": ("Chat", "المحادثة"),
+    "gate.tool": ("Tool", "الأداة"),
+    "gate.args": ("Arguments", "المعاملات"),
+    "gate.failed": ("Could not verify the decision.", "تعذّر التحقّق من القرار."),
     "theme.help": ("Use :theme with one of {names}", "استخدم ‎:theme مع أحد الخيارات {names}"),
     "theme.changed": ("Theme changed to {name}", "تغيّر المظهر إلى {name}"),
     "theme.error": ("Could not apply the theme.", "تعذّر تطبيق المظهر."),

@@ -49,6 +49,7 @@ class Turn:
     answer: str = ""
     state: str = "open"
     tokens: int = 0
+    gate: str = ""
 
     def apply(self, kind: str, data: dict[str, Any]) -> None:
         if kind == "resumed":
@@ -74,6 +75,8 @@ class Turn:
             self.state = "failed"
         elif kind in ("approval_required", "hitl") and not data.get("replay"):
             self.state = "wait" if data.get("state", "pending") == "pending" else "open"
+            self.thread = data.get("thread_id") or self.thread
+            self.gate = str(data.get("interrupt_id") or "") if self.state == "wait" else ""
         elif kind == "approval_timeout":
             self.state = "open"
         elif kind in ("done", "turn_complete", "capacity"):
