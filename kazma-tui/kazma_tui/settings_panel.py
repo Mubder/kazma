@@ -11,11 +11,12 @@ from typing import Any
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import VerticalScroll, Container
-from textual.widgets import SelectionList, Static, Button, Label, Input
+from textual.widgets import SelectionList, Static, Label, Input
 
-from kazma_tui.themes.theme_manager import ThemeManager
+from kazma_tui.i18n import word, handoff
+from kazma_tui.client import request
 from kazma_tui.acquisition_status import AcquisitionStatus
-from kazma_tui.widgets.confirm_dialog import ConfirmDialog
+
 
 __all__ = ["SettingsPanel"]
 
@@ -78,19 +79,19 @@ class SettingsPanel(VerticalScroll):
     """
 
     BINDINGS = [
-        Binding("r", "refresh_settings", "Refresh"),
+        Binding("r", "refresh_settings", show=False),
     ]
 
     SETTINGS = [
-        ("Enable RAG memory", "memory.enabled", True),
-        ("Per-turn memory retrieval", "memory.per_turn_retrieval", True),
-        ("Auto-store durable facts", "memory.auto_store", True),
-        ("Memory consolidator (librarian)", "memory.consolidation.enabled", True),
-        ("Consolidator use LLM", "memory.consolidation.use_llm", True),
-        ("V2 cognitive stack (use_new_stack)", "memory.v2.use_new_stack", False),
-        ("V2 skip LLM if heuristic extracted", "memory.v2.skip_llm_if_heuristic_extracted", False),
-        ("Enable cost breaker", "cost.breaker_enabled", True),
-        ("HITL approval (danger tools)", "safety.hitl_enabled", True),
+        ("opt.memory.enabled", "memory.enabled", True),
+        ("opt.memory.per_turn_retrieval", "memory.per_turn_retrieval", True),
+        ("opt.memory.auto_store", "memory.auto_store", True),
+        ("opt.memory.consolidation.enabled", "memory.consolidation.enabled", True),
+        ("opt.memory.consolidation.use_llm", "memory.consolidation.use_llm", True),
+        ("opt.memory.v2.use_new_stack", "memory.v2.use_new_stack", False),
+        ("opt.memory.v2.skip_llm_if_heuristic_extracted", "memory.v2.skip_llm_if_heuristic_extracted", False),
+        ("opt.cost.breaker_enabled", "cost.breaker_enabled", True),
+        ("opt.safety.hitl_enabled", "safety.hitl_enabled", True),
     ]
     # Removed 2026-11 (roadmap theme 4, tests/test_settings_keys_have_readers.py):
     # "auto-summarization", "tracing" and "cron" switches wrote keys nothing
@@ -98,42 +99,20 @@ class SettingsPanel(VerticalScroll):
 
     # V2 numeric tunables: (label, configstore key, type, default)
     V2_NUMERIC = [
-        ("Recall TTL (days)", "memory.v2.recall_ttl_days", int, "90"),
-        ("Episodic TTL (days)", "memory.v2.episodic_ttl_days", int, "30"),
-        ("Archive after (days)", "memory.v2.archive_after_days", int, "180"),
-        ("LLM extraction every N turns", "memory.v2.extraction_every_n_turns", int, "1"),
-        ("PPR alpha (restart)", "memory.v2.ppr_alpha", float, "0.15"),
-        ("Entity merge threshold", "memory.v2.entity_vector_merge_threshold", float, "0.12"),
+        ("opt.memory.v2.recall_ttl_days", "memory.v2.recall_ttl_days", int, "90"),
+        ("opt.memory.v2.episodic_ttl_days", "memory.v2.episodic_ttl_days", int, "30"),
+        ("opt.memory.v2.archive_after_days", "memory.v2.archive_after_days", int, "180"),
+        ("opt.memory.v2.extraction_every_n_turns", "memory.v2.extraction_every_n_turns", int, "1"),
+        ("opt.memory.v2.ppr_alpha", "memory.v2.ppr_alpha", float, "0.15"),
+        ("opt.memory.v2.entity_vector_merge_threshold", "memory.v2.entity_vector_merge_threshold", float, "0.12"),
     ]
 
     def __init__(self) -> None:
         super().__init__()
         self._last_saved: dict[str, bool] = {}
         self._live_settings: dict[str, Any] | None = None
-        self._settings_source = "local"
-
-    def _fetch_live_settings(self) -> dict[str, Any]:
-        """Flatten GET /api/settings (grouped by category) into dotted keys."""
-        try:
-            from kazma_core.runtime.local_api import request_json
-
-            grouped = request_json("GET", "/api/settings", timeout=2.0)
-        except Exception:
-            logger.debug("TUI settings live GET failed", exc_info=True)
-            self._settings_source = "local"
-            return {}
-        flat: dict[str, Any] = {}
-        if isinstance(grouped, dict):
-            for keys in grouped.values():
-                if isinstance(keys, dict):
-                    flat.update(keys)
-        self._settings_source = "server" if flat else "local"
-        return flat
-
-    def _live_map(self) -> dict[str, Any]:
-        if self._live_settings is None:
-            self._live_settings = self._fetch_live_settings()
-        return self._live_settings
+        self._settings_source = "unavailable"
+        self._loading = False
 
     def _persist_setting(self, key: str, value: Any, category: str) -> str:
         """Write via the live server; when no server answers, to this
@@ -172,42 +151,6 @@ class SettingsPanel(VerticalScroll):
         self._settings_source = "server"
         return "server"
 
-    @property
-    def theme_manager(self) -> ThemeManager:
-        if hasattr(self, "app") and hasattr(self.app, "theme_manager") and self.app.theme_manager:
-            return self.app.theme_manager
-        if not hasattr(self, "_theme_manager_fallback"):
-            self._theme_manager_fallback = ThemeManager()
-        return self._theme_manager_fallback
-
-    def _read_config(self, key: str, default: bool) -> bool:
-        live = self._live_map()
-        if key in live:
-            return bool(live[key])
-        try:
-            from kazma_core.config_store import get_config_store
-            val = get_config_store().get(key)
-            return bool(val) if val is not None else default
-        except Exception:
-            return default
-
-    def _read_config_num(self, key: str, cast: type, default: str):
-        """Read a numeric V2 tunable, falling back to the default string."""
-        live = self._live_map()
-        if key in live and live[key] is not None:
-            try:
-                return cast(live[key])
-            except (TypeError, ValueError):
-                pass
-        try:
-            from kazma_core.config_store import get_config_store
-            val = get_config_store().get(key)
-            if val is None:
-                return cast(default)
-            return cast(val)
-        except Exception:
-            return cast(default)
-
     def _v2_key_for_input(self, input_id: str) -> tuple[str, type] | None:
         """Resolve a v2-input widget id back to its (configstore key, cast)."""
         for _label, key, cast, _default in self.V2_NUMERIC:
@@ -216,150 +159,108 @@ class SettingsPanel(VerticalScroll):
         return None
 
     def compose(self) -> ComposeResult:
-        # Populate _last_saved from config before any change events fire
-        for label, key, default in self.SETTINGS:
-            self._last_saved[key] = self._read_config(key, default)
-
-        yield Static("  SETTINGS  ·  features · memory · safety", classes="section-label")
-
+        yield Static(word("nav.settings"), classes="section-label", id="settings-title")
+        yield AcquisitionStatus()
+        yield Static(handoff("settings.web"), markup=False, classes="settings-hint")
+        yield Static("…", id="settings-state", markup=False)
+        yield SelectionList(id="settings-toggles", disabled=True)
         with Container(classes="settings-section"):
-            yield AcquisitionStatus(language=self.theme_manager.language)
+            for label, key, _cast, _default in self.V2_NUMERIC:
+                yield Label(word(label), markup=False, id="label-" + key.replace(".", "-"))
+                yield Input(id="v2-input-" + key.replace(".", "-"), disabled=True, classes="v2-numeric-input")
 
-        # Feature Toggles Section
-        with Container(classes="settings-section"):
-            yield Static("Feature & memory toggles", classes="settings-title")
-            yield Static(
-                "[dim]Toggles persist via PUT /api/settings/single (live server). "
-                "If the server is unreachable they save in this TUI process only. "
-                "Theme below stays local to this TUI.[/]",
-                classes="settings-hint",
-            )
-            sel: SelectionList = SelectionList(id="settings-toggles")
-            for label, key, default in self.SETTINGS:
-                initial = self._read_config(key, default)
-                sel.add_option((label, key, initial))
-            yield sel
-
-        # Preferences Section
-        with Container(classes="settings-section"):
-            yield Static("Preferences (this TUI only — not the Web theme)", classes="settings-title")
-            yield Label(
-                f"Auto-scroll: {'on' if self.theme_manager.auto_scroll else 'off'}",
-                id="auto-scroll-label"
-            )
-            yield Label(
-                f"Animations: {'on' if self.theme_manager.animations_enabled else 'off'}",
-                id="animations-label"
-            )
-
-        # V2 Cognitive Engine numeric tunables
-        with Container(classes="settings-section"):
-            yield Static("V2 cognitive engine · tunables", classes="settings-title")
-            yield Static(
-                "[dim]TTLs control the tier lifecycle; a memory still being "
-                "recalled is never archived. Edit + Enter to persist on the "
-                "live server.[/]",
-                classes="settings-hint",
-            )
-            for label, key, cast, default in self.V2_NUMERIC:
-                val = self._read_config_num(key, cast, default)
-                yield Label(label, markup=False)
-                yield Input(
-                    value=str(val),
-                    id="v2-input-" + key.replace(".", "-"),
-                    classes="v2-numeric-input",
-                )
-                # Stash the (key, cast) metadata on the widget for the handler
-                # (Textual widgets support .meta-style attrs via a private dict)
-            # Hidden status line for V2 health
-            yield Label("", id="v2-health-line", markup=False)
-
-    def on_button_pressed(self, event: Button.Pressed) -> None:
-        """Handle button presses."""
-        pass
-
-    def on_selection_list_selected_changed(self, event: SelectionList.SelectedChanged) -> None:
-        sel = event.selection_list
-        try:
-            # Only persist keys whose value actually flipped — avoid the
-            # round-trip per hover/move event that SelectedChanged fires on.
-            changed = 0
-            via = "server"
-            confirm_hitl_disable = False
-            for _label, key, _default in self.SETTINGS:
-                new_val = key in sel.selected
-                prev_val = self._last_saved.get(key)
-                if prev_val is None or prev_val != new_val:
-                    if key == _HITL_KEY and prev_val and not new_val:
-                        # Defer persisting until the user confirms — leave
-                        # _last_saved as-is so a cancel is a clean no-op.
-                        confirm_hitl_disable = True
-                        continue
-                    category = key.split(".", 1)[0] if "." in key else "general"
-                    via = self._persist_setting(key, new_val, category)
-                    self._last_saved[key] = new_val
-                    changed += 1
-            if changed:
-                where = "live server" if via == "server" else "this TUI process (server unreachable)"
-                self.notify(f"Settings saved ({changed}) on {where}", severity="information")
-            if confirm_hitl_disable:
-                self._confirm_hitl_disable(sel)
-        except Exception as e:
-            self.notify(f"Failed to save settings: {e}", severity="error")
-
-    def on_input_submitted(self, event: Input.Submitted) -> None:
-        """Persist a V2 numeric tunable when the user presses Enter."""
-        meta = self._v2_key_for_input(event.input.id)
-        if meta is None:
-            return  # not a V2 input
-        key, cast = meta
-        raw = (event.value or "").strip()
-        try:
-            val = cast(raw)
-        except (TypeError, ValueError):
-            self.notify(f"Invalid value for {key}: '{raw}'", severity="error")
-            return
-        try:
-            via = self._persist_setting(key, val, "memory")
-            where = "live server" if via == "server" else "this TUI process"
-            self.notify(f"Saved {key} = {val} ({where})", severity="information")
-        except Exception as e:
-            self.notify(f"Failed to save {key}: {e}", severity="error")
-
-    def _confirm_hitl_disable(self, sel: SelectionList) -> None:
-        """Ask for explicit confirmation before disabling HITL approval."""
-
-        def on_confirm(confirmed: bool) -> None:
-            if confirmed:
-                try:
-                    via = self._persist_setting(_HITL_KEY, False, "safety")
-                except Exception as e:
-                    # A server that answered and refused (or failed) keeps
-                    # HITL on: say so, and show the box as it still is.
-                    self.notify(f"Failed to disable HITL approval: {e}", severity="error")
-                    sel.select(_HITL_KEY)
-                    return
-                self._last_saved[_HITL_KEY] = False
-                where = "live server" if via == "server" else "this TUI process"
-                self.notify(
-                    f"HITL approval disabled on {where} — danger tools will run without approval",
-                    severity="warning",
-                )
-            else:
-                # Re-check the box; _last_saved was never flipped so this
-                # is a no-op for ConfigStore.
-                sel.select(_HITL_KEY)
-
-        dialog = ConfirmDialog(
-            "Disabling HITL approval means dangerous tools (file writes, "
-            "shell commands, code execution) will run WITHOUT requiring "
-            "your approval. Are you sure you want to disable it?",
-            title="Disable HITL Approval",
-            confirm_text="Disable",
-        )
-        self.app.push_screen(dialog, on_confirm)
+    def on_mount(self) -> None:
+        self.action_refresh_settings()
 
     def action_refresh_settings(self) -> None:
-        """Refresh settings display."""
-        self._live_settings = None
-        self.notify("Settings refreshed", severity="information")
+        if not self._loading:
+            self.run_worker(self.refresh_data(), group="settings", exclusive=True)
+
+    def _display(self) -> None:
+        options = self.query_one("#settings-toggles", SelectionList)
+        with options.prevent(SelectionList.SelectedChanged):
+            options.clear_options()
+            for label, key, default in self.SETTINGS:
+                options.add_option((word(label), key, self._last_saved.get(key, default)))
+        self.query_one("#settings-title", Static).update(word("nav.settings"))
+        for label, key, _cast, default in self.V2_NUMERIC:
+            suffix = key.replace(".", "-")
+            self.query_one("#label-" + suffix, Label).update(word(label))
+            self.query_one("#v2-input-" + suffix, Input).value = str((self._live_settings or {}).get(key, default))
+
+    def _lock_controls(self, locked: bool) -> None:
+        self._loading = locked
+        self.query_one("#settings-toggles", SelectionList).disabled = locked
+        for field in self.query(".v2-numeric-input"):
+            field.disabled = locked
+
+    async def refresh_data(self) -> None:
+        if self._loading:
+            return
+        self._lock_controls(True)
+        state = self.query_one("#settings-state", Static)
+        state.update("…")
+        try:
+            grouped = await request("GET", "/api/settings")
+            flat = {k: v for group in grouped.values() if isinstance(group, dict) for k, v in group.items()}
+            if not flat:
+                raise ValueError("Unavailable settings")
+            self._live_settings = flat
+            self._last_saved = {key: bool(flat.get(key, default)) for _, key, default in self.SETTINGS}
+            self._settings_source = "server"
+            self._display()
+            state.update(word("settings.loaded"))
+            self._lock_controls(False)
+        except Exception as exc:
+            logger.warning("Settings unavailable (%s)", type(exc).__name__)
+            self._settings_source = "unavailable"
+            self._loading = False
+            state.update(word("settings.unavailable") + " " + handoff("settings.web"))
+
+    async def _save(self, key: str, value: Any) -> bool:
+        if self._settings_source != "server" or key == _HITL_KEY:
+            self.notify(handoff("settings.web"), severity="warning")
+            return False
+        self._lock_controls(True)
+        try:
+            result = await request("PUT", "/api/settings/single",
+                                   {"key": key, "value": value, "category": key.split(".", 1)[0]})
+            if result.get("status") != "ok":
+                raise ValueError("Unconfirmed settings update")
+            if self._live_settings is not None:
+                self._live_settings[key] = value
+            self.notify(word("settings.saved"))
+            return True
+        except Exception as exc:
+            logger.warning("Settings not confirmed (%s)", type(exc).__name__)
+            self.notify(word("settings.refused") + " " + handoff("settings.web"), severity="error")
+            return False
+        finally:
+            self._lock_controls(False)
+
+    async def on_selection_list_selected_changed(self, event: SelectionList.SelectedChanged) -> None:
+        if self._loading:
+            return
+        sel = event.selection_list
+        for key, previous in self._last_saved.items():
+            value = key in sel.selected
+            if value != previous:
+                if await self._save(key, value):
+                    self._last_saved[key] = value
+                else:
+                    with sel.prevent(SelectionList.SelectedChanged):
+                        (sel.select if previous else sel.deselect)(key)
+
+    async def on_input_submitted(self, event: Input.Submitted) -> None:
+        meta = self._v2_key_for_input(event.input.id or "")
+        if meta is None or self._loading:
+            return
+        key, cast = meta
+        try:
+            saved = await self._save(key, cast(event.value.strip()))
+        except (TypeError, ValueError):
+            self.notify(word("settings.refused"), severity="error")
+            saved = False
+        if not saved:
+            default = next(d for _, k, _, d in self.V2_NUMERIC if k == key)
+            event.input.value = str((self._live_settings or {}).get(key, default))
