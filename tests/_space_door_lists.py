@@ -135,7 +135,7 @@ CHECKOUTS: dict[str, tuple[str, ...]] = {
         "PostgresDocumentJobRepository.tenant_load", "PostgresDocumentJobRepository.transition",
     ),
     "kazma-core/kazma_core/documents/repository_pg.py": (
-        "PostgresDocumentRepository._document_transaction",
+        "PostgresDocumentRepository._document_transaction", "_HoldingPool.connection",
         "PostgresDocumentRepository._ensure_schema", "PostgresDocumentRepository.active_index_chunk_ids",
         "PostgresDocumentRepository.active_index_entries", "PostgresDocumentRepository.active_index_publications", "PostgresDocumentRepository.assert_owner", "PostgresDocumentRepository.create_artifact",
         "PostgresDocumentRepository.create_document", "PostgresDocumentRepository.create_version",

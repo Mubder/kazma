@@ -574,7 +574,15 @@ class DocumentIngestionService:
         tenant, library, version = item["tenant_id"], item["library_id"], item["version_id"]
         doc_id = DocumentId(item["document_id"])
         audited: Any = None
-        with statements_of(tenant), adapter.holding(tenant, doc_id):
+        # Whose work a publication again would be: resolved before the hold,
+        # which reads no other store (a checkout of a held space is refused
+        # once Spaces' second lock is armed); checked again inside it.
+        with statements_of(tenant):
+            known = self.repository.get_document(tenant_id=tenant, document_id=doc_id)
+        if known is None:
+            report["unavailable"].append({**item, "reason": "document_missing"})
+            return
+        with statements_of(tenant), work_of(tenant, known.owner_id), adapter.holding(tenant, doc_id):
             still = self.repository.list_document_chunks(tenant_id=tenant, library_id=library, document_id=doc_id)
             if {str(row.version_id) for row in still} != {version}:
                 return  # unindexed, deleted or recorded anew while this ran: the next pass decides
@@ -607,6 +615,8 @@ class DocumentIngestionService:
             if record is None:
                 report["unavailable"].append({**item, "reason": "document_missing"})
                 return
+            if record.owner_id != known.owner_id:
+                return  # given to another owner while this ran: the next pass decides as theirs
             if str(record.current_version_id) != version:
                 report["stale_version"].append(
                     {**item, "current_version_id": str(record.current_version_id)}
@@ -621,14 +631,14 @@ class DocumentIngestionService:
             report["needs_reindex"].append(item)
             if not apply:
                 return
-            # The publication is the document's own, in its own space:
-            # Knowledge refuses a page of a library of another (S1-13).
-            # Inside this hold (joined): what was decided above still holds.
-            with work_of(tenant, record.owner_id):
-                result = adapter.index_document_ir(
-                    DocumentIR.from_dict(manifest["ir"]),
-                    tenant_id=tenant, actor_id=record.owner_id, library_id=library,
-                )
+            # The publication is the document's own, in its own space
+            # (Knowledge refuses a page of a library of another, S1-13), as
+            # its owner's work; inside this hold (joined): what was decided
+            # above still holds. Its vectors are written once the hold is free.
+            result = adapter.index_document_ir(
+                DocumentIR.from_dict(manifest["ir"]),
+                tenant_id=tenant, actor_id=record.owner_id, library_id=library,
+            )
             if not result.ok:
                 report["failed"].append({**item, "code": result.code})
                 return
@@ -689,8 +699,10 @@ class DocumentIngestionService:
             if not (prune or deleted or later):
                 return
             sequence = self.repository.next_index_sequence(tenant_id=tenant, document_id=found, floor=held.top)
+            taken: list[str] = []
             adapter.index.unindex_document(tenant_id=tenant, library_id=library, document_id=document,
-                                           sequence=sequence)
+                                           sequence=sequence, later=taken)
+            adapter.when_free(lambda: adapter.index.retire_vectors(library, taken, f"unindexed document {document}"))
         report["withdrawn" if later and not (prune or deleted) else "pruned"].append(item)
 
     async def stop_workers(self) -> None:

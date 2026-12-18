@@ -31,7 +31,8 @@ And the same class in the unindex: its Knowledge write landed, its
 Documents mark failed (the library's answer refused), and the index
 reconcile published the removed text again from the record left behind. The
 reconcile now finishes the mark for a version the library holds only as
-taken out (``KnowledgeStore.document_taken_out``).
+taken out, by an unindex later in the document's order than the record
+(``ingestion._index_repair``).
 
 Each test has its control: the same injected failure with the undo, the
 snapshot ending or the reconcile as they were at 0f8fc9a4a reproduces the
@@ -354,13 +355,18 @@ def test_a_snapshot_whose_ending_is_refused_never_keeps_reading_removed_text(at_
         return sqlite3.SQLITE_OK
 
     wrote: list[int] = []
+    snapshots: list[int] = []
 
     def trace(sql):
         if sql.strip() == "BEGIN IMMEDIATE":  # the unindex's write
             wrote.append(1)
-        elif sql.strip() == "BEGIN" and wrote and not began:  # the cleanup's snapshot read, after it
-            began.append(1)
-            conn.set_authorizer(refusal)
+        elif sql.strip() == "BEGIN" and wrote and not began:
+            # After the write: the mark's question to the library (inside the
+            # document's hold), then the vector cleanup's, once it is free.
+            snapshots.append(1)
+            if len(snapshots) == 2:
+                began.append(1)
+                conn.set_authorizer(refusal)
 
     try:
         conn.set_trace_callback(trace)

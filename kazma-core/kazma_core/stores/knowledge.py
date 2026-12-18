@@ -61,6 +61,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import EllipsisType
 from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
@@ -2447,6 +2448,7 @@ class KnowledgeStore:
         admit: bool = True,
         sequence: int = 0,
         generation: str | None = None,
+        space_share: int | None | EllipsisType = ...,
     ) -> dict[str, Any]:
         """Atomically activate one immutable document version in a library.
 
@@ -2478,7 +2480,9 @@ class KnowledgeStore:
         the order of the publication held. *generation*, when given, is the
         library the caller decided for: one deleted or made again since is
         refused inside the transaction (:class:`KnowledgeLibraryGone`,
-        nothing written).
+        nothing written). *space_share*, when given, is the space's limit
+        the caller read (:meth:`space_share`) before a hold of its own: no
+        other store is read while one is held.
         """
         tenant = str(tenant_id).strip()
         document = str(document_id).strip()
@@ -2488,7 +2492,12 @@ class KnowledgeStore:
             raise ValueError("tenant, library, document, version, and source hash are required")
         ordered = self._document_chunks_in_scope(chunks, library_id, document, version)
         wanted = [(str(item["id"]), str(item["content_hash"])) for item in ordered]
-        share = self._space_share(tenant) if admit else None  # a setting: read before the store lock
+        if not admit:
+            share = None
+        elif space_share is ...:
+            share = self._space_share(tenant)  # a setting: read before the store lock
+        else:
+            share = space_share
         now = _now_iso()
         token = uuid.uuid4().hex
         with self._lock:
@@ -3356,6 +3365,12 @@ class KnowledgeStore:
         share = self._space_share(space) if space is not None else None
         with self._lock:
             self._refuse_new_text(self._get_conn(), space, share)
+
+    def space_share(self, space: str) -> int | None:
+        """*space*'s knowledge limit, as :meth:`publish_document_version`
+        admits new text by (:meth:`_space_share`). Blocking: read it before
+        any lock or hold is taken."""
+        return self._space_share(str(space).strip())
 
     @staticmethod
     def _space_share(space: str) -> int | None:

@@ -111,6 +111,24 @@ class DocumentSearchResult:
         }
 
 
+def _indexed(document: DocumentIR, library_id: str, published: _Published) -> DocumentResult[DocumentIndexResult]:
+    """The answer of a publication that was recorded."""
+    data = DocumentIndexResult(
+        library_id=library_id,
+        chunk_count=published.chunk_count,
+        published=bool(published.publication["published"]),
+        source_url=published.source_url,
+    )
+    return DocumentResult(
+        ok=True,
+        code="document_indexed",
+        message="Document version is available in the knowledge library",
+        data=data,
+        document_id=document.document_id,
+        version_id=document.version_id,
+    )
+
+
 def format_document_hits(hits: list[KnowledgeHit] | tuple[KnowledgeHit, ...]) -> str:
     """Format citations and content inside exactly one untrusted-data fence."""
     if not hits:
@@ -219,6 +237,28 @@ class DocumentKnowledgeAdapter:
         key = f"{tenant_id}\x1f{document_id}".encode()
         return _PUBLICATION_LOCKS[zlib.crc32(key) % len(_PUBLICATION_LOCKS)]
 
+    @property
+    def _hold_state(self) -> threading.local:
+        """This thread's holds of this adapter: how deep, and what waits for
+        the outermost to end (:meth:`when_free`)."""
+        state = vars(self).get("_hold_threads")
+        if state is None:
+            state = vars(self).setdefault("_hold_threads", threading.local())
+        return state
+
+    def when_free(self, work: Any) -> None:
+        """Run *work* -- vectors to write or retire, which can load the
+        embedder and read settings -- once this thread holds no document
+        (after the outermost hold committed; at once when none is open): a
+        hold reads and writes nothing else, and is held no longer than its
+        decision. Best effort, as every vector write: it says its own
+        failures."""
+        state = self._hold_state
+        if getattr(state, "depth", 0):
+            state.after.append(work)
+        else:
+            work()
+
     @contextmanager
     def holding(self, tenant_id: str, document_id: Any) -> Iterator[None]:
         """Hold the document for one decision that changes either store
@@ -232,9 +272,25 @@ class DocumentKnowledgeAdapter:
         on this thread is joined (the ninth re-check: the lock was this
         process's alone, and another process's repair acted on reads taken
         before a removal)."""
-        with self.publication_lock(tenant_id, document_id), \
-                self.repository.holding_document_index(tenant_id=tenant_id, document_id=DocumentId(document_id)):
-            yield
+        state = self._hold_state
+        outermost = not getattr(state, "depth", 0)
+        with self.publication_lock(tenant_id, document_id):
+            if outermost:
+                state.after = []
+            state.depth = getattr(state, "depth", 0) + 1
+            try:
+                with self.repository.holding_document_index(tenant_id=tenant_id,
+                                                            document_id=DocumentId(document_id)):
+                    yield
+            finally:
+                state.depth -= 1
+                if outermost:
+                    # What waited for the hold runs now that it is free --
+                    # also when it rolled back: each piece is a vector write
+                    # or removal that checks the library itself.
+                    after, state.after = state.after, []
+                    for work in after:
+                        work()
 
     @policy_operation
     def index_document_ir(
@@ -260,7 +316,15 @@ class DocumentKnowledgeAdapter:
     ) -> DocumentResult[DocumentIndexResult]:
         undone: list[dict[str, Any]] = []
         try:
+            if self.store.get_library_for_tenant(library_id, tenant_id) is None:
+                # Nothing to chunk for; a library there now is asked again inside the hold.
+                return _library_not_found(document.document_id, document.version_id)
             chunks = list(chunk_document_ir(document, self.config))  # no store read: before the hold
+            # The space's Knowledge limit is a setting: read before the hold,
+            # which reads no other store (a second checkout of a held space
+            # is refused once Spaces' second lock is armed).
+            share = self.store.space_share(tenant_id)
+            nested = bool(getattr(self._hold_state, "depth", 0))
             #: The publication written into the library, and what it replaced:
             #: undone if the hold does not commit its record.
             pending: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
@@ -268,7 +332,7 @@ class DocumentKnowledgeAdapter:
             try:
                 with self.holding(tenant_id, document.document_id):
                     answer = self._publish_held(document, chunks, tenant_id=tenant_id, actor_id=actor_id,
-                                                library_id=library_id, pending=pending)
+                                                library_id=library_id, pending=pending, share=share)
                 committed = True
             finally:
                 if pending and not committed:
@@ -280,9 +344,14 @@ class DocumentKnowledgeAdapter:
                     self._withdraw_again(document, tenant_id=tenant_id, library_id=library_id,
                                          publication=pending[0][0], previous=pending[0][1], undone=undone)
                 for withdrawn in undone:
-                    self._settle_withdrawn(document, library_id, withdrawn)
+                    self.when_free(lambda withdrawn=withdrawn: self._settle_withdrawn(document, library_id, withdrawn))
             if isinstance(answer, DocumentResult):
                 return answer
+            if nested:
+                # Inside a hold of the caller's (the index reconcile's): the
+                # record lands when that hold commits, the vectors after it.
+                self.when_free(lambda: self._vectors_then_answer(document, library_id, answer))
+                return _indexed(document, library_id, answer)
             return self._vectors_then_answer(document, library_id, answer)
         except KnowledgeLibraryClosing:
             # A delete of the library has read the documents it takes out:
@@ -347,7 +416,7 @@ class DocumentKnowledgeAdapter:
             )
 
     def _publish_held(self, document: DocumentIR, chunks: list[Any], *, tenant_id: str, actor_id: str,
-                      library_id: str, pending: list[Any]) -> DocumentResult[Any] | _Published:
+                      library_id: str, pending: list[Any], share: int | None) -> DocumentResult[Any] | _Published:
         """Inside the document's hold: the publication and its record, both
         decided on what the stores hold now. The publication takes the next
         place in the document's order (``next_index_sequence``, past
@@ -406,6 +475,7 @@ class DocumentKnowledgeAdapter:
             sequence=sequence,
             generation=held.generation,
             vectors=False,
+            space_share=share,
         )
         pending.append((publication, previous))
         generation = str(publication["generation"])
@@ -454,20 +524,7 @@ class DocumentKnowledgeAdapter:
                 return _library_not_found(document.document_id, document.version_id)
             logger.warning("[documents.knowledge] the vectors of document %s were not written; the repair "
                            "sweep embeds them", document.document_id, exc_info=True)
-        data = DocumentIndexResult(
-            library_id=library_id,
-            chunk_count=published.chunk_count,
-            published=bool(publication["published"]),
-            source_url=published.source_url,
-        )
-        return DocumentResult(
-            ok=True,
-            code="document_indexed",
-            message="Document version is available in the knowledge library",
-            data=data,
-            document_id=document.document_id,
-            version_id=document.version_id,
-        )
+        return _indexed(document, library_id, published)
 
     def _withdraw_again(self, document: DocumentIR, *, tenant_id: str, library_id: str,
                         publication: dict[str, Any], previous: list[dict[str, Any]],
@@ -552,6 +609,7 @@ class DocumentKnowledgeAdapter:
             )
         held = self.store.document_state(tenant_id=tenant_id, library_id=library_id, document_id=str(record.id))
         sequence = self.repository.next_index_sequence(tenant_id=tenant_id, document_id=record.id, floor=held.top)
+        taken: list[str] = []
         try:
             count = self.index.unindex_document(
                 tenant_id=tenant_id,
@@ -559,7 +617,9 @@ class DocumentKnowledgeAdapter:
                 document_id=str(record.id),
                 generation=library_generation,
                 sequence=sequence,
+                later=taken,
             )
+            self.when_free(lambda: self.index.retire_vectors(library_id, taken, f"unindexed document {record.id}"))
         except KnowledgeLibraryGone:
             # Not the library the caller read: its record of the document's
             # chunks stays too.

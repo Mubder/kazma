@@ -640,7 +640,7 @@ def _settled(world) -> list[str]:
     problems += _disagreements(world, c_may_be_missing=False)
     second = _reconciled(world)
     busy = {key: second[key] for key in ("reindexed", "taken_out", "mismatched", "conflict", "failed",
-                                         "library_missing", "extra", "orphaned") if second[key]}
+                                         "library_missing", "extra", "orphaned", "withdrawn") if second[key]}
     if busy:
         problems.append(f"a second reconcile still had work: {busy}")
     if not _knowledge_rows(world, "SELECT 1 FROM knowledge_libraries WHERE id = 'docs'"):

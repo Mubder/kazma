@@ -18,10 +18,11 @@ writer than the one failing step:
   restored: its tombstones of that version made the reconcile "finish" the
   unindex and cancel the later index. A record now names its publication
   (``document_chunks.publication``, the token the library holds the chunks
-  under) and an unindex is finished only on tombstones of that very
-  publication (``KnowledgeStore.document_taken_out``); a record that names
-  none beside tombstones is kept, its text withheld, and reported
-  (``conflict``).
+  under) and, since the ninth re-check, both stores keep its place in the
+  document's order: an unindex is finished only when the library's latest
+  unindex came after the record (``ingestion._index_repair``); a record
+  and tombstones from before there was an order, the tombstones of another
+  publication, are kept, the text withheld, and reported (``conflict``).
 
 The ninth re-check found that a random token names a publication but says
 nothing of what came first: both stores now keep each publication's and

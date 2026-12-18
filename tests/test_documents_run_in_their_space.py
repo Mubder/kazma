@@ -27,7 +27,7 @@ from kazma_core.documents.worker import DocumentWorker, PermanentDocumentError
 from kazma_core.spaces import identity, people, scope
 from kazma_core.spaces.row_work import Door
 from kazma_core.spaces.scope import OWNER_ACCOUNT_ID, Scope, bind_scope, current_scope
-from kazma_core.stores.knowledge import KnowledgeStore
+from kazma_core.stores.knowledge import DocumentHeld, KnowledgeStore
 from kazma_core.stores.knowledge_index import KnowledgeIndex
 from kazma_core.tenant_context import tenant_scope
 
@@ -701,7 +701,22 @@ def _torn(world: Any, monkeypatch: pytest.MonkeyPatch) -> DocumentIngestionServi
     torn = seed_document(svc, tenant_id=world.b, owner=world.omar, marker="torn")
     entry = (world.b, real_entries[0][1], str(torn.document_id), str(torn.version_id))
     monkeypatch.setattr(svc.repository, "active_index_entries", lambda: [entry, *real_entries])
-    monkeypatch.setattr(svc.repository, "list_document_chunks", lambda **_kw: ["recorded"])
+    real_rows, real_state = svc.repository.list_document_chunks, svc.knowledge_adapter.store.document_state
+
+    def rows(**kw):  # the torn entry's record, as a recorded one reads
+        if str(kw["document_id"]) != str(torn.document_id):
+            return real_rows(**kw)
+        return [SimpleNamespace(id="recorded", version_id=torn.version_id, publication="", index_sequence=0)]
+
+    def state(**kw):  # a library of the torn entry's own, holding nothing of it
+        if kw["document_id"] != str(torn.document_id):
+            return real_state(**kw)
+        return DocumentHeld(generation="made", searchable=frozenset(), versions=frozenset(),
+                            publications=frozenset(), sequences=frozenset(), withdrawn=0,
+                            tombstones=frozenset(), top=0)
+
+    monkeypatch.setattr(svc.repository, "list_document_chunks", rows)
+    monkeypatch.setattr(svc.knowledge_adapter.store, "document_state", state)
     monkeypatch.setattr(svc.knowledge_adapter.store, "get_library_for_tenant", lambda *_a: {"id": "docs"})
     manifest = next(p for p in (world.root / "documents").rglob("*") if p.is_file() and torn.version_id in str(p))
     manifest.write_text("{torn", encoding="utf-8")
@@ -766,7 +781,8 @@ def test_an_entry_of_no_space_stops_no_other(world: Any, monkeypatch: pytest.Mon
     real = svc.repository.active_index_entries()
     odd = ("Not A Space!", *real[0][1:])
     monkeypatch.setattr(svc.repository, "active_index_entries", lambda: [odd, *real])
-    monkeypatch.setattr(svc.repository, "list_document_chunks", lambda **_kw: ["held"])
+    monkeypatch.setattr(svc.repository, "list_document_chunks", lambda real=svc.repository.list_document_chunks,
+                        **kw: real(**{**kw, "tenant_id": world.a}))
     monkeypatch.setattr(svc.repository, "get_document", lambda real=svc.repository.get_document, **kw: real(
         **{**kw, "tenant_id": world.a}))
     monkeypatch.setattr(svc.knowledge_adapter.store, "get_library_for_tenant", lambda *_a: {"id": "docs"})

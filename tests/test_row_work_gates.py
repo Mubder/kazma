@@ -162,7 +162,8 @@ INSTALL: dict[str, str] = {
 ROWS: dict[str, tuple[str, tuple[str, ...]]] = {
     "kazma-core/kazma_core/documents/ingestion.py::DocumentIngestionService._put_back_in_the_index": (
         "Kazma's own work: the entry the documents store lists, as its owner",
-        ("statements_of(tenant)", "work_of(tenant, record.owner_id)", "work_of(tenant, audited.owner_id)",)),
+        ("statements_of(tenant)", "statements_of(tenant)", "work_of(tenant, known.owner_id)",
+         "work_of(tenant, audited.owner_id)",)),
     "kazma-core/kazma_core/documents/ingestion.py::DocumentIngestionService._recover_stranded_intakes": (
         "statements: the reservation's own tenant",
         ("statements_of(row['tenant_id'])", "statements_of(row['tenant_id'])",)),

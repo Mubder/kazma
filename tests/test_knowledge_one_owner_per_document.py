@@ -349,18 +349,30 @@ def _waiting_on_the_hold(w, holder: Any) -> str:
         raise AssertionError("no session waited for the hold")
     from kazma_core.db.postgres_pool import get_postgres_pool
 
-    while time.monotonic() < deadline:
-        with tests_own(), get_postgres_pool().connection() as conn:
-            rows = conn.execute(
-                "SELECT classid, objid, objsubid, granted FROM pg_locks WHERE locktype = 'advisory'").fetchall()
-            conn.commit()
-        keys = [((r["classid"], r["objid"], r["objsubid"]) if isinstance(r, dict) else tuple(r[:3]),
-                 r["granted"] if isinstance(r, dict) else r[3]) for r in rows]
-        waiting = {key for key, granted in keys if not granted}
-        if waiting & {key for key, granted in keys if granted}:
-            return "pg_locks: a waiter on the granted key"
-        time.sleep(0.01)
-    raise AssertionError("no session waited for the advisory lock")
+    seen: list[str] = []
+
+    def poll() -> None:
+        # A thread of its own: the caller may hold a checkout of the space,
+        # and a second one in its context is refused once the lock is armed.
+        while time.monotonic() < deadline:
+            with tests_own(), get_postgres_pool().connection() as conn:
+                rows = conn.execute(
+                    "SELECT classid, objid, objsubid, granted FROM pg_locks WHERE locktype = 'advisory'").fetchall()
+                conn.commit()
+            keys = [((r["classid"], r["objid"], r["objsubid"]) if isinstance(r, dict) else tuple(r[:3]),
+                     r["granted"] if isinstance(r, dict) else r[3]) for r in rows]
+            waiting = {key for key, granted in keys if not granted}
+            if waiting & {key for key, granted in keys if granted}:
+                seen.append("pg_locks: a waiter on the granted key")
+                return
+            time.sleep(0.01)
+
+    poller = threading.Thread(target=poll, name="pg-locks")
+    poller.start()
+    poller.join(_WAIT + 5)
+    if not seen:
+        raise AssertionError("no session waited for the advisory lock")
+    return seen[0]
 
 
 class _Peer:

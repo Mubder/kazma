@@ -303,6 +303,63 @@ def _cell(row: Any, name: str, index: int) -> Any:
 _HOLDS = threading.local()
 
 
+def _open_holds() -> dict[tuple[int, str, str], tuple[Any, Any]]:
+    opened = getattr(_HOLDS, "open", None)
+    if opened is None:
+        opened = _HOLDS.open = {}
+    return opened
+
+
+def _held_connection(pool: Any) -> Any:
+    """The connection of the latest hold this thread has open on *pool*, or None."""
+    held = [conn for (pool_id, _tenant, _document), (conn, _cur) in _open_holds().items() if pool_id == id(pool)]
+    return held[-1] if held else None
+
+
+class _JoinedConnection:
+    """A hold's connection lent to one statement group of the repository
+    inside it: its own savepoint (the caller's ``transaction()``), its commit
+    and rollback the hold's to make -- here they do nothing, and a failure
+    raised out of the group rolls back to its savepoint."""
+
+    def __init__(self, conn: Any) -> None:
+        self._conn = conn
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._conn, name)
+
+    def commit(self) -> None:
+        """The hold commits once its decision is made."""
+
+    def rollback(self) -> None:
+        """The savepoint the group runs in is rolled back by its failure."""
+
+
+class _HoldingPool:
+    """The pool as the repository checks connections out of it: inside a
+    document hold this thread has open, the hold's own connection, each
+    group in a savepoint of it. A second checkout of the same space in one
+    context is refused once Spaces' second lock is armed (row_security,
+    ``_NestedSpaceCheckout``), and another connection of this thread could
+    wait for the hold's own locks."""
+
+    def __init__(self, pool: Any) -> None:
+        self.raw = pool
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.raw, name)
+
+    @contextmanager
+    def connection(self, **kwargs: Any) -> Iterator[Any]:
+        held = _held_connection(self.raw)
+        if held is None:
+            with self.raw.connection(**kwargs) as conn:
+                yield conn
+            return
+        with held.transaction():
+            yield _JoinedConnection(held)
+
+
 def _lock_document_index(cur: Any, tenant: str, document: DocumentId) -> None:
     """Serialize, for one document, a publication's record of its chunks
     with an unindex's mark of that record: a transaction-scoped advisory
@@ -326,7 +383,9 @@ class PostgresDocumentRepository:
     def __init__(self, pool: Any, *, tenant_quota_bytes: int) -> None:
         if isinstance(tenant_quota_bytes, bool) or int(tenant_quota_bytes) <= 0:
             raise ValueError("tenant_quota_bytes must be a positive integer")
-        self._pool = pool
+        #: Every checkout of this repository goes through the hold this
+        #: thread has open, when it has one (:class:`_HoldingPool`).
+        self._pool = _HoldingPool(pool)
         self._tenant_quota_bytes = int(tenant_quota_bytes)
         self._lock = threading.RLock()
         # Compatibility for DocumentJobRepository SQLite fallback (unused when PG jobs).
@@ -348,13 +407,10 @@ class PostgresDocumentRepository:
     # ── a document's index hold: one owner across processes ─────────────
 
     def _open_holds(self) -> dict[tuple[int, str, str], tuple[Any, Any]]:
-        opened = getattr(_HOLDS, "open", None)
-        if opened is None:
-            opened = _HOLDS.open = {}
-        return opened
+        return _open_holds()
 
     def _hold_key(self, tenant: str, document: DocumentId) -> tuple[int, str, str]:
-        return (id(self._pool), tenant, str(document))
+        return (id(self._pool.raw), tenant, str(document))
 
     def _held_cursor(self, tenant: str, document: DocumentId) -> Any:
         """This thread's hold of the document: ``(connection, cursor)``, or None."""
@@ -369,7 +425,10 @@ class PostgresDocumentRepository:
         about the document inside run on its connection, as savepoints
         (:meth:`_document_transaction`): another connection of the same
         thread would wait on the hold's own row locks. A hold of the same
-        document already open on this thread is joined."""
+        document already open on this thread is joined; one of another
+        document takes its lock on the open hold's connection (a second
+        checkout in one context is refused once the second lock is armed),
+        until that hold ends."""
         tenant = _required(tenant_id, "tenant_id")
         document = DocumentId(document_id)
         key = self._hold_key(tenant, document)
@@ -377,9 +436,10 @@ class PostgresDocumentRepository:
         if key in opened:
             yield
             return
-        with self._pool.connection() as conn, conn.transaction(), conn.cursor() as cur:
+        outer = _held_connection(self._pool.raw)
+        with self._pool.connection() as checked_out, checked_out.transaction(), checked_out.cursor() as cur:
             _lock_document_index(cur, tenant, document)
-            opened[key] = (conn, cur)
+            opened[key] = (outer if outer is not None else checked_out, cur)
             try:
                 yield
             finally:

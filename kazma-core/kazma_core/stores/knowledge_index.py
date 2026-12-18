@@ -611,6 +611,7 @@ class KnowledgeIndex:
         sequence: int = 0,
         generation: str | None = None,
         vectors: bool = True,
+        space_share: Any = ...,
     ) -> dict[str, Any]:
         """Publish through the existing SQLite/FTS/vector retrieval stack
         (new text admitted as ``KnowledgeStore.publish_document_version``
@@ -629,6 +630,7 @@ class KnowledgeIndex:
             admit=admit,
             sequence=sequence,
             generation=generation,
+            space_share=space_share,
         )
         if vectors:
             self.write_published_vectors(library_id, document_id, version_id, chunks, result)
@@ -665,9 +667,14 @@ class KnowledgeIndex:
                 logger.info("[KnowledgeIndex] library %s was deleted after document %s was put back; its "
                             "vectors are not written", library_id, document_id)
 
+    def retire_vectors(self, library_id: str, ids: Any, what: str) -> None:
+        """Remove the meaning vectors of *ids* that no searchable chunk stands
+        behind any more (:meth:`_retire_vectors`): best effort."""
+        self._retire_vectors(library_id, ids, what)
+
     def unindex_document(
         self, *, tenant_id: str, library_id: str, document_id: str,
-        generation: str | None = None, sequence: int = 0,
+        generation: str | None = None, sequence: int = 0, later: list[str] | None = None,
     ) -> int:
         """Tombstone one document and remove its physical vector entries.
 
@@ -678,7 +685,10 @@ class KnowledgeIndex:
         removed), and the vectors only where the library existing now holds
         no chunk behind them (:meth:`_retire_vectors`). *sequence*: the
         unindex's place in the document's order
-        (``KnowledgeStore.unindex_document``)."""
+        (``KnowledgeStore.unindex_document``). With *later* the ids are
+        added to it and their vectors left to the caller
+        (:meth:`retire_vectors`), once it holds no document: opening a
+        collection can load the embedder."""
         identifiers = self._store.unindex_document(
             tenant_id=tenant_id,
             library_id=library_id,
@@ -686,7 +696,10 @@ class KnowledgeIndex:
             generation=generation,
             sequence=sequence,
         )
-        self._retire_vectors(library_id, identifiers, f"unindexed document {document_id}")
+        if later is not None:
+            later.extend(identifiers)
+        else:
+            self._retire_vectors(library_id, identifiers, f"unindexed document {document_id}")
         return len(identifiers)
 
     def prune_sources_not_in(
