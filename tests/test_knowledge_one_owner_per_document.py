@@ -1012,3 +1012,68 @@ def test_unrelated_locks():
         assert len({(r["classid"], r["objid"], r["objsubid"]) for r in decoy}) == 1
         assert {r["granted"] for r in decoy} == {False, True}
         assert not observed(decoy)
+
+
+def _first_document(w):
+    w.target = w.d1
+    w.doc = str(w.target.document_id)
+    w.scope["document_id"] = w.target.document_id
+
+
+def _delete_document(s, w, *, adapter=False):
+    from kazma_core.documents.service import DocumentService
+
+    service = DocumentService(config=w.config, repository=s.repository, knowledge_adapter=s.adapter if adapter else None)
+    return service.delete_document(tenant_id=w.tenant, actor_id=h.OWNER, document_id=w.target.document_id,
+                                   reason="test").code
+
+
+@pytest.mark.parametrize("unlocked", [False, True])
+def test_no_adapter_while_held(world, monkeypatch, unlocked):
+    """A first record is still invisible when delete starts on another connection."""
+    from contextlib import nullcontext
+
+    w = world
+    _first_document(w)
+    with closing(h._Session(w, "add")) as a, closing(h._Session(w, "delete")) as b:
+        listing = b.repository.list_indexed_libraries
+        hold = b.repository.holding_document_index
+        reached = threading.Event()
+        seen = []
+
+        def listed(**kw):
+            libraries = tuple(listing(**kw))
+            seen.append(libraries)
+            reached.set()
+            return libraries
+
+        def requested(**kw):
+            if unlocked:
+                return nullcontext()
+            reached.set()
+            return hold(**kw)
+
+        monkeypatch.setattr(b.repository, "list_indexed_libraries", listed)
+        monkeypatch.setattr(b.repository, "holding_document_index", requested)
+        peer = _Peer(b, w, lambda: _delete_document(b, w))
+        record = a.repository.record_indexed_version
+
+        def pause(**kw):
+            result = record(**kw)
+            peer.start()
+            assert reached.wait(_WAIT)
+            if not seen:
+                _waiting_on_the_hold(w, peer)
+                assert peer.got_at is None
+            return result
+
+        monkeypatch.setattr(a.repository, "record_indexed_version", pause)
+        assert h._publish(a, w, w.target) == "indexed"
+        removed = peer.join()
+        assert len(a.index.search_document_sync("Feedwater", **w.scope)) == 1
+        if unlocked:
+            assert seen == [()] and removed == "document_deleted" and not _recorded(a, w)
+        else:
+            assert seen == [("docs",)] and removed == "document_unindex_failed" and _recorded(a, w)
+            assert _delete_document(b, w, adapter=True) == "document_deleted"
+            assert not _recorded(a, w) and not a.index.search_document_sync("Feedwater", **w.scope)

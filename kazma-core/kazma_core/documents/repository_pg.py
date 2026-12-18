@@ -456,10 +456,10 @@ class PostgresDocumentRepository:
                 opened.pop(key, None)
 
     @contextmanager
-    def _document_transaction(self, tenant: str, document: DocumentId, *, lock: bool = True) -> Iterator[Any]:
+    def _document_transaction(self, tenant: str, document: DocumentId) -> Iterator[Any]:
         """A cursor for one write about the document, whole or not at all:
         a savepoint of this thread's hold of it, or a transaction of its own
-        that takes the document's lock first (*lock*)."""
+        that takes the document's lock first."""
         held = self._held_cursor(tenant, document)
         if held is not None:
             conn, cur = held
@@ -467,8 +467,7 @@ class PostgresDocumentRepository:
                 yield cur
             return
         with self._pool.connection() as conn, conn.transaction(), conn.cursor() as cur:
-            if lock:
-                _lock_document_index(cur, tenant, document)
+            _lock_document_index(cur, tenant, document)
             yield cur
 
     def next_index_sequence(self, *, tenant_id: str, document_id: DocumentId, floor: int = 0) -> int:
@@ -1537,7 +1536,7 @@ class PostgresDocumentRepository:
         # delete holds it from reading the libraries to here
         # (``DocumentService.delete_document``), and another connection of
         # this thread would wait on the hold's own row locks.
-        with self._document_transaction(tenant, identifier, lock=False) as cur:
+        with self._document_transaction(tenant, identifier) as cur:
             # Write access (owner or write ACL) — same as SQLite path.
             self._require_access(cur, tenant, identifier, actor, "write")
             cur.execute(
