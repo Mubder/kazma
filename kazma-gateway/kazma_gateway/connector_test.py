@@ -68,7 +68,7 @@ class Checks:
         if ok is False and not reason:
             raise ValueError(f"the Test's {key!r} row failed without a reason (one of connector_test.REASONS)")
         if reason and reason not in REASONS:
-            raise ValueError(f"the Test's {key!r} row names an unknown reason {reason!r}")
+            raise ValueError(f"the Test's {key!r} row gave an unknown reason {reason!r}")
         item: dict[str, Any] = {"key": key, "ok": ok, "detail": detail}
         if reason:
             item["reason"] = reason
