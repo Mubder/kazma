@@ -146,7 +146,7 @@ def delete_library(library_id: str) -> dict[str, Any]:
     :class:`KnowledgeDocumentsUnavailable` when its documents could not be
     unindexed through the Documents platform.
     """
-    from kazma_core.stores.knowledge import KnowledgeLibraryGone, get_knowledge_store
+    from kazma_core.stores.knowledge import REMOVAL_COPIES, KnowledgeLibraryGone, get_knowledge_store
     from kazma_core.stores.knowledge_index import get_knowledge_index
     from kazma_core.stores.knowledge_ingest import clear_fetched_pages
     from kazma_core.web_acquire.crawl_jobs import active_for_library
@@ -171,8 +171,8 @@ def delete_library(library_id: str) -> dict[str, Any]:
         if held:  # it holds or held a document: the Documents platform is told
             documents, told, still = _unindex_documents(store, library_id, generation, documents, held)
             if not still:  # another library of this id now: none of this delete's to touch
-                logger.info("[knowledge] library %s was deleted (or made again) while its delete told "
-                            "the Documents platform; this delete stops", library_id)
+                logger.info("[knowledge] the library was deleted (or made again) while this delete told "
+                            "the Documents platform; this delete stops")
                 return _NOT_THIS_LIBRARY | {"documents": told}
         # Owed before anything goes: a process that dies part way leaves the
         # rest to the repair pass, never to no one.
@@ -187,8 +187,11 @@ def delete_library(library_id: str) -> dict[str, Any]:
     crawls = _forget_finished_crawls(store, library_id)
     pending = [row["copy"] for row in store.removals_owed(library_id)]
     if pending:
-        logger.warning("[knowledge] library %s deleted, but %s could not be removed yet; every repair pass "
-                       "tries again", library_id, " and ".join(pending))
+        # Named from the copies a delete owes (REMOVAL_COPIES); the line
+        # after names the library.
+        owed = " and ".join(copy for copy in REMOVAL_COPIES if copy in pending) or "a copy"
+        logger.warning("[knowledge] a deleted library's %s could not be removed yet; every repair pass "
+                       "tries again", owed)
     logger.info("[knowledge] library %s deleted (%d document(s) unindexed, fetched pages %s, "
                 "%s finished crawl(s) removed)", library_id, len(documents),
                 "removed" if removed else "NOT removed", "?" if crawls is None else crawls)
@@ -287,8 +290,8 @@ def _with_records_left(service: Any, library_id: str, documents: list[tuple[str,
     left = {(tenant, str(document))
             for document in service.indexed_document_ids(tenant_id=tenant, library_id=library_id)} - known
     if left:
-        logger.info("[knowledge] library %s: %d document(s) the Documents platform still lists there without "
-                    "searchable chunks are finished with the delete", library_id, len(left))
+        logger.info("[knowledge] %d document(s) the Documents platform still lists in the library being "
+                    "deleted, without searchable chunks, are finished with the delete", len(left))
     return sorted(known | left)
 
 

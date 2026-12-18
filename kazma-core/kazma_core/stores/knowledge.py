@@ -1686,8 +1686,8 @@ class KnowledgeStore:
                         self._still_generation(conn, library_id, generation)
                     except KnowledgeLibraryGone:
                         self._rollback_or_discard(conn)
-                        logger.info("[KnowledgeStore] library %r was deleted (or made again) by another "
-                                    "delete; this one stops", library_id)
+                        logger.info("[KnowledgeStore] the library was deleted (or made again) by another "
+                                    "delete; this one stops")
                         break
                     rows = conn.execute(
                         "SELECT rowid, id FROM knowledge_chunks WHERE library_id = ? LIMIT ?",

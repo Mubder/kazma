@@ -595,8 +595,9 @@ class KnowledgeIndex:
             # The embedder answered with nothing for some: said, never a
             # page counted as embedded (the repair sweep retries them, and
             # fails the library when it makes none).
-            logger.warning("[KnowledgeIndex] the embedder made %d of %d vector(s) for library %s; the "
-                           "repair sweep embeds the rest", made, len(chunks), library_id)
+            # The "Indexed library=" line after names the library.
+            logger.warning("[KnowledgeIndex] the embedder made %d of %d vector(s) for a page's chunks; the "
+                           "repair sweep embeds the rest", made, len(chunks))
 
     def publish_document_version(
         self,
