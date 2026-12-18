@@ -4,31 +4,46 @@ The harness of ``tests/test_document_failure_matrix.py``. Eight rounds of
 outside rechecks each found a step of a documents operation that could fail
 part way -- a rollback after a file moved, a second read that failed, a copy
 that could not be removed -- and each fix closed one step. This counts every
-step one operation takes and fails each in turn:
+step one operation takes and fails each in turn. The families:
 
-* a FILE step -- any ``os``/``io`` call on a path under the case's folder
-  (open, read through open, replace, rename, unlink, mkdir, stat, scandir,
-  utime, fsync, ``sqlite3.connect``) -- with an I/O error or a refused
-  permission;
-* a STATEMENT -- every SQLite or psycopg statement -- with the driver's
-  error;
-* a COMMIT -- ``commit()``, a ``COMMIT`` statement, or a ``with conn:``
-  block's end -- rolled back and raised, or committed and raised (an
-  uncertain commit);
-* a PROCESS -- ``pg_dump``, ``pg_restore`` -- that could not run.
+* ``file`` -- an ``os`` call on a path under the case's folder (open, replace,
+  rename, unlink, mkdir, rmdir, stat, scandir, listdir, utime, chmod,
+  ``os.open``, ``sqlite3.connect``) and ``os.fsync``/``os.fstat`` -- an I/O
+  error or a refused permission;
+* ``stream`` -- a read, write, flush or close on a file opened under the
+  folder, AFTER its open succeeded (a write may also take part of its bytes
+  and answer the short count without raising);
+* ``iterator`` -- a folder listing that fails part way, after it opened;
+* ``statement`` -- every SQLite or psycopg statement: the driver's error;
+  a write also after it ran (its answer lost); on Postgres a statement in a
+  transaction also loses its connection for real (the server ends it);
+* ``commit`` -- rolled back, uncertain (committed, answer lost), and on
+  Postgres the connection lost for real at the commit;
+* ``rollback`` -- a rollback that fails after it rolled back;
+* ``backup`` -- SQLite's online backup, refused or stopped part way;
+* ``connect`` -- a Postgres sign-in or a pool checkout refused;
+* ``process`` -- ``pg_dump``/``pg_restore``: not started, started and
+  ending nonzero, timed out (the real ``TimeoutExpired``), or cut short
+  part way (its output truncated, or its input) and ending nonzero.
 
-A step is where it is called from: the innermost ``kazma_core`` frame and the
-innermost frame of the operation's own module (``documents/`` or
-``migration/``), so a helper called from two places is two steps. Each step
-fails at its first call and, when it repeats, at its last. After each
-failure the operation's invariants are checked as the failure left the
-store, then the operation is run again with no failure and must succeed.
+A step is where it is called from: the innermost ``kazma_core`` frame and up
+to two frames of the operation's own modules (``documents/``,
+``migration/``) above it, so a helper called from two places is two steps.
+
+**Every occurrence** of a repeated step is failed when it repeats at most
+:data:`ALL_UP_TO` times; past that a bounded sample that includes the middle
+ones (:func:`occurrences`: first, second, quartiles, median, second to last,
+last). Discovery runs again on the error path: a step first seen after a
+fault fired (an undo) is failed in a second cell beside the first fault, and
+a step first seen in the run after a failure (a recovery) is failed there.
+Every planned fault must fire: a cell whose fault never fired is a finding,
+never a pass (:func:`summary`).
 
 The connections are counted by class, not by reaching into a store:
 ``sqlite3.connect`` makes :class:`_CountedConnection` while the harness is
-installed (every SQLite store a case opens), and psycopg's ``Cursor.execute``
-and ``Connection.commit`` are wrapped. Outside a run nothing is failed or
-counted.
+installed (every SQLite store a case opens), and psycopg's ``Cursor.execute``,
+``Connection.commit``/``rollback``/``connect`` and the pool's checkout are
+wrapped. Outside a run nothing is failed or counted.
 """
 
 from __future__ import annotations
@@ -40,6 +55,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 from collections import Counter
 from collections.abc import Callable, Iterator
@@ -53,68 +69,126 @@ import kazma_core
 _KAZMA = os.path.normcase(str(Path(kazma_core.__file__).resolve().parent)) + os.sep
 _OWN_MODULES = (os.path.normcase(os.path.join("documents", "")), os.path.normcase(os.path.join("migration", "")))
 
-#: The failures each kind of step is given, in turn.
+#: The failures each family of step is given, in turn.
 FAILURES: dict[str, tuple[str, ...]] = {
     "file": ("io_error", "permission"),
+    "stream": ("io_error",),
+    "iterator": ("io_error",),
     "statement": ("driver_error",),
     "commit": ("rolled_back", "uncertain"),
-    "process": ("process_error",),
+    "rollback": ("rollback_error",),
+    "backup": ("driver_error", "part_way"),
+    "connect": ("refused",),
+    "process": ("not_started", "nonzero_exit", "timeout", "partial_output"),
 }
 #: A step that only looks (a file's state, a folder's listing) fails one way:
 #: code that looks treats every refusal alike.
-_LOOKS = ("os.stat", "os.lstat", "os.scandir", "os.listdir")
-
-
-#: Steps a loop repeats whose failure part way leaves something different
-#: from a failure at the first: each is failed at its last call too (a copy,
-#: a move or a removal with others done before it).
-_PART_WAY = ("open", "os.replace", "os.rename", "os.unlink", "os.remove", "os.rmdir", "os.utime",
-             "subprocess.run", "sqlite commit", "postgres commit")
-
-
-#: Statements that write: also failed AFTER they ran (an autocommit write
-#: whose answer was lost, a write inside a transaction then an error).
+_LOOKS = ("os.stat", "os.lstat", "os.scandir", "os.listdir", "os.fstat")
+#: Statements that write: also failed AFTER they ran.
 _WRITES = ("INSERT", "UPDATE", "DELETE", "REPLACE")
+#: A step repeated at most this often is failed at every occurrence.
+ALL_UP_TO = 6
+
+Key = tuple[str, str, str]  # (family, what, site)
 
 
-def failures_for(key: tuple[str, str, str]) -> tuple[str, ...]:
+def failures_for(key: Key, *, in_transaction: bool = False) -> tuple[str, ...]:
     """The failures one step is given."""
-    if key[1] in _LOOKS:
+    family, what, _site = key
+    if family == "file" and what in _LOOKS:
         return ("permission",)
-    if key[0] == "statement" and key[1].upper().startswith(_WRITES):
-        return ("driver_error", "applied_then_error")
-    return FAILURES[key[0]]
+    if family == "stream" and what == "write":
+        return ("io_error", "short_write")
+    if family == "statement":
+        postgres = what.startswith("pg:")
+        out = ["driver_error"]
+        if what.removeprefix("pg:").upper().startswith(_WRITES):
+            out.append("applied_then_lost" if postgres else "applied_then_error")
+        if postgres and in_transaction:
+            out.append("connection_lost")
+        return tuple(out)
+    if family == "commit" and what == "postgres commit":
+        return ("rolled_back", "uncertain", "connection_lost")
+    return FAILURES[family]
 
-Key = tuple[str, str, str]  # (kind, what, site)
+
+def occurrences(count: int) -> list[int]:
+    """Which occurrences of a step repeated *count* times are failed: every
+    one up to :data:`ALL_UP_TO`, else first, second, the quartiles and the
+    median, second to last and last (the middle ones a loop reaches with
+    work done before and after them)."""
+    if count <= ALL_UP_TO:
+        return list(range(1, count + 1))
+    picks = {1, 2, max(1, count // 4), max(1, count // 2), max(1, (3 * count) // 4), count - 1, count}
+    return sorted(picks)
+
+
+@dataclass
+class Fault:
+    """One planned failure: in the ``run`` or the ``retry`` (the run again
+    after the failure), at one occurrence of one step."""
+
+    phase: str
+    key: Key
+    occurrence: int
+    failure: str
+    fired: str = ""
+
+    def label(self) -> str:
+        where = f"{self.key[0]} {self.key[1]} @ {self.key[2]}"
+        nth = f" #{self.occurrence}" if self.occurrence > 1 else ""
+        return f"{'' if self.phase == 'run' else 'retry: '}{where}{nth}"
 
 
 @dataclass
 class Plan:
-    """One run: which step fails, how, and every step it took."""
+    """One cell: the faults it plans, and every step each phase took."""
 
-    target: Key | None = None
-    occurrence: int = 1
-    failure: str = ""
+    faults: list[Fault] = field(default_factory=list)
     root: str = ""
-    seen: Counter = field(default_factory=Counter)
-    fired: str = ""
+    phase: str = "run"
+    seen: dict[str, Counter] = field(default_factory=lambda: {"run": Counter(), "retry": Counter()})
+    #: Steps first seen in a phase after one of its faults fired (the error path).
+    after: dict[str, Counter] = field(default_factory=lambda: {"run": Counter(), "retry": Counter()})
+    #: Steps seen at least once inside a Postgres transaction.
+    in_transaction: set[Key] = field(default_factory=set)
+    #: The process ends at the fault (a restart sequence's crash).
+    crash_code: int = 0
+
+    @property
+    def fired(self) -> bool:
+        return bool(self.faults) and all(f.fired for f in self.faults)
 
 
 _LOCK = threading.RLock()
 _BUSY = threading.local()
 _PLAN: list[Plan] = []  # the active plan, when a run is under way
+#: Files opened under a case's folder by descriptor (``os.open``), by fd.
+_FD_PATHS: dict[int, str] = {}
+#: How a connection-loss fault reaches the server (set by the Postgres child).
+_ADMIN: dict[str, Any] = {}
 
 
 def _active() -> Plan | None:
     return _PLAN[-1] if _PLAN and not getattr(_BUSY, "on", False) else None
 
 
+@contextmanager
+def checking() -> Iterator[None]:
+    """What the matrix itself does -- an invariant's reads, a round trip of
+    what the operation made -- is neither counted nor failed."""
+    was = getattr(_BUSY, "on", False)
+    _BUSY.on = True
+    try:
+        yield
+    finally:
+        _BUSY.on = was
+
+
 def _site() -> str | None:
     """Where the step is called from: the innermost ``kazma_core`` frame,
     then up to two frames of an operation's own modules (``documents/``,
-    ``migration/``) above it -- so one helper called from two places, or a
-    store's one commit line serving a read and a write, is two steps. None
-    when no ``kazma_core`` frame calls it (the harness, the test, pytest)."""
+    ``migration/``) above it. None when no ``kazma_core`` frame calls it."""
     frame = sys._getframe(3)
     parts: list[str] = []
     own = 0
@@ -131,8 +205,12 @@ def _site() -> str | None:
 
 
 def _under(path: Any, root: str) -> bool:
-    if isinstance(path, int) or path is None:
+    if path is None or isinstance(path, bool):
         return False
+    if isinstance(path, int):
+        path = _FD_PATHS.get(path)
+        if path is None:
+            return False
     try:
         text = os.fspath(path)
     except TypeError:
@@ -142,29 +220,36 @@ def _under(path: Any, root: str) -> bool:
     return os.path.normcase(os.path.abspath(text)).startswith(root)
 
 
-def _step(kind: str, what: str, *, path: Any = None, pathless: bool = False) -> str:
+def _step(family: str, what: str, *, path: Any = None, pathless: bool = False, in_transaction: bool = False) -> str:
     """Count one step of the running operation; the failure to give it, or
-    "" (no run, not the operation's, or not the one that fails)."""
+    "" (no run, not the operation's, or not a planned one)."""
     plan = _active()
     if plan is None:
         return ""
     _BUSY.on = True
     try:
-        if not pathless and path is not None and not _under(path, plan.root):
-            return ""
-        if not pathless and path is None and kind == "file":
+        if not pathless and not _under(path, plan.root):
             return ""
         site = _site()
     finally:
         _BUSY.on = False
     if site is None:
         return ""
-    key = (kind, what, site)
+    key = (family, what, site)
     with _LOCK:
-        plan.seen[key] += 1
-        if not plan.fired and plan.target == key and plan.seen[key] == plan.occurrence:
-            plan.fired = f"{plan.failure}: {what} at {site} #{plan.occurrence}"
-            return plan.failure
+        phase = plan.phase
+        seen = plan.seen[phase]
+        seen[key] += 1
+        if in_transaction:
+            plan.in_transaction.add(key)
+        if any(f.fired and f.phase == phase for f in plan.faults):
+            plan.after[phase][key] += 1
+        for fault in plan.faults:
+            if not fault.fired and fault.phase == phase and fault.key == key and seen[key] == fault.occurrence:
+                fault.fired = f"{fault.failure}: {what} at {site} #{fault.occurrence}"
+                if plan.crash_code:
+                    os._exit(plan.crash_code)  # the process dies here: nothing after it runs
+                return fault.failure
     return ""
 
 
@@ -178,8 +263,8 @@ def _file_error(failure: str, what: str) -> BaseException:
 
 # ── file steps ─────────────────────────────────────────────────────────────
 
-_FILE_CALLS = ("replace", "rename", "unlink", "remove", "rmdir", "mkdir", "open", "scandir", "listdir",
-               "stat", "lstat", "utime", "chmod")
+_FILE_CALLS = ("replace", "rename", "unlink", "remove", "rmdir", "mkdir", "listdir", "stat", "lstat", "utime",
+               "chmod")
 
 
 def _file_hook(real: Callable[..., Any], what: str) -> Callable[..., Any]:
@@ -194,22 +279,213 @@ def _file_hook(real: Callable[..., Any], what: str) -> Callable[..., Any]:
     return hook
 
 
-def _fsync_hook(real: Callable[..., Any]) -> Callable[..., Any]:
-    def hook(fd: Any) -> Any:
+def _os_open_hook(real: Callable[..., Any]) -> Callable[..., Any]:
+    """``os.open`` (``tempfile.mkstemp``, a lock file): a file step, and the
+    descriptor remembered so a stream opened on it is counted too."""
+    def hook(path: Any, *args: Any, **kwargs: Any) -> Any:
         if _PLAN:
-            failure = _step("file", "os.fsync", pathless=True)
+            failure = _step("file", "os.open", path=path)
             if failure:
-                raise _file_error(failure, "os.fsync")
-        return real(fd)
+                raise _file_error(failure, "os.open")
+        fd = real(path, *args, **kwargs)
+        if _PLAN and _active() is not None and _under(path, _active().root):
+            _FD_PATHS[fd] = os.fsdecode(os.fspath(path))
+        return fd
     return hook
+
+
+def _fd_hook(real: Callable[..., Any], what: str) -> Callable[..., Any]:
+    def hook(fd: Any, *args: Any) -> Any:
+        if _PLAN:
+            failure = _step("file", what, pathless=True)
+            if failure:
+                raise _file_error(failure, what)
+        return real(fd, *args)
+    return hook
+
+
+# ── streams: what is done with a file once it is open ───────────────────
+
+
+class _Stream:
+    """A file opened under a case's folder: each read, write, flush and
+    close a step of its own (the open's site is where it was opened)."""
+
+    def __init__(self, real: Any) -> None:
+        object.__setattr__(self, "_real", real)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._real, name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        setattr(self._real, name, value)
+
+    def __enter__(self) -> _Stream:
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self.close()
+
+    def __iter__(self) -> _Stream:
+        return self
+
+    def __next__(self) -> Any:
+        self._fail("read")
+        return next(self._real)
+
+    def _fail(self, what: str) -> str:
+        if not _PLAN:
+            return ""
+        failure = _step("stream", what, pathless=True)
+        if failure == "io_error" and what != "close":
+            raise OSError(errno.EIO, f"injected: I/O error ({what})")
+        return failure
+
+    def read(self, *args: Any) -> Any:
+        self._fail("read")
+        return self._real.read(*args)
+
+    def readinto(self, buffer: Any) -> Any:
+        self._fail("read")
+        return self._real.readinto(buffer)
+
+    def readline(self, *args: Any) -> Any:
+        self._fail("read")
+        return self._real.readline(*args)
+
+    def readlines(self, *args: Any) -> Any:
+        self._fail("read")
+        return self._real.readlines(*args)
+
+    def write(self, data: Any) -> Any:
+        if self._fail("write") == "short_write":
+            # Part of the bytes taken, the short count answered, nothing raised.
+            return self._real.write(data[: len(data) // 2])
+        return self._real.write(data)
+
+    def writelines(self, lines: Any) -> Any:
+        for line in lines:
+            self.write(line)
+
+    def flush(self) -> Any:
+        self._fail("flush")
+        return self._real.flush()
+
+    def close(self) -> Any:
+        failure = self._fail("close")
+        self._real.close()  # a close that fails still lets the descriptor go
+        if failure == "io_error":
+            raise OSError(errno.EIO, "injected: I/O error (close)")
+
+
+def _open_hook(real: Callable[..., Any]) -> Callable[..., Any]:
+    def hook(*args: Any, **kwargs: Any) -> Any:
+        if not _PLAN:
+            return real(*args, **kwargs)
+        path = args[0] if args else kwargs.get("file")
+        if not isinstance(path, int):  # a descriptor's open was its os.open step
+            failure = _step("file", "open", path=path)
+            if failure:
+                raise _file_error(failure, "open")
+        handle = real(*args, **kwargs)
+        plan = _active()
+        if plan is not None and _under(path, plan.root):
+            if isinstance(path, int):
+                _FD_PATHS.pop(path, None)
+            return _Stream(handle)
+        return handle
+    hook.__wrapped__ = real  # type: ignore[attr-defined]
+    return hook
+
+
+# ── folder listings that fail part way ───────────────────────────────────
+
+
+class _Listing:
+    """``os.scandir``'s iterator: each entry taken a step of its own."""
+
+    def __init__(self, real: Any) -> None:
+        self._real = real
+
+    def __iter__(self) -> _Listing:
+        return self
+
+    def __next__(self) -> Any:
+        if _PLAN and _step("iterator", "os.scandir next", pathless=True):
+            raise OSError(errno.EIO, "injected: I/O error while listing a folder")
+        return next(self._real)
+
+    def __enter__(self) -> _Listing:
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self._real.close()
+
+    def close(self) -> None:
+        self._real.close()
+
+
+def _scandir_hook(real: Callable[..., Any]) -> Callable[..., Any]:
+    def hook(*args: Any, **kwargs: Any) -> Any:
+        if not _PLAN:
+            return real(*args, **kwargs)
+        path = args[0] if args else kwargs.get("path", ".")
+        failure = _step("file", "os.scandir", path=path)
+        if failure:
+            raise _file_error(failure, "os.scandir")
+        listing = real(*args, **kwargs)
+        plan = _active()
+        return _Listing(listing) if plan is not None and _under(path, plan.root) else listing
+    return hook
+
+
+# ── processes ─────────────────────────────────────────────────────────────
 
 
 def _process_hook(real: Callable[..., Any], what: str) -> Callable[..., Any]:
+    """``subprocess.run``: not started; started and ending nonzero (a stand-in
+    tool that says why); timed out (the real ``TimeoutExpired``, the child
+    killed); or cut short part way -- the real tool run with half its input,
+    or its output truncated -- ending nonzero."""
     def hook(*args: Any, **kwargs: Any) -> Any:
-        if _PLAN and _step("process", what, pathless=True):
-            raise OSError(errno.EIO, f"injected: {what} could not run")
-        return real(*args, **kwargs)
+        failure = _step("process", what, pathless=True) if _PLAN else ""
+        if not failure:
+            return real(*args, **kwargs)
+        _BUSY.on = True  # what the harness does here is not the operation's
+        try:
+            return _failed_process(real, failure, what, args, kwargs)
+        finally:
+            _BUSY.on = False
     return hook
+
+
+def _failed_process(real: Callable[..., Any], failure: str, what: str, args: tuple, kwargs: dict) -> Any:
+    """One process failure (``_process_hook``), the harness's own work uncounted."""
+    cmd = list(args[0] if args else kwargs.pop("args"))
+    kwargs.pop("args", None)
+    if failure == "not_started":
+        raise OSError(errno.ENOENT, f"injected: {what} could not start")
+    plain = {k: v for k, v in kwargs.items() if k != "env"}
+    if failure == "nonzero_exit":
+        tool = [sys.executable, "-c", "import sys; sys.stderr.write('injected: the tool failed\\n'); sys.exit(3)"]
+        return real(tool, **plain)
+    if failure == "timeout":
+        return real([sys.executable, "-c", "import time; time.sleep(120)"], **{**plain, "timeout": 1})
+    # partial_output: the real tool, cut short part way.
+    stdin, stdout = kwargs.get("stdin"), kwargs.get("stdout")
+    if hasattr(stdin, "fileno") and hasattr(stdin, "name"):
+        data = Path(stdin.name).read_bytes()
+        with tempfile.TemporaryFile() as half:
+            half.write(data[: len(data) // 2])
+            half.seek(0)
+            done = real(cmd, **{**kwargs, "stdin": half})
+        return subprocess.CompletedProcess(cmd, done.returncode or 1, done.stdout,
+                                           (done.stderr or b"") + b"injected: input cut short")
+    done = real(cmd, **kwargs)
+    if hasattr(stdout, "fileno"):
+        stdout.flush()
+        os.ftruncate(stdout.fileno(), os.fstat(stdout.fileno()).st_size // 2)
+    return subprocess.CompletedProcess(cmd, 1, done.stdout, (done.stderr or b"") + b"injected: output cut short")
 
 
 # ── SQLite ─────────────────────────────────────────────────────────────────
@@ -226,6 +502,9 @@ class _CountedCursor(sqlite3.Cursor):
         head = _sql_head(sql)
         if head.upper().startswith(("COMMIT", "END")):
             _sqlite_commit(self.connection, lambda: super(_CountedCursor, self).execute(sql, parameters))
+            return self
+        if head.upper().startswith("ROLLBACK") and not head.upper().startswith("ROLLBACK TO"):
+            _sqlite_rollback(self.connection, lambda: super(_CountedCursor, self).execute(sql, parameters))
             return self
         failure = _step("statement", head, pathless=True) if _PLAN else ""
         if failure == "driver_error":
@@ -256,6 +535,13 @@ def _sqlite_commit(conn: sqlite3.Connection, commit: Callable[[], Any]) -> None:
         raise sqlite3.OperationalError("injected: the commit's answer was lost")
 
 
+def _sqlite_rollback(conn: sqlite3.Connection, rollback: Callable[[], Any]) -> None:
+    failure = _step("rollback", "sqlite rollback", pathless=True) if _PLAN and conn.in_transaction else ""
+    rollback()
+    if failure == "rollback_error":
+        raise sqlite3.OperationalError("injected: disk I/O error after the rollback")
+
+
 class _CountedConnection(sqlite3.Connection):
     def cursor(self, factory: Any = None) -> Any:  # type: ignore[override]
         return super().cursor(factory or _CountedCursor)
@@ -277,11 +563,28 @@ class _CountedConnection(sqlite3.Connection):
             return super().commit()
         _sqlite_commit(self, super().commit)
 
+    def rollback(self) -> None:  # type: ignore[override]
+        _sqlite_rollback(self, super().rollback)
+
+    def backup(self, target: Any, *, pages: int = -1, progress: Any = None, name: str = "main",
+               sleep: float = 0.250) -> None:  # type: ignore[override]
+        failure = _step("backup", "sqlite backup", pathless=True) if _PLAN else ""
+        if failure == "driver_error":
+            raise sqlite3.OperationalError("injected: disk I/O error (online backup)")
+        if failure == "part_way":
+            def stop(_status: int, _remaining: int, _total: int) -> None:
+                raise sqlite3.OperationalError("injected: the online backup stopped part way")
+
+            return super().backup(target, pages=1, progress=stop, name=name, sleep=0)
+        return super().backup(target, pages=pages, progress=progress, name=name, sleep=sleep)
+
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> bool:  # type: ignore[override]
         if exc_type is None:
             self.commit()
             return False
-        return super().__exit__(exc_type, exc, tb)
+        if self.in_transaction:
+            self.rollback()
+        return False
 
 
 def _database_path(database: Any) -> str:
@@ -309,60 +612,130 @@ def _connect_hook(real: Callable[..., Any]) -> Callable[..., Any]:
 # ── psycopg ────────────────────────────────────────────────────────────────
 
 
+def _lose(conn: Any) -> None:
+    """End the server's side of *conn* for real (``pg_terminate_backend``
+    from a session of the harness's own): the next statement meets a
+    connection that is gone, as a crash or a network cut leaves it."""
+    pid = conn.info.backend_pid
+    _BUSY.on = True
+    try:
+        admin = _ADMIN.get("conn")
+        if admin is None or admin.closed:
+            admin = _ADMIN["conn"] = _ADMIN["connect"](_ADMIN["dsn"], autocommit=True)
+        # Waits (up to 10 s) until the session has ended.
+        _ADMIN["execute"](admin.cursor(), "SELECT pg_catalog.pg_terminate_backend(%s, 10000)", (pid,))
+    finally:
+        _BUSY.on = False
+
+
 def _psycopg_hooks() -> list[tuple[Any, str, Any]]:
     try:
         import psycopg
+        from psycopg import pq
     except ImportError:
         return []
     real_execute = psycopg.Cursor.execute
     real_commit = psycopg.Connection.commit
+    real_rollback = psycopg.Connection.rollback
+    real_connect = psycopg.Connection.connect
+    _ADMIN.setdefault("connect", real_connect)
+    _ADMIN.setdefault("execute", real_execute)
+    busy = (pq.TransactionStatus.INTRANS, pq.TransactionStatus.INERROR)
 
     def execute(self: Any, query: Any, *args: Any, **kwargs: Any) -> Any:
         failure = head = ""
         if _PLAN:
-            head = _sql_head(query if isinstance(query, str) else getattr(query, "_obj", query))
-            failure = _step("statement", head, pathless=True)
+            head = "pg:" + _sql_head(query if isinstance(query, str) else getattr(query, "_obj", query))
+            in_tx = self.connection.info.transaction_status in busy
+            failure = _step("statement", head, pathless=True, in_transaction=in_tx)
             if failure == "driver_error":
-                raise psycopg.OperationalError(f"injected: the server closed the connection ({head})")
+                raise psycopg.OperationalError(f"injected: the server refused ({head})")
+            if failure == "connection_lost":
+                _lose(self.connection)
         result = real_execute(self, query, *args, **kwargs)
-        if failure == "applied_then_error":
-            raise psycopg.OperationalError(f"injected: the connection was lost after {head}")
+        if failure == "applied_then_lost":
+            _lose(self.connection)
+            real_execute(self, "SELECT 1")  # meets the connection gone: the answer is lost
         return result
 
     def commit(self: Any) -> None:
         failure = _step("commit", "postgres commit", pathless=True) if _PLAN else ""
         if failure == "rolled_back":
-            psycopg.Connection.rollback(self)
+            real_rollback(self)
             raise psycopg.errors.SerializationFailure("injected: could not serialize; rolled back at commit")
+        if failure == "connection_lost":
+            _lose(self)
         real_commit(self)
         if failure == "uncertain":
             raise psycopg.OperationalError("injected: the connection was lost after the commit")
 
-    return [(psycopg.Cursor, "execute", execute), (psycopg.Connection, "commit", commit)]
+    def rollback(self: Any) -> None:
+        failure = ""
+        if _PLAN and self.info.transaction_status in busy:
+            failure = _step("rollback", "postgres rollback", pathless=True)
+        real_rollback(self)
+        if failure == "rollback_error":
+            raise psycopg.OperationalError("injected: the rollback's answer was lost")
+
+    def connect(cls: Any, *args: Any, **kwargs: Any) -> Any:
+        if _PLAN and _step("connect", "postgres connect", pathless=True):
+            raise psycopg.OperationalError("injected: the server refused the connection")
+        return real_connect.__func__(cls, *args, **kwargs)
+
+    def module_connect(*args: Any, **kwargs: Any) -> Any:
+        return connect(psycopg.Connection, *args, **kwargs)
+
+    hooks: list[tuple[Any, str, Any]] = [
+        (psycopg.Cursor, "execute", execute), (psycopg.Connection, "commit", commit),
+        (psycopg.Connection, "rollback", rollback), (psycopg.Connection, "connect", classmethod(connect)),
+        (psycopg, "connect", module_connect),
+    ]
+    try:
+        import psycopg_pool
+    except ImportError:
+        return hooks
+    real_getconn = psycopg_pool.ConnectionPool.getconn
+
+    def getconn(self: Any, *args: Any, **kwargs: Any) -> Any:
+        if _PLAN and _step("connect", "pool checkout", pathless=True):
+            raise psycopg_pool.PoolTimeout("injected: no connection could be checked out")
+        return real_getconn(self, *args, **kwargs)
+
+    return [*hooks, (psycopg_pool.ConnectionPool, "getconn", getconn)]
 
 
 @contextmanager
-def installed(monkeypatch: Any) -> Iterator[None]:
-    """Every hook in place for one test (inert outside a run)."""
+def installed(monkeypatch: Any, *, admin_dsn: str = "") -> Iterator[None]:
+    """Every hook in place for one test (inert outside a run). *admin_dsn*:
+    the database a connection-loss fault ends sessions through."""
     for name in _FILE_CALLS:
         monkeypatch.setattr(os, name, _file_hook(getattr(os, name), f"os.{name}"))
-    monkeypatch.setattr(os, "fsync", _fsync_hook(os.fsync))
-    opener = _file_hook(io.open, "open")
+    monkeypatch.setattr(os, "open", _os_open_hook(os.open))
+    monkeypatch.setattr(os, "scandir", _scandir_hook(os.scandir))
+    monkeypatch.setattr(os, "fsync", _fd_hook(os.fsync, "os.fsync"))
+    monkeypatch.setattr(os, "fstat", _fd_hook(os.fstat, "os.fstat"))
+    opener = _open_hook(io.open)
     monkeypatch.setattr(io, "open", opener)
     monkeypatch.setattr(builtins, "open", opener)
     monkeypatch.setattr(sqlite3, "connect", _connect_hook(sqlite3.connect))
     monkeypatch.setattr(subprocess, "run", _process_hook(subprocess.run, "subprocess.run"))
     for owner, name, hook in _psycopg_hooks():
         monkeypatch.setattr(owner, name, hook)
+    _ADMIN["dsn"] = admin_dsn
     try:
         yield
     finally:
         _PLAN.clear()
+        _FD_PATHS.clear()
+        admin = _ADMIN.pop("conn", None)
+        if admin is not None:
+            admin.close()
 
 
 @contextmanager
-def running(plan: Plan) -> Iterator[Plan]:
+def running(plan: Plan, phase: str = "run") -> Iterator[Plan]:
     _PLAN.append(plan)
+    plan.phase = phase
     try:
         yield plan
     finally:
@@ -374,7 +747,7 @@ def running(plan: Plan) -> Iterator[Plan]:
 
 @dataclass
 class Row:
-    """One cell: the operation, the step, the failure, and what was found."""
+    """One cell: the operation, the faults, and what was found."""
 
     op: str
     backend: str
@@ -383,6 +756,8 @@ class Row:
     fired: bool
     error: str
     problems: list[str]
+    kind: str = "injected"  # "baseline", "injected" (first fault), "after_error", "recovery"
+    families: list[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -421,68 +796,178 @@ class Operation:
 
 
 def run_matrix(
-    op: Operation, base: Path, *, backend: str, limit: int = 400,
-    only: Callable[[Key], bool] | None = None,
+    op: Operation, base: Path, *, backend: str, limit: int = 3000,
+    only: Callable[[Key], bool] | None = None, first: Callable[[Key], bool] | None = None,
+    prepared: Callable[[], None] | None = None,
 ) -> list[Row]:
-    """Every step of *op* failed in turn, by each failure of its kind
-    (*only*: the steps a control narrows it to)."""
+    """Every step of *op* failed in turn, by each failure of its family.
+    *only*: the steps a control narrows the whole matrix to; *first*: the
+    steps this test fails first (a share of them; the undo and recovery
+    steps each fault leads to are failed whatever their family);
+    *prepared*: called once what every case starts from is made (a control
+    plants its regression in the operation, not in the fixture)."""
     try:
         op.prepare(base)
-        return _matrix_rows(op, base, backend=backend, limit=limit, only=only)
+        if prepared is not None:
+            prepared()
+        return _matrix_rows(op, base, backend=backend, limit=limit, only=only, first_only=first)
     finally:
         op.finish()
 
 
+@contextmanager
+def same_ids(seed: int) -> Iterator[None]:
+    """Every ``uuid.uuid4()`` in one cell made in order, from *seed*: the
+    case's rows and files are made, listed and paged in the same order in
+    every cell, so a step first seen in one cell's error path is reached
+    again in the cell that fails it (ids are unique: the seed is the cell's)."""
+    import uuid
+
+    real = uuid.uuid4
+    counter = iter(range(1, 1 << 24))
+
+    def made_in_order() -> uuid.UUID:
+        # The cell's seed first, then the order made: every prefix of ten or
+        # more hex digits (a tenant's, a database's, a backup's name) is unique.
+        return uuid.UUID(int=((seed & 0xFFFF) << 112) | (next(counter) << 88) | 0x1234, version=4)
+
+    uuid.uuid4 = made_in_order
+    try:
+        yield
+    finally:
+        uuid.uuid4 = real
+
+
+def _cell(op: Operation, base: Path, root: str, n: int, faults: list[Fault]) -> tuple[Plan, Any, str, list[str]]:
+    with same_ids(n):
+        return _cell_run(op, base, root, n, faults)
+
+
+def _cell_run(op: Operation, base: Path, root: str, n: int, faults: list[Fault]) -> tuple[Plan, Any, str, list[str]]:
+    """Run one cell: the run (its faults), the invariants as it left the
+    store, the retry. A retry fault fails the retry; the store must then
+    still be safe, and a retry with no fault must succeed."""
+    plan = Plan(faults=faults, root=root)
+    case = op.case(base / f"c{n}")
+    try:
+        error: BaseException | None = None
+        outcome = None
+        with running(plan, "run"):
+            try:
+                outcome = op.run(case)
+            except Exception as exc:  # noqa: BLE001 - the invariants judge it
+                error = exc
+        with checking():
+            problems = op.after_failure(case, outcome, error)
+        retry_faults = any(f.phase == "retry" for f in faults)
+        with running(plan, "retry"):
+            try:
+                found = op.after_retry(case)
+            except Exception as exc:  # noqa: BLE001 - a retry that raises is a finding
+                found = [f"the retry raised {type(exc).__name__}: {exc}"]
+        if retry_faults:
+            # The retry itself was failed: what it says is expected; the store
+            # it left must be safe, and the next retry must succeed.
+            with checking():
+                problems += [f"after a failed retry: {p}" for p in op.after_failure(case, None, None)]
+            try:
+                problems += op.after_retry(case)
+            except Exception as exc:  # noqa: BLE001 - a retry that raises is a finding
+                problems.append(f"the retry after a failed retry raised {type(exc).__name__}: {exc}")
+        else:
+            problems += found
+    finally:
+        op.close(case)
+    return plan, outcome, "" if error is None else type(error).__name__, problems
+
+
 def _matrix_rows(
     op: Operation, base: Path, *, backend: str, limit: int, only: Callable[[Key], bool] | None,
+    first_only: Callable[[Key], bool] | None = None,
 ) -> list[Row]:
     root = os.path.normcase(str(base.resolve())) + os.sep
     rows: list[Row] = []
     dry = Plan(root=root)
-    case = op.case(base / "dry")
-    try:
-        with running(dry):
-            outcome = op.run(case)
-        problems = op.after_failure(case, outcome, None) + op.after_retry(case)
-        rows.append(Row(op.name, backend, "(no failure)", "", True, "", problems))
-    finally:
-        op.close(case)
-    targets: list[tuple[Key, int]] = []
-    for key, count in sorted(dry.seen.items()):
-        if only is not None and not only(key):
-            continue
-        targets.append((key, 1))
-        if count > 1 and key[1] in _PART_WAY:
-            targets.append((key, count))
+    with same_ids(0):
+        case = op.case(base / "dry")
+        try:
+            with running(dry, "run"):
+                outcome = op.run(case)
+            with checking():
+                problems = op.after_failure(case, outcome, None)
+            with running(dry, "retry"):
+                problems += op.after_retry(case)
+            rows.append(Row(op.name, backend, "(no failure)", "", True, "", problems, kind="baseline"))
+        finally:
+            op.close(case)
+    known = set(dry.seen["run"]) | set(dry.seen["retry"])
+
+    def wanted(key: Key) -> bool:
+        return only is None or only(key)
+
+    first: list[Fault] = [
+        Fault("run", key, nth, failure)
+        for key, count in sorted(dry.seen["run"].items()) if wanted(key) and (first_only is None or first_only(key))
+        for nth in occurrences(count)
+        for failure in failures_for(key, in_transaction=key in dry.in_transaction)
+    ]
     n = 0
-    for key, occurrence in targets:
-        for failure in failures_for(key):
-            n += 1
-            if n > limit:
-                rows.append(Row(op.name, backend, f"... {len(targets)} steps, limit {limit}", "", False, "",
-                                ["the matrix was cut at its limit"]))
-                return rows
-            plan = Plan(target=key, occurrence=occurrence, failure=failure, root=root)
-            case = op.case(base / f"c{n}")
-            try:
-                error: BaseException | None = None
-                outcome = None
-                with running(plan):
-                    try:
-                        outcome = op.run(case)
-                    except Exception as exc:  # noqa: BLE001 - the invariants judge it
-                        error = exc
-                problems = op.after_failure(case, outcome, error)
-                try:
-                    problems += op.after_retry(case)
-                except Exception as exc:  # noqa: BLE001 - a retry that raises is a finding
-                    problems.append(f"the retry raised {type(exc).__name__}: {exc}")
-            finally:
-                op.close(case)
-            step = f"{key[0]} {key[1]} @ {key[2]}" + (f" #{occurrence}" if occurrence > 1 else "")
-            rows.append(Row(op.name, backend, step, failure, bool(plan.fired),
-                            "" if error is None else f"{type(error).__name__}", problems))
+    #: A step first seen on an error path -> the fault that led there, and how often it ran.
+    undo: dict[Key, tuple[Fault, int, bool]] = {}
+    recovery: dict[Key, tuple[Fault, int, bool]] = {}
+
+    def over_limit(planned: int) -> bool:
+        if n <= limit:
+            return False
+        rows.append(Row(op.name, backend, f"... {planned} cells planned, limit {limit}", "", False, "",
+                        ["the matrix was cut at its limit"]))
+        return True
+
+    for fault in first:
+        n += 1
+        if over_limit(len(first)):
+            return rows
+        plan, _outcome, error, problems = _cell(op, base, root, n, [fault])
+        rows.append(Row(op.name, backend, fault.label(), fault.failure, plan.fired, error, problems,
+                        families=[fault.key[0]]))
+        for phase, found in (("run", undo), ("retry", recovery)):
+            source = plan.after["run"] if phase == "run" else plan.seen["retry"]
+            for key, count in source.items():
+                if key not in known and key not in found and wanted(key):
+                    found[key] = (fault, count, key in plan.in_transaction)
+    for phase, found, kind in (("run", undo, "after_error"), ("retry", recovery, "recovery")):
+        for key, (cause, count, in_tx) in sorted(found.items()):
+            for nth in occurrences(count):
+                for failure in failures_for(key, in_transaction=in_tx):
+                    n += 1
+                    if over_limit(n):
+                        return rows
+                    lead = Fault(cause.phase, cause.key, cause.occurrence, cause.failure)
+                    second = Fault(phase, key, nth, failure)
+                    plan, _outcome, error, problems = _cell(op, base, root, n, [lead, second])
+                    rows.append(Row(op.name, backend, f"{lead.label()} [{lead.failure}], then {second.label()}",
+                                    failure, plan.fired, error, problems, kind=kind,
+                                    families=[lead.key[0], key[0]]))
     return rows
+
+
+def summary(rows: list[Row]) -> dict[str, Any]:
+    """What a matrix did, said apart: baseline runs, faults that fired, and
+    planned faults that never fired (each a finding); and the families of
+    step that got a real injection."""
+    baseline = [r for r in rows if r.kind == "baseline"]
+    planned = [r for r in rows if r.kind != "baseline"]
+    injected = [r for r in planned if r.fired]
+    unreachable = [r for r in planned if not r.fired]
+    families = Counter(r.families[0] for r in injected if r.kind == "injected" and r.families)
+    later = Counter(r.families[-1] for r in injected if r.kind != "injected" and r.families)
+    return {
+        "baseline": len(baseline), "injected": len(injected), "unreachable": len(unreachable),
+        "after_error": sum(1 for r in injected if r.kind == "after_error"),
+        "recovery": sum(1 for r in injected if r.kind == "recovery"),
+        "families": dict(sorted(families.items())),
+        "error_path_families": dict(sorted(later.items())),
+    }
 
 
 def table(rows: list[Row]) -> str:
@@ -490,7 +975,7 @@ def table(rows: list[Row]) -> str:
     lines = []
     for row in rows:
         mark = "ok  " if row.ok else "FAIL"
-        reached = "" if row.fired else " (not reached)"
+        reached = "" if row.fired else " (NEVER FIRED)"
         error = f" -> {row.error}" if row.error else ""
         found = "" if row.ok else "  " + "; ".join(row.problems)
         lines.append(f"{mark} {row.op}/{row.backend} {row.step} [{row.failure}]{reached}{error}{found}")
