@@ -47,31 +47,29 @@ def _adopt(panel: ChatPanel, session: str, thread: str, rows: list[dict]) -> Non
     panel._turn = None
 
 
+def commands(lang: str) -> list[tuple[str, str]]:
+    from kazma_core.agent.command_catalog import BY_NAME
+
+    local = {"help": "cmd.help", "clear": "cmd.clear", "reset": "cmd.reset", "export": "cmd.export",
+             "quit": "cmd.quit", "continue": "cmd.continue", "config": "cmd.config", "personality": "cmd.personal"}
+    result = []
+    for name in ("help clear reset sessions session seasons season switch model models status memory cost "
+                 "context personality config replay fork export swarm research ide skill abort stop continue quit").split():
+        if name in local:
+            label = word(local[name], lang=lang)
+        else:
+            item = BY_NAME[name]
+            label = item.description_ar if lang == "ar" else item.description
+        result.append(("/" + name, label))
+    return result
+
+
 class ChatPanel(Vertical):
     """Chat: RichLog + ProgressBar + Input. Supports token-by-token streaming."""
 
     ALLOW_SELECT = True
 
-    SLASH_COMMANDS = [
-        ("/help", "Show available commands"),
-        ("/clear", "Clear chat history"),
-        ("/reset", "Reset conversation context"),
-        ("/sessions", "List seasons (same list as Web/Telegram/Discord)"),
-        ("/session", "Switch onto a season (#short_id, n, or name)"),
-        ("/model [set <name>]", "Show/switch active model (interactive picker)"),
-        ("/models", "Alias for /model"),
-        ("/status", "Gateway health overview"),
-        ("/memory", "Memory store stats"),
-        ("/cost", "Session token spend"),
-        ("/context", "Season usage + server context window"),
-        ("/personality [list|<name>]", "Show/switch live server personality"),
-        ("/config [show|model|personality|memory|tools|export]", "Live server config"),
-        ("/replay [list|clear|<step>]", "Time travel: list or restore this season"),
-        ("/fork <step>", "Branch this season from a saved step (new thread)"),
-        ("/export", "Export session to file"),
-        ("/swarm [status|list|<task>]", "Swarm dispatch and management"),
-        ("/quit", "Exit Kazma TUI"),
-    ]
+    SLASH_COMMANDS = commands("en")
 
     DEFAULT_CSS = """
     ChatPanel {
@@ -209,7 +207,7 @@ class ChatPanel(Vertical):
         # Enter on `/session 12` submits instead of filling `/sessions`.
         from kazma_tui.slash_complete import slash_matches
 
-        matches = slash_matches(val, self.SLASH_COMMANDS)
+        matches = slash_matches(val, commands(self._interface_language()))
         self._ac_matches = matches
         self._ac_index = 0
         self._populate_ac_list(ac)
@@ -221,11 +219,7 @@ class ChatPanel(Vertical):
             ac.display = False
             return
         for cmd, desc in self._ac_matches:
-            if desc:
-                label = f" [bold $primary]{cmd}[/]  [dim]{desc}[/]"
-            else:
-                label = f" [bold $primary]{cmd}[/]"
-            ac.append(ListItem(Static(label)))
+            ac.append(ListItem(Static(f" {cmd}  {desc}", markup=False)))
         ac.display = True
         # Highlight the current index
         if self._ac_index < len(self._ac_matches):
@@ -416,7 +410,7 @@ class ChatPanel(Vertical):
         self._session_model = model_name
         self.write(
             "system",
-            f"This season will use {model_name} (not a process-wide switch).",
+            word("cmd.pin", model=model_name),
         )
         try:
             self.query_one("#chat-input", Input).focus()
@@ -436,15 +430,9 @@ class ChatPanel(Vertical):
             self.write("system", word("turn.busy"))
             return
         event.input.clear()
-        try:
-            from kazma_core.agent.slash_turns import rewrite_work_slash
-
-            _rw = rewrite_work_slash(text)
-            if _rw:
-                text = _rw
-        except Exception:
-            pass
-        if text.startswith("/") and not rewrite_work_slash(text):
+        from kazma_core.agent.slash_turns import rewrite_work_slash
+        text = rewrite_work_slash(text) or text
+        if text.startswith("/"):
             self._handle_command(text)
         else:
             self.write("user", text)
@@ -491,11 +479,11 @@ class ChatPanel(Vertical):
         elif cmd == "/continue":
             self.write("system", handoff("turn.recover"))
         elif cmd == "/help":
-            lines = ["Available commands:"]
-            for c, d in self.SLASH_COMMANDS:
+            lines = [word("cmd.help")]
+            for c, d in commands(self._interface_language()):
                 lines.append(f"  {c:<14} {d}")
             lines.append("")
-            lines.append("Tip: Type / and use Tab/arrows to autocomplete.")
+            lines.append(word("cmd.tip"))
             self.write("system", "\n".join(lines))
         elif cmd == "/clear":
             self.app.action_clear_chat()
@@ -509,7 +497,7 @@ class ChatPanel(Vertical):
                 self._session_model = model_name
                 self.write(
                     "system",
-                    f"This season will use {model_name} (sent on the next turn).",
+                    word("cmd.pin", model=model_name),
                 )
             else:
                 active = self._session_model
@@ -537,10 +525,14 @@ class ChatPanel(Vertical):
             self.app.call_later(self._cmd_fork, text)
         elif cmd == "/export":
             self.app.call_later(self._cmd_export)
+        elif cmd in ("/research", "/ide", "/skill"):
+            syntax = {"/research": "/research <…>", "/ide": "/ide swarm <…>",
+                      "/skill": "/skill install | uninstall | activate <…>"}
+            self.write("system", syntax[cmd])
         elif cmd == "/swarm":
             self.app.call_later(self._handle_swarm_command, text)
         else:
-            self.write("system", f"Unknown: {cmd}")
+            self.write("system", word("cmd.unknown"))
 
     def _new_session(self) -> None:
         from uuid import uuid4

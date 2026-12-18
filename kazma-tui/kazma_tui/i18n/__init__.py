@@ -9,6 +9,17 @@ from textual._context import active_app
 logger = logging.getLogger(__name__)
 
 CATALOG = {
+    "cmd.help": ("Available commands", "الأوامر المتاحة"),
+    "cmd.clear": ("Clear the display only", "مسح العرض فقط"),
+    "cmd.reset": ("Start a fresh chat", "بدء محادثة جديدة"),
+    "cmd.export": ("Export this chat", "تصدير هذه المحادثة"),
+    "cmd.quit": ("Exit Kazma", "الخروج من كاظمه"),
+    "cmd.continue": ("Open recovery in web Chat", "متابعة الاسترداد في محادثة الويب"),
+    "cmd.unknown": ("Unknown command. Use /help.", "أمر غير معروف. استخدم /help."),
+    "cmd.tip": ("Type / and use the arrows to choose a command.", "اكتب / واستخدم الأسهم لاختيار أمر."),
+    "cmd.pin": ("Model for this chat · {model}", "نموذج هذه المحادثة · {model}"),
+    "cmd.config": ("Inspect settings or open /settings to manage them", "عرض الإعدادات أو إدارتها في /settings"),
+    "cmd.personal": ("View personalities", "عرض الشخصيات"),
     "stop.none": ("No active reply in this chat.", "لا يوجد رد جارٍ في هذه المحادثة."),
     "stop.request": ("Stop requested. Check the final state in /chat.", "أُرسل طلب الإيقاف. تحقّق من الحالة النهائية في /chat."),
     "session.new": ("Started a new chat. The old chat is unchanged.", "بدأت محادثة جديدة. لم تتغيّر المحادثة السابقة."),
