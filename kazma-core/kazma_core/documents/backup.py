@@ -793,8 +793,8 @@ def _settle_unrecorded_in_copy(db_path: Path) -> int:
             (UNRESOLVED_COLUMN, "TEXT NOT NULL DEFAULT ''"),
         ])
         _ensure_triggers(conn)
-        conn.execute("BEGIN IMMEDIATE")
-        with conn:
+        with conn:  # the BEGIN inside: an error rolls it back
+            conn.execute("BEGIN IMMEDIATE")
             settled = conn.execute(
                 """UPDATE document_jobs SET unresolved_reason = ?
                    WHERE state = 'ready' AND manifest_sha256 = '' AND published_attempt IS NULL

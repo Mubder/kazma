@@ -405,3 +405,93 @@ def test_a_restore_whose_ready_version_lost_its_file_reports_failure(tmp_path, d
     with pytest.raises(RuntimeError, match="do not match the files"):
         backup_pg.restore_pg_document_backup(report["path"], target_dsn=databases["target"],
                                              storage_root=tmp_path / "target")
+
+
+# ── recheck 9, R9-1: a restore owns its target, and undoes only what it made ──
+
+
+def _backup_for_restore(tmp_path, databases) -> dict:
+    tenant, source_root, ids = _prepare(tmp_path, databases)
+    report = _run("_backup", databases["source"], str(source_root), str(tmp_path / "backups"),
+                  tenant, ids["ready"][0], True)
+    assert report["ok"], report
+    return report
+
+
+def _tables_and_rows(dsn: str) -> dict[str, int]:
+    psycopg = pytest.importorskip("psycopg")
+    from kazma_core.documents.backup_pg import DOCUMENT_PG_TABLES
+
+    found: dict[str, int] = {}
+    with psycopg.connect(dsn) as conn:
+        for table in DOCUMENT_PG_TABLES:
+            if conn.execute("SELECT to_regclass(%s)", (table,)).fetchone()[0] is not None:
+                found[table] = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]  # noqa: S608
+    return found
+
+
+def test_a_failed_restore_keeps_a_document_table_another_writer_made(tmp_path, databases):
+    """Another writer makes a document table, with a row, in the target
+    while the restore runs (after its emptiness check). The restore drops
+    nothing (``clean=False``: its own transaction fails on the table, and
+    changes nothing), and its undo keeps what it cannot prove it made. On
+    e5aa39188 ``--clean`` dropped and remade the table, and the undo dropped
+    every document table: the row was gone."""
+    psycopg = pytest.importorskip("psycopg")
+    from kazma_core.documents.backup_pg import restore_pg_document_backup
+    from kazma_core.migration.pg_bridge import restore_database
+
+    report = _backup_for_restore(tmp_path, databases)
+    target = databases["target"]
+
+    def another_writer_first(*args, **kwargs):
+        with psycopg.connect(target, autocommit=True) as other:
+            other.execute("CREATE TABLE document_acl (marker text)")
+            other.execute("INSERT INTO document_acl VALUES ('another writer''s row')")
+        return restore_database(*args, **kwargs)
+
+    with pytest.raises(Exception) as raised:
+        restore_pg_document_backup(report["path"], target_dsn=target, storage_root=tmp_path / "target",
+                                   restore=another_writer_first)
+    assert _tables_and_rows(target) == {"document_acl": 1}, "the restore took out a table it did not make"
+    with psycopg.connect(target) as conn:
+        assert conn.execute("SELECT marker FROM document_acl").fetchone()[0] == "another writer's row"
+    notes = " ".join(getattr(raised.value, "__notes__", []))
+    assert "kept document_acl" in notes, notes
+    assert list(tmp_path.glob(".target.restore-journal*")), "an undo that kept something says so for recovery"
+
+
+def test_a_restore_into_a_database_another_restore_holds_is_refused(tmp_path, databases):
+    psycopg = pytest.importorskip("psycopg")
+    from kazma_core.documents.backup_pg import restore_pg_document_backup
+
+    report = _backup_for_restore(tmp_path, databases)
+    target = databases["target"]
+    with psycopg.connect(target, autocommit=True) as holder:
+        assert holder.execute("SELECT pg_try_advisory_lock(hashtextextended('kazma.documents.restore', 0))"
+                              ).fetchone()[0]
+        with pytest.raises(RuntimeError, match="another restore holds the target database"):
+            restore_pg_document_backup(report["path"], target_dsn=target, storage_root=tmp_path / "target")
+        assert _tables_and_rows(target) == {} and not (tmp_path / "target").exists()
+    # The holder's session is gone: the lock with it.
+    restored = restore_pg_document_backup(report["path"], target_dsn=target, storage_root=tmp_path / "target")
+    assert restored["ok"]
+
+
+def test_a_failed_restore_drops_exactly_its_own_tables_and_runs_again(tmp_path, databases, monkeypatch):
+    """Control: a restore that fails after its database restore committed
+    takes its own tables out (by identity) and its files, and the target is
+    restorable again at once."""
+    from kazma_core.documents import backup_pg
+
+    report = _backup_for_restore(tmp_path, databases)
+    target = databases["target"]
+    real = backup_pg._restored_ready_mismatch
+    monkeypatch.setattr(backup_pg, "_restored_ready_mismatch", lambda *a, **k: ["planted/mismatch"])
+    with pytest.raises(RuntimeError, match="do not match"):
+        backup_pg.restore_pg_document_backup(report["path"], target_dsn=target, storage_root=tmp_path / "target")
+    assert _tables_and_rows(target) == {}
+    assert not (tmp_path / "target").exists() and not list(tmp_path.glob(".target.restore-journal*"))
+    monkeypatch.setattr(backup_pg, "_restored_ready_mismatch", real)
+    assert backup_pg.restore_pg_document_backup(report["path"], target_dsn=target,
+                                                storage_root=tmp_path / "target")["ok"]

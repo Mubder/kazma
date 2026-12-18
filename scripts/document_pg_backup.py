@@ -91,6 +91,7 @@ def main(argv: list[str] | None = None) -> int:
     load_env_files()
 
     from kazma_core.documents.backup_pg import (
+        RestoreTargetBusy,
         perform_pg_document_backup,
         restore_pg_document_backup,
         verify_pg_document_backup,
@@ -123,11 +124,16 @@ def main(argv: list[str] | None = None) -> int:
         report.pop("checksums", None)
         print(json.dumps(report, indent=2, sort_keys=True, default=str))
         return 0 if report.get("ok") else 1
-    report = restore_pg_document_backup(
-        args.backup, target_dsn=args.target_url, storage_root=args.storage_root,
-        replace_document_tables=args.replace_document_tables,
-        accept_unproven_inventory=args.accept_unproven_inventory,
-    )
+    try:
+        report = restore_pg_document_backup(
+            args.backup, target_dsn=args.target_url, storage_root=args.storage_root,
+            replace_document_tables=args.replace_document_tables,
+            accept_unproven_inventory=args.accept_unproven_inventory,
+        )
+    except RestoreTargetBusy as exc:
+        # Another restore holds the target: nothing was changed; run it again when that one is done.
+        print(str(exc), file=sys.stderr)
+        return 3
     print(json.dumps(report, indent=2, sort_keys=True, default=str))
     return 0
 

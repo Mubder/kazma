@@ -181,6 +181,12 @@ class _Cursor:
     def fetchone(self):
         if "pg_export_snapshot" in self._sql:
             return {"id": "00000003-1", "at": datetime.now(UTC), "lsn": "0/1"}
+        if "pg_try_advisory_lock" in self._sql:
+            return {"locked": True}  # a restore's hold on its target database
+        if "current_database" in self._sql:
+            return {"name": "stand-in", "oid": 1, "port": 5432}
+        if "pg_backend_pid" in self._sql:
+            return {"pid": 1}
         if "to_regclass" in self._sql:
             return {"reg": None}  # no table rows counted: the dump is a stand-in
         if "information_schema" in self._sql:
@@ -189,6 +195,8 @@ class _Cursor:
 
     def fetchall(self):
         sql = self._sql
+        if "pg_catalog.pg_class" in sql:
+            return []  # the document tables of a restore's target: none in a stand-in
         if "source_sha256 AS sha" in sql:
             return self._refs["promoted"]
         if "storage_kind AS kind" in sql:
@@ -227,6 +235,9 @@ class _Connection:
         return None
 
     def commit(self):
+        return None
+
+    def close(self):
         return None
 
 

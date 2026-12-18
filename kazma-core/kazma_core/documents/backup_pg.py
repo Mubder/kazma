@@ -41,10 +41,14 @@ them under ``reindex_required``.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import logging
+import os
 import shutil
+import stat
+import sys
 import time
 import uuid
 from collections.abc import Callable
@@ -64,9 +68,11 @@ from .backup import (
     _recorded_ok,
     _retention_sets,
     authoritative_digests,
+    begin_partial,
     check_held_files,
     copy_object,
     discard_partial,
+    finish_partial,
     for_the_record,
     inventory_standing,
     newest_ready,
@@ -81,6 +87,7 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "DOCUMENT_PG_TABLES",
+    "RestoreTargetBusy",
     "backup_pins",
     "perform_pg_document_backup",
     "restore_pg_document_backup",
@@ -304,8 +311,10 @@ def perform_pg_document_backup(
     out = Path(dest_dir) / f".{backup_id}.partial"
     started = time.monotonic()
     pin: Path | None = None
+    made = False
     try:
-        out.mkdir(parents=True)
+        begin_partial(out)  # this run's own, marked (the leftover sweep's proof)
+        made = True
         with psycopg.connect(dsn, row_factory=dict_row) as conn:
             conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
             conn.read_only = True
@@ -383,8 +392,7 @@ def perform_pg_document_backup(
         verification = verify_pg_document_backup(out)
         manifest["verification"] = for_the_record(verification)
         atomic_write_text(out / "manifest.json", json.dumps(manifest, indent=2, sort_keys=True))
-        out.rename(final)
-        out = final
+        out = finish_partial(out, final)
         if verification.get("unrecorded"):
             logger.warning(
                 "[documents.backup_pg] %d ready version(s) have no record of their published parse (an older "
@@ -398,7 +406,7 @@ def perform_pg_document_backup(
         return {"ok": bool(verification["ok"]), "path": str(out), **manifest}
     except store_errors() as exc:  # a backup reports, never crashes its scheduler
         logger.warning("[documents.backup_pg] backup failed: %s", type(exc).__name__, exc_info=True)
-        if out != final:
+        if made and out != final:
             discard_partial(out, "documents.backup_pg")
         return {"ok": False, "path": None, "error": f"{type(exc).__name__}: {str(exc)[:200]}"}
     finally:
@@ -574,6 +582,23 @@ def restore_pg_document_backup(
 
     Refuses a non-empty target: a restore never merges into live data.
 
+    Ownership first (recheck 9, R9-1): both targets are claimed before they
+    are checked empty and held until the restore is done or undone
+    (:class:`_Claim`) -- the database by an advisory lock, the storage root
+    by an OS lock beside it -- and a target another restore holds is refused
+    (:class:`RestoreTargetBusy`) with nothing changed. A storage root that
+    cannot be read is refused, never taken for absent. The files go into a
+    folder of this run's own inside the root and are published, last, only
+    while nothing else is in it; the database is restored without dropping
+    anything (``pg_bridge.restore_database(clean=False)``: a table already
+    there fails the restore, which then changes nothing). What the run made
+    is journalled beside the root as it is made (:class:`_Journal`), and a
+    failure undoes exactly that (:func:`_undo`): the tables this run created,
+    by name and identity, and the files it wrote. What it cannot prove it
+    made is kept and said, for recovery by hand; the restore's own error is
+    the one raised, with what the undo did as its note. A restore that died
+    is undone by the next restore of the same root, from its journal.
+
     ``accept_unproven_inventory``: the operator's choice to restore a backup
     whose files all verify but which cannot prove it holds every ready
     version -- only an older build's, with NONE of the inventory fields
@@ -595,9 +620,6 @@ def restore_pg_document_backup(
     after the backup has verified and the storage root was found empty, so a
     live store (whose root is never empty) is never touched.
     """
-    import psycopg
-    from psycopg.rows import dict_row
-
     from kazma_core.migration.pg_bridge import restore_database
 
     restore = restore or restore_database
@@ -609,12 +631,318 @@ def restore_pg_document_backup(
         logger.warning("[documents.backup_pg] restoring a backup that cannot prove it holds every ready "
                        "version (%s), as asked", ", ".join(verification["problems"]))
     manifest = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
-    root = Path(storage_root)
-    if root.exists() and any(root.iterdir()):
+    with _Claim(target_dsn, Path(storage_root)) as claim:
+        return _restore_owned(claim, source, manifest, restore, replace_document_tables=replace_document_tables)
+
+
+class RestoreTargetBusy(RuntimeError):
+    """Another restore holds the target: nothing was changed."""
+
+
+#: The advisory lock a restore holds in its target database, from before it
+#: looks at the database until it is done or undone (recheck 9, R9-1).
+_RESTORE_LOCK = "kazma.documents.restore"
+#: The folder inside the target root a restore writes the files into, and
+#: the mark naming its run in it: published from there only when whole.
+_STAGING = ".kazma-restore-"
+_STAGING_MARK = ".kazma-restore-run"
+#: Every document table this run's database holds, with its identity.
+_TABLE_OIDS = (
+    "SELECT c.relname AS name, c.oid::bigint AS oid FROM pg_catalog.pg_class c "
+    "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+    "WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND c.relname = ANY(%s)"
+)
+
+
+def _root_lock(root: Path) -> Path:
+    """The OS lock of one storage root's restores: beside it, never in it."""
+    return root.parent / f".{root.name}.restore-lock"
+
+
+def _root_journal(root: Path) -> Path:
+    """What a restore of *root* made, as it made it (:class:`_Journal`)."""
+    return root.parent / f".{root.name}.restore-journal.json"
+
+
+def _root_state(root: Path) -> str:
+    """``absent``, ``empty`` or ``occupied``; raises when the root cannot be
+    read -- unreadable is never absent (recheck 9, R9-1: a lookup that
+    answered "absent" of a root that held files sent the failed restore's
+    cleanup through them)."""
+    try:
+        os.lstat(root)
+    except FileNotFoundError:
+        return "absent"
+    except OSError as exc:
+        raise RuntimeError(f"the restore target storage root cannot be read ({type(exc).__name__}); "
+                           "nothing was changed") from exc
+    try:
+        if not stat.S_ISDIR(os.stat(root).st_mode):
+            raise RuntimeError("the restore target storage root is not a folder; nothing was changed")
+        with os.scandir(root) as entries:
+            for _entry in entries:
+                return "occupied"
+    except OSError as exc:
+        raise RuntimeError(f"the restore target storage root cannot be read ({type(exc).__name__}); "
+                           "nothing was changed") from exc
+    return "empty"
+
+
+def _database_identity(dsn: str) -> dict[str, Any]:
+    """Which database *dsn* reaches: its name, its OID and the server's port
+    -- the journal's tables are dropped only in the database that made them."""
+    import psycopg
+    from psycopg.rows import dict_row
+
+    with psycopg.connect(dsn, row_factory=dict_row) as conn:
+        row = conn.execute(
+            "SELECT pg_catalog.current_database() AS name, (SELECT d.oid::bigint FROM pg_catalog.pg_database d "
+            "WHERE d.datname = pg_catalog.current_database()) AS oid, pg_catalog.inet_server_port() AS port"
+        ).fetchone()
+        conn.rollback()
+    return {"name": str(row["name"]), "oid": int(row["oid"]), "port": row["port"]}
+
+
+def _document_tables(dsn: str) -> dict[str, int]:
+    """``{table: oid}`` of every document table the database at *dsn* holds."""
+    import psycopg
+    from psycopg.rows import dict_row
+
+    with psycopg.connect(dsn, row_factory=dict_row) as conn:
+        rows = conn.execute(_TABLE_OIDS, (list(DOCUMENT_PG_TABLES),)).fetchall()
+        conn.rollback()
+    return {str(row["name"]): int(row["oid"]) for row in rows}
+
+
+def _own_tables(dsn: str, manifest: dict[str, Any]) -> dict[str, int]:
+    """The tables a database restore that committed made: each its dump
+    holds, by identity. It made them in one transaction in a database that
+    had none (checked under the restore's lock), and it drops nothing
+    (``clean=False``): a table there before fails it, changing nothing."""
+    return {name: oid for name, oid in _document_tables(dsn).items() if name in manifest["table_counts"]}
+
+
+def _drop_own_tables(dsn: str, made: dict[str, int]) -> list[str]:
+    """Drop the tables of *made* (``{table: oid}``) still there as made --
+    the same name AND the same identity, rechecked under an exclusive lock
+    in the dropping transaction; nothing that depends on them from outside
+    is dropped with them (no CASCADE: such a drop fails, and is said).
+    Returns the tables of *made* left that are not the ones it made."""
+    import psycopg
+    from psycopg.rows import dict_row
+
+    with psycopg.connect(dsn, row_factory=dict_row) as conn:
+        present = {str(r["name"]): int(r["oid"]) for r in conn.execute(_TABLE_OIDS, (list(made),)).fetchall()}
+        ours = sorted(name for name, oid in made.items() if present.get(name) == oid)
+        if ours:
+            # Names come from DOCUMENT_PG_TABLES (a constant), never input.
+            conn.execute("LOCK TABLE " + ", ".join(ours) + " IN ACCESS EXCLUSIVE MODE")  # noqa: S608
+            again = {str(r["name"]): int(r["oid"]) for r in conn.execute(_TABLE_OIDS, (ours,)).fetchall()}
+            ours = [name for name in ours if again.get(name) == made[name]]
+            if ours:
+                conn.execute("DROP TABLE " + ", ".join(ours))  # noqa: S608
+        conn.commit()
+    return sorted(name for name in made if name in present and name not in ours)
+
+
+class _Claim:
+    """Both targets of one restore, owned from before they are looked at
+    until the restore is done or undone (recheck 9, R9-1: the cleanup of a
+    failed restore inferred from its earlier emptiness check that what it
+    found was its own, and removed another restore's finished output).
+
+    The storage root: an OS lock on a file beside it
+    (``runtime_writer.lock_open_file``), so a second restore of the root --
+    another process, or another call in this one -- is refused; the OS
+    drops it if this process dies. The database: a session advisory lock
+    held on a connection of its own. Then what an earlier restore of the
+    root that died left is undone from its journal (:func:`_undo`) -- what it
+    cannot prove it made is refused, for recovery by hand."""
+
+    def __init__(self, dsn: str, root: Path) -> None:
+        self.dsn = dsn
+        self.root = root
+        self.journal = _Journal(_root_journal(root))
+        self.identity: dict[str, Any] = {}
+        self._stream: Any = None
+        self._conn: Any = None
+
+    def __enter__(self) -> _Claim:
+        held = False
+        try:
+            self._take_root()
+            self._take_database()
+            self.identity = _database_identity(self.dsn)
+            earlier = self.journal.read()
+            if earlier is not None:
+                _recover(self, earlier)
+            held = True
+        finally:
+            if not held:
+                self._release()
+        return self
+
+    def __exit__(self, *_exc: Any) -> bool:
+        self._release()
+        return False
+
+    def _take_root(self) -> None:
+        from kazma_core.runtime_writer import lock_open_file
+
+        self.root.parent.mkdir(parents=True, exist_ok=True)
+        stream = _root_lock(self.root).open("a+b")
+        try:
+            lock_open_file(stream)
+        except OSError as exc:
+            stream.close()
+            raise RestoreTargetBusy(f"another restore holds the target storage root {self.root.name}; "
+                                    "nothing was changed") from exc
+        self._stream = stream
+
+    def _take_database(self) -> None:
+        self._conn = _lock_database(self.dsn)
+
+    def holds_database(self) -> bool:
+        """Whether this restore still holds the database's lock: its
+        session is still there (a lock held by a session that ended is not)."""
+        from kazma_core.db.pg_helpers import store_errors
+
+        try:
+            self._conn.execute("SELECT pg_catalog.pg_backend_pid() AS pid").fetchone()
+        except store_errors():  # a session that fails holds no lock
+            logger.warning("[documents.backup_pg] the restore's hold on its target database was lost",
+                           exc_info=True)
+            return False
+        return True
+
+    def _release(self) -> None:
+        from kazma_core.db.pg_helpers import store_errors
+
+        conn, self._conn = self._conn, None
+        if conn is not None:
+            try:
+                conn.close()  # the session's advisory lock ends with it
+            except store_errors():  # a session already gone holds nothing
+                logger.warning("[documents.backup_pg] the restore's database session did not close cleanly",
+                               exc_info=True)
+        stream, self._stream = self._stream, None
+        if stream is not None:
+            from kazma_core.runtime_writer import unlock_open_file
+
+            try:
+                unlock_open_file(stream)
+            except OSError:
+                logger.warning("[documents.backup_pg] the storage root's restore lock was not released; "
+                               "closing its file releases it", exc_info=True)
+            try:
+                stream.close()
+            except OSError:
+                # Said, never raised: the restore itself is done or undone,
+                # and the lock ends with this process at the latest.
+                logger.warning("[documents.backup_pg] the storage root's restore lock file did not close cleanly",
+                               exc_info=True)
+
+
+def _lock_database(dsn: str) -> Any:
+    """A connection of its own holding the target database's restore lock
+    (a session advisory lock: it ends with the session); refused when
+    another restore holds it."""
+    import psycopg
+    from psycopg.rows import dict_row
+
+    conn = psycopg.connect(dsn, autocommit=True, row_factory=dict_row)
+    locked = False
+    try:
+        row = conn.execute(
+            "SELECT pg_catalog.pg_try_advisory_lock(pg_catalog.hashtextextended(%s, 0::bigint)) AS locked",
+            (_RESTORE_LOCK,),
+        ).fetchone()
+        if not row["locked"]:
+            raise RestoreTargetBusy("another restore holds the target database; nothing was changed")
+        locked = True
+    finally:
+        if not locked:
+            conn.close()
+    return conn
+
+
+class _Journal:
+    """What one restore of a storage root made, written beside the root as
+    it makes it, so a restore that died is undone by the next one
+    (:func:`_recover`). A record: ``run``, ``database`` (its identity),
+    ``root_made``, ``staging`` (the folder in the root), ``phase``
+    (``staging``, ``restoring`` -- the database restore may have run --,
+    ``restored``, ``publishing``, ``done``), ``tables`` (``{table: oid}``
+    this run created), ``published`` (the root's entries it moved in) and
+    ``files`` (every file it put there)."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def read(self) -> dict[str, Any] | None:
+        try:
+            text = self.path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            raise RuntimeError(f"an earlier restore's journal cannot be read ({type(exc).__name__}): "
+                               f"{self.path.name}; nothing was changed") from exc
+        try:
+            record = json.loads(text)
+        except ValueError:
+            record = None
+        if not isinstance(record, dict) or not isinstance(record.get("run"), str):
+            raise RuntimeError(f"an earlier restore's journal is not whole: {self.path.name}; what that restore "
+                               "made is not known -- empty the target by hand, then remove it")
+        return record
+
+    def write(self, record: dict[str, Any]) -> None:
+        atomic_write_text(self.path, json.dumps(record, sort_keys=True))
+
+    def remove(self) -> None:
+        try:
+            self.path.unlink(missing_ok=True)
+        except OSError:
+            # What it records is undone (or done): the next restore finds
+            # nothing of it to undo, and removes it.
+            logger.warning("[documents.backup_pg] a restore's journal could not be removed: %s", self.path.name,
+                           exc_info=True)
+
+
+def _recover(claim: _Claim, earlier: dict[str, Any]) -> None:
+    """Undo what an earlier restore of this root that did not finish made
+    (its journal: this restore holds the root's lock, so that one is not
+    running). One that finished needs nothing. Raises -- nothing changed by
+    this restore -- when what it made cannot all be taken out."""
+    if earlier.get("phase") == "done":
+        claim.journal.remove()
+        return
+    outcome = _undo(claim, earlier)
+    if not outcome.clean:
+        raise RuntimeError("an earlier restore into this target did not finish, and what it made could not all "
+                           f"be taken out ({outcome}); see {claim.journal.path.name} and recover by hand")
+    logger.warning("[documents.backup_pg] an earlier restore into this target did not finish; what it made was "
+                   "taken out (%s)", outcome)
+    claim.journal.remove()
+
+
+def _restore_owned(
+    claim: _Claim, source: Path, manifest: dict[str, Any], restore: Callable[..., int], *,
+    replace_document_tables: bool,
+) -> dict[str, Any]:
+    """The restore, both targets owned (:class:`_Claim`)."""
+    import psycopg
+    from psycopg.rows import dict_row
+
+    from kazma_core.migration.pg_bridge import PgBridgeError
+
+    root, dsn = claim.root, claim.dsn
+    state = _root_state(root)
+    if state == "occupied":
         raise RuntimeError("restore target storage root is not empty")
     replaced: list[str] = []
     if replace_document_tables:
-        with psycopg.connect(target_dsn, row_factory=dict_row) as conn:
+        with psycopg.connect(dsn, row_factory=dict_row) as conn:
             cur = conn.execute(
                 "SELECT table_name FROM information_schema.tables "
                 "WHERE table_schema = 'public' AND table_name = ANY(%s)",
@@ -626,32 +954,53 @@ def restore_pg_document_backup(
                 conn.execute("DROP TABLE IF EXISTS " + ", ".join(replaced) + " CASCADE")  # noqa: S608
             conn.commit()
         logger.info("[documents.backup_pg] replaced %d older document table(s) before the restore", len(replaced))
-    with psycopg.connect(target_dsn, row_factory=dict_row) as conn:
+    with psycopg.connect(dsn, row_factory=dict_row) as conn:
         cur = conn.execute(
             "SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = 'public' AND table_name = ANY(%s)",
             (list(DOCUMENT_PG_TABLES),),
         )
         if int(cur.fetchone()["n"]):
             raise RuntimeError("restore target database already has document tables")
+    run = uuid.uuid4().hex[:12]
+    record: dict[str, Any] = {
+        "run": run, "backup_id": manifest["backup_id"], "database": claim.identity,
+        "root_made": state == "absent", "staging": f"{_STAGING}{run}", "phase": "staging",
+        "dumped": sorted(manifest["table_counts"]), "tables": {}, "published": [], "files": [],
+    }
     timings: dict[str, float] = {}
     started = time.monotonic()
-    root_existed = root.exists()
-    restored = False
+    done = False
     try:
-        restore(source / _DUMP, target_dsn, strict=True)
-        timings["database_seconds"] = round(time.monotonic() - started, 3)
+        claim.journal.write(record)  # before anything is made
+        staging = _make_staging(root, record)
         files_started = time.monotonic()
-        root.mkdir(parents=True, exist_ok=True)
-        for rel, expected in manifest["checksums"].items():
-            if rel == _DUMP:
-                continue
+        rels = [rel for rel in manifest["checksums"] if rel != _DUMP]
+        for rel in rels:
             # Checked as it is put back, against the digest the backup verified
             # and by the stored-object rule (``backup._object_damage``).
-            digest, intact = copy_object(source / rel, root / rel, rel, keep_damaged=False)
-            if digest != expected or not intact:
+            digest, intact = copy_object(source / rel, staging / rel, rel, keep_damaged=False)
+            if digest != manifest["checksums"][rel] or not intact:
                 raise RuntimeError(f"restored document file does not match its digest: {rel}")
         timings["files_seconds"] = round(time.monotonic() - files_started, 3)
-        with psycopg.connect(target_dsn, row_factory=dict_row) as conn:
+        record["phase"] = "restoring"
+        claim.journal.write(record)
+        database_started = time.monotonic()
+        try:
+            restore(source / _DUMP, dsn, strict=True, clean=False)
+        except PgBridgeError as exc:
+            if exc.restored:
+                # The restore said its transaction committed before it failed
+                # (``pg_bridge.restore_database``): the tables are this run's.
+                record["phase"] = "restored"
+            raise
+        # Committed: the dump's tables in the target are this run's (it
+        # drops nothing, and the target had none under the lock). Known in
+        # this process at once; their identities are read, and journalled.
+        record["phase"] = "restored"
+        record["tables"] = _own_tables(dsn, manifest)
+        claim.journal.write(record)
+        timings["database_seconds"] = round(time.monotonic() - database_started, 3)
+        with psycopg.connect(dsn, row_factory=dict_row) as conn:
             with conn.cursor() as cur:
                 restored_counts = _table_counts(cur)
                 if restored_counts != manifest["table_counts"]:
@@ -681,20 +1030,24 @@ def restore_pg_document_backup(
             conn.commit()
         inventory = (_inventory_of(manifest["ready_versions"]) if isinstance(manifest.get("ready_versions"), list)
                      else None)
-        mismatch = _restored_ready_mismatch(target_dsn, root, inventory=inventory)
+        # Against the files as they will be published: the run's own folder.
+        mismatch = _restored_ready_mismatch(dsn, staging, inventory=inventory)
         if mismatch:
             raise RuntimeError(
                 f"restored ready versions do not match the files put back ({len(mismatch)}): "
                 f"{', '.join(mismatch[:5])}; the restore is not complete")
-        restored = True
+        if not claim.holds_database():
+            raise RuntimeError("the restore lost its hold on the target database before publishing its files")
+        _publish(claim, staging, record, rels)
+        # Done only once said durably: a record that says so before then,
+        # kept by a failed undo, would let the next restore skip that undo.
+        claim.journal.write({**record, "phase": "done"})
+        done = True
     finally:
-        if not restored:
-            # Nothing half-restored is left looking restored (recheck 8, the
-            # failure matrix): the target was empty, so what is there now is
-            # this restore's own -- taken out again, and the restore can be
-            # run again into the same target. The restore's own error is the
-            # one raised.
-            _undo_restore(target_dsn, root, root_existed=root_existed)
+        if done:
+            claim.journal.remove()
+        else:
+            _undo_failed(claim, record, sys.exception())
     timings["total_seconds"] = round(time.monotonic() - started, 3)
     return {
         "ok": True,
@@ -709,46 +1062,188 @@ def restore_pg_document_backup(
     }
 
 
-def _undo_restore(target_dsn: str, root: Path, *, root_existed: bool) -> None:
-    """Take out what a failed restore put into its EMPTY targets: the
-    document tables it made (there were none: the restore refuses a
-    database that has them) and every file under the storage root (empty,
-    or not there, before). Said; a failure to undo is said too, never
-    raised over the restore's own error."""
-    import psycopg
+def _make_staging(root: Path, record: dict[str, Any]) -> Path:
+    """The run's own folder in the root (made here, never one that was
+    there), with the run's mark in it; the root too when it was absent."""
+    if record["root_made"]:
+        try:
+            root.mkdir()  # never one that is there: a lookup that missed it is caught here
+        except FileExistsError as exc:
+            record["root_made"] = False
+            raise RuntimeError("the restore target storage root appeared after it was found absent; "
+                               "nothing was put in it") from exc
+    staging = root / record["staging"]
+    staging.mkdir()
+    atomic_write_text(staging / _STAGING_MARK, record["run"])
+    return staging
 
+
+def _there(path: Path) -> bool:
+    """Whether anything is at *path*; raises when that cannot be told --
+    unreadable is never absent (``os.path.lexists`` answered False for a
+    lookup that failed, and an undo passed over its own folder)."""
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def _move_whole(src: Path, dst: Path) -> None:
+    """Move *src* to *dst*, which must not exist: never over anything there."""
+    if _there(dst):
+        raise FileExistsError(errno.EEXIST, "the target holds this already", str(dst))
+    if src.is_dir() or os.name == "nt":
+        # Windows never renames over an existing name; elsewhere a folder
+        # renames only over an empty one, which holds nothing.
+        os.rename(src, dst)
+    else:
+        os.link(src, dst)  # never over a file there
+        os.unlink(src)
+
+
+def _publish(claim: _Claim, staging: Path, record: dict[str, Any], rels: list[str]) -> None:
+    """Move the run's files from its folder into the root -- only while the
+    root holds nothing else, never over anything there, each entry recorded
+    before it moves -- then remove the run's folder."""
+    others = sorted(entry.name for entry in claim.root.iterdir() if entry.name != staging.name)
+    if others:
+        raise RuntimeError(f"the restore target storage root is no longer empty ({', '.join(others[:3])}); "
+                           "nothing was published into it")
+    record["phase"] = "publishing"
+    record["files"] = rels
+    claim.journal.write(record)
+    for entry in sorted(staging.iterdir(), key=lambda p: p.name):
+        if entry.name == _STAGING_MARK:
+            continue
+        record["published"].append(entry.name)
+        claim.journal.write(record)
+        _move_whole(entry, claim.root / entry.name)
+    (staging / _STAGING_MARK).unlink()
+    staging.rmdir()
+
+
+def _undo_failed(claim: _Claim, record: dict[str, Any], error: BaseException | None) -> None:
+    """A restore failed: undo what it made (:func:`_undo`), say it, and put
+    what the undo did on the restore's own error, which goes on to the
+    caller (the undo never raises over it)."""
+    outcome = _undo(claim, record)
+    if error is not None:
+        error.add_note(f"the failed document restore's undo: {outcome}")
+    if outcome.clean:
+        claim.journal.remove()
+        logger.warning("[documents.backup_pg] the restore failed; everything it made was taken out of its "
+                       "target database and storage root (%s)", outcome)
+    else:
+        try:
+            claim.journal.write(record)  # what this process knew of it, for the next restore's undo
+        except OSError:
+            logger.warning("[documents.backup_pg] a failed restore's journal could not be brought up to date",
+                           exc_info=True)
+        logger.error("[documents.backup_pg] the restore failed, and what it made was not all taken out of its "
+                     "target (%s); %s records it -- the next restore of this storage root undoes it, or "
+                     "recover by hand", outcome, claim.journal.path.name)
+
+
+class _UndoOutcome:
+    """What an undo did, each target on its own (recheck 9, R9-3: a failed
+    undo of the database was followed by "both targets are empty again",
+    which only the files' undo had found): ``database`` and ``files`` are
+    ``clean`` or say what is left; :attr:`clean` only when both are."""
+
+    def __init__(self) -> None:
+        self.database = "clean"
+        self.files = "clean"
+
+    @property
+    def clean(self) -> bool:
+        return self.database == "clean" and self.files == "clean"
+
+    def __str__(self) -> str:
+        return f"database: {self.database}; files: {self.files}"
+
+
+def _undo(claim: _Claim, record: dict[str, Any]) -> _UndoOutcome:
+    """Take out what the run of *record* made, and nothing else: the tables
+    it created (by name and identity, in the database that made them) and
+    the files it wrote (its own folder, by its mark; what it published, by
+    the files it listed; the root, when it made it and it is empty). What
+    it cannot prove it made is kept and said. Never raises: the restore's
+    own error is the one raised."""
     from kazma_core.db.pg_helpers import store_errors
 
+    outcome = _UndoOutcome()
     try:
-        with psycopg.connect(target_dsn) as conn:
-            present = [row[0] for row in conn.execute(
-                "SELECT table_name FROM information_schema.tables "
-                "WHERE table_schema = 'public' AND table_name = ANY(%s)", (list(DOCUMENT_PG_TABLES),)).fetchall()]
-            if present:
-                # Names come from DOCUMENT_PG_TABLES (a constant), never input.
-                conn.execute("DROP TABLE IF EXISTS " + ", ".join(present) + " CASCADE")  # noqa: S608
-            conn.commit()
-    except store_errors():  # said; the restore's own error is the one raised
+        outcome.database = _undo_database(claim, record)
+    except store_errors() as exc:  # said, never raised over the restore's own error
         logger.error("[documents.backup_pg] a failed restore's document tables could not be taken out of the "
-                     "target database; drop them before restoring again", exc_info=True)
+                     "target database", exc_info=True)
+        outcome.database = f"not undone ({type(exc).__name__}): drop the document tables this restore made"
     try:
-        if root.exists():
-            for entry in list(root.iterdir()):
-                if entry.is_dir() and not entry.is_symlink():
-                    shutil.rmtree(entry, ignore_errors=True)
-                else:
-                    entry.unlink(missing_ok=True)
-            if not root_existed and not any(root.iterdir()):
-                root.rmdir()
-        left = root.exists() and any(root.iterdir())
-    except OSError:
-        left = True
-    if left:
-        logger.error("[documents.backup_pg] a failed restore's files could not all be taken out of %s; empty it "
-                     "before restoring again", root)
-    else:
-        logger.warning("[documents.backup_pg] the restore failed; its target database and storage root were left "
-                       "empty again")
+        outcome.files = _undo_files(claim.root, record)
+    except store_errors() as exc:  # said, never raised over the restore's own error
+        logger.error("[documents.backup_pg] a failed restore's files could not be taken out of the target "
+                     "storage root", exc_info=True)
+        outcome.files = f"not undone ({type(exc).__name__}): empty the storage root of what this restore wrote"
+    return outcome
+
+
+def _undo_database(claim: _Claim, record: dict[str, Any]) -> str:
+    made = {str(name): int(oid) for name, oid in (record.get("tables") or {}).items()}
+    if not made and record.get("phase") in ("restored", "publishing") and record.get("database") == claim.identity:
+        # Its database restore committed, said in this process before the
+        # tables' identities could be read: the dump's tables there are the
+        # ones it made (it drops nothing; the target had none under the lock).
+        dumped = set(record.get("dumped") or ())
+        made = {name: oid for name, oid in _document_tables(claim.dsn).items() if name in dumped}
+    if record.get("database") != claim.identity:
+        if made or record.get("phase") not in ("staging", None):
+            return f"kept: its tables are in another database ({record.get('database')}); drop them there"
+        return "clean"
+    kept = _drop_own_tables(claim.dsn, made) if made else []
+    if kept:
+        return f"kept {', '.join(kept)}: not the tables this restore made"
+    if not made and record.get("phase") == "restoring":
+        # The database restore ran and did not say it finished: what is
+        # there now is not proven this run's.
+        present = _document_tables(claim.dsn)
+        if present:
+            return (f"kept {', '.join(sorted(present))}: the database restore did not finish, and these are "
+                    "not proven this restore's")
+    return "clean"
+
+
+def _undo_files(root: Path, record: dict[str, Any]) -> str:
+    kept: list[str] = []
+    staging = root / str(record.get("staging") or "")
+    if record.get("staging") and _there(staging):
+        # The run's own: its name, with the run's id, was journalled before
+        # it was made, under the root's lock (the mark in it says the same).
+        shutil.rmtree(staging, ignore_errors=True)
+        if _there(staging):
+            kept.append(f"{staging.name} (could not be removed)")
+    published = [str(name) for name in record.get("published") or []]
+    if published:
+        files = [str(rel) for rel in record.get("files") or []]
+        folders: set[Path] = set()
+        for rel in files:
+            if rel.split("/", 1)[0] not in published:
+                continue
+            (root / rel).unlink(missing_ok=True)
+            folders.update(parent for parent in (root / rel).parents if parent != root and root in parent.parents)
+        for folder in sorted(folders, key=lambda p: len(p.parts), reverse=True):
+            try:
+                folder.rmdir()  # only when empty: what someone else put there stays
+            except FileNotFoundError:
+                pass
+            except OSError:
+                kept.append(f"{folder.relative_to(root).as_posix()} (holds what this restore did not write)")
+    if record.get("root_made") and _there(root):
+        try:
+            root.rmdir()
+        except OSError:
+            kept.append(f"{root.name} (made by this restore, holds what it did not write)")
+    return "clean" if not kept else "kept " + ", ".join(kept[:5])
 
 
 def _restored_ready_mismatch(

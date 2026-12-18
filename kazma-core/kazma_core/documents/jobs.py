@@ -621,8 +621,8 @@ def _ensure_triggers(conn: sqlite3.Connection) -> None:
     ]
     if not stale:
         return
-    conn.execute("BEGIN IMMEDIATE")
     with conn:  # committed together, or rolled back together
+        conn.execute("BEGIN IMMEDIATE")
         for name, sql in stale:
             conn.execute(f"DROP TRIGGER IF EXISTS {name}")
             conn.execute(sql)
