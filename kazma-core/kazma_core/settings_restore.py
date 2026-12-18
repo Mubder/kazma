@@ -787,6 +787,10 @@ class _Planner:
                 return backup  # the install holds something else here: the backup's replaces it
             return json.dumps(merged, ensure_ascii=False) if as_text else merged
         inner, as_text = _decode(backup)
+        # An empty list has no item from which to infer the identity field.
+        # All currently named entries were added after this backup.
+        if inner == [] and _named_entries(current) is not None:
+            return current
         if isinstance(inner, dict):
             now, _ = _decode(current) if current is not _MISSING else ({}, False)
             now = now if isinstance(now, dict) else {}
