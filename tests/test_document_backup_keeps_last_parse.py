@@ -146,7 +146,7 @@ def test_control_an_intact_parse_of_an_unresolved_version_is_carried(svc, tmp_pa
     assert _answer(svc, record) == "not_ready"
     report = backup.perform_document_backup(storage_root=svc.storage.root, dest_dir=tmp_path / "b", retention=2)
     rel = legacy_manifest_rel(str(record.id), str(job.version_id))
-    assert report["ok"] and rel in report["checksums"] and report["left_out_damaged_unresolved"] == []
+    assert report["ok"] and rel in report["checksums"] and not report.get("left_out_damaged_unresolved")
     assert (Path(report["path"]) / rel).read_bytes() == place.read_bytes()
 
 
@@ -204,6 +204,6 @@ def test_control_a_damaged_parse_of_a_published_version_still_fails(svc, tmp_pat
     place = _space(svc).locate_manifest(document_id=record.id, version_id=job.version_id)
     place.write_bytes(b"{}")
     report = backup.perform_document_backup(storage_root=svc.storage.root, dest_dir=tmp_path / "b", retention=2)
-    assert not report["ok"] and report["left_out_damaged_unresolved"] == []
+    assert not report["ok"] and not report.get("left_out_damaged_unresolved")
     with pytest.raises(RuntimeError, match="do not match their digest"):
         _export(svc, tmp_path, monkeypatch, "bundle")

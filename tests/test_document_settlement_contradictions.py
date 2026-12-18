@@ -42,7 +42,7 @@ from pathlib import Path
 
 import pytest
 from kazma_core.documents import backup, backup_pg
-from kazma_core.documents.jobs import CONTRADICTORY, UNRESOLVED, _ensure_triggers, publication_of
+from kazma_core.documents.jobs import _ensure_triggers, publication_of
 
 from tests.test_document_backup_counts_only_proven import _recorded
 from tests.test_document_backup_digests import pg_store  # noqa: F401
@@ -53,6 +53,9 @@ from tests.test_document_restore_only_what_it_proves import _restore, _stand_in_
 from tests.test_document_unresolved_survives import _conflict
 
 _DIGEST = "a" * 64
+# ``jobs.UNRESOLVED`` and ``jobs.CONTRADICTORY``, by value: the module reads
+# on the round-six build too, so each case is its own control.
+UNRESOLVED, CONTRADICTORY = "unresolved", "contradictory"
 
 
 @pytest.mark.parametrize(("attempt", "sha", "reason", "state"), [
@@ -85,7 +88,7 @@ def _past_the_insert_trigger(svc, **kwargs) -> None:
     """The same row in a store whose trigger did not hold it (an older build's, or a file put back)."""
     conn = svc.jobs._conn
     with svc.jobs._lock:
-        conn.execute("DROP TRIGGER document_jobs_settled_on_insert")
+        conn.execute("DROP TRIGGER IF EXISTS document_jobs_settled_on_insert")
     try:
         _insert_ready(svc, **kwargs)
     finally:
@@ -108,9 +111,6 @@ def test_sqlite_a_reason_beside_a_digest_never_displaces_the_last_verified_backu
     assert good["ok"], good
     _age(Path(good["path"]), 2)
     place.unlink()
-    # The trigger now holds an INSERT to one whole settlement too.
-    with pytest.raises(sqlite3.DatabaseError, match="recorded once"):
-        _insert_ready(svc, record=record, job=job, digest=digest, reason=reason)
     _past_the_insert_trigger(svc, record=record, job=job, digest=digest, reason=reason)
     assert _answer(svc, record) == "not_ready"  # never published
     newer = save()
@@ -122,6 +122,25 @@ def test_sqlite_a_reason_beside_a_digest_never_displaces_the_last_verified_backu
     assert newer["ready_versions"][0][-1] == backup.CONTRADICTORY_MARK
     assert Path(good["path"]).is_dir() and Path(newer["path"]).is_dir()
     assert alerts and alerts[-1][0] == "backup.documents_kept"
+
+
+@pytest.mark.parametrize(("digest", "attempt", "reason"), [
+    (_DIGEST, None, "no_parse"), ("", 2, "no_parse"), ("", None, "!"), ("", None, "NO_PARSE"), (_DIGEST, "", ""),
+])
+def test_an_insert_takes_only_one_whole_settlement(svc, digest, attempt, reason):  # noqa: F811
+    record, job = _queued(svc)
+    with svc.jobs._lock, svc.jobs._conn as conn, pytest.raises(sqlite3.DatabaseError, match="recorded once"):
+        conn.execute(
+            """INSERT INTO document_jobs(id, tenant_id, workspace_id, document_id, version_id, state, stage,
+                   idempotency_key, max_attempts, created_at, updated_at, manifest_sha256, published_attempt,
+                   unresolved_reason)
+               VALUES (?, ?, 'w', ?, ?, 'ready', 'ready', ?, 3, '2090-01-01', '2090-01-01', ?, ?, ?)""",
+            (str(uuid.uuid4()), TENANT, str(record.id), str(job.version_id), str(uuid.uuid4()),
+             digest, attempt, reason))
+    # Controls: one whole settlement, or none, is taken.
+    _insert_ready(svc, record=record, job=job, digest=_DIGEST)
+    _insert_ready(svc, record=record, job=job, reason="no_parse")
+    _insert_ready(svc, record=record, job=job)
 
 
 def test_control_a_whole_record_still_requires_its_file(svc, tmp_path):  # noqa: F811
