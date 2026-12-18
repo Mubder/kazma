@@ -1253,3 +1253,160 @@ def test_the_inventory_sees_a_check_remove_a_file(monkeypatch, tmp_path, watched
     after = _install_files()
     assert str(victim) not in after and base.read_bytes() == b"ordinary file"
     assert _changes(before, after) == [f"removed {victim}"]
+
+
+# ── the Guide re-review 3 (2026-12-18, G:/KazmaAudit/guide-rereview3-astra) ──
+# Each case below failed at c3a1bfaa5 unless it says it is a control.
+
+_HEALTHY = {"started_at": 100, "ended_at": None, "title": "Network down"}
+
+#: Observer data the list cannot use, each read beside a healthy open
+#: incident and a local problem: F1's start time "unknown" stopped the whole
+#: Dashboard list on its sort, and every field the list reads with a wrong
+#: type (a NaN or an infinite start stopped the page's JSON, an integer too
+#: large for a float the sort; a list or an object was shown as its repr).
+_BAD_ENTRIES = [
+    ("start-unknown", {**_HEALTHY, "started_at": "unknown", "title": "Bad"}),
+    ("start-empty-word", {**_HEALTHY, "started_at": "", "title": "Bad"}),
+    ("start-true", {**_HEALTHY, "started_at": True, "title": "Bad"}),
+    ("start-list", {**_HEALTHY, "started_at": [], "title": "Bad"}),
+    ("start-object", {**_HEALTHY, "started_at": {"at": 1}, "title": "Bad"}),
+    ("start-nan", {**_HEALTHY, "started_at": float("nan"), "title": "Bad"}),
+    ("start-infinite", {**_HEALTHY, "started_at": float("inf"), "title": "Bad"}),
+    ("start-minus-infinite", {**_HEALTHY, "started_at": float("-inf"), "title": "Bad"}),
+    ("start-too-large", {**_HEALTHY, "started_at": 10 ** 400, "title": "Bad"}),
+    ("end-too-large", {**_HEALTHY, "ended_at": 10 ** 400, "title": "Bad"}),
+    ("end-nan", {**_HEALTHY, "ended_at": float("nan"), "title": "Bad"}),
+    ("title-list", {**_HEALTHY, "title": ["Bad"]}),
+    ("title-object", {**_HEALTHY, "title": {"en": "Bad"}}),
+    ("title-number", {**_HEALTHY, "title": 5}),
+    ("condition-list", {"started_at": 90, "ended_at": None, "condition": ["Bad"]}),
+    ("detail-object", {**_HEALTHY, "title": "Bad", "detail": {"why": "x"}}),
+    ("id-list", {**_HEALTHY, "title": "Bad", "id": ["i1"]}),
+    ("id-true", {**_HEALTHY, "title": "Bad", "id": True}),
+    ("id-float", {**_HEALTHY, "title": "Bad", "id": 1.5}),
+    ("null", None),
+    ("a-word", "Bad"),
+    ("a-number", 7),
+    ("a-list", ["Bad"]),
+]
+
+
+def _local(since=110.0):
+    from kazma_core.observability import open_problems as op
+
+    def local(language):
+        return [op.Problem("local", "alert", "Local problem", "", since)]
+    return local
+
+
+def _dashboard(monkeypatch, sources) -> dict:
+    """``GET /api/problems`` with *sources*: the page's own read and JSON."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from kazma_core.observability import open_problems as op
+    from kazma_ui.problems_api import create_problems_router
+
+    monkeypatch.setattr(op, "_SOURCES", sources)
+    app = FastAPI()
+    app.include_router(create_problems_router())
+    answer = TestClient(app).get("/api/problems")
+    assert answer.status_code == 200, answer.text
+    return answer.json()
+
+
+@pytest.mark.parametrize("entry", [e for _, e in _BAD_ENTRIES], ids=[n for n, _ in _BAD_ENTRIES])
+def test_one_malformed_observer_entry_never_breaks_the_dashboard_list(monkeypatch, paired_observer, entry) -> None:
+    """F1 (Medium): the Dashboard shows every readable problem -- the local
+    one and the healthy incident -- and names the observer unread; Help's
+    passive read keeps the local problem and lists nothing of the observer;
+    Help on the observer alone could not tell. Nothing asks the observer again."""
+    from kazma_core.observability import open_problems as op
+
+    _prime(paired_observer, [_HEALTHY, entry])
+    sources = (_local(), op._observer)
+    ordinary = op.open_problems(sources=sources)
+    assert [p["title"] for p in ordinary["problems"]] == ["Local problem", "Network down"], ordinary
+    assert ordinary["unreadable"] == ["observer"], ordinary
+    passive = op.open_problems(sources=sources, passive=True)
+    assert [p["title"] for p in passive["problems"]] == ["Local problem"] and passive["unreadable"] == ["observer"]
+    page = _dashboard(monkeypatch, sources)
+    assert [p["title"] for p in page["problems"]] == ["Local problem", "Network down"] and page["unreadable"] == [
+        "observer"], page
+    monkeypatch.setattr(op, "_SOURCES", (op._observer,))
+    assert gc.run_check("open_problems").status == "inconclusive"
+    assert paired_observer.get.call_count == 1, "the reads held the one summary"
+
+
+@pytest.mark.parametrize("incidents", ["invalid", {"0": _HEALTHY}, None, 5, True],
+                         ids=["a-word", "an-object", "missing", "a-number", "true"])
+def test_a_malformed_observer_summary_never_breaks_the_dashboard_list(monkeypatch, paired_observer,
+                                                                    incidents) -> None:
+    """F1's summary shapes: a week of incidents that is not a list names the
+    observer unread, and the other sources' problems are still the list."""
+    from kazma_core.observability import open_problems as op
+    from kazma_core.observability import outside_watch as watch
+
+    payload = {} if incidents is None else {"incidents_7d": incidents}
+    paired_observer.get.return_value = types.SimpleNamespace(status_code=200, json=lambda: payload)
+    watch._observer_summary(fresh=True)
+    sources = (_local(), op._observer)
+    for passive in (False, True):
+        found = op.open_problems(sources=sources, passive=passive)
+        assert [p["title"] for p in found["problems"]] == ["Local problem"] and found["unreadable"] == ["observer"]
+    page = _dashboard(monkeypatch, sources)
+    assert [p["title"] for p in page["problems"]] == ["Local problem"] and page["unreadable"] == ["observer"]
+
+
+@pytest.mark.parametrize("since", ["unknown", float("nan"), float("inf"), 10 ** 400, [], True],
+                         ids=["a-word", "nan", "infinite", "too-large", "a-list", "true"])
+def test_a_time_no_source_checked_never_breaks_the_list(monkeypatch, paired_observer, since) -> None:
+    """F1's class: the list's own sort and the page's JSON take any source's
+    time; one that is not a time shows without one, the rest in order."""
+    from kazma_core.observability import open_problems as op
+
+    _prime(paired_observer, [_HEALTHY])
+    sources = (_local(since), _local(), op._observer)
+    found = op.open_problems(sources=sources)
+    assert [(p["title"], p["since"]) for p in found["problems"]] == [
+        ("Local problem", 110.0), ("Network down", 100.0), ("Local problem", None)], found
+    page = _dashboard(monkeypatch, sources)
+    assert [p["since"] for p in page["problems"]] == [110.0, 100.0, None] and page["unreadable"] == []
+
+
+def test_control_well_formed_observer_data_is_listed_whole(monkeypatch, paired_observer) -> None:
+    """Control (passing at c3a1bfaa5): well-formed incidents -- an integer
+    or float start, none at all, a text or number id, an ended one -- are
+    listed newest first and nothing is unread; an acknowledgement still hides."""
+    from kazma_core.observability import open_problems as op
+
+    _prime(paired_observer, [_HEALTHY, {"id": 7, "started_at": 120.5, "ended_at": None, "condition": "Away"},
+                             {"id": "i3", "ended_at": None, "title": "No start"},
+                             {"started_at": 50, "ended_at": 60, "title": "Ended"}])
+    sources = (_local(), op._observer)
+    found = op.open_problems(sources=sources)
+    assert [p["title"] for p in found["problems"]] == ["Away", "Local problem", "Network down", "No start"]
+    assert found["unreadable"] == []
+    assert _dashboard(monkeypatch, sources)["unreadable"] == []
+    monkeypatch.setattr(op, "_seen", lambda: {found["problems"][0]["id"]: {"until": 0}})
+    assert [p["title"] for p in op.open_problems(sources=sources)["problems"]] == [
+        "Local problem", "Network down", "No start"]
+    monkeypatch.setattr(op, "_SOURCES", (op._observer,))
+    assert gc.run_check("open_problems").code == "OPEN_PROBLEMS"
+
+
+def test_a_hide_mark_that_cannot_be_read_shows_its_problem(monkeypatch, paired_observer) -> None:
+    """F1's class in the list's own state: a kept mark that is not an object,
+    or whose time is a word, stopped the list; the problem shows instead,
+    and a readable acknowledgement beside it still hides its own (control)."""
+    from kazma_core.observability import open_problems as op
+
+    sources = (_local(), _local(120.0))
+    ident = op.open_problems(sources=sources)["problems"][0]["id"]
+    for mark in ("not a mark", ["x"], {"until": "soon"}, {"until": float("nan")}):
+        monkeypatch.setattr(op, "_seen", lambda mark=mark: {ident: mark})
+        found = op.open_problems(sources=sources)
+        assert len(found["problems"]) == 2 and found["hidden"] == 0, (mark, found)
+    monkeypatch.setattr(op, "_seen", lambda: {ident: {"until": 0}})
+    assert op.open_problems(sources=sources)["hidden"] == 2, "control: both share the id, both hidden"

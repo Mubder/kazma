@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import math
 import sqlite3
 import time
 from dataclasses import asdict, dataclass, field
@@ -154,27 +155,53 @@ def _advisories(language: str) -> list[Problem]:
 def _observer_time(value: Any) -> bool:
     """Whether *value* is a time the observer writes (its incidents'
     ``started_at``/``ended_at`` are integer seconds, ``deploy/observer``):
-    a finite number, never a boolean or a word. Pure."""
-    return (isinstance(value, (int, float)) and not isinstance(value, bool)
-            and value == value and value not in (float("inf"), float("-inf")))
+    a finite number a float holds, never a boolean, a word or an integer
+    too large for a float. Pure."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _as_time(value: Any) -> float | None:
+    """*value* as a time a list may sort and a page may show, else None. Pure."""
+    return float(value) if _observer_time(value) else None
+
+
+#: What an open incident's fields may hold for the list to show it: its
+#: words are text, its id text or a whole number (absent or null: none).
+_INCIDENT_WORDS = ("title", "condition", "detail")
 
 
 def _readable_incident(incident: Any) -> bool:
-    """Whether *incident* says whether it is open: an object whose
-    ``ended_at`` is null (open) or a time (ended). "unknown" read as ended,
-    and Help said nothing was open (the Guide re-review, H5). Pure."""
-    return isinstance(incident, dict) and (incident.get("ended_at") is None or _observer_time(incident["ended_at"]))
+    """Whether the list can use *incident*: an object that says whether it
+    is open -- ``ended_at`` null (open) or a time (ended); "unknown" read as
+    ended, and Help said nothing was open (the Guide re-review, H5) -- and,
+    when open, whose start is a time and whose words are text. A start of
+    "unknown" stopped the whole Dashboard list on its sort, local problems
+    and all (re-review 3, F1). Pure."""
+    if not isinstance(incident, dict):
+        return False
+    ended = incident.get("ended_at")
+    if ended is not None:
+        return _observer_time(ended)
+    start, ident = incident.get("started_at"), incident.get("id")
+    return ((start is None or _observer_time(start))
+            and (ident is None or isinstance(ident, str) or (isinstance(ident, int) and not isinstance(ident, bool)))
+            and all(incident.get(k) is None or isinstance(incident.get(k), str) for k in _INCIDENT_WORDS))
 
 
 def _observer_problems(observer: dict[str, Any]) -> list[Problem]:
     """The open incidents of an observer summary. A summary whose week of
     incidents is not a list says nothing about what is open: the source is
     unread (:class:`_SourceNotRead`), never "none" (the Guide re-review,
-    R4). An entry that cannot say whether it is open (a null, an end time
-    that is a word) makes the source unread too, and the readable open
-    incidents beside it are still the list's: one bad entry hid a critical
-    incident from the Dashboard (re-review 2, D2), and Help, which reads the
-    source as unread, says it could not tell."""
+    R4). An entry the list cannot use (a null, an end or a start time that
+    is a word, words that are not text) makes the source unread too, and
+    the readable open incidents beside it are still the list's: one bad
+    entry hid a critical incident from the Dashboard (re-review 2, D2), and
+    Help, which reads the source as unread, says it could not tell."""
     incidents = observer.get("incidents_7d")
     if not isinstance(incidents, list):
         raise _SourceNotRead("the observer's summary holds no readable list of incidents")
@@ -385,17 +412,25 @@ def open_problems(language: str = "en", *, now: float | None = None, include_hid
     seen = _seen()
     shown, hidden = [], 0
     for problem in found:
-        mark = seen.get(problem.id) or {}
-        until = float(mark.get("until") or 0)
+        mark = seen.get(problem.id)
+        until = _as_time(mark.get("until") or 0) if isinstance(mark, dict) else None
+        if until is None:  # no mark, or one that cannot be read: shown
+            mark, until = {}, 0.0
         hide = bool(mark) and (until == 0 or until > now)
         if hide and not include_hidden:
             hidden += 1
             continue
         row = asdict(problem)
+        # One time no source checked (a word, NaN) never stops the whole
+        # list on its sort or its page's JSON (re-review 3, F1): it shows
+        # without a time.
+        row["since"] = _as_time(problem.since)
+        if row["since"] is None and problem.since is not None:
+            logger.warning("[problems] a %s problem's time cannot be read: shown without one", problem.source)
         row["acknowledged"] = bool(mark) and until == 0
         row["snoozed_until"] = until if until > now else None
         shown.append(row)
-    shown.sort(key=lambda r: -(float(r["since"] or 0)))
+    shown.sort(key=lambda r: -(r["since"] or 0.0))
     return {"problems": shown, "hidden": hidden, "unreadable": unreadable}
 
 
