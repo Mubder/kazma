@@ -339,7 +339,7 @@ Optional package: Playwright via `pip install -e ".[web]"` then `playwright inst
 | `KAZMA_KB_AUTO_INJECT` | on | Passages from libraries marked auto-inject may be added to a turn's context. `0` turns that off for every library. |
 | `KAZMA_KB_AUTO_INJECT_TOP_K` | `3` | Passages injected per turn (1–10). |
 | `KAZMA_KB_SMART_SEARCH` | off | `1` also injects from every active library that has content (not only auto-inject ones) when the message looks technical. ConfigStore `knowledge.smart_search`; the env value wins. Tenant and archive filters still apply. |
-| `KAZMA_KB_MAX_PAGES` | `200` | Pages one library ingest job may fetch (1–1000). |
+| `KAZMA_KB_MAX_PAGES` | `1000` | Pages per Knowledge crawl (1–10,000) when Settings has no saved Knowledge page limit. |
 | `KAZMA_KB_MAX_DEPTH` | `10` | Link depth of an ingest crawl when the site has no sitemap (0–20). |
 | `KAZMA_KB_DELAY_MS` | `300` | Pause between page fetches of one ingest job (0–5000 ms). |
 | `RAYON_NUM_THREADS` | set to 1 by Kazma when unset | Not a Kazma variable: the thread count of the Rust thread pool in chromadb (and tokenizers). Kazma sets it to 1 before the Knowledge Library's vector store starts, because Chroma's parallel replay of a library's write log can crash the process. A value you set yourself is kept, with a WARNING in the log; leave it unset. See [Knowledge Library](../guide/knowledge-library). |

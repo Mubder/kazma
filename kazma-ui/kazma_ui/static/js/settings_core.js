@@ -130,6 +130,8 @@
         memoryBackendsGraphCap: { detail: '' },
         memoryMergeKb: true,
         memorySmartSearch: false,
+        knowledgeMaxPages: null,
+        knowledgePageCeiling: null,
         memoryExplainRecall: true,
         // "About me" (plan C1): the user's own words, shown to the model on
         // every call. Saved = what the server holds, so the page can tell.
@@ -782,6 +784,8 @@
                     const cfg = await self._fetch('/api/settings/memory/merge-kb');
                     if (cfg) {
                         if (cfg.merge_knowledge_into_chat != null) self.memoryMergeKb = !!cfg.merge_knowledge_into_chat;
+                        self.knowledgeMaxPages = cfg.max_pages;
+                        self.knowledgePageCeiling = cfg.page_ceiling;
                         if (cfg.smart_search != null) self.memorySmartSearch = !!cfg.smart_search;
                         if (cfg.explain_recall != null) self.memoryExplainRecall = !!cfg.explain_recall;
                     }

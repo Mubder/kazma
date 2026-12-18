@@ -137,7 +137,7 @@ async def crawl_site(
         start_url: Seed public URL.
         profile: Optional named cap preset (kazma_core.web_acquire.profiles)
             — ``research_brief`` (default: 8 pages/depth 2), ``research_deep``
-            (20/2), ``kb_site`` (200/4), ``single_page`` (1/0). Explicit
+            (20/2), ``kb_site`` (install limit/4), ``single_page`` (1/0). Explicit
             numeric args below win over the profile; hard env ceilings still
             clamp.
         max_pages: Max pages to fetch (default from profile; hard cap via
@@ -170,7 +170,7 @@ async def crawl_site(
     # ceilings below still clamp (presets: web_acquire.profiles).
     from kazma_core.web_acquire import get_crawl_profile, profile_to_crawl_kwargs
 
-    _pk = profile_to_crawl_kwargs(get_crawl_profile(profile))
+    _pk = profile_to_crawl_kwargs(await asyncio.to_thread(get_crawl_profile, profile))
     if max_pages is None:
         max_pages = _pk["max_pages"]
     if max_depth is None:

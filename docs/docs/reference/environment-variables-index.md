@@ -141,7 +141,7 @@ the undocumented count is on a ratchet that may only go down.
 | `KAZMA_KB_DELAY_MS` | `300` | `kazma_core.stores.knowledge_ingest` | yes |
 | `KAZMA_KB_JINA_FALLBACK` | (none) | `kazma_core.stores.knowledge_ingest` | yes |
 | `KAZMA_KB_MAX_DEPTH` | `10` | `kazma_core.stores.knowledge_ingest` | yes |
-| `KAZMA_KB_MAX_PAGES` | `200` | `kazma_core.stores.knowledge_ingest` | yes |
+| `KAZMA_KB_MAX_PAGES` | `1000` | `kazma_core.stores.knowledge_ingest` | yes |
 | `KAZMA_KB_SCOPE_MODE` | (none) | `kazma_core.stores.knowledge_ingest` | yes |
 | `KAZMA_KB_SMART_SEARCH` | (none) | `kazma_core.stores.knowledge_index` | yes |
 | `KAZMA_KNOWLEDGE_GRAPH_DB` | (none) | `kazma_core.memory.backfill_v2`, `kazma_core.paths`, `kazma_core.store_registry` | yes |

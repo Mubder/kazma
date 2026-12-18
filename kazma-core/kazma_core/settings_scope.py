@@ -142,7 +142,7 @@ SCOPE_RULES: tuple[_ScopeRule, ...] = (
     _ScopeRule("guard.", INSTALL, "where the guard pages"),
     _ScopeRule("identity.", INSTALL, "the identity store and whether Spaces is enforced"),
     _ScopeRule("kb.", INSTALL, "the retired crawl jobs list"),
-    _ScopeRule("knowledge.", INSTALL, "Knowledge Library search"),
+    _ScopeRule("knowledge.", INSTALL, "Knowledge Library search and crawl page limit"),
     _ScopeRule("llm.", INSTALL, "the LLM connection kazma.yaml or the environment sets"),
     _ScopeRule("logging.", INSTALL, "log levels and tracing"),
     _ScopeRule("mcp.", INSTALL, "MCP servers and their sign-ins (the machine's, Development)"),

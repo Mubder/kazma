@@ -8,6 +8,14 @@ One slice of the translation catalog, extracted from the former
 from __future__ import annotations
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
+    "knowledge.install_limit": {
+        "en": "Maximum pages per Knowledge crawl",
+        "ar": "الحد الأقصى للصفحات في كل عملية زحف للمعرفة",
+    },
+    "knowledge.save_limit": {
+        "en": "Save limit",
+        "ar": "حفظ الحد",
+    },
     "knowledge.add_hint": {
         "ar": "الصفحة الواحدة فورية. أمّا الزحف فيكتشف كل صفحة تحت البذرة (عبر sitemap.xml أو تتبّع الروابط) ويعمل في الخلفية — تابع تقدّم المهمة بالأسفل.",
         "en": "Single page is instant. Crawl discovers every page under the seed (via sitemap.xml or link-walk) and runs in the background — watch the progress of the job below.",

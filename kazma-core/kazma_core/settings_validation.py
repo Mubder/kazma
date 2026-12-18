@@ -490,6 +490,14 @@ def _container_engine(value: Any) -> str:
     return text
 
 
+def _knowledge_pages(value: Any) -> int:
+    from kazma_core.stores.knowledge_ingest import KB_PAGE_CEILING
+
+    if type(value) is not int or not 1 <= value <= KB_PAGE_CEILING:
+        raise SettingRejected(f"knowledge.max_pages must be an integer from 1 to {KB_PAGE_CEILING}")
+    return value
+
+
 def _max_iterations(value: Any) -> int:
     """``agent.max_iterations``: the range the runtime clamps to (FA-251:
     -7 and 999999 were stored, and the turn silently used 5 or 100)."""
@@ -712,6 +720,7 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
         TENANT_MODE_KEY: (_tenant_mode, "memory"),
         RELEARN_EMPTIED_FACTS_KEY: (_strict_bool, "memory"),
         TASK_RETENTION_KEY: (_task_retention, "swarm"),
+        "knowledge.max_pages": (_knowledge_pages, "knowledge"),
         RETENTION_KEY: (_checkpoint_retention, "system"),
         TURN_TIMEOUT_KEY: (_turn_timeout, "agent"),
         TURN_TOKEN_BUDGET_KEY: (_turn_token_budget, "agent"),

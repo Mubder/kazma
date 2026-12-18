@@ -263,12 +263,12 @@
             }
         },
 
-        async saveMemoryKbMerge() {
+        async saveMemoryKbMerge(pagesOnly = false) {
             try {
                 await window.kazmaSave('/api/settings/memory/merge-kb', {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
-                    body: JSON.stringify({
+                    body: JSON.stringify(pagesOnly ? { max_pages: this.knowledgeMaxPages } : {
                         merge_knowledge_into_chat: !!this.memoryMergeKb,
                         smart_search: !!this.memorySmartSearch,
                         explain_recall: !!this.memoryExplainRecall,

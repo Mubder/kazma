@@ -90,9 +90,19 @@ def _env_int(name: str, default: int, *, lo: int, hi: int) -> int:
         return default
 
 
+KB_PAGE_CEILING = 10_000
+
+
 def _kb_max_pages() -> int:
-    """Per-job page cap.  Default 200, hard ceiling 1000."""
-    return _env_int("KAZMA_KB_MAX_PAGES", 200, lo=1, hi=1000)
+    """Read the install setting afresh. Headless installs can still use the environment."""
+    from kazma_core.config_store import get_config_store
+
+    value = get_config_store().get("knowledge.max_pages")
+    if value is None:
+        return _env_int("KAZMA_KB_MAX_PAGES", 1000, lo=1, hi=KB_PAGE_CEILING)
+    if type(value) is not int or not 1 <= value <= KB_PAGE_CEILING:
+        raise AcquisitionError(FetchErrorCode.POLICY, "Invalid Knowledge page limit.")
+    return value
 
 
 def _kb_max_depth() -> int:
@@ -1031,7 +1041,7 @@ async def _bfs_discover(
 
     checkpoint = crawl_jobs.current_crawl.get()
     saved = await crawl_jobs.call(checkpoint.read) if checkpoint is not None else None
-    max_pages = saved['policy']['max_pages'] if saved else _kb_max_pages()
+    max_pages = saved['policy']['max_pages'] if saved else await asyncio.to_thread(_kb_max_pages)
     max_depth = saved['policy'].get('max_depth', _kb_max_depth()) if saved else _kb_max_depth()
     seed = _canonical_page_url(seed)
     queue: deque[tuple[str, int]] = deque([(seed, 0)])
@@ -1873,7 +1883,7 @@ async def _prepare_ingest_site(library_id, seed_url, *, max_pages=None, job_id=N
     policy = acquisition_policy()
     with crawl_policy(purpose="kb") as robots:
         respect = robots.enforce()
-    cap = _kb_max_pages()
+    cap = await asyncio.to_thread(_kb_max_pages)
     try:
         if isinstance(max_pages, bool):
             raise ValueError
@@ -1991,7 +2001,7 @@ async def preview_site(seed_url: str, *, scope: str | None = None) -> dict[str, 
             urls = None
         scopes[word] = None if urls is None else {"pages": len(urls), "sample": urls[:_PREVIEW_SAMPLE]}
     source = report.get("source", "seed_only")
-    return {"seed": seed, "scope": chosen, "source": source, "scopes": scopes, "page_cap": _kb_max_pages(),
+    return {"seed": seed, "scope": chosen, "source": source, "scopes": scopes, "page_cap": await asyncio.to_thread(_kb_max_pages),
             "sitemap_limited": source == "sitemap" and bool(report.get("sitemap_limited"))}
 
 
