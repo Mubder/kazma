@@ -71,18 +71,20 @@ def _topic_reply_now(topic_id: str, lang: str, *, admin: bool, context: CheckCon
 
 def _reply_for(understood: Understood, lang: str, *, admin: bool, context: CheckContext | None = None) -> Reply:
     """The reply for what the router understood: a refused question's
-    line, a topic with its checks, the choices, or the menu. Blocking (a
-    topic's checks): call it from a thread."""
+    line, a topic with its checks, the choices, or the menu -- always of
+    the decision's own kind, so the bench (``scripts/guide_bench.py``)
+    scores what a reader is shown. Two choices that are one topic and what
+    stands for it (the vague complaint) stay a choice of that topic: shown
+    as its answer, with its checks run, they were an abstention scored and
+    an answer given (the Guide re-review, N2). Blocking (a topic's checks):
+    call it from a thread."""
     if understood.guard:
         return guard_reply(understood.guard, lang, admin=admin)
     decision = understood.decision
     if decision.kind == "answer":
         return _topic_reply_now(decision.topic, lang, admin=admin, context=context)
     if decision.kind == "choose":
-        offered = offered_choices(decision.choices)
-        if len(offered) == 1:  # the choices were one topic and what stands for it
-            return _topic_reply_now(offered[0], lang, admin=admin, context=context)
-        return choices_reply(offered, lang)
+        return choices_reply(offered_choices(decision.choices), lang)
     return menu_reply(lang, decision.reason)
 
 

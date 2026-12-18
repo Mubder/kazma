@@ -198,3 +198,52 @@ def test_the_score_is_the_best_example_by_exact_cosine() -> None:
     scores = topic_scores([1.0, 0.0], {"a": [[0.0, 2.0], [3.0, 0.0]], "b": [[1.0, 1.0]], "c": [[1.0, 0.0, 0.0]]})
     assert scores["a"] == pytest.approx(1.0) and scores["b"] == pytest.approx(0.7071, abs=1e-4)
     assert "c" not in scores, "a vector of another size is never compared"
+
+
+# ── the Guide re-review (2026-12-18): what is scored is what is shown ────
+
+
+@pytest.mark.parametrize("model", list(THRESHOLDS))
+def test_two_choices_that_are_one_topic_are_shown_as_a_choice(model, monkeypatch) -> None:
+    """N2: problems.whats_wrong and the vague complaint as the two choices
+    were shown as the whats_wrong answer, its checks run, while the bench
+    scored an abstention. Failed at 82603adcf."""
+    from unittest.mock import Mock
+
+    from kazma_core import guide
+    from kazma_core.guide.understanding import Understood
+
+    decision = decide({"problems.whats_wrong": .92, VAGUE: .91, "models.costs": .01}, THRESHOLDS[model])
+    assert decision.kind == "choose" and VAGUE in decision.choices, "control: the router offers both"
+    scored = bench.outcome({"id": "synthetic", "style": "en", "topic": None}, decision)
+    run = Mock(return_value=[])
+    monkeypatch.setattr(guide, "run_checks", run)
+    shown = guide._reply_for(Understood(decision), "en", admin=True)
+    assert (scored["abstained"], shown.kind, run.call_count) == (True, "choose", 0), (shown.kind, run.call_count)
+    assert [c["id"] for c in shown.choices] == ["problems.whats_wrong"]
+
+
+def test_every_development_question_is_shown_as_it_is_scored(replay, questions) -> None:
+    """N2's class gate, on both models' recorded vectors: the reply a
+    question gets is of the kind the router decided (an answer, a choice,
+    the menu), so the bench's right and abstained are what a reader sees;
+    a choice offers the topics the bench counted. On the development set
+    Standard showed 138 abstentions where 139 were scored, Light 137 of 138."""
+    from kazma_core import guide
+    from kazma_core.guide.answers import offered_choices
+    from kazma_core.guide.understanding import Understood
+
+    name, _embedder, scores = replay
+    differ = []
+    for q in questions:
+        decision = decide(scores[q["id"]], THRESHOLDS[bench.MODELS[name]])
+        if decision.kind == "answer":
+            continue  # its checks would run: the kind is the decision's by construction
+        scored = bench.outcome(q, decision)
+        shown = guide._reply_for(Understood(decision), q["style"], admin=False)
+        offered = tuple(c["id"] for c in shown.choices)
+        if shown.kind != decision.kind or (decision.kind == "choose" and offered != offered_choices(decision.choices)):
+            differ.append((q["id"], decision.kind, shown.kind))
+        if not scored["in_scope"] and scored["abstained"] != (shown.kind != "answer"):
+            differ.append((q["id"], "abstained", shown.kind))
+    assert differ == [], (name, differ)

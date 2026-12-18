@@ -38,6 +38,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "لم يتبيّن الدليل موضوع سؤالك. اختر موضوعًا مما يلي.",
     },
     "guide.opening.choose": {"en": "Did you mean one of these?", "ar": "هل تقصد أحد هذه المواضيع؟"},
+    "guide.opening.choose_one": {"en": "Did you mean this topic?", "ar": "هل تقصد هذا الموضوع؟"},
     "guide.opening.vague": {
         "en": "Is anything broken? Start with what Kazma's own checks found, or pick a topic.",
         "ar": "هل تعطّل شيء؟ ابدأ بما وجدته فحوص كاظمه، أو اختر موضوعًا.",
@@ -975,6 +976,7 @@ _CHANGED_SINCE_REVIEW = (
     "guide.problems.private_search.result.DOCKER_READY",
     # The re-review's fixes (18 Dec 2026, round 2).
     "guide.problems.private_search.result.PRIVATE_SEARCH_NOT_IN_PLACE",
+    "guide.opening.choose_one",
 )
 ARABIC_REVIEW: dict[str, str] = {**dict.fromkeys(TRANSLATIONS, "owner 2026-12-18"),
                                  **dict.fromkeys(_CHANGED_SINCE_REVIEW, "")}

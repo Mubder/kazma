@@ -164,9 +164,12 @@ def _whole_count(value: Any) -> bool:
 def look_shape_problems(look: Mapping[str, Any]) -> list[str]:
     """What is wrong with *look*'s shape, before any of its numbers is
     read: ``decided`` a JSON boolean, ``model``, ``revision`` and
-    ``routing_digest`` strings, and each style's counts whole numbers. A
-    string "false" read as decided and released suggestions (the Guide
-    review, M5). Pure."""
+    ``routing_digest`` strings, and each style's counts whole numbers that
+    can be -- ``right`` and ``wrong`` each a question in scope at most, and
+    together too (one question, one outcome), ``abstained`` at most the
+    questions off topic. A string "false" read as decided and released
+    suggestions (the Guide review, M5), and so did "right": 100000 of 78
+    (the re-review, R7). Pure."""
     out = []
     if not isinstance(look.get("decided"), bool):
         out.append("decided is not a JSON boolean")
@@ -181,8 +184,15 @@ def look_shape_problems(look: Mapping[str, Any]) -> list[str]:
         if not isinstance(row, Mapping):
             out.append(f"{style}: not an object")
             continue
-        out += [f"{style}: {key} is not a whole number" for key in ("in_scope", "right", "wrong", "off", "abstained")
-                if not _whole_count(row.get(key))]
+        counts = ("in_scope", "right", "wrong", "off", "abstained")
+        wrong_type = [f"{style}: {key} is not a whole number" for key in counts if not _whole_count(row.get(key))]
+        if wrong_type:
+            out += wrong_type
+            continue
+        if row["right"] + row["wrong"] > row["in_scope"]:
+            out.append(f"{style}: {row['right']} right and {row['wrong']} wrong of {row['in_scope']} in scope")
+        if row["abstained"] > row["off"]:
+            out.append(f"{style}: {row['abstained']} abstained of {row['off']} off topic")
     return out
 
 

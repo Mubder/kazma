@@ -75,7 +75,10 @@ def test_control_changed_thresholds_keep_them_off() -> None:
 ])
 def test_control_a_look_missing_one_styles_target_keeps_them_off(style, field, value) -> None:
     look = _look()
-    look["styles"][style][field] = value
+    row = look["styles"][style]
+    row[field] = value
+    row["right"] = min(row["right"], row["in_scope"] - row["wrong"])  # one outcome a question
+    assert not release.look_shape_problems(look), "a possible look: refused for its target alone"
     assert release.look_problems(look), look["styles"][style]
     assert not release.suggestions_on(DEFAULT_MODEL, recorded=[look])
 
@@ -96,7 +99,8 @@ def test_control_undecided_other_revision_or_other_model_keep_them_off() -> None
 
 def test_the_newest_decided_look_decides() -> None:
     failing = _look()
-    failing["styles"]["en"]["wrong"] = 10
+    failing["styles"]["en"].update(right=68, wrong=10)
+    assert not release.look_shape_problems(failing)
     assert not release.suggestions_on(DEFAULT_MODEL, recorded=[_look(), failing])
     assert release.suggestions_on(DEFAULT_MODEL, recorded=[failing, _look()])
 
@@ -179,3 +183,21 @@ def test_a_looks_file_of_another_shape_keeps_them_off(tmp_path, monkeypatch, tex
     monkeypatch.setattr(release, "LOOKS_PATH", path)
     assert release.looks() == ()
     assert not release.suggestions_on(DEFAULT_MODEL)
+
+
+# ── the Guide re-review (2026-12-18): counts that cannot be ──────────────
+
+
+@pytest.mark.parametrize("field, value", [
+    ("right", 100_000), ("abstained", 100_000), ("wrong", 79), ("right", 78),
+])
+def test_impossible_counts_keep_them_off(field, value) -> None:
+    """R7: "right" or "abstained" set to 100,000 beside 78 in scope and 20
+    off released Standard: a count above its total, or right and wrong
+    together above the questions in scope (one question is one outcome).
+    Failed at 82603adcf."""
+    look = _look()
+    look["styles"]["mixed"][field] = value
+    assert release.look_shape_problems(look), look["styles"]["mixed"]
+    assert not release.suggestions_on(DEFAULT_MODEL, recorded=[look])
+    assert release.suggestions_on(DEFAULT_MODEL, recorded=[_look()]), "control: the same look, possible"

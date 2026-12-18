@@ -193,11 +193,13 @@ def offered_choices(choices: Iterable[str]) -> tuple[str, ...]:
 
 
 def choices_reply(choices: Iterable[str], lang: str) -> Reply:
-    """Two or three topics to pick from, best first; picking one is the
-    reader's act. Each is a topic of the menu (:func:`offered_choices`)."""
+    """The topics to pick from, best first; picking one is the reader's
+    act. Each is a topic of the menu (:func:`offered_choices`): two or
+    three, or one when the router's two were a topic and what stands for
+    it (opening "Did you mean this topic?")."""
     listed = tuple({"id": c, "title": render(topic(c).title, lang)} for c in offered_choices(choices))
-    return Reply("choose", lang, (render("guide.opening.choose", lang),), choices=listed,
-                 title=render(NAME_KEY, lang))
+    opening = "guide.opening.choose_one" if len(listed) == 1 else "guide.opening.choose"
+    return Reply("choose", lang, (render(opening, lang),), choices=listed, title=render(NAME_KEY, lang))
 
 
 def guard_reply(reason: str, lang: str, *, admin: bool) -> Reply:
