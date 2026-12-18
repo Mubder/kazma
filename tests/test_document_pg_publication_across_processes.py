@@ -26,6 +26,14 @@ cases need ``pg_dump`` / ``pg_restore`` (PATH, or ``KAZMA_DB_CONTAINER``).
 
 Negative control: with the database lock taken out of both processes, the
 same schedule reproduces the recheck's failure.
+
+Recheck 7 (R7-1, High): the guard held a connection for its lock while the
+record re-read inside it checked out another, so a shared pool of ONE
+connection (``KAZMA_PG_POOL_MAX=1``) never published or settled an older
+build's version, and two publishers at once with two connections each waited
+for a third. Now the lock and the statements inside it share the guard's one
+connection and transaction: an older build's versions are recorded, or
+settled as needing reprocessing, at pool sizes 1 and 2, two at once at 2.
 """
 
 from __future__ import annotations
@@ -34,6 +42,7 @@ import asyncio
 import json
 import multiprocessing
 import os
+import threading
 import time
 import traceback
 import uuid
@@ -212,6 +221,98 @@ def _after_restore(dsn: str, root: str, tenant: str, doc: str, ver: str, job: st
         svc.close()
 
 
+_SECOND = b"Second note, signed 9 March.\n"
+_THIRD = b"Third note, its parse lost.\n"
+
+
+def _older_builds_versions(dsn: str, root: str, tenant: str) -> list[dict]:
+    """Three versions an older build made ready (their jobs ready, no
+    record): two with their parse in place, the third with none left."""
+    _bootstrap(dsn)
+    psycopg = pytest.importorskip("psycopg")
+
+    from kazma_core.documents.knowledge import DocumentKnowledgeAdapter
+
+    svc = _service(root)
+    try:
+        first = _upload(svc, tenant, _BODY)
+        # The two read at once take different in-process document locks
+        # (striped), so only the database's lock and pool are between them.
+        lock = DocumentKnowledgeAdapter.publication_lock
+        for n in range(10):
+            second = _upload(svc, tenant, _SECOND + str(n).encode())
+            if lock(tenant, first.document_id) is not lock(tenant, second.document_id):
+                break
+        records = [first, second, _upload(svc, tenant, _THIRD)]
+        asyncio.run(_drain(svc, tenant))
+        made = []
+        with psycopg.connect(dsn) as conn:
+            for record in records:
+                ver = conn.execute(
+                    "UPDATE document_jobs SET published_attempt = NULL, manifest_sha256 = '' WHERE id = %s "
+                    "RETURNING version_id", (str(record.job_id),)).fetchone()[0]
+                made.append({"doc": str(record.document_id), "ver": str(ver), "job": str(record.job_id)})
+        svc.storage.for_space(tenant).locate_manifest(document_id=made[2]["doc"], version_id=made[2]["ver"]).unlink()
+        return made
+    finally:
+        svc.close()
+
+
+def _read_on_a_pool_of(dsn: str, root: str, tenant: str, made: list[dict], size: int) -> dict:
+    """The versions read by a store whose shared pool holds *size*
+    connections (checkouts give up after a second): the first two at once
+    when there are two, both holding their guard together."""
+    os.environ.update(KAZMA_PG_POOL_MAX=str(size), KAZMA_PG_POOL_MIN="1", KAZMA_PG_POOL_TIMEOUT="1")
+    _bootstrap(dsn)
+    psycopg = pytest.importorskip("psycopg")
+    from kazma_core.documents.ingestion import DocumentIngestionError
+    from kazma_core.documents.storage import SpaceStorage
+
+    def read(doc: str) -> str:
+        try:
+            return svc.get_content(tenant_id=tenant, actor_id="alice", document_id=doc)["text"]
+        except DocumentIngestionError as exc:
+            return exc.code
+
+    svc = _service(root)
+    try:
+        assert svc.jobs._pool._max_size == size
+        texts: dict[str, str] = {}
+        if size >= 2:
+            together = threading.Barrier(2)
+            listed = SpaceStorage.in_place_manifests
+
+            def held_together(self, **kwargs):
+                together.wait(timeout=20)  # both publications hold their guard here
+                return listed(self, **kwargs)
+
+            def run(doc: str) -> None:
+                try:
+                    texts[doc] = read(doc)
+                except Exception as exc:  # noqa: BLE001 - reported to the parent
+                    texts[doc] = repr(exc)
+
+            with pytest.MonkeyPatch.context() as patch:
+                patch.setattr(SpaceStorage, "in_place_manifests", held_together)
+                threads = [threading.Thread(target=run, args=(item["doc"],)) for item in made[:2]]
+                for thread in threads:
+                    thread.start()
+                for thread in threads:
+                    thread.join(120)
+        else:
+            for item in made[:2]:
+                texts[item["doc"]] = read(item["doc"])
+        need = svc.reprocessing_needed(tenant, made[2]["doc"], made[2]["ver"])
+        third = read(made[2]["doc"])
+    finally:
+        svc.close()
+    with psycopg.connect(dsn) as conn:
+        rows = {str(row[0]): (row[1], row[2]) for row in conn.execute(
+            "SELECT id, manifest_sha256, unresolved_reason FROM document_jobs WHERE id = ANY(%s)",
+            ([item["job"] for item in made],)).fetchall()}
+    return {"texts": [texts.get(item["doc"]) for item in made[:2]], "need": need, "third": third, "rows": rows}
+
+
 def _child(name: str, args: tuple, queue) -> None:
     try:
         queue.put(("ok", globals()[name](*args)))
@@ -374,3 +475,22 @@ def test_a_current_backup_of_a_version_never_settled_is_refused_even_when_asked(
         assert not target.exists()
     with psycopg.connect(databases["target"]) as conn:
         assert conn.execute("SELECT to_regclass('document_jobs')").fetchone()[0] is None
+
+
+# ── R7-1: a shared pool of one connection, and two at once with two ────────
+
+
+@pytest.mark.parametrize("size", [1, 2])
+def test_an_older_builds_versions_settle_on_a_pool_of_one_or_two_connections(tmp_path, database, size):
+    root = str(tmp_path / "store")
+    tenant = f"pool-{uuid.uuid4().hex[:8]}"
+    made = _run_child("_older_builds_versions", database, root, tenant)
+    after = _run_child("_read_on_a_pool_of", database, root, tenant, made, size)
+    assert _BODY.decode().strip() in after["texts"][0], after
+    assert _SECOND.decode().strip() in after["texts"][1], after
+    assert after["need"]["reason"] == "no_parse" and after["need"]["source_stored"], after
+    assert after["third"] == "not_ready"
+    # Each settlement was committed: two records, one reason.
+    first, second, third = (after["rows"][item["job"]] for item in made)
+    assert len(first[0]) == 64 and first[1] == "" and len(second[0]) == 64 and second[1] == ""
+    assert third == ("", "no_parse")

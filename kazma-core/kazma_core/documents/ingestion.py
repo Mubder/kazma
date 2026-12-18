@@ -76,7 +76,6 @@ from .jobs import (
     reserved_key,
     retried_job,
     retry_key,
-    unresolved_reason_text,
 )
 from .jobs_pg import (
     document_storage_readiness,
@@ -3739,38 +3738,56 @@ class DocumentIngestionService:
         stored instead, is never published (the version needs
         reprocessing). The re-read and the move hold the document's lock in
         this process AND the queue's across processes
-        (:meth:`_publication_guard`; recheck 6, A3)."""
+        (:meth:`_publication_guard`; recheck 6, A3).
+
+        Nothing inside the guard asks another store (recheck 7, R7-1): the
+        queue's statements run on the guard's own connection, and what is
+        said of a version that needs reprocessing -- which looks its source
+        up in the catalog -- is said once the guard is let go, and only when
+        what it settled was kept."""
+        said: list[tuple[ReadyParse, str]] = []
         with self._publication_guard(tenant, document_id):
-            ready = self.jobs.ready_parse(tenant_id=tenant, document_id=document_id, version_id=version_id)
-            if ready is None:
-                return None
-            if job_id is not None and (str(ready.job_id) != str(job_id) or ready.publication != publication):
-                logger.info("[documents.ingestion] a ready job's parse was not published: a newer job of the "
-                            "version is the one published job=%s", job_id)
-                return None
-            if ready.state == UNRECORDED:
-                record = self._record_legacy(tenant, document_id, version_id, ready)
-            elif ready.state == RECORDED:
-                record = ready.publication
-            else:
-                self._say_needs_reprocessing(tenant, document_id, version_id, ready,
-                                             ready.reason if ready.state == UNRESOLVED else f"{ready.state}_record")
-                record = None
-            if record is None:
-                return None
-            space = self.storage.for_space(tenant)
-            if record.attempt is None or space.recorded_manifest(
-                    document_id=document_id, version_id=version_id, publication=record) is not None:
-                return record  # in place already: nothing to move
-            try:
-                moved = space.publish_staged_manifest(document_id=document_id, version_id=version_id,
-                                                      job_id=str(ready.job_id), publication=record)
-            except ManifestDamaged as exc:
-                logger.error("[documents.ingestion] a ready version's recorded parse failed its check when it "
-                             "was published (%s) and was set aside; the document reads as not ready until it is "
-                             "processed again job=%s", exc.code, ready.job_id)
-                return None
-            return record if moved else None
+            record = self._settle_guarded(tenant, document_id, version_id, job_id=job_id,
+                                          publication=publication, said=said)
+        for ready, reason in said:
+            self._say_needs_reprocessing(tenant, document_id, version_id, ready, reason)
+        return record
+
+    def _settle_guarded(
+        self, tenant: str, document_id: DocumentId, version_id: VersionId, *,
+        job_id: JobId | None, publication: PublishedParse | None, said: list[tuple[ReadyParse, str]],
+    ) -> PublishedParse | None:
+        """:meth:`_settle_publication`'s work under the guard; what is to be
+        said of a version that needs reprocessing goes in *said*."""
+        ready = self.jobs.ready_parse(tenant_id=tenant, document_id=document_id, version_id=version_id)
+        if ready is None:
+            return None
+        if job_id is not None and (str(ready.job_id) != str(job_id) or ready.publication != publication):
+            logger.info("[documents.ingestion] a ready job's parse was not published: a newer job of the "
+                        "version is the one published job=%s", job_id)
+            return None
+        if ready.state == UNRECORDED:
+            record = self._record_legacy(tenant, document_id, version_id, ready, said)
+        elif ready.state == RECORDED:
+            record = ready.publication
+        else:
+            said.append((ready, ready.reason if ready.state == UNRESOLVED else f"{ready.state}_record"))
+            record = None
+        if record is None:
+            return None
+        space = self.storage.for_space(tenant)
+        if record.attempt is None or space.recorded_manifest(
+                document_id=document_id, version_id=version_id, publication=record) is not None:
+            return record  # in place already: nothing to move
+        try:
+            moved = space.publish_staged_manifest(document_id=document_id, version_id=version_id,
+                                                  job_id=str(ready.job_id), publication=record)
+        except ManifestDamaged as exc:
+            logger.error("[documents.ingestion] a ready version's recorded parse failed its check when it "
+                         "was published (%s) and was set aside; the document reads as not ready until it is "
+                         "processed again job=%s", exc.code, ready.job_id)
+            return None
+        return record if moved else None
 
     def _legacy_evidence(
         self, tenant: str, document_id: DocumentId, version_id: VersionId, ready: ReadyParse,
@@ -3830,6 +3847,7 @@ class DocumentIngestionService:
 
     def _record_legacy(
         self, tenant: str, document_id: DocumentId, version_id: VersionId, ready: ReadyParse,
+        said: list[tuple[ReadyParse, str]],
     ) -> PublishedParse | None:
         """The upgrade of one version an older build made ready (its
         authoritative job ready, no record), under the publication lock
@@ -3840,13 +3858,14 @@ class DocumentIngestionService:
         version needs reprocessing (:meth:`reprocessing_needed`) -- settled
         so, with why, in its job's row (:meth:`_settle_unresolved`). None
         too when the evidence could not be read completely: then nothing is
-        decided or stored, and it is tried again (recheck 6, B3)."""
+        decided or stored, and it is tried again (recheck 6, B3). What is to
+        be said once the guard is let go goes in *said*."""
         evidence = self._legacy_evidence(tenant, document_id, version_id, ready)
         if evidence == _STORAGE_UNCERTAIN:
             self._say_unsettled_now(tenant, document_id, version_id, ready)
             return None
         if isinstance(evidence, str):
-            return self._settle_unresolved(tenant, document_id, version_id, ready, evidence)
+            return self._settle_unresolved(tenant, document_id, version_id, ready, evidence, said)
         record, _data = evidence
         if not self.jobs.record_publication(tenant_id=tenant, job_id=ready.job_id, publication=record):
             # Recorded meanwhile (another process): its record, when it is still the authoritative one.
@@ -3861,19 +3880,21 @@ class DocumentIngestionService:
 
     def _settle_unresolved(
         self, tenant: str, document_id: DocumentId, version_id: VersionId, ready: ReadyParse, reason: str,
+        said: list[tuple[ReadyParse, str]],
     ) -> PublishedParse | None:
         """Store in the job's row, once, that the version can never be
         published and why (``jobs.mark_unresolved``; recheck 6, B2): every
         backup carries the row, so a restored store keeps the version
         unresolved -- the staged parses that made it ambiguous are not in a
-        backup -- until it is processed again. Then say it. None, unless
-        another process recorded the job meanwhile (its record, then)."""
+        backup -- until it is processed again. What to say goes in *said*.
+        None, unless another process recorded the job meanwhile (its
+        record, then)."""
         mark = getattr(self.jobs, "mark_unresolved", None)
         if mark is not None and not mark(tenant_id=tenant, job_id=ready.job_id, reason=reason):
             again = self.jobs.ready_parse(tenant_id=tenant, document_id=document_id, version_id=version_id)
             if again is not None and str(again.job_id) == str(ready.job_id) and again.state == RECORDED:
                 return again.publication
-        self._say_needs_reprocessing(tenant, document_id, version_id, ready, reason)
+        said.append((ready, reason))
         return None
 
     def _say_unsettled_now(
@@ -3982,8 +4003,7 @@ class DocumentIngestionService:
                         done = (state == UNRECORDED and self._settle_publication(
                             job.tenant_id, job.document_id, job.version_id) is not None)
                         if state != UNRECORDED:
-                            reason = (unresolved_reason_text(job.unresolved_reason) if state == UNRESOLVED
-                                      else f"{state}_record")
+                            reason = str(job.unresolved_reason) if state == UNRESOLVED else f"{state}_record"
                             self._say_needs_reprocessing(
                                 job.tenant_id, job.document_id, job.version_id,
                                 ReadyParse(job_id=job.id, publication=None, state=state, reason=reason), reason)

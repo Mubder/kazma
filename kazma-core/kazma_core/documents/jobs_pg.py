@@ -138,14 +138,13 @@ ALTER TABLE document_jobs ADD COLUMN IF NOT EXISTS unresolved_reason TEXT NOT NU
 #: How long a publication waits for another process's publication of the
 #: same document (``publication_guard``) before it is left for the next read.
 _PUBLICATION_LOCK_TIMEOUT = "30s"
-#: At most this many publications of one process hold a connection for their
-#: lock at once, so the reads they make inside it always find one in the pool.
+#: At most this many publications of one process hold a pool connection at
+#: once, so the rest of the process still finds one in a larger pool. Each
+#: holds exactly one: its statements run on it (recheck 7, R7-1).
 _GUARDS = threading.BoundedSemaphore(2)
+#: This thread's publication guard: the document keys it holds, and the pool
+#: and connection its transaction is on (``PostgresDocumentJobRepository._statements``).
 _HELD = threading.local()
-#: Why the statements inside a publication guard may check out a connection
-#: of the space while the guard holds one (``row_security.space_inside_a_space``).
-_GUARD_HOLDS_NO_ROW_LOCK = ("a document publication guard's transaction holds only its advisory lock, which "
-                            "no statement inside the guard waits for")
 
 _CLAIMABLE = ("ready_to_parse", "ocr_required")
 
@@ -449,7 +448,7 @@ class PostgresDocumentJobRepository:
         """The version's authoritative (newest ready) job and its record, in
         one query on one connection (the SQLite store's twin)."""
         tenant = _required(tenant_id, "tenant_id")
-        with self._pool.connection() as conn:
+        with self._statements() as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     """
@@ -465,7 +464,6 @@ class PostgresDocumentJobRepository:
                     (tenant, str(DocumentId(document_id)), str(VersionId(version_id))),
                 )
                 row = cur.fetchone()
-            conn.commit()
         return ready_parse_of(row) if row is not None else None
 
     def record_publication(
@@ -477,7 +475,7 @@ class PostgresDocumentJobRepository:
         if not isinstance(publication, PublishedParse):
             raise TypeError("a published parse is recorded as a PublishedParse")
         # The pool's connection rolls back what raises and returns it clean.
-        with self._pool.connection() as conn:
+        with self._statements() as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     "UPDATE document_jobs SET published_attempt = %s, manifest_sha256 = %s "
@@ -486,14 +484,13 @@ class PostgresDocumentJobRepository:
                     (publication.attempt, str(publication.sha256), tenant, str(JobId(job_id))),
                 )
                 done = cur.rowcount == 1
-            conn.commit()
         return done
 
     def mark_unresolved(self, *, tenant_id: str, job_id: JobId | str, reason: str) -> bool:
         """Settle a ready job with no record and no reason as unresolved, and
         store why, once (the SQLite store's twin; recheck 6, B2)."""
         tenant = _required(tenant_id, "tenant_id")
-        with self._pool.connection() as conn:
+        with self._statements() as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     "UPDATE document_jobs SET unresolved_reason = %s "
@@ -502,8 +499,34 @@ class PostgresDocumentJobRepository:
                     (unresolved_reason_text(reason), tenant, str(JobId(job_id))),
                 )
                 done = cur.rowcount == 1
-            conn.commit()
         return done
+
+    @contextmanager
+    def _statements(self) -> Iterator[Any]:
+        """The connection the statements of one call run on: this thread's
+        publication guard's own (:meth:`publication_guard`), inside its
+        transaction, when the thread holds a guard of this pool -- never a
+        second checkout while the guard holds one (recheck 7, R7-1: at a
+        pool of one connection the guard held it, and the record re-read
+        inside waited for another until the checkout timed out). Committed
+        or rolled back with the guard. Otherwise a checkout of its own,
+        committed when the statements succeed (rolled back when they raise)."""
+        guard = getattr(_HELD, "guard", None)
+        if guard is not None and guard[0] is self._pool:
+            yield guard[1]
+            return
+        with self._pool.connection() as conn:
+            yield conn
+            conn.commit()
+
+    @staticmethod
+    def _lock_publication(conn: Any, key: str) -> None:
+        """Take the document's advisory publication lock in *conn*'s
+        transaction, waiting at most :data:`_PUBLICATION_LOCK_TIMEOUT`."""
+        with conn.cursor() as cur:
+            cur.execute(f"SET LOCAL lock_timeout = '{_PUBLICATION_LOCK_TIMEOUT}'")
+            cur.execute("SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(%s, 0::bigint))",
+                        (key,))
 
     @contextmanager
     def publication_guard(self, *, tenant_id: str, document_id: DocumentId | str) -> Iterator[None]:
@@ -512,18 +535,18 @@ class PostgresDocumentJobRepository:
         record and the move of its manifest are one step across every process
         on this database -- a replica that rechecked, then paused, can no
         longer move an older job's parse over the one a newer job published
-        meanwhile. Released with its transaction (and when its connection
-        dies with its process). A wait past :data:`_PUBLICATION_LOCK_TIMEOUT`
-        raises (a store error): the publication is left for the next read.
-        Taken once per thread: a guard held already is not taken again.
+        meanwhile. A wait past :data:`_PUBLICATION_LOCK_TIMEOUT` raises (a
+        store error): the publication is left for the next read. Taken once
+        per thread: a guard held already is not taken again.
 
-        The statements inside (the record re-read and written, the version's
-        source looked up) check out their own connections of the same space
-        while this one is held: declared safe (``row_security.
-        space_inside_a_space``), since this transaction holds no lock but the
-        advisory one, which none of them waits for."""
-        from kazma_core.db import row_security
-
+        ONE connection and ONE transaction (recheck 7, R7-1): the lock, the
+        record re-read and the settlement written inside it all run on the
+        guard's own connection (:meth:`_statements`), so a pool of one
+        connection publishes as a larger one does and nothing inside waits
+        for a second checkout. The transaction commits when the guarded work
+        succeeds -- the settlement and the lock end together, after the
+        move -- and rolls back when it raises. Another document's guard
+        taken inside it takes its lock in the same transaction."""
         tenant = _required(tenant_id, "tenant_id")
         key = f"kazma.documents.publication\x1f{tenant}\x1f{DocumentId(document_id)}"
         held: set[str] = getattr(_HELD, "keys", None) or set()
@@ -531,20 +554,25 @@ class PostgresDocumentJobRepository:
         if key in held:
             yield
             return
-        with _GUARDS, self._pool.connection() as conn:
+        outer = getattr(_HELD, "guard", None)
+        if outer is not None and outer[0] is self._pool:
+            self._lock_publication(outer[1], key)  # released with the outer guard's transaction
+            held.add(key)
             try:
-                with conn.cursor() as cur:
-                    cur.execute(f"SET LOCAL lock_timeout = '{_PUBLICATION_LOCK_TIMEOUT}'")
-                    cur.execute("SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(%s, 0::bigint))",
-                                (key,))
-                held.add(key)
-                try:
-                    with row_security.space_inside_a_space(_GUARD_HOLDS_NO_ROW_LOCK):
-                        yield
-                finally:
-                    held.discard(key)
+                yield
             finally:
-                conn.rollback()  # the lock goes with the transaction
+                held.discard(key)
+            return
+        with _GUARDS, self._pool.connection() as conn:
+            self._lock_publication(conn, key)
+            held.add(key)
+            _HELD.guard = (self._pool, conn)
+            try:
+                yield
+            finally:
+                held.discard(key)
+                _HELD.guard = None
+            conn.commit()  # the settlement written inside, and the lock released with it
 
     @install_statements("every space's ready jobs an older build made, for their record")
     def unsettled_ready_jobs(
