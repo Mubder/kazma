@@ -306,3 +306,28 @@ def test_dead_marker_only_proves_a_generated_partial_deletion(tmp_path, prefix):
     for folder in saved:
         assert (folder / "saved").read_bytes() == b"recovery copy"
         assert (folder / IN_USE_MARKER).read_text(encoding="utf-8") == marker
+
+
+@pytest.mark.parametrize("recorded", [False, True])
+def test_retry_keeps_partial_proof_through_repeated_incomplete_deletion(tmp_path, monkeypatch, recorded):
+    from kazma_core.migration.bundle import IN_USE_MARKER
+
+    from tests.test_document_failure_matrix import _dead_writer
+
+    name = "document-pg-1700000004-abcdefabcdef.partial"
+    doomed = tmp_path / f".{name}.deleting"
+    (doomed / "part").mkdir(parents=True)
+    pending = doomed / "part" / "pending"
+    pending.write_bytes(b"unfinished")
+    marker = json.dumps(_dead_writer())
+    (doomed / IN_USE_MARKER).write_text(marker, encoding="utf-8")
+    if recorded:
+        (doomed / backup._PRUNED_RECORD).write_text(json.dumps({"pruned": name}), encoding="utf-8")
+    with monkeypatch.context() as patch:
+        patch.setattr(shutil, "rmtree", lambda *a, **kw: None)
+        for _ in range(2):
+            backup._sweep_leftovers(tmp_path, "document-pg-", time.time())
+            assert pending.is_file()
+            assert (doomed / IN_USE_MARKER).read_text(encoding="utf-8") == marker
+    backup._sweep_leftovers(tmp_path, "document-pg-", time.time())
+    assert not doomed.exists()

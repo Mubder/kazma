@@ -773,7 +773,7 @@ def discard_partial(out: Path, where: str) -> None:
                                                                    "at": time.time()}))
         except OSError:
             pass  # removed below all the same; the run's mark is removed last
-        _remove_proofs_last(doomed, (IN_USE_MARKER, _PRUNED_RECORD))
+        _remove_proofs_last(doomed, _deletion_proofs(doomed))
     with _RUNNING_LOCK:
         _RUNNING.discard(out.name)  # its run has ended: the sweep may judge it
     try:
@@ -1479,8 +1479,13 @@ def _delete_backup(folder: Path) -> bool:
     return True
 
 
-#: What proves a pruned folder Kazma's: removed last, in this order.
-_PRUNED_PROOFS = ("manifest.json", _PRUNED_RECORD)
+def _deletion_proofs(doomed: Path) -> tuple[str, ...]:
+    """Preserve the original proof on every retry, even if the rename
+    succeeded and the process died before writing the deletion record."""
+    from kazma_core.migration.bundle import IN_USE_MARKER
+
+    original = IN_USE_MARKER if doomed.name.endswith(".partial" + _DELETING) else "manifest.json"
+    return original, _PRUNED_RECORD
 
 
 def _remove_proofs_last(folder: Path, proofs: tuple[str, ...], *, keep: bool = False) -> None:
@@ -1507,7 +1512,7 @@ def _remove_proofs_last(folder: Path, proofs: tuple[str, ...], *, keep: bool = F
 
 def _remove_doomed(doomed: Path) -> None:
     """Remove a pruned folder, what proves it a backup last."""
-    _remove_proofs_last(doomed, _PRUNED_PROOFS)
+    _remove_proofs_last(doomed, _deletion_proofs(doomed))
     try:
         left = doomed.exists()
     except OSError:
