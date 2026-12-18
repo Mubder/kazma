@@ -112,6 +112,20 @@ def failures_for(key: Key, *, in_transaction: bool = False) -> tuple[str, ...]:
     return FAILURES[family]
 
 
+#: A connection a pool makes again after one was lost -- its sign-in, and
+#: with the second lock armed the session's set-up, run with no frame of the
+#: operation's own: whichever thread asks first makes it, so whether a
+#: cell's error path reaches these is timing, not the operation's path.
+#: Failed wherever a run with no failure reaches them; never planned as an
+#: error path's own step.
+def remade_by_the_pool(key: Key) -> bool:
+    family, _what, site = key
+    if family == "connect" and site.startswith("db/postgres_pool.py:"):
+        return True
+    own = any(part.split(":")[0].startswith(("documents/", "migration/")) for part in site.split("<"))
+    return site.startswith("db/row_security.py:") and not own
+
+
 def occurrences(count: int) -> list[int]:
     """Which occurrences of a step repeated *count* times are failed: every
     one up to :data:`ALL_UP_TO`, else first, second, the quartiles and the
@@ -933,7 +947,7 @@ def _matrix_rows(
         for phase, found in (("run", undo), ("retry", recovery)):
             source = plan.after["run"] if phase == "run" else plan.seen["retry"]
             for key, count in source.items():
-                if key not in known and key not in found and wanted(key):
+                if key not in known and key not in found and wanted(key) and not remade_by_the_pool(key):
                     found[key] = (fault, count, key in plan.in_transaction)
     for phase, found, kind in (("run", undo, "after_error"), ("retry", recovery, "recovery")):
         for key, (cause, count, in_tx) in sorted(found.items()):
