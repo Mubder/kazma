@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 import time
+
+logger = logging.getLogger(__name__)
 
 
 def restore_paused() -> bool:
@@ -56,7 +59,8 @@ def resume_verified_account() -> None:
 
     # A restore's note no start has acted on yet is acted on first: its pause
     # and its time, so the account is tested after the restore.
-    apply_pending()
+    if apply_pending():
+        logger.info("[x-restore] a restore's note was acted on before resuming: the account is tested again first")
     account = get_config_store().get(x_config_key("connectors.x.account")) or {}
     restored_at = get_config_store().get("system.x.restore_verification_after", 0)
     if (not isinstance(account, dict) or type(account.get("verified_at")) not in (int, float)

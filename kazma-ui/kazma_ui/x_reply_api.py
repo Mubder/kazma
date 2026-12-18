@@ -1260,7 +1260,9 @@ def x_reply_owner_override(body: _OwnerOverrideBody, request: Request) -> JSONRe
     release evaluation, while each reply's own checks, the caps, the
     publishing controls and Pause all X writes still apply
     (``x_api.owner_override``). Off needs neither."""
+    from kazma_core.errors import refusal_message
     from kazma_core.tenant_context import tenant_scope
+    from kazma_core.x_api.governance import unreadable_errors
     from kazma_core.x_api.owner_override import ACKNOWLEDGEMENT_VERSION, OverrideRefused, set_override
     from kazma_ui.auth import require_admin
 
@@ -1276,15 +1278,15 @@ def x_reply_owner_override(body: _OwnerOverrideBody, request: Request) -> JSONRe
         with tenant_scope(x_tenant_id()):
             set_override(enabled=body.enabled, actor=actor)
     except OverrideRefused as exc:
-        return JSONResponse({"ok": False, "code": exc.code, "error": str(exc)}, status_code=409)
-    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "code": exc.code, "error": refusal_message(exc)}, status_code=409)
+    except unreadable_errors() as exc:  # the settings store could not be written: nothing changed
         return _safe_error(exc)
     logger.info("[x-reply] the X owner override was turned %s by %s", "on" if body.enabled else "off", actor)
     try:
         # The hold as the page shows it, decided again with the override as it is now.
         payload = _payload()
-    except Exception as exc:  # noqa: BLE001 -- written; only the answer's details failed
-        logger.warning("[x_reply_api] the override was saved; its new hold could not be read: %s", exc)
+    except unreadable_errors():  # written; only the answer's details could not be read
+        logger.warning("[x_reply_api] the override was saved; its new hold could not be read", exc_info=True)
         return JSONResponse({"ok": True})
     return JSONResponse({"ok": True, **{field: payload[field] for field in (
         "owner_override", "auto_owner_override", "auto_qualification_hold", "auto_qualification_hold_code",

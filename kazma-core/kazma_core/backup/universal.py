@@ -1741,6 +1741,18 @@ def perform_universal_backup(
     _set_progress("assets", detail="Copying assets (attachments, document-store, workspace)…")
     asset_results = _copy_assets(data, dest / "assets")
     _set_progress("assets", detail=f"Assets done ({len(asset_results)} groups)")
+    # The restore's note, carried by the backup itself: a restore lays its
+    # assets out as the data folder, so the restored install's first start
+    # pauses X and voids an owner override accepted before (backup.restore_marker).
+    from kazma_core.backup import restore_marker
+
+    try:
+        restore_marker.write(dest / "assets", source="backup", generation=ts)
+        restore_note = True
+    except OSError:
+        logger.warning("[universal-backup] the restore's note could not be written: a restore of this "
+                       "backup would start with X as it was", exc_info=True)
+        restore_note = False
 
     # 2.5 Install-root .env + root work artifacts (backup-audit gap #1/#3):
     # .env holds the vault key — without it the backed-up encrypted vault is
@@ -1793,7 +1805,7 @@ def perform_universal_backup(
                            if paged_before.get(path) == target}
     links_new = {path: target for path, target in links_left["leading_out"].items() if path not in links_left["paged"]}
     files_failed, file_examples = _file_failures(asset_results, root_artifacts)
-    complete = db_fail == 0 and files_failed == 0
+    complete = db_fail == 0 and files_failed == 0 and restore_note
     manifest: dict[str, Any] = {
         "timestamp": ts,
         "version": 1,
@@ -1804,6 +1816,7 @@ def perform_universal_backup(
         "files": {"failed": files_failed, "examples": file_examples},
         "links_left_out": links_left,
         "assets": asset_results,
+        "restore_note": restore_note,
         "root_artifacts": root_artifacts,
         "secret_files_not_restricted": secrets_open,
         "postgres": pg_result,

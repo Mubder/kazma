@@ -335,18 +335,10 @@ def restore_files(
 
     # X comes back as the backup had it: its queues, the account's
     # verification, an owner override of the release qualification. The
-    # restored install's first start pauses X until the account is tested
-    # again and voids that override (backup.restore_marker), as a migration
-    # import does at once.
-    from kazma_core.backup import restore_marker
-
-    try:
-        restore_marker.write(data_dir, source="backup", generation=point.generation)
-        res.add("X paused at first start", True, restore_marker.MARKER_NAME)
-    except OSError as exc:
-        from kazma_core.errors import described_error
-
-        res.add("X paused at first start", False, described_error("the restore's note could not be written", exc))
+    # backup carries a restore's note in its assets (universal.py), laid in
+    # the data folder above, so the restored install's first start pauses X
+    # and voids that override (backup.restore_marker), as a migration import
+    # does at once.
 
     # The .env is what makes the encrypted vault readable at all.
     res.add("env present", (dest / ".env").is_file(),

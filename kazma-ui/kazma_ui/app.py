@@ -1942,10 +1942,12 @@ class KazmaAppBuilder:
         # override accepted before the restore off. Left in place on failure,
         # where it still reads as paused, and tried again at the next start.
         from kazma_core.backup.restore_marker import apply_pending as _apply_restore_note
+        from kazma_core.db.pg_helpers import store_errors as _store_errors
 
         try:
-            await asyncio.to_thread(_apply_restore_note)
-        except Exception:  # noqa: BLE001 -- the note stays and X reads as paused
+            if await asyncio.to_thread(_apply_restore_note):
+                logger.info("[restore] the restore's note was acted on: X waits for its account")
+        except _store_errors():  # the note stays and X reads as paused
             logger.error("[restore] this install was restored, and X could not be paused yet; X stays paused "
                          "while the restore's note is there", exc_info=True)
         # One TLS context for every httpx client, built here in a thread so no

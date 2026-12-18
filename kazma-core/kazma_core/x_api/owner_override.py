@@ -55,7 +55,6 @@ __all__ = [
     "WAIVES",
     "OverrideRefused",
     "active_override",
-    "normalize_record",
     "override_state",
     "receipt",
     "set_override",
@@ -89,9 +88,11 @@ class OverrideRefused(ValueError):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
+        #: Kazma's sentence, which the page shows (``errors.refusal_message``).
+        self.message = message
 
 
-def normalize_record(value: Any) -> dict[str, Any] | None:
+def _normalize_record(value: Any) -> dict[str, Any] | None:
     """The stored record in its one shape, or None for anything else (a
     record of another shape is no override)."""
     if not isinstance(value, dict) or set(value) - {"enabled", "accepted_by", "accepted_at", "account_id",
@@ -116,7 +117,7 @@ def _stored_record() -> dict[str, Any] | None:
     from kazma_core.x_api.ownership import x_config_key
 
     key = x_config_key(OVERRIDE_KEY)
-    return normalize_record(get_config_store().snapshot(key).stored(key))
+    return _normalize_record(get_config_store().snapshot(key).stored(key))
 
 
 def _read() -> tuple[dict[str, Any] | None, str, float]:

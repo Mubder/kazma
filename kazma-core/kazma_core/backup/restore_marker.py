@@ -7,8 +7,13 @@ X's queues, the connected account's verification, and the owner's override of
 the X release qualification (``x_api.owner_override``). A migration import
 acts on its live store at once (``migration.importer._guard_restored_x``).
 These cannot: the restored tree runs nowhere yet, and its settings may be a
-Postgres dump loaded later by hand. So each leaves this note
-(:data:`MARKER_NAME`) in the data folder the restored install starts on.
+Postgres dump loaded later by hand. So this note (:data:`MARKER_NAME`) waits
+in the data folder the restored install starts on:
+
+- every universal backup carries it in its ``assets/`` (``universal.py``), and
+  a restore lays those out as the data folder, so any restore of the backup,
+  by ``restore_files`` or by hand, brings it;
+- ``kazma restore postgres`` writes it into this install's data folder.
 
 The next start acts on the note before any X loop runs
 (``kazma_ui.app._on_startup``, :func:`apply_pending`), then removes it. X
@@ -48,13 +53,14 @@ def _path(data_dir: Path | None = None) -> Path:
     return Path(data_dir) / MARKER_NAME
 
 
-def write(data_dir: Path, *, source: str, generation: int | None = None) -> Path:
-    """Leave the note in *data_dir*: a restore of *source* happened now.
-    Raises ``OSError`` when it cannot be written: a restore that cannot leave
-    it must say so (the restored install would start with X as it was)."""
-    target = _path(Path(data_dir))
+def write(folder: Path, *, source: str, generation: int | None = None) -> Path:
+    """Leave the note in *folder*: Kazma's own backup's assets, or this
+    install's data folder (never a folder a caller names). Raises ``OSError``
+    when it cannot be written, which the writer says: a restore without it
+    would start with X as it was."""
+    target = _path(Path(folder))
     target.parent.mkdir(parents=True, exist_ok=True)
-    body = json.dumps({"restored_at": time.time(), "source": source, "generation": generation})
+    body = json.dumps({"written_at": time.time(), "source": source, "generation": generation})
     temporary = target.with_name(target.name + ".tmp")
     with open(temporary, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(body)

@@ -8,8 +8,9 @@ Postgres point-in-time restore (``kazma restore postgres``) did not, so an
 override on at backup time came back on with no one's click, and X published
 from restored queues with an account nobody had tested again.
 
-Each restore now leaves a note in the data folder the restored install starts
-on (``backup.restore_marker``). The first start acts on it before any X loop
+Each restore now brings a note into the data folder the restored install
+starts on (``backup.restore_marker``): every universal backup carries it in
+its assets, and ``kazma restore postgres`` writes it. The first start acts on it before any X loop
 runs: X paused as after a migration, and the restore time recorded, which
 voids an override accepted before it. While the note waits, X reads as paused
 and the override as restored.
@@ -123,11 +124,17 @@ def test_a_whole_install_restore_brings_x_back_paused_and_the_override_off(
 
     from tests.test_restore_layout import _restore
 
+    import json
+
+    # The backup carries the note in its assets, and says so.
+    manifest = json.loads((backup_with_override_on / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["restore_note"] is True and manifest["complete"] is True
+    assert (backup_with_override_on / "assets" / restore_marker.MARKER_NAME).is_file()
     res, target = _restore(tmp_path, monkeypatch, backup_with_override_on)
     steps = {step["step"]: step for step in res.steps}
-    assert steps["X paused at first start"]["ok"], res.steps
+    assert steps["assemble"]["ok"] and steps["layout readable by Kazma"]["ok"], res.steps
     restored = target / "kazma-data"
-    assert (restored / restore_marker.MARKER_NAME).is_file()
+    assert (restored / restore_marker.MARKER_NAME).is_file()  # laid out with the assets
 
     # The restored install, before its first start acted on the note.
     monkeypatch.setenv("KAZMA_DATA_DIR", str(restored))
