@@ -573,10 +573,10 @@ def check_one(dep: str, platform: Platform, *, run: Runner = subprocess.run,
               clamav: Callable[[], host_programs.ClamavLayout] | None = None,
               clamd: Callable[[host_programs.ClamavLayout], ClamdState] | None = None) -> DepState:
     """One dependency (a name in :data:`DEPENDENCIES`) as found on this
-    machine: the check :func:`check_all` runs for it, alone. A reader that
-    explains one program -- the Kazma Guide's OCR or Docker topic -- runs
-    only that program's check, not all seven (ClamAV's and Docker's are
-    seconds each). The finders are :func:`check_all`'s. A dependency this
+    machine: the check :func:`check_all` runs for it, alone (ClamAV's and
+    Docker's are seconds each). The finders are :func:`check_all`'s. The
+    Kazma Guide starts no program: it reads what :func:`record_system`
+    kept of these. A dependency this
     system does not have at all (the Visual C++ runtime off Windows) is not
     needed: ``ok`` True. Blocking (it starts the program): call it from a
     thread. Raises ValueError for a name not in :data:`DEPENDENCIES`."""
@@ -1041,7 +1041,10 @@ def tessdata_folder(which: Callable[[str], str | None] = shutil.which) -> Path |
 
 def record_system(states: list[DepState], path: Path | None = None) -> Path:
     """Record what ``kazma setup system`` found (atomically), beside the
-    Postgres record: ``{"system": {name: {ok, detail, at}}}``."""
+    Postgres record: ``{"system": {name: {ok, detail, missing, at}}}``.
+    ``missing`` is the typed list (a program, a language, the docker group)
+    a reader may act on -- the Kazma Guide reads these instead of starting
+    the programs again; ``detail`` is words."""
     import json
     import time
 
@@ -1051,7 +1054,8 @@ def record_system(states: list[DepState], path: Path | None = None) -> Path:
     target = path or _record_path()
     data = read_record(target)
     now = time.time()
-    data.update({"version": 1, "system": {s.name: {"ok": s.ok, "detail": s.detail, "at": now} for s in states}})
+    data.update({"version": 1, "system": {s.name: {"ok": s.ok, "detail": s.detail, "missing": list(s.missing),
+                                                  "at": now} for s in states}})
     atomic_write_text(target, json.dumps(data, indent=2))
     return target
 

@@ -36,13 +36,14 @@ SETTINGS_NAV = ROOT / "kazma-ui" / "kazma_ui" / "templates" / "components" / "se
 #: Every reason the Guide opens the menu with (understanding.model_state,
 #: understanding.understand, router.decide).
 MENU_REASONS = ("hosted", "unmeasured_model", "not_released", "memory_off", "embedder_failing", "not_downloaded",
-                "warming", "busy", "slow")
+                "warming", "busy", "slow", "unavailable")
 #: Keys the Guide's code names directly (answers.py).
 CODE_KEYS = (tp.NAME_KEY, "guide.member_note", "guide.menu.all_topics", "guide.not_this", "guide.none",
              "guide.opening.menu", "guide.opening.not_sure", "guide.opening.choose", "guide.opening.vague",
              "guide.guard.secret", "guide.guard.empty", "guide.guard.too_long",
              "guide.mode.express", "guide.mode.full", "guide.mode.custom", "guide.profile.standard",
              "guide.profile.light", "guide.database_sqlite", "guide.database_postgres",
+             "guide.chat.admin_in_private",
              *(f"guide.reason.{r}" for r in MENU_REASONS))
 
 
@@ -234,3 +235,74 @@ def test_the_arabic_awaiting_the_owners_review_is_listed() -> None:
     answers = [k for k in awaiting if k.endswith(".answer")]
     print(f"\n{len(awaiting)} Arabic texts await the owner's review, {len(answers)} of them topic answers")
     assert len(answers) + sum(1 for k in reviewed if k.endswith(".answer")) == len(tp.TOPICS)
+
+
+# ── the Guide review (2026-12-18): what the answers promise is what the code does ──
+
+
+def _answer(topic_id: str, lang: str) -> str:
+    from kazma_core.guide.answers import topic_reply
+
+    return topic_reply(topic_id, lang, admin=True).lines[0]
+
+
+@pytest.mark.parametrize("lang, legacy, modern", [("en", ".doc", ".docx"), ("ar", "DOC", "DOCX")])
+def test_the_office_answer_names_which_files_need_libreoffice(monkeypatch, lang, legacy, modern) -> None:
+    """L5: "Word, Excel and PowerPoint files need LibreOffice", while
+    today's formats have Python readers and only the older ones need it."""
+    from kazma_core.documents import binaries, parsers
+
+    monkeypatch.setattr(binaries, "find_soffice", lambda: None)
+    plugins = {p.parser_id: p for p in parsers.builtin_plugins()}
+    assert all(not plugins[i].system_binaries and plugins[i].dependencies for i in ("docx", "xlsx", "pptx"))
+    assert all(plugins[i].system_binaries for i in ("legacy-doc", "legacy-xls", "legacy-ppt"))
+    words = _answer("documents.what_reads_what", lang)
+    assert "LibreOffice" in words and legacy in words.replace(modern, "") and modern in words
+
+
+@pytest.mark.parametrize("lang, promise", [("en", "Test changes nothing"), ("ar", "ولا يغيّر الاختبار شيئًا")])
+async def test_the_chat_app_answer_says_what_a_test_changes(monkeypatch, lang, promise) -> None:
+    """M7: the answer promised the Test changes nothing; the Test puts the
+    saved settings into effect (a rebuilt adapter) and the Settings button
+    saves the card first."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from kazma_core import service_container
+    from kazma_gateway.chat_adapters import ChatAdapters
+    from kazma_ui.providers import _adapter_from_saved_settings
+
+    gateway = SimpleNamespace(replace_adapter=AsyncMock())
+    adapters = ChatAdapters(gateway, None, build_adapter=lambda *a, **kw: "new")
+    adapters._read_all = lambda: {"telegram": SimpleNamespace()}
+    adapters.first_outcome = AsyncMock()
+    monkeypatch.setattr(service_container, "get_container",
+                        lambda: SimpleNamespace(has=lambda t: True, get=lambda t: adapters))
+    await _adapter_from_saved_settings("telegram")
+    assert gateway.replace_adapter.await_count == 1, "the Test's own step rebuilt the adapter"
+    words = _answer("chat_apps.not_replying", lang)
+    assert promise not in words
+    assert ("saved settings" if lang == "en" else "إعدادات التطبيق المحفوظة") in words
+
+
+@pytest.mark.parametrize("lang, promise", [("en", "until you save"), ("ar", "حتى تحفظ")])
+def test_the_default_model_answer_says_it_switches_at_once(lang, promise) -> None:
+    """M9: the answer said to save and that nothing changes before; the
+    selector saves the install's default on change."""
+    root = ROOT / "kazma-ui" / "kazma_ui"
+    ui = (root / "templates" / "settings.html").read_text(encoding="utf8")
+    js = (root / "static" / "js" / "settings_hub.js").read_text(encoding="utf8")
+    assert '@change="setDefaultModel($event.target.value)"' in ui
+    body = js.split("async setDefaultModel(ref)", 1)[1].split("catch (e)", 1)[0]
+    assert "kazmaSave('/api/settings/active_model'" in body and "PUT" in body
+    words = _answer("models.switch_default", lang)
+    assert promise not in words
+    assert ("at once" if lang == "en" else "فورًا") in words
+
+
+def test_the_texts_rewritten_after_the_owners_review_wait_for_him() -> None:
+    from kazma_ui.i18n.catalog import guide
+
+    changed = {"guide.models.switch_default.answer", "guide.chat_apps.not_replying.answer",
+               "guide.documents.what_reads_what.answer", "guide.reason.unavailable", "guide.chat.admin_in_private"}
+    assert {k for k in changed if guide.ARABIC_REVIEW[k]} == set()

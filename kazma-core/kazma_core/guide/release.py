@@ -50,6 +50,7 @@ __all__ = [
     "LOOKS_PATH",
     "TARGETS",
     "look_problems",
+    "look_shape_problems",
     "looks",
     "routing_digest",
     "sealed_problems",
@@ -94,9 +95,15 @@ def _read_looks(path: str) -> tuple[dict[str, Any], ...]:
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
-        logger.warning("[guide] the held-out looks could not be read (%s): suggestions stay off", exc)
+        logger.warning("[guide] the held-out looks could not be read (%s): suggestions stay off", type(exc).__name__)
         return ()
-    return tuple(row for row in data.get("looks") or [] if isinstance(row, dict))
+    rows = data.get("looks") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        # A JSON array, or no list of looks: not the file's shape (the
+        # Guide review, M4). Suggestions stay off; nothing raises.
+        logger.warning("[guide] the held-out looks file is not {\"looks\": [...]}: suggestions stay off")
+        return ()
+    return tuple(row for row in rows if isinstance(row, dict))
 
 
 def looks(path: Path | None = None) -> tuple[dict[str, Any], ...]:
@@ -150,12 +157,43 @@ def look_problems(look: Mapping[str, Any]) -> list[str]:
     return out
 
 
+def _whole_count(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def look_shape_problems(look: Mapping[str, Any]) -> list[str]:
+    """What is wrong with *look*'s shape, before any of its numbers is
+    read: ``decided`` a JSON boolean, ``model``, ``revision`` and
+    ``routing_digest`` strings, and each style's counts whole numbers. A
+    string "false" read as decided and released suggestions (the Guide
+    review, M5). Pure."""
+    out = []
+    if not isinstance(look.get("decided"), bool):
+        out.append("decided is not a JSON boolean")
+    for key in ("model", "revision", "routing_digest"):
+        if not isinstance(look.get(key), str) or not look.get(key):
+            out.append(f"{key} is not a string")
+    styles = look.get("styles")
+    if not isinstance(styles, Mapping):
+        return [*out, "styles is not an object"]
+    for style in STYLES:
+        row = styles.get(style)
+        if not isinstance(row, Mapping):
+            out.append(f"{style}: not an object")
+            continue
+        out += [f"{style}: {key} is not a whole number" for key in ("in_scope", "right", "wrong", "off", "abstained")
+                if not _whole_count(row.get(key))]
+    return out
+
+
 def suggestions_on(model: str, revision: str = "", *, recorded: Iterable[Mapping[str, Any]] | None = None,
                    digest: str | None = None) -> bool:
     """Whether typed-question suggestions are released for *model* at
-    *revision* (empty: Kazma's pin): the newest decided look for them
-    passed every target and measured :func:`routing_digest`. The only
-    switch for suggestions (``tests/test_guide_release_gate.py``)."""
+    *revision* (empty: Kazma's pin): the newest decided look for them is
+    whole (:func:`look_shape_problems`), passed every target and measured
+    :func:`routing_digest`. A look for them of any other shape keeps
+    suggestions off. The only switch for suggestions
+    (``tests/test_guide_release_gate.py``)."""
     from kazma_core.memory.embedder import DEFAULT_MODEL, DEFAULT_MODEL_REVISION, LIGHT_MODEL, LIGHT_MODEL_REVISION
 
     pins = {DEFAULT_MODEL: DEFAULT_MODEL_REVISION, LIGHT_MODEL: LIGHT_MODEL_REVISION}
@@ -164,12 +202,15 @@ def suggestions_on(model: str, revision: str = "", *, recorded: Iterable[Mapping
     revision = revision or pins[model]
     if revision != pins[model]:
         return False
-    decided = [row for row in (looks() if recorded is None else recorded)
-               if row.get("decided") and row.get("model") == model and row.get("revision") == revision]
+    theirs = [row for row in (looks() if recorded is None else recorded)
+              if isinstance(row, Mapping) and row.get("model") == model]
+    if any(look_shape_problems(row) for row in theirs):
+        return False
+    decided = [row for row in theirs if row["decided"] is True and row["revision"] == revision]
     if not decided:
         return False
     latest = decided[-1]
-    if latest.get("routing_digest") != (digest or routing_digest()):
+    if latest["routing_digest"] != (digest or routing_digest()):
         return False
     return not look_problems(latest)
 

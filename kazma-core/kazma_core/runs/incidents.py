@@ -187,8 +187,31 @@ class IncidentStore:
             conn.close()
 
     def _read(self, sql: str, args: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
+        from kazma_core.diagnostic_scope import writes_suppressed
+
+        if writes_suppressed():
+            return self._read_untouched(sql, args)
         conn = self._connect()
         try:
+            return [_row(r) for r in conn.execute(sql, args).fetchall()]
+        finally:
+            conn.close()
+
+    def _read_untouched(self, sql: str, args: tuple[Any, ...]) -> list[dict[str, Any]]:
+        """A read inside a read-only diagnostic (the Kazma Guide's Help, a
+        health check): no file is created and no schema is changed -- a
+        Help read created this database (the Guide review, M1). No file, or
+        no table yet, is no incident; an older file without a newer column
+        raises, and the reader says it could not tell."""
+        from kazma_core.db.sqlite_session import connect_read_only
+
+        if not Path(self.path).is_file():
+            return []
+        conn = connect_read_only(self.path, check_same_thread=False, isolation_level=None)
+        try:
+            conn.row_factory = sqlite3.Row
+            if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'run_incidents'").fetchone():
+                return []
             return [_row(r) for r in conn.execute(sql, args).fetchall()]
         finally:
             conn.close()

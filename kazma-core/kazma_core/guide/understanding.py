@@ -16,13 +16,18 @@ reason                  answered by                                 what turns i
 ``memory_off``          ``memory.config.memory_enabled()``          memory on
 ``embedder_failing``    ``embedder_readiness()`` (breaker open)     it recovers
 ``not_downloaded``      ``local_model_downloaded(model)``           the model's part
+``unavailable``         any of these could not be read in time      asking again
 ``warming``             the example vectors are being encoded       a few seconds
 ``busy`` / ``slow``     two questions encoding / past the deadline  asking again
 ======================  ==========================================  ===================
 
 A hosted embedder would send Help questions off the machine and is
-unmeasured: never used. Only after every condition holds is
-``get_embedder()`` asked for the embedder and its ``encode`` called.
+unmeasured: never used. The settings do not decide it alone: the INSTANCE
+a question would be encoded with must be Kazma's own local one, at Light's
+or Standard's pin, loaded or on disk (:func:`_instance_problem`) -- asked of
+the instance this process already holds, and again of the one
+``get_embedder()`` gives, before its ``encode`` is called (a hosted
+embedder kept running after the settings changed, the Guide review, H3).
 
 The examples' vectors are encoded once per embedder instance
 (``vector_store_global.embedder_identity``) and kept in memory (about 1 MB
@@ -33,13 +38,17 @@ waits on it.
 A Help question is not a memory: it is never stored, never sent to recall
 and never logged. The log carries the topic id, the decision and the
 evidence, at DEBUG. A token-shaped question (``token_shapes.has_token``) is
-refused before anything sees it: it is not embedded, logged or echoed.
+refused before anything sees it: it is not embedded, logged or echoed. A
+failure of the model is caught where the Guide asks and named by its type
+only -- a library's message may quote what it was given -- and the menu
+answers (the Guide review, H4).
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 import threading
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -47,11 +56,12 @@ from typing import Any
 
 from kazma_core.guide.router import Decision, ExampleSet, decide, topic_scores
 from kazma_core.guide.topics import THRESHOLDS, examples
-from kazma_core.memory.meaning_match import bounded_question, embedder_problem
+from kazma_core.memory.meaning_match import bounded_question
 
 __all__ = [
     "DEADLINE_S",
     "QUESTION_MAX_CHARS",
+    "READINESS_DEADLINE_S",
     "Understood",
     "guard",
     "model_state",
@@ -67,6 +77,15 @@ QUESTION_MAX_CHARS = 1000
 DEADLINE_S = 2.0
 #: Questions encoded at once; past this the menu answers (``busy``).
 _IN_FLIGHT = 2
+#: How long the menu waits to learn whether typed questions are understood
+#: (``guide.menu_reason``); past it the menu opens, saying it could not tell.
+READINESS_DEADLINE_S = 1.0
+
+#: What reading Kazma's state or using the memory model may raise: a
+#: settings outage, a missing file, a model library's own error. Caught where
+#: the Guide asks, by type: the menu answers and the log names the type only.
+_FAILURES = (OSError, RuntimeError, ValueError, TypeError, LookupError, AttributeError, ArithmeticError,
+             ImportError, MemoryError, AssertionError, sqlite3.Error)
 
 
 @dataclass(frozen=True)
@@ -100,11 +119,52 @@ def guard(question: str) -> str:
     return ""
 
 
+def _pins() -> dict[str, str]:
+    """Kazma's pinned revision of each memory model it ships."""
+    from kazma_core.memory import embedder as emb
+
+    return {emb.DEFAULT_MODEL: emb.DEFAULT_MODEL_REVISION, emb.LIGHT_MODEL: emb.LIGHT_MODEL_REVISION}
+
+
+def _instance_problem(embedder: Any, model: str = "") -> str:
+    """Why *embedder* -- the instance a Help question would be encoded with
+    -- may not be used for it, or "". A hosted one (``hosted``) or any kind
+    but Kazma's own local one, a model or revision other than Light's or
+    Standard's pin, or another model than *model* the check before it chose
+    (``unmeasured_model``), a model neither loaded nor on disk, so its first
+    encode would download it (``not_downloaded``). The one decision, asked
+    before the examples are encoded and before a question is. Reads the
+    model cache on disk; loads nothing."""
+    from kazma_core.memory import embedder as emb
+
+    if isinstance(embedder, emb.OpenAICompatibleEmbedder):
+        return "hosted"
+    if not isinstance(embedder, emb.LocalSentenceTransformerEmbedder):
+        return "unmeasured_model"
+    pins = _pins()
+    name = embedder.model_name
+    if name not in pins or embedder.revision != pins[name] or (model and name != model):
+        return "unmeasured_model"
+    if not embedder.loaded and not emb.local_model_downloaded(name):
+        return "not_downloaded"
+    return ""
+
+
 def model_state() -> tuple[str, str]:
     """``(model, "")`` when the memory model may be used for Help now, else
-    ``("", reason)``. Reads settings and, for a model not loaded yet, the
-    model cache on disk; builds no embedder, encodes nothing and never
-    downloads. Blocking."""
+    ``("", reason)``. Reads settings, the instance this process holds and,
+    for a model not loaded yet, the model cache on disk; builds no
+    embedder, encodes nothing and never downloads. A state that cannot be
+    read is ``unavailable``: the menu answers. Blocking."""
+    try:
+        return _model_state()
+    except _FAILURES as exc:
+        logger.warning("[guide] whether typed Help questions can be understood could not be read (%s): "
+                       "the menu answers", type(exc).__name__)
+        return "", "unavailable"
+
+
+def _model_state() -> tuple[str, str]:
     from kazma_core.guide.release import suggestions_on
     from kazma_core.memory import embedder as emb
     from kazma_core.memory.config import memory_enabled
@@ -112,21 +172,28 @@ def model_state() -> tuple[str, str]:
     config = emb.get_embedding_config()
     if str(config.get("provider") or "").strip().lower() not in ("local", ""):
         return "", "hosted"
-    status = emb.get_embedder_status()
-    running = str((status.get("active") or {}).get("model") or "")
-    model = running or emb.get_embedding_model_name()
-    pins = {emb.DEFAULT_MODEL: emb.DEFAULT_MODEL_REVISION, emb.LIGHT_MODEL: emb.LIGHT_MODEL_REVISION}
-    revision = str(config.get("revision") or "").strip()
-    if model not in pins or (not running and revision and revision != pins[model]):
-        return "", "unmeasured_model"
-    if not suggestions_on(model):
+    pins = _pins()
+    held = emb.held_embedder()
+    if held is not None:
+        # The instance a question would be encoded with decides, not the
+        # saved settings: a switch waits for a restart, and a hosted
+        # embedder keeps running after a save (the Guide review, H3).
+        why = _instance_problem(held)
+        if why and why != "not_downloaded":
+            return "", why
+        model, revision = held.model_name, str(held.revision or "")
+    else:
+        model = emb.get_embedding_model_name()
+        revision = str(config.get("revision") or "").strip() or pins.get(model, "")
+        if model not in pins or revision != pins[model]:
+            return "", "unmeasured_model"
+    if not suggestions_on(model, revision):
         return "", "not_released"
     if not memory_enabled():
         return "", "memory_off"
-    readiness = emb.embedder_readiness()
-    if readiness.get("state") in ("open", "unknown"):
-        return "", "embedder_failing"
-    if readiness.get("state") == "not_loaded" and not emb.local_model_downloaded(model):
+    if emb.embedder_readiness().get("state") not in ("loaded", "not_loaded"):
+        return "", "embedder_failing"  # its breaker is open, or cannot say
+    if not (held is not None and held.loaded) and not emb.local_model_downloaded(model):
         return "", "not_downloaded"
     return model, ""
 
@@ -182,25 +249,31 @@ def _encode_all(embedder: Any, texts: list[str]) -> list[list[float]]:
 
 def _warm_examples(embedder: Any, identity: str, rows: Iterable[Mapping[str, str]] | None = None) -> bool:
     """Encode every example with *embedder* and keep the vectors for
-    *identity*. True when they are ready. Blocking (seconds on a CPU)."""
-    rows = list(examples() if rows is None else rows)
-    texts = [r["text"] for r in rows]
+    *identity*. True when they are ready. The claim on *identity* is
+    released whatever happens, so the next question may try again.
+    Blocking (seconds on a CPU)."""
+    vectors: ExampleSet | None = None
     try:
-        vectors = _encode_all(embedder, texts)
-    except (RuntimeError, ValueError, OSError, MemoryError) as exc:
-        logger.warning("[guide] the examples could not be encoded (%s): the Help menu answers until they are",
-                       type(exc).__name__)
-        _VECTORS.finish(identity, None)
-        return False
-    if len(vectors) != len(texts) or any(not v for v in vectors):
-        logger.warning("[guide] the examples could not be encoded (%s): the Help menu answers until they are",
-                       embedder_problem(embedder))
-        _VECTORS.finish(identity, None)
-        return False
-    by_topic: dict[str, list[list[float]]] = {}
-    for row, vec in zip(rows, vectors):
-        by_topic.setdefault(row["topic"], []).append(vec)
-    _VECTORS.finish(identity, ExampleSet(by_topic))
+        rows = list(examples() if rows is None else rows)
+        texts = [r["text"] for r in rows]
+        try:
+            encoded = _encode_all(embedder, texts)
+        except _FAILURES as exc:
+            logger.warning("[guide] the examples could not be encoded (%s): the Help menu answers until they are",
+                           type(exc).__name__)
+            return False
+        if len(encoded) != len(texts) or any(not v for v in encoded):
+            logger.warning("[guide] the examples could not be encoded (the memory model gave no vector): the Help "
+                           "menu answers until they are")
+            return False
+        by_topic: dict[str, list[list[float]]] = {}
+        for row, vec in zip(rows, encoded):
+            by_topic.setdefault(row["topic"], []).append(vec)
+        vectors = ExampleSet(by_topic)
+    finally:
+        # A failure, an unexpected error or a cancel left the claim held,
+        # and no question could start the encoding again (the Guide review, M4).
+        _VECTORS.finish(identity, vectors)
     logger.info("[guide] %d examples encoded for typed Help questions", len(texts))
     return True
 
@@ -217,12 +290,27 @@ def understand(question: str, *, warm_inline: bool = False) -> tuple[Understood,
     model, why = model_state()
     if why:
         return _menu(why), None
+    try:
+        return _understood(question, model, warm_inline=warm_inline)
+    except _FAILURES as exc:
+        # Never the exception's words: a model library's message may quote
+        # the question, and an error escaping here reached the server's
+        # error log whole (the Guide review, H4).
+        logger.warning("[guide] the memory model failed on a Help question (%s): the menu answers",
+                       type(exc).__name__)
+        return _menu("embedder_failing", model), None
+
+
+def _understood(question: str, model: str, *, warm_inline: bool) -> tuple[Understood, Any]:
     from kazma_core.memory.embedder import get_embedder
     from kazma_core.memory.vector_store_global import embedder_identity
 
     embedder = get_embedder()
     if embedder is None:
         return _menu("embedder_failing"), None
+    why = _instance_problem(embedder, model)
+    if why:
+        return _menu(why), None
     identity = embedder_identity(embedder)
     vectors = _VECTORS.get(identity)
     if vectors is None:
@@ -238,7 +326,7 @@ def understand(question: str, *, warm_inline: bool = False) -> tuple[Understood,
     finally:
         _in_flight.release()
     if not vec:
-        logger.warning("[guide] a Help question could not be encoded: %s", embedder_problem(embedder))
+        logger.warning("[guide] a Help question could not be encoded: the memory model gave no vector")
         return _menu("embedder_failing", model), None
     decision = decide(topic_scores(vec, vectors), THRESHOLDS[model])
     logger.debug("[guide] %s %s (evidence %.3f, margin %.3f)", decision.kind, decision.topic or decision.best,

@@ -151,17 +151,40 @@ def _advisories(language: str) -> list[Problem]:
     return out
 
 
+def _observer_problems(observer: dict[str, Any]) -> list[Problem]:
+    open_ones = [i for i in observer.get("incidents_7d") or [] if isinstance(i, dict) and not i.get("ended_at")]
+    return [Problem(_pid("observer", i.get("id") or i.get("started_at")), "observer",
+                    str(i.get("title") or i.get("condition") or ""), str(i.get("detail") or ""),
+                    i.get("started_at"), "/settings?tab=alerts", "critical")
+            for i in open_ones]
+
+
 def _observer(language: str) -> list[Problem]:
     from kazma_core.observability.outside_watch import outside_status
 
     observer = (outside_status().get("observer") or {})
     if not observer.get("ok"):
         return []
-    open_ones = [i for i in observer.get("incidents_7d") or [] if isinstance(i, dict) and not i.get("ended_at")]
-    return [Problem(_pid("observer", i.get("id") or i.get("started_at")), "observer",
-                    str(i.get("title") or i.get("condition") or ""), str(i.get("detail") or ""),
-                    i.get("started_at"), "/settings?tab=alerts", "critical")
-            for i in open_ones]
+    return _observer_problems(observer)
+
+
+class _SourceNotRead(RuntimeError):
+    """A passive read of a source has nothing it may use (:func:`open_problems`
+    with ``passive``): the source is named unread, never "none"."""
+
+
+def _observer_held(language: str) -> list[Problem]:
+    """:func:`_observer` from what this process last read of the observer:
+    never a request. A paired observer with no fresh, readable summary held
+    is not read (a 503 read as "nothing open", the Guide review, H5)."""
+    from kazma_core.observability.outside_watch import held_summary
+
+    observer = held_summary()
+    if observer is None:
+        return []
+    if observer.get("ok") is not True:
+        raise _SourceNotRead(f"the observer's last summary is {observer.get('error') or 'not usable'}")
+    return _observer_problems(observer)
 
 
 def _integrity(language: str) -> list[Problem]:
@@ -274,6 +297,9 @@ def _document_dead_letters(language: str) -> list[Problem]:
 
 _SOURCES = (_alerts, _incidents, _acquisition, _requirements, _advisories, _observer, _second_lock,
             _malware_scanner, _document_dead_letters, _integrity)
+#: A passive read's stand-ins (``open_problems(passive=True)``): what reaches
+#: out of the machine reads what this process already holds instead.
+_PASSIVE = {_observer: _observer_held}
 #: The install's own problems: the admin's only once Spaces is enforced
 #: (S1-32). The incidents and acquisition alerts keep to their space.
 _INSTALL_SOURCES = (_alerts, _requirements, _advisories, _observer, _second_lock, _malware_scanner, _integrity)
@@ -287,10 +313,13 @@ def _seen() -> dict[str, dict[str, Any]]:
 
 
 def open_problems(language: str = "en", *, now: float | None = None, include_hidden: bool = False,
-                  sources: tuple | None = None) -> dict[str, Any]:
+                  sources: tuple | None = None, passive: bool = False) -> dict[str, Any]:
     """``{"problems": [...], "hidden": n, "unreadable": [source...]}``: every open
     problem, newest first, without the acknowledged and snoozed ones (unless
     *include_hidden*). A source that cannot be read is named, never "none".
+    *passive*: nothing reaches out of the machine (:data:`_PASSIVE`: the
+    observer's last summary, never a request) -- the Kazma Guide's Help, run
+    inside a read-only diagnostic, where no store is created either.
     Blocking (stores, files, the observer): call it from a thread."""
     now = time.time() if now is None else now
     sources = _SOURCES if sources is None else sources
@@ -301,8 +330,9 @@ def open_problems(language: str = "en", *, now: float | None = None, include_hid
     found: list[Problem] = []
     unreadable: list[str] = []
     for source in sources:
+        read = _PASSIVE.get(source, source) if passive else source
         try:
-            found.extend(source(language))
+            found.extend(read(language))
         except (OSError, RuntimeError, ValueError, KeyError, TypeError, ImportError, sqlite3.Error) as exc:
             unreadable.append(source.__name__.lstrip("_"))
             logger.warning("[problems] %s could not be read: %s", source.__name__, exc)

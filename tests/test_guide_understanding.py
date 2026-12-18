@@ -12,6 +12,13 @@ answers. The question is never logged.
 
 Negative controls: an embedder that would download, and a hosted
 configuration, fail the test if they are reached.
+
+The Kazma Guide review of 2026-12-18 found the cases below its marker
+failing at 2fb0491fa: the instance that encodes decides (a hosted one still
+running after a save, another revision, a model neither loaded nor on
+disk), a model's error never reaches the log, the example encoding can
+start again after a failure, and the menu never waits on what it opens
+without.
 """
 
 from __future__ import annotations
@@ -31,17 +38,17 @@ from kazma_core.memory import embedder as emb
 STANDARD, LIGHT = emb.DEFAULT_MODEL, emb.LIGHT_MODEL
 
 
-class _Embedder:
-    """A model where each topic's examples point along one axis; a question
-    naming a topic's word points along it too. Counts its calls."""
+class _Embedder(emb.LocalSentenceTransformerEmbedder):
+    """Kazma's local embedder, its model loaded (a stand-in: no model file
+    is read): each topic's examples point along one axis; a question naming
+    a topic's word points along it too. Counts its calls."""
 
     def __init__(self, model: str = STANDARD, *, slow_s: float = 0.0) -> None:
-        self.model_name = model
-        self.dim = 8
+        super().__init__(model, 8, allow_download=False)
+        self._model = object()  # loaded: encode below never reaches a real model
         self.calls = 0
         self.batches = 0
         self.slow_s = slow_s
-        self.breaker = None
 
     def _vec(self, text: str) -> list[float]:
         lowered = text.lower()
@@ -78,6 +85,8 @@ class _World:
         self.embedder = embedder or _Embedder()
         self.provider, self.model, self.revision = "local", STANDARD, ""
         self.running: str | None = None
+        #: The embedder this process already holds (None: not built yet).
+        self.held: object | None = None
         self.memory_on, self.released, self.on_disk = True, True, True
         self.readiness = "loaded"
         self.get_embedder_calls = 0
@@ -92,8 +101,7 @@ class _World:
 
         monkeypatch.setattr(emb, "get_embedding_config", lambda: {"provider": world.provider, "model": world.model,
                                                                   "revision": world.revision})
-        monkeypatch.setattr(emb, "get_embedder_status", lambda: {
-            "config": {}, "active": {"model": world.running} if world.running else None})
+        monkeypatch.setattr(emb, "held_embedder", lambda: world.held)
         monkeypatch.setattr(emb, "get_embedding_model_name", lambda: world.running or world.model)
         monkeypatch.setattr(emb, "embedder_readiness", lambda: {"state": world.readiness})
         monkeypatch.setattr(emb, "local_model_downloaded", lambda model=STANDARD: world.on_disk)
@@ -146,6 +154,7 @@ def test_a_hosted_embedder_is_never_reached(world) -> None:
 
 
 def test_the_running_model_decides_when_a_switch_waits_for_a_restart(world) -> None:
+    world.embedder = world.held = _Embedder(LIGHT)
     world.running, world.model = LIGHT, "intfloat/multilingual-e5-large"
     understood, _ = und.understand("how do I change the port?", warm_inline=True)
     assert understood.model == LIGHT
@@ -243,3 +252,206 @@ def test_the_shipped_models_have_thresholds() -> None:
 def test_the_deadline_and_the_question_limit_are_the_plans() -> None:
     assert und.DEADLINE_S == 2.0 and und.QUESTION_MAX_CHARS == 1000
     assert isinstance(und._in_flight, type(threading.BoundedSemaphore(2)))
+
+
+# ── the Guide review (2026-12-18) ────────────────────────────────────────
+
+QUESTION = "Where is the private apricot canary?"
+
+
+def rendered_log(caplog) -> str:
+    """The captured records as Kazma's own log writes them (masked, one line)."""
+    import copy
+
+    from kazma_core.logging_config import _one_record
+
+    rows = []
+    for original in caplog.records:
+        record = copy.copy(original)
+        _one_record(record)
+        rows.append(record.getMessage() + (record.exc_text or ""))
+    return "\n".join(rows)
+
+
+def released_embedder(monkeypatch, embedder=None):
+    """A released install: a passing decided look for Standard, the saved
+    memory model local, memory on, no example vectors yet, and *embedder*
+    (Kazma's local one, not loaded, by default) the one this process holds."""
+    from kazma_core.guide import release
+
+    from tests.test_guide_release_gate import _look
+
+    monkeypatch.setattr(release, "looks", lambda path=None: (_look(),))
+    monkeypatch.setattr(emb, "get_embedding_config", lambda: {"provider": "local", "model": emb.DEFAULT_MODEL})
+    monkeypatch.setattr(memory_config, "memory_enabled", lambda cfg=None: True)
+    monkeypatch.setattr(und, "_VECTORS", und._ExampleVectors())
+    held = embedder if embedder is not None else emb.LocalSentenceTransformerEmbedder()
+    monkeypatch.setattr(emb, "_embedder", held)
+    return held
+
+
+def warm(embedder) -> None:
+    """*embedder*'s example vectors, ready (one topic)."""
+    from kazma_core.guide.router import ExampleSet
+
+    und._VECTORS.finish(_identity(embedder), ExampleSet({"memory.forget": [[1.0, 0.0]]}))
+
+
+def _remote(sent: list):
+    """Kazma's hosted embedder with Standard's name, its HTTP client a
+    stand-in that records what it was given (nothing leaves the test)."""
+    from types import SimpleNamespace
+
+    remote = emb.OpenAICompatibleEmbedder("https://invalid.invalid", "standin", emb.DEFAULT_MODEL, 2)
+
+    def post(path, json):
+        sent.append(json["input"])
+        count = 1 if isinstance(sent[-1], str) else len(sent[-1])
+        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"data": [{"embedding": [1, 0]}] * count})
+
+    remote._client = SimpleNamespace(post=post)
+    return remote
+
+
+def test_a_hosted_embedder_still_running_never_gets_the_question(monkeypatch) -> None:
+    """H3: the saved settings said local, a hosted embedder with Standard's
+    name kept running, and its client received the question."""
+    sent: list = []
+    released_embedder(monkeypatch, _remote(sent))
+    understood, _ = und.understand(QUESTION, warm_inline=True)
+    assert understood.decision.reason == "hosted" and sent == []
+
+
+def test_a_hosted_embedder_given_at_use_is_refused_before_it_encodes(monkeypatch) -> None:
+    """The check made at use: the settings and the held instance passed,
+    and ``get_embedder()`` gave a hosted one (a change between the two)."""
+    sent: list = []
+    released_embedder(monkeypatch, None)
+    monkeypatch.setattr(emb, "_embedder", None)
+    monkeypatch.setattr(emb, "local_model_downloaded", lambda model=None: True)
+    monkeypatch.setattr(emb, "get_embedder", lambda: _remote(sent))
+    understood, to_warm = und.understand(QUESTION, warm_inline=True)
+    assert (understood.decision.reason, to_warm, sent) == ("hosted", None, [])
+    # Control: Kazma's own local instance is used.
+    monkeypatch.setattr(emb, "get_embedder", lambda: _Embedder())
+    assert und.understand("forget this", warm_inline=True)[0].decision.reason != "hosted"
+
+
+def test_a_running_local_model_at_another_revision_is_unmeasured(monkeypatch) -> None:
+    released_embedder(monkeypatch, emb.LocalSentenceTransformerEmbedder(revision="other-revision"))
+    assert und.model_state() == ("", "unmeasured_model")
+    released_embedder(monkeypatch, emb.LocalSentenceTransformerEmbedder())
+    monkeypatch.setattr(emb, "local_model_downloaded", lambda model=None: True)
+    assert und.model_state() == (emb.DEFAULT_MODEL, ""), "control: the pinned revision"
+
+
+def test_a_model_neither_loaded_nor_on_disk_is_not_downloaded(monkeypatch) -> None:
+    held = released_embedder(monkeypatch)
+    assert held._model is None and held._allow_download, "its first encode would download it"
+    monkeypatch.setattr(emb, "local_model_downloaded", lambda model=None: False)
+    assert und.model_state() == ("", "not_downloaded")
+
+
+def test_a_model_error_never_logs_the_question(monkeypatch, caplog) -> None:
+    """H4: the embedder logged its library's message, which quoted the
+    question, and the Guide logged it again from the breaker."""
+    from types import SimpleNamespace
+
+    caplog.set_level(1)
+    held = released_embedder(monkeypatch)
+
+    def reject(text, **_kw):
+        raise ValueError("invalid input " + text)
+
+    held._model = SimpleNamespace(encode=reject)
+    warm(held)
+    assert und.understand(QUESTION)[0].decision.reason == "embedder_failing"
+    shown = rendered_log(caplog)
+    assert QUESTION not in shown and "ValueError" in shown, "the type is said, never the words"
+    assert QUESTION not in str(held.breaker.state()["last_error"])
+
+
+def test_an_error_of_any_kind_from_the_model_gives_the_menu(monkeypatch, caplog) -> None:
+    from types import SimpleNamespace
+
+    caplog.set_level(1)
+    held = released_embedder(monkeypatch)
+    warm(held)
+    for error in (TypeError, AttributeError, KeyError, RuntimeError):
+        def reject(text, _error=error, **_kw):
+            raise _error("bad text " + text)
+
+        held._model = SimpleNamespace(encode=reject)
+        held.breaker.success()
+        assert und.understand(QUESTION)[0].decision.reason == "embedder_failing", error
+    assert QUESTION not in rendered_log(caplog)
+
+
+def test_the_examples_can_be_encoded_again_after_a_failure(monkeypatch) -> None:
+    """M4: a TypeError while encoding the examples left the claim held, and
+    no question could start the encoding again."""
+    from unittest.mock import Mock
+
+    held = released_embedder(monkeypatch)
+    held.encode_batch = Mock(side_effect=TypeError("batch unsupported"))
+    key = _identity(held)
+    assert und._VECTORS.claim(key)
+    assert und._warm_examples(held, key) is False
+    assert und._VECTORS.claim(key), "the next call may try again"
+
+
+async def test_the_menu_never_waits_on_a_slow_state(monkeypatch) -> None:
+    """M4: a 2.45 s status read made the menu wait 2.45 s."""
+    from kazma_core import guide
+
+    def slow():
+        time.sleep(2.45)
+        return "", "memory_off"
+
+    monkeypatch.setattr(guide, "model_state", slow)
+    start = time.perf_counter()
+    reason = await guide.menu_reason()
+    assert reason == "unavailable" and time.perf_counter() - start < 2.2
+    assert und.READINESS_DEADLINE_S < und.DEADLINE_S
+
+
+def test_a_state_that_cannot_be_read_gives_the_menu(monkeypatch) -> None:
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(emb, "get_embedding_config", Mock(side_effect=OSError("settings unavailable")))
+    assert und.model_state() == ("", "unavailable")
+    assert und.understand(QUESTION)[0].decision.reason == "unavailable"
+
+
+async def test_two_at_once_a_cancel_and_the_deadline(monkeypatch) -> None:
+    held = released_embedder(monkeypatch)
+    held._model = object()  # loaded (a stand-in: encode is replaced below)
+    main = threading.get_ident()
+    release_threads = threading.Event()
+    entered = []
+
+    def blocked(text):
+        entered.append(threading.get_ident())
+        release_threads.wait(5)
+        return [1, 0]
+
+    held.encode = blocked
+    warm(held)
+    start = time.perf_counter()
+    first = asyncio.create_task(und.understand_async(QUESTION))
+    second = asyncio.create_task(und.understand_async(QUESTION))
+    try:
+        for _ in range(150):
+            if len(entered) >= 2:
+                break
+            await asyncio.sleep(.005)
+        assert len(entered) == 2 and main not in entered
+        second.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await second
+        assert (await und.understand_async(QUESTION)).decision.reason == "busy"
+        assert (await first).decision.reason == "slow"
+        assert 1.9 < time.perf_counter() - start < 2.9
+        assert (await und.understand_async(QUESTION)).decision.reason == "busy"
+    finally:
+        release_threads.set()

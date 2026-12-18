@@ -444,6 +444,17 @@ class LocalSentenceTransformerEmbedder:
         """The model this embedder loads (its vectors are this model's)."""
         return self._model_name
 
+    @property
+    def revision(self) -> str | None:
+        """The revision it loads (Kazma's pin of a model it ships, unless
+        another was configured)."""
+        return self._revision
+
+    @property
+    def loaded(self) -> bool:
+        """Whether its model is in memory (else its first encode loads it)."""
+        return self._model is not None
+
     def encode(self, text: str) -> list[float]:
         short = len(text) <= _SHORT_TEXT_CHARS
         if short:
@@ -460,8 +471,11 @@ class LocalSentenceTransformerEmbedder:
         try:
             emb = model.encode(text, convert_to_numpy=False)
         except (RuntimeError, ValueError, OSError, MemoryError) as exc:
-            period = self.breaker.failure(f"encode failed: {exc}")
-            logger.warning("[Embedder:local] encode failed: %s; next try in %.0f s", exc, period)
+            # Its type only: a library's message may quote the text it was
+            # given -- a memory, a Help question (the Guide review, H4) --
+            # and the breaker's last error is shown and logged again.
+            period = self.breaker.failure(f"encode failed: {type(exc).__name__}")
+            logger.warning("[Embedder:local] encode failed: %s; next try in %.0f s", type(exc).__name__, period)
             return []
         self.breaker.success()
         if isinstance(emb, list):

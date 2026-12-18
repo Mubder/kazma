@@ -1,7 +1,8 @@
 """The Kazma Guide's checks: adapters over the read-only checks Kazma already has.
 
 Each check calls an existing function -- ``setup_api.compute_setup_status``,
-``install_components.install_overview``, ``system_deps.check_one``,
+``install_components.install_overview``, the system record
+``system_deps.record_system`` keeps, ``host_programs.find``,
 ``open_problems.open_problems``, ``GatewayManager.connection_report``,
 ``embedder.embedder_readiness``, ``health.check_database``,
 ``install_requirements.unmet_requirements`` and their kin -- and turns its
@@ -13,18 +14,28 @@ source has no field for a fact, the result is ``DIAGNOSIS_INCONCLUSIVE`` or
 
 Every check runs inside ``read_only_diagnostic``: a write it attempts is
 refused at the store chokepoint and the check reads inconclusive, never
-OK. A check runs no network probe: the Test buttons (provider, chat app,
-local servers) run only after the person's click, in their existing
-routes, and :func:`connector_test_results`, :func:`provider_test_result`
-and :func:`local_servers_result` read those routes' answers.
+OK. A check is local and passive: it sends nothing out of the machine
+(the open problems are read ``passive``: the observer's last summary,
+never a request), creates no file or database, and starts no program --
+Tesseract and Docker are judged by what the last install or system setup
+recorded (``system_deps.record_system``) and by the files on disk. The
+Test buttons (provider, chat app, local servers) run only after the
+person's click, in their existing routes, and
+:func:`connector_test_results`, :func:`provider_test_result` and
+:func:`local_servers_result` read those routes' answers.
+``tests/test_guide_checks.py`` runs every check watching for a launch, a
+connection and a write (the Guide review, H5, M1, M2).
 
-Spaces (§70): install checks are the admin's (``Topic.audience``); open
-problems are each person's own. With Spaces enforced and no space bound,
+An OK needs positive evidence: a field missing, of another type, or
+contradicting another reads ``DIAGNOSIS_INCONCLUSIVE`` (the review, M3).
+
+Every check is the admin's (:func:`run_checks`): anyone else reads the
+topic's explanation. Spaces (§70): with Spaces enforced and no space bound,
 a space-scoped check does not run (``NOT_RUN``): nothing falls back to the
 owner's tenant.
 
-Blocking (settings, files, a subprocess for OCR and Docker): call
-:func:`run_checks` from a thread (``guide.open_topic`` does).
+Blocking (settings, files): call :func:`run_checks` from a thread
+(``guide.open_topic`` does).
 """
 
 from __future__ import annotations
@@ -89,13 +100,11 @@ class CheckResult:
 class CheckContext:
     """What a check may read beyond Kazma's own functions. ``gateway``: the
     running chat-app manager (``GatewayManager``; None: no chat-app check
-    runs). ``registry``: the model registry (None: Kazma's). ``platform``:
-    ``postgres_service.Platform`` (None: this machine's)."""
+    runs). ``registry``: the model registry (None: Kazma's)."""
 
     language: str = "en"
     gateway: Any = None
     registry: Any = None
-    platform: Any = None
 
 
 def _result(name: str, code: str, status: str, **slots: Any) -> CheckResult:
@@ -144,9 +153,17 @@ def _missing_parts(name: str, ctx: CheckContext) -> CheckResult:
     overview = _install_overview()
     if overview.get("mode") is None:
         return _result(name, "NO_INSTALL_RECORD", "info")
-    missing = [str(p) for p in overview.get("not_in_place") or []]
+    parts = overview.get("parts")
+    if not isinstance(parts, list) or not all(isinstance(p, Mapping) for p in parts):
+        return _inconclusive(name)
+    chosen = [p for p in parts if p.get("chosen") is True]
+    missing = [str(p.get("id")) for p in chosen if p.get("ok") is False]
     if missing:
         return _result(name, "PART_NOT_IN_PLACE", "problem", parts=[Word(f"guide.part.{p}") for p in missing])
+    # Every chosen part has a recorded outcome: one the record says nothing
+    # about is not "in place" (the Guide review, M3).
+    if not chosen or any(p.get("ok") is not True for p in chosen):
+        return _inconclusive(name)
     return _result(name, "ALL_IN_PLACE", "ok")
 
 
@@ -189,15 +206,15 @@ def _meaning_search(name: str, ctx: CheckContext) -> CheckResult:
     if switch:
         return _result(name, "SWITCH_WAITS_FOR_RESTART", "problem", running=_profile_word(switch["running"]),
                        saved=_profile_word(switch["saved"]))
-    readiness = emb.embedder_readiness()
-    if readiness.get("state") == "open":
+    state = emb.embedder_readiness().get("state")
+    if state == "open":
         return _result(name, "EMBEDDER_FAILING", "problem")
-    if readiness.get("state") == "unknown":
-        return _inconclusive(name)
+    if state not in ("loaded", "not_loaded"):
+        return _inconclusive(name)  # "unknown", or a state this check does not know
     config = emb.get_embedding_config()
     local = str(config.get("provider") or "").strip().lower() in ("local", "")
     model = emb.get_embedding_model_name()
-    if readiness.get("state") == "not_loaded" and local and not emb.local_model_downloaded(model):
+    if state == "not_loaded" and local and not emb.local_model_downloaded(model):
         return _result(name, "MODEL_NOT_DOWNLOADED", "problem", model=_profile_word(model))
     return _result(name, "READY", "ok", model=_profile_word(model))
 
@@ -232,15 +249,20 @@ def _chat_apps(name: str, ctx: CheckContext) -> CheckResult:
 def _open_problems(name: str, ctx: CheckContext) -> CheckResult:
     from kazma_core.observability.open_problems import open_problems
 
-    found = open_problems("ar" if ctx.language == "ar" else "en")
-    problems = list(found.get("problems") or [])
+    # Passive: the observer's last summary, never a request (the Guide
+    # review, H5); an unread source is named, never "none".
+    found = open_problems("ar" if ctx.language == "ar" else "en", passive=True)
+    problems = found.get("problems") if isinstance(found, Mapping) else None
+    unreadable = found.get("unreadable") if isinstance(found, Mapping) else None
+    if not isinstance(problems, list) or not isinstance(unreadable, list):
+        return _inconclusive(name)
     if problems:
         # Titles are the sources' own words: shown as data, in the answer's
         # language where the source gives it.
         return _result(name, "OPEN_PROBLEMS", "problem", count=len(problems),
-                       titles=[str(p.get("title") or "") for p in problems[:5]])
-    if found.get("unreadable"):
-        return _inconclusive(name, ", ".join(str(u) for u in found["unreadable"]))
+                       titles=[str(p.get("title") or "") if isinstance(p, Mapping) else "" for p in problems[:5]])
+    if unreadable:
+        return _inconclusive(name, ", ".join(str(u) for u in unreadable))
     return _result(name, "NONE_OPEN", "ok")
 
 
@@ -256,14 +278,6 @@ def _database(name: str, ctx: CheckContext) -> CheckResult:
     return _inconclusive(name)
 
 
-def _platform(ctx: CheckContext) -> Any:
-    if ctx.platform is not None:
-        return ctx.platform
-    from kazma_core.postgres_service import detect_platform
-
-    return detect_platform()
-
-
 def _part_chosen(part: str) -> bool | None:
     """Whether the recorded install chose *part* (None: no record)."""
     overview = _install_overview()
@@ -272,39 +286,69 @@ def _part_chosen(part: str) -> bool | None:
     return next((p.get("chosen") for p in overview.get("parts") or [] if p.get("id") == part), None)
 
 
-def _ocr(name: str, ctx: CheckContext) -> CheckResult:
-    from kazma_core.system_deps import check_one
+def _system_record(dep: str) -> Mapping[str, Any] | None:
+    """What the last install or ``kazma setup system`` found of *dep*
+    (``system_deps.record_system``: ``ok`` True, False or None, ``missing``),
+    or None when it recorded nothing usable. A recorded result, so a check
+    starts no program (the Guide review, M2). Reads the record file."""
+    from kazma_core.postgres_service import read_record
 
-    state = check_one("ocr", _platform(ctx))
-    if state.ok is True:
-        return _result(name, "OCR_READY", "ok")
-    if state.ok is None:
-        return _inconclusive(name)
-    missing = set(state.missing)
-    if "tesseract" in missing:
+    record = read_record()
+    system = record.get("system") if isinstance(record, Mapping) else None
+    row = system.get(dep) if isinstance(system, Mapping) else None
+    if not isinstance(row, Mapping) or "ok" not in row or row["ok"] not in (True, False, None):
+        return None
+    return row
+
+
+def _missing_of(row: Mapping[str, Any]) -> list[str] | None:
+    missing = row.get("missing")
+    return [str(m) for m in missing] if isinstance(missing, list) else None
+
+
+def _ocr(name: str, ctx: CheckContext) -> CheckResult:
+    from kazma_core import host_programs
+
+    # Whether Tesseract is on this computer is a look on disk (the PATH and
+    # its installer's folder); its languages, what the last setup found.
+    if host_programs.find("tesseract") is None:
         if _part_chosen("ocr") is False:
             return _result(name, "OCR_NOT_SELECTED", "problem")
         return _result(name, "OCR_NOT_INSTALLED", "problem")
+    found = _system_record("ocr")
+    if found is None or found["ok"] is None:
+        return _inconclusive(name)
+    if found["ok"] is True:
+        return _result(name, "OCR_READY", "ok")
+    missing = _missing_of(found) or []
     if "ara" in missing:
         return _result(name, "OCR_ARABIC_MISSING", "problem")
     if "eng" in missing:
         return _result(name, "OCR_ENGLISH_MISSING", "problem")
-    return _inconclusive(name)
+    return _inconclusive(name)  # it lacked Tesseract then, and Tesseract is here now
 
 
 def _private_search(name: str, ctx: CheckContext) -> CheckResult:
-    from kazma_core.system_deps import DOCKER_GROUP, check_one
+    from kazma_core.system_deps import DOCKER_GROUP
 
-    if _part_chosen("private_search") is False:
+    chosen = _part_chosen("private_search")
+    if chosen is None:
+        return _inconclusive(name)  # no install record: whether it is part of this install is not known
+    if chosen is False:
         return _result(name, "PRIVATE_SEARCH_NOT_SELECTED", "problem")
-    state = check_one("docker", _platform(ctx))
-    if state.ok is True:
+    found = _system_record("docker")
+    if found is None:
+        return _inconclusive(name)
+    if found["ok"] is True:
         return _result(name, "DOCKER_READY", "ok")
-    if state.ok is None:
+    if found["ok"] is None:
         return _result(name, "DOCKER_NOT_ANSWERING", "problem")
-    if DOCKER_GROUP in state.missing:
+    missing = _missing_of(found) or []
+    if DOCKER_GROUP in missing:
         return _result(name, "DOCKER_NO_ACCESS", "problem")
-    return _result(name, "DOCKER_MISSING", "problem")
+    if "docker" in missing:
+        return _result(name, "DOCKER_MISSING", "problem")
+    return _inconclusive(name)
 
 
 def _updates(name: str, ctx: CheckContext) -> CheckResult:
@@ -411,9 +455,14 @@ def run_check(name: str, ctx: CheckContext | None = None) -> CheckResult:
 
 
 def run_checks(tp: Topic, ctx: CheckContext | None = None, *, admin: bool) -> list[CheckResult]:
-    """The topic's checks, for a reader who is *admin* or not. A member gets
-    no install check's result (``Topic.audience``): an empty list. Blocking."""
-    if tp.audience == "admin" and not admin:
+    """The topic's checks, run for the admin only (*admin*: the caller's one
+    admin answer, ``auth.admin_decision`` or the gateway's). Anyone else --
+    a member, a viewer, an API token below admin, the admin in a group chat
+    -- reads the topic's explanation and runs nothing: an empty list. The
+    open problems a check reads are the install's with Spaces off, and an
+    operator token read them as the owner with it on (the Guide review, H2);
+    a person's own are on their Dashboard. Blocking."""
+    if not admin:
         return []
     return [run_check(name, ctx) for name in tp.checks]
 
@@ -421,15 +470,37 @@ def run_checks(tp: Topic, ctx: CheckContext | None = None, *, admin: bool) -> li
 # ── the Test buttons' answers, read by code ──────────────────────────────
 
 
+def _test_rows(result: Any) -> list[Mapping[str, Any]] | None:
+    """A chat-app Test's rows when its answer has the Test's shape
+    (``connector_test.Checks.result``): a list of rows, each with ``ok``
+    True, False or None (worth knowing, not wrong), and a ``success`` that
+    agrees with them when it is given. None for any other shape."""
+    if not isinstance(result, Mapping):
+        return None
+    rows = result.get("checks")
+    if not isinstance(rows, list) or not all(isinstance(r, Mapping) and "ok" in r and r["ok"] in (True, False, None)
+                                             for r in rows):
+        return None
+    success = result.get("success")
+    if "success" in result and (not isinstance(success, bool) or success != all(r["ok"] is not False for r in rows)):
+        return None  # "success": false beside rows that all passed, or not a boolean
+    return rows
+
+
 def connector_test_results(result: Mapping[str, Any]) -> list[CheckResult]:
     """A chat-app Test's answer (``POST /api/connectors/{name}/test``) as
     result codes: one per failed row, by its ``reason``
     (``connector_test.REASONS``), never by its English detail. A failed
     row without a reason (an older Test) is ``DIAGNOSIS_INCONCLUSIVE``. A
-    Test with no failed row is ``TEST_PASSED``."""
+    Test with no failed row and at least one row that passed is
+    ``TEST_PASSED``; an answer of another shape, a contradiction, or only
+    rows worth knowing is ``DIAGNOSIS_INCONCLUSIVE`` (the Guide review, M3)."""
+    rows = _test_rows(result)
+    if rows is None:
+        return [_inconclusive("connector_test")]
     out = []
-    for row in result.get("checks") or []:
-        if not isinstance(row, Mapping) or row.get("ok") is not False:
+    for row in rows:
+        if row["ok"] is not False:
             continue
         reason = str(row.get("reason") or "")
         detail = str(row.get("detail") or "")
@@ -438,7 +509,7 @@ def connector_test_results(result: Mapping[str, Any]) -> list[CheckResult]:
             continue
         code = TEST_REASON_CODES.get(reason, "TEST_FOUND_OTHER")
         out.append(CheckResult("connector_test", code, "problem", {"row": str(row.get("key") or "")}, detail))
-    if not out and result.get("checks"):
+    if not out and any(row["ok"] is True for row in rows):
         return [CheckResult("connector_test", "TEST_PASSED", "ok")]
     return out or [_inconclusive("connector_test")]
 
@@ -446,7 +517,9 @@ def connector_test_results(result: Mapping[str, Any]) -> list[CheckResult]:
 def provider_test_result(result: Mapping[str, Any]) -> CheckResult:
     """A provider Test's answer (``POST /api/providers/{name}/test``) as a
     result code, by its ``error_code`` (``provider_check``)."""
-    if result.get("success") is True:
+    if not isinstance(result, Mapping) or not isinstance(result.get("success"), bool):
+        return _inconclusive("provider_test")
+    if result["success"] is True:
         return CheckResult("provider_test", "PROVIDER_OK", "ok")
     code = PROVIDER_TEST_CODES.get(str(result.get("error_code") or ""))
     if code is None:
@@ -455,9 +528,16 @@ def provider_test_result(result: Mapping[str, Any]) -> CheckResult:
 
 
 def local_servers_result(result: Mapping[str, Any]) -> CheckResult:
-    """The local model servers found (``GET /api/setup/local``)."""
-    online = [str(s.get("name") or "") for s in result.get("servers") or []
-              if isinstance(s, Mapping) and s.get("online")]
+    """The local model servers found (``GET /api/setup/local``: each server
+    with its ``name`` and ``online`` a boolean). Any other shape -- no list,
+    "false" as a string -- is ``DIAGNOSIS_INCONCLUSIVE`` (the Guide review,
+    M3)."""
+    servers = result.get("servers") if isinstance(result, Mapping) else None
+    if not isinstance(servers, list) or not all(
+            isinstance(s, Mapping) and isinstance(s.get("online"), bool) and isinstance(s.get("name"), str)
+            for s in servers):
+        return _inconclusive("local_servers")
+    online = [s["name"] for s in servers if s["online"]]
     if online:
         return CheckResult("local_servers", "LOCAL_SERVER_FOUND", "ok", {"servers": online})
     return CheckResult("local_servers", "NONE_FOUND", "info")

@@ -11,9 +11,10 @@ right inside a right-to-left sentence.
 
 What a reply holds is data for the Help panel and the chat apps to lay out:
 its lines, the choices or the menu, each check's result line, and the
-actions the reader may take. A member reads every topic's answer, never an
-install check's result or an install action (``Topic.audience``,
-``Action.admin``), and a line saying who can act.
+actions the reader may take. Anyone but the admin reads every topic's
+answer, never a check's result (``checks.run_checks``) or an install action
+(``Action.admin``), and for an install topic a line saying who can act
+(``Topic.audience``).
 
 The answer's language: the question's (``language_lock.detect_user_language``),
 else the page's.
@@ -30,7 +31,8 @@ from typing import Any
 from kazma_core.guide.checks import Bilingual, CheckResult, Word
 from kazma_core.guide.topics import AREAS, NAME_KEY, TOPICS, VAGUE, Topic, topic
 
-__all__ = ["Reply", "answer_language", "guard_reply", "menu_reply", "render", "result_text", "topic_reply"]
+__all__ = ["Reply", "answer_language", "guard_reply", "menu_reply", "offered_choices", "render", "result_text",
+           "topic_reply"]
 
 logger = logging.getLogger(__name__)
 
@@ -172,11 +174,28 @@ def menu_reply(lang: str, reason: str = "") -> Reply:
                  extra={"first": first})
 
 
+#: A topic the menu does not list, offered as a choice by the one that
+#: stands for it: the vague complaint as "Is anything broken?".
+_OFFERED_AS = {VAGUE: "problems.whats_wrong"}
+
+
+def offered_choices(choices: Iterable[str]) -> tuple[str, ...]:
+    """The router's choices as the reader is offered them: each a topic of
+    the menu (a chat app opens one by its menu number), best first, each
+    once. A choice the chat listed with no number was the vague complaint
+    (the Guide review, L4). Pure; the routing itself is unchanged."""
+    out: list[str] = []
+    for choice in choices:
+        shown = _OFFERED_AS.get(choice, choice)
+        if shown not in out:
+            out.append(shown)
+    return tuple(out)
+
+
 def choices_reply(choices: Iterable[str], lang: str) -> Reply:
     """Two or three topics to pick from, best first; picking one is the
-    reader's act."""
-    listed = tuple({"id": c, "title": render(topic(c).title, lang) if c != VAGUE
-                    else render("guide.opening.vague", lang)} for c in choices)
+    reader's act. Each is a topic of the menu (:func:`offered_choices`)."""
+    listed = tuple({"id": c, "title": render(topic(c).title, lang)} for c in offered_choices(choices))
     return Reply("choose", lang, (render("guide.opening.choose", lang),), choices=listed,
                  title=render(NAME_KEY, lang))
 

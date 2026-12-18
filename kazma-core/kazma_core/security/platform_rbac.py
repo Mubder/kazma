@@ -195,6 +195,15 @@ _OWN_ARRANGEMENT = (
     ("/api/account/name", "PUT"),
 )
 
+#: Help (the Kazma Guide) is every signed-in role's, a viewer's too: its
+#: menu and its reviewed explanations, which read and change nothing. Its
+#: checks stay the admin's (``/api/guide/check``, :data:`_ADMIN_PREFIXES`),
+#: and the ask route runs a check for the admin only (``guide.run_checks``).
+_HELP_FOR_EVERY_ROLE = (
+    ("/api/guide/topics", "GET"),
+    ("/api/guide/ask", "POST"),
+)
+
 
 def _reaches_own_settings(path: str, method: str) -> bool:
     """Whether *path* is a person's own part of Settings, which any
@@ -311,7 +320,7 @@ def role_allows(role: str, path: str, method: str = "GET") -> bool:
         return rank >= ROLE_RANK["operator"]
     if _reaches_own_settings(path, m):
         return rank >= ROLE_RANK["viewer"]
-    if (path.rstrip("/") or "/", m) in _OWN_ARRANGEMENT:
+    if (path.rstrip("/") or "/", m) in _OWN_ARRANGEMENT or (path.rstrip("/") or "/", m) in _HELP_FOR_EVERY_ROLE:
         return rank >= ROLE_RANK["viewer"]
     # Credentials and publication policy grant continuing authority. Operators
     # can review individual drafts, but only administrators can change that grant.

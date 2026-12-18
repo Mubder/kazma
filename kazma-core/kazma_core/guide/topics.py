@@ -80,8 +80,10 @@ ROUTER_VERSION = 1
 #: The menu's groups, in menu order.
 AREAS = ("setup", "models", "chat_apps", "documents_memory", "problems", "safety")
 KINDS = ("explain", "setup", "diagnose", "escalate", "refuse", "clarify")
-#: Who sees a topic's check results and install actions. Everyone signed in
-#: reads every topic's reviewed answer.
+#: Who can act on a topic: an ``admin`` topic tells anyone else that its
+#: checks and changes are the admin's. Everyone signed in reads every
+#: topic's reviewed answer; check results are the admin's for every topic
+#: (``checks.run_checks``).
 AUDIENCES = ("everyone", "admin")
 #: The four ways a question is written: English, formal Arabic, Kuwaiti
 #: Arabic, and a mix of Arabic and English.

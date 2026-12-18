@@ -35,6 +35,7 @@ from kazma_core.guide.answers import (
     choices_reply,
     guard_reply,
     menu_reply,
+    offered_choices,
     topic_reply,
 )
 from kazma_core.guide.checks import (
@@ -45,7 +46,7 @@ from kazma_core.guide.checks import (
     run_checks,
 )
 from kazma_core.guide.topics import TOPICS, topic
-from kazma_core.guide.understanding import Understood, model_state, understand_async
+from kazma_core.guide.understanding import READINESS_DEADLINE_S, Understood, model_state, understand_async
 
 __all__ = [
     "TOPICS",
@@ -78,7 +79,10 @@ def _reply_for(understood: Understood, lang: str, *, admin: bool, context: Check
     if decision.kind == "answer":
         return _topic_reply_now(decision.topic, lang, admin=admin, context=context)
     if decision.kind == "choose":
-        return choices_reply(decision.choices, lang)
+        offered = offered_choices(decision.choices)
+        if len(offered) == 1:  # the choices were one topic and what stands for it
+            return _topic_reply_now(offered[0], lang, admin=admin, context=context)
+        return choices_reply(offered, lang)
     return menu_reply(lang, decision.reason)
 
 
@@ -104,8 +108,15 @@ async def open_topic(topic_id: str, *, language: str = "en", admin: bool,
 async def menu_reason() -> str:
     """Why typed questions are not understood now ("" when they are): the
     reason line the Help panel's menu opens with before anything is typed.
-    Reads settings and the model cache off the loop; loads nothing."""
-    _model, reason = await asyncio.to_thread(model_state)
+    Reads settings and the model cache off the loop, within
+    :data:`READINESS_DEADLINE_S` (past it: ``unavailable``, and the menu
+    opens: it never waits on what it opens without); loads nothing."""
+    try:
+        _model, reason = await asyncio.wait_for(asyncio.to_thread(model_state), timeout=READINESS_DEADLINE_S)
+    except TimeoutError:
+        logger.warning("[guide] whether typed Help questions are understood was not read within %.0f s: the menu "
+                       "opens without them", READINESS_DEADLINE_S)
+        return "unavailable"
     return reason
 
 

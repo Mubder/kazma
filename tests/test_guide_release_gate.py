@@ -149,3 +149,33 @@ def test_understanding_asks_the_gate_with_the_running_model(monkeypatch) -> None
     monkeypatch.setattr(release, "suggestions_on", lambda model, revision="": asked.append(model) or False)
     assert understanding.model_state() == ("", "not_released")
     assert asked == [LIGHT_MODEL]
+
+
+# ── the Guide review (2026-12-18): a malformed record releases nothing ───
+
+
+@pytest.mark.parametrize("over", [
+    {"decided": "false"}, {"decided": "true"}, {"decided": 1}, {"routing_digest": None}, {"revision": 7},
+])
+def test_a_look_of_another_shape_keeps_them_off(over) -> None:
+    """M5: a string "false" read as decided and released suggestions."""
+    assert release.look_shape_problems(_look(**over))
+    assert not release.suggestions_on(DEFAULT_MODEL, recorded=[_look(**over)])
+    assert not release.suggestions_on(DEFAULT_MODEL, recorded=[_look(), _look(**over)]), "any malformed look"
+    assert release.suggestions_on(DEFAULT_MODEL, recorded=[_look()]), "control: the same look, whole"
+
+
+def test_counts_that_are_not_whole_numbers_keep_them_off() -> None:
+    look = _look()
+    look["styles"]["en"]["right"] = "77"
+    assert release.look_shape_problems(look) and not release.suggestions_on(DEFAULT_MODEL, recorded=[look])
+
+
+@pytest.mark.parametrize("text", ["[]", '{"looks": {}}', '"looks"', "{"])
+def test_a_looks_file_of_another_shape_keeps_them_off(tmp_path, monkeypatch, text) -> None:
+    """M4: a JSON array raised AttributeError instead of keeping them off."""
+    path = tmp_path / "looks.json"
+    path.write_text(text, encoding="utf-8")
+    monkeypatch.setattr(release, "LOOKS_PATH", path)
+    assert release.looks() == ()
+    assert not release.suggestions_on(DEFAULT_MODEL)

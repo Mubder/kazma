@@ -90,6 +90,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Reading the question took too long. Pick a topic, or ask again.",
         "ar": "استغرقت قراءة السؤال وقتًا طويلًا. اختر موضوعًا، أو اسأل مرة أخرى.",
     },
+    "guide.reason.unavailable": {
+        "en": "Kazma could not tell just now whether typed questions can be understood. Pick a topic, or ask again "
+              "shortly.",
+        "ar": "تعذّر على كاظمه الآن أن تتبيّن هل يمكن فهم الأسئلة المكتوبة. اختر موضوعًا، أو اسأل مرة أخرى بعد قليل.",
+    },
     # A question refused before anything reads it.
     "guide.guard.secret": {
         "en": "This looks like a key or a token, so the Guide did not read it and does not keep it. Never paste "
@@ -148,6 +153,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "لا يوجد موضوع برقم {number}. اكتب `/help topics` لعرض المواضيع.",
     },
     "guide.chat.report_command": {"en": "`/report <what happened>`", "ar": "`/report <ما حدث>`"},
+    "guide.chat.admin_in_private": {
+        "en": "Kazma shows its checks and install steps to its admin only in a direct chat with the bot: send the "
+              "same request there.",
+        "ar": "تعرض كاظمه نتائج فحوصها وخطوات التثبيت لمسؤولها في المحادثة المباشرة مع البوت فقط، فأرسل الطلب نفسه "
+              "هناك.",
+    },
     "guide.chat.web_page": {"en": "on Kazma's web page {page}", "ar": "في صفحة كاظمه على الويب {page}"},
     # ── the menu's groups ────────────────────────────────────────────────
     "guide.area.setup": {"en": "Setup", "ar": "الإعداد"},
@@ -432,13 +443,16 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "أين يُختار النموذج الذي تجيب به كاظمه.",
     },
     "guide.models.switch_default.answer": {
-        "en": "The provider and the model Kazma answers with are chosen in the "
-              "{label:settings.tab_providers_connectors} tab of Settings: pick the provider, then its model, and "
-              "save. The provider's {label:mcp.test} checks a choice before you rely on it, and nothing changes "
-              "until you save.",
-        "ar": "يُختار المزوّد والنموذج اللذان تجيب بهما كاظمه في تبويب {label:settings.tab_providers_connectors} "
-              "في الإعدادات: اختر المزوّد ثم نموذجه واحفظ. ويتحقق {label:mcp.test} المزوّد من اختيارك قبل أن "
-              "تعتمد عليه، ولا يتغيّر شيء حتى تحفظ.",
+        "en": "The model Kazma answers with by default, in new chats and in chat apps with no model of their own, "
+              "is chosen under {label:settings.models_subtab} in the {label:settings.tab_providers_connectors} tab "
+              "of Settings. Picking one in “{label:settings.models_change_default}” switches it at once: there is "
+              "no separate save. A chat's own model picker changes that chat only. To check a provider before you "
+              "rely on it, press its {label:mcp.test} under {label:settings.llm_providers_models} first.",
+        "ar": "يُختار النموذج الذي تجيب به كاظمه افتراضيًا، في المحادثات الجديدة وفي تطبيقات المحادثة التي ليس لها "
+              "نموذج خاص، من قسم {label:settings.models_subtab} في تبويب {label:settings.tab_providers_connectors} "
+              "في الإعدادات. واختيار نموذج في «{label:settings.models_change_default}» يغيّره فورًا دون حاجة إلى "
+              "حفظ منفصل. ومنتقي النموذج في المحادثة يغيّر تلك المحادثة وحدها. ولتتحقق من مزوّد قبل أن تعتمد عليه، "
+              "اضغط أولًا زر «{label:mcp.test}» الخاص به في قسم {label:settings.llm_providers_models}.",
     },
     "guide.models.switch_default.result.SETUP_READY": {
         "en": "Kazma's check: Kazma answers with {model} from {provider} now.",
@@ -492,11 +506,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "When Kazma stops answering in a chat app, the app's {label:mcp.test} in the "
               "{label:settings.tab_providers_connectors} tab says why: whether its token still works, whether "
               "Kazma's connection is running, whether your last message reached Kazma, and whether its sender is "
-              "allowed. The Test changes nothing; the fix is on the same page.",
+              "allowed. Before it checks, every Test puts the app's saved settings into effect, which can restart "
+              "the app's connection; on that page, the {label:mcp.test} button also saves the app's card first, "
+              "while the Guide's saves nothing. The fix is on the same page.",
         "ar": "حين تتوقف كاظمه عن الرد في تطبيق محادثة، يخبرك {label:mcp.test} التطبيق في تبويب "
               "{label:settings.tab_providers_connectors} بالسبب: هل لا يزال رمزه يعمل، وهل اتصال كاظمه قائم، وهل "
-              "وصلت رسالتك الأخيرة إلى كاظمه، وهل مرسلها مسموح له. ولا يغيّر الاختبار شيئًا، والإصلاح في الصفحة "
-              "نفسها.",
+              "وصلت رسالتك الأخيرة إلى كاظمه، وهل مرسلها مسموح له. وقبل أن يفحص، يطبّق كل اختبار إعدادات التطبيق "
+              "المحفوظة، وقد يعيد ذلك تشغيل اتصاله، ويحفظ زر «{label:mcp.test}» في تلك الصفحة بطاقة التطبيق أولًا، "
+              "أما اختبار الدليل فلا يحفظ شيئًا. والإصلاح في الصفحة نفسها.",
     },
     "guide.chat_apps.not_replying.result.SENDER_NOT_ALLOWED": {
         "en": "The chat app is connected and receiving messages. The sender is currently outside the permitted "
@@ -606,20 +623,20 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "نتيجة فحص كاظمه: Tesseract غير مثبت على هذا الجهاز.",
     },
     "guide.documents.scans_unreadable.result.OCR_ARABIC_MISSING": {
-        "en": "Kazma's check: Tesseract is installed without its Arabic language data, so Arabic scans give "
-              "little or no text.",
-        "ar": "نتيجة فحص كاظمه: Tesseract مثبت دون بيانات اللغة العربية، فلا يظهر من نص المستندات العربية "
-              "الممسوحة إلا القليل أو لا شيء.",
+        "en": "Kazma's check: the last install or system setup found Tesseract without its Arabic language data, "
+              "so Arabic scans give little or no text.",
+        "ar": "نتيجة فحص كاظمه: وجد آخر تثبيت أو إعداد للنظام Tesseract دون بيانات اللغة العربية، فلا يظهر من نص "
+              "المستندات العربية الممسوحة إلا القليل أو لا شيء.",
     },
     "guide.documents.scans_unreadable.result.OCR_ENGLISH_MISSING": {
-        "en": "Kazma's check: Tesseract is installed without its English language data.",
-        "ar": "نتيجة فحص كاظمه: Tesseract مثبت دون بيانات اللغة الإنجليزية.",
+        "en": "Kazma's check: the last install or system setup found Tesseract without its English language data.",
+        "ar": "نتيجة فحص كاظمه: وجد آخر تثبيت أو إعداد للنظام Tesseract دون بيانات اللغة الإنجليزية.",
     },
     "guide.documents.scans_unreadable.result.OCR_READY": {
-        "en": "Kazma's check: Tesseract is installed with Arabic and English. If a scan still gives no text, the "
-              "image may be too faint or too small to read.",
-        "ar": "نتيجة فحص كاظمه: Tesseract مثبت بالعربية والإنجليزية. فإن بقي المستند الممسوح بلا نص، فقد تكون "
-              "الصورة باهتة أو أصغر من أن تُقرأ.",
+        "en": "Kazma's check: Tesseract is on this computer, and the last install or system setup found its Arabic "
+              "and English data. If a scan still gives no text, the image may be too faint or too small to read.",
+        "ar": "نتيجة فحص كاظمه: Tesseract موجود على هذا الجهاز، ووجد آخر تثبيت أو إعداد للنظام بيانات اللغتين "
+              "العربية والإنجليزية. فإن بقي المستند الممسوح بلا نص، فقد تكون الصورة باهتة أو أصغر من أن تُقرأ.",
     },
     # ── 14. documents.what_reads_what ────────────────────────────────────
     "guide.documents.what_reads_what.title": {
@@ -632,13 +649,17 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "guide.documents.what_reads_what.answer": {
         "en": "PDFs that hold text are read by the document part, with their Arabic, tables and layout. Scans and "
-              "photos of pages need OCR. Word, Excel and PowerPoint files need LibreOffice (the Office documents "
-              "part). Docling is a second reader for the hardest PDFs. Each is a part of the install, and the "
+              "photos of pages need OCR. Word, Excel and PowerPoint files in today's formats (.docx, .xlsx and "
+              ".pptx) are read by the document part too; their older formats (.doc, .xls and .ppt) need LibreOffice "
+              "(the Office documents part), which Kazma also uses to make PDFs from office files. Docling is a "
+              "second reader for the hardest PDFs. Each is a part of the install, and the "
               "{label:settings.tab_packages} tab of Settings shows which are in place.",
         "ar": "يقرأ جزء المستندات ملفات PDF التي تحوي نصًّا، بعربيتها وجداولها وتخطيطها. وتحتاج المستندات "
-              "الممسوحة وصور الصفحات إلى التعرّف الضوئي على النصوص. وتحتاج ملفات Word وExcel وPowerPoint إلى "
-              "LibreOffice (جزء مستندات أوفيس). أما Docling فقارئ ثانٍ لأصعب ملفات PDF. وكل منها جزء من التثبيت، "
-              "ويعرض تبويب {label:settings.tab_packages} في الإعدادات ما هو مثبت منها.",
+              "الممسوحة وصور الصفحات إلى التعرّف الضوئي على النصوص. ويقرأ جزء المستندات كذلك ملفات Word وExcel "
+              "وPowerPoint بصيغها الحالية (DOCX وXLSX وPPTX)، أما صيغها الأقدم (DOC وXLS وPPT) فتحتاج إلى "
+              "LibreOffice (جزء مستندات أوفيس)، الذي تستخدمه كاظمه أيضًا لتحويل ملفات أوفيس إلى PDF. وDocling قارئ "
+              "ثانٍ لأصعب ملفات PDF. وكل منها جزء من التثبيت، ويعرض تبويب {label:settings.tab_packages} في "
+              "الإعدادات ما هو مثبت منها.",
     },
     "guide.documents.what_reads_what.result.PARTS_LISTED": {
         "en": "Kazma's check: chosen in this install: {chosen}. Left out: {left_out}.",
@@ -770,22 +791,27 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "نتيجة فحص كاظمه: لم يتضمن هذا التثبيت البحث الخاص في الويب.",
     },
     "guide.problems.private_search.result.DOCKER_MISSING": {
-        "en": "Kazma's check: Docker is not installed on this computer.",
-        "ar": "نتيجة فحص كاظمه: Docker غير مثبت على هذا الجهاز.",
+        "en": "Kazma's check: when the last install or system setup checked, Docker was not installed on this "
+              "computer.",
+        "ar": "نتيجة فحص كاظمه: حين فحص آخر تثبيت أو إعداد للنظام هذا الجهاز، لم يكن Docker مثبتًا عليه.",
     },
     "guide.problems.private_search.result.DOCKER_NO_ACCESS": {
-        "en": "Kazma's check: Docker runs, but the account Kazma runs as may not use it (it is not in the docker "
-              "group).",
-        "ar": "نتيجة فحص كاظمه: Docker يعمل، لكن الحساب الذي تعمل به كاظمه ممنوع من استخدامه (ليس ضمن مجموعة "
-              "docker).",
+        "en": "Kazma's check: when the last install or system setup checked, Docker ran, but the account Kazma runs "
+              "as could not use it (it was not in the docker group).",
+        "ar": "نتيجة فحص كاظمه: حين فحص آخر تثبيت أو إعداد للنظام هذا الجهاز، كان Docker يعمل، لكن الحساب الذي "
+              "تعمل به كاظمه كان ممنوعًا من استخدامه (لم يكن ضمن مجموعة docker).",
     },
     "guide.problems.private_search.result.DOCKER_NOT_ANSWERING": {
-        "en": "Kazma's check: Docker is installed, and its engine does not answer now.",
-        "ar": "نتيجة فحص كاظمه: Docker مثبت، لكن محركه لا يستجيب الآن.",
+        "en": "Kazma's check: when the last install or system setup checked, Docker was installed and its engine "
+              "did not answer.",
+        "ar": "نتيجة فحص كاظمه: حين فحص آخر تثبيت أو إعداد للنظام هذا الجهاز، كان Docker مثبتًا لكن محركه لم "
+              "يستجب.",
     },
     "guide.problems.private_search.result.DOCKER_READY": {
-        "en": "Kazma's check: Docker answers, and private search is part of this install.",
-        "ar": "نتيجة فحص كاظمه: Docker يستجيب، والبحث الخاص جزء من هذا التثبيت.",
+        "en": "Kazma's check: private search is part of this install, and Docker answered when the last install or "
+              "system setup checked.",
+        "ar": "نتيجة فحص كاظمه: البحث الخاص جزء من هذا التثبيت، وكان Docker يستجيب حين فحص آخر تثبيت أو إعداد "
+              "للنظام هذا الجهاز.",
     },
     # ── 20. problems.update ──────────────────────────────────────────────
     "guide.problems.update.title": {"en": "Update Kazma, or finish an update", "ar": "تحديث كاظمه، أو إكمال تحديث"},
@@ -924,4 +950,21 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
 #: awaiting the owner's review. Every Arabic text here was written for Phase 1
 #: and waits for him (plan §5.2): the Guide's answers do not ship before.
 #: The owner approved every Arabic text on 18 Dec 2026 after a spot check.
-ARABIC_REVIEW: dict[str, str] = dict.fromkeys(TRANSLATIONS, "owner 2026-12-18")
+#: Written or rewritten after that review (the Guide review's fixes, 18 Dec
+#: 2026): each waits for the owner again.
+_CHANGED_SINCE_REVIEW = (
+    "guide.reason.unavailable",
+    "guide.chat.admin_in_private",
+    "guide.models.switch_default.answer",
+    "guide.chat_apps.not_replying.answer",
+    "guide.documents.what_reads_what.answer",
+    "guide.documents.scans_unreadable.result.OCR_ARABIC_MISSING",
+    "guide.documents.scans_unreadable.result.OCR_ENGLISH_MISSING",
+    "guide.documents.scans_unreadable.result.OCR_READY",
+    "guide.problems.private_search.result.DOCKER_MISSING",
+    "guide.problems.private_search.result.DOCKER_NO_ACCESS",
+    "guide.problems.private_search.result.DOCKER_NOT_ANSWERING",
+    "guide.problems.private_search.result.DOCKER_READY",
+)
+ARABIC_REVIEW: dict[str, str] = {**dict.fromkeys(TRANSLATIONS, "owner 2026-12-18"),
+                                 **dict.fromkeys(_CHANGED_SINCE_REVIEW, "")}

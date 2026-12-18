@@ -546,6 +546,12 @@ def _cmd_sealed(name: str, look: str, decided: bool, local_path: str | None) -> 
              "decided": decided, "sealed_sha256": sealed_hash, "routing_digest": routing_digest(),
              "model": model, "revision": _revision(name), "styles": summary["styles"],
              "confusions": summary["confusions"], "near_duplicates": near}
+    from kazma_core.guide.release import look_shape_problems
+
+    malformed = look_shape_problems(entry)
+    if malformed:  # a look the release gate could not read: never recorded
+        print("the look is not whole: " + "; ".join(malformed), file=sys.stderr)
+        return 2
     looks["looks"].append(entry)
     LOOKS_PATH.write_bytes((json.dumps(looks, ensure_ascii=False, indent=1) + "\n").encode("utf-8"))
     from kazma_core.guide.release import look_problems
