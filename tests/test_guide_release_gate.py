@@ -201,3 +201,34 @@ def test_impossible_counts_keep_them_off(field, value) -> None:
     assert release.look_shape_problems(look), look["styles"]["mixed"]
     assert not release.suggestions_on(DEFAULT_MODEL, recorded=[look])
     assert release.suggestions_on(DEFAULT_MODEL, recorded=[_look()]), "control: the same look, possible"
+
+
+# ── the Guide re-review 2 (2026-12-18, G:/KazmaAudit/guide-rereview2-astra) ──
+
+
+@pytest.mark.parametrize("field, value", [("off", 1), ("off", 19), ("in_scope", 1), ("in_scope", 74)])
+def test_a_look_with_fewer_questions_than_a_sealed_set_keeps_them_off(field, value) -> None:
+    """R7: a mixed style with one off-topic question, abstained, released
+    Standard as a measured 100% -- a look no conforming sealed set can give
+    (at least 20 vague or off-topic and three per topic, per style). Failed
+    at a9db56ac4."""
+    look = _look()
+    row = look["styles"]["mixed"]
+    row[field] = value
+    row["abstained"] = min(row["abstained"], row["off"])
+    row["right"], row["wrong"] = row["in_scope"], 0
+    assert release.look_shape_problems(look), row
+    assert not release.suggestions_on(DEFAULT_MODEL, recorded=[look])
+    assert release.suggestions_on(DEFAULT_MODEL, recorded=[_look()]), "control: the same look, whole"
+
+
+def test_the_look_minimums_are_the_sealed_sets() -> None:
+    from kazma_core.guide.topics import TOPICS, VAGUE
+
+    in_scope, off = release._sealed_minimums()
+    assert off == release.SEALED_OFF_PER_STYLE == 20
+    assert in_scope == release.SEALED_PER_TOPIC_STYLE * len([t for t in TOPICS if t.id != VAGUE])
+    # Control: the smallest look a conforming set gives is whole.
+    look = _look()
+    look["styles"]["en"].update(in_scope=in_scope, right=in_scope, wrong=0, off=off, abstained=off)
+    assert not release.look_shape_problems(look)

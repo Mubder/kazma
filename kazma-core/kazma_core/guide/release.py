@@ -167,9 +167,11 @@ def look_shape_problems(look: Mapping[str, Any]) -> list[str]:
     ``routing_digest`` strings, and each style's counts whole numbers that
     can be -- ``right`` and ``wrong`` each a question in scope at most, and
     together too (one question, one outcome), ``abstained`` at most the
-    questions off topic. A string "false" read as decided and released
-    suggestions (the Guide review, M5), and so did "right": 100000 of 78
-    (the re-review, R7). Pure."""
+    questions off topic -- and each style at least the questions a written
+    sealed set holds (:func:`_sealed_minimums`). A string "false" read as
+    decided and released suggestions (the Guide review, M5), and so did
+    "right": 100000 of 78 (the re-review, R7) and one off-topic question
+    answered as a measured 100% (re-review 2, R7). Pure."""
     out = []
     if not isinstance(look.get("decided"), bool):
         out.append("decided is not a JSON boolean")
@@ -193,7 +195,20 @@ def look_shape_problems(look: Mapping[str, Any]) -> list[str]:
             out.append(f"{style}: {row['right']} right and {row['wrong']} wrong of {row['in_scope']} in scope")
         if row["abstained"] > row["off"]:
             out.append(f"{style}: {row['abstained']} abstained of {row['off']} off topic")
+        least_in_scope, least_off = _sealed_minimums()
+        if row["in_scope"] < least_in_scope:
+            out.append(f"{style}: {row['in_scope']} in scope, fewer than a sealed set's {least_in_scope}")
+        if row["off"] < least_off:
+            out.append(f"{style}: {row['off']} off topic, fewer than a sealed set's {least_off}")
     return out
+
+
+def _sealed_minimums() -> tuple[int, int]:
+    """``(in scope, off topic)``: the fewest questions of each kind one
+    style of a written sealed set holds (:func:`sealed_problems`), so the
+    fewest a look's style can count. Pure."""
+    topics = sum(1 for t in TOPICS if t.id != VAGUE)
+    return SEALED_PER_TOPIC_STYLE * topics, SEALED_OFF_PER_STYLE
 
 
 def suggestions_on(model: str, revision: str = "", *, recorded: Iterable[Mapping[str, Any]] | None = None,
