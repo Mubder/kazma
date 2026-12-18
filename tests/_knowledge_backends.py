@@ -44,3 +44,22 @@ def documents_backend(name: str, monkeypatch: pytest.MonkeyPatch, prefix: str = 
             store.delete("documents.enabled")
         else:
             store.set("documents.enabled", previous, category="documents")
+
+
+def document_locks(conn, tenant, documents):
+    """Only bigint advisory locks on these documents in the observer's database."""
+    keys = conn.execute(
+        """SELECT oid AS db, (key >> 32) & 4294967295 AS hi, key & 4294967295 AS lo
+           FROM pg_database CROSS JOIN
+           (SELECT hashtextextended(name, 0) AS key FROM unnest(%s::text[]) AS names(name)) AS keys
+           WHERE datname = current_database()""",
+        ([f"kazma-document-index:{tenant}:{doc}" for doc in documents],),
+    ).fetchall()
+    expected = {(key["db"], key["hi"], key["lo"]) for key in keys}
+    assert expected
+    rows = conn.execute(
+        """SELECT database, classid, objid, objsubid, mode, pid, granted, pg_blocking_pids(pid) AS blockers
+           FROM pg_locks WHERE locktype = 'advisory'"""
+    ).fetchall()
+    return [row for row in rows if row["objsubid"] == 1 and row["mode"] == "ExclusiveLock"
+            and (row["database"], row["classid"], row["objid"]) in expected]

@@ -35,6 +35,7 @@ from __future__ import annotations
 import sqlite3
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from dataclasses import replace
 from types import SimpleNamespace
@@ -49,7 +50,7 @@ from kazma_core.tenant_context import reset_current_tenant_id, set_current_tenan
 
 from tests import test_knowledge_sessions_interleave as h
 from tests._as_request import in_space, tests_own
-from tests._knowledge_backends import documents_backend
+from tests._knowledge_backends import document_locks, documents_backend
 
 #: How long a step waits for another thread to reach a point it must reach.
 _WAIT = 20.0
@@ -68,6 +69,7 @@ def world(backend, tmp_path, monkeypatch):
     h._wire(monkeypatch)
     w = h._world(tmp_path, backend)
     assert not h._settled(w)
+    _trace_locks(w, monkeypatch)
     w.target = w.b1
     w.doc = str(w.target.document_id)
     w.scope = {"tenant_id": w.tenant, "library_id": "docs", "document_id": w.target.document_id}
@@ -335,44 +337,59 @@ def test_an_older_knowledge_store_never_cancels_a_newer_publication(world, monke
 # ── the hold, proved on the database ─────────────────────────────────────
 
 
-def _waiting_on_the_hold(w, holder: Any) -> str:
-    """Wait until another session waits for the document's hold *holder*
+def _trace_locks(w, monkeypatch):
+    if w.backend != "postgres":
+        return
+    w.pids = {}
+    lock = h.repository_pg._lock_document_index
+
+    def traced(cur, tenant, document):
+        # Read from the very connection about to request the advisory lock.
+        w.pids[threading.current_thread(), tenant, str(document)] = cur.connection.info.backend_pid
+        lock(cur, tenant, document)
+
+    monkeypatch.setattr(h.repository_pg, "_lock_document_index", traced)
+
+
+def _blocked(rows, owner, waiter):
+    return (owner != waiter
+            and any(r["pid"] == owner and r["granted"] for r in rows)
+            and any(r["pid"] == waiter and not r["granted"] and owner in r["blockers"] for r in rows))
+
+
+def _waiting_on_the_hold(w, peer: Any, owner_thread=None) -> str:
+    """Wait until another session waits for the document's hold the owner
     has, and say how that was seen on the database: Postgres's ``pg_locks``
     names a waiting advisory lock beside the granted one of the same key;
     SQLite's write lock is held, so no other connection can take it."""
     deadline = time.monotonic() + _WAIT
     if w.backend == "sqlite":
         while time.monotonic() < deadline:
-            if not h._write_lock_free(w.documents) and holder.trying.is_set():
+            if not h._write_lock_free(w.documents) and peer.trying.is_set():
                 return "sqlite write lock held"
             time.sleep(0.01)
         raise AssertionError("no session waited for the hold")
     from kazma_core.db.postgres_pool import get_postgres_pool
 
-    seen: list[str] = []
+    owner_thread = owner_thread or threading.current_thread()
 
-    def poll() -> None:
-        # A thread of its own: the caller may hold a checkout of the space,
-        # and a second one in its context is refused once the lock is armed.
-        while time.monotonic() < deadline:
-            with tests_own(), get_postgres_pool().connection() as conn:
-                rows = conn.execute(
-                    "SELECT classid, objid, objsubid, granted FROM pg_locks WHERE locktype = 'advisory'").fetchall()
-                conn.commit()
-            keys = [((r["classid"], r["objid"], r["objsubid"]) if isinstance(r, dict) else tuple(r[:3]),
-                     r["granted"] if isinstance(r, dict) else r[3]) for r in rows]
-            waiting = {key for key, granted in keys if not granted}
-            if waiting & {key for key, granted in keys if granted}:
-                seen.append("pg_locks: a waiter on the granted key")
-                return
-            time.sleep(0.01)
+    def poll():
+        # A third connection in its own context, also under Spaces.
+        with tests_own(), get_postgres_pool().connection() as conn:
+            while time.monotonic() < deadline:
+                owner = w.pids.get((owner_thread, w.tenant, peer.target))
+                waiter = w.pids.get((peer.thread, w.tenant, peer.target))
+                if owner and waiter:
+                    assert conn.info.backend_pid not in (owner, waiter)
+                    rows = document_locks(conn, w.tenant, [peer.target])
+                    conn.commit()
+                    if _blocked(rows, owner, waiter):
+                        return f"pg_locks: {waiter} blocked by {owner}"
+                time.sleep(0.01)
+        raise AssertionError("no worker waited for this document's advisory lock")
 
-    poller = threading.Thread(target=poll, name="pg-locks")
-    poller.start()
-    poller.join(_WAIT + 5)
-    if not seen:
-        raise AssertionError("no session waited for the advisory lock")
-    return seen[0]
+    with ThreadPoolExecutor(max_workers=1) as observer:
+        return observer.submit(poll).result(timeout=_WAIT + 5)
 
 
 class _Peer:
@@ -385,7 +402,7 @@ class _Peer:
         self.session, self.trying, self.result = session, threading.Event(), None
         self.asked_at = self.got_at = None
         real = session.repository.holding_document_index
-        target = document or w.doc
+        target = self.target = document or w.doc
         any_document = w.backend == "sqlite"
 
         @contextmanager
@@ -421,7 +438,7 @@ class _Peer:
 
 
 def _released_at(session: Any) -> list[float]:
-    """When *session*'s outermost holds ended (wraps its repository)."""
+    """When *session*'s outermost holds began releasing (wraps its repository)."""
     ended: list[float] = []
     real = session.repository.holding_document_index
     depth = [0]
@@ -432,10 +449,12 @@ def _released_at(session: Any) -> list[float]:
         try:
             with real(**kw):
                 yield
+                # Start of release. Postgres can wake B before A's COMMIT
+                # reply reaches Python. The database proves the handoff.
+                if depth[0] == 1:
+                    ended.append(time.monotonic())
         finally:
             depth[0] -= 1
-            if not depth[0]:
-                ended.append(time.monotonic())
 
     session.repository.holding_document_index = watched
     return ended
@@ -462,12 +481,16 @@ def test_a_hold_waits_for_the_holder_on_the_database(backend, tmp_path, monkeypa
     store's write lock, which every document's hold waits for."""
     h._wire(monkeypatch)
     w = h._world(tmp_path, backend)
+    _trace_locks(w, monkeypatch)
+    acquired, finish = threading.Event(), threading.Event()
     a, b = h._Session(w, "A"), h._Session(w, "B")
     try:
         with in_space(w.tenant, h.OWNER):
             doc = DocumentId(w.documents_ids["B"])
             def take() -> str:
                 with b.repository.holding_document_index(tenant_id=w.tenant, document_id=doc):
+                    acquired.set()
+                    assert finish.wait(_WAIT)
                     return "held"
 
             peer = _Peer(b, w, take, document=str(doc))
@@ -481,8 +504,18 @@ def test_a_hold_waits_for_the_holder_on_the_database(backend, tmp_path, monkeypa
                     with a.repository.holding_document_index(tenant_id=w.tenant, document_id=other):
                         assert time.monotonic() - started < 2.0, "another document's hold waited"
                 released = time.monotonic()
-            assert peer.join() == "held" and peer.got_at >= released, (peer.got_at, released, seen)
+            assert acquired.wait(_WAIT) and peer.got_at >= released, seen
+            if w.backend == "postgres":
+                from kazma_core.db.postgres_pool import get_postgres_pool
+
+                with tests_own(), get_postgres_pool().connection() as conn:
+                    [lock] = document_locks(conn, w.tenant, [doc])
+                    assert lock["pid"] == w.pids[peer.thread, w.tenant, str(doc)] and lock["granted"]
+            finish.set()
+            assert peer.join() == "held"
+            h._no_transaction_left(w, a, b)
     finally:
+        finish.set()
         a.close()
         b.close()
 
@@ -592,7 +625,7 @@ def test_a_repair_during_a_peers_publication_never_undoes_its_removal(world, mon
         repair = _Peer(a, w, lambda: a.documents.reconcile_index(tenant_id=w.tenant))
         repair.start()
         if owner == "held":
-            seen = _waiting_on_the_hold(w, repair)
+            seen = _waiting_on_the_hold(w, repair, peer.thread)
             assert repair.got_at is None, seen
             go.set()
         report = repair.join()
@@ -956,3 +989,26 @@ def test_repository_rollback_keeps_removal_cleanup_only(world, monkeypatch):
             raise RuntimeError("cancel")
         assert calls == ["retire"] and not _hits(s, w)
         assert _work(_reconcile(s, w)) == {"taken_out": 1}
+
+
+def test_unrelated_locks():
+    """Feed the real observer a pair on the wrong key, DB or workers."""
+    from unittest.mock import MagicMock
+
+    def pair(db=7, hi=33, lo=44, sub=1, mode="ExclusiveLock", holder=21, waiter=22, blockers=(21,)):
+        common = dict(database=db, classid=hi, objid=lo, objsubid=sub, mode=mode)
+        return [dict(common, pid=holder, granted=True, blockers=[]),
+                dict(common, pid=waiter, granted=False, blockers=blockers)]
+
+    def observed(rows):
+        conn = MagicMock()
+        conn.execute.return_value.fetchall.side_effect = [[dict(db=7, hi=33, lo=44)], rows]
+        return _blocked(document_locks(conn, "tenant", ["doc"]), 21, 22)
+
+    assert observed(pair())
+    for decoy in (pair(db=8), pair(hi=34), pair(lo=45), pair(sub=2), pair(mode="ShareLock"),
+                  pair(holder=23), pair(waiter=24), pair(blockers=(23,))):
+        # Negative control: the old key-only intersection accepts every pair.
+        assert len({(r["classid"], r["objid"], r["objsubid"]) for r in decoy}) == 1
+        assert {r["granted"] for r in decoy} == {False, True}
+        assert not observed(decoy)

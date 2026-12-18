@@ -102,7 +102,7 @@ from kazma_core.tenant_context import reset_current_tenant_id, set_current_tenan
 from kazma_core.web_acquire import crawl_jobs
 
 from tests._as_request import in_space, tests_own
-from tests._knowledge_backends import documents_backend
+from tests._knowledge_backends import document_locks, documents_backend
 from tests.test_document_knowledge_phase6 import _config, _ir, _NoVector
 
 OWNER = "owner"
@@ -575,9 +575,8 @@ def _no_transaction_left(world, *sessions) -> None:
         from kazma_core.db.postgres_pool import get_postgres_pool
 
         with tests_own(), get_postgres_pool().connection() as conn:
-            row = conn.execute("SELECT count(*) AS n FROM pg_locks WHERE locktype = 'advisory'").fetchone()
-            held = row["n"] if isinstance(row, dict) else row[0]
-        assert held == 0, f"{held} advisory lock(s) still held"
+            held = document_locks(conn, world.tenant, world.documents_ids.values())
+        assert not held, f"document locks still held: {held}"
 
 
 def _knowledge_rows(world, sql: str, params: tuple = ()) -> list[tuple]:
