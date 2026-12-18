@@ -710,23 +710,32 @@ def _database_identity(dsn: str) -> dict[str, Any]:
     return {"name": str(row["name"]), "oid": int(row["oid"]), "port": row["port"]}
 
 
-def _document_tables(dsn: str) -> dict[str, int]:
-    """``{table: oid}`` of every document table the database at *dsn* holds."""
+def _document_tables(target: str | _Claim) -> dict[str, int]:
+    """Read identities on the original lock session when establishing ownership."""
     import psycopg
     from psycopg.rows import dict_row
 
-    with psycopg.connect(dsn, row_factory=dict_row) as conn:
-        rows = conn.execute(_TABLE_OIDS, (list(DOCUMENT_PG_TABLES),)).fetchall()
-        conn.rollback()
+    if isinstance(target, _Claim):
+        try:
+            rows = target._conn.execute(_TABLE_OIDS, (list(DOCUMENT_PG_TABLES),)).fetchall()
+        except psycopg.Error as exc:
+            if not target.holds_database():
+                raise RuntimeError("the restore lost its hold on the target database "
+                                   "while reading table identities") from exc
+            raise
+    else:
+        with psycopg.connect(target, row_factory=dict_row) as conn:
+            rows = conn.execute(_TABLE_OIDS, (list(DOCUMENT_PG_TABLES),)).fetchall()
+            conn.rollback()
     return {str(row["name"]): int(row["oid"]) for row in rows}
 
 
-def _own_tables(dsn: str, manifest: dict[str, Any]) -> dict[str, int]:
+def _own_tables(claim: _Claim, manifest: dict[str, Any]) -> dict[str, int]:
     """The tables a database restore that committed made: each its dump
     holds, by identity. It made them in one transaction in a database that
     had none (checked under the restore's lock), and it drops nothing
     (``clean=False``): a table there before fails it, changing nothing."""
-    return {name: oid for name, oid in _document_tables(dsn).items() if name in manifest["table_counts"]}
+    return {name: oid for name, oid in _document_tables(claim).items() if name in manifest["table_counts"]}
 
 
 def _drop_own_tables(dsn: str, made: dict[str, int]) -> list[str]:
@@ -888,7 +897,8 @@ class _Journal:
     (``staging``, ``restoring`` -- the database restore may have run --,
     ``restored``, ``publishing``, ``done``), ``dumped`` (the tables its dump
     holds), ``tables`` (``{table: oid}`` this run created, read once its
-    restore committed: never supplied later by name), ``files`` (``{rel:
+    restore committed), ``tables_locked`` (read under the original lock,
+    absent from older journals whose identities are unproven), ``files`` (``{rel:
     [digest, device, file id, size]}`` of every file it wrote, recorded
     before any moved), ``moving`` (the entry whose move has started and not
     finished) and ``published`` (the entries moved in)."""
@@ -934,7 +944,7 @@ def _recover(claim: _Claim, earlier: dict[str, Any]) -> None:
     if earlier.get("phase") == "done":
         claim.journal.remove()
         return
-    outcome = _undo(claim, earlier, recovering=True)
+    outcome = _undo(claim, earlier)
     if not outcome.clean:
         raise RuntimeError("an earlier restore into this target did not finish, and what it made could not all "
                            f"be taken out ({outcome}); see {claim.journal.path.name} and recover by hand")
@@ -1015,7 +1025,12 @@ def _restore_owned(
         # drops nothing, and the target had none under the lock). Known in
         # this process at once; their identities are read, and journalled.
         record["phase"] = "restored"
-        record["tables"] = _own_tables(dsn, manifest)
+        tables = _own_tables(claim, manifest)
+        if not claim.holds_database():
+            raise RuntimeError("the restore lost its hold on the target database while reading table identities")
+        if tables.keys() != manifest["table_counts"].keys():
+            raise RuntimeError("could not identify every restored document table")
+        record.update(tables=tables, tables_locked=True)
         claim.journal.write(record)
         timings["database_seconds"] = round(time.monotonic() - database_started, 3)
         with psycopg.connect(dsn, row_factory=dict_row) as conn:
@@ -1199,7 +1214,7 @@ class _UndoOutcome:
         return f"database: {self.database}; files: {self.files}"
 
 
-def _undo(claim: _Claim, record: dict[str, Any], *, recovering: bool = False) -> _UndoOutcome:
+def _undo(claim: _Claim, record: dict[str, Any]) -> _UndoOutcome:
     """Take out what the run of *record* made, and nothing else: the tables
     it created (by name and identity, in the database that made them) and
     the files it wrote (its own folder, by its mark; what it published, by
@@ -1210,11 +1225,13 @@ def _undo(claim: _Claim, record: dict[str, Any], *, recovering: bool = False) ->
 
     outcome = _UndoOutcome()
     try:
-        outcome.database = _undo_database(claim, record, recovering=recovering)
+        outcome.database = _undo_database(claim, record)
     except store_errors() as exc:  # said, never raised over the restore's own error
         logger.error("[documents.backup_pg] a failed restore's document tables could not be taken out of the "
                      "target database", exc_info=True)
-        outcome.database = f"not undone ({type(exc).__name__}): drop the document tables this restore made"
+        names = ", ".join(sorted(record.get("dumped") or DOCUMENT_PG_TABLES))
+        outcome.database = (f"not undone ({type(exc).__name__}): check {names} by hand and drop only "
+                            "tables proven to belong to this failed restore")
     try:
         outcome.files = _undo_files(claim.root, record)
     except store_errors() as exc:  # said, never raised over the restore's own error
@@ -1224,37 +1241,27 @@ def _undo(claim: _Claim, record: dict[str, Any], *, recovering: bool = False) ->
     return outcome
 
 
-def _undo_database(claim: _Claim, record: dict[str, Any], *, recovering: bool) -> str:
+def _undo_database(claim: _Claim, record: dict[str, Any]) -> str:
     made = {str(name): int(oid) for name, oid in (record.get("tables") or {}).items()}
-    if not made and record.get("phase") in ("restored", "publishing") and record.get("database") == claim.identity:
-        dumped = set(record.get("dumped") or ())
-        present = {name: oid for name, oid in _document_tables(claim.dsn).items() if name in dumped}
-        if recovering or not claim.holds_database():
-            # Never ownership by name after the fact (recheck 10, R10-2): a
-            # table there now may be a later one, and a current identity
-            # can confirm a recorded one but never supply a missing one.
-            if present:
-                return (f"kept {', '.join(sorted(present))}: a restore committed them, but their identities "
-                        "were never recorded; check they are that restore's and drop them by hand")
-            return "clean"
-        # This run's own restore committed, said in this process with its
-        # hold on the database unbroken since: the dump's tables there are
-        # the ones it made (it drops nothing; the target had none).
-        made = present
     if record.get("database") != claim.identity:
         if made or record.get("phase") not in ("staging", None):
             return f"kept: its tables are in another database ({record.get('database')}); drop them there"
         return "clean"
+    if made or record.get("phase") in ("restoring", "restored", "publishing"):
+        dumped = set(record.get("dumped") or ())
+        # A commit can precede the journal update. Conversely an older
+        # journal could contain a later restore's entire OID map. A fresh
+        # connection can list tables to keep, never establish ownership.
+        if (record.get("phase") not in ("restored", "publishing")
+                or record.get("tables_locked") is not True or not made or made.keys() != dumped):
+            present = _document_tables(claim.dsn)
+            if present:
+                return (f"kept {', '.join(sorted(present))}: their identities were never recorded under "
+                        "the original lock; check ownership and drop only this restore's tables by hand")
+            return "clean"
     kept = _drop_own_tables(claim.dsn, made) if made else []
     if kept:
         return f"kept {', '.join(kept)}: not the tables this restore made"
-    if not made and record.get("phase") == "restoring":
-        # The database restore ran and did not say it finished: what is
-        # there now is not proven this run's.
-        present = _document_tables(claim.dsn)
-        if present:
-            return (f"kept {', '.join(sorted(present))}: the database restore did not finish, and these are "
-                    "not proven this restore's")
     return "clean"
 
 

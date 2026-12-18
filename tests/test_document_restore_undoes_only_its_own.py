@@ -193,8 +193,9 @@ def test_recovery_never_takes_a_table_for_the_dead_runs_by_its_name(pg_store, tm
     monkeypatch.setattr(_Cursor, "fetchall", fetch)
     monkeypatch.setattr(_Cursor, "execute", run)
     monkeypatch.setattr(backup_pg, "_publish", stop)
-    with pytest.raises(Exception):  # noqa: B017 - the restore's own error, whichever step raised it
+    with pytest.raises(Exception) as failed:  # noqa: B017 - the restore's own error, whichever step raised it
         _restore(source, root, lambda *a, **k: 0)
+    assert any("document_jobs" in note and "by hand" in note for note in failed.value.__notes__)
     record = json.loads(backup_pg._root_journal(root).read_text(encoding="utf-8"))
     assert bool(record["tables"]) == known and record["phase"] == "restored", record
     catalog.update(oid=202, offline=False)  # a later table of the same name

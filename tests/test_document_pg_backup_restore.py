@@ -529,3 +529,51 @@ def test_recovery_keeps_a_later_table_when_the_dead_runs_identities_were_never_r
         backup_pg.restore_pg_document_backup(report["path"], target_dsn=target, storage_root=root)
     with psycopg.connect(target) as conn:
         assert conn.execute("SELECT marker FROM document_jobs").fetchone()[0] == "a later writer's table"
+
+
+def test_disconnect_before_recording_oids_keeps_the_replacement_restore(tmp_path, databases, monkeypatch):
+    """A lost session lets another root replace every table before the first OID read."""
+    from kazma_core.documents import backup_pg
+
+    report = _backup_for_restore(tmp_path, databases)
+    target, root = databases["target"], tmp_path / "first"
+    lock, read = backup_pg._lock_database, backup_pg._own_tables
+    sessions = []
+    winner = {}
+
+    def take(dsn):
+        sessions.append(lock(dsn))
+        return sessions[-1]
+
+    def replace_then_read(session, manifest):
+        if len(sessions) == 1:
+            first = backup_pg._document_tables(target)
+            sessions[0].close()
+            result = backup_pg.restore_pg_document_backup(
+                report["path"], target_dsn=target, storage_root=tmp_path / "winner", replace_document_tables=True,
+            )
+            assert result["ok"]
+            winner.update(backup_pg._document_tables(target))
+            assert first.keys() == winner.keys() and all(first[name] != winner[name] for name in first)
+        return read(session, manifest)
+
+    monkeypatch.setattr(backup_pg, "_lock_database", take)
+    monkeypatch.setattr(backup_pg, "_own_tables", replace_then_read)
+    for message in ("lost its hold", "recover by hand"):
+        with pytest.raises(RuntimeError, match=message) as refused:
+            backup_pg.restore_pg_document_backup(report["path"], target_dsn=target, storage_root=root)
+        assert winner and backup_pg._document_tables(target) == winner
+        assert _tables_and_rows(target) == report["table_counts"]
+        assert json.loads(backup_pg._root_journal(root).read_text(encoding="utf-8"))["tables"] == {}
+        detail = " ".join([str(refused.value), *getattr(refused.value, "__notes__", [])])
+        assert "by hand" in detail and all(name in detail for name in winner)
+
+    # An older journal could already have adopted the winner's exact OIDs.
+    journal = backup_pg._root_journal(root)
+    record = json.loads(journal.read_text(encoding="utf-8"))
+    record["tables"] = winner
+    for pending in (record, {**record, "phase": "restoring", "tables": {}}):
+        journal.write_text(json.dumps(pending), encoding="utf-8")
+        with pytest.raises(RuntimeError, match="identities were never recorded.*by hand"):
+            backup_pg.restore_pg_document_backup(report["path"], target_dsn=target, storage_root=root)
+        assert backup_pg._document_tables(target) == winner
