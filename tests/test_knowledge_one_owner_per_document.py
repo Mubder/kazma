@@ -861,3 +861,98 @@ def test_other_library_sets_the_document_floor(world, monkeypatch, local_only):
         assert _unindex(s, w) == "unindexed"
         assert s.store.document_state(**w.scope).withdrawn == (top if local_only else top + 1)
         assert s.store.document_state(**archive).sequences == {top}
+
+
+def _refuse_commit(s, w, monkeypatch):
+    """Fail the actual outer COMMIT, after a successful record savepoint."""
+    refused = []
+    record = s.repository.record_indexed_version
+
+    def after_record(**kw):
+        result = record(**kw)
+        if w.backend == "postgres":
+            _, cur = s.repository._held_cursor(w.tenant, w.target.document_id)
+            cur.execute("CREATE TEMP TABLE refuse_commit (n int UNIQUE DEFERRABLE INITIALLY DEFERRED) ON COMMIT DROP")
+            cur.execute("INSERT INTO refuse_commit VALUES (1), (1)")
+            refused.append("deferred")
+        else:
+            def deny(action, name, *_):
+                if not refused and action == sqlite3.SQLITE_TRANSACTION and name == "COMMIT":
+                    refused.append("commit")
+                    return sqlite3.SQLITE_DENY
+                return sqlite3.SQLITE_OK
+
+            s.repository._conn.set_authorizer(deny)
+        return result
+
+    monkeypatch.setattr(s.repository, "record_indexed_version", after_record)
+    return refused
+
+
+@pytest.mark.parametrize("mode", ["direct", "abort", "abort_report", "control_early", "ok"])
+def test_repair_commit(world, monkeypatch, mode):
+    from kazma_core.db.pg_helpers import store_errors
+
+    w = world
+    early = w.run / "earlier.db"
+    with closing(h._Session(w, "history")) as s:
+        _backup(s.store._get_conn(), early)
+        _rechunk(s)
+        assert h._publish(s, w, w.target) == "indexed"
+        record = _recorded(s, w)
+    w.knowledge = early
+    with closing(h._Session(w, "repair")) as s, monkeypatch.context() as patch:
+        _rechunk(s)
+        wrote, vectors = [], []
+        publish = s.index.publish_document_version
+
+        def capture(**kw):
+            result = publish(**kw)
+            assert result["published"]
+            wrote.append(result["publication"])
+            return result
+
+        patch.setattr(s.index, "publish_document_version", capture)
+        patch.setattr(s.index, "write_published_vectors", lambda *args: vectors.append(args[-1]["publication"]))
+        if mode == "control_early":
+            patch.setattr(s.adapter, "_withdraw_again", lambda *a, **kw: None)
+            patch.setattr(s.adapter, "when_free", lambda work: work())
+        if mode != "ok":
+            refused = _refuse_commit(s, w, patch)
+        if mode == "direct":
+            assert h._publish(s, w, w.target) == "document_index_failed"
+        elif mode in {"abort", "control_early"}:
+            with pytest.raises(store_errors()):
+                s.documents.reconcile_index(tenant_id=w.tenant)
+        else:
+            patch.setattr(ingestion, "spaces_enforced", lambda: True)
+            report = s.documents.reconcile_index(tenant_id=w.tenant)
+            assert (len(report["reindexed"]), len(report["failed"])) == ((1, 0) if mode == "ok" else (0, 1))
+        assert len(wrote) == 1
+        if mode != "ok":
+            assert len(refused) == 1 and _recorded(s, w) == record
+        if mode in {"control_early", "ok"}:
+            assert vectors == wrote and _held(s, w) == set(wrote) and _hits(s, w)
+        else:
+            assert not vectors and not _held(s, w) and not _hits(s, w)
+        if w.backend == "sqlite":
+            assert not s.repository._conn.in_transaction
+            s.repository._conn.set_authorizer(None)
+        patch.undo()
+        _reconcile(s, w)
+        assert _held(s, w) == {token for token, _ in _recorded(s, w)} and _hits(s, w)
+
+
+def test_repository_rollback_keeps_removal_cleanup_only(world, monkeypatch):
+    w = world
+    with closing(h._Session(w, "outer")) as s:
+        calls = []
+        monkeypatch.setattr(s.index, "retire_vectors", lambda *a: calls.append("retire"))
+        with pytest.raises(RuntimeError, match="cancel"), s.repository.holding_document_index(
+            tenant_id=w.tenant, document_id=w.target.document_id
+        ):
+            s.adapter.when_free(lambda: calls.append("success"))
+            assert _unindex(s, w) == "unindexed" and not calls
+            raise RuntimeError("cancel")
+        assert calls == ["retire"] and not _hits(s, w)
+        assert _work(_reconcile(s, w)) == {"taken_out": 1}

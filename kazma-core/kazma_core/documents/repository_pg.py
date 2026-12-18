@@ -39,6 +39,7 @@ from .repository import (
     DocumentNotHeld,
     DocumentRecord,
     IndexRecord,
+    IndexTransaction,
     StillSearchable,
     TombstoneRecord,
     VersionRecord,
@@ -406,6 +407,10 @@ class PostgresDocumentRepository:
 
     # ── a document's index hold: one owner across processes ─────────────
 
+    @property
+    def index_transaction(self) -> IndexTransaction | None:
+        return IndexTransaction.current(self._pool.raw)
+
     def _open_holds(self) -> dict[tuple[int, str, str], tuple[Any, Any]]:
         return _open_holds()
 
@@ -437,7 +442,12 @@ class PostgresDocumentRepository:
             yield
             return
         outer = _held_connection(self._pool.raw)
-        with self._pool.connection() as checked_out, checked_out.transaction(), checked_out.cursor() as cur:
+        with (
+            IndexTransaction.tracking(self._pool.raw),
+            self._pool.connection() as checked_out,
+            checked_out.transaction(),
+            checked_out.cursor() as cur,
+        ):
             _lock_document_index(cur, tenant, document)
             opened[key] = (outer if outer is not None else checked_out, cur)
             try:

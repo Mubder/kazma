@@ -642,17 +642,17 @@ class DocumentIngestionService:
             if not result.ok:
                 report["failed"].append({**item, "code": result.code})
                 return
-            report["reindexed"].append(item)
             audited = record
         if audited is None:
             return
-        # The audit trail is written once the hold is free.
+        # The record and its audit must succeed before reporting success.
         with work_of(tenant, audited.owner_id):
             self.audit.record(
                 tenant_id=tenant, event_type="index", action="reconcile",
                 outcome="success", actor_id=audited.owner_id, document_id=doc_id,
                 version_id=audited.current_version_id, detail={"library_id": library},
             )
+        report["reindexed"].append(item)
 
     def _settle_unrecorded(self, adapter: DocumentKnowledgeAdapter, item: dict[str, str],
                            report: dict[str, Any], *, apply: bool, prune: bool) -> None:
@@ -705,7 +705,8 @@ class DocumentIngestionService:
             taken: list[str] = []
             adapter.index.unindex_document(tenant_id=tenant, library_id=library, document_id=document,
                                            sequence=sequence, later=taken)
-            adapter.when_free(lambda: adapter.index.retire_vectors(library, taken, f"unindexed document {document}"))
+            adapter.when_free(lambda: adapter.index.retire_vectors(library, taken, f"unindexed document {document}"),
+                              cleanup=True)
         report["withdrawn" if later and not (prune or deleted) else "pruned"].append(item)
 
     async def stop_workers(self) -> None:

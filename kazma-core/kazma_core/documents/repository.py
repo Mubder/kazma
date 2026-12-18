@@ -544,6 +544,51 @@ def _chunk(row: sqlite3.Row) -> DocumentChunkRecord:
     )
 
 
+class IndexTransaction:
+    """Work deferred until the outer Documents transaction actually ends.
+
+    SQLite holds share one repository connection. Postgres repositories
+    sharing a pool join the same thread's open transaction on that pool.
+    """
+
+    _threads = threading.local()
+
+    def __init__(self) -> None:
+        self.success: list[Callable[[], None]] = []
+        self.rollback: list[Callable[[], None]] = []
+        self.cleanup: list[Callable[[], None]] = []
+
+    @classmethod
+    def current(cls, owner: Any) -> IndexTransaction | None:
+        return getattr(cls._threads, "active", {}).get(id(owner))
+
+    @classmethod
+    @contextmanager
+    def tracking(cls, owner: Any) -> Iterator[None]:
+        if cls.current(owner) is not None:
+            yield
+            return
+        active = vars(cls._threads).setdefault("active", {})
+        transaction = active[id(owner)] = cls()
+        committed = False
+        try:
+            yield
+            committed = True
+        finally:
+            # Undo takes a new hold and reads the surviving record.
+            del active[id(owner)]
+            try:
+                if not committed:
+                    for undo in reversed(transaction.rollback):
+                        undo()
+            finally:
+                for cleanup in transaction.cleanup:
+                    cleanup()
+            if committed:
+                for work in transaction.success:
+                    work()
+
+
 class DocumentRepository:
     """Durable Phase 2 metadata store with mandatory tenant constraints."""
 
@@ -622,6 +667,10 @@ class DocumentRepository:
 
     # ── a document's index hold: one owner across processes ─────────────
 
+    @property
+    def index_transaction(self) -> IndexTransaction | None:
+        return IndexTransaction.current(self)
+
     def _held(self) -> bool:
         return getattr(self._holds, "depth", 0) > 0
 
@@ -646,7 +695,7 @@ class DocumentRepository:
         process's hold is waited for up to :data:`_HOLD_WAIT_MS`."""
         _required(tenant_id, "tenant_id")
         DocumentId(document_id)
-        with self._lock:
+        with IndexTransaction.tracking(self), self._lock:
             if self._held():
                 self._holds.depth += 1
                 try:

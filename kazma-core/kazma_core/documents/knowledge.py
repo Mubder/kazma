@@ -237,27 +237,16 @@ class DocumentKnowledgeAdapter:
         key = f"{tenant_id}\x1f{document_id}".encode()
         return _PUBLICATION_LOCKS[zlib.crc32(key) % len(_PUBLICATION_LOCKS)]
 
-    @property
-    def _hold_state(self) -> threading.local:
-        """This thread's holds of this adapter: how deep, and what waits for
-        the outermost to end (:meth:`when_free`)."""
-        state = vars(self).get("_hold_threads")
-        if state is None:
-            state = vars(self).setdefault("_hold_threads", threading.local())
-        return state
-
-    def when_free(self, work: Any) -> None:
-        """Run *work* -- vectors to write or retire, which can load the
-        embedder and read settings -- once this thread holds no document
-        (after the outermost hold committed; at once when none is open): a
-        hold reads and writes nothing else, and is held no longer than its
-        decision. Best effort, as every vector write: it says its own
-        failures."""
-        state = self._hold_state
-        if getattr(state, "depth", 0):
-            state.after.append(work)
-        else:
+    def when_free(self, work: Any, *, cleanup: bool = False) -> None:
+        """Publish vectors only on commit. Retire removed text on either
+        outcome, since the Knowledge removal committed independently."""
+        transaction = self.repository.index_transaction
+        if transaction is None:
             work()
+        elif cleanup:
+            transaction.cleanup.append(work)
+        else:
+            transaction.success.append(work)
 
     @contextmanager
     def holding(self, tenant_id: str, document_id: Any) -> Iterator[None]:
@@ -272,25 +261,9 @@ class DocumentKnowledgeAdapter:
         on this thread is joined (the ninth re-check: the lock was this
         process's alone, and another process's repair acted on reads taken
         before a removal)."""
-        state = self._hold_state
-        outermost = not getattr(state, "depth", 0)
         with self.publication_lock(tenant_id, document_id):
-            if outermost:
-                state.after = []
-            state.depth = getattr(state, "depth", 0) + 1
-            try:
-                with self.repository.holding_document_index(tenant_id=tenant_id,
-                                                            document_id=DocumentId(document_id)):
-                    yield
-            finally:
-                state.depth -= 1
-                if outermost:
-                    # What waited for the hold runs now that it is free --
-                    # also when it rolled back: each piece is a vector write
-                    # or removal that checks the library itself.
-                    after, state.after = state.after, []
-                    for work in after:
-                        work()
+            with self.repository.holding_document_index(tenant_id=tenant_id, document_id=DocumentId(document_id)):
+                yield
 
     @policy_operation
     def index_document_ir(
@@ -314,7 +287,6 @@ class DocumentKnowledgeAdapter:
         actor_id: str,
         library_id: str,
     ) -> DocumentResult[DocumentIndexResult]:
-        undone: list[dict[str, Any]] = []
         try:
             if self.store.get_library_for_tenant(library_id, tenant_id) is None:
                 # Nothing to chunk for; a library there now is asked again inside the hold.
@@ -324,30 +296,35 @@ class DocumentKnowledgeAdapter:
             # which reads no other store (a second checkout of a held space
             # is refused once Spaces' second lock is armed).
             share = self.store.space_share(tenant_id)
-            nested = bool(getattr(self._hold_state, "depth", 0))
+            outer = self.repository.index_transaction
             #: The publication written into the library, and what it replaced:
             #: undone if the hold does not commit its record.
             pending: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
-            committed = False
+
+            def undo() -> None:
+                undone: list[dict[str, Any]] = []
+                self._withdraw_again(document, tenant_id=tenant_id, library_id=library_id,
+                                     publication=pending[0][0], previous=pending[0][1], undone=undone)
+                for withdrawn in undone:
+                    self._settle_withdrawn(document, library_id, withdrawn)
+
+            saved = False
             try:
                 with self.holding(tenant_id, document.document_id):
                     answer = self._publish_held(document, chunks, tenant_id=tenant_id, actor_id=actor_id,
                                                 library_id=library_id, pending=pending, share=share)
-                committed = True
+                saved = True
             finally:
-                if pending and not committed:
-                    # Its record failed -- a statement, the library's answer,
-                    # the hold's COMMIT -- and the hold rolled back: the
-                    # publication is undone under the hold again, by what the
-                    # Documents store records then (never what the failed
-                    # transaction saw), where it is still the library's.
-                    self._withdraw_again(document, tenant_id=tenant_id, library_id=library_id,
-                                         publication=pending[0][0], previous=pending[0][1], undone=undone)
-                for withdrawn in undone:
-                    self.when_free(lambda withdrawn=withdrawn: self._settle_withdrawn(document, library_id, withdrawn))
+                if pending:
+                    if not saved:
+                        # Even a failed savepoint can be caught by an outer
+                        # caller that commits the remaining work.
+                        self.when_free(undo, cleanup=True)
+                    elif outer is not None:
+                        outer.rollback.append(undo)
             if isinstance(answer, DocumentResult):
                 return answer
-            if nested:
+            if outer is not None:
                 # Inside a hold of the caller's (the index reconcile's): the
                 # record lands when that hold commits, the vectors after it.
                 self.when_free(lambda: self._vectors_then_answer(document, library_id, answer))
@@ -537,9 +514,8 @@ class DocumentKnowledgeAdapter:
                         publication: dict[str, Any], previous: list[dict[str, Any]],
                         undone: list[dict[str, Any]]) -> None:
         """A publication whose record did not commit: undone under the
-        document's hold (taken again, or joined when an outer one is open --
-        then what it decides by is what that hold commits), by what the
-        Documents store records (:meth:`_withdraw`)."""
+        document's hold taken again after the transaction ends, by what
+        the Documents store records (:meth:`_withdraw`)."""
         try:
             with self.holding(tenant_id, document.document_id):
                 withdrawn = self._withdraw(document, tenant_id=tenant_id, library_id=library_id,
@@ -626,7 +602,8 @@ class DocumentKnowledgeAdapter:
                 sequence=sequence,
                 later=taken,
             )
-            self.when_free(lambda: self.index.retire_vectors(library_id, taken, f"unindexed document {record.id}"))
+            self.when_free(lambda: self.index.retire_vectors(library_id, taken, f"unindexed document {record.id}"),
+                           cleanup=True)
         except KnowledgeLibraryGone:
             # Not the library the caller read: its record of the document's
             # chunks stays too.
