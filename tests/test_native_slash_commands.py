@@ -472,7 +472,7 @@ async def test_slack_ack_without_payload_creates_private_reply_and_reports_file_
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "command",
-    ["help", "x", "ide", "kb", "documents", "reset", "compact", "abort", "model", "_models_provider", "_models_select"],
+    ["x", "ide", "kb", "documents", "reset", "compact", "abort", "model", "_models_provider", "_models_select"],
 )
 async def test_graph_ingress_normalizes_before_control_dispatch(monkeypatch, command):
     from types import SimpleNamespace
@@ -505,6 +505,35 @@ async def test_graph_ingress_normalizes_before_control_dispatch(monkeypatch, com
     message.text = "/help@AnotherBot"
     await handler(message)
     assert seen == ["/" + command]
+
+
+@pytest.mark.asyncio
+async def test_help_addressed_to_this_bot_is_answered_before_any_turn_state(monkeypatch):
+    """/help is normalized like every command, then answered before the
+    turn's state is built (the Kazma Guide: its question reaches no turn,
+    the Guide review of 2026-12-18, H6); another bot's /help is left alone."""
+    from types import SimpleNamespace
+
+    from kazma_gateway.agent_handler import graph as graph_module
+    from kazma_gateway.gateway import IncomingMessage
+
+    async def probe(msg, store):
+        raise AssertionError("/help reached the turn's state")
+
+    monkeypatch.setattr(graph_module, "_build_initial_state", probe)
+    manager = SimpleNamespace(send=AsyncMock(return_value=True), adapters=[])
+    handler = graph_module.create_graph_handler(graph=SimpleNamespace(), manager=manager)
+    message = IncomingMessage(
+        platform="telegram",
+        sender_id="telegram:42",
+        text="/help@KazmaBot",
+        context_metadata={"chat_id": 42, "user_id": 42, "bot_username": "KazmaBot"},
+    )
+    await handler(message)
+    assert manager.send.await_count == 1 and "/help" in manager.send.await_args.args[0].text
+    message.text = "/help@AnotherBot"
+    await handler(message)
+    assert manager.send.await_count == 1
 
 
 @pytest.mark.asyncio

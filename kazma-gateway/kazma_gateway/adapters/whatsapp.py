@@ -62,7 +62,7 @@ from kazma_gateway.adapters.whatsapp_parse import (
 )
 from kazma_gateway.adapters.whatsapp_receive import WHATSAPP_REASONS
 from kazma_gateway.gateway import Attachment, BaseAdapter, IncomingMessage, OutboundMessage
-from kazma_gateway.receive_log import ReceiveLog
+from kazma_gateway.receive_log import ReceiveLog, logged_text
 from kazma_gateway.sender_rule import LINK_CODE, SenderGate
 
 logger = logging.getLogger(__name__)
@@ -453,7 +453,7 @@ class WhatsAppAdapter(SenderGate, BaseAdapter):
             self._note_drop("queue_full", m)
             return
         self._receive.note_passed_on(m.message_id)
-        logger.info("[whatsapp] Enqueued from %s: %.80s", m.name or m.from_id, msg.text)
+        logger.info("[whatsapp] Enqueued from %s: %s", m.name or m.from_id, logged_text(msg.text))
 
     async def _button(self, m: WaInbound) -> None:
         """A press on one of Kazma's buttons: the callback scheme every chat app shares."""

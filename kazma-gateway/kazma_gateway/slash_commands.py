@@ -168,8 +168,14 @@ def _get_replay_components():
 
 
 def is_slash_command(text: str) -> bool:
-    """Check if a message is a slash command."""
-    return text.startswith("/") and len(text) > 1
+    """Whether a message is a slash command, read the way the command
+    parser reads one (``command_catalog.command_name``: leading whitespace
+    skipped). " /status" was not one here while the parser and the Guide
+    read it as one, so it went on to steer a running task (the Guide
+    review, H6)."""
+    from kazma_core.agent.command_catalog import command_name
+
+    return command_name(text or "") is not None
 
 
 def changes_global_config(text: str) -> bool:

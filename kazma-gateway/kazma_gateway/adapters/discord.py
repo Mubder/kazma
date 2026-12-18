@@ -32,6 +32,7 @@ import httpx
 
 from kazma_core.background import spawn_background
 from kazma_gateway.adapters.discord_receive import DiscordReceiveLog
+from kazma_gateway.receive_log import logged_text
 from kazma_gateway.sender_rule import LINK_CODE, SenderGate
 from kazma_gateway.gateway import (
     Attachment,
@@ -579,10 +580,10 @@ class DiscordAdapter(SenderGate, BaseAdapter):
                 queue.put_nowait(msg)
                 self._receive.note_passed_on(meta.get("message_id"))
                 logger.info(
-                    "[discord] Enqueued from %s (ch=%s): %.80s",
+                    "[discord] Enqueued from %s (ch=%s): %s",
                     msg.context_metadata.get("username", "?"),
                     msg.context_metadata.get("channel_id", "?"),
-                    msg.text,
+                    logged_text(msg.text),
                 )
             except asyncio.QueueFull:
                 self._note_drop("queue_full", raw)

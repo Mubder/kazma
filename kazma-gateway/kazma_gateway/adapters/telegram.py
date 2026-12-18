@@ -48,7 +48,7 @@ from kazma_gateway.gateway import (
     RateLimiter,
 )
 from kazma_gateway.adapters.telegram_receive import TELEGRAM_REASONS, message_of, update_kind, where_of
-from kazma_gateway.receive_log import ReceiveLog
+from kazma_gateway.receive_log import ReceiveLog, logged_text
 from kazma_gateway.sender_rule import LINK_CODE, SenderGate
 from kazma_core.http_tls import shared_ssl_context
 
@@ -722,10 +722,10 @@ class TelegramAdapter(SenderGate, BaseAdapter):
                 queue.put_nowait(msg)
                 self._receive.note_passed_on(msg_key)
                 logger.info(
-                    "[telegram] Enqueued from %s (chat=%d): %.80s",
+                    "[telegram] Enqueued from %s (chat=%d): %s",
                     msg.context_metadata.get("username", "?"),
                     msg.context_metadata.get("chat_id", 0),
-                    msg.text,
+                    logged_text(msg.text),
                 )
                 # Fire 👀 reaction on the user's message
                 if msg.context_metadata.get("message_id"):
@@ -1656,9 +1656,9 @@ class TelegramAdapter(SenderGate, BaseAdapter):
             try:
                 self._queue.put_nowait(msg)
                 logger.info(
-                    "[telegram] Callback enqueued from %s: %.80s",
+                    "[telegram] Callback enqueued from %s: %s",
                     username,
-                    text,
+                    logged_text(text),
                 )
             except asyncio.QueueFull:
                 logger.warning(

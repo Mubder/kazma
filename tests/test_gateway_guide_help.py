@@ -9,12 +9,19 @@ graph that records every turn it is asked to run:
 * ``/help <question>`` answers through ``guide.ask`` in the question's own
   language, English and Arabic; ``/help <n>`` opens topic n of the numbered
   menu (``/help topics``); a number off the menu says so;
-* check results are a gateway admin's: a sender who is not gets the answer
-  and who can act -- the admin's same message gets the check (the negative
-  control);
+* check results are a gateway admin's, in a direct chat with the bot: a
+  sender who is not gets the answer and who can act -- the admin's same
+  message gets the check (the negative control) -- and the admin in a group
+  reads what everyone reads, and where the checks are;
 * the menu answers, with its reason, when typed questions are not understood;
-* nothing is stored: no turn starts, so the question reaches no history and
-  no memory, and it is not logged.
+* nothing is stored: ``/help`` is read the way the command parser reads a
+  command and answered before any turn, so the question reaches no history,
+  no memory and no running task, and no adapter logs it (the class gate
+  over every log call of the gateway, with its planted control);
+* a reply that was not delivered is not logged as answered.
+
+The Kazma Guide review of 2026-12-18 (``G:/KazmaAudit/guide-review-astra``)
+found each case below the review's marker failing at 2fb0491fa.
 
 No model is loaded: understanding is a stub of ``guide.understand_async``
 and the install's checks are stubs in ``guide.checks.CHECKS``.
@@ -189,3 +196,282 @@ def test_render_marks_outside_words_and_never_offers_a_web_button() -> None:
     assert "/api/connectors" not in text, "a Test is the web page's button"
     assert "• Memory — on Kazma's web page `/settings?tab=memory`" in text
     assert "• Run this command: `kazma update`" in text
+
+
+# ── the Guide review (2026-12-18): what a Help question may never reach ──
+
+#: A Help question and a key in it: never in a log, a store or a reply.
+QUESTION = "Where is the private apricot canary?"
+TOKEN = "sk-ant-api03-" + "Q" * 40
+
+
+def _rendered(caplog) -> str:
+    """The captured records as Kazma's own log writes them (masked, one line)."""
+    import copy
+
+    from kazma_core.logging_config import _one_record
+
+    rows = []
+    for original in caplog.records:
+        record = copy.copy(original)
+        _one_record(record)
+        rows.append(record.getMessage() + (record.exc_text or ""))
+    return "\n".join(rows)
+
+
+@pytest.mark.parametrize("platform", ["telegram", "discord", "slack", "slack_poll", "whatsapp"])
+@pytest.mark.parametrize("lead", ["", "  "])
+async def test_no_adapter_logs_a_help_question(platform, lead, caplog) -> None:
+    """H1: every chat app logged the first 80 characters of each message at
+    INFO, a Help question too, before the gateway saw it."""
+    from unittest.mock import Mock
+
+    from kazma_gateway.adapters import discord, slack, telegram, whatsapp
+
+    caplog.set_level(1)
+    queue: asyncio.Queue = asyncio.Queue()
+    msg = IncomingMessage(platform.split("_")[0], "test:12", f"{lead}/help {QUESTION} {TOKEN}",
+                          context_metadata={"chat_id": 1, "user_id": 12})
+    a = SimpleNamespace(
+        _receive=Mock(), _queue=queue, _maybe_transcribe_audio=AsyncMock(return_value=msg),
+        _prefetch_private_files=AsyncMock(return_value=msg), _voice_was_off=AsyncMock(return_value=False),
+        _allowed_channels=[], _link_code=lambda *a: False, sender_refusal=lambda *a: None,
+        _sender_refusal=lambda *a: None, _already_seen_message=lambda *a: False,
+        _announce_if_added_to_group=AsyncMock(), _read_message=AsyncMock(return_value=msg))
+    event = {"user": "U", "channel": "C", "text": msg.text, "ts": "1"}
+    if platform == "telegram":
+        await telegram.TelegramAdapter._process_update(a, {"message": {"text": msg.text}}, queue)
+    elif platform == "discord":
+        await discord.DiscordAdapter._process_and_enqueue(a, msg, queue)
+    elif platform == "slack":
+        await slack.SlackAdapter._finalize_event(a, msg, event)
+    elif platform == "slack_poll":
+        await slack.SlackAdapter._handle_message(a, "C", event)
+    else:
+        whatsapp.WhatsAppAdapter._enqueue(a, msg, SimpleNamespace(message_id="m", name="sam", from_id="12"))
+    assert queue.get_nowait().text == msg.text, "the message is handed on whole"
+    shown = _rendered(caplog)
+    assert "Enqueued" in shown, "control: the line is there"
+    assert QUESTION not in shown and "apricot" not in shown
+
+
+def test_the_log_line_shows_an_ordinary_message_and_never_help_words() -> None:
+    """The one rule the adapters use: the start of an ordinary message
+    (negative control), the command alone for any form of /help."""
+    from kazma_gateway.receive_log import logged_text
+
+    assert logged_text("hello there") == "hello there", "control: an ordinary message is shown"
+    assert logged_text("x" * 200) == "x" * 80
+    for help_text in (f"/help {QUESTION}", f"  /HELP {QUESTION}", f"/help@KazmaBot {QUESTION}", f"\n/help {QUESTION}"):
+        assert "apricot" not in logged_text(help_text), help_text
+    assert logged_text("/helpme please") == "/helpme please", "another word is not Help"
+
+
+#: Names an inbound message goes by in the gateway's code.
+_INBOUND_NAMES = frozenset({"msg", "incoming", "message", "m", "inbound"})
+_LOG_CALLS = frozenset({"debug", "info", "warning", "warn", "error", "exception", "critical", "log"})
+
+
+def _inbound_text_logged(source: str) -> list[int]:
+    """Lines of *source* whose log call shows an inbound message's ``.text``
+    other than through ``logged_text``."""
+    import ast
+
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr in _LOG_CALLS and isinstance(node.func.value, ast.Name)
+                and node.func.value.id in ("logger", "log", "_logger", "logging")):
+            continue
+        for arg in node.args[1:]:
+            if isinstance(arg, ast.Call) and getattr(arg.func, "id", "") == "logged_text":
+                continue
+            if any(isinstance(sub, ast.Attribute) and sub.attr == "text" and isinstance(sub.value, ast.Name)
+                   and sub.value.id in _INBOUND_NAMES for sub in ast.walk(arg)):
+                found.append(node.lineno)
+    return found
+
+
+def test_the_gateway_logs_no_message_text_but_through_the_one_rule() -> None:
+    """The class gate of H1: no log call in kazma_gateway shows what a person
+    wrote (``msg.text``, ``incoming.text``) but through
+    ``receive_log.logged_text``, which never shows a Help request's words."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / "kazma-gateway" / "kazma_gateway"
+    found = {str(p.relative_to(root)): lines for p in sorted(root.rglob("*.py"))
+             if (lines := _inbound_text_logged(p.read_text(encoding="utf-8")))}
+    assert found == {}, found
+    # Negative control: the line the adapters had is found.
+    planted = 'logger.info("[x] Enqueued from %s: %.80s", who, msg.text)\n'
+    assert _inbound_text_logged(planted) == [1]
+    assert _inbound_text_logged('logger.info("[x] %s", logged_text(msg.text))\n') == []
+
+
+async def test_a_help_question_with_a_leading_space_never_reaches_a_running_task(monkeypatch, tmp_path) -> None:
+    """H6: " /help ..." skipped the slash intercept the parser and the Guide
+    both read it as, and was steered into a running task's inbox."""
+    from kazma_core.agent import task_ledger, task_liveness, task_runtime_config
+    from kazma_core.spaces import scope
+
+    from kazma_gateway.adapters.whatsapp_parse import _one
+    from kazma_gateway.agent_handler.graph import create_graph_handler
+    from kazma_gateway.agent_handler.store import _InMemoryStore
+
+    monkeypatch.setattr(scope, "_enforced", False)
+    monkeypatch.setattr(task_runtime_config, "task_runtime_enabled", lambda: True)
+    monkeypatch.setattr(task_liveness, "task_is_driven", lambda tid: True)
+    tid = "gw-whatsapp-123456789"
+    store = task_ledger.TaskLedgerStore(tmp_path / "ledger.db")
+    assert store.save(task_ledger.TaskLedger(thread_id=tid, goal="test", task_id="running", task_state="running"))
+    monkeypatch.setattr(task_ledger, "get_ledger_store", lambda: store)
+    manager = SimpleNamespace(send=AsyncMock(return_value=True), adapters=[])
+    handler = create_graph_handler(graph=_Graph(), manager=manager, store=_InMemoryStore())
+
+    async def say(text: str) -> None:
+        raw = {"type": "text", "id": "m", "from": "123456789", "text": {"body": text}}
+        m = _one(raw, {}, {})
+        await handler(IncomingMessage("whatsapp", "whatsapp:" + m.from_id, m.text,
+                                      context_metadata={"chat_id": m.from_id, "user_id": m.from_id}))
+
+    for prefix in ("", " ", "\t"):
+        await say(f"{prefix}/help {QUESTION} {TOKEN}")
+        assert not store.active_for(tid, strict=True).steer_inbox, repr(prefix)
+    # Negative control: an ordinary message is steered into the running task.
+    await say("also check the logs")
+    assert store.active_for(tid, strict=True).steer_inbox
+
+
+def test_a_command_with_a_leading_space_is_a_command() -> None:
+    from kazma_gateway.slash_commands import is_slash_command
+
+    assert is_slash_command(" /status") and is_slash_command("\n/help x")
+    assert not is_slash_command("hello /status") and not is_slash_command("/") and not is_slash_command("/1")
+
+
+async def test_an_undelivered_help_answer_is_not_logged_as_answered(caplog) -> None:
+    """M11: the handler said "/help answered" after the send returned False."""
+    from kazma_gateway.agent_handler.graph import create_graph_handler
+    from kazma_gateway.agent_handler.store import _InMemoryStore
+
+    caplog.set_level(logging.INFO)
+    for delivered in (False, True):
+        caplog.clear()
+        manager = SimpleNamespace(send=AsyncMock(return_value=delivered), adapters=[])
+        handler = create_graph_handler(graph=_Graph(), manager=manager, store=_InMemoryStore())
+        await handler(IncomingMessage("discord", "discord:41", "/help", context_metadata={"channel_id": "c",
+                                                                                           "user_id": "41"}))
+        assert manager.send.await_count == 1
+        assert ("/help answered" in caplog.text) is delivered, caplog.text
+        assert ("not delivered" in caplog.text) is not delivered
+
+
+def test_a_long_number_is_never_answered_back(chat) -> None:
+    """M6: 1,001 nines came back whole as "There is no topic 999…"."""
+    for digits in ("9" * 1001, "9" * 40, "٩" * 40):
+        reply = chat.say("/help " + digits)
+        assert digits not in reply and digits[:10] not in reply, reply[:120]
+    assert chat.say("/help 999") == "There is no topic 999. `/help topics` lists them.", "control: a short number"
+
+
+def test_no_one_but_the_admin_reads_install_problem_titles(chat, monkeypatch) -> None:
+    """H2: problems.whats_wrong ran its check for every reader, and with
+    Spaces off its list carries the install's problems."""
+    from kazma_core.spaces import scope
+
+    from tests.test_guide_checks import plant_install_problem
+
+    monkeypatch.setattr(scope, "_enforced", False)
+    plant_install_problem(monkeypatch)
+    n = guide_command._numbered_topics().index("problems.whats_wrong") + 1
+    chat.admins.add("discord:7")
+    assert "PrivateInstallPackage" in chat.say(f"/help {n}", sender="discord:7"), "control: the admin reads it"
+    assert "PrivateInstallPackage" not in chat.say(f"/help {n}")
+
+
+async def test_an_admins_help_in_a_group_carries_no_install_details(monkeypatch) -> None:
+    """H7: the admin's numbered Help in a Telegram supergroup sent the port
+    and the install command to the group."""
+    from kazma_core import server_port
+    from kazma_core.spaces import scope
+
+    from kazma_gateway.adapters.telegram_parse import parse_text_update
+    from kazma_gateway.agent_handler.graph import create_graph_handler
+    from kazma_gateway.agent_handler.store import _InMemoryStore
+
+    monkeypatch.setenv("KAZMA_GATEWAY_ADMINS", "telegram:7")
+    monkeypatch.setattr(scope, "_enforced", False)
+    monkeypatch.setattr(server_port, "server_port", lambda: 42187)
+    num = guide_command._numbered_topics().index("problems.change_port") + 1
+    manager = SimpleNamespace(send=AsyncMock(return_value=True), adapters=[])
+    handler = create_graph_handler(graph=_Graph(), manager=manager, store=_InMemoryStore())
+    for uid, kind, cid, shown in [(8, "private", 8, False), (7, "private", 7, True), (7, "supergroup", -101, False),
+                                  (7, "group", -102, False)]:
+        msg = parse_text_update({"message": {"from": {"id": uid}, "chat": {"type": kind, "id": cid},
+                                             "message_id": 11, "text": f"/help {num}"}})
+        await handler(msg)
+        answer = manager.send.await_args.args[0]
+        assert answer.target_id == f"telegram:{cid}"
+        assert ("42187" in answer.text) is shown, (kind, answer.text)
+        assert ("kazma setup port" in answer.text) is shown, (kind, answer.text)
+        assert ("direct chat with the bot" in answer.text) is (uid == 7 and kind != "private"), answer.text
+
+
+@pytest.mark.parametrize("platform, meta, direct", [
+    ("discord", {"channel_id": "c", "guild_id": "g"}, False),
+    ("discord", {"channel_id": "c"}, True),
+    ("slack", {"channel_id": "C123"}, False),
+    ("slack", {"channel_id": "D123"}, True),
+    ("whatsapp", {"chat_id": "1"}, True),
+])
+def test_checks_reach_the_admin_only_in_a_direct_chat_on_every_app(platform, meta, direct) -> None:
+    sender = f"{platform}:7"
+    msg = IncomingMessage(platform, sender, "/help 1", context_metadata={**meta, "user_id": "7"})
+    assert guide_command._is_direct(msg) is direct
+
+
+def test_every_choice_is_a_numbered_topic() -> None:
+    """L4: a choice of the vague complaint was listed with no number while
+    the chat asked for a number."""
+    from kazma_core.guide import router, topics
+
+    decision = router.decide({"memory.forget": .92, topics.VAGUE: .91, "models.costs": .01}, topics.Thresholds(.1, .05))
+    assert decision.kind == "choose" and topics.VAGUE in decision.choices, "control: the router offers it"
+    choices = guide.answers.choices_reply(decision.choices, "en")
+    numbers = guide_command._numbered_topics()
+    assert all(c["id"] in numbers for c in choices.choices), guide_command._render(choices.as_dict())
+    assert "• " not in guide_command._render(choices.as_dict())
+    for tp in guide.TOPICS:
+        assert set(guide.answers.offered_choices([tp.id])) <= set(numbers), tp.id
+
+
+def test_both_languages_answer_and_nothing_starts_a_turn(chat, monkeypatch) -> None:
+    from kazma_core.guide import understanding
+    from kazma_ui import i18n
+
+    monkeypatch.setattr(guide, "understand_async", understanding.understand_async)
+    monkeypatch.setattr(understanding, "model_state", lambda: ("", "not_released"))
+    for lang, q in [("ar", "كيف أبدأ؟"), ("en", QUESTION)]:
+        i18n.set_install_language(lang)
+        assert "/help" in chat.say("/help")
+        assert "1. " in chat.say("/help topics")
+        assert chat.say("/help 1") == chat.say("/help ١")
+        assert guide.menu(lang, "not_released").lines[0] in chat.say("/help " + q)
+        assert TOKEN not in chat.say("/help " + TOKEN)
+    i18n.set_install_language("en")
+    assert not chat.graph.runs
+
+
+def test_an_ordinary_help_feeds_no_steer_and_no_graph(chat, monkeypatch) -> None:
+    from unittest.mock import Mock
+
+    from kazma_core.agent import task_ledger
+    from kazma_core.guide import understanding
+
+    steer = Mock(return_value=True)
+    monkeypatch.setattr(task_ledger, "steer_running_task", steer)
+    monkeypatch.setattr(guide, "understand_async", understanding.understand_async)
+    monkeypatch.setattr(understanding, "model_state", lambda: ("", "not_released"))
+    for q in (QUESTION, TOKEN, "كيف أبدأ؟", QUESTION * 50):
+        assert q not in chat.say("/help " + q)
+    assert not steer.called and not chat.graph.runs

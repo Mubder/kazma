@@ -13,9 +13,15 @@ install's. Check results and install actions are a gateway admin's
 answer, §46); anyone else reads the topic's answer and who can act. A Test
 button is the web page's: a chat app names the page instead.
 
-The question is never stored, logged or given to a model: the command is
-answered before the chat's turn starts, so nothing of it reaches the chat's
-history or memory (``tests/test_gateway_guide_help.py``).
+The question is never stored, logged or given to a model: :func:`is_help`
+is the one test of a Help request, read the way the command parser reads a
+command, and the handler answers it before anything of the chat's turn --
+no state, no steer, no history, no memory; no adapter logs its words
+(``receive_log.logged_text``; ``tests/test_gateway_guide_help.py``).
+
+Check results and install actions reach a gateway admin only in a direct
+chat with the bot (``spaces.chat_apps.is_direct_chat``): in a group the
+admin reads what everyone reads, and a line saying where the checks are.
 """
 
 from __future__ import annotations
@@ -27,10 +33,34 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["TOPIC_WORDS", "try_help_command"]
+__all__ = ["TOPIC_WORDS", "is_help", "try_help_command"]
 
 #: What ``/help`` takes to list the topics (any other words are a question).
 TOPIC_WORDS = frozenset({"topics", "topic", "menu", "list", "مواضيع", "المواضيع", "الموضوعات", "قائمة", "القائمة"})
+
+#: The longest number ``/help <number>`` reads as a menu pick; anything
+#: longer is not a topic number and is never answered back.
+_MENU_PICK_DIGITS = 3
+
+
+def _command_parts(text: Any) -> tuple[str, str]:
+    """``(head, rest)`` of a chat message as the command parser reads it:
+    split on whitespace, leading whitespace skipped, a bot's ``@name`` after
+    the command dropped (``command_catalog.command_name``)."""
+    from kazma_core.agent.command_catalog import command_name
+
+    words = str(text or "").split(maxsplit=1)
+    if not words:
+        return "", ""
+    head = command_name(words[0].split("@", 1)[0]) or ""
+    return head, (words[1].strip() if len(words) > 1 else "")
+
+
+def is_help(text: Any) -> bool:
+    """Whether *text* is ``/help`` or one of its Guide forms. The one test:
+    the gateway handler answers it before a turn starts, and an adapter's
+    log line never shows its words. Pure."""
+    return _command_parts(text)[0] == "help"
 
 #: A result's status, shown before its line (no words: the line says it).
 _STATUS_MARKS = {"ok": "✅", "problem": "⚠️", "info": "ℹ️", "inconclusive": "❔", "not_run": "⏸️"}
@@ -138,9 +168,12 @@ def _steps(actions: list[Mapping[str, Any]], lang: str) -> list[str]:
     return steps
 
 
-async def _guide_reply(rest: str, *, language: str, admin: bool, gateway: Any = None) -> str:
+async def _guide_reply(rest: str, *, language: str, admin: bool, gateway: Any = None,
+                       admin_elsewhere: bool = False) -> str:
     """What ``/help <rest>`` answers (*rest* not empty): the numbered topics,
-    one topic, or the answer to a question. *language*: the person's."""
+    one topic, or the answer to a question. *language*: the person's.
+    *admin_elsewhere*: the reader is the admin, asking where others read
+    (a group): they read everyone's answer, and where the checks are."""
     from kazma_core import guide
 
     lang = "ar" if language == "ar" else "en"
@@ -150,15 +183,22 @@ async def _guide_reply(rest: str, *, language: str, admin: bool, gateway: Any = 
         reply = guide.menu(lang, await guide.menu_reason())
         return _render(reply.as_dict(), numbers)
     context = guide.CheckContext(language=lang, gateway=gateway)
-    if word.isdecimal():
-        number = int(word)  # Arabic-Indic digits read as their number too
+    if word.isdecimal() and len(word) <= _MENU_PICK_DIGITS:
+        # A menu pick (Arabic-Indic digits read as their number too). A
+        # longer run of digits is no topic number: it is read as a question
+        # below, and never answered back.
+        number = int(word)
         ids = list(numbers)
         if not 1 <= number <= len(ids):
             return _t("guide.chat.no_such_number", lang, number=number)
         reply = await guide.open_topic(ids[number - 1], language=lang, admin=admin, context=context)
-        return _render(reply.as_dict(), numbers)
-    reply = await guide.ask(rest, page_language=lang, admin=admin, context=context)
-    return _render(reply.as_dict(), numbers)
+    else:
+        reply = await guide.ask(rest, page_language=lang, admin=admin, context=context)
+    shown = reply.as_dict()
+    text = _render(shown, numbers)
+    if admin_elsewhere and shown.get("kind") == "answer":
+        text += "\n\n" + _t("guide.chat.admin_in_private", str(shown.get("language") or lang))
+    return text
 
 
 def _is_admin(msg: Any) -> bool:
@@ -167,21 +207,29 @@ def _is_admin(msg: Any) -> bool:
     return _sender_is_gateway_admin(msg)
 
 
-async def try_help_command(msg: Any, send: Callable[[str], Awaitable[None]], *, gateway: Any = None) -> bool:
+def _is_direct(msg: Any) -> bool:
+    """Whether *msg* came in a direct chat with the bot, by the chat apps'
+    one answer (``spaces.chat_apps.is_direct_chat``)."""
+    from kazma_core.spaces.chat_apps import is_direct_chat
+
+    return is_direct_chat(str(getattr(msg, "platform", "") or ""), dict(getattr(msg, "context_metadata", None) or {}))
+
+
+async def try_help_command(msg: Any, send: Callable[[str], Awaitable[Any]], *, gateway: Any = None) -> bool | None:
     """Answer ``/help`` and its Guide forms; *send(text)* replies in the
-    chat. True when handled (the turn does not start)."""
+    chat and says whether the reply was delivered. None when *msg* is not
+    a Help request (:func:`is_help`); else whether the answer was delivered
+    (the turn does not start either way)."""
     from kazma_gateway.slash_commands import help_text
 
-    text = (getattr(msg, "text", "") or "").strip()
-    parts = text.split(maxsplit=1)
-    head = parts[0].lower().split("@", 1)[0] if parts else ""
-    if head != "/help":
-        return False
-    rest = parts[1].strip() if len(parts) > 1 else ""
+    if not is_help(getattr(msg, "text", "")):
+        return None
+    _head, rest = _command_parts(getattr(msg, "text", ""))
     language = await asyncio.to_thread(_person_language, msg)
     if not rest:
-        await send(help_text(language))
-        return True
+        return bool(await send(help_text(language)))
     admin = await asyncio.to_thread(_is_admin, msg)  # a settings read (AUD-111)
-    await send(await _guide_reply(rest, language=language, admin=admin, gateway=gateway))
-    return True
+    direct = _is_direct(msg)
+    text = await _guide_reply(rest, language=language, admin=admin and direct, gateway=gateway,
+                              admin_elsewhere=admin and not direct)
+    return bool(await send(text))

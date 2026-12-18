@@ -1277,6 +1277,21 @@ def create_graph_handler(
             await _say_turn_refusal(msg, action, code, name)
             return None
 
+    async def _answer_help(msg: IncomingMessage, thread_id: str) -> None:
+        """``/help`` and the Kazma Guide, in the person's language; the log
+        says whether the answer was delivered, never what was asked."""
+        from kazma_gateway.guide_command import try_help_command
+
+        async def _help_reply(text: str) -> bool:
+            return await _send_model_reply(msg, _store, manager, thread_id, text)
+
+        delivered = await try_help_command(msg, _help_reply, gateway=manager)
+        if delivered:
+            logger.info("[agent-handler] /help answered (thread=%s)", thread_id[:12])
+        else:
+            logger.warning("[agent-handler] the /help answer was not delivered on %s (thread=%s)",
+                           msg.platform, thread_id[:12])
+
     async def _handler_body(msg: IncomingMessage, thread_id: str, chat_key: str = "") -> None:
         """Inner handler body (typing keepalive wraps this). *chat_key* is the
         key the chat's season pointer is kept under in its space (S3-03,
@@ -1291,6 +1306,16 @@ def create_graph_handler(
                 text=f"Unknown command /{name}. Use /help to see the supported commands.",
                 context_metadata=msg.context_metadata,
             ))
+            return
+        # /help and the Kazma Guide (/help <question>, /help <n>): answered
+        # here, before anything of a turn -- no state, no steer of a running
+        # task, no history, no memory (§73). Read the way the command parser
+        # reads every command (guide_command.is_help), so " /help ..." is
+        # Help too: it was steered into a running task (the Guide review, H6).
+        from kazma_gateway.guide_command import is_help
+
+        if is_help(msg.text):
+            await _answer_help(msg, thread_id)
             return
         # Work slashes become graph turns (research / swarm dispatch / …).
         # Control slashes (help/list/status) stay on the intercepts below.
@@ -2002,17 +2027,6 @@ def create_graph_handler(
                     await manager.send(OutboundMessage(target_id=_build_target_id(msg.platform, ctx),
                                                        text="⛔ " + refused, context_metadata=ctx))
                     return
-            # /help: the command list and the Kazma Guide (/help <question>,
-            # /help <n>), in the person's language, answered before any
-            # turn: the question reaches no history or memory.
-            from kazma_gateway.guide_command import try_help_command
-
-            async def _help_reply(text: str) -> None:
-                await _send_model_reply(msg, _store, manager, thread_id, text)
-
-            if await try_help_command(msg, _help_reply, gateway=manager):
-                logger.info("[agent-handler] /help answered (thread=%s)", thread_id[:12])
-                return
             # Build context for the command resolver with real data
             slash_ctx = await _build_slash_ctx(
                 thread_id, msg, manager=manager, graph=graph, config=config
@@ -2037,9 +2051,12 @@ def create_graph_handler(
                         context_metadata=ctx,
                     )
                 )
+                # The command's word alone (/help never reaches here: it is
+                # answered before a turn, and its words are never logged).
+                command_word = (msg.text or "").split(maxsplit=1)
                 logger.info(
                     "[agent-handler] Slash command resolved (cmd=%s, thread=%s)",
-                    msg.text.strip().split()[0] if msg.text else "?",
+                    command_word[0] if command_word else "?",
                     thread_id,
                 )
                 return
