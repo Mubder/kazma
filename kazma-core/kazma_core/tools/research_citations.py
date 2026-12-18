@@ -310,7 +310,9 @@ def _supports(passage: str, material: str) -> bool:
         return len(terms) < _JUDGED_TERMS
     if is_rtl_dominant(words) != is_rtl_dominant(material):
         return True
-    return coverage(terms, material) >= _SUPPORT_SHARE
+    # The passage as written: an Arabic word of it also meets the page's
+    # word without the preposition or the "my" it carries (query_terms).
+    return coverage(terms, material, asked=words) >= _SUPPORT_SHARE
 
 
 def _excerpt(passage: str) -> str:
