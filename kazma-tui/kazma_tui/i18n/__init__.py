@@ -9,6 +9,12 @@ from textual._context import active_app
 logger = logging.getLogger(__name__)
 
 CATALOG = {
+    "server.offline": ("Server unavailable", "الخادم غير متاح"),
+    "server.online": ("Server online", "الخادم متصل"),
+    "server.check": ("Checking server…", "جارٍ التحقّق من الخادم…"),
+    "server.degraded": ("Server degraded", "الخادم يعمل جزئيًا"),
+    "server.tokens": ("Tokens · {n}", "الرموز · {n}"),
+    "server.nomodel": ("No model", "لا يوجد نموذج"),
     "metric.rpm": ("Local traces/min", "التتبّعات المحلية في الدقيقة"),
     "metric.latency": ("Worker latency (ms)", "زمن استجابة العامل (مللي ثانية)"),
     "metric.health": ("This TUI · CPU/Mem", "الطرفية · المعالج والذاكرة"),

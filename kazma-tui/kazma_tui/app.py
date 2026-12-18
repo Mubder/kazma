@@ -9,6 +9,7 @@ Visual system lives in ``theme.py`` (design tokens + global TCSS).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 import httpx
@@ -136,7 +137,7 @@ class KazmaTUI(App[None]):
         yield KazmaStatusBar(id="status-bar")
         yield Footer()
 
-    def on_mount(self) -> None:
+    async def on_mount(self) -> None:
         """Initialize app state, core singletons, and show welcome notification."""
         # Apply the saved theme and language preference on startup
         try:
@@ -149,15 +150,14 @@ class KazmaTUI(App[None]):
         # When the TUI is launched standalone (python -m kazma_tui), the
         # ModelRegistry and SwarmEngine singletons have not been created.
         # We initialize them here so chat, header, and swarm panel all work.
-        self._initialize_core()
+        self._status_bar = self.query_one("#status-bar", KazmaStatusBar)
+        profile = await asyncio.to_thread(self._initialize_core)
+        if profile:
+            self._status_bar.set_model_info(profile.get("provider", "?"), profile.get("model", "?"))
+            self.query_one(KazmaHeader).refresh_model()
+        self.run_worker(self._server_status(), group="status")
+        self.set_interval(15, self._server_status)
 
-        # Initialize status bar reference
-        try:
-            self._status_bar = self.query_one("#status-bar", KazmaStatusBar)
-        except Exception as e:
-            logger.debug(f"Status bar not found: {e}")
-
-        # Initialize focus manager
         self._focus_manager = FocusManager(
             [
                 "chat-input",
@@ -175,17 +175,7 @@ class KazmaTUI(App[None]):
 
         # Check if first run - show tutorial
         try:
-            from pathlib import Path
-
-            try:
-                from kazma_core.paths import preferences_path
-
-                prefs_file = preferences_path()
-            except Exception:
-                prefs_file = Path.cwd() / ".kazma" / "preferences.json"
-
-            if not prefs_file.exists():
-                # First run - show tutorial
+            if not await asyncio.to_thread(self.theme_manager.CONFIG_FILE.exists):
                 self.push_screen(TutorialScreen())
             # No tutorial for returning users - silent start
         except Exception as e:
@@ -228,7 +218,20 @@ class KazmaTUI(App[None]):
         except Exception:
             pass
 
-    def _initialize_core(self) -> None:
+    async def _server_status(self) -> None:
+        if not self._status_bar:
+            return
+        try:
+            state = await self.terminal_client.json("GET", "/api/status", timeout=3)
+            if state.get("status") not in ("ok", "degraded"):
+                raise ValueError("Missing status")
+            self._status_bar.set_status("online")
+            self._status_bar.set_operation(word("server.online" if state["status"] == "ok" else "server.degraded"))
+        except Exception:
+            self._status_bar.set_status("offline")
+            self._status_bar.set_operation(word("server.offline"))
+
+    def _initialize_core(self) -> dict | None:
         """Initialize ConfigStore + ModelRegistry if not already done.
 
         Swarm lives on the server. The TUI reads it over HTTP.
@@ -248,7 +251,7 @@ class KazmaTUI(App[None]):
                 pass
             logger.info("[TUI] ConfigStore ready (singleton)")
         except Exception as e:
-            logger.warning("[TUI] ConfigStore init failed: %s", e)
+            logger.warning("Settings unavailable (%s)", type(e).__name__)
 
         # ── ModelRegistry ───────────────────────────────────────────
         try:
@@ -262,7 +265,7 @@ class KazmaTUI(App[None]):
                 initialize_model_registry(get_config_store())
                 logger.info("[TUI] ModelRegistry initialized")
         except Exception as e:
-            logger.warning("[TUI] ModelRegistry init failed: %s", e)
+            logger.warning("Model registry unavailable (%s)", type(e).__name__)
 
         # SwarmEngine is the *server's* brain. The TUI is only a mouth —
         # the Swarm tab and /swarm inspectors read GET /api/swarm/*.
@@ -276,12 +279,10 @@ class KazmaTUI(App[None]):
         try:
             from kazma_core.model_registry import get_model_registry
             registry = get_model_registry()
-            profile = registry.get_active_profile()
-            provider = profile.get("provider", "?")
-            model = profile.get("model", "?")
-            self._status_bar.set_model_info(provider, model)
-        except Exception:
-            pass  # status bar stays at defaults if registry unavailable
+            return registry.get_active_profile()
+        except Exception as exc:
+            logger.warning("No active profile (%s)", type(exc).__name__)
+            return None
 
     def action_copy_clipboard(self) -> None:
         """Copy selected text or last KAZMA response to the system clipboard."""
