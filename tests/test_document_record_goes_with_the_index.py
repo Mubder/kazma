@@ -10,6 +10,11 @@ leaves every row whose chunk the library holds searchable when the record is
 written, read inside the transaction that writes it, so a record written
 meanwhile waits and is never marked. Both metadata backends; SQLite is the
 reference.
+
+Since the ninth re-check both are made only inside the document's hold
+(``holding_document_index``, one owner across processes): asked for
+outside it, they are refused before anything is written
+(``DocumentNotHeld``, the class's own gate below).
 """
 
 from __future__ import annotations
@@ -67,6 +72,11 @@ def _record(repo, tenant: str, document, version, chunks) -> None:
                                 version_id=version.id, chunks=chunks)
 
 
+def _held(repo, tenant: str, document):
+    """The document's hold, as every product publication, unindex and repair takes it."""
+    return repo.holding_document_index(tenant_id=tenant, document_id=document.id)
+
+
 def _searchable(repo, tenant: str, document) -> set[str]:
     return {c.id for c in repo.list_document_chunks(tenant_id=tenant, library_id="docs",
                                                     document_id=document.id)}
@@ -93,8 +103,9 @@ def test_rows_the_library_holds_searchable_now_keep_their_record(recorded):
         asked.append(sorted(ids))
         return {rows[0]}  # a publication made since holds this one
 
-    marked = repo.tombstone_document_chunks(tenant_id=tenant, document_id=document.id,
-                                            library_id="docs", still_searchable=still_searchable)
+    with _held(repo, tenant, document):
+        marked = repo.tombstone_document_chunks(tenant_id=tenant, document_id=document.id,
+                                                library_id="docs", still_searchable=still_searchable)
     assert asked == [rows]
     assert marked == len(rows) - 1
     assert _searchable(repo, tenant, document) == {rows[0]}
@@ -103,8 +114,9 @@ def test_rows_the_library_holds_searchable_now_keep_their_record(recorded):
 def test_negative_control_with_nothing_searchable_every_row_is_marked(recorded):
     repo, tenant, document = recorded
     rows = _searchable(repo, tenant, document)
-    marked = repo.tombstone_document_chunks(tenant_id=tenant, document_id=document.id,
-                                            library_id="docs", still_searchable=lambda ids: set())
+    with _held(repo, tenant, document):
+        marked = repo.tombstone_document_chunks(tenant_id=tenant, document_id=document.id,
+                                                library_id="docs", still_searchable=lambda ids: set())
     assert marked == len(rows) and _searchable(repo, tenant, document) == set()
     assert repo.list_indexed_libraries(tenant_id=tenant, document_id=document.id) == ()
 
@@ -116,7 +128,7 @@ def test_a_reader_that_fails_marks_nothing(recorded):
     def unreadable(ids):
         raise RuntimeError("knowledge store unavailable")
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match="unavailable"), _held(repo, tenant, document):
         repo.tombstone_document_chunks(tenant_id=tenant, document_id=document.id,
                                        library_id="docs", still_searchable=unreadable)
     assert _searchable(repo, tenant, document) == rows
@@ -155,8 +167,9 @@ def test_a_record_written_while_the_library_is_read_waits_and_is_never_marked(re
         assert writer.is_alive(), "a record was written between the reading and the marking"
         return set()
 
-    repo.tombstone_document_chunks(tenant_id=tenant, document_id=document.id,
-                                   library_id="docs", still_searchable=still_searchable)
+    with _held(repo, tenant, document):
+        repo.tombstone_document_chunks(tenant_id=tenant, document_id=document.id,
+                                       library_id="docs", still_searchable=still_searchable)
     writer.join(timeout=30)
     assert landed == [None]
     assert _searchable(repo, tenant, document) == {c.chunk_id for c in chunks}
@@ -189,8 +202,9 @@ def test_a_record_is_written_while_the_library_holds_every_chunk(unrecorded):
         asked.append(sorted(ids))
         return set(ids)
 
-    repo.record_indexed_version(tenant_id=tenant, library_id="docs", document_id=document.id,
-                                version_id=version.id, chunks=chunks, still_published=held)
+    with _held(repo, tenant, document):
+        repo.record_indexed_version(tenant_id=tenant, library_id="docs", document_id=document.id,
+                                    version_id=version.id, chunks=chunks, still_published=held)
     assert asked == [sorted(c.chunk_id for c in chunks)]
     assert _searchable(repo, tenant, document) == {c.chunk_id for c in chunks}
 
@@ -204,7 +218,7 @@ def test_a_record_of_chunks_the_library_no_longer_holds_writes_nothing(recorded,
     before = _searchable(repo, tenant, document)
     version, chunks = _publication(repo, tmp_path, tenant, document, "rotating keys every month")
     keep = {chunks[0].chunk_id} if held == "one_missing" and len(chunks) > 1 else set()
-    with pytest.raises(PublicationNotHeld):
+    with pytest.raises(PublicationNotHeld), _held(repo, tenant, document):
         repo.record_indexed_version(tenant_id=tenant, library_id="docs", document_id=document.id,
                                     version_id=version.id, chunks=chunks, still_published=lambda ids: keep)
     assert _searchable(repo, tenant, document) == before
@@ -218,7 +232,7 @@ def test_a_record_whose_reader_fails_writes_nothing(recorded, tmp_path):
     def unreadable(ids):
         raise RuntimeError("knowledge store unavailable")
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match="unavailable"), _held(repo, tenant, document):
         repo.record_indexed_version(tenant_id=tenant, library_id="docs", document_id=document.id,
                                     version_id=version.id, chunks=chunks, still_published=unreadable)
     assert _searchable(repo, tenant, document) == before
@@ -235,9 +249,10 @@ def test_an_unindex_mark_waits_for_a_first_record_being_written_and_marks_it(unr
     def unindex() -> None:
         with tests_own():
             try:
-                marked.append(repo.tombstone_document_chunks(
-                    tenant_id=tenant, document_id=document.id, library_id="docs",
-                    still_searchable=lambda ids: set()))
+                with _held(repo, tenant, document):
+                    marked.append(repo.tombstone_document_chunks(
+                        tenant_id=tenant, document_id=document.id, library_id="docs",
+                        still_searchable=lambda ids: set()))
             except BaseException as exc:  # noqa: BLE001 - said to the test below
                 marked.append(exc)
 
@@ -249,8 +264,9 @@ def test_an_unindex_mark_waits_for_a_first_record_being_written_and_marks_it(unr
         assert marker.is_alive(), "an unindex marked the document between the record's check and its write"
         return set(ids)
 
-    repo.record_indexed_version(tenant_id=tenant, library_id="docs", document_id=document.id,
-                                version_id=version.id, chunks=chunks, still_published=held)
+    with _held(repo, tenant, document):
+        repo.record_indexed_version(tenant_id=tenant, library_id="docs", document_id=document.id,
+                                    version_id=version.id, chunks=chunks, still_published=held)
     marker.join(timeout=30)
     assert marked == [len(chunks)]
     assert _searchable(repo, tenant, document) == set()
@@ -277,8 +293,9 @@ def test_the_held_record_answers_what_is_recorded_and_writes_nothing(recorded):
     held = repo.while_index_record_held(tenant_id=tenant, library_id="docs", document_id=document.id,
                                         act=lambda held: held)
     assert held.versions == versions and held.chunk_ids == before and held.publications == {""}
+    assert held.sequences == {0} and held.sequence == 0  # recorded with no place in the order
     assert repo.while_index_record_held(tenant_id=tenant, library_id="elsewhere", document_id=document.id,
-                                        act=lambda held: held) == ((frozenset(),) * 3)
+                                        act=lambda held: held) == ((frozenset(),) * 4)
     assert _searchable(repo, tenant, document) == before
 
 
@@ -326,8 +343,9 @@ def test_a_decision_that_fails_leaves_the_record_free(recorded):
                                      act=unreadable)
     if repo.backend_name == "sqlite":  # no transaction left on the kept connection
         assert not repo._conn.in_transaction
-    assert repo.tombstone_document_chunks(tenant_id=tenant, document_id=document.id, library_id="docs",
-                                          still_searchable=lambda ids: set()) >= 1
+    with _held(repo, tenant, document):
+        assert repo.tombstone_document_chunks(tenant_id=tenant, document_id=document.id, library_id="docs",
+                                              still_searchable=lambda ids: set()) >= 1
 
 
 # ── the class: a library's record is never marked by the library's id alone ──
@@ -400,3 +418,52 @@ def test_negative_control_the_gate_finds_a_record_without_asking():
     assert _recorded_without_asking(
         "repo.record_indexed_version(tenant_id=t, library_id=lib, document_id=d,\n"
         "                            version_id=v, chunks=c, still_published=held)\n") == []
+
+
+# ── the class: a write that asks the library is made inside the hold ──────
+
+
+def test_a_write_that_asks_the_library_is_refused_outside_the_documents_hold(recorded, tmp_path):
+    """A publication's record, an unindex's mark and the document's order
+    decide by what the library holds: outside the document's hold they are
+    refused before anything is written (``DocumentNotHeld``) -- a repair or
+    a replay can no longer act on reads another process changed (the ninth
+    re-check). The negative control: the same writes inside the hold go
+    through."""
+    from kazma_core.documents.repository import DocumentNotHeld
+
+    repo, tenant, document = recorded
+    before = _searchable(repo, tenant, document)
+    version, chunks = _publication(repo, tmp_path, tenant, document, "rotating keys at once")
+    with pytest.raises(DocumentNotHeld):
+        repo.record_indexed_version(tenant_id=tenant, library_id="docs", document_id=document.id,
+                                    version_id=version.id, chunks=chunks, still_published=lambda ids: set(ids))
+    with pytest.raises(DocumentNotHeld):
+        repo.tombstone_document_chunks(tenant_id=tenant, document_id=document.id, library_id="docs",
+                                       still_searchable=lambda ids: set())
+    with pytest.raises(DocumentNotHeld):
+        repo.next_index_sequence(tenant_id=tenant, document_id=document.id)
+    assert _searchable(repo, tenant, document) == before
+    with _held(repo, tenant, document):
+        order = repo.next_index_sequence(tenant_id=tenant, document_id=document.id)
+        repo.record_indexed_version(tenant_id=tenant, library_id="docs", document_id=document.id,
+                                    version_id=version.id, chunks=chunks, still_published=lambda ids: set(ids),
+                                    publication="p", index_sequence=order)
+    assert _searchable(repo, tenant, document) == {c.chunk_id for c in chunks}
+    with _held(repo, tenant, document):
+        assert repo.next_index_sequence(tenant_id=tenant, document_id=document.id) == order + 1
+        assert repo.tombstone_document_chunks(tenant_id=tenant, document_id=document.id, library_id="docs",
+                                              still_searchable=lambda ids: set(), index_sequence=order + 1) >= 1
+    assert repo.withdrawn_index_sequence(tenant_id=tenant, library_id="docs", document_id=document.id) == order + 1
+
+
+def test_the_documents_order_passes_every_number_either_store_holds(recorded):
+    """The next place in the document's order is past the document's
+    counter, its own rows and the Knowledge store's highest (*floor*): an
+    older copy of either store, restored, never hands out a number the other
+    holds."""
+    repo, tenant, document = recorded
+    with _held(repo, tenant, document):
+        first = repo.next_index_sequence(tenant_id=tenant, document_id=document.id)
+        assert repo.next_index_sequence(tenant_id=tenant, document_id=document.id, floor=first + 40) == first + 41
+        assert repo.next_index_sequence(tenant_id=tenant, document_id=document.id) == first + 42

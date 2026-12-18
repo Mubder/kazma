@@ -608,11 +608,17 @@ class KnowledgeIndex:
         source_sha256: str,
         chunks: list[dict[str, Any]],
         admit: bool = True,
+        sequence: int = 0,
+        generation: str | None = None,
+        vectors: bool = True,
     ) -> dict[str, Any]:
         """Publish through the existing SQLite/FTS/vector retrieval stack
         (new text admitted as ``KnowledgeStore.publish_document_version``
         says; *admit* False only to put back a version a failed publication
-        replaced)."""
+        replaced; *sequence* and *generation* as it says). With *vectors*
+        False only the rows are written: the caller writes the vectors
+        (:meth:`write_published_vectors`) once it no longer holds the
+        document -- a Documents publication embeds outside its hold."""
         result = self._store.publish_document_version(
             tenant_id=tenant_id,
             library_id=library_id,
@@ -621,13 +627,25 @@ class KnowledgeIndex:
             source_sha256=source_sha256,
             chunks=chunks,
             admit=admit,
+            sequence=sequence,
+            generation=generation,
         )
+        if vectors:
+            self.write_published_vectors(library_id, document_id, version_id, chunks, result)
+        return result
+
+    def write_published_vectors(self, library_id: str, document_id: str, version_id: str,
+                                chunks: list[dict[str, Any]], result: dict[str, Any]) -> None:
+        """The meaning vectors of a document publication
+        (:meth:`publish_document_version`'s *result*): the replaced
+        version's retired, the new chunks embedded while the library is
+        still the one published into (raises :class:`KnowledgeLibraryGone`
+        when it is not). Best effort otherwise, as every publication's."""
         self._retire_vectors(library_id, result["retired_ids"], f"a replaced version of document {document_id}")
         if result["published"]:
             page = {"retired_ids": [], "chunks": [
                 {**chunk, "document_id": document_id, "version_id": version_id} for chunk in chunks]}
             self._write_vectors(library_id, [page], generation=result["generation"])
-        return result
 
     def settle_withdrawn_vectors(self, library_id: str, document_id: str, withdrawn: dict[str, Any]) -> None:
         """The meaning vectors after ``KnowledgeStore.withdraw_document_publication``
@@ -649,7 +667,7 @@ class KnowledgeIndex:
 
     def unindex_document(
         self, *, tenant_id: str, library_id: str, document_id: str,
-        generation: str | None = None,
+        generation: str | None = None, sequence: int = 0,
     ) -> int:
         """Tombstone one document and remove its physical vector entries.
 
@@ -658,12 +676,15 @@ class KnowledgeIndex:
         inside their transaction (``KnowledgeStore.unindex_document`` raises
         :class:`~kazma_core.stores.knowledge.KnowledgeLibraryGone`, nothing
         removed), and the vectors only where the library existing now holds
-        no chunk behind them (:meth:`_retire_vectors`)."""
+        no chunk behind them (:meth:`_retire_vectors`). *sequence*: the
+        unindex's place in the document's order
+        (``KnowledgeStore.unindex_document``)."""
         identifiers = self._store.unindex_document(
             tenant_id=tenant_id,
             library_id=library_id,
             document_id=document_id,
             generation=generation,
+            sequence=sequence,
         )
         self._retire_vectors(library_id, identifiers, f"unindexed document {document_id}")
         return len(identifiers)

@@ -246,12 +246,14 @@ def _page(world, prepared) -> None:
 
 
 def _record(world, prepared) -> None:
+    """A publication's record, inside the document's hold as the product writes it."""
     ir = world.v2
-    world.repository.record_indexed_version(
-        tenant_id=TENANT, library_id="docs", document_id=ir.document_id, version_id=ir.version_id,
-        chunks=list(chunk_document_ir(ir, world.adapter.config)),
-        still_published=lambda ids: world.adapter._searchable_now(
-            "docs", ids, generation=prepared["publication"]["generation"]))
+    with world.repository.holding_document_index(tenant_id=TENANT, document_id=ir.document_id):
+        world.repository.record_indexed_version(
+            tenant_id=TENANT, library_id="docs", document_id=ir.document_id, version_id=ir.version_id,
+            chunks=list(chunk_document_ir(ir, world.adapter.config)),
+            still_published=lambda ids: world.adapter._searchable_now(
+                "docs", ids, generation=prepared["publication"]["generation"]))
 
 
 def _withdraw(world, prepared, *, restore: bool) -> None:
@@ -277,13 +279,23 @@ def _index(ir_of: Callable[[Any], Any], world, prepared) -> None:
 
 def _finish_unindex(world) -> None:
     """The index reconcile's recovery of an unindex whose mark failed: by
-    the publication the record names."""
-    rows = world.repository.list_document_chunks(tenant_id=TENANT, library_id="docs",
-                                                 document_id=world.v1.document_id)
-    named = {row.publication for row in rows}
-    if len(named) == 1 and world.store.document_taken_out(
-            "docs", str(world.v1.document_id), str(world.v1.version_id), named.pop()) == "taken_out":
-        world.adapter.finish_unindex(tenant_id=TENANT, library_id="docs", document_id=world.v1.document_id)
+    the order both stores keep (``ingestion._index_repair``), inside the
+    document's hold."""
+    from kazma_core.documents.ingestion import _index_repair
+
+    with world.adapter.holding(TENANT, world.v1.document_id):
+        rows = world.repository.list_document_chunks(tenant_id=TENANT, library_id="docs",
+                                                     document_id=world.v1.document_id)
+        held = world.store.document_state(tenant_id=TENANT, library_id="docs", document_id=str(world.v1.document_id))
+        if rows and _index_repair("docs", rows, held) == "finish_unindex":
+            world.adapter.finish_unindex(tenant_id=TENANT, library_id="docs", document_id=world.v1.document_id,
+                                         sequence=held.withdrawn)
+
+
+def _mark(world) -> None:
+    """An unindex's mark, inside the document's hold as the product writes it."""
+    with world.adapter.holding(TENANT, world.v1.document_id):
+        world.adapter._mark_unindexed(TENANT, world.v1.document_id, "docs")
 
 
 @dataclass(frozen=True)
@@ -311,8 +323,7 @@ STEPS = [
     Step("withdraw_restoring", partial(_withdraw, restore=True), prepare=lambda w: _provisional(w, w.v2)),
     Step("withdraw_taking_out", partial(_withdraw, restore=False), prepare=lambda w: _provisional(w, w.v2)),
     Step("record_indexed_version", _record, prepare=lambda w: _provisional(w, w.v2)),
-    Step("tombstone_document_chunks", lambda w, p: w.adapter._mark_unindexed(TENANT, w.v1.document_id, "docs"),
-         prepare=_unindexed_in_knowledge),
+    Step("tombstone_document_chunks", lambda w, p: _mark(w), prepare=_unindexed_in_knowledge),
     Step("while_index_record_held", lambda w, p: w.repository.while_index_record_held(
         tenant_id=TENANT, library_id="docs", document_id=w.v1.document_id, act=lambda recorded: recorded)),
     Step("index_a_new_version", partial(_index, lambda w: w.v2)),

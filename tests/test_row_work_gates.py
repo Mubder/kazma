@@ -83,6 +83,8 @@ INSTALL: dict[str, str] = {
         "lists what every space must find; each entry is then put back in its own",
     "kazma-core/kazma_core/documents/repository_pg.py::PostgresDocumentRepository.active_index_chunk_ids":
         "the chunks every space's entries record, compared with the library's; each is then put back in its own",
+    "kazma-core/kazma_core/documents/repository_pg.py::PostgresDocumentRepository.active_index_publications":
+        "the publications every space's entries name, compared with the library's; each is then put back in its own",
     "kazma-core/kazma_core/documents/retention.py::DocumentGarbageCollector.collect":
         "what any space refers to decides what may go",
     "kazma-core/kazma_core/memory/health.py::build_memory_health":
@@ -160,7 +162,7 @@ INSTALL: dict[str, str] = {
 ROWS: dict[str, tuple[str, tuple[str, ...]]] = {
     "kazma-core/kazma_core/documents/ingestion.py::DocumentIngestionService._put_back_in_the_index": (
         "Kazma's own work: the entry the documents store lists, as its owner",
-        ("statements_of(tenant)", "work_of(tenant, record.owner_id)",)),
+        ("statements_of(tenant)", "work_of(tenant, record.owner_id)", "work_of(tenant, audited.owner_id)",)),
     "kazma-core/kazma_core/documents/ingestion.py::DocumentIngestionService._recover_stranded_intakes": (
         "statements: the reservation's own tenant",
         ("statements_of(row['tenant_id'])", "statements_of(row['tenant_id'])",)),
@@ -169,7 +171,7 @@ ROWS: dict[str, tuple[str, tuple[str, ...]]] = {
         ("statements_of(target)", "work_of(target, actor)",)),
     "kazma-core/kazma_core/documents/ingestion.py::DocumentIngestionService._settle_unrecorded": (
         "Kazma's own work: the entry the library holds",
-        ("statements_of(tenant)", "work_of(tenant)",)),
+        ("statements_of(tenant)", "work_of(tenant)", "work_of(tenant)",)),
     "kazma-core/kazma_core/documents/ingestion.py::DocumentIngestionService._still_in_both": (
         "a person's act: the space of theirs they move into, asked again under the lock",
         ("resolve_act_of(target, actor)",)),

@@ -23,6 +23,12 @@ writer than the one failing step:
   none beside tombstones is kept, its text withheld, and reported
   (``conflict``).
 
+The ninth re-check found that a random token names a publication but says
+nothing of what came first: both stores now keep each publication's and
+unindex's place in the document's order, and the reconcile decides by it
+(``ingestion._index_repair``); a legacy record beside legacy tombstones of
+another publication is the case order cannot settle.
+
 Both Documents backends. Each case has a control: the decision as it was at
 de8be1213 reproduces the re-check's observation.
 """
@@ -146,7 +152,9 @@ def test_a_failed_reindex_with_other_chunk_sizes_leaves_the_recorded_chunks(lib,
     if case.startswith("control"):
         monkeypatch.setattr(adapter, "_withdraw", lambda document, **kw: _undo_by_version(adapter, document, **kw))
     if case == "control_reconcile_by_version":
+        # The reconcile comparing versions alone: neither chunks nor publications.
         monkeypatch.setattr(ingestion, "_same_chunks", lambda *args: True)
+        monkeypatch.setattr(ingestion, "_same_publications", lambda *args: True)
     denied = [] if case == "healthy" else _record_refused_once(lib, monkeypatch)
     result = _publish(lib, lib.first)
     after = _ids(lib)
@@ -203,17 +211,29 @@ def _copy_of_knowledge(world, path) -> None:
         dest.close()
 
 
-def _taken_out_by_version(store):
-    """``document_taken_out`` as it was at de8be1213: any tombstone of the
-    version, whichever publication it was."""
-    def decide(library_id, document_id, version_id, publication):
-        row = store._get_conn().execute(
-            """SELECT COALESCE(SUM(active = 1 AND tombstoned = 0), 0),
-                      COALESCE(SUM(version_id = ? AND tombstoned = 1), 0)
-               FROM knowledge_chunks WHERE library_id = ? AND document_id = ?""",
-            (str(version_id), library_id, str(document_id))).fetchone()
-        return "taken_out" if int(row[0]) == 0 and int(row[1]) > 0 else None
-    return decide
+def _repair_by_version(monkeypatch) -> None:
+    """The reconcile's decision as it was at de8be1213: nothing searchable
+    and any tombstone of the version -- whichever publication, whenever --
+    finishes the unindex."""
+    real = ingestion._index_repair
+
+    def decide(library, recorded, held):
+        rows = list(recorded)
+        versions = {str(row.version_id) for row in rows}
+        if not held.searchable and any(version in versions for version, _named in held.tombstones):
+            return "finish_unindex"
+        return real(library, rows, held)
+
+    monkeypatch.setattr(ingestion, "_index_repair", decide)
+
+
+def _repair_republishes(monkeypatch) -> None:
+    """The reconcile that never finishes an unindex: whatever the library
+    holds only as taken out is published again."""
+    real = ingestion._index_repair
+    monkeypatch.setattr(ingestion, "_index_repair",
+                        lambda library, recorded, held: real(library, recorded, held) if held.searchable
+                        else "republish")
 
 
 @pytest.mark.parametrize("rule", ["by_publication", "control_by_version"])
@@ -229,7 +249,7 @@ def test_an_older_knowledge_copy_never_cancels_a_later_index(lib, tmp_path, monk
     svc = _service(lib.root / "content", lib.backend, restored)
     try:
         if rule == "control_by_version":
-            monkeypatch.setattr(restored, "document_taken_out", _taken_out_by_version(restored))
+            _repair_by_version(monkeypatch)
         assert _ids(lib, svc, restored)[0] and not _ids(lib, svc, restored)[1]
         report = svc.reconcile_index(tenant_id=lib.tenant)
         again = svc.reconcile_index(tenant_id=lib.tenant)
@@ -261,12 +281,18 @@ def _documents_sql(world, sql: str, params: tuple) -> None:
         conn.commit()
 
 
-def _record_back(world) -> None:
+def _order(world) -> set[int]:
+    """The place in the document's order the first document's record holds."""
+    return {row.index_sequence for row in own(world.svc.repository).list_document_chunks(
+        tenant_id=world.tenant, library_id="docs", document_id=DocumentId(world.first.document_id))}
+
+
+def _record_back(world, order: int) -> None:
     """The record of the first document as an older Documents copy has it:
-    active, indexed, naming the publication it named then."""
-    _documents_sql(world, "UPDATE document_chunks SET active = 1, index_status = 'indexed' "
+    active, indexed, naming the publication it named then, in its order then."""
+    _documents_sql(world, "UPDATE document_chunks SET active = 1, index_status = 'indexed', index_sequence = %s "
                           "WHERE tenant_id = %s AND library_id = 'docs' AND document_id = %s",
-                   (world.tenant, str(world.first.document_id)))
+                   (order, world.tenant, str(world.first.document_id)))
 
 
 @pytest.mark.parametrize("rule", ["by_publication", "control_republished"])
@@ -276,12 +302,13 @@ def test_an_older_documents_copy_beside_a_later_unindex_is_finished(lib, monkeyp
     tombstones carry the publication the record names), then the copy
     restored. The removal came last: it is finished, never undone. The
     control publishes it again -- the removed text back."""
-    named = _named(lib)
+    named, [order] = _named(lib), _order(lib)
+    assert order > 0
     _unindexed(lib)
-    _record_back(lib)
+    _record_back(lib, order)
     assert _recorded(lib, lib.first) == ("docs",) and _named(lib) == named and not _search(lib)
     if rule == "control_republished":
-        monkeypatch.setattr(lib.store, "document_taken_out", lambda *args: None)
+        _repair_republishes(monkeypatch)
     report = lib.svc.reconcile_index(tenant_id=lib.tenant)
     if rule == "control_republished":
         assert len(report["reindexed"]) == 1 and _search(lib), "the control: the removed text came back"
@@ -301,7 +328,7 @@ def test_an_unindex_whose_mark_failed_is_finished_on_either_backend(lib, monkeyp
                                      document_id=lib.first.document_id, library_id="docs")
     assert denied == ["knowledge_chunks"] and _recorded(lib, lib.first) == ("docs",)
     if rule == "control_republished":
-        monkeypatch.setattr(lib.store, "document_taken_out", lambda *args: None)
+        _repair_republishes(monkeypatch)
     report = lib.svc.reconcile_index(tenant_id=lib.tenant)
     if rule == "control_republished":
         assert len(report["reindexed"]) == 1 and _search(lib)
@@ -313,22 +340,30 @@ def test_an_unindex_whose_mark_failed_is_finished_on_either_backend(lib, monkeyp
 @pytest.mark.parametrize("rule", ["kept_and_withheld", "control_by_version"])
 def test_a_record_that_names_no_publication_beside_tombstones_is_kept_and_withheld(
         lib, tmp_path, monkeypatch, rule):
-    """A record written before publications were named, beside an older
-    Knowledge copy's tombstones of its version: the same state a failed mark
-    leaves. Which came last cannot be told, so neither is acted on: the
-    record stays, the text stays out, the reconcile says so. The control
-    (the version alone) finishes the unindex and cancels the later index."""
+    """A record written before publications were named (and before there
+    was an order), beside an older Knowledge copy's tombstones of its
+    version from that time too: the same state a failed mark leaves. Which
+    came last cannot be told, so neither is acted on: the record stays, the
+    text stays out, the reconcile says so. The control (the version alone)
+    finishes the unindex and cancels the later index."""
     _unindexed(lib)
     older = tmp_path / "older-knowledge.db"
     _copy_of_knowledge(lib, older)
     assert _publish(lib, lib.first) == "indexed"
-    _documents_sql(lib, "UPDATE document_chunks SET publication = '' WHERE tenant_id = %s AND document_id = %s",
+    _documents_sql(lib, "UPDATE document_chunks SET publication = '', index_sequence = 0 "
+                        "WHERE tenant_id = %s AND document_id = %s",
                    (lib.tenant, str(lib.first.document_id)))
+    legacy = sqlite3.connect(older)
+    try:  # the older copy's tombstones from before there was an order
+        with legacy:
+            legacy.execute("UPDATE knowledge_chunks SET index_sequence = 0, withdrawn_sequence = 0")
+    finally:
+        legacy.close()
     restored = KnowledgeStore(str(older))
     svc = _service(lib.root / "content", lib.backend, restored)
     try:
         if rule == "control_by_version":
-            monkeypatch.setattr(restored, "document_taken_out", _taken_out_by_version(restored))
+            _repair_by_version(monkeypatch)
         report = svc.reconcile_index(tenant_id=lib.tenant)
         recorded, _held = _ids(lib, svc, restored)
         if rule == "control_by_version":

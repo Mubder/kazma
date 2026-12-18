@@ -36,12 +36,22 @@ taken out (``KnowledgeStore.document_taken_out``).
 Each test has its control: the same injected failure with the undo, the
 snapshot ending or the reconcile as they were at 0f8fc9a4a reproduces the
 fault.
+
+Since the ninth re-check a publication and its record (and its undo) are one
+hold of the document across processes, so the other process's unindex,
+delete or publication waits for them: the interleavings above -- a step of
+another process between a publication's chunks and its record -- exist only
+with no lock across processes (``no_owner``, both processes). They run so:
+the undo's own rules still hold where the hold is missing. With the hold,
+the other step waits and comes after (``..._waits_for_...``).
 """
 
 from __future__ import annotations
 
 import contextlib
 import sqlite3
+import threading
+import time
 from functools import partial
 from pathlib import Path
 
@@ -55,6 +65,7 @@ from tests.test_knowledge_delete_closes_to_documents import (  # noqa: F401 - fi
     same_install,
 )
 from tests.test_knowledge_late_document_record import _publishes_slowly
+from tests.test_knowledge_sessions_interleave import _write_lock_free, no_owner
 
 
 def _blind_undo(adapter, document, *, tenant_id, library_id, publication, previous) -> None:
@@ -80,14 +91,17 @@ def _unset_authorizer(conn) -> None:
 
 
 def _records_after_a_refused_read(db: str, root: str, tenant: str, document: str, marker: str, gate: str,
-                                  result: str, undo: str) -> None:
+                                  result: str, undo: str, owner: str = "held") -> None:
     """The other process indexes *document* into "docs", paused before its
     record. Let go, one read of the library's generation -- the record's
     question, asked inside its transaction -- is refused by a SQLite
-    authorizer; every other read and write is allowed."""
+    authorizer; every other read and write is allowed. With no lock across
+    processes unless *owner* is ``held``."""
     from kazma_core.documents.ingestion import DocumentIngestionError
 
     with h._other_process(db, root) as (store, svc, patch), h.in_space(tenant, "alice"):
+        if owner == "no_owner":
+            no_owner(patch)
         adapter = svc.knowledge_adapter
         repository = adapter.repository
         record = repository.record_indexed_version
@@ -129,16 +143,18 @@ def _records_after_a_refused_read(db: str, root: str, tenant: str, document: str
     ("newer_publication", "blind"),
 ])
 def test_a_refused_verification_read_never_puts_text_back_or_erases_a_newer_publication(
-        library, tmp_path, same_install, schedule, undo):
+        library, tmp_path, same_install, monkeypatch, schedule, undo):
     """The re-check's ``test_read_fault``. While the other process waits
     before its record, this one unindexes the document, or deletes the
     library and makes it again empty, or deletes it, makes it again and
-    indexes the other process's (new) document there itself."""
+    indexes the other process's (new) document there itself (no lock across
+    processes: with one, these wait for the record and its undo)."""
+    no_owner(monkeypatch)
     lib = library
     document = lib.second if schedule == "newer_publication" else lib.first
     marker, gate, result = (tmp_path / name for name in ("paused", "go", "result"))
     child = h._spawn(_records_after_a_refused_read, str(lib.store.path), str(lib.svc.storage.root), lib.tenant,
-                     str(document.document_id), str(marker), str(gate), str(result), undo)
+                     str(document.document_id), str(marker), str(gate), str(result), undo, "no_owner")
     try:
         h._wait_for(marker, child)
         with h.in_space(lib.tenant, "alice"):
@@ -190,7 +206,9 @@ def test_a_failed_replacement_puts_back_only_a_recorded_predecessor(library, sam
     saving A's chunks as what it replaced. A is let go and finds its chunks
     replaced; then B's record fails once (its first ``document_chunks``
     insert refused). A that records without asking (the build before
-    0f8fc9a4a) leaves a recorded predecessor to put back."""
+    0f8fc9a4a) leaves a recorded predecessor to put back. (No lock across
+    processes: with one, B waits for A's record.)"""
+    no_owner(monkeypatch)
     lib = library
     doc = lib.second
     adapter = lib.svc.knowledge_adapter
@@ -198,7 +216,7 @@ def test_a_failed_replacement_puts_back_only_a_recorded_predecessor(library, sam
     marker, gate, result = (tmp_path / name for name in ("ready", "go", "result"))
     mode = "control_unchecked" if case == "recorded_predecessor" else "before_the_record"
     child = h._spawn(_publishes_slowly, str(lib.store.path), str(lib.svc.storage.root),
-                     lib.tenant, str(doc.document_id), mode, str(marker), str(gate), str(result))
+                     lib.tenant, str(doc.document_id), mode, str(marker), str(gate), str(result), "no_owner")
 
     def versions() -> set[str]:
         return {row["version_id"] for row in lib.store.get_document_chunks(
@@ -335,8 +353,12 @@ def test_a_snapshot_whose_ending_is_refused_never_keeps_reading_removed_text(at_
             return sqlite3.SQLITE_DENY
         return sqlite3.SQLITE_OK
 
+    wrote: list[int] = []
+
     def trace(sql):
-        if sql.strip() == "BEGIN" and not began:  # the snapshot read's own transaction
+        if sql.strip() == "BEGIN IMMEDIATE":  # the unindex's write
+            wrote.append(1)
+        elif sql.strip() == "BEGIN" and wrote and not began:  # the cleanup's snapshot read, after it
             began.append(1)
             conn.set_authorizer(refusal)
 
@@ -379,8 +401,10 @@ def test_an_unindex_whose_mark_failed_is_finished_never_published_again(library,
     asking the library inside that transaction which chunks it still holds.
     That read refused once: the failure is said, the chunks are out and the
     record stays. The index reconcile used to publish the version again from
-    that record -- the removed text back; it finishes the mark now. The
-    control is the reconcile without ``document_taken_out``."""
+    that record -- the removed text back; it finishes the mark now (the
+    library's unindex is later in the document's order than the record). The
+    control is the reconcile that publishes whatever the library holds only
+    as taken out."""
     lib = library
     repo = lib.svc.knowledge_adapter.repository
     mark = repo.tombstone_document_chunks
@@ -409,7 +433,9 @@ def test_an_unindex_whose_mark_failed_is_finished_never_published_again(library,
     assert denied == ["knowledge_chunks"]
     assert lib.store.count_chunks("docs") == 0 and h._recorded(lib, lib.first) == ("docs",)
     if reconcile == "control_publishes_again":
-        monkeypatch.setattr(lib.store, "document_taken_out", lambda *args: False)
+        real = h.ingestion._index_repair
+        monkeypatch.setattr(h.ingestion, "_index_repair", lambda library, recorded, held: (
+            real(library, recorded, held) if held.searchable else "republish"))
     report = lib.svc.reconcile_index(tenant_id=lib.tenant)
     with h.in_space(lib.tenant, "alice"):
         hits = _hits(lib.svc, lib.tenant, lib.first.document_id)
@@ -420,3 +446,151 @@ def test_an_unindex_whose_mark_failed_is_finished_never_published_again(library,
     assert hits == [] and lib.store.count_chunks("docs") == 0 and h._recorded(lib, lib.first) == ()
     # Idempotent: nothing is left to finish.
     assert lib.svc.reconcile_index(tenant_id=lib.tenant)["taken_out"] == []
+
+
+# ── the hold: the other step waits for the publication and its undo ──────
+
+
+@pytest.mark.parametrize("schedule", ["unindexed", "made_again"])
+def test_an_unindex_or_delete_here_waits_for_another_processs_failed_publication(
+        library, tmp_path, same_install, monkeypatch, schedule):
+    """The re-check's ``test_read_fault`` with the hold: the other process
+    holds the document's publication open before its record; this one's
+    unindex (or library delete) asks for the hold and waits -- the Documents
+    store's write lock is the other process's. Let go, the record's read is
+    refused, the publication undone; then the unindex or delete runs: the
+    text is gone and nothing recorded."""
+    lib = library
+    document = lib.first
+    marker, gate, result = (tmp_path / name for name in ("paused", "go", "result"))
+    times: dict[str, float] = {}
+    repository = lib.svc.knowledge_adapter.repository
+    hold = repository.holding_document_index
+
+    @contextlib.contextmanager
+    def watched(**kwargs):
+        times.setdefault("asked", time.monotonic())
+        with hold(**kwargs):
+            times.setdefault("got", time.monotonic())
+            yield
+
+    monkeypatch.setattr(repository, "holding_document_index", watched)
+    child = h._spawn(_records_after_a_refused_read, str(lib.store.path), str(lib.svc.storage.root), lib.tenant,
+                     str(document.document_id), str(marker), str(gate), str(result), "fixed", "held")
+    done: list = []
+
+    def step() -> None:
+        with h.in_space(lib.tenant, "alice"):
+            if schedule == "unindexed":
+                done.append(lib.svc.unindex_document(tenant_id=lib.tenant, actor_id="alice",
+                                                     document_id=document.document_id, library_id="docs"))
+            else:
+                done.append(h.knowledge_lifecycle.delete_library("docs"))
+                lib.store.create_library("docs", "Made again")
+
+    stepping = threading.Thread(target=step, name="step-here")
+    try:
+        h._wait_for(marker, child)
+        stepping.start()
+        deadline = time.monotonic() + 60
+        while "asked" not in times and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert "asked" in times and not _write_lock_free(Path(lib.svc.storage.root) / "documents.db")
+        assert "got" not in times and stepping.is_alive(), "the step went past the other process's hold"
+        released = time.monotonic()
+    finally:
+        gate.write_text("go", encoding="utf-8")
+        assert h._join(child) == 0, "the publishing process failed"
+        stepping.join(120)
+    assert not stepping.is_alive() and done and times["got"] >= released
+    answer = result.read_text(encoding="utf-8")
+    assert answer in ("document_index_failed 1", "indexed 0"), answer
+    with h.in_space(lib.tenant, "alice"):
+        hits = lib.svc.knowledge_adapter.index.search_document_sync(
+            "turbine", tenant_id=lib.tenant, library_id="docs", document_id=str(document.document_id))
+    assert lib.store.count_chunks("docs") == 0 and not hits and h._recorded(lib, document) == ()
+
+
+def test_a_replacement_here_waits_for_another_processs_record_and_puts_back_only_what_is_recorded(
+        library, same_install, tmp_path, monkeypatch):
+    """The re-check's ``test_replaced_while_pending`` with the hold: writer
+    A (another process) holds the document's publication open before its
+    record; writer B (here) publishes the same version again with smaller
+    chunks and waits for A's hold -- the Documents store's write lock is A's,
+    and B has not got it. A records; B replaces A's chunks, its record fails
+    once, and its undo puts back A's chunks: recorded, under A's
+    publication, so what the library holds again is what Documents lists.
+    (A new version cannot even be made while A holds the document: the
+    Documents store is written under one lock on SQLite.)"""
+    from dataclasses import replace
+
+    lib = library
+    doc = lib.second
+    adapter = lib.svc.knowledge_adapter
+    repo = adapter.repository
+    marker, gate, result = (tmp_path / name for name in ("ready", "go", "result"))
+    child = h._spawn(_publishes_slowly, str(lib.store.path), str(lib.svc.storage.root),
+                     lib.tenant, str(doc.document_id), "before_the_record", str(marker), str(gate), str(result),
+                     "held")
+    original = repo.record_indexed_version
+    denied: list[str] = []
+
+    def refused_once(**kwargs):
+        def once(action, table, *rest):
+            if not denied and action == sqlite3.SQLITE_INSERT and table == "document_chunks":
+                denied.append(table)
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        conn = repo._conn
+        conn.set_authorizer(once)
+        try:
+            return original(**kwargs)
+        finally:
+            _unset_authorizer(conn)
+
+    times: dict[str, float] = {}
+    hold = repo.holding_document_index
+
+    @contextlib.contextmanager
+    def watched(**kwargs):
+        times.setdefault("asked", time.monotonic())
+        with hold(**kwargs):
+            times.setdefault("got", time.monotonic())
+            yield
+
+    codes: list[str] = []
+    writer = threading.Thread(target=lambda: codes.append(h._publish(lib, doc)), name="writer-B")
+    try:
+        h._wait_for(marker, child)
+        monkeypatch.setattr(adapter._policy, "initial",
+                            replace(adapter.config, indexing_chunk_tokens=6, indexing_overlap_tokens=1))
+        monkeypatch.setattr(repo, "record_indexed_version", refused_once)
+        monkeypatch.setattr(repo, "holding_document_index", watched)
+        writer.start()
+        deadline = time.monotonic() + 60
+        while "asked" not in times and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert "asked" in times and not _write_lock_free(Path(lib.svc.storage.root) / "documents.db")
+        assert "got" not in times and writer.is_alive(), "writer B went past writer A's hold"
+        released = time.monotonic()
+    finally:
+        gate.write_text("go", encoding="utf-8")
+        assert h._join(child) == 0, "the first writer failed"
+    writer.join(120)
+    assert times["got"] >= released
+    assert result.read_text(encoding="utf-8") == "indexed" and codes == ["document_index_failed"]
+    assert denied == ["document_chunks"]
+    recorded = {f"docs:{row.id}" for row in own_rows(lib, doc)}
+    held = {row["id"] for row in lib.store.get_document_chunks(
+        tenant_id=lib.tenant, library_id="docs", document_id=str(doc.document_id))}
+    with h.in_space(lib.tenant, "alice"):
+        old_hits = lib.svc.knowledge_adapter.index.search_document_sync(
+            "boiler", tenant_id=lib.tenant, library_id="docs", document_id=str(doc.document_id))
+    assert recorded and held == recorded and h._recorded(lib, doc) == ("docs",) and old_hits
+
+
+def own_rows(lib, doc):
+    """The document's record in "docs", read as the test's own statements."""
+    return h.own(lib.svc.repository).list_document_chunks(
+        tenant_id=lib.tenant, library_id="docs", document_id=h.DocumentId(doc.document_id))

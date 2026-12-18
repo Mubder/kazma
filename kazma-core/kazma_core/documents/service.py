@@ -1137,12 +1137,15 @@ class DocumentService:
                 message="Document is unavailable or you lack permission to delete it",
                 document_id=document_id,
             )
-        # One publication lock from reading the libraries to the tombstone:
-        # an index published in between would have stayed searchable after
-        # the delete (Q04 defensive check C14, 2026-10-15). The lock is
-        # re-entrant, so the unindex calls inside take it again.
+        # One hold of the document from reading the libraries to the
+        # tombstone: an index published in between would have stayed
+        # searchable after the delete (Q04 defensive check C14,
+        # 2026-10-15). The hold is the Documents store's, so a publication
+        # of another process waits too (the ninth re-check: the lock was
+        # this process's alone); the unindex calls and the tombstone inside
+        # join it.
         lock = (
-            self.knowledge_adapter.publication_lock(tenant_id, record.id)
+            self.knowledge_adapter.holding(tenant_id, record.id)
             if self.knowledge_adapter is not None
             else contextlib.nullcontext()
         )

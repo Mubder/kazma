@@ -72,6 +72,7 @@ __all__ = [
     "CopiesBeingRemoved",
     "CopiesHeld",
     "CopiesMoved",
+    "DocumentHeld",
     "HeldPage",
     "KnowledgeKeywordSearchFailed",
     "KnowledgeLibraryClosing",
@@ -163,6 +164,30 @@ class HeldPage(NamedTuple):
     waiting: bool
     #: ... and a crawl now can: the first 404 is old enough.
     due: bool
+
+
+class DocumentHeld(NamedTuple):
+    """What a library holds for one document (:meth:`KnowledgeStore.document_state`),
+    read in one snapshot."""
+
+    #: The library of the id in the document's tenant (its ``created_at``); None: none.
+    generation: str | None
+    #: The searchable rows: their chunk ids, versions, publications and order.
+    searchable: frozenset[str]
+    versions: frozenset[str]
+    publications: frozenset[str]
+    sequences: frozenset[int]
+    #: The latest unindex of the document the library knows (0: none known).
+    withdrawn: int
+    #: ``(version, publication)`` of every tombstone.
+    tombstones: frozenset[tuple[str, str]]
+    #: The highest order any row of the document holds (0: none).
+    top: int
+
+    @property
+    def sequence(self) -> int:
+        """The searchable publication's order (0: unknown, or more than one)."""
+        return max(self.sequences, default=0) if len(self.sequences) == 1 else 0
 
 
 class KnowledgeKeywordSearchFailed(RuntimeError):
@@ -1070,6 +1095,18 @@ class KnowledgeStore:
                 # newer publication of the same version has the same chunk
                 # ids and other rowids may be reused ('' for web pages).
                 ("publication", "TEXT NOT NULL DEFAULT ''"),
+                # The document's order (the same number the Documents store
+                # keeps, ``documents.repository.SEQUENCE_COLUMN``): the
+                # publication that wrote the row, or the unindex that took it
+                # out. A publication's random token names it; this says what
+                # came first (the ninth re-check).
+                ("index_sequence", "INTEGER NOT NULL DEFAULT 0"),
+                # The latest unindex of the document from the library known
+                # when the row was written or taken out: carried onto the
+                # rows of every later publication, so a write of the same
+                # version, which replaces the rows an unindex left, keeps
+                # the evidence of that withdrawal (the ninth re-check).
+                ("withdrawn_sequence", "INTEGER NOT NULL DEFAULT 0"),
             ),
         )
         conn.execute(
@@ -1397,12 +1434,16 @@ class KnowledgeStore:
         return row is not None
 
     def held_chunk_ids(self, library_id: str, chunk_ids: list[str], *,
-                       generation: str | None = None) -> set[str]:
+                       generation: str | None = None, publication: str | None = None) -> set[str]:
         """Which of *chunk_ids* the library holds as searchable chunks. With
         *generation*: none unless the library of this id is still the one
         made then (:meth:`library_generation`), read in one snapshot with
         the chunks -- a publication's record asks it of the library it
-        published into (``documents.knowledge``).
+        published into (``documents.knowledge``). With *publication*: only
+        the chunks that publication wrote -- a record names the publication
+        current in the snapshot it is written by, never one replaced since
+        (the ninth re-check: a replay held back past an unindex and a newer
+        publication recorded the older token).
 
         The snapshot is a read transaction opened here and ended with a
         rollback, never a commit: a ``COMMIT`` that failed left it open, and
@@ -1422,12 +1463,13 @@ class KnowledgeStore:
                     self._still_generation(conn, library_id, generation)
                 except KnowledgeLibraryGone:
                     return held  # deleted, or deleted and made again: holds none of them
+                of = "" if publication is None else " AND publication = ?"
                 for start in range(0, len(chunk_ids), 500):
                     part = chunk_ids[start:start + 500]
                     rows = conn.execute(
                         f"""SELECT id FROM knowledge_chunks WHERE library_id = ? AND active = 1
-                              AND tombstoned = 0 AND id IN ({",".join("?" * len(part))})""",
-                        (library_id, *part),
+                              AND tombstoned = 0{of} AND id IN ({",".join("?" * len(part))})""",
+                        (library_id, *(() if publication is None else (publication,)), *part),
                     ).fetchall()
                     held.update(str(r[0]) for r in rows)
             finally:
@@ -2367,8 +2409,8 @@ class KnowledgeStore:
                (id, library_id, source_url, document_title, section_header,
                 chunk_index, content_hash, has_code, char_count, content,
                 metadata_json, document_id, version_id, source_sha256,
-                active, tombstoned, created_at, publication)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?)""",
+                active, tombstoned, created_at, publication, index_sequence, withdrawn_sequence)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?)""",
             (
                 item["id"],
                 library_id,
@@ -2387,6 +2429,8 @@ class KnowledgeStore:
                 item.get("source_sha256") or metadata.get("source_sha256"),
                 now,
                 str(item.get("publication") or ""),
+                int(item.get("index_sequence") or 0),
+                int(item.get("withdrawn_sequence") or 0),
             ),
         )
         return int(cur.lastrowid)
@@ -2401,6 +2445,8 @@ class KnowledgeStore:
         source_sha256: str,
         chunks: list[dict[str, Any]],
         admit: bool = True,
+        sequence: int = 0,
+        generation: str | None = None,
     ) -> dict[str, Any]:
         """Atomically activate one immutable document version in a library.
 
@@ -2424,6 +2470,15 @@ class KnowledgeStore:
         publication's. A replay of the version held writes nothing and
         returns the token the library holds it under, so the Documents
         record names the rows the library has.
+
+        *sequence* is the publication's place in the document's order (the
+        Documents store gives it out, under the document's hold), written on
+        every row with the latest withdrawal the library knew of
+        (``withdrawn_sequence``); returned as ``sequence`` -- for a replay,
+        the order of the publication held. *generation*, when given, is the
+        library the caller decided for: one deleted or made again since is
+        refused inside the transaction (:class:`KnowledgeLibraryGone`,
+        nothing written).
         """
         tenant = str(tenant_id).strip()
         document = str(document_id).strip()
@@ -2447,33 +2502,39 @@ class KnowledgeStore:
                 if library is None:
                     raise KnowledgeLibraryNotInTenant("knowledge library is unavailable in this tenant")
                 made = str(library[0])
+                self._still_generation(conn, library_id, generation)
                 self._refuse_if_closed(conn, library_id, made)
                 existing = conn.execute(
-                    """SELECT id, content_hash, publication FROM knowledge_chunks
+                    """SELECT id, content_hash, publication, index_sequence FROM knowledge_chunks
                        WHERE library_id = ? AND document_id = ? AND version_id = ?
                          AND active = 1 AND tombstoned = 0
                        ORDER BY chunk_index""",
                     (library_id, document, version),
                 ).fetchall()
                 present = [(row["id"], row["content_hash"]) for row in existing]
-                if present == wanted:
+                held = {(str(row["publication"] or ""), int(row["index_sequence"] or 0)) for row in existing}
+                if present == wanted and len(held) == 1:
+                    # A replay: the version held under one publication. Rows of
+                    # several (no record could name them all) are written anew.
                     conn.execute("COMMIT")
-                    held = {str(row["publication"] or "") for row in existing}
+                    named = held.pop()
                     return {
                         "published": False,
                         "new_ids": [item[0] for item in wanted],
                         "retired_ids": [],
                         "generation": made,
                         # The publication the library holds the version under:
-                        # what its record names (one, or none known).
-                        "publication": held.pop() if len(held) == 1 else "",
+                        # what its record names (one, or none known), and its order.
+                        "publication": named[0],
+                        "sequence": named[1],
                     }
                 if admit:
                     # New text, admitted by what is committed now: no
                     # publication can land between the measure and this one.
                     self._refuse_new_text(conn, tenant, share)
                 retired_ids = self._write_document_version_locked(
-                    conn, tenant, library_id, document, version, digest, ordered, now, token)
+                    conn, tenant, library_id, document, version, digest, ordered, now, token,
+                    sequence=int(sequence))
                 conn.execute("COMMIT")
             finally:
                 self._rollback_or_discard(conn)  # anything raised: nothing of it was written
@@ -2483,6 +2544,7 @@ class KnowledgeStore:
             "retired_ids": retired_ids,
             "generation": made,
             "publication": token,
+            "sequence": int(sequence),
         }
 
     @staticmethod
@@ -2509,14 +2571,21 @@ class KnowledgeStore:
     def _write_document_version_locked(self, conn: sqlite3.Connection, tenant: str, library_id: str,
                                        document: str, version: str, digest: str,
                                        ordered: list[dict[str, Any]], now: str, token: str,
-                                       clear: list[tuple[int, str]] = ()) -> list[str]:
+                                       clear: list[tuple[int, str]] = (), *, sequence: int = 0) -> list[str]:
         """Inside the caller's write transaction: *ordered* (one version of
         the document) becomes what the library holds searchable for the
-        document, its rows written with the publication token *token*; the
-        rows that were searchable are deactivated, and the rows of *clear*
-        (``(rowid, publication)``) lose their text as an unindex's do.
-        Returns the ids that were searchable."""
+        document, its rows written with the publication token *token* and
+        its order *sequence*; the rows that were searchable are deactivated,
+        and the rows of *clear* (``(rowid, publication)``) lose their text as
+        an unindex's do. The latest withdrawal any row of the document held
+        is carried onto the new rows (``withdrawn_sequence``): the rows of
+        the same version an unindex left are replaced here, never the
+        evidence that it ran. Returns the ids that were searchable."""
         source_url = f"document://{document}/{version}"
+        withdrawn = int(conn.execute(
+            "SELECT COALESCE(MAX(withdrawn_sequence), 0) FROM knowledge_chunks WHERE library_id = ? AND document_id = ?",
+            (library_id, document),
+        ).fetchone()[0] or 0)
         retired = conn.execute(
             """SELECT rowid, id FROM knowledge_chunks
                WHERE library_id = ? AND document_id = ?
@@ -2542,7 +2611,8 @@ class KnowledgeStore:
         )
         rowids = [
             self._insert_chunk_row(conn, {**item, "document_id": document, "version_id": version,
-                                          "source_sha256": digest, "publication": token},
+                                          "source_sha256": digest, "publication": token,
+                                          "index_sequence": int(sequence), "withdrawn_sequence": withdrawn},
                                    library_id, source_url, now)
             for item in ordered
         ]
@@ -2572,41 +2642,49 @@ class KnowledgeStore:
             (int(count_row["c"]), now, library_id, tenant),
         )
 
-    def document_taken_out(self, library_id: str, document_id: str, version_id: str,
-                           publication: str) -> str | None:
-        """Whether the library took out the publication a Documents record
-        names -- *publication*, the token of *version_id* the record holds:
-
-        - ``"taken_out"``: a tombstone of that very publication (an unindex's,
-          :meth:`unindex_document`) and no searchable row of the document.
-          The library's own word that it left: the index reconcile finishes
-          the Documents mark an unindex could not write instead of
-          publishing the version again (``DocumentIngestionService.reconcile_index``).
-        - ``"unknown"``: the record names no publication (written before
-          they were named), the version is held only as tombstones and
-          nothing is searchable: whether the removal came before the record
-          or after it cannot be told. The reconcile keeps the record,
-          publishes nothing and reports it.
-        - None: not taken out -- searchable, never held, or held only as
-          tombstones of other publications of the version: an older copy of
-          the library, restored, whose removal the record came after (the
-          eighth re-check: a version id alone let such a copy cancel a later
-          successful index)."""
-        token = str(publication or "")
+    def document_state(self, *, tenant_id: str, library_id: str, document_id: str) -> DocumentHeld:
+        """What the library holds for one document, read in ONE snapshot
+        (:class:`DocumentHeld`): which library of the id exists in the
+        document's tenant (``generation``; None: none), the searchable rows
+        (ids, versions, publications and their order), the latest unindex
+        known (``withdrawn``), the tombstones' ``(version, publication)``
+        and the highest order any row holds (``top``). Read inside the
+        document's hold by every decision that changes either store
+        (``documents.knowledge``, the index reconcile): a decision is made
+        on what holds now, never on a read taken before it (the ninth
+        re-check). Ended with a rollback, as :meth:`held_chunk_ids` is."""
+        tenant = str(tenant_id).strip()
+        document = str(document_id).strip()
         with self._lock:
-            row = self._get_conn().execute(
-                """SELECT COALESCE(SUM(active = 1 AND tombstoned = 0), 0),
-                          COALESCE(SUM(version_id = ? AND tombstoned = 1), 0),
-                          COALESCE(SUM(version_id = ? AND tombstoned = 1 AND publication = ?), 0)
-                   FROM knowledge_chunks WHERE library_id = ? AND document_id = ?""",
-                (str(version_id), str(version_id), token, library_id, str(document_id)),
-            ).fetchone()
-        searchable, tombstones, its_own = int(row[0]), int(row[1]), int(row[2])
-        if searchable or not tombstones:
-            return None
-        if not token:
-            return "unknown"
-        return "taken_out" if its_own else None
+            conn = self._get_conn()
+            snapshot = not conn.in_transaction
+            if snapshot:
+                conn.execute("BEGIN")  # one read: the library and every row of the document
+            try:
+                library = conn.execute(
+                    "SELECT created_at FROM knowledge_libraries WHERE id = ? AND tenant_id = ?",
+                    (library_id, tenant),
+                ).fetchone()
+                rows = conn.execute(
+                    """SELECT id, version_id, publication, index_sequence, withdrawn_sequence,
+                              active = 1 AND tombstoned = 0, tombstoned
+                       FROM knowledge_chunks WHERE library_id = ? AND document_id = ?""",
+                    (library_id, document),
+                ).fetchall()
+            finally:
+                if snapshot:  # read only: ended without a commit that could fail and stay open
+                    self._rollback_or_discard(conn)
+        searchable = [row for row in rows if row[5]]
+        return DocumentHeld(
+            generation=str(library[0]) if library is not None else None,
+            searchable=frozenset(str(row[0]) for row in searchable),
+            versions=frozenset(str(row[1] or "") for row in searchable),
+            publications=frozenset(str(row[2] or "") for row in searchable),
+            sequences=frozenset(int(row[3] or 0) for row in searchable),
+            withdrawn=max((int(row[4] or 0) for row in rows), default=0),
+            tombstones=frozenset((str(row[1] or ""), str(row[2] or "")) for row in rows if row[6]),
+            top=max((max(int(row[3] or 0), int(row[4] or 0)) for row in rows), default=0),
+        )
 
     def _held_version(self, library_id: str, document: str, version: str) -> list[tuple[str, str]]:
         """The ``(id, content_hash)`` rows the library holds searchable for
@@ -2623,7 +2701,7 @@ class KnowledgeStore:
 
     def unindex_document(
         self, *, tenant_id: str, library_id: str, document_id: str,
-        generation: str | None = None,
+        generation: str | None = None, sequence: int = 0,
     ) -> list[str]:
         """Take one tenant-owned document out of the library: every version.
 
@@ -2642,8 +2720,12 @@ class KnowledgeStore:
         purge from the index's segments (the maintenance pass finishes it,
         :meth:`finish_pending_purge`). An unindex used to flip the flags and
         keep every version's whole text, so each document added and taken
-        out left all of it in knowledge.db. Returns the ids that were
-        searchable (their vectors are removed by the caller)."""
+        out left all of it in knowledge.db. *sequence* is the unindex's
+        place in the document's order (the Documents store gives it out,
+        under the document's hold), written on every row it takes out as
+        both their order and the latest withdrawal: what a reconcile orders
+        a mixed-age restore by. Returns the ids that were searchable (their
+        vectors are removed by the caller)."""
         tenant = str(tenant_id).strip()
         with self._lock:
             conn = self._get_conn()
@@ -2656,18 +2738,22 @@ class KnowledgeStore:
                 if library is None:
                     raise KnowledgeLibraryNotInTenant("knowledge library is unavailable in this tenant")
                 self._still_generation(conn, library_id, generation)
-                identifiers = self._take_document_out_locked(conn, tenant, library_id, document_id)
+                identifiers = self._take_document_out_locked(conn, tenant, library_id, document_id,
+                                                             withdrawal=int(sequence))
                 conn.execute("COMMIT")
             finally:
                 self._rollback_or_discard(conn)  # anything raised: nothing was taken out
         return identifiers
 
     def _take_document_out_locked(self, conn: sqlite3.Connection, tenant: str, library_id: str,
-                                  document_id: str, *, publication: str | None = None) -> list[str]:
+                                  document_id: str, *, publication: str | None = None,
+                                  withdrawal: int = 0) -> list[str]:
         """Inside the caller's write transaction: the document's rows leave
         retrieval as an unindex takes them (:meth:`unindex_document`) --
         every row of the document in the library, or with *publication* only
-        the rows that publication wrote. Returns the ids that were searchable."""
+        the rows that publication wrote. *withdrawal* (an unindex's order)
+        is written on every row taken out. Returns the ids that were
+        searchable."""
         scope, params = " AND library_id = ? AND document_id = ?", [library_id, document_id]
         if publication is not None:
             scope, params = scope + " AND publication = ?", [*params, publication]
@@ -2679,6 +2765,9 @@ class KnowledgeStore:
         every = conn.execute(f"SELECT rowid, id FROM knowledge_chunks WHERE 1 = 1{scope}", params).fetchall()
         self._fts_delete(conn, [(row[0], row[1]) for row in every])
         conn.execute(f"{_TAKE_OUT_SQL} WHERE 1 = 1{scope}", params)
+        if withdrawal > 0:
+            conn.execute(f"UPDATE knowledge_chunks SET index_sequence = ?, withdrawn_sequence = ? WHERE 1 = 1{scope}",
+                         [withdrawal, withdrawal, *params])
         if every:
             self._mark_purge_due(conn)
         self._count_chunks_locked(conn, library_id, tenant, _now_iso())
@@ -2687,7 +2776,7 @@ class KnowledgeStore:
     def withdraw_document_publication(
         self, *, tenant_id: str, library_id: str, document_id: str, generation: str, publication: str,
         restore: list[dict[str, Any]] | None = None, whole_document: bool = False,
-        restore_publication: str = "",
+        restore_publication: str = "", restore_sequence: int = 0,
     ) -> dict[str, Any]:
         """Undo one document publication whose Documents record failed
         (``documents.knowledge``), in ONE write transaction, only while it
@@ -2705,8 +2794,9 @@ class KnowledgeStore:
 
         Then *restore* -- the chunks the publication replaced, which the
         Documents store still records -- are searchable again under
-        *restore_publication* (the publication that record names) and the
-        publication's rows lose their text; with no *restore*, the
+        *restore_publication* (the publication that record names, and its
+        order *restore_sequence*) and the publication's rows lose their
+        text; with no *restore*, the
         publication's rows are taken out, or every row of the document when
         *whole_document* (the Documents store records it nowhere here).
 
@@ -2746,7 +2836,8 @@ class KnowledgeStore:
                 if ordered:
                     retired = self._write_document_version_locked(
                         conn, tenant, library_id, document, version, digest, ordered, now,
-                        str(restore_publication or ""), clear=[(int(row[0]), token) for row in held])
+                        str(restore_publication or ""), clear=[(int(row[0]), token) for row in held],
+                        sequence=int(restore_sequence))
                 else:
                     retired = self._take_document_out_locked(
                         conn, tenant, library_id, document, publication=None if whole_document else token)
@@ -2888,7 +2979,7 @@ class KnowledgeStore:
                 f"""SELECT id, library_id, source_url, document_title, section_header,
                            chunk_index, content_hash, has_code, char_count, content,
                            metadata_json, document_id, version_id, source_sha256,
-                           active, tombstoned, created_at, publication
+                           active, tombstoned, created_at, publication, index_sequence
                     FROM knowledge_chunks WHERE {' AND '.join(clauses)}
                     ORDER BY version_id, chunk_index""",
                 params,
@@ -2951,6 +3042,25 @@ class KnowledgeStore:
         for tenant, library, document, version, chunk in rows:
             found.setdefault((str(tenant), str(library), str(document), str(version or "")), set()).add(str(chunk))
         return {entry: frozenset(chunks) for entry, chunks in found.items()}
+
+    def document_index_publications(self) -> dict[tuple[str, str, str, str], frozenset[str]]:
+        """The publications every document version a library holds is
+        searchable under, by ``(tenant, library, document, version)``:
+        compared by the index reconcile with the one the Documents record
+        names (the ninth re-check: equal ids under another publication read
+        as agreement)."""
+        with self._lock:
+            rows = self._get_conn().execute(
+                """SELECT l.tenant_id, c.library_id, c.document_id, c.version_id, c.publication
+                   FROM knowledge_chunks c
+                   JOIN knowledge_libraries l ON l.id = c.library_id
+                   WHERE c.document_id IS NOT NULL AND c.active = 1 AND c.tombstoned = 0"""
+            ).fetchall()
+        found: dict[tuple[str, str, str, str], set[str]] = {}
+        for tenant, library, document, version, publication in rows:
+            found.setdefault((str(tenant), str(library), str(document), str(version or "")),
+                             set()).add(str(publication or ""))
+        return {entry: frozenset(named) for entry, named in found.items()}
 
     def existing_hashes(self, library_id: str) -> dict[str, str]:
         """Map ``content_hash -> chunk_id`` for all chunks in a library.
@@ -3414,6 +3524,7 @@ class KnowledgeStore:
             "tombstoned": bool(row["tombstoned"]) if "tombstoned" in keys else False,
             "created_at": row["created_at"],
             **({"publication": str(row["publication"] or "")} if "publication" in keys else {}),
+            **({"index_sequence": int(row["index_sequence"] or 0)} if "index_sequence" in keys else {}),
         }
 
     def close(self) -> None:
