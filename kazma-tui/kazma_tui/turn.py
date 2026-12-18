@@ -123,13 +123,16 @@ class Turn:
                 return
             try:
                 status = await client.json("GET", path + "/status")
-                if status.get("paused"):
+                paused = status.get("paused") is True
+                if paused:
                     self.state = "wait"
-                    return
+                    paint()
+                    if attempt or not self.turn_id or not self.cursor:
+                        return
                 if not self.turn_id:
                     # A previous turn's tail must never be attributed to a new send.
                     break
-                if not status.get("generating") or self.state == "recover" or attempt:
+                if not (status.get("generating") or paused) or self.state == "recover" or attempt:
                     history = await client.json("GET", path + "/messages")
                     for row in reversed(history):
                         if row.get("role") == "assistant" and row.get("turn_id") == self.turn_id:
@@ -140,7 +143,8 @@ class Turn:
                     break
                 if not self.cursor:
                     break
-                self.state = "open"
+                if not paused:
+                    self.state = "open"
                 body = {"session_id": self.session, "last_event_id": self.cursor}
             except (Unavailable, AttributeError, TypeError):
                 if self.state == "wait":

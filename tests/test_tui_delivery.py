@@ -51,6 +51,8 @@ async def test_delivery(end):
             if end == "shutdown":
                 data += frame("done", 2, stopped_for_shutdown=True)
             return stream(data)
+        if end == "pause":
+            return stream("")
         if end == "gap":
             return stream(frame("resumed", 5, gap=True))
         return stream(frame("token", 1, "draft") + frame("done", 2, final))
@@ -67,6 +69,7 @@ async def test_delivery(end):
     if end in ("timeout", "incomplete", "shutdown"):
         assert turn.state == "recover" and not turn.answer
     elif end == "pause":
+        assert bodies[1:] == [{"session_id": turn.session, "last_event_id": 2}]
         assert turn.state == "wait" and ("wait", "draft") in paints
     else:
         assert turn.answer == final and turn.state == "closed"
