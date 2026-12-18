@@ -40,7 +40,8 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["TOPIC_WORDS", "help_as_typed", "help_place", "is_help", "kept_text", "try_help_command"]
+__all__ = ["TOPIC_WORDS", "drops_words", "help_as_typed", "help_place", "is_help", "kept_text",
+           "try_help_command"]
 
 #: What ``/help`` takes to list the topics (any other words are a question).
 TOPIC_WORDS = frozenset({"topics", "topic", "menu", "list", "مواضيع", "المواضيع", "الموضوعات", "قائمة", "القائمة"})
@@ -91,6 +92,15 @@ def kept_text(text: Any) -> str:
     kept a Help question on disk for the whole outage (the Guide re-review
     2, H6's sibling). Pure."""
     return "/help" if is_help(text) else str(text or "")
+
+
+def drops_words(text: Any) -> bool:
+    """Whether :func:`kept_text` keeps less of *text* than was sent: a Help
+    request with words after the command (a question, ``topics``, a topic's
+    number). Its sender is told they were not kept and to send them again:
+    the read-only start's notice promised every message an answer while
+    only ``/help`` came back (the Guide re-review 3, F2). Pure."""
+    return is_help(text) and bool(_command_parts(text)[1])
 
 
 #: A result's status, shown before its line (no words: the line says it).

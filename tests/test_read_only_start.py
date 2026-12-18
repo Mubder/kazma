@@ -229,6 +229,53 @@ def test_a_help_question_kept_through_an_outage_is_the_command_alone(tmp_path, m
                                                          if path.with_name(path.name + "-wal").exists() else b"")
 
 
+@pytest.mark.parametrize("lang,question,promise", [
+    ("en", "How do I change the model?", "Your message is kept"),
+    ("ar", "كيف أغيّر النموذج؟", "رسالتك محفوظة"),
+])
+async def test_a_help_request_whose_words_are_dropped_is_told_so(tmp_path, monkeypatch, lang, question, promise):
+    """The Guide re-review 3, F2: the first message of an outage, "/help
+    <question>", was told "Your message is kept and will be answered" while
+    only ``/help`` came back. Through the real chat-app callback: it is
+    told what it asked was not kept and to ask again, in its language, every
+    time -- also after the ordinary notice -- and the chat's next ordinary
+    message still gets the ordinary one. Controls: an ordinary message and a
+    bare ``/help`` (kept whole, answered) keep the ordinary notice."""
+    from unittest.mock import AsyncMock, Mock
+
+    from kazma_gateway import chat_adapters, gateway
+    from kazma_ui.i18n import t
+
+    not_kept = t("guide.chat.outage_not_kept", lang)
+    assert "كاظمه" in t("guide.chat.outage_not_kept", "ar") and promise not in not_kept
+
+    async def outage(label: str, texts: list[str]) -> tuple[list[str], list[str]]:
+        monkeypatch.setattr(rom, "_inbox_path", lambda: str(tmp_path / f"{label}.db"))
+        fake = SimpleNamespace(queue=asyncio.Queue(), start=AsyncMock(), on_message=Mock(),
+                               send=AsyncMock(return_value=True))
+        monkeypatch.setattr(gateway, "GatewayManager", lambda: fake)
+        monkeypatch.setattr(chat_adapters, "ChatAdapters", lambda *_: SimpleNamespace(build=Mock()))
+        await rom._start_gateway(None, {"since": 1.0})
+        handler = fake.on_message.call_args.args[0]
+        for text in texts:
+            await handler(gateway.IncomingMessage("telegram", "telegram:42", text, context_metadata={"chat_id": 42}))
+        notices = [call.args[0].text for call in fake.send.call_args_list]
+        assert await rom.drain_inbox(fake) == len(texts)
+        return notices, [fake.queue.get_nowait().text for _ in texts]
+
+    asked, topics = f"/help {question}", ("/help topics" if lang == "en" else "/help مواضيع")
+    notices, kept = await outage("help-first", [asked, question, asked, topics])
+    assert notices[0] == not_kept and promise not in notices[0], notices
+    assert promise in notices[1], "the chat's next ordinary message is told it is kept"
+    assert notices[2:] == [not_kept, not_kept], "every dropped request is told, after the ordinary notice too"
+    assert kept == ["/help", question, "/help", "/help"], kept
+    # Controls: an ordinary message, and a bare /help, are kept whole and promised an answer.
+    notices, kept = await outage("ordinary", [question])
+    assert len(notices) == 1 and promise in notices[0] and kept == [question]
+    notices, kept = await outage("bare", ["/help", question])
+    assert len(notices) == 1 and "kept" in notices[0] and kept == ["/help", question], notices
+
+
 def test_when_the_database_answers_kazma_restarts_normally(settings, tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
     import kazma_core.settings_snapshot as ss

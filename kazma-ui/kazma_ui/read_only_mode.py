@@ -9,7 +9,9 @@ apps were silent for the whole outage. When the database is still away
 * the chat apps, built from the copy, answer each chat's first message of
   the outage once -- "Kazma's database is away. Your message is kept and
   will be answered when it is back." -- in the sender's language, and every
-  message is kept in the chat inbox (``chat_inbox.db``);
+  message is kept in the chat inbox (``chat_inbox.db``); a Help request is
+  kept as the command alone, and its sender is told each time that what
+  they asked was not kept and to ask again (:func:`_notice`);
 * ``/health/ready`` answers not ready, database away, with the server's own
   watch of it (``database_availability``), so the guard holds a restart;
 * the web pages show one page saying how long the database has been away;
@@ -95,20 +97,23 @@ def _inbox():
 
 
 def keep(msg: Any, outage: float) -> bool:
-    """Keep *msg*; True when its chat has not been told yet in this outage.
-    A Help request is kept as the command alone: its question is never
-    stored (``guide_command.kept_text``), and the command is answered when
-    the database is back."""
+    """Keep *msg*; True when its chat is to be told now that its messages
+    are kept: the first in this outage. A Help request is kept as the
+    command alone: its question is never stored (``guide_command.kept_text``),
+    and the command is answered when the database is back. One whose words
+    were dropped is no such telling (it gets its own notice, :func:`_notice`):
+    the chat's next ordinary message is told."""
     import json
 
-    from kazma_gateway.guide_command import kept_text
+    from kazma_gateway.guide_command import drops_words, kept_text
 
     conn = _inbox()
     committed = False
     try:
         conn.execute("BEGIN IMMEDIATE")
-        told = conn.execute("SELECT 1 FROM inbox WHERE sender_id = ? AND outage = ? AND told = 1",
-                            (msg.sender_id, outage)).fetchone() is None
+        told = (not drops_words(msg.text)
+                and conn.execute("SELECT 1 FROM inbox WHERE sender_id = ? AND outage = ? AND told = 1",
+                                 (msg.sender_id, outage)).fetchone() is None)
         conn.execute("INSERT INTO inbox (platform, sender_id, text, context, received, outage, told) "
                      "VALUES (?, ?, ?, ?, ?, ?, ?)",
                      (msg.platform, msg.sender_id, kept_text(msg.text),
@@ -166,8 +171,18 @@ async def drain_inbox(gateway: Any) -> int:
 
 
 def _notice(text: str) -> str:
+    """What a chat is told of *text*, kept while the database is away: that
+    it is kept and will be answered; a Help request kept as the command
+    alone (``guide_command.drops_words``), that its words were not kept and
+    to ask again -- it was promised an answer to a question discarded (the
+    Guide re-review 3, F2)."""
     from kazma_core.language_lock import in_their_language
+    from kazma_gateway.guide_command import drops_words
 
+    if drops_words(text):
+        from kazma_ui.i18n import t
+
+        return in_their_language(text, t("guide.chat.outage_not_kept", "en"), t("guide.chat.outage_not_kept", "ar"))
     return in_their_language(
         text,
         "Kazma's database is away. Your message is kept and will be answered when it is back.",
@@ -314,8 +329,10 @@ async def _start_gateway(snapshot: SnapshotSettings, state: dict[str, Any]) -> A
     gateway = GatewayManager()
 
     async def _keep(msg: Any) -> None:
+        from kazma_gateway.guide_command import drops_words
+
         tell = await asyncio.to_thread(keep, msg, state["since"])
-        if tell:
+        if tell or drops_words(msg.text):
             sent = await gateway.send(OutboundMessage(target_id=msg.reply_target(), text=_notice(msg.text),
                                                       context_metadata=dict(msg.context_metadata or {})))
             if not sent:

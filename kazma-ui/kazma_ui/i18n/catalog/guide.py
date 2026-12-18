@@ -161,6 +161,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
               "هناك.",
     },
     "guide.chat.web_page": {"en": "on Kazma's web page {page}", "ar": "في صفحة كاظمه على الويب {page}"},
+    # The read-only start's notice to a Help request kept as the command alone
+    # (kazma_ui/read_only_mode.py): its words are never stored.
+    "guide.chat.outage_not_kept": {
+        "en": "Kazma's database is away, so what you asked with `/help` was not kept. Ask again when the "
+              "database is back.",
+        "ar": "قاعدة بيانات كاظمه غير متاحة الآن، لذلك لم يُحفظ ما طلبته مع `/help`. اطلبه مرة أخرى عندما تعود "
+              "قاعدة البيانات.",
+    },
     # ── the menu's groups ────────────────────────────────────────────────
     "guide.area.setup": {"en": "Setup", "ar": "الإعداد"},
     "guide.area.models": {"en": "Models", "ar": "النماذج"},
@@ -977,6 +985,8 @@ _CHANGED_SINCE_REVIEW = (
     # The re-review's fixes (18 Dec 2026, round 2).
     "guide.problems.private_search.result.PRIVATE_SEARCH_NOT_IN_PLACE",
     "guide.opening.choose_one",
+    # Round 4 (re-review 3, F2): new.
+    "guide.chat.outage_not_kept",
 )
 ARABIC_REVIEW: dict[str, str] = {**dict.fromkeys(TRANSLATIONS, "owner 2026-12-18"),
                                  **dict.fromkeys(_CHANGED_SINCE_REVIEW, "")}

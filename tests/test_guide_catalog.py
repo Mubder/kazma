@@ -43,7 +43,7 @@ CODE_KEYS = (tp.NAME_KEY, "guide.member_note", "guide.menu.all_topics", "guide.n
              "guide.guard.secret", "guide.guard.empty", "guide.guard.too_long",
              "guide.mode.express", "guide.mode.full", "guide.mode.custom", "guide.profile.standard",
              "guide.profile.light", "guide.database_sqlite", "guide.database_postgres",
-             "guide.chat.admin_in_private",
+             "guide.chat.admin_in_private", "guide.chat.outage_not_kept",
              *(f"guide.reason.{r}" for r in MENU_REASONS))
 
 
@@ -304,5 +304,6 @@ def test_the_texts_rewritten_after_the_owners_review_wait_for_him() -> None:
     from kazma_ui.i18n.catalog import guide
 
     changed = {"guide.models.switch_default.answer", "guide.chat_apps.not_replying.answer",
-               "guide.documents.what_reads_what.answer", "guide.reason.unavailable", "guide.chat.admin_in_private"}
+               "guide.documents.what_reads_what.answer", "guide.reason.unavailable", "guide.chat.admin_in_private",
+               "guide.chat.outage_not_kept"}
     assert {k for k in changed if guide.ARABIC_REVIEW[k]} == set()
