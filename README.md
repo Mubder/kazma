@@ -487,6 +487,14 @@ instead of brittle pipelines.
 - **Website:** [kazma.ai](https://kazma.ai)
 - **Pilots and partnerships:** [admin@kazma.ai](mailto:admin@kazma.ai)
 
+## Thanks
+
+People outside the team who have improved Kazma:
+
+- [Ali Zulfiqar](https://github.com/codewithfourtix): the IDE's checkpoint review keeps
+  lines that begin with `--` or `++` when it splits a change and restores one part of it
+  ([#281](https://github.com/KazmaAI/kazma/pull/281)).
+
 ## License
 
 Kazma is released under the [MIT License](LICENSE).

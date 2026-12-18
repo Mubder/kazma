@@ -809,10 +809,11 @@
         : !o.price ? '<span class="warn">' + esc(W('council.cost_unknown')) + '</span>'
         : (Number(o.price.input) === 0 && Number(o.price.output) === 0) ? esc(W('council.free'))
           : add != null ? '<bdi dir="ltr" class="num">' + (on ? '' : '+') + '$' + Number(add).toFixed(2) + '</bdi>' : '';
+      var why = unserved || !!failing || !o.price;
       var letter = on ? LETTERS[picks.indexOf(o.ref)] : '';
-      return '<label class="opt' + (on ? ' is-on' : '') + (off ? ' is-off' : '') + '"><input type="checkbox" data-on="pick" data-ref="' + esc(o.ref) + '"' + (on ? ' checked' : '') + (off ? ' disabled' : '') + '>' +
+      return '<label class="opt' + (on ? ' is-on' : '') + (off ? ' is-off' : '') + (why ? ' has-why' : '') + '"><input type="checkbox" data-on="pick" data-ref="' + esc(o.ref) + '"' + (on ? ' checked' : '') + (off ? ' disabled' : '') + '>' +
         (on ? '<span class="tile" data-seat="' + letter + '" aria-hidden="true">' + letter + '</span>' : '<span class="tile is-empty" aria-hidden="true"></span>') +
-        '<span class="opt-n">' + ltr(o.model, 'nm') + '</span><span class="opt-c">' + price + '</span></label>';
+        '<span class="opt-n">' + ltr(o.model, 'nm') + '</span><span class="opt-c' + (why ? ' is-why' : '') + '">' + price + '</span></label>';
     }
     var makers = Object.keys(groups).sort().map(function (p) {
       return '<fieldset class="maker-g"><legend>' + ltr(p) + '</legend>' + groups[p].map(option).join('') + '</fieldset>';

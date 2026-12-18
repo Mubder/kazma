@@ -341,11 +341,14 @@
 .cn .sec-head { display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; align-items: center; } .cn .sec-head .big-label { margin: 0; }
 .cn .makers { columns: 3 220px; column-gap: 28px; margin-top: 14px; }
 .cn .maker-g { border: 0; break-inside: avoid; margin: 0 0 14px; padding: 0; min-width: 0; } .cn .maker-g legend { font-size: 0.89rem; color: var(--text-muted); padding-bottom: 3px; }
-.cn .opt { display: grid; grid-template-columns: 17px 26px minmax(0, 1fr) auto; gap: 8px; align-items: center; min-height: 38px; border-top: 1px solid var(--border-subtle); cursor: pointer; }
+.cn .opt { display: grid; grid-template-columns: 20px 26px minmax(0, 1fr) auto; gap: 2px 8px; align-items: center; min-height: 38px; padding-block: 4px; border-top: 1px solid var(--border-subtle); cursor: pointer; }
 .cn .opt:hover { background: var(--tint-strong); } .cn .opt .tile { width: 26px; height: 28px; font-size: 0.89rem; }
 .cn .opt .nm { font-weight: 400; overflow-wrap: anywhere; } .cn .opt.is-on .nm { font-weight: 600; } .cn .opt-c { font-size: 0.89rem; color: var(--text-secondary); white-space: nowrap; }
+/* A reason (not served here, unavailable, cost unknown) is a sentence: it takes its own line under the
+   name, and the name keeps the row's width (a long reason squeezed the name to one letter a line). */
+.cn .opt.has-why .opt-n, .cn .opt-c.is-why { grid-column: 3 / -1; } .cn .opt-c.is-why { white-space: normal; line-height: 1.4; }
 .cn .opt.is-off { opacity: 0.55; cursor: not-allowed; }
-.cn .opt input[type="checkbox"], .cn .chk input { accent-color: var(--accent); width: 17px; height: 17px; flex: none; margin: 0; }
+.cn .opt input[type="checkbox"] { margin: 0; } /* the look is Kazma's checkbox: .kz-checks in kazma.css */
 .cn .nokey { font-size: 0.93rem; color: var(--text-muted); line-height: 1.6; border-top: 1px solid var(--border-subtle); padding-top: 8px; }
 .cn .opt-row { display: flex; gap: 14px; padding: 14px 0; border-top: 1px solid var(--line); } .cn .opt-row .toggle { margin-top: 2px; flex: none; }
 .cn .opt-row textarea { margin: 10px 0; } .cn .opt-row p { line-height: 1.5; }
