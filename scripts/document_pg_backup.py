@@ -20,12 +20,13 @@ Commands:
            A backup that cannot prove it holds every ready document (one an
            older Kazma wrote, without its ready inventory, or one with a
            ready document no publication record names) is refused; pass
-           --accept-unproven-inventory to restore it anyway when every file
-           it holds verifies and it is genuinely an older Kazma's (none of
-           the inventory fields) or its inventory is whole and bound (never
-           one with a missing or damaged file, nor a current backup with an
-           inventory field missing). Every restore then checks each ready
-           document against the files put back, and fails on a mismatch.
+           --accept-unproven-inventory to restore it anyway only when every
+           file it holds verifies and it is genuinely an older Kazma's (none
+           of the inventory fields, no other problem). A current backup with
+           any problem is always refused. A document settled as needing
+           reprocessing needs no flag: it is restored still needing it. Every
+           restore then checks each ready document against the files put
+           back and the backup's inventory, and fails on a mismatch.
            Afterwards point the install at the restored store and restart;
            the service resumes queued work and rolls back intakes that had
            not finished at the backup's snapshot, and re-publishes to the
@@ -77,8 +78,7 @@ def main(argv: list[str] | None = None) -> int:
     p_restore.add_argument(
         "--accept-unproven-inventory", action="store_true",
         help="restore a backup whose files all verify but which cannot prove it holds every ready "
-             "document: only an older Kazma's (no inventory), or one whose whole, bound inventory names "
-             "an unrecorded ready document",
+             "document: only an older Kazma's, with no inventory and no other problem",
     )
     p_index = sub.add_parser("index", help="compare the knowledge index with the document store")
     p_index.add_argument("--apply", action="store_true", help="re-publish what is missing (Kazma stopped)")

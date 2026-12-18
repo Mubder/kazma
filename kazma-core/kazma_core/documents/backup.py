@@ -46,7 +46,6 @@ __all__ = [
     "check_held_files",
     "copy_object",
     "installed_document_backends",
-    "is_recorded_digest",
     "newest_ready",
     "perform_document_backup",
     "promoted_versions_from_postgres",
@@ -275,18 +274,54 @@ def newest_ready(rows: Any, *, keys: tuple[str, str, str] = _VERSION_KEYS) -> di
     return found
 
 
+#: How a backup's ready inventory gives a version settled as unresolved --
+#: never published, needs reprocessing -- in place of a digest: this prefix
+#: and the reason its job's row stores (recheck 6, B2). Bound to the snapshot
+#: like every inventory row (:func:`_queue_inventory_digest`).
+UNRESOLVED_MARK = "unresolved:"
+
+
 def authoritative_digests(rows: Any, *, keys: tuple[str, str, str] = _VERSION_KEYS,
-                          sha: str = "manifest_sha256") -> ReadyVersions:
+                          sha: str = "manifest_sha256", reason: str = "unresolved_reason") -> ReadyVersions:
     """:data:`ReadyVersions` of ready job rows: per version its authoritative
     job's (:func:`newest_ready`) digest when its record is whole
-    (``jobs.publication_of``), else ''."""
-    from .jobs import publication_of
+    (``jobs.publication_of``), :data:`UNRESOLVED_MARK` and the stored reason
+    when it is settled as unresolved, else ''."""
+    from .jobs import UNRESOLVED, publication_of, unresolved_reason_text
 
     ready: ReadyVersions = {}
     for key, row in newest_ready(rows, keys=keys).items():
-        record, _state = publication_of(row.get("published_attempt"), row.get(sha))
-        ready[key] = record.sha256 if record is not None else ""
+        stored = row.get(reason)
+        record, state = publication_of(row.get("published_attempt"), row.get(sha), stored)
+        if state == UNRESOLVED:
+            ready[key] = UNRESOLVED_MARK + unresolved_reason_text(stored)
+        else:
+            ready[key] = record.sha256 if record is not None else ""
     return ready
+
+
+#: How a ready inventory's value stands (:func:`inventory_standing`).
+STANDING_RECORDED, STANDING_UNRESOLVED, STANDING_UNRECORDED = "recorded", "unresolved", "unrecorded"
+
+
+def inventory_standing(value: object) -> str:
+    """How one ready version of a backup's inventory stands (recheck 6, B2):
+
+    * ``recorded`` -- the digest of its published parse: its manifest is
+      required and must be those bytes;
+    * ``unresolved`` -- settled as never published (its job's row says why,
+      and the backup carries the row): nothing of it is required, and a
+      restore keeps it unresolved;
+    * ``unrecorded`` -- anything else ('' -- no record and no reason -- or the
+      reason a backup's own copy gives such a job, ``UNRECORDED_AT_BACKUP``):
+      the backup cannot prove it is complete."""
+    from .jobs import UNRECORDED_AT_BACKUP
+
+    if _is_recorded_digest(value):
+        return STANDING_RECORDED
+    if isinstance(value, str) and value.startswith(UNRESOLVED_MARK) and value != UNRESOLVED_MARK + UNRECORDED_AT_BACKUP:
+        return STANDING_UNRESOLVED
+    return STANDING_UNRECORDED
 
 
 def _snapshot_ready(conn: sqlite3.Connection) -> ReadyVersions | None:
@@ -297,11 +332,12 @@ def _snapshot_ready(conn: sqlite3.Connection) -> ReadyVersions | None:
     columns = {row[1] for row in conn.execute("PRAGMA table_info(document_jobs)")}
     sha = "j.manifest_sha256" if "manifest_sha256" in columns else "''"
     attempt = "j.published_attempt" if "published_attempt" in columns else "NULL"
+    reason = "j.unresolved_reason" if "unresolved_reason" in columns else "''"
     conn.row_factory = sqlite3.Row
     try:
         return authoritative_digests(conn.execute(
             f"""SELECT j.id, j.tenant_id, j.document_id, j.version_id, {sha} AS manifest_sha256,
-                      {attempt} AS published_attempt, j.updated_at
+                      {attempt} AS published_attempt, {reason} AS unresolved_reason, j.updated_at
                FROM document_jobs j JOIN documents d
                  ON d.id=j.document_id AND d.tenant_id=j.tenant_id
                WHERE j.state='ready' AND d.deleted_at IS NULL"""  # noqa: S608 - fixed columns or literals
@@ -325,7 +361,7 @@ def _inventory_of(rows: Any) -> ReadyVersions:
     return ready
 
 
-def is_recorded_digest(value: object) -> bool:
+def _is_recorded_digest(value: object) -> bool:
     """Whether *value* is a recorded publication digest (the SHA-256 of a
     published manifest's bytes, ``PublishedParse``): '' -- a ready job an
     older build made, not recorded yet -- or anything else proves nothing."""
@@ -473,6 +509,12 @@ def perform_document_backup(
         if not backup_one(db_src, db_dest):
             shutil.rmtree(out, ignore_errors=True)
             return {"ok": False, "error": "documents.db snapshot failed"}
+        if jobs_backend == "sqlite":
+            # Before the copy is hashed: a ready job with no record and no
+            # reason keeps its version unresolved in a store opened from this
+            # copy, which never holds the staged parses the evidence rule
+            # reads (recheck 6, B2). Such a backup is not verified.
+            _settle_unrecorded_in_copy(db_dest)
         if jobs_backend == "postgres":
             # After the snapshot: promotions only accumulate (a superset).
             promoted = promoted_versions_from_postgres(dsn)
@@ -523,6 +565,8 @@ def perform_document_backup(
                 continue
             checksums[rel], intact = copy_object(src, out / rel, rel)
             recorded = required_ready.get((str(tenant), str(doc_id), str(ver_id)))
+            if not _is_recorded_digest(recorded):
+                recorded = None  # no record, or settled as unresolved: copied as found
             if not intact or (recorded and checksums[rel] != recorded):
                 # Whole and self-consistent is not enough: a ready version's
                 # manifest is the bytes its ready job recorded.
@@ -588,6 +632,57 @@ def perform_document_backup(
         if out is not None and out.name.endswith(".partial"):
             shutil.rmtree(out, ignore_errors=True)
         return {"ok": False, "error": str(exc)[:200]}
+
+
+def _settle_unrecorded_in_copy(db_path: Path) -> int:
+    """In a backup's OWN new copy of ``documents.db``, before it is hashed:
+    each version's authoritative ready job with no record and no reason is
+    given the reason ``jobs.UNRECORDED_AT_BACKUP`` (recheck 6, B2).
+
+    The live store records such a job only from positive evidence, which
+    includes the staged parses beside the version's manifest -- files no
+    backup copies. A store opened from this copy would otherwise infer the
+    published parse from what was copied; now it keeps the version
+    unresolved until it is processed again. The copy's schema and triggers
+    are this build's first (``jobs.DocumentJobRepository`` does the same when
+    it opens a store). Nothing else opens the copy; it is left in rollback
+    journal mode, with no ``-wal`` or ``-shm`` beside it. Returns how many
+    jobs were given the reason."""
+    from kazma_core.db.sqlite_columns import add_missing_columns
+
+    from .jobs import UNRECORDED_AT_BACKUP, UNRESOLVED_COLUMN, _ensure_triggers
+
+    conn = sqlite3.connect(db_path, isolation_level=None)
+    try:
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'document_jobs'").fetchone():
+            return 0
+        conn.execute("PRAGMA journal_mode=DELETE")
+        add_missing_columns(conn, "document_jobs", [
+            ("published_attempt", "INTEGER"),
+            ("manifest_sha256", "TEXT NOT NULL DEFAULT ''"),
+            (UNRESOLVED_COLUMN, "TEXT NOT NULL DEFAULT ''"),
+        ])
+        _ensure_triggers(conn)
+        conn.execute("BEGIN IMMEDIATE")
+        with conn:
+            settled = conn.execute(
+                """UPDATE document_jobs SET unresolved_reason = ?
+                   WHERE state = 'ready' AND manifest_sha256 = '' AND published_attempt IS NULL
+                     AND unresolved_reason = ''
+                     AND NOT EXISTS (SELECT 1 FROM document_jobs n
+                         WHERE n.tenant_id = document_jobs.tenant_id AND n.document_id = document_jobs.document_id
+                           AND n.version_id = document_jobs.version_id AND n.state = 'ready'
+                           AND (n.updated_at > document_jobs.updated_at
+                                OR (n.updated_at = document_jobs.updated_at AND n.id > document_jobs.id)))""",
+                (UNRECORDED_AT_BACKUP,),
+            ).rowcount
+    finally:
+        conn.close()
+    if settled:
+        logger.warning("[documents.backup] %d ready version(s) had no record of their published parse and no "
+                       "reason; this backup's copy keeps each unresolved (a store opened from it needs them "
+                       "processed again)", settled)
+    return settled
 
 
 def _open_snapshot(db_path: Path, *, snapshot: bool = True) -> sqlite3.Connection:
@@ -862,6 +957,9 @@ def verify_document_backup(
         "corrupt": found.corrupt[:50],
         "invalid_inventory": invalid_inventory[:50],
         "unrecorded": sorted(set(found.unrecorded))[:50],
+        # Ready versions settled as needing reprocessing: carried, and kept
+        # unresolved by a restore; not a problem of the backup (recheck 6, B2).
+        "unresolved": sorted(set(found.unresolved))[:50],
         "unreadable": unreadable[:50],
         "recorded_ok": recorded_ok,
     }
@@ -876,6 +974,7 @@ class _Findings:
         self.missing: list[str] = []
         self.corrupt: list[str] = []
         self.unrecorded: list[str] = []
+        self.unresolved: list[str] = []
         self.snapshot_missing = False
 
 
@@ -921,8 +1020,14 @@ def _check_snapshot(
                 places = object_places(manifest_rels, tenant, doc, ver)
                 if places is None:
                     continue
+                standing = inventory_standing(sha)
+                if standing == STANDING_UNRESOLVED:
+                    # Settled as never published, why in its job's row, which
+                    # the snapshot holds: nothing of it is required (recheck 6, B2).
+                    found.unresolved.append(f"{doc}/{ver}")
+                    continue
                 required.add(places)
-                if is_recorded_digest(sha):
+                if standing == STANDING_RECORDED:
                     recorded[places] = sha
                 else:
                     found.unrecorded.append(f"{doc}/{ver}")

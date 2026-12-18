@@ -9,11 +9,15 @@ it -- but ``--accept-unproven-inventory`` restored it, and reported success
 with a ready job whose file was not there.
 
 Now the opt-in takes only a backup with NONE of the inventory fields (an
-older build's), or one whose inventory is whole and bound and only names a
-ready version with no whole record; a current backup with any field missing
-or inconsistent is always refused. And after any restore the restored ready
-versions are checked against the files put back: a mismatch fails the
-restore instead of reporting success.
+older build's); a current backup with any problem is always refused --
+recheck 6, B2: one whose only problem was a ready version with no record was
+taken too, and a disputed parse became readable after the restore. A version
+settled as needing reprocessing is carried in its job's row (and as
+``unresolved:<reason>`` in the inventory): such a backup verifies and
+restores with no opt-in, and the version stays unresolved. After any restore
+the restored ready versions are checked against the files put back and
+against the backup's inventory: a mismatch fails the restore instead of
+reporting success.
 
 The real ``pg_dump`` case is in ``tests/test_document_pg_backup_restore.py``;
 here Postgres is the stand-in connection of
@@ -87,18 +91,48 @@ def test_control_an_older_builds_intact_backup_is_restored_when_asked(pg_store, 
     assert restored["ok"] and (tmp_path / "restored" / legacy_manifest_rel(DOC, VER)).is_file()
 
 
-def test_a_bound_inventory_with_an_unrecorded_version_is_restored_only_when_asked(pg_store, tmp_path):
-    """A store holding a version that needs reprocessing never makes a backup
-    that verifies; its backups must still be restorable, when asked."""
+def _stand_in_backup(pg_store, tmp_path) -> Path:
     root, _original = pg_store
-    _recorded(pg_store, sha="")  # the authoritative ready job has no record
     report = backup_pg.perform_pg_document_backup(dsn="x", storage_root=root, dest_dir=tmp_path / "b",
                                                   dump=lambda _d, path, **_k: (path.write_bytes(b"PGDMP x"), path)[1])
-    checked = backup_pg.verify_pg_document_backup(report["path"])
+    return Path(report["path"])
+
+
+def test_a_current_backup_with_an_unrecorded_version_is_never_restored(pg_store, tmp_path):
+    """Recheck 6, B2: the opt-in took a current backup whose only problem was
+    a ready version with no record; the restored store then recorded the
+    disputed parse in place (the staged parse that disagreed with it is not
+    in a backup) and served it."""
+    _recorded(pg_store, sha="")  # the authoritative ready job: no record, no reason
+    folder = _stand_in_backup(pg_store, tmp_path)
+    checked = backup_pg.verify_pg_document_backup(folder)
     assert checked["problems"] == ["unrecorded_publication"] and checked["usable"]
-    with pytest.raises(RuntimeError, match="failed verification"):
-        _restore(Path(report["path"]), tmp_path / "refused")
-    assert _restore(Path(report["path"]), tmp_path / "restored", accept_unproven_inventory=True)["ok"]
+    assert checked["older_format"] is False
+    for asked in (False, True):
+        with pytest.raises(RuntimeError, match="failed verification"):
+            _restore(folder, tmp_path / f"restored-{asked}", accept_unproven_inventory=asked)
+        assert not (tmp_path / f"restored-{asked}").exists()
+
+
+def test_a_version_settled_as_unresolved_is_restored_unresolved_without_asking(pg_store, tmp_path):
+    import psycopg
+
+    _recorded(pg_store, sha="")
+    rows = psycopg.connect("stand-in")._refs["manifests"]
+    for row in rows:
+        row["unresolved_reason"] = "in_place_differs"  # settled, why in its job's row
+    folder = _stand_in_backup(pg_store, tmp_path)
+    data = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    assert data["ready_versions"] == [[TENANT, DOC, VER, "unresolved:in_place_differs"]]
+    assert legacy_manifest_rel(DOC, VER) not in data["required"]  # never published: nothing required
+    checked = backup_pg.verify_pg_document_backup(folder)
+    assert checked["ok"] and checked["unresolved"] == [f"{DOC}/{VER}"], checked
+    assert _restore(folder, tmp_path / "restored")["ok"]
+    # Negative control: a restored database that lost the reason is a failed restore.
+    for row in rows:
+        row["unresolved_reason"] = ""
+    with pytest.raises(RuntimeError, match="do not match"):
+        _restore(folder, tmp_path / "lost")
 
 
 def test_a_restored_ready_version_without_its_file_fails_the_restore(pg_store, tmp_path):

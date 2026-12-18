@@ -54,6 +54,8 @@ from kazma_core.atomic_files import atomic_write_text
 
 from .backup import (
     INVENTORY_FIELDS,
+    STANDING_RECORDED,
+    STANDING_UNRESOLVED,
     _inventory_of,
     _inventory_problems,
     _inventory_rows,
@@ -62,7 +64,7 @@ from .backup import (
     authoritative_digests,
     check_held_files,
     copy_object,
-    is_recorded_digest,
+    inventory_standing,
     newest_ready,
     object_places,
     read_backup_manifest,
@@ -213,30 +215,46 @@ def _snapshot_references(cur: Any) -> dict[str, Any]:
         places for row in cur.fetchall()
         if (places := object_places(manifest_rels, row["tenant"], row["doc"], row["ver"])) is not None
     }
+    reason = ("j.unresolved_reason AS unresolved_reason" if _has_job_column(cur, "unresolved_reason")
+              else "'' AS unresolved_reason")
     cur.execute(
-        """SELECT j.id AS id, j.tenant_id AS tenant, j.document_id AS doc, j.version_id AS ver,
+        f"""SELECT j.id AS id, j.tenant_id AS tenant, j.document_id AS doc, j.version_id AS ver,
                   j.published_attempt AS published_attempt, j.manifest_sha256 AS sha,
-                  j.updated_at AS updated_at
+                  {reason}, j.updated_at AS updated_at
            FROM document_jobs j
            JOIN documents d ON d.id = j.document_id AND d.tenant_id = j.tenant_id
-           WHERE j.state = 'ready' AND d.deleted_at IS NULL"""
+           WHERE j.state = 'ready' AND d.deleted_at IS NULL"""  # noqa: S608 - fixed columns
     )
     # Each ready version's manifest is required, and must be the bytes its
     # authoritative job -- its newest ready one -- recorded (recheck 3 and
     # 5). The ready inventory the backup records (recheck 4, D5): per
-    # version, that digest ('' when its record is not whole).
+    # version, that digest ('' when its record is not whole), or why it is
+    # settled as unresolved -- nothing of such a version is required, and the
+    # dump carries the reason in its job's row (recheck 6, B2).
     ready = authoritative_digests(cur.fetchall(), keys=("tenant", "doc", "ver"), sha="sha")
     required_manifests: set[tuple[str, ...]] = set()
     recorded: dict[tuple[str, ...], str] = {}
     for (tenant, doc, ver), sha in sorted(ready.items()):
         places = object_places(manifest_rels, tenant, doc, ver)
-        if places is None:
+        standing = inventory_standing(sha)
+        if places is None or standing == STANDING_UNRESOLVED:
             continue
         required_manifests.add(places)
-        if sha:
+        if standing == STANDING_RECORDED:
             recorded[places] = sha
     return {"blobs": blobs, "manifests": manifests, "required_manifests": required_manifests,
             "recorded": recorded, "ready": ready}
+
+
+def _has_job_column(cur: Any, column: str) -> bool:
+    """Whether ``document_jobs`` has *column* (a database an older build made
+    may not, until this build's schema runs on it)."""
+    cur.execute(
+        "SELECT COUNT(*) AS n FROM information_schema.columns "
+        "WHERE table_schema = current_schema() AND table_name = 'document_jobs' AND column_name = %s",
+        (column,),
+    )
+    return bool(int(cur.fetchone()["n"]))
 
 
 def _table_counts(cur: Any) -> dict[str, int]:
@@ -368,33 +386,41 @@ def perform_pg_document_backup(
             pin.unlink(missing_ok=True)
 
 
-def _ready_problems(manifest: dict[str, Any], checksums: dict[str, Any]) -> tuple[list[str], list[str], list[str]]:
-    """``(missing, corrupt, unrecorded)`` of the ready inventory a backup
-    recorded (recheck 4, D5): each ready version's manifest must be required
-    and checksummed in one of its places, by the digest its ready job
-    recorded; a ready version with no record proves nothing complete. The
-    list the backup kept of required objects is no longer trusted alone: a
-    ready manifest removed with its required and checksum entries is found
-    missing here."""
+def _ready_problems(
+    manifest: dict[str, Any], checksums: dict[str, Any],
+) -> tuple[list[str], list[str], list[str], list[str]]:
+    """``(missing, corrupt, unrecorded, unresolved)`` of the ready inventory
+    a backup recorded (recheck 4, D5): each ready version's manifest must be
+    required and checksummed in one of its places, by the digest its ready
+    job recorded; a ready version with no record proves nothing complete.
+    The list the backup kept of required objects is no longer trusted alone:
+    a ready manifest removed with its required and checksum entries is found
+    missing here. A version settled as unresolved requires nothing: it is
+    carried in its job's row and stays unresolved (recheck 6, B2)."""
     ready = manifest.get("ready_versions")
     if not isinstance(ready, list):
-        return [], [], []
+        return [], [], [], []
     required = {str(rel) for rel in manifest.get("required") or []}
     missing: list[str] = []
     corrupt: list[str] = []
     unrecorded: list[str] = []
+    unresolved: list[str] = []
     for (tenant, doc, ver), sha in _inventory_of(ready).items():
         places = object_places(manifest_rels, tenant, doc, ver)
         if places is None:
             continue
+        standing = inventory_standing(sha)
+        if standing == STANDING_UNRESOLVED:
+            unresolved.append(f"{doc}/{ver}")
+            continue
         rel = next((place for place in places if place in required and place in checksums), None)
         if rel is None:
             missing.append(places[0])
-        elif not is_recorded_digest(sha):
+        elif standing != STANDING_RECORDED:
             unrecorded.append(f"{doc}/{ver}")
         elif checksums[rel] != sha:
             corrupt.append(rel)
-    return missing, corrupt, unrecorded
+    return missing, corrupt, unrecorded, unresolved
 
 
 def verify_pg_document_backup(backup_dir: str | Path) -> dict[str, Any]:
@@ -413,7 +439,7 @@ def verify_pg_document_backup(backup_dir: str | Path) -> dict[str, Any]:
     manifest, why = read_backup_manifest(out)
     if manifest is None:
         return {"ok": False, "usable": False, "problems": ["manifest_unreadable", str(why)],
-                "missing": [], "corrupt": [], "unrecorded": [], "unreadable": ["manifest.json"],
+                "missing": [], "corrupt": [], "unrecorded": [], "unresolved": [], "unreadable": ["manifest.json"],
                 "recorded_ok": None, "older_format": False}
     if manifest.get("format") != FORMAT:
         problems.append("unknown_format")
@@ -428,9 +454,10 @@ def verify_pg_document_backup(backup_dir: str | Path) -> dict[str, Any]:
     missing += list(manifest.get("missing_at_backup") or [])
     corrupt: list[str] = []
     unrecorded: list[str] = []
+    unresolved: list[str] = []
     try:
         problems += _inventory_problems(manifest, snapshot_entry=_DUMP, backend_required="postgres")
-        lost, wrong, unrecorded = _ready_problems(manifest, checksums)
+        lost, wrong, unrecorded, unresolved = _ready_problems(manifest, checksums)
     except (TypeError, ValueError):
         problems.append("queue_inventory_mismatch")
     else:
@@ -466,6 +493,8 @@ def verify_pg_document_backup(backup_dir: str | Path) -> dict[str, Any]:
         "missing": sorted(set(missing))[:50],
         "corrupt": corrupt[:50],
         "unrecorded": sorted(set(unrecorded))[:50],
+        # Settled as needing reprocessing: carried, kept unresolved by a restore.
+        "unresolved": sorted(set(unresolved))[:50],
         "unreadable": sorted(set(unreadable))[:50],
         "recorded_ok": _recorded_ok(manifest),
         # Written by a build before the ready inventory (none of its fields).
@@ -475,28 +504,25 @@ def verify_pg_document_backup(backup_dir: str | Path) -> dict[str, Any]:
 
 #: What a restore takes only when the operator asks
 #: (``accept_unproven_inventory``), and only from a backup whose every file
-#: verifies: one an older build wrote, with NONE of the inventory fields; or
-#: one whose inventory is whole and bound but names a ready version with no
-#: whole record (the store held an older build's job, or one that needs
-#: reprocessing: no backup of it ever verifies otherwise).
+#: verifies: one an older build wrote, with NONE of the inventory fields --
+#: the only problems such a backup has.
 _LEGACY_ONLY = frozenset({"backend_marker_missing", "queue_inventory_missing"})
 
 
 def _unproven_only(verification: dict[str, Any]) -> bool:
-    """Whether a backup fails only because it cannot prove it is complete,
-    in one of the two ways :data:`_LEGACY_ONLY` names (recheck 5, A6): every
-    file it holds verified, nothing missing, damaged or unreadable, and
-    either it is an older build's (none of the inventory fields) or its
-    inventory is whole and bound and only a publication is unrecorded. A
-    current backup with any inventory field missing or inconsistent is
-    never one."""
+    """Whether a backup fails only because an older build wrote it, before
+    the ready inventory (recheck 5 A6, as first specified): every file it
+    holds verified, nothing missing, damaged or unreadable, NONE of the
+    inventory fields, and no problem but their absence. A current backup
+    with any problem is never one -- a ready version with no record among
+    them (recheck 6, B2: restoring one made a disputed parse readable; a
+    version settled as unresolved is carried in its job's row and needs no
+    opt-in)."""
     problems = set(verification.get("problems") or [])
     if (verification.get("missing") or verification.get("corrupt") or verification.get("unreadable")
             or not verification.get("usable") or not problems):
         return False
-    if verification.get("older_format"):
-        return problems <= _LEGACY_ONLY
-    return problems == {"unrecorded_publication"}
+    return bool(verification.get("older_format")) and problems <= _LEGACY_ONLY
 
 
 # ── restore ────────────────────────────────────────────────────────────────
@@ -517,15 +543,16 @@ def restore_pg_document_backup(
 
     ``accept_unproven_inventory``: the operator's choice to restore a backup
     whose files all verify but which cannot prove it holds every ready
-    version -- only an older build's (NONE of the inventory fields), or one
-    whose inventory is whole and bound but names a ready version with no
-    whole record (:func:`_unproven_only`; recheck 5, A6). Never a backup with
-    a missing, damaged or unreadable file, and never a current backup with
-    any inventory field missing or inconsistent.
+    version -- only an older build's, with NONE of the inventory fields
+    (:func:`_unproven_only`; recheck 5 A6, recheck 6 B2). Never a backup
+    with a missing, damaged or unreadable file, and never a current backup
+    with any problem.
 
     After every restore the restored ready versions are checked against the
-    files put back (:func:`_restored_ready_mismatch`): a mismatch is a
-    failure (raised), never a success (recheck 5, A6).
+    files put back and against the backup's inventory
+    (:func:`_restored_ready_mismatch`): a mismatch is a failure (raised),
+    never a success (recheck 5, A6) -- a version settled as unresolved in
+    the backup must be so in the restored database (recheck 6, B2).
 
     ``replace_document_tables`` (DOC-A10, 2026-10-13) is the drilled order for
     restoring BOTH Postgres backups into one database: the whole-database dump
@@ -616,7 +643,9 @@ def restore_pg_document_backup(
                 cur.execute("SELECT DISTINCT tenant_id, document_id, version_id FROM document_chunks")
                 reindex = [{k: str(v) for k, v in row.items()} for row in cur.fetchall()]
         conn.commit()
-    mismatch = _restored_ready_mismatch(target_dsn, root)
+    inventory = (_inventory_of(manifest["ready_versions"]) if isinstance(manifest.get("ready_versions"), list)
+                 else None)
+    mismatch = _restored_ready_mismatch(target_dsn, root, inventory=inventory)
     if mismatch:
         raise RuntimeError(
             f"restored ready versions do not match the files put back ({len(mismatch)}): "
@@ -635,31 +664,37 @@ def restore_pg_document_backup(
     }
 
 
-def _restored_ready_mismatch(target_dsn: str, root: Path) -> list[str]:
+def _restored_ready_mismatch(
+    target_dsn: str, root: Path, *, inventory: dict[tuple[str, str, str], str] | None = None,
+) -> list[str]:
     """``document/version`` of each restored ready version whose files were
     not put back (recheck 5, A6): its authoritative (newest) ready job's
     recorded parse must be in place, or staged at its recorded attempt; one
-    with no whole record must have a parse in place or staged by that job.
-    Read from the restored database, so a ready job the backup's inventory
-    did not name is checked too."""
+    with no whole record must have a parse in place or staged by that job;
+    one settled as unresolved needs none (it is never published). Read from
+    the restored database, so a ready job the backup's inventory did not
+    name is checked too.
+
+    With the backup's *inventory* (a current backup's ready versions), each
+    restored version must stand as it did there -- the same recorded digest,
+    or settled as unresolved for the same reason -- and none may be missing
+    or added (recheck 6, B2: a version that was unresolved before the backup
+    stays unresolved after the restore)."""
     import psycopg
     from psycopg.rows import dict_row
 
-    from .jobs import publication_of
+    from .jobs import UNRESOLVED, publication_of
     from .storage import ContentAddressedStorage, manifest_rels
 
     with psycopg.connect(target_dsn, row_factory=dict_row) as conn:
         with conn.cursor() as cur:
-            cur.execute(
-                "SELECT COUNT(*) AS n FROM information_schema.columns "
-                "WHERE table_schema = current_schema() AND table_name = 'document_jobs' "
-                "AND column_name = 'manifest_sha256'"
-            )
             columns = ("j.published_attempt AS published_attempt, j.manifest_sha256 AS sha"
-                       if int(cur.fetchone()["n"]) else "NULL AS published_attempt, '' AS sha")
+                       if _has_job_column(cur, "manifest_sha256") else "NULL AS published_attempt, '' AS sha")
+            reason = ("j.unresolved_reason AS unresolved_reason" if _has_job_column(cur, "unresolved_reason")
+                      else "'' AS unresolved_reason")
             cur.execute(
                 f"""SELECT j.id AS id, j.tenant_id AS tenant, j.document_id AS doc, j.version_id AS ver,
-                          j.updated_at AS updated_at, {columns}
+                          j.updated_at AS updated_at, {columns}, {reason}
                    FROM document_jobs j
                    JOIN documents d ON d.id = j.document_id AND d.tenant_id = j.tenant_id
                    WHERE j.state = 'ready' AND d.deleted_at IS NULL"""  # noqa: S608 - fixed columns
@@ -669,10 +704,17 @@ def _restored_ready_mismatch(target_dsn: str, root: Path) -> list[str]:
     newest = newest_ready(rows, keys=("tenant", "doc", "ver"))
     store = ContentAddressedStorage(root)
     mismatch: list[str] = []
+    if inventory is not None:
+        restored = authoritative_digests(rows, keys=("tenant", "doc", "ver"), sha="sha")
+        for tenant, doc, ver in sorted(set(restored) | set(inventory)):
+            if restored.get((tenant, doc, ver)) != inventory.get((tenant, doc, ver)):
+                mismatch.append(f"{doc}/{ver}")
     for (tenant, doc, ver), row in sorted(newest.items()):
         space = store.for_space(tenant)
         try:
-            record, _state = publication_of(row.get("published_attempt"), row.get("sha"))
+            record, state = publication_of(row.get("published_attempt"), row.get("sha"), row.get("unresolved_reason"))
+            if state == UNRESOLVED:
+                continue  # never published: nothing of it is required
             places = [root / rel for rel in manifest_rels(tenant, doc, ver)]
             staged = [path for job, n, path in space.staged_manifests(document_id=doc, version_id=ver)
                       if job == str(row.get("id")) and (record is None or n == record.attempt)]
@@ -684,4 +726,4 @@ def _restored_ready_mismatch(target_dsn: str, root: Path) -> list[str]:
             held = False
         if not held:
             mismatch.append(f"{doc}/{ver}")
-    return mismatch
+    return list(dict.fromkeys(mismatch))
