@@ -19,14 +19,14 @@
 # two PyTorch recognizers converted to ONNX and checked against PyTorch, all
 # by scripts/ocr_models.py. Only the resulting /models folder reaches the
 # final image: no PyTorch, no network at run time (the worker has none).
-FROM python:3.14-slim@sha256:9aaa474097d094040649f2162a627c0049b408f52138d980916788d80f04802f AS ocr-models
+FROM python:3.14-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS ocr-models
 COPY deploy/document-worker/ocr-models.txt /tmp/ocr-models.txt
 RUN pip install --no-cache-dir --require-hashes --only-binary :all: -r /tmp/ocr-models.txt
 COPY kazma-core/kazma_core/documents/ocr/neural_models.py /src/kazma-core/kazma_core/documents/ocr/neural_models.py
 COPY scripts/ocr_models.py /src/scripts/ocr_models.py
 RUN python -I /src/scripts/ocr_models.py install --dir /models
 
-FROM python:3.14-slim@sha256:9aaa474097d094040649f2162a627c0049b408f52138d980916788d80f04802f
+FROM python:3.14-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e
 
 # Tesseract (+ara/eng) for OCR, poppler-utils for page rasterization,
 # LibreOffice (no GUI) for legacy Office conversion and the libreoffice
