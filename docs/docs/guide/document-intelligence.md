@@ -735,8 +735,11 @@ backup (the `native_backup` task).
   removal was cut short, by its deletion record or its own manifest naming
   it (both removed last), and a run's partial folder by the name the
   writers make and the writer's mark (host, process and start) naming a run
-  that is no longer going (a run on another host, or one that cannot be
-  asked, is left). Any other
+  that is no longer going -- judged from that one mark, which must still be
+  there unchanged afterwards (a run on another host, one that cannot be
+  asked, or a mark that cannot be read, vanished or changed, is left). A
+  failed run's partial folder is renamed out of the partial names, with a
+  deletion record, before it is removed. Any other
   hidden folder beside the backups -- an operator's own recovery copy,
   another tool's -- is left, said in the log (a partial run's folder that
   cannot be removed is said too). An
@@ -788,14 +791,22 @@ backup (the `native_backup` task).
   only while the root holds nothing else; the database restore drops
   nothing (an object already there fails it, and it changes nothing). What
   the restore makes is written, as it makes it, to a journal beside the root
-  (`.<root>.restore-journal.json`). A restore that fails takes out exactly
-  that -- the tables it created, by name and identity, and the files it
-  wrote -- and keeps, and says, anything it cannot prove it made (a table
-  another writer made meanwhile, a file someone else put in the root); its
+  (`.<root>.restore-journal.json`): before any file moves, each file it
+  wrote with its digest and identity (device, file id, size), and each move
+  as started and as done. A restore that fails takes out exactly what it
+  made -- a table only by the identity it recorded when its restore
+  committed (never one inferred from a name later: a current identity
+  confirms a recorded one and never supplies a missing one), a file only
+  when the one at its name is that very file, unchanged, its own folder
+  whole only under its mark -- and keeps, and says, anything it cannot prove
+  it made (a table another writer made meanwhile, a file someone else put
+  in the root or in place of one it published); its
   error says what the undo did, the database and the files each on their
   own, and it says the target was taken out only when both were. A restore
   that died is undone by the next restore of the same root, from its
-  journal; one whose undo kept something is recovered by hand. `usable` measures only the files a backup listed: it is no
+  journal, after that root was found readable (one that cannot be read is
+  refused with nothing undone in it); one whose undo kept something is
+  recovered by hand. `usable` measures only the files a backup listed: it is no
   promise that a restore will pass these checks. Operator commands:
   `scripts/document_pg_backup.py` (`backup`, `verify`, `restore`, `index`).
 - **Knowledge index:** library chunks and vectors are a separate store and are
@@ -816,11 +827,15 @@ read, write, flush and close, folder listing part way, statement, commit,
 rollback, SQLite online backup, Postgres sign-in and pool checkout, real
 loss of a Postgres connection, and process (not started, ending nonzero,
 timed out, cut short) the operation reaches on a run with no failure --
-every occurrence of a repeated step up to six, past that a sample that
-includes the middle ones -- and every step first reached only after a
-failure (an undo, the recovery of the next run). Every planned failure
-must happen; a test fails if one does not. One run per operation is killed
-at a step that changes something and run again as a new start. What it
+every occurrence of a repeated step up to seven, past that seven of them
+(the first two, the last two, and those nearest the quartiles and the
+median) -- and every step first reached only after a failure (an undo, the
+recovery of the next run). Every planned failure must reach its step and
+be delivered (a connection loss only once the session is seen gone); a
+test fails if one does not. One run per operation is killed at a step that
+changes something stored -- a write, never the close of a file only read --
+after another such step ran, which is checked, and run again as a new
+start. What it
 cannot reach: a failure inside the database server or a tool beyond what
 their client sees, a cut between two instructions of one call, another
 operation interleaving at an arbitrary point (the restore's own cases
