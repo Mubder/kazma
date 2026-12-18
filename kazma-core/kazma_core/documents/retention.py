@@ -622,9 +622,13 @@ class DocumentGarbageCollector:
         there, or not the version's, too -- before any job is looked up.
 
         With no queue to ask, or one that cannot answer, an unpublished parse
-        is kept (the safe side)."""
+        is kept (the safe side). The file's names are judged on their own,
+        before the queue is asked: a lookup that fails for any reason -- a
+        store error, or a row the store holds that does not decode (a job id
+        stored as binary) -- keeps the file and is said in the report, never
+        taken as "not a version" or "no such job" (recheck 7, Z2)."""
         from .jobs import RECORDED, TERMINAL_STATES
-        from .models import DocumentJobState, JobId
+        from .models import DocumentId, DocumentJobState, JobId, VersionId
 
         published = manifest.is_file()
         version_id, job_id, attempt = staged
@@ -634,25 +638,26 @@ class DocumentGarbageCollector:
         if not tenants:
             return not published  # whose version it is is unknown
         try:
-            for tenant in tenants:
+            DocumentId(doc_id)
+            VersionId(version_id)
+            named_version = True
+        except ValueError:
+            named_version = False  # not a version's name: its job decides, below
+        try:
+            identifier: JobId | None = JobId(job_id)
+        except ValueError:
+            identifier = None  # not a job's name: never shown
+        try:
+            for tenant in tenants if named_version else ():
                 current = self._jobs.ready_parse(tenant_id=tenant, document_id=doc_id, version_id=version_id)
                 if current is not None and current.state != RECORDED:
                     return True  # the version is not settled: all its files are kept
-        except ValueError:
-            pass  # not a version's name: its job decides, below
-        except store_errors() as exc:  # kept, and said in the report
-            self._staged_error(report, exc)
-            return True
-        job = None
-        try:
-            identifier = JobId(job_id)
-            for tenant in tenants:
+            job = None
+            for tenant in tenants if identifier is not None else ():
                 job = self._jobs.get(tenant_id=tenant, job_id=identifier)
                 if job is not None:
                     break
-        except ValueError:
-            job = None  # not a job's name: never shown
-        except store_errors() as exc:  # kept, and said in the report
+        except (*store_errors(), LookupError, AttributeError) as exc:  # kept, and said in the report
             self._staged_error(report, exc)
             return True
         if job is None:
@@ -662,7 +667,7 @@ class DocumentGarbageCollector:
         try:
             current = self._jobs.ready_parse(tenant_id=job.tenant_id, document_id=job.document_id,
                                              version_id=job.version_id)
-        except store_errors() as exc:  # kept, and said in the report
+        except (*store_errors(), LookupError, AttributeError) as exc:  # kept, and said in the report
             self._staged_error(report, exc)
             return True
         if current is not None and current.state != RECORDED:

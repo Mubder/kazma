@@ -604,6 +604,8 @@ def _export_document_store(
             copy_object,
             object_places,
             promoted_versions_from_postgres,
+            say_left_out,
+            unresolved_versions,
         )
         from kazma_core.documents.storage import blob_rels, first_present, manifest_rels
 
@@ -643,6 +645,11 @@ def _export_document_store(
                 f"{sample}"
             )
         manifest_count = 0
+        # Settled as needing reprocessing, a version requires no parse: a
+        # damaged one is left out of the bundle (recheck 7, B2).
+        unresolved = unresolved_versions(db_dest if db_dest.exists() else db_src, snapshot=db_dest.exists(),
+                                         dsn=dsn if jobs == "postgres" else "")
+        left_out: list[str] = []
         for tenant, doc_id, ver_id in versions:
             places = object_places(manifest_rels, tenant, doc_id, ver_id)
             if places is None:
@@ -652,8 +659,13 @@ def _export_document_store(
             if not src.is_file():
                 continue
             if not copy_object(src, dest_root / rel, rel)[1]:
+                if (str(tenant), str(doc_id), str(ver_id)) in unresolved:
+                    (dest_root / rel).unlink(missing_ok=True)
+                    left_out.append(rel)
+                    continue
                 damaged.append(rel)
             manifest_count += 1
+        say_left_out("migrate:export", left_out)
         if damaged:
             raise RuntimeError(
                 "document store has damaged file(s) that do not match their digest: "
@@ -682,7 +694,7 @@ def _export_postgres_document_content(
     import psycopg
     from psycopg.rows import dict_row
 
-    from kazma_core.documents.backup import copy_object
+    from kazma_core.documents.backup import copy_object, say_left_out
     from kazma_core.documents.backup_pg import _snapshot_references, held_paths
 
     with psycopg.connect(dsn, row_factory=dict_row) as conn, conn.cursor() as cur:
@@ -691,6 +703,7 @@ def _export_postgres_document_content(
     copied = 0
     missing: list[str] = []
     damaged: list[str] = []
+    left_out: list[str] = []
     held = held_paths(root, refs)  # where the live store keeps each file
     for places in sorted(refs["blobs"] | refs["manifests"]):
         rel = held[places]
@@ -701,8 +714,14 @@ def _export_postgres_document_content(
             continue
         # Checked against its digest as it is copied (``copy_object``).
         if not copy_object(src, dest_root / rel, rel)[1]:
+            if places in refs["unresolved_manifests"] and places not in refs["blobs"]:
+                # Settled as needing reprocessing: not required, left out (recheck 7, B2).
+                (dest_root / rel).unlink(missing_ok=True)
+                left_out.append(rel)
+                continue
             damaged.append(rel)
         copied += 1
+    say_left_out("migrate:export", left_out)
     if missing:
         raise RuntimeError(
             "document store is incomplete; referenced file(s) are missing: " + ", ".join(missing[:3])

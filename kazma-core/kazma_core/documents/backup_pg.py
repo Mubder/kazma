@@ -54,6 +54,7 @@ from kazma_core.atomic_files import atomic_write_text
 
 from .backup import (
     INVENTORY_FIELDS,
+    STANDING_CONTRADICTORY,
     STANDING_RECORDED,
     STANDING_UNRESOLVED,
     _inventory_of,
@@ -68,6 +69,8 @@ from .backup import (
     newest_ready,
     object_places,
     read_backup_manifest,
+    say_contradictory,
+    say_left_out,
 )
 from .storage import blob_digest, manifest_rels
 
@@ -234,16 +237,19 @@ def _snapshot_references(cur: Any) -> dict[str, Any]:
     ready = authoritative_digests(cur.fetchall(), keys=("tenant", "doc", "ver"), sha="sha")
     required_manifests: set[tuple[str, ...]] = set()
     recorded: dict[tuple[str, ...], str] = {}
+    unresolved: set[tuple[str, ...]] = set()
     for (tenant, doc, ver), sha in sorted(ready.items()):
         places = object_places(manifest_rels, tenant, doc, ver)
         standing = inventory_standing(sha)
-        if places is None or standing == STANDING_UNRESOLVED:
+        if places is None or standing in (STANDING_UNRESOLVED, STANDING_CONTRADICTORY):
+            if places is not None and standing == STANDING_UNRESOLVED:
+                unresolved.add(places)
             continue
         required_manifests.add(places)
         if standing == STANDING_RECORDED:
             recorded[places] = sha
     return {"blobs": blobs, "manifests": manifests, "required_manifests": required_manifests,
-            "recorded": recorded, "ready": ready}
+            "recorded": recorded, "ready": ready, "unresolved_manifests": unresolved}
 
 
 def _has_job_column(cur: Any, column: str) -> bool:
@@ -317,6 +323,7 @@ def perform_pg_document_backup(
         checksums: dict[str, str] = {_DUMP: _sha256_file(dump_path)}
         missing: list[str] = []
         damaged: list[str] = []
+        left_out: list[str] = []
         held = held_paths(root, refs)
         for places in needed:
             rel = held[places]
@@ -331,6 +338,12 @@ def perform_pg_document_backup(
             # ready version's manifest by the digest its ready job recorded:
             # a whole replacement is not it (recheck 3).
             digest, intact = copy_object(src, out / rel, rel)
+            if not intact and places in refs["unresolved_manifests"] and places not in refs["blobs"]:
+                # Settled as needing reprocessing, its parse is not required:
+                # a damaged one is left out, never listed (recheck 7, B2).
+                (out / rel).unlink(missing_ok=True)
+                left_out.append(rel)
+                continue
             recorded = refs["recorded"].get(places)
             checksums[rel] = blob_digest(rel) or recorded or digest
             if not intact or (recorded and digest != recorded):
@@ -339,6 +352,7 @@ def perform_pg_document_backup(
             logger.error("[documents.backup_pg] %d stored document file(s) do not match their digest; "
                          "this backup is not verified and older backups are kept: %s",
                          len(damaged), ", ".join(damaged[:5]))
+        say_left_out("documents.backup_pg", left_out)
         manifest = {
             "format": FORMAT,
             "backup_id": backup_id,
@@ -351,6 +365,8 @@ def perform_pg_document_backup(
             "checksums": checksums,
             "missing_at_backup": missing,
             "damaged_at_backup": damaged,
+            # Damaged parses of versions needing reprocessing, not carried.
+            "left_out_damaged_unresolved": left_out,
             # The snapshot's ready versions and their recorded digests, bound
             # to the dump (recheck 4, D5): verification requires each one's
             # manifest, so a ready manifest dropped from the backup together
@@ -371,6 +387,7 @@ def perform_pg_document_backup(
                 "[documents.backup_pg] %d ready version(s) have no record of their published parse (an older "
                 "build made them ready and the upgrade has not recorded them yet); this backup cannot prove "
                 "it is complete, is not verified, and older backups are kept", len(verification["unrecorded"]))
+        say_contradictory("documents.backup_pg", verification)
         logger.info(
             "[documents.backup_pg] %s: %d table(s), %d object(s), verified=%s",
             backup_id, len(counts), len(checksums) - 1, verification["ok"],
@@ -388,23 +405,26 @@ def perform_pg_document_backup(
 
 def _ready_problems(
     manifest: dict[str, Any], checksums: dict[str, Any],
-) -> tuple[list[str], list[str], list[str], list[str]]:
-    """``(missing, corrupt, unrecorded, unresolved)`` of the ready inventory
-    a backup recorded (recheck 4, D5): each ready version's manifest must be
-    required and checksummed in one of its places, by the digest its ready
-    job recorded; a ready version with no record proves nothing complete.
-    The list the backup kept of required objects is no longer trusted alone:
-    a ready manifest removed with its required and checksum entries is found
-    missing here. A version settled as unresolved requires nothing: it is
-    carried in its job's row and stays unresolved (recheck 6, B2)."""
+) -> tuple[list[str], list[str], list[str], list[str], list[str]]:
+    """``(missing, corrupt, unrecorded, unresolved, contradictory)`` of the
+    ready inventory a backup recorded (recheck 4, D5): each ready version's
+    manifest must be required and checksummed in one of its places, by the
+    digest its ready job recorded; a ready version with no record proves
+    nothing complete. The list the backup kept of required objects is no
+    longer trusted alone: a ready manifest removed with its required and
+    checksum entries is found missing here. A version settled as unresolved
+    requires nothing: it is carried in its job's row and stays unresolved
+    (recheck 6, B2). One whose settlement contradicts itself requires
+    nothing either, and leaves the backup unknown (recheck 7, R7-2)."""
     ready = manifest.get("ready_versions")
     if not isinstance(ready, list):
-        return [], [], [], []
+        return [], [], [], [], []
     required = {str(rel) for rel in manifest.get("required") or []}
     missing: list[str] = []
     corrupt: list[str] = []
     unrecorded: list[str] = []
     unresolved: list[str] = []
+    contradictory: list[str] = []
     for (tenant, doc, ver), sha in _inventory_of(ready).items():
         places = object_places(manifest_rels, tenant, doc, ver)
         if places is None:
@@ -413,6 +433,9 @@ def _ready_problems(
         if standing == STANDING_UNRESOLVED:
             unresolved.append(f"{doc}/{ver}")
             continue
+        if standing == STANDING_CONTRADICTORY:
+            contradictory.append(f"{doc}/{ver}")
+            continue
         rel = next((place for place in places if place in required and place in checksums), None)
         if rel is None:
             missing.append(places[0])
@@ -420,7 +443,7 @@ def _ready_problems(
             unrecorded.append(f"{doc}/{ver}")
         elif checksums[rel] != sha:
             corrupt.append(rel)
-    return missing, corrupt, unrecorded, unresolved
+    return missing, corrupt, unrecorded, unresolved, contradictory
 
 
 def verify_pg_document_backup(backup_dir: str | Path) -> dict[str, Any]:
@@ -439,8 +462,8 @@ def verify_pg_document_backup(backup_dir: str | Path) -> dict[str, Any]:
     manifest, why = read_backup_manifest(out)
     if manifest is None:
         return {"ok": False, "usable": False, "problems": ["manifest_unreadable", str(why)],
-                "missing": [], "corrupt": [], "unrecorded": [], "unresolved": [], "unreadable": ["manifest.json"],
-                "recorded_ok": None, "older_format": False}
+                "missing": [], "corrupt": [], "unrecorded": [], "unresolved": [], "contradictory": [],
+                "unreadable": ["manifest.json"], "recorded_ok": None, "older_format": False}
     if manifest.get("format") != FORMAT:
         problems.append("unknown_format")
     checksums = manifest.get("checksums") or {}
@@ -455,9 +478,10 @@ def verify_pg_document_backup(backup_dir: str | Path) -> dict[str, Any]:
     corrupt: list[str] = []
     unrecorded: list[str] = []
     unresolved: list[str] = []
+    contradictory: list[str] = []
     try:
         problems += _inventory_problems(manifest, snapshot_entry=_DUMP, backend_required="postgres")
-        lost, wrong, unrecorded, unresolved = _ready_problems(manifest, checksums)
+        lost, wrong, unrecorded, unresolved, contradictory = _ready_problems(manifest, checksums)
     except (TypeError, ValueError):
         problems.append("queue_inventory_mismatch")
     else:
@@ -465,6 +489,8 @@ def verify_pg_document_backup(backup_dir: str | Path) -> dict[str, Any]:
         corrupt += wrong
     if unrecorded:
         problems.append("unrecorded_publication")
+    if contradictory:
+        problems.append("contradictory_settlement")
     # The bytes it recorded, and the stored-object rule on them, by the one
     # rule of both formats (``backup.check_held_files``): damaged when copied,
     # recorded by a digest other than the catalog's, or not its own bytes.
@@ -495,6 +521,8 @@ def verify_pg_document_backup(backup_dir: str | Path) -> dict[str, Any]:
         "unrecorded": sorted(set(unrecorded))[:50],
         # Settled as needing reprocessing: carried, kept unresolved by a restore.
         "unresolved": sorted(set(unresolved))[:50],
+        # A settlement that contradicts itself: unknown to retention (recheck 7, R7-2).
+        "contradictory": sorted(set(contradictory))[:50],
         "unreadable": sorted(set(unreadable))[:50],
         "recorded_ok": _recorded_ok(manifest),
         # Written by a build before the ready inventory (none of its fields).

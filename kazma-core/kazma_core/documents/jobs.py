@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "ALLOWED_TRANSITIONS",
+    "CONTRADICTORY",
     "MALFORMED",
     "PARTIAL",
     "RECORDED",
@@ -43,6 +44,7 @@ __all__ = [
     "ReadyParse",
     "StaleJobUpdateError",
     "TenantLoad",
+    "is_whole_reason",
     "no_attempt_left",
     "publication_of",
     "read_page",
@@ -157,10 +159,14 @@ SETTLEMENT_COLUMNS = (*PUBLICATION_COLUMNS, UNRESOLVED_COLUMN)
 #: whole; none yet (a job an older build made ready); an attempt with no
 #: digest (an older build's trigger let it through, recheck 5 A5); anything
 #: else (a digest that is not 64 lowercase hex characters of text, an
-#: attempt that is not a non-negative integer); or settled as unresolved --
-#: never published, needs reprocessing, and why is stored (recheck 6, B2).
-RECORDED, UNRECORDED, PARTIAL, MALFORMED, UNRESOLVED = (
-    "recorded", "unrecorded", "partial", "malformed", "unresolved")
+#: attempt that is not a non-negative integer); settled as unresolved --
+#: never published, needs reprocessing, and why is stored (recheck 6, B2);
+#: or a reason that is not one whole settlement -- beside a digest or an
+#: attempt, or not as this build writes one (recheck 7, R7-2). Only
+#: ``recorded`` is ever published; only ``unresolved`` waives a backup's
+#: need of the version's parse.
+RECORDED, UNRECORDED, PARTIAL, MALFORMED, UNRESOLVED, CONTRADICTORY = (
+    "recorded", "unrecorded", "partial", "malformed", "unresolved", "contradictory")
 #: The reason a backup's own copy of the queue gives a ready job it found
 #: with no record and no reason (``backup.perform_document_backup``): the
 #: copy never holds the staged parses the evidence rule reads, so a store
@@ -168,6 +174,7 @@ RECORDED, UNRECORDED, PARTIAL, MALFORMED, UNRESOLVED = (
 #: parse from what was copied (recheck 6, B2). Such a backup is not verified.
 UNRECORDED_AT_BACKUP = "unrecorded_at_backup"
 _REASON_CHARS = re.compile(r"[^a-z0-9_]+")
+_WHOLE_REASON = re.compile(r"[a-z0-9_]{1,64}")
 
 
 def unresolved_reason_text(reason: object) -> str:
@@ -176,15 +183,28 @@ def unresolved_reason_text(reason: object) -> str:
     return text or "unresolved"
 
 
+def is_whole_reason(value: object) -> bool:
+    """Whether *value* is a stored reason exactly as this build writes one
+    (:func:`unresolved_reason_text`): text of 1 to 64 characters of
+    ``[a-z0-9_]``, taken as stored, never normalized first (recheck 7, R7-2:
+    ``NO_PARSE!`` read as ``no_parse``)."""
+    return type(value) is str and _WHOLE_REASON.fullmatch(value) is not None
+
+
 def publication_of(attempt: object, sha: object, reason: object = None) -> tuple[PublishedParse | None, str]:
     """``(record, how it reads)`` of a row's publication fields, as the store
     gave them. Never raises: a row an older build or a hand wrote badly
     reads as :data:`PARTIAL` or :data:`MALFORMED` (it is never published;
     the version needs reprocessing), and the rows after it are read as usual
-    (recheck 5, Z3 and Z5). Any stored *reason* (``unresolved_reason``)
-    reads as :data:`UNRESOLVED`, whatever else the row holds: when unsure,
-    nothing is published (recheck 6, B2)."""
+    (recheck 5, Z3 and Z5). A stored *reason* (``unresolved_reason``) reads
+    as :data:`UNRESOLVED` only when it is the row's whole settlement: a
+    whole reason (:func:`is_whole_reason`) with no digest and no attempt.
+    Any other row holding a reason contradicts itself
+    (:data:`CONTRADICTORY`): never published, and never taken as settled --
+    a backup that holds one proves nothing (recheck 7, R7-2)."""
     if reason is not None and reason != "":
+        if (sha is not None and sha != "") or attempt is not None or not is_whole_reason(reason):
+            return None, CONTRADICTORY
         return None, UNRESOLVED
     if sha is None or sha == "":
         return None, UNRECORDED if attempt is None else PARTIAL
@@ -239,7 +259,7 @@ def ready_parse_of(row: object) -> ReadyParse:
         state=state,
         attempt=attempt if type(attempt) is int else None,
         ready_jobs=int(row["ready_jobs"]) if "ready_jobs" in keys else 1,  # type: ignore[index]
-        reason=unresolved_reason_text(reason) if state == UNRESOLVED else "",
+        reason=str(reason) if state == UNRESOLVED else "",  # whole, as stored
     )
 
 
@@ -573,6 +593,16 @@ BEFORE UPDATE OF {", ".join(SETTLEMENT_COLUMNS)} ON document_jobs
 WHEN NEW.state <> 'ready'
     OR OLD.manifest_sha256 <> '' OR OLD.published_attempt IS NOT NULL OR OLD.unresolved_reason <> ''
     OR NOT ({_SETTLED_ONCE})
+BEGIN
+    SELECT RAISE(ABORT, 'a published parse is recorded once, whole, by its ready job');
+END""",
+    # The same rule for a row written whole (recheck 7, R7-2: a row inserted
+    # by hand or an import carried a digest AND a reason, and a backup took it
+    # as settled): a settlement only on a ready row, and only one whole one.
+    "document_jobs_settled_on_insert": f"""CREATE TRIGGER document_jobs_settled_on_insert
+BEFORE INSERT ON document_jobs
+WHEN (NEW.manifest_sha256 IS NOT '' OR NEW.published_attempt IS NOT NULL OR NEW.unresolved_reason IS NOT '')
+    AND (NEW.state IS NOT 'ready' OR NOT ({_SETTLED_ONCE}))
 BEGIN
     SELECT RAISE(ABORT, 'a published parse is recorded once, whole, by its ready job');
 END""",

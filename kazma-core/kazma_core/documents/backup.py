@@ -279,6 +279,12 @@ def newest_ready(rows: Any, *, keys: tuple[str, str, str] = _VERSION_KEYS) -> di
 #: and the reason its job's row stores (recheck 6, B2). Bound to the snapshot
 #: like every inventory row (:func:`_queue_inventory_digest`).
 UNRESOLVED_MARK = "unresolved:"
+#: How it gives a version whose authoritative job's settlement contradicts
+#: itself -- a reason beside a digest or an attempt, or a reason that is not
+#: whole (``jobs.CONTRADICTORY``; recheck 7, R7-2): nothing can be proven of
+#: it, and a backup that holds one is judged unknown -- kept and said, never
+#: verified and never a failed run.
+CONTRADICTORY_MARK = "contradictory:settlement"
 
 
 def authoritative_digests(rows: Any, *, keys: tuple[str, str, str] = _VERSION_KEYS,
@@ -286,22 +292,27 @@ def authoritative_digests(rows: Any, *, keys: tuple[str, str, str] = _VERSION_KE
     """:data:`ReadyVersions` of ready job rows: per version its authoritative
     job's (:func:`newest_ready`) digest when its record is whole
     (``jobs.publication_of``), :data:`UNRESOLVED_MARK` and the stored reason
-    when it is settled as unresolved, else ''."""
-    from .jobs import UNRESOLVED, publication_of, unresolved_reason_text
+    -- exactly as stored, never normalized -- when it is settled as
+    unresolved, :data:`CONTRADICTORY_MARK` when its settlement contradicts
+    itself, else ''."""
+    from .jobs import CONTRADICTORY, UNRESOLVED, publication_of
 
     ready: ReadyVersions = {}
     for key, row in newest_ready(rows, keys=keys).items():
         stored = row.get(reason)
         record, state = publication_of(row.get("published_attempt"), row.get(sha), stored)
         if state == UNRESOLVED:
-            ready[key] = UNRESOLVED_MARK + unresolved_reason_text(stored)
+            ready[key] = UNRESOLVED_MARK + str(stored)
+        elif state == CONTRADICTORY:
+            ready[key] = CONTRADICTORY_MARK
         else:
             ready[key] = record.sha256 if record is not None else ""
     return ready
 
 
 #: How a ready inventory's value stands (:func:`inventory_standing`).
-STANDING_RECORDED, STANDING_UNRESOLVED, STANDING_UNRECORDED = "recorded", "unresolved", "unrecorded"
+STANDING_RECORDED, STANDING_UNRESOLVED, STANDING_UNRECORDED, STANDING_CONTRADICTORY = (
+    "recorded", "unresolved", "unrecorded", "contradictory")
 
 
 def inventory_standing(value: object) -> str:
@@ -311,17 +322,62 @@ def inventory_standing(value: object) -> str:
       required and must be those bytes;
     * ``unresolved`` -- settled as never published (its job's row says why,
       and the backup carries the row): nothing of it is required, and a
-      restore keeps it unresolved;
-    * ``unrecorded`` -- anything else ('' -- no record and no reason -- or the
-      reason a backup's own copy gives such a job, ``UNRECORDED_AT_BACKUP``):
-      the backup cannot prove it is complete."""
-    from .jobs import UNRECORDED_AT_BACKUP
+      restore keeps it unresolved. Only a whole reason, exactly as a row
+      stores it (``jobs.is_whole_reason``; recheck 7, R7-2);
+    * ``contradictory`` -- :data:`CONTRADICTORY_MARK`: its settlement
+      contradicts itself; the backup proves nothing and is judged unknown;
+    * ``unrecorded`` -- anything else ('' -- no record and no reason -- the
+      reason a backup's own copy gives such a job, ``UNRECORDED_AT_BACKUP``,
+      or a mark that is not whole): the backup cannot prove it is complete."""
+    from .jobs import UNRECORDED_AT_BACKUP, is_whole_reason
 
     if _is_recorded_digest(value):
         return STANDING_RECORDED
-    if isinstance(value, str) and value.startswith(UNRESOLVED_MARK) and value != UNRESOLVED_MARK + UNRECORDED_AT_BACKUP:
-        return STANDING_UNRESOLVED
+    if isinstance(value, str) and value.startswith(UNRESOLVED_MARK):
+        reason = value[len(UNRESOLVED_MARK):]
+        if is_whole_reason(reason) and reason != UNRECORDED_AT_BACKUP:
+            return STANDING_UNRESOLVED
+    if value == CONTRADICTORY_MARK:
+        return STANDING_CONTRADICTORY
     return STANDING_UNRECORDED
+
+
+def say_left_out(where: str, left_out: list[str]) -> None:
+    """Say which damaged parses of versions needing reprocessing a backup
+    left out (both formats; recheck 7, B2)."""
+    if left_out:
+        logger.warning("[%s] %d damaged parse(s) of document(s) that need reprocessing were left out of this "
+                       "backup (none is required; Retry on the Documents page rebuilds each): %s",
+                       where, len(left_out), ", ".join(left_out[:5]))
+
+
+def say_contradictory(where: str, verification: dict[str, Any]) -> None:
+    """Say that a backup holds ready versions whose settlement contradicts
+    itself (both formats; recheck 7, R7-2): it is unknown, kept, and never
+    displaces another."""
+    if verification.get("contradictory"):
+        logger.warning(
+            "[%s] %d ready version(s) have a record of their parse that contradicts itself (a reason beside a "
+            "digest or an attempt, or a reason that is not whole); nothing is published of them, this backup "
+            "proves nothing about them and is kept unjudged, and no older backup is deleted for it: %s",
+            where, len(verification["contradictory"]), ", ".join(verification["contradictory"][:5]))
+
+
+def unresolved_versions(db_path: Path, *, snapshot: bool = True, dsn: str = "") -> set[tuple[str, str, str]]:
+    """``(tenant, document, version)`` of every ready version settled as
+    unresolved, by the queue a SQLite catalog *db_path* holds -- or the
+    Postgres queue beside it, when *dsn* names it: a copy of their parse is
+    not required, and a damaged one is left out (recheck 7, B2; the backup's
+    and the migration export's rule)."""
+    if dsn:
+        ready: ReadyVersions = _ready_versions_from_postgres(dsn)
+    else:
+        conn = _open_snapshot(db_path, snapshot=snapshot)
+        try:
+            ready = _snapshot_ready(conn) or {}
+        finally:
+            conn.close()
+    return {key for key, value in ready.items() if inventory_standing(value) == STANDING_UNRESOLVED}
 
 
 def _snapshot_ready(conn: sqlite3.Connection) -> ReadyVersions | None:
@@ -555,6 +611,7 @@ def perform_document_backup(
                 copied += 1
 
         manifests_copied = 0
+        left_out: list[str] = []
         for tenant, doc_id, ver_id in versions:
             places = object_places(manifest_rels, tenant, doc_id, ver_id)
             if places is None:
@@ -563,8 +620,17 @@ def perform_document_backup(
             src = root / rel
             if not src.is_file():
                 continue
-            checksums[rel], intact = copy_object(src, out / rel, rel)
+            digest, intact = copy_object(src, out / rel, rel)
             recorded = required_ready.get((str(tenant), str(doc_id), str(ver_id)))
+            if not intact and inventory_standing(recorded) == STANDING_UNRESOLVED:
+                # A version settled as needing reprocessing requires no parse:
+                # a damaged one in place is left out of the backup, never
+                # listed, so it neither fails this backup nor comes back with
+                # a restore (recheck 7, B2). An intact one is carried.
+                (out / rel).unlink(missing_ok=True)
+                left_out.append(rel)
+                continue
+            checksums[rel] = digest
             if not _is_recorded_digest(recorded):
                 recorded = None  # no record, or settled as unresolved: copied as found
             if not intact or (recorded and checksums[rel] != recorded):
@@ -576,6 +642,7 @@ def perform_document_backup(
             logger.error("[documents.backup] %d stored document file(s) do not match their digest; "
                          "this backup is not verified and older backups are kept: %s",
                          len(damaged), ", ".join(damaged[:5]))
+        say_left_out("documents.backup", left_out)
 
         # 3) Verify + write manifest.
         inventory: dict[str, Any] = {
@@ -607,6 +674,8 @@ def perform_document_backup(
             # Originals and manifests that did not match their digest when
             # copied: this backup never verifies, so it never displaces one.
             "damaged_at_backup": damaged,
+            # Damaged parses of versions needing reprocessing, not carried.
+            "left_out_damaged_unresolved": left_out,
         }
         atomic_write_text(out / "manifest.json", json.dumps(manifest, indent=2, sort_keys=True))
         final = out.with_name(name)
@@ -617,6 +686,7 @@ def perform_document_backup(
                 "[documents.backup] %d ready version(s) have no record of their published parse (an older "
                 "build made them ready and the upgrade has not recorded them yet); this backup cannot prove "
                 "it is complete, is not verified, and older backups are kept", len(verification["unrecorded"]))
+        say_contradictory("documents.backup", verification)
         # After every run, verified or not: a backup goes only when enough
         # newer ones are verified, never an unknown one (recheck 5).
         _prune_old(Path(dest_dir), retention=retention)
@@ -905,7 +975,8 @@ def verify_document_backup(
     each ready version's recorded digest). ``unreadable``: what could not
     be read at all; the backup's standing is then unknown, never "failed".
     Returns ``{"ok", "usable", "checked", "missing", "corrupt",
-    "invalid_inventory", "unrecorded", "unreadable", "recorded_ok"}``.
+    "invalid_inventory", "unrecorded", "unresolved", "contradictory",
+    "unreadable", "recorded_ok"}``.
     """
     out = Path(backup_dir).resolve()
     invalid_inventory: list[str] = []
@@ -943,6 +1014,8 @@ def verify_document_backup(
     found.corrupt += [rel for rel in held["corrupt"] if rel not in found.corrupt]
     if found.unrecorded:
         found.invalid.append("unrecorded_publication")
+    if found.contradictory:
+        found.invalid.append("contradictory_settlement")
     invalid_inventory = list(dict.fromkeys(found.invalid))
     unreadable = sorted(set(found.unreadable))
     usable = (not unreadable and not held["damaged"] and not found.snapshot_missing
@@ -960,6 +1033,9 @@ def verify_document_backup(
         # Ready versions settled as needing reprocessing: carried, and kept
         # unresolved by a restore; not a problem of the backup (recheck 6, B2).
         "unresolved": sorted(set(found.unresolved))[:50],
+        # Ready versions whose settlement contradicts itself: the backup is
+        # unknown to retention (recheck 7, R7-2).
+        "contradictory": sorted(set(found.contradictory))[:50],
         "unreadable": unreadable[:50],
         "recorded_ok": recorded_ok,
     }
@@ -975,6 +1051,7 @@ class _Findings:
         self.corrupt: list[str] = []
         self.unrecorded: list[str] = []
         self.unresolved: list[str] = []
+        self.contradictory: list[str] = []
         self.snapshot_missing = False
 
 
@@ -1025,6 +1102,11 @@ def _check_snapshot(
                     # Settled as never published, why in its job's row, which
                     # the snapshot holds: nothing of it is required (recheck 6, B2).
                     found.unresolved.append(f"{doc}/{ver}")
+                    continue
+                if standing == STANDING_CONTRADICTORY:
+                    # Its settlement contradicts itself: which parse it needs
+                    # is unknown, and so is the backup (recheck 7, R7-2).
+                    found.contradictory.append(f"{doc}/{ver}")
                     continue
                 required.add(places)
                 if standing == STANDING_RECORDED:
@@ -1101,8 +1183,9 @@ def _standing_of(verification: dict[str, Any]) -> str:
     format's), judged in this order (recheck 5):
 
     * :data:`UNKNOWN` -- anything could not be read (its manifest, a file,
-      its snapshot): kept, said, judged again at the next run; never a
-      failed run.
+      its snapshot), or a ready version's settlement contradicts itself
+      (``contradictory``; recheck 7, R7-2): kept, said, judged again at the
+      next run; never a failed run, never verified.
     * :data:`VERIFIED` -- usable and proven complete under these rules.
     * :data:`USABLE` -- every file it recorded is there and intact by its
       own checksum, but it cannot prove it is complete (an older format, a
@@ -1112,7 +1195,7 @@ def _standing_of(verification: dict[str, Any]) -> str:
     * :data:`DAMAGED` -- not usable, with no failure marker of its own (it
       was whole when written, or its writer said nothing).
     """
-    if verification.get("unreadable"):
+    if verification.get("unreadable") or verification.get("contradictory"):
         return UNKNOWN
     if verification.get("ok") is True and verification.get("usable", True) is not False:
         return VERIFIED
@@ -1143,6 +1226,12 @@ def prune_backups(
       failure marker) is also bounded: at most
       :data:`FAILED_BACKUPS_KEPT`, none older than
       :data:`FAILED_BACKUP_MAX_AGE_S`.
+    * Being verified is not being a successor (recheck 7, R7-3): a
+      superseded usable backup that holds the only parse left of a version
+      the newest verified backup lists as needing reprocessing is kept --
+      the newest such holder, one per version -- until a newer verified
+      backup no longer lists it so (Retry published its rebuild, or the
+      document was deleted).
 
     When backups pile up because they cannot be judged or proven complete,
     retention says so through ``backup.documents_kept`` instead of deleting.
@@ -1151,6 +1240,7 @@ def prune_backups(
     moment = time.time() if now is None else now
     ages: dict[Path, float] = {}
     standing: dict[Path, str] = {}
+    checks: dict[Path, dict[str, Any]] = {}
     unknown: dict[str, str] = {}
     for path in folders:
         try:
@@ -1160,14 +1250,17 @@ def prune_backups(
         except OSError as exc:
             unknown[path.name] = type(exc).__name__
             continue
+        checked: dict[str, Any] = {}
         try:
-            standing[path] = _standing_of(verify(path))
+            checked = checks[path] = verify(path)
+            standing[path] = _standing_of(checked)
         except (OSError, ValueError, TypeError, KeyError, AttributeError, sqlite3.Error) as exc:
             # An uncertain verification is unknown, never a failure.
             standing[path] = UNKNOWN
             unknown[path.name] = type(exc).__name__
         if standing[path] == UNKNOWN:
-            unknown.setdefault(path.name, "unreadable")
+            unknown.setdefault(path.name, "a settlement that contradicts itself" if checked.get("contradictory")
+                               else "unreadable")
 
     def newest_first(paths: Any) -> list[Path]:
         return sorted(paths, key=lambda p: ages[p], reverse=True)
@@ -1182,6 +1275,8 @@ def prune_backups(
         return newer >= window and path != newest_usable
 
     stale = [p for p in standing if standing[p] != UNKNOWN and superseded(p)]
+    if verified:
+        _keep_last_parses(stale, standing, newest_first, verified[0], checks[verified[0]], kind=kind)
     failed = newest_first(p for p in standing if standing[p] == FAILED and p not in stale)
     stale += [p for n, p in enumerate(failed)
               if n >= FAILED_BACKUPS_KEPT or moment - ages[p] > FAILED_BACKUP_MAX_AGE_S]
@@ -1197,12 +1292,92 @@ def prune_backups(
     return deleted
 
 
+#: How many entries a verification's lists hold at most (the rest is cut).
+_LISTED = 50
+
+
+def _still_unresolved(folder: Path, checked: dict[str, Any]) -> set[str] | None:
+    """``document/version`` of every ready version the newest verified
+    backup (*folder*, its verification *checked*) carries as settled
+    unresolved; read from its manifest when the verification's list was
+    cut. None when that manifest cannot be read as one."""
+    listed = [str(item) for item in checked.get("unresolved") or []]
+    if len(listed) < _LISTED:
+        return set(listed)
+    stored, _why = read_backup_manifest(folder)
+    rows = stored.get("ready_versions") if stored is not None else None
+    if not isinstance(rows, list):
+        return None
+    try:
+        return {f"{doc}/{ver}" for (_tenant, doc, ver), value in _inventory_of(rows).items()
+                if inventory_standing(value) == STANDING_UNRESOLVED}
+    except (TypeError, ValueError):
+        return None
+
+
+def _parses_held(folder: Path, versions: set[str]) -> set[str]:
+    """Which of *versions* (``document/version``) *folder* holds a parse of,
+    by its recorded checksums (a manifest at ``manifests/<document>/<version>.json``,
+    at the root or in a space's folder); all of them when its manifest
+    cannot be read (the safe side: it is kept)."""
+    stored, _why = read_backup_manifest(folder)
+    checksums = stored.get("checksums") if stored is not None else None
+    if not isinstance(checksums, dict):
+        return set(versions)
+    held: set[str] = set()
+    for rel in checksums:
+        parts = str(rel).split("/")
+        if len(parts) >= 3 and parts[-3] == "manifests" and parts[-1].endswith(".json"):
+            name = f"{parts[-2]}/{parts[-1][:-5]}"
+            if name in versions:
+                held.add(name)
+    return held
+
+
+def _keep_last_parses(
+    stale: list[Path], standing: dict[Path, str], newest_first: Callable[[Any], list[Path]],
+    newest_verified: Path, checked: dict[str, Any], *, kind: str,
+) -> None:
+    """Take out of *stale* each superseded usable backup holding the only
+    parse left of a version still needing reprocessing (recheck 7, R7-3):
+    a backup that verifies is not, by that, a successor of one holding a
+    readable parse the newer ones do not. A version still needs it while
+    the newest verified backup (*newest_verified*, its verification
+    *checked*) carries it as settled unresolved; the newest holder is kept,
+    one per version, and goes once a newer verified backup carries the
+    version otherwise (its rebuild recorded, or it was deleted)."""
+    pending = _still_unresolved(newest_verified, checked)
+    candidates = [p for p in stale if standing[p] in (VERIFIED, USABLE)]
+    if pending is None:
+        # What still needs reprocessing cannot be read: nothing usable goes.
+        for path in candidates:
+            stale.remove(path)
+        if candidates:
+            logger.warning("[documents.backup] the newest verified %s backup's inventory could not be read; "
+                           "%d older usable backup(s) are kept", kind, len(candidates))
+        return
+    if not pending or not candidates:
+        return
+    covered: set[str] = set()
+    for path in standing:
+        if path not in stale and standing[path] in (VERIFIED, USABLE):
+            covered |= _parses_held(path, pending)
+    for path in newest_first(candidates):
+        needed = _parses_held(path, pending) - covered
+        if needed:
+            stale.remove(path)
+            covered |= needed
+            logger.warning("[documents.backup] a %s backup is kept beyond the window: it holds the only parse "
+                           "left of %d document version(s) that need reprocessing; it goes once a newer "
+                           "verified backup holds their rebuild: %s", kind, len(needed), path.name)
+
+
 def _say_what_is_kept(kind: str, unknown: dict[str, str], unproven: list[Path], *, window: int) -> None:
     """Warn of backups retention keeps because it cannot judge them
     (unknown), and alert when they -- or backups that are not verified --
     pile up past what the rule itself keeps, instead of deleting them."""
     for name, why in sorted(unknown.items()):
-        logger.warning("[documents.backup] a %s backup could not be read (%s) and is kept; it is judged again "
+        logger.warning("[documents.backup] a %s backup could not be judged (%s) and is kept; it is judged again "
                        "at the next run: %s", kind, why, name)
     piled = len(unproven) > window + FAILED_BACKUPS_KEPT
     if not unknown and not piled:
