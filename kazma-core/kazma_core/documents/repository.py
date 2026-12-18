@@ -1499,6 +1499,12 @@ class DocumentRepository:
                  for row in rows if row not in kept],
             )
             marked = max(cursor.rowcount, 0)
+            # Closed before the savepoint ends: Python 3.11 keeps an
+            # executemany cursor's statement, and a connection closed after
+            # a refused rollback (_rollback_or_reopen) stays open, holding
+            # the write lock, while any statement of it lives -- here, while
+            # the error's traceback keeps this frame.
+            cursor.close()
         return marked
 
     def while_index_record_held(self, *, tenant_id: str, library_id: str, document_id: DocumentId,
