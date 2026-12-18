@@ -471,7 +471,9 @@ Side paths: `retry_wait` (transient / lease recovery), `cancelled`, `dead_letter
   once and whole: on SQLite a trigger refuses any change to either field once
   one is set, and a first record that is not a 64-character lowercase hex
   SHA-256 stored as text (a binary value, or one with a hidden NUL, is
-  refused) with an attempt that is a non-negative integer or none.
+  refused) with an attempt that is a non-negative integer or none. A row
+  written whole (an import, a hand) is held to the same rule by a second
+  trigger, on insert.
 - **One published job per version.** A version's parse is the one its
   newest ready job recorded; an older ready job of the same version is never
   published. Every move of a version's manifest into place -- the worker's
@@ -482,7 +484,12 @@ Side paths: `retry_wait` (transient / lease recovery), `cancelled`, `dead_letter
   database too, so an older job's parse never replaces a newer one's, also
   when another process (a replica on the same database and file store)
   publishes the version meanwhile. A publication that waits more than 30
-  seconds for that lock gives up and is left to the next read.
+  seconds for that lock gives up and is left to the next read. The lock,
+  the record read again and what the upgrade writes inside it are one
+  transaction on one connection, committed when the publication succeeds,
+  so a shared pool of a single connection (`KAZMA_PG_POOL_MAX=1`) publishes
+  as a larger one does; nothing inside it asks the catalog (what is said of
+  a version that needs reprocessing is said after it).
 - **After an upgrade.** A version an older Kazma made ready (its newest ready
   job has no record) is recorded when the workers start, or at its first
   read, only when there is positive evidence of the parse that made it
@@ -502,10 +509,16 @@ Side paths: `retry_wait` (transient / lease recovery), `cancelled`, `dead_letter
   is stored in its ready job's row (`document_jobs.unresolved_reason`, set
   instead of a record and never beside one), so a backup carries it and a
   store restored from that backup -- which holds none of the staged parses
-  that made it ambiguous -- keeps it unresolved. All its files are kept
-  (garbage collection asks the version first and keeps every staged parse of
-  a version that is not settled, one of a job that is not there too), the
-  log says why, and the Documents page shows it as **needs reprocessing**.
+  that made it ambiguous -- keeps it unresolved. A reason is taken only as
+  stored and only alone: 1 to 64 characters of `a-z`, `0-9` and `_`, with no
+  digest and no attempt in the row. A row holding a reason any other way
+  (beside a digest or an attempt, or not in that form) contradicts itself:
+  it is never published (`contradictory_record` on the Documents page) and
+  proves nothing in a backup. All its files are kept (garbage collection
+  asks the version first and keeps every staged parse of a version that is
+  not settled, one of a job that is not there too, and keeps the file
+  whenever a lookup fails -- a row it cannot decode too), the log says why,
+  and the Documents page shows it as **needs reprocessing**.
   **Retry** on its job rebuilds it from the stored original, and the rebuilt
   parse is the one published; when the original is not stored, the page and
   Retry say so and the document must be uploaded again. A good copy put back
@@ -663,7 +676,13 @@ backup (the `native_backup` task).
   complete and is not verified. A version settled as needing reprocessing is
   carried as such (`unresolved:<reason>` in `ready_versions`, the reason in
   its job's row in the snapshot), requires no file, and is listed under
-  `unresolved`; it does not stop the backup verifying. The SQLite backup's own
+  `unresolved`; it does not stop the backup verifying. Its parse in place is
+  carried when it is intact; a damaged one is left out of the backup and of
+  a migration bundle (never listed, named in `left_out_damaged_unresolved`
+  and the log), so a file it does not need never fails either. A version whose settlement contradicts
+  itself is carried as `contradictory:settlement` and listed under
+  `contradictory` (`contradictory_settlement`): the backup is not verified,
+  and retention judges it unknown. The SQLite backup's own
   copy of the queue gives a ready job it finds with no record and no reason
   the reason `unrecorded_at_backup` before the copy is hashed, so a store
   opened from that copy keeps the version unresolved instead of inferring its
@@ -681,9 +700,15 @@ backup (the `native_backup` task).
   it is not the newest usable one. So the newest usable backup is kept until
   a newer one verifies, a damaged copy never pushes out an intact one, and a
   backup that is usable but cannot prove it is complete (an older format,
-  or a ready document not settled yet) is kept until then. An unknown
-  backup is never deleted and never counted as a failed run: it is kept, said
-  in the log, and judged again at the next backup. Only a failed run -- not
+  or a ready document not settled yet) is kept until then. A verified
+  backup is not, by that, a successor: while the newest verified backup
+  carries a version as needing reprocessing, the newest older usable backup
+  that holds a parse of it -- when no backup kept anyway holds one -- is kept
+  too, one per version, and goes at the first run after Retry's rebuild is
+  backed up or the document is deleted. An unknown backup (one that could
+  not be read, or holds a settlement that contradicts itself) is never
+  deleted and never counted as a failed run: it is kept, said in the log,
+  and judged again at the next backup. Only a failed run -- not
   usable, and its own run recorded that it failed -- is also capped: at most
   the newest 2, none older than 14 days. When backups pile up because they
   cannot be read or proven complete (more than `retention` plus 2 kept that
@@ -715,8 +740,9 @@ backup (the `native_backup` task).
   (its recorded parse in place or at its recorded attempt; one with no
   record, a parse of its own; one settled as unresolved, none) and, for a
   current backup, against its inventory: each must stand as it did there --
-  the same recorded digest, or unresolved for the same reason -- and none
-  may be missing or added. A mismatch fails the restore instead of reporting
+  the same recorded digest, or unresolved for the same reason, compared
+  exactly as stored -- and none may be missing or added. A mismatch fails
+  the restore instead of reporting
   success. `usable` measures only the files a backup listed: it is no
   promise that a restore will pass these checks. Operator commands:
   `scripts/document_pg_backup.py` (`backup`, `verify`, `restore`, `index`).
