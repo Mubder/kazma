@@ -309,12 +309,12 @@ def compare_task_results(a: TaskResult, b: TaskResult) -> dict[str, Any]:
     import difflib
 
     def _output(tr: TaskResult) -> str:
-        return (
-            tr.aggregated_output
-            or tr.synthesized_output
-            or (tr.worker_results[0].output if tr.worker_results else "")
-            or ""
-        )
+        if tr.aggregated_output or tr.synthesized_output:
+            return tr.aggregated_output or tr.synthesized_output or ""
+        if len(tr.worker_results) == 1:
+            return tr.worker_results[0].output
+        # Collect has no aggregate. Keep worker boundaries in the comparison.
+        return "\n\n".join(f"[{row.worker}] {row.output}" for row in tr.worker_results)
 
     out_a = _output(a)
     out_b = _output(b)

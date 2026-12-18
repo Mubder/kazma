@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import enum
 import logging
 import os
 from pathlib import Path
@@ -193,7 +194,22 @@ async def synthesize_from_digests(
             except Exception:
                 body = body[:16_000]
         bodies.append((i, pth, None if body is None else body.strip()))
-    blocks, loaded, shortened = _pack_sources(bodies, cap_in, source_count)
+    plan, loaded, shortened = _pack_sources(bodies, cap_in, source_count)
+    # Each block is built here, where the model's message is: the fence on
+    # a saved page is seen where it is sent (tests/test_model_input_fenced_and_keyed.py).
+    blocks: list[str] = []
+    for i, pth, kept in plan:
+        if kept is _NotGiven.FAILED:
+            # The path as given never reaches the model when it did not
+            # resolve to a file: only Kazma's words (the recheck of 91d994d72).
+            blocks.append(f"### Source {i}\n_(failed to load)_\n")
+        elif kept is _NotGiven.NO_ROOM:
+            blocks.append(f"### Source {i}\n_(left out: no room in the synthesis input)_\n")
+        else:
+            # A saved page is outside text: inside a data fence (AGENTS.md
+            # section 26 G). It reached the model raw until 2026-12-03. The
+            # head is the one _pack_sources measured.
+            blocks.append(f"### Source {i}: `{pth}`\n\n{format_untrusted_block(kept, source=f'research:{pth}')}\n")
 
     if loaded == 0:
         return "Error: could not load any source files under the workspace."
@@ -327,35 +343,41 @@ def _fair_shares(lengths: list[int], budget: int) -> list[int]:
 _MIN_SHARE = 500
 
 
+class _NotGiven(enum.Enum):
+    """Why a source's text is not in the synthesis input."""
+
+    FAILED = "failed to load"
+    NO_ROOM = "no room in the synthesis input"
+
+
 def _pack_sources(bodies: list[tuple[int, str, str | None]], cap_in: int,
-                  source_count: int | None) -> tuple[list[str], int, str]:
-    """The source blocks for the synthesis, within *cap_in* characters:
-    ``(blocks, sources loaded, "n/m" shortened or "")``.
+                  source_count: int | None) -> tuple[list[tuple[int, str, str | _NotGiven]], int, str]:
+    """What of each source the synthesis is given, within *cap_in*
+    characters once fenced: ``([(number, path, text or why not)], sources
+    loaded, "n/m" shortened or "")``. The caller fences each text.
 
     Every source gets its share (:func:`_fair_shares`); one longer than its
-    share is cut, then fenced, and says how much of it was kept. Packed from
-    the front, the first sources filled the budget and the last ones -- and
-    the run's own claims after them -- never reached the model."""
+    share is cut, and says how much of it was kept. Packed from the front,
+    the first sources filled the budget and the last ones -- and the run's
+    own claims after them -- never reached the model."""
     loaded_at = [(i, pth, body) for i, pth, body in bodies if body is not None]
-    heads = {i: f"### Source {i}: `{pth}`\n\n" for i, pth, _body in loaded_at}
-    overhead = {i: len(heads[i]) + len(format_untrusted_block("x", source=f"research:{pth}")) + 80
-                for i, pth, _body in loaded_at}
+    # The head and the fence the caller puts around each text, measured.
+    overhead = {i: len(f"### Source {i}: `{pth}`\n\n") + len(format_untrusted_block("x", source=f"research:{pth}"))
+                + 80 for i, pth, _body in loaded_at}
     budget = cap_in - sum(overhead.values())
     shares = _fair_shares([len(body or "") for _i, _p, body in loaded_at], budget)
     share_of = {i: share for (i, _p, _b), share in zip(loaded_at, shares)}
-    blocks: list[str] = []
+    plan: list[tuple[int, str, str | _NotGiven]] = []
     loaded = shortened = sources = 0
     for i, pth, body in bodies:
         is_source = source_count is None or i <= source_count
         sources += is_source
         if body is None:
-            # The path as given never reaches the model when it did not
-            # resolve to a file: only Kazma's words (the recheck of 91d994d72).
-            blocks.append(f"### Source {i}\n_(failed to load)_\n")
+            plan.append((i, pth, _NotGiven.FAILED))
             continue
         share = share_of[i]
         if share < min(len(body), _MIN_SHARE):
-            blocks.append(f"### Source {i}\n_(left out: no room in the synthesis input)_\n")
+            plan.append((i, pth, _NotGiven.NO_ROOM))
             shortened += is_source
             continue
         if share < len(body):
@@ -363,11 +385,9 @@ def _pack_sources(bodies: list[tuple[int, str, str | None]], cap_in: int,
             # closing marker (the review of 11c71cf8a).
             body = body[:share] + f"\n… [shortened: {share} of {len(body)} characters given]"
             shortened += is_source
-        # A saved page is outside text: inside a data fence (AGENTS.md
-        # section 26 G). It reached the model raw until 2026-12-03.
-        blocks.append(f"{heads[i]}{format_untrusted_block(body, source=f'research:{pth}')}\n")
+        plan.append((i, pth, body))
         loaded += is_source
-    return blocks, loaded, f"{shortened}/{sources}" if shortened else ""
+    return plan, loaded, f"{shortened}/{sources}" if shortened else ""
 
 
 def re_split_paths(s: str) -> list[str]:

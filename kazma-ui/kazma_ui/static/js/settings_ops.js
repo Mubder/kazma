@@ -747,7 +747,7 @@
             for (const name of this.spaceLimitNames) {
                 const value = limits[name];
                 draft[name] = value == null ? '' : String(this._isBytes(name)
-                    ? Math.round(Number(value) / 1048576) : Number(value));
+                    ? Number(value) / 1048576 : Number(value));
             }
             return draft;
         },

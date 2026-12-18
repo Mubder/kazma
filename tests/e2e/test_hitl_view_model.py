@@ -43,6 +43,7 @@ from tempfile import TemporaryDirectory
 import pytest
 
 from tests._no_models import background_memory_contained
+from tests.e2e._unified_turn_harness import isolated_browser_config
 
 pytest.importorskip("playwright")
 httpx = pytest.importorskip("httpx")
@@ -84,12 +85,16 @@ def live_server():
     os.environ.pop("KAZMA_SECRET", None)
     os.environ.setdefault("KAZMA_DB_BACKEND", "sqlite")
 
-    with TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir, background_memory_contained():
+    with (
+        TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir,
+        background_memory_contained(),
+        isolated_browser_config(tmp_dir) as config_path,
+    ):
         os.environ["KAZMA_DATA_DIR"] = tmp_dir
-        cs = ConfigStore(db_path=os.path.join(tmp_dir, "e2e_hitl_settings.db"))
+        cs = ConfigStore(db_path=os.path.join(tmp_dir, "e2e_hitl_settings.db"), yaml_path=config_path)
         set_config_store(cs)
         port = _free_port()
-        app = create_app()
+        app = create_app(config_path=config_path)
         config = uvicorn.Config(
             app, host="127.0.0.1", port=port, log_level="warning"
         )

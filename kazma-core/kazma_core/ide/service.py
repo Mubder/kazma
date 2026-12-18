@@ -27,7 +27,6 @@ no parallel, un-gated write/exec path is ever created.
 from __future__ import annotations
 
 import asyncio
-import difflib
 import logging
 from pathlib import Path
 from typing import Any
@@ -669,22 +668,10 @@ class IdeService:
         }
 
     async def diff(self, rel_path: str, old_content: str, new_content: str) -> dict[str, Any]:
-        """Produce a unified diff between two versions of a file (no tool call).
+        """Use the same newline-aware comparison as checkpoint review."""
+        from kazma_core.ide.hunks import file_diff
 
-        Lines are split without their endings: ``lineterm=""`` and the
-        ``"\\n"`` join add one, and kept endings made every changed line end
-        twice -- a blank line under each (2026-11, FA-244).
-        """
-        old_lines = old_content.splitlines()
-        new_lines = new_content.splitlines()
-        unified = difflib.unified_diff(
-            old_lines,
-            new_lines,
-            fromfile=f"a/{rel_path}",
-            tofile=f"b/{rel_path}",
-            lineterm="",
-        )
-        text = "\n".join(unified)
+        text = file_diff(old_content, new_content, rel_path)
         return {
             "ok": True,
             "error": None,

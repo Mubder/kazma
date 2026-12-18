@@ -101,7 +101,10 @@ def main() -> None:
     show_banner_flag = True
     args = sys.argv[1:]
     filtered: list[str] = []
-    for a in args:
+    for index, a in enumerate(args):
+        if a == "--":
+            filtered.extend(args[index:])
+            break
         if a == "--no-banner":
             show_banner_flag = False
         else:
@@ -614,6 +617,7 @@ def _run_docs(args: list[str]) -> None:
     else:
         print(f"Unknown docs command: {subcmd}")
         print("Available: build, serve")
+        sys.exit(1)
 
 
 def _find_docs_dir() -> Path:
@@ -773,6 +777,7 @@ def _run_completion(args: list[str]) -> None:
 
     print(f"Unknown completion command: {subcmd}")
     print("Available: bash, zsh, powershell, install")
+    sys.exit(1)
 
 
 def _run_project(args: list[str]) -> None:
@@ -815,6 +820,7 @@ def _run_project(args: list[str]) -> None:
     else:
         print(f"Unknown project command: {subcmd}")
         print("Available: init, show, validate")
+        sys.exit(1)
 
 
 def _run_gateway(args: list[str]) -> None:
@@ -836,7 +842,8 @@ def _run_ask(cmd: str, args: list[str]) -> None:
     from kazma_cli.ask import run as ask_run
 
     argv = list(args)
-    if cmd == "acp" and "--acp" not in argv:
+    options = argv[:argv.index("--")] if "--" in argv else argv
+    if cmd == "acp" and "--acp" not in options:
         argv = ["--acp", *argv]
     sys.exit(ask_run(argv))
 

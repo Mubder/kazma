@@ -42,13 +42,17 @@ def test_snapshot_loop_uses_spawn_background() -> None:
 
 
 def test_kb_crawl_uses_spawn_background() -> None:
-    """M-6: /kb crawl and refresh must not discard create_task."""
+    """M-6: /kb crawl and refresh must not discard create_task. They start
+    through ``crawl_jobs.run_in_background``, the one starter of a
+    background crawl, which retains the task by ``spawn_background``."""
+    from kazma_core.web_acquire import crawl_jobs
+
     src = Path("kazma-gateway/kazma_gateway/agent_handler/commands.py").read_text(
         encoding="utf-8"
     )
-    assert "spawn_background" in src
-    assert "_asyncio_kb.create_task(_run_crawl())" not in src
-    assert "_asyncio_kb.create_task(_run_refresh())" not in src
+    assert 'run_in_background(prepared[0], _run(), name=f"kb-{verb}:{job_id}")' in src
+    assert "spawn_background(coro, name=name)" in inspect.getsource(crawl_jobs.run_in_background)
+    assert "create_task(" not in src.replace(" ", "")
 
 
 def test_slack_and_discord_output_ids() -> None:

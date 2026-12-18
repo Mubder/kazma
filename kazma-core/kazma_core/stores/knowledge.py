@@ -67,6 +67,7 @@ from urllib.parse import urlsplit
 
 from kazma_core.config_store import apply_sqlite_pragmas
 from kazma_core.db.fts5_purge import drop_deleted_rows
+from kazma_core.db.sqlite_columns import later_column
 
 __all__ = [
     "KB_FOLD_VERSION",
@@ -1734,8 +1735,8 @@ class KnowledgeStore:
                         self._still_generation(conn, library_id, generation)
                     except KnowledgeLibraryGone:
                         self._rollback_or_discard(conn)
-                        logger.info("[KnowledgeStore] library %r was deleted (or made again) by another "
-                                    "delete; this one stops", library_id)
+                        logger.info("[KnowledgeStore] the library was deleted (or made again) by another "
+                                    "delete; this one stops")
                         break
                     rows = conn.execute(
                         "SELECT rowid, id FROM knowledge_chunks WHERE library_id = ? LIMIT ?",
@@ -3601,8 +3602,8 @@ class KnowledgeStore:
             "active": bool(row["active"]) if "active" in keys else True,
             "tombstoned": bool(row["tombstoned"]) if "tombstoned" in keys else False,
             "created_at": row["created_at"],
-            **({"publication": str(row["publication"] or "")} if "publication" in keys else {}),
-            **({"index_sequence": int(row["index_sequence"] or 0)} if "index_sequence" in keys else {}),
+            **({"publication": str(later_column(row, "publication") or "")} if "publication" in keys else {}),
+            **({"index_sequence": int(later_column(row, "index_sequence") or 0)} if "index_sequence" in keys else {}),
         }
 
     def close(self) -> None:

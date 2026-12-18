@@ -299,6 +299,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "حذف",
         "en": "Delete",
     },
+    "ide.patch_mismatch": {
+        "en": "The patch does not match the file. Check the line numbers and surrounding text.",
+        "ar": "لا يتطابق التعديل مع الملف. تحقّق من أرقام الأسطر والنص المحيط بها.",
+    },
     "ide.diff": {
         "ar": "الفروقات",
         "en": "Diff",

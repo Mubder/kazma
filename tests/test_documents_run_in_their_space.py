@@ -762,6 +762,13 @@ def test_one_entry_that_cannot_be_removed_stops_no_other(world: Any, monkeypatch
     entries = {(world.a, "docs", f"0000000{n}-0000-4000-8000-000000000000", "v") for n in (1, 2)}
     monkeypatch.setattr(adapter.store, "document_index_entries", lambda: entries)
     monkeypatch.setattr(svc.repository, "active_index_entries", lambda: [])
+
+    def state(**kw: Any) -> DocumentHeld:  # read again inside the hold: the library still holds "v"
+        return DocumentHeld(generation="made", searchable=frozenset({"c"}), versions=frozenset({"v"}),
+                            publications=frozenset(), sequences=frozenset(), withdrawn=0,
+                            tombstones=frozenset(), top=0)
+
+    monkeypatch.setattr(adapter.store, "document_state", state)
     tried: list[str] = []
 
     def unindex(**kw: Any) -> None:

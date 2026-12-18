@@ -121,15 +121,6 @@
   // (2026-09-19). Ordering asks the host's resolver, via slotPlan's
   // `gateState`, and nothing else may ask anything else.
 
-  /** Whether the parts hold any thinking text (agent.show_thinking). */
-  function hasThinking(parts) {
-    for (var i = 0; i < (parts || []).length; i++) {
-      var p = parts[i];
-      if (p && p.type === 'thinking' && String(p.text || '').trim()) return true;
-    }
-    return false;
-  }
-
   function textOf(doc, TD) {
     if (TD && typeof TD.textOf === 'function') {
       var t = TD.textOf((doc && doc.parts) || []);

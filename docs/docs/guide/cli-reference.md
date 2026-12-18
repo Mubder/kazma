@@ -139,6 +139,7 @@ Runs the LangGraph supervisor **in-process** (`kazma_core.cli.ask`). Does
 | `--no-stream` | Wait for the full reply (with `--json`, a single object) |
 | `--thread ID` | Reuse a thread id |
 | `--model NAME` | Switch model for this process |
+| `--space ID` | Select one of the admin’s own spaces when Spaces is enabled. Defaults to the personal space. Also applies to ACP. |
 | `--acp` | Agent Client Protocol stdio server (same as `kazma acp`) |
 
 On a TTY, danger tools prompt `y/N` (or `a` = allow for this session).
@@ -152,6 +153,8 @@ echo "summarize README.md" | kazma ask --json --no-stream -
 ```
 
 ### 2.7 `kazma acp`
+
+Use `kazma acp --space ID` to select one of your own spaces for the editor session.
 
 Agent Client Protocol JSON-RPC on stdio (`initialize`, `session/new`,
 `session/prompt`, `session/cancel`). Streams `session/update`
@@ -363,6 +366,11 @@ away (setting it up on Cloudflare: `deploy/observer/README.md`).
 | Subcommand | Description |
 |---|---|
 | `kazma observer setup [--update] [--move] [--no-address] [--account-id ID]` | Put your own Kazma Watch on your Cloudflare account and pair this install with it, one guided step at a time ([Outside watch](../ops/outside-watch#one-command)). Again after an update: deploys that build's watch. |
+| `setup --name NAME` | Choose the Cloudflare Worker name (default `kazma-watch`). |
+| `setup --address URL` | Supply the public HTTPS address of this Kazma install. |
+| `setup --no-telegram` | Skip the watch bot. Nobody will receive pages. |
+| `setup --new-bot` | Ask for the watch bot again. |
+| `setup -y`, `setup --yes` | Accept the setup defaults. |
 | `kazma observer pair [--url URL]` | Pair this install with the observer: the guard then sends it a signed heartbeat every minute. The key is kept in a file only the guard's account can read; it is never printed. |
 | `kazma observer status [--json]` | What the observer sees now: its last heartbeat, its own check of the public address, any open incident. |
 | `kazma observer unpair [--forget]` | Stop the heartbeat and remove the key. `--forget` also deletes what the observer kept for this install. |

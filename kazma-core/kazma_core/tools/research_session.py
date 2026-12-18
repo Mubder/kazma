@@ -1034,8 +1034,10 @@ def _job_resumable(job_id: str) -> bool:
     if not row or row.get("kind") != "research_pipeline" or row.get("status") != "interrupted":
         return False
     for key, effect in (row.get("effects") or {}).items():
-        state = effect.get("status") if isinstance(effect, dict) else None
-        if state == "failed" or (state in ("ambiguous", "running") and not str(key).startswith("acquire:")):
+        # A journal stage's outcome, not a session status (runs/kinds.py).
+        stage_outcome = effect.get("status") if isinstance(effect, dict) else None
+        if stage_outcome == "failed" or (
+                stage_outcome in ("ambiguous", "running") and not str(key).startswith("acquire:")):
             return False
     return True
 

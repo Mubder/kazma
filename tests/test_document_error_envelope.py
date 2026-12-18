@@ -146,7 +146,7 @@ def test_a_missing_library_is_one_code_on_every_path():
     scope = {"tenant_id": "t", "library_id": "gone"}
     document = SimpleNamespace(document_id=DOC, version_id=VER)
     results = [
-        adapter._index_document_ir(document, actor_id="operator", **scope),
+        adapter._index_document_ir(document, actor_id="operator", repair=None, **scope),
         adapter.unindex_document(actor_id="operator", document_id=DOC, **scope),
         asyncio.run(adapter.search_document("q", actor_id="operator", document_id=DOC, **scope)),
         asyncio.run(adapter.search_library("q", **scope)),

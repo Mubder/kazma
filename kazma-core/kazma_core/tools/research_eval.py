@@ -77,8 +77,8 @@ def _split_sources(text: str) -> tuple[str, str]:
 
 
 #: A line that begins with a bold label (``**Heat:** ...``): the label, and
-#: what follows it on the line.
-_LABEL_LINE = re.compile(r"^\*\*([^*\n]{1,40}):\*\*\s*(.*)$")
+#: what follows it on the line (its leading spaces are stripped by the reader).
+_LABEL_LINE = re.compile(r"^\*\*([^*\n]{1,40}):\*\*(.*)")
 
 
 def _report_fields() -> frozenset[str]:
@@ -116,7 +116,7 @@ def _paragraphs(body: str) -> list[str]:
             if label is not None:
                 if in_header and label.group(1).strip().casefold() in fields:
                     continue  # the report's own field, never its analysis
-                line = f"{label.group(1).strip()}: {label.group(2)}".rstrip()
+                line = f"{label.group(1).strip()}: {label.group(2).lstrip()}".rstrip()
             lines.append(line)
         para = " ".join(lines)
         if len(para) >= _SUBSTANTIVE_CHARS:

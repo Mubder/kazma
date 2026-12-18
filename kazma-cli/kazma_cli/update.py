@@ -695,26 +695,13 @@ def check_git_behind() -> tuple[int, list[str]]:
 
     cwd = str(git_root)
 
-    # Fetch first (best-effort)
-    try:
-        _run_cmd(["git", "fetch", "origin"], cwd=cwd)
-    except Exception as exc:
-        logger.warning("git fetch failed: %s", exc)
-        return 0, []
-
-    # Count commits behind
-    try:
-        result = _run_cmd(
-            ["git", "log", f"HEAD..{_UPDATE_REMOTE_REF}", "--oneline"],
-            cwd=cwd,
-        )
-        if result.returncode != 0:
-            return 0, []
-        lines = [line for line in result.stdout.strip().splitlines() if line.strip()]
-        return len(lines), lines
-    except Exception as exc:
-        logger.warning("git log failed: %s", exc)
-        return 0, []
+    # A failed fetch makes even a successful log comparison stale.
+    for command in (["git", "fetch", "origin"], ["git", "log", f"HEAD..{_UPDATE_REMOTE_REF}", "--oneline"]):
+        result = _run_cmd(command, cwd=cwd)
+        if result.returncode:
+            raise subprocess.CalledProcessError(result.returncode, command)
+    lines = [line for line in result.stdout.splitlines() if line.strip()]
+    return len(lines), lines
 
 
 def get_git_commit(ref: str = "HEAD") -> str:
@@ -2770,7 +2757,14 @@ def _run_git_check_and_update(
     accept_discard_local_commits: bool = False,
 ) -> None:
     """Check git for updates and optionally sync main + reinstall."""
-    commits_behind, log_lines = check_git_behind()
+    try:
+        commits_behind, log_lines = check_git_behind()
+    except (OSError, subprocess.SubprocessError, UnicodeError) as exc:
+        from kazma_ui.i18n import current_language, t
+
+        console.print(t("settings.update_check_failed", current_language()), "Git", type(exc).__name__,
+                      style="red", markup=False)
+        sys.exit(1)
     current_commit = get_git_commit("HEAD")
     remote_commit = get_git_commit(_UPDATE_REMOTE_REF)
 

@@ -51,7 +51,8 @@ class SearchResult:
 _RESULT_URL_RE = re.compile(r"^\*\*URL:\*\*\s*(https?://\S+)", re.I | re.M)
 #: How ``web_search`` begins a search that found nothing.
 _EMPTY_PREFIX = "No web results for:"
-_TRIED_RE = re.compile(r"^\*\*Backends tried:\*\*\s*(.+)$", re.M)
+#: The backends a search tried, on the line web_search writes them (read stripped).
+_TRIED_RE = re.compile(r"^\*\*Backends tried:\*\*(.+)", re.M)
 _CLOSERS = {")": "(", "]": "["}
 
 

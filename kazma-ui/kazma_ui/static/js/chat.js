@@ -2450,17 +2450,7 @@
     void data;
   }
 
-  // Back-compat aliases used throughout this file.
   function disableInput() { beginTurn(); }
-  function enableInput() { endTurn(); }
-
-  function lockInputForApproval() {
-    pauseForApproval(null);
-  }
-
-  function unlockInputForApproval() {
-    endTurn();
-  }
 
   /**
    * The stopped turn's own words. The turn is retired the moment Stop is
@@ -5255,42 +5245,6 @@
   // per-row timestamps (row.ts, persisted server-side), file-diff chips,
   // source chips, clamped details with show-more, localized titles, and
   // heartbeat coalescing for servers that persisted repeated status rows.
-  /** A stored thought can still end with the answer: the checkpoint glued
-   *  every hop, then the final text replaced it. The answer has its own
-   *  region, so that copy does not stay in the panel. */
-  function _withoutAnswerCopy(activity, answer) {
-    var a = String(answer || '').trim();
-    if (!a || !Array.isArray(activity)) return activity || [];
-    var out = [];
-    for (var i = 0; i < activity.length; i++) {
-      var row = activity[i];
-      if (!row || row.kind !== 'thought') { out.push(row); continue; }
-      var detail = String(row.detail || '').trim();
-      var rest = '';
-      if (detail === a) rest = '';
-      else if (detail.length > a.length && detail.slice(detail.length - a.length) === a) {
-        rest = detail.slice(0, detail.length - a.length).trim();
-      } else {
-        var paras = detail.split(/\n\n+/);
-        if (paras.length > 1 && paras[paras.length - 1].trim() === a) {
-          rest = paras.slice(0, -1).join('\n\n').trim();
-        } else {
-          out.push(row);
-          continue;
-        }
-      }
-      if (!rest) continue;
-      var copy = {};
-      var k;
-      for (k in row) {
-        if (Object.prototype.hasOwnProperty.call(row, k)) copy[k] = row[k];
-      }
-      copy.detail = rest;
-      out.push(copy);
-    }
-    return out;
-  }
-
   function _activityRowsHtml(activity) {
     if (!Array.isArray(activity)) return '';
     var html = '';
@@ -7195,27 +7149,6 @@
         _noteGateDecided(data, state);
       }
       _collapseClaimedHitlCard(card);
-    }
-
-    function appendAssistantText(text) {
-      if (!text) return;
-      _pinLiveAssistantBubble();
-      var textEl = currentMsgEl.querySelector('.message-text');
-      if (!textEl) {
-        textEl = document.createElement('div');
-        textEl.className = 'message-text';
-        currentMsgEl.querySelector('.message-content').appendChild(textEl);
-      }
-      var existing = textEl.innerHTML || '';
-      tryIngestPlanFromText(text);
-      var rendered = KS.markdown ? KS.markdown(stripPlanFenceForDisplay(text)) : escapeHtml(stripPlanFenceForDisplay(text));
-      // bidi applied after set on textEl below
-      textEl.innerHTML = existing
-        ? existing + '<hr style="border:none;border-top:1px solid var(--border-subtle);margin:10px 0;">' + rendered
-        : rendered;
-      textEl.setAttribute('dir', 'auto');
-      if (window.KazmaBidi) KazmaBidi.apply(textEl, text);
-      scrollToBottom();
     }
 
       function submitApproval(action, scope, effectAnswer) {
@@ -9563,91 +9496,6 @@
       turn_id: data.turn_id || _liveTurnId,
       source: source,
     });
-  }
-
-  /** Open unless this reader folded it (the fold is the reader's,
-   *  turn_preferences 'thinking'). */
-  function _thinkingExpanded(turnId) {
-    var prefs = _turnPrefs();
-    if (!prefs) return true;
-    return prefs.isExpanded(String(turnId || ''), 'thinking', true);
-  }
-
-  function _applyThinkingFold(box, turnId) {
-    if (!box || !box.classList) return;
-    var open = _thinkingExpanded(turnId);
-    if (box.classList.contains('is-collapsed') === open) {
-      if (open) box.classList.remove('is-collapsed');
-      else box.classList.add('is-collapsed');
-    }
-    var chev = box.querySelector('.turn-thinking-chevron');
-    var want = open ? '\u25BE' : '\u25B8';
-    if (chev && chev.textContent !== want) chev.textContent = want;
-    var head = box.querySelector('.turn-thinking-toggle');
-    if (head && head.getAttribute('aria-expanded') !== String(open)) {
-      head.setAttribute('aria-expanded', String(open));
-    }
-  }
-
-  var _thinkingSeq = 0;
-  function _buildThinkingBlock() {
-    var box = document.createElement('div');
-    box.className = 'turn-thinking';
-    _thinkingSeq += 1;
-    var bodyId = 'turn-thinking-body-' + _thinkingSeq;
-    var head = document.createElement('button');
-    head.type = 'button';
-    head.className = 'turn-thinking-toggle';
-    head.setAttribute('aria-controls', bodyId);
-    head.setAttribute('aria-expanded', 'true');
-    head.title = ti('thinking_block_hint', 'What the model thought before answering. It is not part of the answer.');
-    var chev = document.createElement('span');
-    chev.className = 'turn-thinking-chevron';
-    chev.setAttribute('aria-hidden', 'true');
-    chev.textContent = '\u25BE';
-    var label = document.createElement('span');
-    label.className = 'turn-thinking-title';
-    label.textContent = ti('thinking_block', 'Thinking');
-    head.appendChild(chev);
-    head.appendChild(label);
-    var body = document.createElement('div');
-    body.className = 'turn-thinking-body';
-    body.id = bodyId;
-    // The model's own words, in their own direction, never translated.
-    body.setAttribute('dir', 'auto');
-    body.setAttribute('translate', 'no');
-    box.appendChild(head);
-    box.appendChild(body);
-    head.addEventListener('click', function () {
-      var turnId = _turnIdOfPanel(box);
-      var wasOpen = !box.classList.contains('is-collapsed');
-      if (_writeFoldPreference(turnId, 'thinking', !wasOpen)) {
-        _applyThinkingFold(box, turnId);
-      } else {
-        // No store (blocked site data): honour the click for this paint.
-        box.classList.toggle('is-collapsed', wasOpen);
-      }
-    });
-    return box;
-  }
-
-  function _paintThinkingBlock(box, doc) {
-    var text = _thinkingOfDoc(doc);
-    var body = box.querySelector('.turn-thinking-body');
-    if (body && body.textContent !== text) {
-      // Follow the end while the reader is at the end; never pull them
-      // back down when they scrolled up to read.
-      var atEnd = (body.scrollHeight - body.scrollTop - body.clientHeight) < 24;
-      body.textContent = text;
-      if (atEnd) body.scrollTop = body.scrollHeight;
-    }
-    var st = String((doc && doc.status) || '');
-    var live = !(st === 'done' || st === 'error' || st === 'paused');
-    if (box.classList.contains('is-live') !== live) {
-      if (live) box.classList.add('is-live');
-      else box.classList.remove('is-live');
-    }
-    _applyThinkingFold(box, (doc && doc.turnId) || '');
   }
 
   function _answerFromDoc(TD, doc) {
