@@ -207,6 +207,28 @@ def test_each_chat_is_told_once_and_its_messages_are_kept_then_answered(tmp_path
     assert asyncio.run(rom.drain_inbox(SimpleNamespace(queue=_Queue()))) == 0, "each handed once"
 
 
+def test_a_help_question_kept_through_an_outage_is_the_command_alone(tmp_path, monkeypatch):
+    """The Guide re-review 2 (H6's sibling): a "/help <question>" sent while
+    the database was away was kept whole in ``chat_inbox.db`` -- a Help
+    question is never stored (§73). The command is kept, and answered when
+    the database is back. Failed at a9db56ac4."""
+    import sqlite3
+
+    path = tmp_path / "chat_inbox.db"
+    monkeypatch.setattr(rom, "_inbox_path", lambda: str(path))
+    question = "where is the private pear canary 1846"
+    for n, text in enumerate((f"/help {question}", f"  /HELP@KazmaBot {question}", "please keep this")):
+        rom.keep(SimpleNamespace(platform="telegram", sender_id="telegram:42", text=text,
+                                 context_metadata={"chat_id": 42}, timestamp=100.0 + n), 1.0)
+    conn = sqlite3.connect(path)
+    kept = [row[0] for row in conn.execute("SELECT text FROM inbox ORDER BY id")]
+    conn.close()
+    assert kept[:2] == ["/help", "/help"], kept
+    assert kept[2] == "please keep this", "control: an ordinary message is kept whole"
+    assert question.encode() not in path.read_bytes() + (path.with_name(path.name + "-wal").read_bytes()
+                                                         if path.with_name(path.name + "-wal").exists() else b"")
+
+
 def test_when_the_database_answers_kazma_restarts_normally(settings, tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
     import kazma_core.settings_snapshot as ss

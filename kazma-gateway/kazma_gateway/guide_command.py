@@ -40,7 +40,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["TOPIC_WORDS", "help_as_typed", "help_place", "is_help", "try_help_command"]
+__all__ = ["TOPIC_WORDS", "help_as_typed", "help_place", "is_help", "kept_text", "try_help_command"]
 
 #: What ``/help`` takes to list the topics (any other words are a question).
 TOPIC_WORDS = frozenset({"topics", "topic", "menu", "list", "مواضيع", "المواضيع", "الموضوعات", "قائمة", "القائمة"})
@@ -73,12 +73,25 @@ def is_help(text: Any) -> bool:
 def help_as_typed(text: Any, *, forwarded: bool = False) -> bool:
     """Whether a message whose typed words are *text* is a Help request to
     hand on as typed: :func:`is_help`, and the person's own words (a
-    forwarded message is someone else's, read as data). Every adapter asks
-    it before any media work; when it holds, the message goes on with its
-    words alone -- no file fetched, no voice note transcribed. A transcript
-    put before a typed ``/help`` made it an ordinary turn: logged at INFO
-    and built into a turn (the Guide re-review, R1). Pure."""
+    forwarded message is someone else's, read as data). Every receive path
+    of every adapter asks it before any media work
+    (``tests/test_gateway_receive_paths.py`` finds each path and drives it);
+    when it holds, the message goes on with its words alone -- no file
+    fetched, no voice note transcribed. A transcript put before a typed
+    ``/help`` made it an ordinary turn: logged at INFO and built into a turn
+    (the Guide re-review, R1), and on Slack's polling, which had its own
+    media step, steered into a running task (re-review 2, H1 and H6). Pure."""
     return not forwarded and is_help(text)
+
+
+def kept_text(text: Any) -> str:
+    """What a store that keeps messages to hand on later may keep of
+    *text*: a Help request is the command alone (its question is never
+    stored, §73), anything else whole. The read-only start's chat inbox
+    kept a Help question on disk for the whole outage (the Guide re-review
+    2, H6's sibling). Pure."""
+    return "/help" if is_help(text) else str(text or "")
+
 
 #: A result's status, shown before its line (no words: the line says it).
 _STATUS_MARKS = {"ok": "✅", "problem": "⚠️", "info": "ℹ️", "inconclusive": "❔", "not_run": "⏸️"}

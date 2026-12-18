@@ -95,8 +95,13 @@ def _inbox():
 
 
 def keep(msg: Any, outage: float) -> bool:
-    """Keep *msg*; True when its chat has not been told yet in this outage."""
+    """Keep *msg*; True when its chat has not been told yet in this outage.
+    A Help request is kept as the command alone: its question is never
+    stored (``guide_command.kept_text``), and the command is answered when
+    the database is back."""
     import json
+
+    from kazma_gateway.guide_command import kept_text
 
     conn = _inbox()
     committed = False
@@ -106,7 +111,8 @@ def keep(msg: Any, outage: float) -> bool:
                             (msg.sender_id, outage)).fetchone() is None
         conn.execute("INSERT INTO inbox (platform, sender_id, text, context, received, outage, told) "
                      "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                     (msg.platform, msg.sender_id, msg.text, json.dumps(msg.context_metadata or {}, default=str),
+                     (msg.platform, msg.sender_id, kept_text(msg.text),
+                      json.dumps(msg.context_metadata or {}, default=str),
                       float(getattr(msg, "timestamp", None) or time.time()), outage, 1 if told else 0))
         conn.execute("COMMIT")
         committed = True

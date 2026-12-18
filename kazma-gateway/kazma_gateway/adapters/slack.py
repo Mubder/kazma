@@ -642,18 +642,34 @@ class SlackAdapter(SenderGate, BaseAdapter):
             for k in done:
                 self._event_chains.pop(k, None)
 
+    async def _read_media(self, msg: IncomingMessage, event: dict[str, Any]) -> IncomingMessage | None:
+        """An admitted message with its files fetched and its voice note
+        transcribed, or None when its sender's voice is off (recorded and
+        told). The one pre-media step of both transports, Socket Mode
+        (:meth:`_finalize_event`) and history polling (:meth:`_handle_message`):
+        a typed Help request goes on with its words alone -- nothing fetched
+        or transcribed (``guide_command.help_as_typed``). Polling had its own
+        copy without that branch: a voice note's transcript went before a
+        typed ``/help`` caption, and the question was logged and steered into
+        a running task (the Guide re-review 2, H1 and H6)."""
+        from kazma_gateway.guide_command import help_as_typed
+
+        if help_as_typed(msg.text):
+            msg.attachments = []  # Help reads its words alone: nothing fetched or transcribed
+            return msg
+        msg = await self._prefetch_private_files(msg)
+        msg = await self._maybe_transcribe_audio(msg)
+        if await self._voice_was_off(msg, event):
+            return None
+        return msg
+
     async def _finalize_event(self, msg: IncomingMessage, event: dict) -> None:
         """Heavy tail of an accepted event: file prefetch, STT, enqueue."""
         try:
-            from kazma_gateway.guide_command import help_as_typed
-
-            if help_as_typed(msg.text):
-                msg.attachments = []  # Help reads its words alone: nothing fetched or transcribed
-            else:
-                msg = await self._prefetch_private_files(msg)
-                msg = await self._maybe_transcribe_audio(msg)
-                if await self._voice_was_off(msg, event):
-                    return
+            read = await self._read_media(msg, event)
+            if read is None:
+                return
+            msg = read
             try:
                 # The record's id for it, so a message the gateway leaves (its
                 # flood guard) is recorded under the same id.
@@ -1453,11 +1469,11 @@ class SlackAdapter(SenderGate, BaseAdapter):
                 "media": bool(attachments),
             },
         )
-        incoming = await self._prefetch_private_files(incoming)
-        # Voice: transcribe any audio attachment (polling path).
-        incoming = await self._maybe_transcribe_audio(incoming)
-        if await self._voice_was_off(incoming, event):
+        # Files and voice as on the Socket Mode path: the one pre-media step.
+        read = await self._read_media(incoming, event)
+        if read is None:
             return None
+        incoming = read
         incoming.context_metadata["receive_key"] = event_key(event)
         try:
             self._queue.put_nowait(incoming)

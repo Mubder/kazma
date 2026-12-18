@@ -238,6 +238,7 @@ async def test_no_adapter_logs_a_help_question(platform, lead, caplog) -> None:
         _allowed_channels=[], _link_code=lambda *a: False, sender_refusal=lambda *a: None,
         _sender_refusal=lambda *a: None, _already_seen_message=lambda *a: False,
         _announce_if_added_to_group=AsyncMock(), _read_message=AsyncMock(return_value=msg))
+    a._read_media = slack.SlackAdapter._read_media.__get__(a)  # both Slack transports' one media step
     event = {"user": "U", "channel": "C", "text": msg.text, "ts": "1"}
     if platform == "telegram":
         await telegram.TelegramAdapter._process_update(a, {"message": {"text": msg.text}}, queue)
@@ -249,7 +250,10 @@ async def test_no_adapter_logs_a_help_question(platform, lead, caplog) -> None:
         await slack.SlackAdapter._handle_message(a, "C", event)
     else:
         whatsapp.WhatsAppAdapter._enqueue(a, msg, SimpleNamespace(message_id="m", name="sam", from_id="12"))
-    assert queue.get_nowait().text == msg.text, "the message is handed on whole"
+    # Slack's polling reads the words stripped, as it always did (it handed
+    # on the stand-in's own message before its media step was shared).
+    whole = msg.text.strip() if platform == "slack_poll" else msg.text
+    assert queue.get_nowait().text == whole, "the message is handed on whole"
     shown = _rendered(caplog)
     assert "Enqueued" in shown, "control: the line is there"
     assert QUESTION not in shown and "apricot" not in shown
@@ -579,6 +583,7 @@ async def _through_the_adapter(platform: str, text: str) -> tuple[IncomingMessag
         event = dict(type="message", user="U7", channel="D7", text=text, ts="11", files=[dict(mimetype="audio/ogg")])
         msg = parse_message_event(event)
         adapter._maybe_transcribe_audio = slack.SlackAdapter._maybe_transcribe_audio.__get__(adapter)
+        adapter._read_media = slack.SlackAdapter._read_media.__get__(adapter)
         adapter._prefetch_private_files = AsyncMock(return_value=msg)
         await slack.SlackAdapter._finalize_event(adapter, msg, event)
     return queue.get_nowait(), adapter
@@ -691,3 +696,83 @@ async def test_a_reply_made_before_the_turn_goes_to_the_messages_own_chat(monkey
     await handler(_chat_message(platform, True, "and now?"))
     answer = manager.send.await_args.args[0]
     assert "budget" in answer.text and answer.target_id == _DIRECT_TARGET[platform], answer.target_id
+
+
+# ── the Guide re-review 2 (2026-12-18, G:/KazmaAudit/guide-rereview2-astra) ──
+# Each case below failed at a9db56ac4 unless it says it is a control.
+
+
+@pytest.mark.parametrize("running", [False, True], ids=["no-task", "running-task"])
+async def test_a_polled_slack_help_caption_with_a_voice_note_stays_help(monkeypatch, caplog, tmp_path,
+                                                                        running) -> None:
+    """H1 and H6 (High): Slack's history polling -- the fallback without an
+    app token -- had its own media step without Socket Mode's Help branch.
+    A voice note's transcript went before a typed "/help <question>"
+    caption: the question was logged at INFO, built into a turn, and with a
+    task running steered into its inbox (read back from the task database).
+    Both transports now share one pre-media step (``SlackAdapter._read_media``).
+    Through the real adapter and the real gateway handler, a task running
+    or not."""
+    from kazma_core.agent import task_ledger, task_liveness, task_runtime_config
+    from kazma_core.spaces import scope
+
+    from kazma_gateway.adapters.slack import SlackAdapter
+    from kazma_gateway.agent_handler import graph as gh
+    from kazma_gateway.agent_handler.store import _InMemoryStore
+
+    caplog.set_level(logging.INFO)
+    monkeypatch.setattr(scope, "_enforced", False)
+    monkeypatch.setenv("KAZMA_SELF_IMPROVEMENT", "0")
+    world = _voice_world(monkeypatch)
+    a = SlackAdapter(bot_token="xoxb-test", allowed_users=["U7"])
+    a._queue = asyncio.Queue()
+    fetched: list[Any] = []
+
+    async def prefetch(m):
+        fetched.append(m)
+        return m
+
+    a._prefetch_private_files = prefetch
+    event = dict(user="U7", ts="11", text="/help " + QUESTION, subtype="file_share", files=[dict(mimetype="audio/ogg")])
+    assert guide_command.help_as_typed(event["text"])
+    tid = "gw-slack-U7"
+    path = tmp_path / "ledger.db"
+    if running:
+        monkeypatch.setattr(task_runtime_config, "task_runtime_enabled", lambda: True)
+        monkeypatch.setattr(task_liveness, "task_is_driven", lambda t: True)
+        store = task_ledger.TaskLedgerStore(path)
+        ledger = task_ledger.TaskLedger(thread_id=tid, goal="test", task_id="running", task_state="running")
+        assert await asyncio.to_thread(store.save, ledger)
+        monkeypatch.setattr(task_ledger, "get_ledger_store", lambda: store)
+    built: list[bool] = []
+    real_build = gh._build_initial_state
+
+    async def trap(m, store):
+        built.append(QUESTION in m.text)
+        if running:  # on to where a running task's message is steered into its inbox
+            return await real_build(m, store)
+        raise RuntimeError("a Help request reached the turn builder")
+
+    monkeypatch.setattr(gh, "_build_initial_state", trap)
+    await a._handle_message("D7", event)
+    msg = a._queue.get_nowait()
+    manager = SimpleNamespace(send=AsyncMock(return_value=True), adapters=[])
+    try:
+        await gh.create_graph_handler(graph=_Graph(), manager=manager, store=_InMemoryStore())(msg)
+    except RuntimeError:
+        pass
+    if running:
+        def steered() -> list[str]:
+            return task_ledger.TaskLedgerStore(path).active_for(tid, strict=True).steer_inbox
+
+        assert not any(QUESTION in text for text in await asyncio.to_thread(steered)), "stored in the task"
+    assert built == [], "built into a turn"
+    assert manager.send.await_count == 1, "answered as Help"
+    assert QUESTION not in _rendered(caplog), "the question reached the log"
+    assert fetched == [] and world.transcribe.await_count == 0, "fetched or transcribed for Help"
+    assert guide_command.is_help(msg.text) and QUESTION in msg.text
+    # Control: an ordinary polled caption with its voice note is transcribed,
+    # the transcript first, as before.
+    await a._handle_message("D7", {**event, "ts": "12", "text": "please listen"})
+    ordinary = a._queue.get_nowait()
+    assert world.transcribe.await_count == 1 and ordinary.text.startswith("hello")
