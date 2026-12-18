@@ -383,3 +383,31 @@ def test_space_erase_retries_orphan_frontiers(tmp_path, monkeypatch):
         space_data.erase_space(A, by=scope.OWNER_ACCOUNT_ID)
         assert A not in identity.read_registry()["spaces"]
         assert not store.get(keys[A]) and store.get(keys[B]) == held
+
+
+def test_window_budget_is_independent_of_compressibility(journal, monkeypatch):
+    import random
+    import string
+
+    rng = random.Random(11)
+    urls = [SEED + str(n) + "/" + "".join(rng.choices(string.ascii_letters, k=5560))
+            if n < 64 else SEED + str(n) + "/" + "z" * 4100 for n in range(900)]
+    job = crawl_jobs.start("docs", SEED, {"max_pages": len(urls)})
+    try:
+        with pytest.raises(AcquisitionError):
+            job.frontier([url + "x" * 500 for url in urls])
+        job.frontier(urls)
+        for url in urls[:65]:
+            assert job.begin_page(url)
+            job.end_page(url, digest="0123456789abcdef")
+        raw = journal.get(crawl_jobs._job_key(job.job_id))
+        assert crawl_jobs._encoded(raw) + sum(b[0] for b in raw["page_blocks"]) > crawl_jobs._MAX_JOB_BYTES
+        assert crawl_jobs._check_job_bytes(raw) <= crawl_jobs._MAX_JOB_BYTES
+        # A packed representation that costs too much must keep the plain frontier.
+        real = crawl_jobs._pack_list
+        monkeypatch.setattr(crawl_jobs, "_pack_list", lambda items: [real(items)[0], "a" * 2_100_000])
+        assert job.begin_page(urls[128])
+        assert "page_blocks" not in journal.get(crawl_jobs._job_key(job.job_id))
+        assert [p["url"] for p in job.read()["pages"]] == urls
+    finally:
+        job.finish("interrupted")

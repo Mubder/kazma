@@ -264,6 +264,11 @@ def _window(row, url):
     refuse_vaulted([(_job_key(row['job_id']), {'pages': cold}, _CATEGORY)])
     row['page_blocks'] = [_pack_list(pages[:lo]), _pack_list(pages[hi:])]
     row['pages'] = pages[lo:hi]
+    # Compression plus base64 can cost more than the original. A rotation
+    # must never consume the space reserved at admission for outcomes.
+    if _job_bytes(row) > _MAX_JOB_BYTES - 64 * 1024:
+        row.pop('page_blocks')
+        row['pages'] = pages
 
 
 def _read_all(store):
@@ -477,13 +482,19 @@ def _settle_discovery_unknown(row):
 
 def _job_bytes(row) -> int:
     """One charge for admission, retention, and comparison with a previous row."""
-    size = _encoded(row)
+    encoded = expanded = _encoded(row)
     blocks = [row[key] for key in ('walk_lists', 'remainder') if key in row]
     for block in row.get('page_blocks', []) + blocks:
-        if not isinstance(block, list) or len(block) != 2 or type(block[0]) is not int or block[0] < 0:
+        if (not isinstance(block, list) or len(block) != 2 or type(block[0]) is not int
+                or block[0] <= 0 or not isinstance(block[1], str)):
             raise _storage_error()
-        size += block[0]
-    return size
+        # Replace the ASCII payload with its expanded length. Retain the
+        # small envelope as headroom, never count both copies of the data.
+        expanded += block[0] - len(block[1])
+    if 'walk_lists' in row:
+        # The packed array omits these four names from the discovery object.
+        expanded += _encoded(dict.fromkeys(('known', 'queue', 'ordered', 'extra'), []))
+    return max(encoded, expanded)
 
 
 def _check_job_bytes(row) -> int:
