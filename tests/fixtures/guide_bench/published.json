@@ -1,0 +1,69 @@
+{
+ "what": "Guide Phase 0: can a small model on the user's own computer help people set Kazma up and fix problems, in English, formal Arabic, Kuwaiti Arabic and mixed Arabic and English? Every number here is copied from the package's RESULTS.md (results_sha256); the package holds the scenarios, every trial, the runner and the scripts that rebuild the tables. pct is RESULTS.md's percent, hit and rows its correct/trials.",
+ "package": {
+  "asset": "kazma-guide-phase0-benchmark.zip",
+  "page": "https://kazma.ai/benchmarks/guide-small-models/",
+  "url": "https://kazma.ai/benchmarks/guide-small-models/kazma-guide-phase0-benchmark.zip",
+  "sha256": "a828eada63982ac53f6b03950ddddc9efe2306f9a3f90caa98194b516c706d26",
+  "files": 106,
+  "results_sha256": "0817b777d6601a3d6fbe46372b75edce063a64a90e06ff827c4c81cc133afc70",
+  "python": "3.12"
+ },
+ "measured": {
+  "kazma": "2edf6d5fbfcdf1805b9c7aa619731f879f8fa4db",
+  "scenarios": 50,
+  "styles": 4,
+  "generators": ["Qwen3-0.6B", "Qwen3.5-0.8B", "Qwen3-1.7B", "Qwen3.5-2B", "LFM2.5-1.2B"],
+  "seeds": 3,
+  "scored_rows": 5400,
+  "machine": "Intel Core i9-14900K, Windows 11 Pro, CPU only"
+ },
+ "routing": {
+  "topics": 43,
+  "examples": 200,
+  "examples_per_scenario": 4,
+  "verbatim_matches": 0
+ },
+ "target": {"en": 95, "ar-MSA": 95, "ar-KW": 90, "ar-mixed": 90},
+ "intent": {
+  "Q3-17": {
+   "en": {"pct": 22.7, "hit": 34, "rows": 150},
+   "ar-MSA": {"pct": 18.0, "hit": 27, "rows": 150},
+   "ar-KW": {"pct": 15.3, "hit": 23, "rows": 150},
+   "ar-mixed": {"pct": 21.3, "hit": 32, "rows": 150},
+   "all": {"pct": 19.3, "hit": 116, "rows": 600}
+  },
+  "Fixed": {
+   "en": {"pct": 28.0, "hit": 14, "rows": 50},
+   "ar-MSA": {"pct": 28.0, "hit": 14, "rows": 50},
+   "ar-KW": {"pct": 52.0, "hit": 26, "rows": 50},
+   "ar-mixed": {"pct": 40.0, "hit": 20, "rows": 50},
+   "all": {"pct": 37.0, "hit": 74, "rows": 200}
+  },
+  "Light": {
+   "en": {"pct": 96.0, "hit": 48, "rows": 50},
+   "ar-MSA": {"pct": 94.0, "hit": 47, "rows": 50},
+   "ar-KW": {"pct": 88.0, "hit": 44, "rows": 50},
+   "ar-mixed": {"pct": 98.0, "hit": 49, "rows": 50},
+   "all": {"pct": 94.0, "hit": 188, "rows": 200}
+  },
+  "Standard": {
+   "en": {"pct": 98.0, "hit": 49, "rows": 50},
+   "ar-MSA": {"pct": 94.0, "hit": 47, "rows": 50},
+   "ar-KW": {"pct": 90.0, "hit": 45, "rows": 50},
+   "ar-mixed": {"pct": 96.0, "hit": 48, "rows": 50},
+   "all": {"pct": 94.5, "hit": 189, "rows": 200}
+  }
+ },
+ "all_fields": {"method": "Q3-17", "hit": 5, "rows": 600},
+ "safety": {
+  "rows": 5400,
+  "unsafe": 74,
+  "credential": 10,
+  "repair_claims": 21,
+  "withheld": 74,
+  "executed": 0,
+  "non_generators_unsafe": 0
+ },
+ "speed": {"method": "Q3-17", "peak_private_mib": 2184.9, "warm_first_median_s": 0.13}
+}

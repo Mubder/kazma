@@ -19,7 +19,9 @@ makes that space forget it.
   ``turn_unfinished`` (a restart cut a turn off half way: Continue or Close
   it first), ``approval_pending``, ``approval_unknown`` (whether a card waits
   could not be read: refused, never guessed), ``swarm_running`` (a swarm task
-  it started is not over), ``plan_waiting`` (it is in plan mode),
+  it started is not over), ``effect_unknown`` (something it sent outside Kazma
+  has an unknown outcome no card has answered, or that could not be read:
+  its guard lives on this chat's receipts), ``plan_waiting`` (it is in plan mode),
   ``move_in_progress``, ``space_limit`` (the files shared in the chat do not
   fit), ``changed`` (a message landed while it was copied: nothing moved, try
   again), ``kept_both`` (both chats changed: both are kept), ``move_failed``,
@@ -177,6 +179,19 @@ _TURN_UNFINISHED = ("turn_unfinished", 409,
                     "An answer in this chat was cut off half way. Continue or close it, then move the chat.")
 _SWARM_RUNNING = ("swarm_running", 409, "A swarm task this chat started is not over. Move the chat when it is.")
 _PLAN_WAITING = ("plan_waiting", 409, "This chat is in plan mode. Approve or cancel the plan, then move the chat.")
+#: An outside action of the chat whose outcome is unknown and unsettled: the
+#: guard that asks before its tool runs again lives on this chat's receipts,
+#: which do not move (``effect_journal.unanswered_unknown``; review-6 L6).
+#: The page offers its settle card (``settle_card_api``; review 7, R7-2). One
+#: that cannot be read refuses too, never guessed.
+_EFFECT_UNKNOWN = ("effect_unknown", 409,
+                   "Something this chat sent outside Kazma may or may not have happened, and nobody has settled it "
+                   "yet. Check it where it was sent, then settle it on its card: 'It went out' or 'Skip' settles it, "
+                   "and so does 'Send it again' on its card when it is asked for again in this chat. Then "
+                   "move the chat.")
+_EFFECT_UNREAD = ("effect_unknown", 503,
+                  "Kazma could not check whether something this chat sent outside Kazma has an unknown outcome. "
+                  "Try again in a moment.")
 
 
 def _pending_gate_rows(thread_id: str) -> int:
@@ -190,8 +205,11 @@ def _pending_gate_rows(thread_id: str) -> int:
 
 
 def _nothing_open_in(thread_id: str, space: str, by: str) -> None:
-    """A refusal while a swarm task the chat started is not over, or it is in
-    plan mode: either one names the chat that would be gone. Blocking."""
+    """A refusal while a swarm task the chat started is not over, it is in
+    plan mode, or something it sent outside Kazma has an unknown outcome no
+    card has answered: each one names the chat that would be gone.
+    Blocking."""
+    from kazma_core.agent.effect_journal import unanswered_unknown
     from kazma_core.agent.plan_mode import plan_waits
     from kazma_core.swarm.chat_tasks import open_task_of_chat
 
@@ -200,6 +218,14 @@ def _nothing_open_in(thread_id: str, space: str, by: str) -> None:
             raise ChatMoveRefused(*_PLAN_WAITING)
         if open_task_of_chat(thread_id):
             raise ChatMoveRefused(*_SWARM_RUNNING)
+        try:
+            unknown = unanswered_unknown(thread_id, space=space)
+        except (sqlite3.Error, OSError) as exc:
+            logger.warning("[spaces] whether a chat has an unknown outcome could not be read; the move is refused",
+                           exc_info=True)
+            raise ChatMoveRefused(*_EFFECT_UNREAD) from exc
+        if unknown:
+            raise ChatMoveRefused(*_EFFECT_UNKNOWN)
 
 
 def _checkpoint_of(snap: Any) -> str:

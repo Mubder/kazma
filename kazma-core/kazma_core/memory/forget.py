@@ -608,6 +608,12 @@ def forget_episode(
             # turn's id. A rewind leaves this to the restore, which drops the
             # steps after the restored one.
             out["snapshots_deleted"] = _forget_snapshots(keys or [session], turn=turn, uid=uid, space=owner)
+        if by in _FORGETS_RECEIPTS:
+            # What the turn's actions returned goes with it: the person's own
+            # forget, and its replay after a restore brought the receipts
+            # back (forget_journal). A rewind keeps them: what was sent was
+            # sent, and the next send asks.
+            out["receipts_deleted"] = _forget_receipts(keys or [session], uid)
         return out
     finally:
         if own:
@@ -630,6 +636,29 @@ def _forget_snapshots(keys: list[str], *, turn: int | None, uid: str = "", space
     except (SnapshotStoreError, sqlite3.Error, OSError):
         logger.warning("[forget] the Time Travel steps of %s were NOT deleted", ",".join(keys), exc_info=True)
         return -1
+
+
+#: The forgets of a turn that take its tool receipts: the person's own, and
+#: the forget journal's replay of one (after a restore).
+_FORGETS_RECEIPTS = frozenset({"user", "journal"})
+
+
+def _forget_receipts(keys: list[str], uid: str | None) -> int:
+    """The forgotten turn's tool receipts -- or the chat's, *uid* None --
+    under each of its keys: each done one keeps what its call returned, when
+    and where (``effect_journal.forget_turn_receipts`` /
+    ``forget_thread_receipts``). A receipt that could not be removed is a
+    WARNING; the forget itself stands."""
+    from kazma_core.agent.effect_journal import forget_thread_receipts, forget_turn_receipts
+
+    try:
+        if uid is None:
+            return sum(forget_thread_receipts(key) for key in dict.fromkeys(keys) if key)
+        return forget_turn_receipts(list(keys), uid)
+    except (sqlite3.Error, OSError):
+        logger.warning("[forget] the tool receipts of a forgotten %s were NOT removed",
+                       "chat" if uid is None else "turn", exc_info=True)
+        return 0
 
 
 def _ledger_sha(conn: sqlite3.Connection, eid: str) -> str:
@@ -2992,11 +3021,14 @@ def forget_chat(
 
         forget_journal.mark_applied(conn, seq)
         conn.commit()
-        # Forgetting the chat takes its Time Travel steps too (TT-05).
+        # Forgetting the chat takes its Time Travel steps too (TT-05), and
+        # what its actions returned, on every path that forgets it (its own
+        # turns are forgotten above without their receipts: journal=False).
         snapshots = _forget_snapshots(keys, turn=None, space=caller)
+        receipts = _forget_receipts(keys, None)
         return {"ok": True, "forgotten": len(ids) + len(notes),
                 "facts_forgotten": facts + len(chat_facts), "days_taken_back": taken_back + len(days), "chat_keys": keys,
-                "lessons_removed": lessons, "snapshots_deleted": snapshots}
+                "lessons_removed": lessons, "snapshots_deleted": snapshots, "receipts_deleted": receipts}
     finally:
         if own:
             conn.close()

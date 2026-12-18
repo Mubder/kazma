@@ -228,11 +228,11 @@ async def _refuse_unrunnable_calls(
     return kept, refused
 
 
-def _whose_card(tools: Any) -> dict[str, Any]:
+def _whose_card(tools: Any, *, own: bool = False) -> dict[str, Any]:
     """Who answers a card about *tools* (Spaces S2-05): its asker and the
-    accounts that answer it (``spaces.approvals.card_fields``), once Spaces
-    is enforced; nothing before, so the card is as it was. Blocking (the
-    identity store)."""
+    accounts that answer it (``spaces.approvals.card_fields``; *own*, a
+    repeat card: the asker and the space's owners), once Spaces is enforced;
+    nothing before, so the card is as it was. Blocking (the identity store)."""
     from kazma_core.spaces.approvals import card_fields
     from kazma_core.spaces.scope import current_scope, spaces_enforced
 
@@ -241,7 +241,7 @@ def _whose_card(tools: Any) -> dict[str, Any]:
     bound = current_scope()
     if bound is None:
         return {}
-    return card_fields(bound.space_id, bound.asker, [str(t) for t in tools])
+    return card_fields(bound.space_id, bound.asker, [str(t) for t in tools], own=own)
 
 
 def _commitment_resolve_gate(
@@ -807,6 +807,151 @@ def _not_on_the_card(tc: PendingToolCall) -> ToolResult:
     )
 
 
+def _can_pause() -> bool:
+    """Whether this graph run can pause on a card and be resumed: it runs
+    under a checkpointer. A child graph or a run with none cannot, and a
+    card raised there would never be answered (§7 A, audit F9)."""
+    try:
+        from langgraph.config import get_config
+
+        configurable = get_config().get("configurable") or {}
+    except RuntimeError:  # not inside a graph run
+        return False
+    try:
+        from langgraph._internal._constants import CONFIG_KEY_CHECKPOINTER as _CHECKPOINTER_KEY
+    except ImportError:  # pragma: no cover - the key's name in langgraph 1.x
+        _CHECKPOINTER_KEY = "__pregel_checkpointer"  # noqa: N806 - LangGraph's constant
+    return configurable.get(_CHECKPOINTER_KEY) is not None
+
+
+def _repeat_card(calls: list[PendingToolCall], repeats: dict[str, Any]) -> dict[str, Any] | None:
+    """The repeat card's part of a card's payload: its answers, and the
+    earlier receipts each of its calls might repeat, by call id
+    (``effect_journal.Repeat``) -- the answer is recorded on those alone.
+    None when no call on the card might repeat anything."""
+    from kazma_core.agent.effect_journal import DONE_ANSWERS, UNKNOWN_ANSWERS
+
+    on_card = {str(tc.get("id") or ""): repeats[str(tc.get("id") or "")] for tc in calls
+               if str(tc.get("id") or "") in repeats}
+    if not on_card:
+        return None
+    kind = "unknown" if any(r.kind == "unknown" for r in on_card.values()) else "done"
+    return {"kind": kind, "answers": list(UNKNOWN_ANSWERS if kind == "unknown" else DONE_ANSWERS),
+            "calls": {call: list(r.receipts) for call, r in on_card.items()}}
+
+
+def _repeat_answer(approval: Any, allowed: bool) -> str | None:
+    """The person's answer on a repeat card (``effect_journal.CARD_ANSWERS``)
+    for a call it showed: the answer the card's surface sent, or "again"
+    for its Approve; None for no answer -- an approval that expired, a card a
+    new message superseded, a bare Deny. Only an answer is recorded."""
+    from kazma_core.agent.effect_journal import CARD_ANSWERS
+
+    if not isinstance(approval, dict) or approval.get("timed_out"):
+        return None
+    said = str(approval.get("effect_answer") or "")
+    if said in CARD_ANSWERS:
+        return None if said == "again" and not allowed else said
+    return "again" if allowed else None
+
+
+def _card_named(approval: Any, call: PendingToolCall) -> list[str]:
+    """The earlier receipts the answered card showed for *call* (its
+    ``effect_card``, carried by its answer: ``commitment.resume``); ``[]``
+    when the card the person answered did not say it might repeat one."""
+    answer = approval if isinstance(approval, dict) else {}
+    named = ((answer.get("effect_card") or {}).get("calls") or {}).get(str(call.get("id") or ""))
+    return [str(r) for r in named if r] if isinstance(named, list) else []
+
+
+def _repeat_unshown(approval: Any, calls: list[PendingToolCall], repeats: dict[str, Any]) -> list[str]:
+    """The calls that might repeat an earlier action (*repeats*, read now)
+    whose answered card did not say so -- its receipts could not be read when
+    it was shown. An answer to that card is never one about the repeat: the
+    card is shown again as it is now (2026-12, the run-5 review)."""
+    return [str(tc.get("id") or "") for tc in calls
+            if str(tc.get("id") or "") in repeats and not _card_named(approval, tc)]
+
+
+def _keep_repeat_answer(state: Any, call: PendingToolCall, repeat: Any, approval: Any, said: str) -> Any:
+    """Record *said* on the receipts the answered card named for *call* --
+    the card's own list, carried by its answer, and no other (a card that
+    named none was asked again: :func:`_repeat_unshown`) -- as said by who
+    pressed (``answered_by``, stamped by the server): an
+    ``effect_journal.CardAnswer``, true when taken. Raises ``RepeatUnread``
+    when the receipts cannot be read or written. Blocking."""
+    from kazma_core.agent.effect_journal import CardAnswer, record_card_answer
+
+    receipts = _card_named(approval, call)
+    if not receipts:
+        return CardAnswer(why="not_an_answer")
+    answer = approval if isinstance(approval, dict) else {}
+    return record_card_answer(state, dict(call), receipts, said, by=str(answer.get("answered_by") or ""))
+
+
+#: How often a card whose answer did not see a repeat is shown again as it is now.
+_REPEAT_ASKS_AGAIN = 2
+
+
+def _repeat_not_asked(tc: PendingToolCall, *, unread: bool) -> ToolResult:
+    """A call that might repeat an earlier action, never answered on a card
+    that said so: its receipts could not be read (*unread*), or the card
+    showing it again was not answered. Nothing was recorded and nothing ran;
+    the person is asked when it is called again."""
+    why = ("whether it repeats an earlier action could not be read just now" if unread else
+           "the card that was answered did not show that it may repeat an earlier action")
+    return ToolResult(
+        tool_call_id=str(tc.get("id") or ""),
+        name=str(tc.get("name") or ""),
+        content=(f"Not run: {why}. Nothing was done. Call '{tc.get('name')}' again and the person is asked "
+                 "on a card that says when the earlier one ran."),
+        is_error=True,
+        duration_ms=0.0,
+        outcome="policy",
+        refused=True,
+    )
+
+
+#: Why a repeat card's answer ran nothing, as the person's catalog words
+#: (``task.repeat_answer.*``): by its real cause (the review-6 finding L2).
+_ANSWER_WORDS = {
+    "not_yours": "task.repeat_answer.not_yours",
+    "identity_unavailable": "task.repeat_answer.unread",
+    "unread": "task.repeat_answer.unread",
+    "gone": "task.repeat_answer.forgotten",
+}
+
+
+def _repeat_answer_words(why: str, tool: str, user_text: str) -> str:
+    """Why an answer to the repeat card about *tool* ran nothing, in the
+    language of the message the turn answers (both when it says none)."""
+    from kazma_core import language_lock
+    from kazma_ui.i18n import t
+
+    key = _ANSWER_WORDS.get(why, "task.repeat_answer.not_yours")
+    return language_lock.in_their_language(user_text, t(key, "en", tool=tool), t(key, "ar", tool=tool))
+
+
+def _answer_not_taken(tc: PendingToolCall, why: str, user_text: str) -> ToolResult:
+    """A repeat card's answer that ran nothing, by its real cause: it came
+    from someone whose call it is not (or who answers could not be read),
+    the receipts could not be read or written, or what the card named was
+    forgotten while it waited -- then a "no" or "skip" is kept as the call's
+    own decision. Nothing ran; the person is asked again when it is called
+    (the review-6 findings L2, L3). Blocking (the catalog)."""
+    name = str(tc.get("name") or "")
+    decided = why == "gone"
+    return ToolResult(
+        tool_call_id=str(tc.get("id") or ""),
+        name=name,
+        content=_repeat_answer_words(why, name, user_text),
+        is_error=not decided,
+        duration_ms=0.0,
+        outcome="user_deny" if decided else "policy",
+        refused=not decided,
+    )
+
+
 async def tool_worker_node(
     state: SupervisorState,
     *,
@@ -1196,10 +1341,19 @@ async def tool_worker_node(
             if memory_taint_asks(tc["name"], tc.get("arguments") or {}, _seen, _user_text)
         }
 
+        # A call that might repeat an outside action done (or perhaps done)
+        # earlier: the person is asked on a card bound to the earlier receipts,
+        # approvals on or off, YOLO or not (effect_journal.repeat_of, §30 G).
+        # One whose receipts could not be read is never run or approved as an
+        # ordinary call: it is carded, and asked again once they can be read.
+        _repeat: dict[str, Any] = {}
+        _unread: set[str] = set()
+
         def _always_asks(tc: PendingToolCall) -> bool:
             from kazma_core.safety.hitl import ALWAYS_HITL_TOOLS as _ALWAYS
 
-            return tc["name"] in _ALWAYS or _tc_is_git_write(tc) or str(tc.get("id") or "") in _tainted
+            return (tc["name"] in _ALWAYS or _tc_is_git_write(tc) or str(tc.get("id") or "") in _tainted
+                    or str(tc.get("id") or "") in _repeat or str(tc.get("id") or "") in _unread)
 
         # A card this step showed, answered: its answer decides every call
         # the card showed, before -- and whatever -- the classification below
@@ -1208,6 +1362,28 @@ async def tool_worker_node(
         # (``commitment.resume``), else every call the floor cards.
         _answer = _card_answer(_asked[0]) if hitl_config is not None and allow_interrupt else None
         _named = _calls_answered(_answer)
+        # Kazma never decides whether such a call repeats something: the card
+        # asks. Where no card can pause the graph (a child graph, one with no
+        # checkpointer), the receipts hold the call unrun and unsettled.
+        if allow_interrupt and hitl_config is not None and _can_pause():
+            from kazma_core.agent.effect_journal import RepeatUnread, repeat_of
+
+            def _repeats() -> tuple[dict[str, Any], set[str]]:
+                found: dict[str, Any] = {}
+                unread: set[str] = set()
+                for tc in pending:
+                    try:
+                        earlier = repeat_of(state, tc, tc.get("arguments") or {})
+                    except RepeatUnread:
+                        unread.add(str(tc.get("id") or ""))
+                        continue
+                    if earlier is not None:
+                        found[str(tc.get("id") or "")] = earlier
+                return found, unread
+
+            _found, _unread_now = await asyncio.to_thread(_repeats)  # the receipts and the plan
+            _repeat.update(_found)
+            _unread.update(_unread_now)
         _on_card: set[str] = set()
         if _answer is not None and _named is not None:
             _on_card = {str(tc.get("id") or "") for tc in pending} & _named
@@ -1219,6 +1395,7 @@ async def tool_worker_node(
                     str(tc.get("id") or "") for tc in pending
                     if _always_asks(tc) or approval_floor(tc["name"], hitl_config or {})
                     or fetch_needs_card(tc["name"], tc.get("arguments") or {}, _seen, _user_text)
+                    or str(tc.get("id") or "") in _repeat
                 }
 
             _on_card = await asyncio.to_thread(_floor)  # settings reads
@@ -1243,7 +1420,8 @@ async def tool_worker_node(
             # The approval floor and the tool grants are settings reads (audit 2026-10-26 AUD-111).
             _needs_card = await asyncio.to_thread(_split)
             for tc, (_card, _unasked_by, _host, _host_by) in zip(pending, _needs_card):
-                if str(tc.get("id") or "") in _on_card:
+                if (str(tc.get("id") or "") in _on_card or str(tc.get("id") or "") in _repeat
+                        or str(tc.get("id") or "") in _unread):
                     danger_tools.append(tc)
                 elif _card or _tc_is_git_write(tc) or str(tc.get("id") or "") in _tainted:
                     danger_tools.append(tc)
@@ -1427,8 +1605,16 @@ async def tool_worker_node(
 
                         _note = f"⚠️ Tool '{tc['name']}': " + unknown_effect_note("timeout")
                         _kind = "timeout"
-                    _unknown_answers.append(await asyncio.to_thread(  # the catalog and the effect registry
-                        unknown_outcome_answer, tc["name"], _args, _kind, user_text=_user_text, reason=_reason))
+                    from kazma_core.agent.effect_journal import running_step_kind
+
+                    def _said_unknown(_tool: str = tc["name"], _a: Any = _args, _k: str = _kind,
+                                      _r: str = _reason) -> str:
+                        # Reach is judged with the plan step the call serves
+                        # (a command of an external step acts outside).
+                        return unknown_outcome_answer(_tool, _a, _k, user_text=_user_text, reason=_r,
+                                                      step_kind=running_step_kind(state))
+
+                    _unknown_answers.append(await asyncio.to_thread(_said_unknown))  # the catalog, the plan
                     state["error_message"] = "\n\n".join(_unknown_answers)
                     logger.error("[ToolWorker] effect withheld for %s: %s", tc["name"], _note)
                 else:
@@ -1522,6 +1708,10 @@ async def tool_worker_node(
             # for a call whose effects are unknown.
             if result.get("refused") and not result.get("effect_uncertain"):
                 final["refused"] = True
+            if result.get("not_run"):
+                # Held by its receipts (effect_journal): it did nothing, so it
+                # proves no plan step.
+                final["outcome"] = "policy"
             return final
 
         def _denied_result(tc: PendingToolCall, answer: Any = None) -> ToolResult:
@@ -1614,7 +1804,13 @@ async def tool_worker_node(
         # An answered card's calls are decided by the answer, even when the
         # gate was turned off while it waited.
         if danger_tools and not (_hitl_active or _yolo_window or _answer is not None):
+            # A repeat card is shown whatever the gate says (it can pause:
+            # _repeat is empty where it cannot).
+            _asked_anyway = [tc for tc in danger_tools
+                             if str(tc.get("id") or "") in _repeat or str(tc.get("id") or "") in _unread]
             for tc in danger_tools:
+                if str(tc.get("id") or "") in _repeat or str(tc.get("id") or "") in _unread:
+                    continue
                 results.append(ToolResult(
                     tool_call_id=str(tc.get("id") or ""),
                     name=tc["name"],
@@ -1630,7 +1826,7 @@ async def tool_worker_node(
                     duration_ms=0.0,
                     outcome="hard",
                 ))
-            danger_tools = []
+            danger_tools = _asked_anyway
 
         if danger_tools:
             from kazma_core.safety.github_follow import approval_text
@@ -1707,6 +1903,7 @@ async def tool_worker_node(
             from kazma_core.safety.hitl import ALWAYS_HITL_TOOLS as _ALWAYS_HITL
 
             _batch_always = any(tc["name"] in _ALWAYS_HITL or str(tc.get("id") or "") in _tainted
+                                or str(tc.get("id") or "") in _repeat or str(tc.get("id") or "") in _unread
                                 for tc in danger_tools)
             try:
                 from kazma_core.tools.code_exec import jail_note_for_tool as _jail_note
@@ -1816,6 +2013,12 @@ async def tool_worker_node(
                 _host = _outside_hosts.get(str(_tc.get("id") or ""))
                 if _host:
                     _card_notes.append({"code": "outside_fetch", "host": _host, "tool": _tc["name"]})
+                _earlier = _repeat.get(str(_tc.get("id") or ""))
+                if _earlier is not None:
+                    # When, which tool, where -- never what the earlier call
+                    # returned (the card is kept 90 days; a forget of that
+                    # turn leaves no copy of its words here).
+                    _card_notes.append(_earlier.note())
                 if str(_tc.get("id") or "") in _tainted and not any(
                         n.get("code") == "outside_memory" for n in _card_notes):
                     _card_notes.append({"code": "outside_memory"})
@@ -1832,9 +2035,13 @@ async def tool_worker_node(
             _readd = readd_delete_note(state.get("messages"), danger_tools)
             if _readd:
                 _card_notes.append(_readd)
+            _effect_card = _repeat_card(danger_tools, _repeat)
             approval_input = {
                 "type": "hitl_approval",
                 "kind": "security",  # self-describing (§4.3): every payload carries kind
+                # A repeat card: its answers, and the earlier receipts each of
+                # its calls might repeat -- the answer binds to them alone.
+                **({"effect_card": _effect_card} if _effect_card else {}),
                 # Early in the payload: the approval record cuts a long one
                 # (hitl_gates._PAYLOAD_MAX), and this is what an approval of
                 # a forget by text approves.
@@ -1867,7 +2074,7 @@ async def tool_worker_node(
             # to its asker -- or the admin, or the asker's approvers -- and
             # nobody else answers it (spaces.approvals).
             approval_input.update(await asyncio.to_thread(
-                _whose_card, [str(tc.get("name") or "") for tc in danger_tools]))
+                _whose_card, [str(tc.get("name") or "") for tc in danger_tools], own=_effect_card is not None))
 
             # Defense-in-depth: requires_approval() already filtered YOLO/grants
             # when splitting safe/danger above. Re-check here in case grants
@@ -1906,6 +2113,16 @@ async def tool_worker_node(
                     approved = False
                     approval = {"approved": False,
                                 "reason": "memory kept changing while the forget's card was shown"}
+                # A card shown while the receipts could not be read did not
+                # say that a call might repeat an earlier action. Read now,
+                # one does: an Approve of that card is no answer about it, and
+                # the card is shown again as it is now (the run-5 review).
+                _asked_repeat = 0
+                while approved and _repeat_unshown(approval, danger_tools, _repeat) and (
+                        _asked_repeat < _REPEAT_ASKS_AGAIN):
+                    _asked_repeat += 1
+                    approval = interrupt(approval_input)
+                    approved = isinstance(approval, dict) and approval.get("approved", False)
             # Optional selective ids; None/missing → all tools in the batch.
             if isinstance(approval, dict):
                 raw_ids = approval.get("approved_ids")
@@ -1952,6 +2169,51 @@ async def tool_worker_node(
             for tc in danger_tools:
                 tc_id = str(tc.get("id") or "")
                 allow = approved and (approved_ids is None or tc_id in approved_ids)
+                if allow and (tc_id in _unread or (tc_id in _repeat and not _card_named(approval, tc))):
+                    # Never run on an answer to a card that did not say it
+                    # might repeat an earlier action (its receipts unread now,
+                    # or the card shown again left unanswered).
+                    results.append(_repeat_not_asked(tc, unread=tc_id in _unread))
+                    continue
+                # A card that named receipts for this call is answered by its
+                # own answers, also when they are gone now (forgotten while it
+                # waited): a "no" is kept as the call's own decision.
+                _said = (_repeat_answer(approval, allow) if tc_id in _repeat or _card_named(approval, tc)
+                         else None)
+                if _said is not None:
+                    # The repeat card's answer, kept on the receipts it named,
+                    # from the person whose call each was (or the space's owner).
+                    from kazma_core.agent.effect_journal import ANSWER_GONE, RepeatUnread
+
+                    try:
+                        _taken = await asyncio.to_thread(
+                            _keep_repeat_answer, state, tc, _repeat.get(tc_id), approval, _said)
+                    except RepeatUnread:
+                        _why = "unread"
+                        results.append(await asyncio.to_thread(_answer_not_taken, tc, _why, _user_text))
+                        continue
+                    if not _taken and _taken.why == "not_an_answer":
+                        results.append(_repeat_not_asked(tc, unread=False))  # its card named nothing
+                        continue
+                    if _taken.decided or (not _taken and not (_said == "again" and _taken.why == ANSWER_GONE)):
+                        logger.info("[ToolWorker] %s not run: its card's answer %s (%s)", tc["name"], _said,
+                                    _taken.why or "not taken")
+                        results.append(await asyncio.to_thread(_answer_not_taken, tc, _taken.why, _user_text))
+                        continue
+                    if _taken and _said != "again":
+                        from kazma_core.agent.effect_journal import answered_note
+
+                        logger.info("[ToolWorker] %s not run: the person answered %s", tc["name"], _said)
+                        _note = answered_note(tc["name"], _said, getattr(_repeat.get(tc_id), "when", ""))
+                        results.append(ToolResult(
+                            tool_call_id=tc_id, name=tc["name"], content=_note["content"], is_error=False,
+                            duration_ms=0, outcome="ok" if _said == "went_out" else "user_deny"))
+                        continue
+                    # "again": kept on the receipts it named, or nothing left
+                    # to repeat (they were forgotten while the card waited).
+                    allow = True
+                elif tc_id in _repeat:
+                    allow = False  # no answer to its card: nothing kept, nothing run
                 if allow:
                     logger.info("[ToolWorker] HITL approved: %s", tc["name"])
                     # The approval covers this call, not the work it starts;
@@ -2223,6 +2485,12 @@ async def tool_worker_node(
             out["next_node"] = NodeName.RESPOND
             if _tw_rt_on:
                 out["exit_cause"] = "failed"
+        from kazma_core.agent.effect_journal import SEEN_KEY
+
+        if isinstance(state.get(SEEN_KEY), dict):
+            # The outside calls whose results this state now holds (the
+            # receipts read it: effect_journal._seen_receipts).
+            out[SEEN_KEY] = state[SEEN_KEY]
         if state.get("_research_depth_nudged"):
             out["_research_depth_nudged"] = True
         if state.get("_research_pipeline_nudged"):

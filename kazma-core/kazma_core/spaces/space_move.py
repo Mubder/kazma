@@ -278,6 +278,12 @@ MOVE_RULES: dict[tuple[str, str], MoveRule] = {
     ("hitl_gates.db", "hitl_gates"): _out("the old install's approval cards; a card a moved chat was "
                                           "waiting on arrives expired"),
     ("hitl_gates.db", "hitl_watchers"): _out("the old install's processes"),
+    # The receipts of what the old install's actions did (effect_journal):
+    # an action is asked about where it ran, and a chat cut half way through
+    # a turn is never continued here.
+    ("tool_effects.db", "tool_effects"): _out("the old install's receipts of what its actions did"),
+    ("tool_effects.db", "tool_effect_answers"): _out("answers to the old install's repeat cards, about "
+                                                     "receipts that stay there"),
     ("run_incidents.db", "run_incidents"): _out("the old install's incidents: about work that ran there"),
     ("documents.db", "document_audit_events"): _out("a ledger: the old install's record of what was done"),
     ("documents.db", "document_intake_reservations"): _out("the old install's uploads in flight"),
@@ -292,6 +298,12 @@ MOVE_RULES: dict[tuple[str, str], MoveRule] = {
     ("swarm_tasks.db", "swarm_worker_metrics"): _out("counts per worker of the old install"),
     ("pipeline_logs.db", "pipeline_logs"): _out(_LEDGER),
     ("research_sessions.db", "research_sessions"): _stopped(work="asker"),
+    # A council arrives paused, its turn in writing cut: its person continues it here.
+    ("council.db", "councils"): _stopped(work="asker"),
+    ("council.db", "council_messages"): _stopped(work="asker"),
+    ("council.db", "council_seats"): _moves(work="asker"),
+    ("council.db", "council_points"): _moves(work="asker"),
+    ("council.db", "council_positions"): _moves(work="asker"),
     ("activity.db", "activity"): _out(_LEDGER),
     ("llm_calls.db", "llm_calls"): _out(_LEDGER),
     # X
@@ -1573,6 +1585,41 @@ def _stop_research(row: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
     return row
 
 
+def _stop_council(row: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
+    """A council arrives paused, holding nothing: what it held for a turn in
+    flight is counted, at its worst case (``council.store``'s rule), as its
+    turn is (:func:`_stop_council_message`)."""
+    if str(row.get("status") or "") in ("running", "closing", "paused"):
+        row["status"] = "paused"
+        row["pause_reason"] = "moved"
+    row["driver"] = ""
+    from kazma_core.council.store import USD_EPSILON
+
+    held_usd, held_tokens = float(row.get("reserved_usd") or 0.0), int(row.get("reserved_tokens") or 0)
+    if held_usd < USD_EPSILON:
+        held_usd = 0.0  # float residue of reservations let go, never money
+    if held_usd > 0 or held_tokens > 0:
+        row["spent_usd"] = float(row.get("spent_usd") or 0.0) + held_usd
+        row["spent_tokens"] = int(row.get("spent_tokens") or 0) + held_tokens
+        row["estimated"] = 1
+    row["reserved_usd"] = 0.0
+    row["reserved_tokens"] = 0
+    return row
+
+
+def _stop_council_message(row: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
+    if str(row.get("state") or "") == "writing":
+        row["state"] = "cut"
+        row["note"] = "cut_moved"
+        held_usd, held_tokens = float(row.get("reserved_usd") or 0.0), int(row.get("reserved_tokens") or 0)
+        row["cost_usd"] = float(row.get("cost_usd") or 0.0) + held_usd
+        row["counted_tokens"] = int(row.get("counted_tokens") or 0) + held_tokens
+        row["estimated"] = 1 if held_usd > 0 or held_tokens > 0 else int(row.get("estimated") or 0)
+        row["reserved_usd"] = 0
+        row["reserved_tokens"] = 0
+    return row
+
+
 def _stop_x_operation(row: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
     state = str(row.get("state") or "")
     if state in ("scheduled", "deferred"):
@@ -1634,6 +1681,8 @@ _STOPS: dict[tuple[str, str], Callable[[dict[str, Any], dict[str, Any]], dict[st
     ("cron.db", "cron_jobs"): _stop_cron,
     ("swarm_tasks.db", "swarm_tasks"): _stop_swarm,
     ("research_sessions.db", "research_sessions"): _stop_research,
+    ("council.db", "councils"): _stop_council,
+    ("council.db", "council_messages"): _stop_council_message,
     ("x_publications.db", "x_operations"): _stop_x_operation,
     ("x_publications.db", "x_threads"): _stop_x_thread,
 }

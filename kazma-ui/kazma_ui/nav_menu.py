@@ -130,6 +130,7 @@ ITEMS: tuple[NavItem, ...] = (
     NavItem("chat", "/chat", "nav.chat", "work", "chat", kbd="⌘1"),
     NavItem("workspace", "/workspace", "nav.workspace", "work", "workspace",
             shown_when="development", kbd="⌘2"),
+    NavItem("council", "/council", "nav.council", "work", "council", shown_when="feature:council"),
     # Knowledge & memory
     NavItem("memory", "/memory", "nav.memory", "knowledge", "memory"),
     NavItem("knowledge", "/knowledge", "nav.knowledge", "knowledge", "knowledge",

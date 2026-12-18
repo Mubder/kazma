@@ -119,7 +119,7 @@ def step_check(tool: str, target: str, lang: str) -> str:
     return t("task.unknown_outcome.check_step", lang, tool=tool, target=shown, check=check_line(tool, lang))
 
 
-def _words(lang: str, tool: str, target: str, kind: str, reason: str) -> str:
+def _words(lang: str, tool: str, target: str, kind: str, reason: str, *, held: bool = False) -> str:
     from kazma_ui.i18n import t
 
     shown = f" ({target})" if target else ""
@@ -133,22 +133,35 @@ def _words(lang: str, tool: str, target: str, kind: str, reason: str) -> str:
         *said,
         t("task.unknown_outcome.unknown", lang),
         check_line(tool, lang),
-        t("task.unknown_outcome.ask_again", lang),
+        # An action outside asks before it runs again: a card with the
+        # answers it takes (effect_journal.repeat_of); a local one is asked
+        # for again.
+        t("task.unknown_outcome.card_asks" if held else "task.unknown_outcome.ask_again", lang),
     ))
 
 
 def unknown_outcome_answer(tool: str, arguments: Any, kind: str, *, user_text: str = "",
-                           reason: str = "") -> str:
+                           reason: str = "", step_kind: str = "") -> str:
     """The person's answer when *tool*'s effect is unknown for *kind*
     (``effect_journal.OUTCOME_KINDS``), in the language of *user_text* (the
     message the turn answers; both languages, Arabic first, when it says
     none). *reason* is the tool's own safe error line
-    (``EffectUncertain.reason``), quoted as it said it."""
+    (``EffectUncertain.reason``), quoted as it said it.
+
+    A call that reaches outside -- judged with the plan step it served
+    (*step_kind*: a command of an ``external`` step sends), the way its
+    receipts judge it -- is not run again until the person answers the card
+    that asks when it is called again: the answer names that card's three
+    answers. A local one is asked for again."""
     from kazma_core import language_lock
     from kazma_core.agent.effect_journal import OUTCOME_KINDS
+
+    from kazma_core.safety.side_effects import Reach, reach
 
     kind = kind if kind in OUTCOME_KINDS else "dispatch"
     target = step_target(tool, arguments)
     line = " ".join(str(reason or "").split())[:300].rstrip(" .")
+    held = kind != "withheld" and reach(tool, step_kind=step_kind, arguments=arguments) == Reach.OUTSIDE
     return language_lock.in_their_language(
-        user_text, _words("en", tool, target, kind, line), _words("ar", tool, target, kind, line))
+        user_text, _words("en", tool, target, kind, line, held=held),
+        _words("ar", tool, target, kind, line, held=held))

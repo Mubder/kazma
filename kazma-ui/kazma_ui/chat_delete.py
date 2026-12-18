@@ -196,6 +196,15 @@ async def remove_chat_remains(session_id: str, thread_id: str, checkpoints: Any,
     except (SnapshotStoreError, sqlite3.Error, OSError):
         leftovers = True
         logger.warning("[chat] %s deleted, but its saved steps were NOT", session_id, exc_info=True)
+    if thread_id and thread_ends:
+        # Its tool receipts: each done one keeps what its call returned.
+        from kazma_core.agent.effect_journal import forget_thread_receipts
+
+        try:
+            await asyncio.to_thread(forget_thread_receipts, thread_id)
+        except (sqlite3.Error, OSError):
+            leftovers = True
+            logger.warning("[chat] a chat was deleted, but its tool receipts were NOT", exc_info=True)
     if thread_id and thread_ends and not leftovers:
         # The thread's space record goes last, and only when nothing of the
         # chat is left: while a copy remains, the record is what keeps it in

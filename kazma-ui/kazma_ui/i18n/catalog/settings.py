@@ -3634,6 +3634,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "لا توجد شبكة مفلترة في محرّك كاظمه بعد: شغّل kazma setup engine لإضافتها.",
     },
     "settings.space_limit.scheduled": {"en": "Scheduled jobs at once", "ar": "المهام المجدولة في آن واحد"},
+    "settings.space_limit.councils": {"en": "Councils at once", "ar": "المجالس في آن واحد"},
     "settings.people_err.unknown_limit": {"en": "There is no such limit.", "ar": "لا يوجد حد بهذا الاسم."},
     "settings.people_err.bad_limits": {"en": "Limits are a number for each limit.", "ar": "الحدود عدد لكل حد."},
     "settings.people_err.no_such_space": {"en": "There is no such space.", "ar": "لا توجد مساحة كهذه."},
@@ -3668,6 +3669,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.feature.knowledge": {"en": "Knowledge", "ar": "المعرفة"},
     "settings.feature.research": {"en": "Research", "ar": "البحث"},
     "settings.feature.swarm": {"en": "Swarm", "ar": "السرب"},
+    "settings.feature.council": {"en": "Council", "ar": "مجلس النماذج"},
     "settings.feature.scheduled": {"en": "Scheduled", "ar": "المجدولة"},
     "settings.feature.code": {"en": "Code", "ar": "الكود"},
     "settings.feature.web": {"en": "Web", "ar": "الويب"},
@@ -3701,6 +3703,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
               "does no research for them; with Web on it can still look a thing up quickly.",
         "ar": "البحث المعمّق: تقارير بحثية من مصادر عديدة (صفحة البحث وأدواتها). عند تعطيله لا تجري كاظمه بحثًا "
               "له؛ ومع تفعيل الويب يظل بإمكانها البحث السريع عن معلومة.",
+    },
+    "settings.feature_means.council": {
+        "en": "Council: putting one subject to several models at once, which discuss it in rounds.",
+        "ar": "مجلس النماذج: طرح موضوع واحد على عدة نماذج معًا تتناقش فيه على جولات.",
     },
     "settings.feature_means.swarm": {
         "en": "The swarm: sending work to several worker agents at once.",

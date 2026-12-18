@@ -11,6 +11,7 @@ from kazma_ui.i18n.catalog import chat_links as _chat_links
 from kazma_ui.i18n.catalog import colours as _colours
 from kazma_ui.i18n.catalog import columns as _columns
 from kazma_ui.i18n.catalog import common as _common
+from kazma_ui.i18n.catalog import council as _council
 from kazma_ui.i18n.catalog import dashboard as _dashboard
 from kazma_ui.i18n.catalog import documents as _documents
 from kazma_ui.i18n.catalog import knowledge as _knowledge
@@ -52,6 +53,7 @@ CATALOG_MODULES = (
     _columns,
     _sign_in,
     _common,
+    _council,
     _dashboard,
     _documents,
     _knowledge,

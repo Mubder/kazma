@@ -85,15 +85,20 @@ def test_completed_receipts_go_and_unknown_ones_stay(tmp_path):
     journal = _EffectJournal(tmp_path / "tool_effects.db")
     journal.begin("e-done", "h1", "t", "file_write")
     journal.begin("e-unknown", "h2", "t", "file_write")
+    journal.begin("e-reported", "h3", "t", "file_write")
     conn = journal._connect()
     with conn:
-        conn.execute("UPDATE tool_effects SET state = 'completed', completed_at = 0, started_at = 0 "
-                     "WHERE effect_id = 'e-done'")
+        conn.execute("UPDATE tool_effects SET state = 'completed', completed_at = 0, started_at = 0, "
+                     "result_json = '{\"content\": \"ok\"}' WHERE effect_id = 'e-done'")
         conn.execute("UPDATE tool_effects SET started_at = 0 WHERE effect_id = 'e-unknown'")
+        # A tool that reported its own outcome unknown: kept, with no words.
+        conn.execute("UPDATE tool_effects SET state = 'completed', completed_at = 0, started_at = 0, "
+                     "result_json = '{\"effect_uncertain\": true, \"content\": \"words\"}' "
+                     "WHERE effect_id = 'e-reported'")
     conn.close()
     assert journal.prune_completed(days=90) == 1
-    left = {row[0] for row in journal._connect().execute("SELECT effect_id FROM tool_effects")}
-    assert left == {"e-unknown"}
+    left = dict(journal._connect().execute("SELECT effect_id, request_hash FROM tool_effects").fetchall())
+    assert left == {"e-unknown": "", "e-reported": ""}
 
 
 def test_finished_ledgers_go_and_active_ones_stay(tmp_path):

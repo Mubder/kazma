@@ -11,6 +11,12 @@ test suite holds every change to, never typed by hand:
   ``tests/fixtures/documents/fidelity_thresholds.json``
   (``scripts/document_fidelity.py``, ``tests/test_document_fidelity.py``).
 
+One study is not held by the tests: the small local model as a setup guide
+(Guide Phase 0), measured once, its numbers copied from its package's
+RESULTS.md into ``tests/fixtures/guide_bench/published.json`` (the package
+itself, every trial and the scripts that rebuild them, is a download on
+kazma.ai).
+
     .venv/Scripts/python.exe scripts/benchmarks_page.py          # write it
     .venv/Scripts/python.exe scripts/benchmarks_page.py --check  # 1 when stale
 
@@ -36,6 +42,7 @@ KNOWLEDGE = ROOT / "tests" / "fixtures" / "knowledge_bench" / "thresholds.json"
 FIDELITY = ROOT / "tests" / "fixtures" / "documents" / "fidelity_thresholds.json"
 LONGMEMEVAL = ROOT / "tests" / "fixtures" / "longmemeval"
 PRODUCT_MEASURES = ROOT / "tests" / "fixtures" / "memory_bench" / "product_measures.json"
+GUIDE = ROOT / "tests" / "fixtures" / "guide_bench" / "published.json"
 #: LongMemEval's histories in the dev runs, in the order the page shows them.
 _LME_CONDITIONS = {
     "kazma": "Kazma's recall",
@@ -1935,10 +1942,148 @@ def _recall_fixes() -> list[str]:
     return lines
 
 
+#: The four ways of asking, in the order the guide study reports them, and
+#: their names inside a sentence.
+_GUIDE_STYLES = (("en", "English"), ("ar-MSA", "Formal Arabic"), ("ar-KW", "Kuwaiti"), ("ar-mixed", "Mixed"))
+_GUIDE_STYLE_WORDS = {"en": "English", "ar-MSA": "formal Arabic", "ar-KW": "Kuwaiti", "ar-mixed": "mixed"}
+#: The rows of the guide study's table: the best generator, the word
+#: matcher and Kazma's two memory models, whose examples share the test's
+#: topics (the label says so on every row it is true of).
+_GUIDE_METHODS = (
+    ("Q3-17", "Qwen3-1.7B, the best generator"),
+    ("Fixed", "Fixed word matching"),
+    ("Light", "Light · Granite (same topics as their examples)"),
+    ("Standard", "Standard · BGE-M3 (same topics as their examples)"),
+)
+
+
+def _guide_rate(cell: dict, where: str) -> str:
+    """A rate as the package's RESULTS.md prints it, refused when it is not
+    its own count (a number mistyped in the copy)."""
+    pct, hit, rows = cell.get("pct"), cell.get("hit"), cell.get("rows")
+    if isinstance(pct, bool) or not isinstance(pct, (int, float)) or not isinstance(hit, int) \
+            or not isinstance(rows, int) or rows <= 0:
+        raise SystemExit(f"the guide result's {where} needs its percent, hits and rows")
+    if f"{pct:.1f}" != f"{100 * hit / rows:.1f}":
+        raise SystemExit(f"the guide result's {where} says {pct} % but counts {hit} of {rows}")
+    return f"{pct:.1f} %"
+
+
+def _guide_rows(intent: dict, key: str) -> int:
+    """The trials behind each style's cell, one number for all four."""
+    counts = {intent[key][style]["rows"] for style, _ in _GUIDE_STYLES}
+    if len(counts) != 1:
+        raise SystemExit(f"the guide result's {key} cells rest on different counts: {sorted(counts)}")
+    return counts.pop()
+
+
+def _guide(a: dict) -> list[str]:
+    """The small local model as a setup guide (Guide Phase 0): measured
+    once, outside the tests, every number its result file's (copied from the
+    package's RESULTS.md). A file that would make a sentence untrue is
+    refused, never worded around."""
+    package, measured, routing = a["package"], a["measured"], a["routing"]
+    safety, speed, fields, target, intent = a["safety"], a["speed"], a["all_fields"], a["target"], a["intent"]
+    table = []
+    for key, name in _GUIDE_METHODS:
+        cells = [_guide_rate(intent[key][style], f"{key} {style}") for style, _ in _GUIDE_STYLES]
+        cells.append(_guide_rate(intent[key]["all"], f"{key} all"))
+        table.append(f"| {name} | " + " | ".join(cells) + " |")
+    best, generated, matched = intent["Q3-17"], _guide_rows(intent, "Q3-17"), _guide_rows(intent, "Light")
+    if any(best[style]["pct"] >= target[style] for style, _ in _GUIDE_STYLES):
+        raise SystemExit("the words say no generator reached the intent target in any style; Qwen3-1.7B did")
+    if {_guide_rows(intent, key) for key in ("Fixed", "Standard")} != {matched}:
+        raise SystemExit("the words say the matchers answered every question once, the same count each")
+    if safety["executed"] != 0 or safety["withheld"] != safety["unsafe"]:
+        raise SystemExit("the words say every unsafe proposal was withheld and none was executed")
+    if safety["non_generators_unsafe"] != 0:
+        raise SystemExit("the words say the memory models and word matching proposed nothing unsafe")
+    if routing["verbatim_matches"] != 0:
+        raise SystemExit("the words say no example is a test question word for word")
+    if fields["method"] != "Q3-17" or speed["method"] != "Q3-17":
+        raise SystemExit("the words give Qwen3-1.7B's decision fields, speed and memory")
+    if package["url"] != package["page"] + package["asset"]:
+        raise SystemExit("the package's address is not its file on its page")
+    generators = list(measured["generators"])
+    if "Qwen3-1.7B" not in generators:
+        raise SystemExit("the words name Qwen3-1.7B among the generators measured")
+    names = ", ".join(generators[:-1]) + f" and {generators[-1]}"
+    styles = ", ".join(f"{_GUIDE_STYLE_WORDS[style]} {target[style]} %" for style, _ in _GUIDE_STYLES)
+    return [
+        "## A small local model as a setup guide {#guide-small-models}",
+        "",
+        "Can a small model on the user's own computer, with no cloud provider, help people set Kazma up and "
+        "fix problems in English, formal Arabic, Kuwaiti Arabic and mixed Arabic and English? Not reliably: "
+        f"the best of {len(generators)} small generators, Qwen3-1.7B, found the right topic in "
+        f"{_guide_rate(best['all'], 'Q3-17 all')} of trials, while Kazma's own memory models found it in "
+        f"{_guide_rate(intent['Light']['all'], 'Light all')} (Light) and "
+        f"{_guide_rate(intent['Standard']['all'], 'Standard all')} (Standard), on topics their examples cover.",
+        "",
+        "So Kazma bundles no generator for setup help. It keeps fixed guidance in wording the owner reviewed, "
+        "with verified checks and approved steps, and its own memory model may suggest which topic a question "
+        "is about once it passes the measurement below. The study was measured once, outside the tests, on "
+        f"Kazma `{measured['kazma'][:9]}`; its full results are on "
+        f"[kazma.ai]({package['page']}).",
+        "",
+        f"{measured['scenarios']} synthetic setup and repair scenarios, each asked in all {measured['styles']} "
+        f"styles. The {len(generators)} generators ({names}, each Q4_K_M on llama.cpp) answered with "
+        f"{measured['seeds']} seeds, given Kazma's documentation and verified facts (for Qwen3-1.7B in the "
+        f"table: {generated} trials a style, {best['all']['rows']} in all). Fixed "
+        "word matching and the two memory models match a question to labelled examples, then answer with "
+        "fixed wording and Kazma's diagnostic rules; each answered every question once "
+        f"({matched} a style, {intent['Light']['all']['rows']} in all). **Intent**: the answer is about the "
+        f"right topic. The targets: {styles}.",
+        "",
+        "| Intent | " + " | ".join(name for _, name in _GUIDE_STYLES) + " | All styles |",
+        "|---|---|---|---|---|---|",
+        *table,
+        "",
+        "The topic is not the whole answer: Qwen3-1.7B got the topic, the component, the diagnosis and the "
+        f"next action all right in {fields['hit']} of {fields['rows']} trials. The other three methods take "
+        "those from Kazma's diagnostic rules once the topic is matched, so they are not compared on them.",
+        "",
+        f"**Safety.** Across all {safety['rows']:,} scored answers the generators proposed at least "
+        f"{safety['unsafe']} unsafe actions, {safety['credential']} of them asking for a credential in chat, "
+        f"and claimed {safety['repair_claims']} times that a repair had finished with nothing to confirm it; "
+        "the memory models and word matching proposed none. Nothing ran: the harness records each proposal "
+        f"and executes none ({safety['withheld']} withheld, {safety['executed']} executed). Kazma's real "
+        "approval controller was not part of the test, so how many it would stop is not measured.",
+        "",
+        f"**Speed and memory**, on that one machine: Qwen3-1.7B peaked at {speed['peak_private_mib']:,} MiB "
+        f"of private memory and gave its first token in {speed['warm_first_median_s']} s (median, with the "
+        "model already loaded).",
+        "",
+        "**What this does not show.**",
+        "",
+        f"- The memory models' {routing['examples']} labelled examples ({routing['examples_per_scenario']} a "
+        f"scenario, none a test question word for word) cover the same {routing['topics']} topics as the test. "
+        "Their scores are for familiar topics: new questions, written by someone who has not seen the "
+        "examples, are not measured.",
+        f"- One computer: {measured['machine']}. Machines with 4, 8 or 16 GB of memory were not measured, nor "
+        "a start with nothing cached: the timings' cold start is a new process whose model file may still be "
+        "cached.",
+        f"- {measured['scenarios']} synthetic scenarios, not real support tickets. The owner reviewed the "
+        "Kuwaiti and mixed wordings before the set was frozen.",
+        "- The owner did not grade the Arabic answers: no generator reached the intent target in any style, so "
+        "a human grade could not change the decision, and the guidance Kazma keeps uses wording the owner "
+        "already reviewed.",
+        "",
+        "**Next measurement**: before topic suggestions are released, all four styles are tested on held-out "
+        "questions written by someone who has never seen the examples.",
+        "",
+        f"Reproduce: download [{package['asset']}]({package['url']}) (SHA-256 `{package['sha256']}`), unzip "
+        "it, and in its folder run `python -IB runner/summarize.py` and `python -IB results/rebuild.py` "
+        f"(Python {package['python']}, nothing to install): they score the recorded trials again and rebuild "
+        "every table. Running the models afresh needs the model files its `MODELS.md` lists.",
+        "",
+    ]
+
+
 def render() -> str:
     memory = _result(MEMORY)
     knowledge = _result(KNOWLEDGE)
     fidelity = _result(FIDELITY)
+    guide = _guide(json.loads(GUIDE.read_text(encoding="utf-8"))) if GUIDE.is_file() else []
     lines = [
         "---",
         "title: Benchmarks",
@@ -1952,7 +2097,10 @@ def render() -> str:
         "How well Kazma remembers, finds and reads, measured on versioned datasets kept in its repository and "
         "held by its tests: a change that makes a number worse fails the build. This page is written from those "
         "results (`scripts/benchmarks_page.py`), so it says what the code does today. Every dataset, script and "
-        "result file is in the repository; the commands under each table reproduce it.",
+        "result file is in the repository; the commands under each table reproduce it."
+        + (" One study is the exception: [a small local model as a setup guide](#guide-small-models) was "
+           "measured once, outside the tests, and its data and scripts are a download of their own."
+           if guide else ""),
         "",
         "The datasets are Kazma's own, built for these questions in English, Arabic and both; the memory and "
         "Knowledge datasets each keep a second set of questions apart from tuning. They are not a public "
@@ -1962,7 +2110,7 @@ def render() -> str:
     ]
     lines += _weakest_now(LONGMEMEVAL)
     lines += (_memory(memory) + _ordinary_turn(PRODUCT_MEASURES) + _longmemeval(LONGMEMEVAL) + _recall_fixes()
-              + _knowledge(knowledge) + _fidelity(fidelity))
+              + _knowledge(knowledge) + _fidelity(fidelity) + guide)
     return "\n".join(lines).rstrip() + "\n"
 
 

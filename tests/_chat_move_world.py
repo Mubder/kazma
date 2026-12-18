@@ -132,6 +132,7 @@ def world(monkeypatch, tmp_path, request):
     from kazma_gateway.stores.checkpoint import create_checkpoint_manager
     from kazma_ui import dashboard
     from kazma_ui.chat_move import create_chat_move_router
+    from kazma_ui.settle_card_api import create_settle_card_router
     from kazma_ui.sse_chat import create_sse_chat_router
 
     monkeypatch.setattr(scope, "_enforced", True)
@@ -175,6 +176,7 @@ def world(monkeypatch, tmp_path, request):
         app.include_router(create_sse_chat_router(graph_getter=lambda: held["graph"]))
         app.include_router(create_chat_move_router(graph_getter=lambda: held["graph"],
                                                    checkpoints_getter=lambda: held["manager"]))
+        app.include_router(create_settle_card_router())
         app.include_router(dashboard.router)
         try:
             with TestClient(app, backend_options={"loop_factory": asyncio.SelectorEventLoop}) as client:

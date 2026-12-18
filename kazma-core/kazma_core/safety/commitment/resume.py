@@ -147,11 +147,25 @@ def build_resume_command(
         return Command(resume=_keyed(value, interrupt_id))
 
     # security (default)
+    effect = payload.get("effect_card") if isinstance(payload.get("effect_card"), dict) else None
+    if effect is not None and semantic_option in (effect.get("answers") or ()):
+        # A repeat card's answer from a chat app's option button: "again" is
+        # its approve, the others its no (graph_tool_worker._repeat_answer).
+        approved = semantic_option == "again"
+        extra = {**(extra or {}), "effect_answer": semantic_option}
     rv: dict[str, Any] = {"approved": bool(approved), "reason": reason, "scope": scope}
     if approved_ids:
         rv["approved_ids"] = list(approved_ids)
     if extra:
         rv.update(extra)
+    # The receipts a repeat card asked about, from the card itself: the
+    # answer is recorded on those and no others (effect_journal.repeat_of).
+    rv.pop("effect_card", None)
+    if effect is not None and isinstance(effect.get("calls"), dict):
+        rv["effect_card"] = {"calls": {str(c): [str(r) for r in (rs or ())]
+                                       for c, rs in effect["calls"].items()}}
+    else:
+        rv.pop("effect_answer", None)
     # What a forget by text's card showed (its fingerprint, by call): the
     # pending card's own, and only those the approving surface says it
     # rendered (*shown_forget*: card_notes.forget_shown) -- never from the

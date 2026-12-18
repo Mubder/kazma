@@ -223,6 +223,9 @@ TABLE_RULES: dict[tuple[str, str], TableRule] = {
         "button tokens and what each stands for: an action and an approval's or a task's id, no words; "
         "each is gone a day after it was made"),
     ("vault.db", "vault_meta"): _keep("the vault's own salt and version"),
+    # A repeat card's answers carry the space of the receipts they answer
+    # (effect_journal.record_answer): a space's count, export and erase take them.
+    ("tool_effects.db", "tool_effect_answers"): TableRule("column", column="space"),
 }
 
 #: Stores this module reaches through their own code, not by table.

@@ -214,8 +214,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Document Intelligence engines",
     },
     "packages.extra.durable.desc": {
-        "ar": "إرسال السرب عبر Temporal (استئناف بعد الانهيار). يحتاج KAZMA_TEMPORAL_HOST. الافتراضي داخل العملية.",
-        "en": "Temporal-wrapped swarm dispatch (crash-resume). Needs KAZMA_TEMPORAL_HOST. Default is in-process.",
+        "ar": "تشغيل السرب عبر Temporal: لكل تشغيل هوية وسجل دائمان، والتشغيل الذي انهار يُسجَّل بنتيجة غير "
+              "معروفة ولا يُعاد تشغيله أبداً. يحتاج KAZMA_TEMPORAL_HOST. الافتراضي داخل العملية.",
+        "en": "Temporal-wrapped swarm runs: each run gets a durable identity and history, and a crashed run is "
+              "recorded as an unknown outcome, never run again. Needs KAZMA_TEMPORAL_HOST. Default is in-process.",
     },
     "packages.extra.durable.title": {
         "ar": "سرب Temporal الدائم",

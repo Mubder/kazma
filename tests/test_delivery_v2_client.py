@@ -337,7 +337,7 @@ class TestV2ArchitecturePresent:
         Error, and refresh showed a different transcript.
         """
         src = _CHAT_JS.read_text(encoding="utf-8")
-        approve = src.split("function submitApproval(action, scope)", 1)[1].split(
+        approve = src.split("function submitApproval(action, scope, effectAnswer)", 1)[1].split(
             "var onceBtn", 1
         )[0]
         assert "_sseEpoch++" not in approve
@@ -1169,14 +1169,14 @@ class TestHitlResumeKeepsWorkbench:
         src = _CHAT_JS.read_text(encoding="utf-8")
         # security card + semantic-choice card both resume the open turn
         assert src.count("beginTurn({ resume: true })") >= 2
-        approve = src.split("function submitApproval(action, scope)", 1)[1][:2000]
+        approve = src.split("function submitApproval(action, scope, effectAnswer)", 1)[1][:2000]
         assert "beginTurn({ resume: true })" in approve
         assert "beginTurn();" not in approve
 
     def test_approve_is_json_command_not_a_second_sse(self):
         """Approve must not open a second graph SSE (2026-09-01 dual-tail)."""
         src = _CHAT_JS.read_text(encoding="utf-8")
-        approve = src.split("function submitApproval(action, scope)", 1)[1]
+        approve = src.split("function submitApproval(action, scope, effectAnswer)", 1)[1]
         approve = approve.split("var onceBtn", 1)[0]
         assert "fetch(approvalUrl" in approve
         assert "sseFn" not in approve

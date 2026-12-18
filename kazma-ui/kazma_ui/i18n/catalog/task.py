@@ -140,6 +140,48 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "If it did not happen and you still want it, ask me again.",
         "ar": "إن لم يتم وما زلت تريده، فاطلبه مني مرة أخرى.",
     },
+    # An action outside Kazma whose outcome is unknown is not run again until
+    # the person answers the card that asks when it is called again
+    # (effect_journal.repeat_of): the card's three answers, as its buttons say
+    # them (chat.hitl_effect_*).
+    "task.unknown_outcome.card_asks": {
+        "en": "I will not try it again by myself. If it is asked for again, a card asks you first: "
+              "Send it again, It went out, or Skip.",
+        "ar": "لن أحاول تنفيذه مرة أخرى من تلقاء نفسي. إن طُلب مرة أخرى، فستسألك بطاقة أولًا: "
+              "«أرسله مرة أخرى» أو «تم إرساله» أو «تخطَّ».",
+    },
+    # A repeat card's answer that ran nothing, by its real cause
+    # (graph_tool_worker._answer_not_taken; the review-6 findings L2, L3).
+    "task.repeat_answer.not_yours": {
+        "en": "Not run: the answer to the card about {tool} did not come from the person whose request it is "
+              "or from this space's owner, so it was not taken. Nothing was done.",
+        "ar": "لم يُنفَّذ: الإجابة عن البطاقة الخاصة بـ {tool} لم تأتِ من صاحب الطلب ولا من مالك هذه المساحة، "
+              "فلم تُعتمد. لم يُنفَّذ شيء.",
+    },
+    "task.repeat_answer.unread": {
+        "en": "Not run: the answer to the card about {tool} could not be checked or kept just now. Nothing was "
+              "done; if it is asked for again, the card asks again.",
+        "ar": "لم يُنفَّذ: تعذّر الآن التحقق من الإجابة عن البطاقة الخاصة بـ {tool} أو حفظها. لم يُنفَّذ شيء، "
+              "وإن طُلب مرة أخرى فستسأل البطاقة من جديد.",
+    },
+    # What Continue answers for a turn a restart cut whose chat or turn was
+    # forgotten since (kazma_ui.turn_resume; the review-6 finding L1), in the
+    # language of the cut turn's message.
+    "task.cut_turn_forgotten": {
+        "en": "This chat was forgotten after a restart cut its turn off, so the turn was closed: nothing of it "
+              "runs again.",
+        "ar": "نُسيت هذه المحادثة بعد أن قطعت إعادة التشغيل دورها، فأُغلق الدور: لن يُعاد تشغيل شيء منه.",
+    },
+    "task.cut_turn_forget_unread": {
+        "en": "Whether this chat was forgotten could not be read right now; try again.",
+        "ar": "تعذّرت الآن قراءة ما إذا كانت هذه المحادثة قد نُسيت؛ حاول مرة أخرى.",
+    },
+    "task.repeat_answer.forgotten": {
+        "en": "Not run: the person chose on its card not to run {tool}. What the card asked about was forgotten "
+              "while it waited, so the answer is kept for this request alone. Nothing was done.",
+        "ar": "لم يُنفَّذ: اختار صاحب الطلب في البطاقة ألّا يُنفَّذ {tool}. ونُسي ما كانت البطاقة تسأل عنه وهي "
+              "تنتظر، فحُفظت الإجابة لهذا الطلب وحده. لم يُنفَّذ شيء.",
+    },
     "task.unknown_outcome.withheld": {
         "en": "I did not start {tool}{target}: it could not be recorded safely first, so nothing was done. "
               "Ask me again in a moment.",

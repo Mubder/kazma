@@ -460,7 +460,9 @@ def register_system_routes(self: Any) -> None:
                 "priority": 3,
                 "description": _i18n(
                     "packages.extra.durable.desc",
-                    "Temporal-wrapped swarm dispatch (crash-resume). Needs KAZMA_TEMPORAL_HOST. Default is in-process.",
+                    "Temporal-wrapped swarm runs: each run gets a durable identity and history, and a crashed run "
+                    "is recorded as an unknown outcome, never run again. Needs KAZMA_TEMPORAL_HOST. "
+                    "Default is in-process.",
                 ),
                 "packages": ["temporalio"],
                 "install_cmd": 'uv pip install -e ".[durable]"   # then set KAZMA_TEMPORAL_HOST',

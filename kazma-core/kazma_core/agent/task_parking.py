@@ -65,6 +65,23 @@ _SKIP_PHRASES = frozenset({
 })
 
 
+def _effect_answer(user_text: str) -> str | None:
+    """``"retry"``, ``"done"`` or ``"skip"`` when *user_text* is one of the
+    answers to a parked task's unknown-outcome question (EN and AR), else
+    None. It moves the plan only: the action itself runs again only on the
+    person's answer to its card (``effect_journal.repeat_of``)."""
+    phrase = _answer_phrase(str(user_text or "").strip())
+    if not phrase:
+        return None
+    if phrase in _RETRY_PHRASES:
+        return "retry"
+    if phrase in _DONE_PHRASES:
+        return "done"
+    if phrase in _SKIP_PHRASES:
+        return "skip"
+    return None
+
+
 def _register_parking_notifier(notifier: _Notifier | None) -> None:
     """Register (or clear) the origin-chat notifier used when a task parks."""
     global _parking_notifier
@@ -342,10 +359,13 @@ def _park_task_effect_uncertain(
     *,
     tool_name: str = "",
     step_id: str = "",
+    unless: Any = None,
 ) -> tuple[TaskLedger | None, str]:
     """Park *thread_id*'s runtime task with ``waiting_on.kind == 'effect_uncertain'`` (§30 G).
 
     Never retries the uncertain effect. Returns ``(ledger, question_text)``.
+    *unless*: asked inside the plan's write; False writes nothing (a turn
+    started on the thread meanwhile: ``task_liveness.watching``).
     """
     if not thread_id:
         return None, ""
@@ -364,8 +384,9 @@ def _park_task_effect_uncertain(
         "step_id": str(step_id or ""),
     }
     led.touch()
-    if not store.save(led):
-        logger.warning("[tasks] task changed before the uncertain operation could be parked")
+    if not store.save(led, unless=unless):
+        logger.warning("[tasks] task changed (or a turn started on it) before the uncertain operation "
+                       "could be parked")
         return None, ""
     from kazma_core.agent.plan_card import notify_plan
 
@@ -393,17 +414,7 @@ def _apply_effect_uncertain_answer(ledger: TaskLedger, user_text: str, *,
 
     if another_persons_task(ledger, caller):
         return None
-    text = str(user_text or "").strip()
-    if not text:
-        return None
-    decision: str | None = None
-    phrase = _answer_phrase(text)
-    if phrase in _RETRY_PHRASES:
-        decision = "retry"
-    elif phrase in _DONE_PHRASES:
-        decision = "done"
-    elif phrase in _SKIP_PHRASES:
-        decision = "skip"
+    decision = _effect_answer(user_text)
     if decision is None:
         return None
 
@@ -435,8 +446,7 @@ def _apply_effect_uncertain_answer(ledger: TaskLedger, user_text: str, *,
                     nxt.status = "running"
                     break
         elif decision == "skip":
-            target_step.status = "blocked"
-            target_step.blocked_reason = "Skipped by user after uncertain effect."
+            ledger.settle_step(target_step, "Skipped by user after uncertain effect.")
             for nxt in ledger.steps:
                 if nxt.status == "pending":
                     nxt.status = "running"

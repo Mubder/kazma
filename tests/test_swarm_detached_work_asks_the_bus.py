@@ -77,6 +77,10 @@ def world(monkeypatch, tmp_path):
     from kazma_core.swarm import SwarmConfig, SwarmEngine, TaskStore
     from kazma_core.swarm.worker import SwarmWorker
 
+    # Each case's own receipts: every case dispatches the same request on the
+    # same thread, and the session's shared folder would hold one case's
+    # dispatch as done for the next (effect_journal.Fence).
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path / "data"))
     bus, asked = _recording_bus(answer=False)
     monkeypatch.setattr(bus_mod, "get_message_bus", lambda: bus)
     monkeypatch.setenv("KAZMA_COMMITMENT_ENABLED", "0")

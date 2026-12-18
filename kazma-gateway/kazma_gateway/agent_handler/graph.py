@@ -2840,7 +2840,17 @@ def create_graph_handler(
                                 "was changed. Try again in a moment.",
     }
 
-    def _refusal_text(refused: Any) -> str:
+    def _refusal_text(refused: Any, msg: Any = None) -> str:
+        if refused.code == "effect_unknown":
+            # In the language of what the message says beyond `/fork <step>`
+            # -- both, Arabic first, when it says nothing more (the command
+            # and a step id are no language); its settle card is on the chat
+            # and Time Travel pages (review 7, R7-2).
+            from kazma_ui.i18n import t
+
+            said = " ".join(str(getattr(msg, "text", "") or "").split()[2:])
+            return language_lock.in_their_language(said, t("chat.fork_app_effect_unknown", "en"),
+                                                   t("chat.fork_app_effect_unknown", "ar"))
         if refused.code == "approval_pending":
             tools = ", ".join(sorted({g.get("tool") or "a tool" for g in refused.gates})) or "a tool"
             return (
@@ -2917,7 +2927,7 @@ def create_graph_handler(
                 new_thread_id=new_thread_id, owner=sender,
             )
         except RewindRefused as refused:
-            return _refusal_text(refused)
+            return _refusal_text(refused, msg)
         except SnapshotStoreError:
             return _REFUSAL_TEXT["store_unavailable"]
         except Exception as exc:

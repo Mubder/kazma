@@ -597,9 +597,9 @@ charges remain unavailable. Ordinary status polling does not query providers.
 
 **Still true:** totals are **process-local** `TraceStore` — restart resets them. Cost breaker budget is separate from durable billing. Dashboard “Circuit Breaker” is the **cost** breaker, not swarm worker breakers. Hard-refresh `/dashboard` after upgrade.
 
-### 12.5 There is no `/research` command
+### 12.5 `/research` only answers with its usage
 
-**Expected.** Use natural-language chat or `/swarm research …`. See [Web research](web-research) and [FAQ](faq).
+**Expected.** It needs a topic: `/research deep <topic>` (or `/research <topic>`) becomes a chat turn asking the same agent for a deep research report. Natural-language chat and `/swarm research …` work too. See [Web research](web-research) and [FAQ](faq).
 
 ---
 
