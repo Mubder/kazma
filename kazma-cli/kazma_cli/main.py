@@ -614,6 +614,7 @@ def _run_docs(args: list[str]) -> None:
     else:
         print(f"Unknown docs command: {subcmd}")
         print("Available: build, serve")
+        sys.exit(1)
 
 
 def _find_docs_dir() -> Path:
@@ -773,6 +774,7 @@ def _run_completion(args: list[str]) -> None:
 
     print(f"Unknown completion command: {subcmd}")
     print("Available: bash, zsh, powershell, install")
+    sys.exit(1)
 
 
 def _run_project(args: list[str]) -> None:
@@ -815,6 +817,7 @@ def _run_project(args: list[str]) -> None:
     else:
         print(f"Unknown project command: {subcmd}")
         print("Available: init, show, validate")
+        sys.exit(1)
 
 
 def _run_gateway(args: list[str]) -> None:
