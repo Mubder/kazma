@@ -428,6 +428,10 @@ class ChatPanel(Vertical):
         if not text:
             return
         # Block input while a response is being generated
+        if text.lower() in ("/stop", "/abort", "/continue"):
+            event.input.clear()
+            self._handle_command(text)
+            return
         if self._busy:
             self.write("system", word("turn.busy"))
             return
@@ -460,9 +464,33 @@ class ChatPanel(Vertical):
         import re
         return bool(re.search(r'\bswarm\b', text, re.IGNORECASE))
 
+    async def _stop_turn(self, turn: Turn) -> None:
+        try:
+            result = await self._api("POST", "/api/chat/abort", {"session_id": turn.session})
+            if turn is self._turn:
+                if result.get("ok") and result.get("cancelled"):
+                    self.write("system", word("chat.stopped"))
+                elif result.get("ok"):
+                    self.write("system", word("stop.request"))
+                else:
+                    self.write("error", handoff("turn.recover"))
+        except Exception:
+            self.write("error", handoff("turn.recover"))
+        finally:
+            self._stopping = False
+
     def _handle_command(self, text: str) -> None:
         cmd = text.lower().split()[0]
-        if cmd == "/help":
+        if cmd in ("/stop", "/abort"):
+            turn = getattr(self, "_turn", None)
+            if not turn or turn.state not in ("open", "wait"):
+                self.write("system", word("stop.none"))
+            elif not getattr(self, "_stopping", False):
+                self._stopping = True
+                self.run_worker(self._stop_turn(turn), group="abort")
+        elif cmd == "/continue":
+            self.write("system", handoff("turn.recover"))
+        elif cmd == "/help":
             lines = ["Available commands:"]
             for c, d in self.SLASH_COMMANDS:
                 lines.append(f"  {c:<14} {d}")

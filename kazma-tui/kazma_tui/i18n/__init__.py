@@ -9,6 +9,8 @@ from textual._context import active_app
 logger = logging.getLogger(__name__)
 
 CATALOG = {
+    "stop.none": ("No active reply in this chat.", "لا يوجد رد جارٍ في هذه المحادثة."),
+    "stop.request": ("Stop requested. Check the final state in /chat.", "أُرسل طلب الإيقاف. تحقّق من الحالة النهائية في /chat."),
     "session.new": ("Started a new chat. The old chat is unchanged.", "بدأت محادثة جديدة. لم تتغيّر المحادثة السابقة."),
     "session.none": ("No chat selected.", "لم تُحدّد محادثة."),
     "session.list": ("Choose a chat with /session and its ID.", "اختر محادثة باستخدام /session ومعرّفها."),
