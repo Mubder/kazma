@@ -610,6 +610,7 @@ class KnowledgeIndex:
         admit: bool = True,
         sequence: int = 0,
         minimum_sequence: int = 0,
+        restore_publication: str = "",
         generation: str | None = None,
         vectors: bool = True,
         space_share: Any = ...,
@@ -631,6 +632,7 @@ class KnowledgeIndex:
             admit=admit,
             sequence=sequence,
             minimum_sequence=minimum_sequence,
+            restore_publication=restore_publication,
             generation=generation,
             space_share=space_share,
         )

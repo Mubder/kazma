@@ -789,9 +789,10 @@ def test_a_library_deleted_before_the_vectors_is_not_found(world, monkeypatch, r
         b.close()
 
 
-@pytest.mark.parametrize("rewind", [False, True])
-def test_latest_add_survives_two_knowledge_restores(world, monkeypatch, rewind):
-    """K1 and then K2 beside D3. The second restore exposes a silent rewind."""
+@pytest.mark.parametrize("history", ["add_remove", "remove_add", "control_rewind"])
+def test_latest_add_survives_two_knowledge_restores(world, monkeypatch, history):
+    """Restoring K1 and K2 in either order must preserve the exact add at D3."""
+    rewind = history == "control_rewind"
     w = world
     one, two = w.run / "add.db", w.run / "remove.db"
     with closing(h._Session(w, "history")) as s:
@@ -802,7 +803,7 @@ def test_latest_add_survives_two_knowledge_restores(world, monkeypatch, rewind):
         [(latest, order)] = _recorded(s, w)
         assert order == 3
 
-    for copy in (one, two):
+    for copy in ((two, one) if history == "remove_add" else (one, two)):
         w.knowledge = copy
         with closing(h._Session(w, "restore")) as s:
             if rewind:
@@ -826,7 +827,104 @@ def test_latest_add_survives_two_knowledge_restores(world, monkeypatch, rewind):
             if rewind:
                 assert sequence == 1
             else:
-                assert (token, sequence) == (latest, order) or sequence > order
+                assert (token, sequence) == (latest, order)
+                assert _documents_then(w)[1] == order
+
+
+@pytest.mark.parametrize("last", ["documents", "knowledge"])
+@pytest.mark.parametrize("twice", [False, True])
+@pytest.mark.parametrize("renumber", [False, True])
+def test_restore_last_removal(world, monkeypatch, last, twice, renumber):
+    """A later removal at 4 still wins after repairing add 3 once or twice."""
+    w = world
+    k1, k2, k4 = (w.run / f"k{number}.db" for number in (1, 2, 4))
+    with closing(h._Session(w, "history")) as s:
+        _backup(s.store._get_conn(), k1)
+        assert _unindex(s, w) == "unindexed"
+        _backup(s.store._get_conn(), k2)
+        assert h._publish(s, w, w.target) == "indexed"
+        d3 = _documents_then(w)
+        assert _unindex(s, w) == "unindexed"
+        d4 = _documents_then(w)
+        _backup(s.store._get_conn(), k4)
+        assert (d3[1], d4[1]) == (3, 4)
+        assert s.store.document_state(**w.scope).withdrawn == 4 and not _hits(s, w)
+
+    _documents_restored(w, d3)
+    for copy in ([k1, k2] if twice else [k1]):
+        w.knowledge = copy
+        with closing(h._Session(w, "repair")) as s:
+            if renumber:
+                # Round 11 used the explicit add path for every physical rewrite.
+                publish = s.adapter.index_document_ir
+
+                def as_add(*args, _publish=publish, **kw):
+                    kw.pop("repair", None)
+                    return _publish(*args, **kw)
+
+                monkeypatch.setattr(s.adapter, "index_document_ir", as_add)
+            assert _work(_reconcile(s, w))["reindexed"] == 1
+            assert not _work(_reconcile(s, w)) and _hits(s, w) == 1
+
+    if last == "documents":
+        _documents_restored(w, d4)
+    else:
+        w.knowledge = k4
+    with closing(h._Session(w, "last")) as s:
+        first, second = _work(_reconcile(s, w)), _work(_reconcile(s, w))
+        if renumber:
+            if last == "knowledge" and not twice:
+                assert first == second == {"conflict": 1} and _recorded(s, w)
+            else:
+                assert _hits(s, w) == 1
+            return
+        assert first == ({"withdrawn": 1} if last == "documents" else {"taken_out": 1})
+        assert not second and not _hits(s, w) and not _held(s, w) and not _recorded(s, w)
+        assert s.store.document_state(**w.scope).withdrawn == s.repository.withdrawn_index_sequence(**w.scope) == 4
+
+
+@pytest.mark.parametrize("rechunk", [False, True])
+def test_empty_library_repair_preserves_decision(world, rechunk):
+    w = world
+    _first_document(w)
+    empty = w.run / "empty.db"
+    with closing(h._Session(w, "history")) as s:
+        _backup(s.store._get_conn(), empty)
+        assert h._publish(s, w, w.target) == "indexed"
+        [(original, order)] = _recorded(s, w)
+    w.knowledge = empty
+    with closing(h._Session(w, "restore")) as s:
+        if rechunk:
+            _rechunk(s)
+        assert _work(_reconcile(s, w)) == {"reindexed": 1}
+        [(token, sequence)] = _recorded(s, w)
+        assert sequence == order == _documents_then(w)[1] == 1
+        assert (token != original) == rechunk
+        assert _held(s, w) == {token} and s.store.document_state(**w.scope).sequences == {order}
+        assert not _work(_reconcile(s, w))
+        assert _unindex(s, w) == "unindexed"
+        assert s.store.document_state(**w.scope).withdrawn == 2
+
+
+def test_newer_library_add_keeps_its_order_when_rechunked(world):
+    """K holds a newer add than the restored record, with a different layout."""
+    w = world
+    with closing(h._Session(w, "history")) as s:
+        before = _documents_then(w)
+        assert _unindex(s, w) == "unindexed"
+        _rechunk(s)
+        assert h._publish(s, w, w.target) == "indexed"
+        [(latest, order)] = _recorded(s, w)
+        assert order == 3 and len(s.repository.list_document_chunks(**w.scope)) > 1
+    _documents_restored(w, before)
+    with closing(h._Session(w, "restore")) as s:
+        assert _work(_reconcile(s, w)) == {"mismatched": 1, "reindexed": 1}
+        [(token, sequence)] = _recorded(s, w)
+        assert token != latest and sequence == order
+        assert _held(s, w) == {token} and _hits(s, w) == 1
+        assert _documents_then(w)[1] == before[1] and not _work(_reconcile(s, w))
+        assert _unindex(s, w) == "unindexed"
+        assert s.store.document_state(**w.scope).withdrawn == order + 1
 
 
 @pytest.mark.parametrize("redate", [False, True])

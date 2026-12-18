@@ -96,7 +96,7 @@ from .models import (
     new_version_id,
 )
 from .policy import DocumentPolicy, policy_operation
-from .repository import DocumentAccessError, DocumentRepository
+from .repository import DocumentAccessError, DocumentRepository, IndexRecord
 from .retention import DocumentGarbageCollector
 from .service import DocumentService
 from .sniff import SniffResult
@@ -634,10 +634,14 @@ class DocumentIngestionService:
             # The publication is the document's own, in its own space
             # (Knowledge refuses a page of a library of another, S1-13), as
             # its owner's work; inside this hold (joined): what was decided
-            # above still holds. Its vectors are written once the hold is free.
+            # above still holds. Pass that same record so rewriting the
+            # text cannot turn the repair into a newer user decision.
             result = adapter.index_document_ir(
                 DocumentIR.from_dict(manifest["ir"]),
                 tenant_id=tenant, actor_id=record.owner_id, library_id=library,
+                repair=IndexRecord.of_rows(
+                    (row.version_id, row.id, row.publication, row.index_sequence) for row in still
+                ),
             )
             if not result.ok:
                 report["failed"].append({**item, "code": result.code})

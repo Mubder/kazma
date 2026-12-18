@@ -273,10 +273,13 @@ class DocumentKnowledgeAdapter:
         tenant_id: str,
         actor_id: str,
         library_id: str,
+        repair: IndexRecord | None = None,
     ) -> DocumentResult[DocumentIndexResult]:
+        """Index an explicit add, or restore the active record read by
+        reconciliation inside its still-open document hold (``repair``)."""
         with self.publication_lock(tenant_id, document.document_id):
             return self._index_document_ir(
-                document, tenant_id=tenant_id, actor_id=actor_id, library_id=library_id
+                document, tenant_id=tenant_id, actor_id=actor_id, library_id=library_id, repair=repair
             )
 
     def _index_document_ir(
@@ -286,6 +289,7 @@ class DocumentKnowledgeAdapter:
         tenant_id: str,
         actor_id: str,
         library_id: str,
+        repair: IndexRecord | None,
     ) -> DocumentResult[DocumentIndexResult]:
         try:
             if self.store.get_library_for_tenant(library_id, tenant_id) is None:
@@ -312,7 +316,7 @@ class DocumentKnowledgeAdapter:
             try:
                 with self.holding(tenant_id, document.document_id):
                     answer = self._publish_held(document, chunks, tenant_id=tenant_id, actor_id=actor_id,
-                                                library_id=library_id, pending=pending, share=share)
+                                                library_id=library_id, pending=pending, share=share, repair=repair)
                 saved = True
             finally:
                 if pending:
@@ -393,11 +397,12 @@ class DocumentKnowledgeAdapter:
             )
 
     def _publish_held(self, document: DocumentIR, chunks: list[Any], *, tenant_id: str, actor_id: str,
-                      library_id: str, pending: list[Any], share: int | None) -> DocumentResult[Any] | _Published:
+                      library_id: str, pending: list[Any], share: int | None,
+                      repair: IndexRecord | None) -> DocumentResult[Any] | _Published:
         """Inside the document's hold: the publication and its record, both
-        decided on what the stores hold now. The publication takes the next
-        place in the document's order (``next_index_sequence``, past
-        everything either store holds for it); the record is written only
+        decided on what the stores hold now. Only a user add takes a new
+        place in the document's order. A repair passes the active record
+        read by reconciliation in this hold. The record is written only
         while the library holds every chunk under the very publication it
         names, read in the record's own transaction. Once the library holds
         the publication it is in *pending*: a record that fails any other
@@ -440,14 +445,29 @@ class DocumentKnowledgeAdapter:
             library_id=library_id,
             document_id=str(document.document_id),
         )
-        sequence = self.repository.next_index_sequence(tenant_id=tenant_id, document_id=document.document_id,
-                                                       floor=held.top)
-        # A restored library may hold identical text from before a later
-        # add or removal. Only reuse a publication at least as recent as
-        # this library's record, including when explicitly adding it back.
-        recorded = self.repository.list_document_chunks(
-            tenant_id=tenant_id, library_id=library_id, document_id=document.document_id, include_inactive=True,
-        )
+        restore_publication = ""
+        if repair is None:
+            sequence = self.repository.next_index_sequence(
+                tenant_id=tenant_id, document_id=document.document_id, floor=held.top)
+            # An explicit re-add must also pass any recorded withdrawal.
+            recorded = self.repository.list_document_chunks(
+                tenant_id=tenant_id, library_id=library_id, document_id=document.document_id, include_inactive=True,
+            )
+            minimum = max((row.index_sequence for row in recorded), default=0)
+        else:
+            # A rewrite cannot outrank a subsequent removal on another
+            # backup. Compare active adds in this library only, never the
+            # document-wide allocation floor or the repair's wall clock.
+            minimum = repair.sequence
+            sequence = max(minimum, held.sequence)
+            # Reuse the recorded token for an exact restoration. Replacing
+            # a different live chunk set needs its own token so rollback
+            # can distinguish that provisional write from the prior record.
+            if (sequence == minimum and len(repair.publications) == 1
+                    and repair.versions == {str(document.version_id)}
+                    and repair.chunk_ids == {chunk.chunk_id for chunk in chunks}
+                    and (not previous or held.searchable == {item["id"] for item in payload})):
+                restore_publication = next(iter(repair.publications))
         publication = self.index.publish_document_version(
             tenant_id=tenant_id,
             library_id=library_id,
@@ -456,7 +476,8 @@ class DocumentKnowledgeAdapter:
             source_sha256=version.source_sha256,
             chunks=payload,
             sequence=sequence,
-            minimum_sequence=max((row.index_sequence for row in recorded), default=0),
+            minimum_sequence=minimum,
+            restore_publication=restore_publication,
             generation=held.generation,
             vectors=False,
             space_share=share,

@@ -2448,6 +2448,7 @@ class KnowledgeStore:
         admit: bool = True,
         sequence: int = 0,
         minimum_sequence: int = 0,
+        restore_publication: str = "",
         generation: str | None = None,
         space_share: int | None | EllipsisType = ...,
     ) -> dict[str, Any]:
@@ -2479,7 +2480,9 @@ class KnowledgeStore:
         every row with the latest withdrawal the library knew of
         (``withdrawn_sequence``); returned as ``sequence`` -- for a replay,
         the order of the publication held. Identical text below the Documents
-        record's *minimum_sequence* needs a fresh publication too. *generation*, when given, is the
+        record's *minimum_sequence* must be rewritten too. An exact repair
+        can supply the recorded token as *restore_publication*. Otherwise
+        a physical rewrite gets its own token. *generation*, when given, is the
         library the caller decided for: one deleted or made again since is
         refused inside the transaction (:class:`KnowledgeLibraryGone`,
         nothing written). *space_share*, when given, is the space's limit
@@ -2501,7 +2504,7 @@ class KnowledgeStore:
         else:
             share = space_share
         now = _now_iso()
-        token = uuid.uuid4().hex
+        token = restore_publication or uuid.uuid4().hex
         with self._lock:
             conn = self._get_conn()
             conn.execute("BEGIN IMMEDIATE")  # one that fails began nothing of this method's to end
