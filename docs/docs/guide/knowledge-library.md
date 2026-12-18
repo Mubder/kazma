@@ -317,7 +317,7 @@ For example, a whole-site preview of 239 pages offers **All 239 pages**. With a 
 
 Admins can set **Maximum pages per Knowledge crawl** under **Settings → Memory → Knowledge + chat memory** from 1 to 10,000. The saved `knowledge.max_pages` takes precedence over `KAZMA_KB_MAX_PAGES`. With Spaces enabled, **Settings → People** also sets **Pages per Knowledge crawl** for a space. The lower maximum applies to members. Admins can confirm **No limit** for a library. That removes the page count only. Storage, free disk space, the 4 MiB job budget, scope, robots, depth and discovery safety rules still apply.
 
-For API callers, `POST /api/kb/ingest` accepts an integer `max_pages` for site mode. A positive value is capped at admission. Zero requests admin-only **No limit**. A capped job with a saved remainder returns `pages_left`, `next_pages` and `after` from `GET /api/kb/jobs/{job_id}`. Send that exact offset to `POST /api/kb/jobs/{job_id}/resume?after=200` for a run whose first batch covered 200 pages. An old offset is refused. Omit the query for an interrupted run.
+For API callers, `POST /api/kb/ingest` accepts an integer `max_pages` for site mode. A positive value is capped at admission. Zero requests admin-only **No limit**. A capped job with a saved remainder returns `pages_left`, `next_pages` and `after` from `GET /api/kb/jobs/{job_id}`. Treat `after` as a single-use batch identifier, including when redirects produce no new pages. Send the exact value returned to `POST /api/kb/jobs/{job_id}/resume?after=200` for a run whose first batch covered 200 pages. A used identifier is refused. Omit the query for an interrupted run.
 
 ### Measured: the recorded corpus and the daily check
 

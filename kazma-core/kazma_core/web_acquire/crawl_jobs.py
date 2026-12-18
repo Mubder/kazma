@@ -415,7 +415,7 @@ def _valid_optional_fields(row):
     if any(key in row and type(row[key]) is not bool for key in ('metadata_limited', 'sitemap_limited', 'page_capped', 'auto_resumed')):
         return False
     if any(key in row and (type(row[key]) is not int or row[key] < 0)
-           for key in ('excluded', 'removed', 'query_variants_skipped', 'retries_used')):
+           for key in ('excluded', 'removed', 'query_variants_skipped', 'retries_used', 'batch_id', 'continued_after')):
         return False
     if 'refusal_streak' in row:
         from kazma_core.web_acquire.page_outcome import valid_streak
@@ -722,7 +722,11 @@ def next_pages(row):
             or not row.get('remainder') or not row.get('page_capped')):
         return {}
     left = row['pages_left']
-    return dict(pages_left=left, next_pages=min(left, row['policy']['max_pages']), after=len(row['pages']))
+    # Old rows used a page count. Do not reissue a consumed legacy offset
+    # if all links in the last batch redirected to already stored pages.
+    legacy = max(len(row['pages']), row.get('continued_after', -1) + 1)
+    return dict(pages_left=left, next_pages=min(left, row['policy']['max_pages']),
+                after=row.get('batch_id', legacy))
 
 
 def _advance(row, after):
@@ -733,7 +737,10 @@ def _advance(row, after):
     if (not isinstance(urls, list) or any(not isinstance(url, str) or len(url) > 8192 for url in urls)
             or not isinstance(queue, list) or not isinstance(known, list)):
         raise _storage_error()
-    row.update(page_capped=False, progress={}, continued_after=after)
+    # Consume the token together with the queue under the admission CAS.
+    # An empty walk must advance it just as far as a full batch would.
+    row.update(page_capped=False, progress={}, continued_after=after,
+               batch_id=after + max(1, row['policy']['max_pages']))
     if queue:
         # Continue the walk from its pending nodes. Keep visited identities
         # (including failures) but give this batch its own visit allowance.
@@ -769,6 +776,7 @@ def _save_tail(row, urls):
         if any(not isinstance(url, str) or len(url) > 8192 for url in urls):
             raise AcquisitionError(FetchErrorCode.LIMIT, 'Crawl tail exceeds its URL budget.')
         known = state['known'] if queue else []
+        row.setdefault('batch_id', len(row['pages']))
         row.update(page_capped=True, pages_left=len(urls) + len(queue), remainder=_pack_list([urls, queue, known]))
 
 

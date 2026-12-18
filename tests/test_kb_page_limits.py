@@ -411,3 +411,33 @@ def test_window_budget_is_independent_of_compressibility(journal, monkeypatch):
         assert [p["url"] for p in job.read()["pages"]] == urls
     finally:
         job.finish("interrupted")
+
+
+def test_a_redirect_only_batch_consumes_its_identifier(site, monkeypatch):
+    site["sitemap"].clear()
+    walked = []
+    alias, later, last = [DOCS + part for part in ("alias", "later", "last")]
+
+    async def fetch(url, **kwargs):
+        if kwargs["purpose"] == "kb_discovery":
+            walked.append(url)
+        return FetchResult(ok=True, url=url, final_url=DOCS if url == alias else url,
+                           text=f"# {url} " + "article " * 60, http_status=200,
+                           links=(alias, later, last) if url == DOCS else (), links_complete=True)
+
+    monkeypatch.setattr(ki, "_bfs_discover", _real_walk)
+    monkeypatch.setattr(ki, "_web_fetch_text", fetch)
+    monkeypatch.setattr(ki, "_pw_browser_scope", contextlib.nullcontext)
+    with _client() as client:
+        first = _complete(client, _post(client, 1))
+        path = f"/api/kb/jobs/{first['job_id']}/resume"
+        old = crawl_jobs.next_pages(first)["after"]
+        second = _complete(client, client.post(path, params={"after": old}))
+        assert second["pages"] == first["pages"]
+        new = crawl_jobs.next_pages(second)["after"]
+        assert new > old
+        assert client.post(path, params={"after": old}).status_code == 409
+        assert walked == [DOCS, alias]
+        third = _complete(client, client.post(path, params={"after": new}))
+        assert walked == [DOCS, alias, later]
+        assert crawl_jobs.next_pages(third)["after"] > new
