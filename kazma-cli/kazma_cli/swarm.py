@@ -14,6 +14,8 @@ from typing import Any
 
 import httpx
 from rich.console import Console
+from rich.markup import escape
+from rich.text import Text
 from rich.table import Table
 
 from kazma_cli.gateway import (
@@ -375,16 +377,27 @@ async def _do_dispatch(
 
     status = data.get("status")
     if status == "ok":
-        console.print(f"[green]Task dispatched[/green] to {', '.join(data.get('dispatched', workers))}")
+        outcome = data.get("result_status")
+        failed = outcome in {"failed", "error", "timeout", "cancelled", "aborted", "rejected"}
+        if outcome and outcome != "success":
+            from kazma_ui.i18n import current_language, t
+
+            console.print(t("swarm.status", current_language()), outcome, markup=False)
+        if failed:
+            console.print(data.get("error") or data.get("message") or outcome, style="red", markup=False)
+        else:
+            console.print(f"[green]Task dispatched[/green] to {escape(', '.join(data.get('dispatched', workers)))}")
         task_id = data.get("task_id")
         if task_id:
-            console.print(f"Task ID: [cyan]{task_id}[/cyan]")
+            console.print(f"Task ID: [cyan]{escape(str(task_id))}[/cyan]")
         results = data.get("results", []) or []
         for result in results:
             _print_worker_result(result)
         aggregated = data.get("aggregated_output")
         if aggregated:
-            console.print(f"\n[bold]Aggregated output:[/bold]\n{aggregated}")
+            _print_aggregate(aggregated)
+        if failed:
+            return 1
     elif status == "warning":
         console.print(f"[yellow]Warning:[/yellow] {data.get('message', '')}")
         missing = data.get("missing", []) or []
@@ -434,7 +447,7 @@ async def cmd_history(base_url: str, flags: dict[str, str]) -> int:
             str(task.get("type", "?")),
             str(task.get("status", "?")),
             ", ".join(task.get("workers", []) or []),
-            str(task.get("prompt", ""))[:60],
+            Text(str(task.get("prompt", ""))[:60]),
         )
 
     console.print(table)
@@ -466,9 +479,9 @@ async def cmd_task(base_url: str, positionals: list[str]) -> int:
     console.print(f"Type:    {task.get('type', '?')}")
     console.print(f"Status:  {task.get('status', '?')}")
     console.print(f"Workers: {', '.join(task.get('workers', []) or [])}")
-    console.print(f"Prompt:  {task.get('prompt', '')}")
+    console.print(f"Prompt:  {task.get('prompt', '')}", markup=False, emoji=False)
     if task.get("aggregated_output"):
-        console.print(f"\n[bold]Aggregated output:[/bold]\n{task['aggregated_output']}")
+        _print_aggregate(task["aggregated_output"])
     results = task.get("worker_results", []) or []
     for result in results:
         _print_worker_result(result)
@@ -693,17 +706,22 @@ def _print_worker_table(workers: list[dict[str, Any]], title: str) -> None:
     console.print(table)
 
 
+def _print_aggregate(output: str) -> None:
+    console.print("\n[bold]Aggregated output:[/bold]")
+    console.print(Text(output))
+
+
 def _print_worker_result(result: dict[str, Any]) -> None:
     """Print a single worker result dict from a dispatch response."""
     name = result.get("worker", "?")
     status = result.get("status", "?")
     output = result.get("output", "")
     error = result.get("error", "")
-    console.print(f"\n[bold cyan]{name}[/bold cyan] [{status}]")
+    console.print(Text.assemble(("\n" + str(name), "bold cyan"), f" [{status}]"))
     if output:
-        console.print(output)
+        console.print(Text(str(output)))
     if error:
-        console.print(f"[red]error:[/red] {error}")
+        console.print(Text.assemble(("error: ", "red"), str(error)))
 
 
 def print_help() -> None:

@@ -103,8 +103,6 @@ memory:
     use_llm: true
     min_user_chars: 24
     every_n_turns: 1
-    skip_adapter_if_auto_stored: true
-    skip_llm_if_auto_stored: true
     skip_llm_in_demo: true
   embedding:
     provider: local
@@ -119,9 +117,6 @@ git:
     enabled: false
     name: Kazma Agent
     email: 305657551+kazma-agent[bot]@users.noreply.github.com
-skills:
-  path: kazma-skills/manifests/
-  auto_discover: true
 connectors:
   telegram:
     enabled: true

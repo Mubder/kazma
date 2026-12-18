@@ -3064,7 +3064,7 @@
               <template x-for="name in spaceLimitNames" :key="'default-' + name">
                 <div style="flex:1;min-width:120px">
                   <label class="form-label" :for="'space-limits-default-' + name" x-text="spaceLimitLabel(name)"></label>
-                  <input type="number" min="1" step="1" class="form-input" :id="'space-limits-default-' + name" x-model="spaceLimitsDraft[name]">
+                  <input type="number" :min="_isBytes(name) ? 1 / 1048576 : 1" :step="_isBytes(name) ? 'any' : 1" class="form-input" :id="'space-limits-default-' + name" x-model="spaceLimitsDraft[name]">
                 </div>
               </template>
               <button class="btn btn-primary" type="button" id="space-limits-default-save" @click="saveLimitsForSpaces()">{{ t('settings.people_limit_save') }}</button>
@@ -3089,7 +3089,7 @@
                   <div x-show="spaceLimitEditing === s.id" x-cloak :data-space-limits-editor="s.id">
                     <div style="display:flex;gap:8px;flex-wrap:wrap;padding:10px 12px;">
                       <template x-for="name in spaceLimitNames" :key="s.id + ':edit:' + name">
-                        <input type="number" min="1" step="1" class="form-input" style="flex:1;min-width:110px"
+                        <input type="number" :min="_isBytes(name) ? 1 / 1048576 : 1" :step="_isBytes(name) ? 'any' : 1" class="form-input" style="flex:1;min-width:110px"
                                x-model="spaceLimitDraftOne[name]" :data-space-limit-input="name"
                                :placeholder="_spaceDraft(s.limits || {})[name]"
                                :aria-label="window.t('settings.people_space_limit_of', {limit: spaceLimitLabel(name), name: s.name || window.t('settings.people_owner')})">

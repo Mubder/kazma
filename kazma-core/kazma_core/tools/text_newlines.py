@@ -24,10 +24,14 @@ __all__ = ["existing_newline", "in_newline_style", "newline_of", "read_exact"]
 _SNIFF_BYTES = 65536
 
 
+def _majority(crlf: int, breaks: int) -> str:
+    """Keep the existing CRLF tie-break, including in the byte probe."""
+    return "\r\n" if crlf and crlf * 2 >= breaks else "\n"
+
+
 def newline_of(text: str) -> str:
     """``"\\r\\n"`` when most of *text*'s line breaks are CRLF, else ``"\\n"``."""
-    crlf = text.count("\r\n")
-    return "\r\n" if crlf and crlf >= max(1, text.count("\n") // 2) else "\n"
+    return _majority(text.count("\r\n"), text.count("\n"))
 
 
 def existing_newline(path: Path) -> str | None:
@@ -39,8 +43,7 @@ def existing_newline(path: Path) -> str | None:
         return None
     if b"\n" not in head:
         return None
-    crlf = head.count(b"\r\n")
-    return "\r\n" if crlf and crlf >= max(1, head.count(b"\n") // 2) else "\n"
+    return _majority(head.count(b"\r\n"), head.count(b"\n"))
 
 
 def in_newline_style(text: str, newline: str) -> str:

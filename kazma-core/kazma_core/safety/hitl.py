@@ -164,6 +164,8 @@ TOOL_TIERS: dict[str, str] = {
     # to Telegram/Discord/Slack, which is an outbound side effect.)
     "memory_store": "write",
     # Danger — require HITL approval
+    # Keep code_exec, run_tests and git_push_pull classified for historical
+    # calls only. No built-in registers them. See side_effects._PROF.
     "file_write": "danger",
     "file_apply_patch": "danger",
     "file_apply_patch_set": "danger",

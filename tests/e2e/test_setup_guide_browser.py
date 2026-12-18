@@ -26,6 +26,7 @@ from tempfile import TemporaryDirectory
 import pytest
 
 from tests._no_models import background_memory_contained
+from tests.e2e._unified_turn_harness import isolated_browser_config
 
 pytest.importorskip("playwright")
 pytest.importorskip("uvicorn")
@@ -107,11 +108,16 @@ def fresh_kazma(monkeypatch):
     threading.Thread(target=fake.serve_forever, daemon=True).start()
     monkeypatch.setitem(PROVIDER_PRESETS["ollama"], "base_url", f"http://127.0.0.1:{fake.server_port}/v1")
 
-    with TemporaryDirectory() as tmp, background_memory_contained():
-        store = ConfigStore(db_path=os.path.join(tmp, "settings.db"))
+    with (
+        TemporaryDirectory() as tmp,
+        background_memory_contained(),
+        isolated_browser_config(tmp) as config_path,
+    ):
+        store = ConfigStore(db_path=os.path.join(tmp, "settings.db"), yaml_path=config_path)
         set_config_store(store)
         port = _free_port()
-        server = uvicorn.Server(uvicorn.Config(create_app(), host="127.0.0.1", port=port, log_level="warning"))
+        app = create_app(config_path=config_path)
+        server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
         thread = threading.Thread(target=server.run, daemon=True)
         thread.start()
         base = f"http://127.0.0.1:{port}"
