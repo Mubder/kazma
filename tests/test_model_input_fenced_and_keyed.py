@@ -765,7 +765,8 @@ def test_a_source_cut_to_the_budget_keeps_its_closing_fence(research, tmp_path, 
     (tmp_path / "research" / "b.md").write_text("Dhows and divers. " * 1000, encoding="utf-8")
     asyncio.run(synthesize_from_digests(["research/a.md", "research/b.md"], question="Pearling?"))
     user = next(m["content"] for m in research.seen[-1] if m["role"] == "user")
-    assert "[truncated]" in user
+    # The cut says how much of the source was given (the research audit's marker).
+    assert "of 17999 characters given]" in user
     # The question, and the two sources (the second cut to the budget).
     assert user.count("--- BEGIN OBSERVATION ---") == user.count("--- END OBSERVATION ---") == 3, user
     assert user.count("</kazma:data>") == 3
