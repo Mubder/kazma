@@ -11,6 +11,7 @@
 - Increment `keyword_purge_due` transactionally per deletion batch. Clear only unchanged counters. Finish pending purges on open, repair and empty deletes (`tests/test_knowledge_store.py`).
 - Check complete leaf words excluding live terms via `knowledge_soak._segment_residue`. Treat missing or mismatched vector store IDs as unknown coverage (`chroma_local.vector_store_id`, `tests/test_knowledge_vectors.py`).
 - Delete through `knowledge_lifecycle.delete_library`. Return 409 during crawls. Unindex Documents first, then clear vectors, chunks and bundled fetched pages (`tests/test_knowledge_publication.py`).
+- Write document rows inside the document's hold with `index_sequence`; record only the publication `held_chunk_ids(publication=)` holds; a gone library answers `library_not_found` (`tests/test_knowledge_one_owner_per_document.py`).
 - Replace prior notes at iteration zero. Inject once off-loop through supervisor `_knowledge_inject_for_turn`, never transports. Record exact chunks even with recall suppressed (`tests/test_knowledge_model_boundary.py`).
 - Fence page text first, leaving scaffolding, footer and citation guidance outside in `knowledge_search` and `KnowledgeInject.block`. Give federated stores independent budgets (`tests/test_knowledge_model_boundary.py`).
 - Enforce HTTP(S) through `validate_web_url` on every write. Render via `safeHref` (`tests/test_kb_api_contract.py`).
