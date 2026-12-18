@@ -233,3 +233,47 @@ def test_link_walk_continues_without_revisiting_the_seed(site, monkeypatch):
             job = _complete(client, client.post(f"/api/kb/jobs/{job['job_id']}/resume?after={offset}"))
         assert len(set(walked)) == len(walked) == 7
         assert site["fetched"] == walked
+
+
+@pytest.mark.parametrize("limit,expected", [(239, 239), (200, 200), (500, 239), (1000, 239), (0, 239)])
+def test_english_docs_survive_an_arabic_first_sitemap(site, limit, expected, monkeypatch):
+    from kazma_ui import auth
+
+    monkeypatch.setattr(auth, "admin_decision", lambda request: "ok")
+    english = [SEED + "docs/" + name for name in
+               ["what-is-kazma", "x-auto-reply", "features", "faq"] + [str(n) for n in range(115)]]
+    arabic = [url.replace("/docs/", "/ar/docs/") for url in english]
+    site["sitemap"] = arabic + english
+    # Negative control: sitemap order alone drops the last English articles.
+    assert not set(english) <= set(([SEED] + site["sitemap"])[:200])
+    with _client() as client:
+        row = _complete(client, client.post("/api/kb/ingest", json={
+            "library_id": "docs", "url": SEED, "mode": "site", "scope": "site", "max_pages": limit}))
+        assert row["fetched"] == expected
+        assert row.get("pages_left", 0) == 239 - expected
+        assert site["fetched"] == ([SEED] + english + arabic)[:expected]
+        assert sum(site["store"].holds_page("docs", url) for url in [SEED] + english + arabic) == expected
+        assert all(site["store"].holds_page("docs", url) for url in english)
+
+
+def test_section_and_locale_are_stable():
+    seed = SEED + "ar/docs/intro"
+    pages = [SEED + path for path in ("docs/a", "ar/blog", "fr/docs", "ar/docs/z", "ar/docs/a")]
+    assert ki._order_urls_seed_first(seed, pages + pages) == [seed, pages[3], pages[4], pages[1], pages[0], pages[2]]
+    assert ki._order_urls_seed_first(SEED, [SEED + "pt-BR/a", SEED + "guide"]) == [
+        SEED, SEED + "guide", SEED + "pt-BR/a"]
+
+
+@pytest.mark.asyncio
+async def test_link_walk_prioritizes_the_seed_language_before_the_work_cap(monkeypatch):
+    seed = SEED + "ar/"
+    target = seed + "docs"
+
+    async def fetch(url, **kwargs):
+        links = [SEED + "docs/" + str(n) for n in range(12)] + [target] if url == seed else []
+        return FetchResult(ok=True, url=url, links=tuple(links), links_complete=True)
+
+    monkeypatch.setattr(ki, "_web_fetch_text", fetch)
+    monkeypatch.setattr(ki, "_kb_max_pages", lambda: 2)
+    monkeypatch.setattr(ki, "_pw_browser_scope", contextlib.nullcontext)
+    assert await ki._bfs_discover(seed, "domain") == [seed, target]

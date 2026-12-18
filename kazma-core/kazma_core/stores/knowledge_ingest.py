@@ -371,6 +371,27 @@ async def _llms_txt_discover(seed: str) -> list[str]:
     return found
 
 
+def _page_priority(seed: str):
+    """Stable tiers within a site's scope, with an unprefixed language of its own."""
+    def locale(path):
+        first = path.lstrip("/").partition("/")[0]
+        return first.lower() if re.fullmatch(r"[a-zA-Z]{2}(?:[-_][A-Za-z]{2,4})?", first) else ""
+
+    prefix = _seed_prefix(seed)
+    language = locale(urlparse(seed).path)
+    canonical = _canonical_page_url(seed)
+
+    def rank(url):
+        if url == canonical:
+            return 0
+        path = urlparse(url).path
+        if locale(path) != language:
+            return 3
+        return 1 if path.startswith(prefix) else 2
+
+    return rank
+
+
 def _order_urls_seed_first(seed: str, urls: list[str]) -> list[str]:
     """De-dupe by canonical form (seed first). Entries are canonical URLs."""
     seen: set[str] = set()
@@ -383,7 +404,7 @@ def _order_urls_seed_first(seed: str, urls: list[str]) -> list[str]:
             continue
         seen.add(key)
         ordered.append(key)
-    return ordered
+    return sorted(ordered, key=_page_priority(seed))
 
 
 def _is_sparse_discovery(seed: str, urls: list[str], *, min_others: int = 3) -> bool:
@@ -1069,9 +1090,15 @@ async def _bfs_discover(
         queue = deque((url, depth) for url, depth in state['queue'])
         queued, ordered = dict.fromkeys(state['known']), list(state['ordered'])
         visited, limited = state['visited'], state['limited']
+    rank = _page_priority(seed)
+    tiers = [deque() for _ in range(4)]
+    for node in queue:
+        tiers[rank(node[0])].append(node)
+
     async def persist(inflight=None):
         if checkpoint is not None:
-            await crawl_jobs.call(checkpoint.discovery, dict(stage='bfs', queue=[list(node) for node in queue],
+            await crawl_jobs.call(checkpoint.discovery, dict(stage='bfs',
+                queue=[list(node) for tier in tiers for node in tier],
                 known=list(queued), ordered=ordered, extra=(state or {}).get('extra', []),
                 ambiguous=(state or {}).get('ambiguous', []), inflight=inflight, visited=visited, limited=limited))
     checker = lambda target: _in_scope(seed, target, scope_mode)
@@ -1081,8 +1108,8 @@ async def _bfs_discover(
     for known in sorted(queued):
         variants.count(known)
     async with _pw_browser_scope():
-        while queue and (not max_pages or len(ordered) < max_pages) and (work_cap is None or visited < work_cap):
-            url, depth = queue.popleft()
+        while any(tiers) and (not max_pages or len(ordered) < max_pages) and (work_cap is None or visited < work_cap):
+            url, depth = next(tier for tier in tiers if tier).popleft()
             visited += 1
             await persist([url, depth])  # claim before acquisition; never replay an uncertain effect
             await _safe_progress(on_progress, f"link-walk depth {depth}: {url[:80]}")
@@ -1100,9 +1127,9 @@ async def _bfs_discover(
                 limited |= bool(result.links)
                 await persist()
                 continue
-            for href in result.links:
-                key = _canonical_page_url(href)
-                if not key or key in queued or _is_infra_url(href) or not checker(href):
+            candidates = (_canonical_page_url(href) for href in result.links)
+            for key in sorted(filter(None, candidates), key=rank):
+                if key in queued or _is_infra_url(key) or not checker(key):
                     continue
                 if not variants.admit(key):
                     continue
@@ -1110,8 +1137,9 @@ async def _bfs_discover(
                     limited = True
                     break
                 queued[key] = None
-                queue.append((key, depth + 1))
+                tiers[rank(key)].append((key, depth + 1))
             await persist()
+    queue = deque(node for tier in tiers for node in tier)
     if limited or queue:
         await _safe_progress(on_progress, "partial link discovery: page, depth or frontier limit reached; retained pages are not a deletion manifest")
     if queue and checkpoint is None:
