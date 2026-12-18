@@ -1413,7 +1413,7 @@ _DELETING = ".deleting"
 _PRUNED_RECORD = ".kazma-pruned"
 #: The run part of every name the writers make (``<epoch>-<12 hex>``):
 #: ``perform_document_backup`` and ``backup_pg.perform_pg_document_backup``.
-_RUN_NAME = r"\d+-[0-9a-f]{12}"
+_RUN_NAME = r"[0-9]+-[0-9a-f]{12}"
 #: An empty partial folder older than this is a removal's leftover (a
 #: writer marks its folder the moment it makes it).
 EMPTY_PARTIAL_S = 24 * 3600
@@ -1517,23 +1517,30 @@ def _remove_doomed(doomed: Path) -> None:
                        "next run: %s", doomed.name)
 
 
-def _pruned_here(entry: Path) -> bool:
+def _pruned_here(entry: Path, partial: re.Pattern[str]) -> bool:
     """Whether *entry* (``.<name>.deleting``) is a backup retention renamed
     to delete: its deletion record names it, or its own manifest does (the
     writer's: ``backup_id``). One with neither is removed only when it is
     empty (``rmdir``)."""
     if entry.is_symlink() or not entry.is_dir():
         return False
-    name = entry.name[1:-len(_DELETING)]
-    for proof, key in ((_PRUNED_RECORD, "pruned"), ("manifest.json", "backup_id")):
+    original = entry.name.removesuffix(_DELETING)
+    name = original[1:]
+
+    def matches(proof: str, key: str) -> bool:
         try:
             record = json.loads((entry / proof).read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            continue
-        if isinstance(record, dict) and record.get(key) == name:
+            return False
+        return isinstance(record, dict) and record.get(key) == name
+
+    if matches(_PRUNED_RECORD, "pruned"):
+        return True
+    if name.endswith(".partial"):
+        if partial.fullmatch(original) and _abandoned(entry):
             return True
-    if name.endswith(".partial") and _abandoned(entry):
-        return True  # a failed run's partial folder, renamed to go: its writer's mark, its run gone
+    elif matches("manifest.json", "backup_id"):
+        return True
     _remove_if_empty(entry)
     return False
 
@@ -1607,7 +1614,7 @@ def _sweep_leftovers(dest_dir: Path, prefix: str, now: float) -> None:
         return
     for entry in entries:
         try:
-            if entry.name.endswith(_DELETING) and _pruned_here(entry):
+            if entry.name.endswith(_DELETING) and _pruned_here(entry, partial):
                 _remove_doomed(entry)
             elif partial.fullmatch(entry.name):
                 if _abandoned(entry):

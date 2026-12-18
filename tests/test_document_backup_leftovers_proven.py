@@ -284,3 +284,25 @@ def test_a_writers_new_partial_folder_stays_before_its_mark_is_written(tmp_path)
     backup._sweep_leftovers(tmp_path, "document-store-", time.time())
     assert new.is_dir(), "the sweep removed a writer's partial folder before its mark was written"
     assert not old.exists()
+
+
+@pytest.mark.parametrize("prefix", ["document-pg-", "document-store-"])
+def test_dead_marker_only_proves_a_generated_partial_deletion(tmp_path, prefix):
+    from kazma_core.migration.bundle import IN_USE_MARKER
+
+    from tests.test_document_failure_matrix import _dead_writer
+
+    generated = tmp_path / f".{prefix}1700000004-abcdefabcdef.partial.deleting"
+    saved = [tmp_path / f".{prefix}{suffix}.partial.deleting"
+             for suffix in ("manual-recovery", "1700000004-abcdefabcde", "copy-1700000004-abcdefabcdef",
+                            "\u0661-abcdefabcdef")]
+    marker = json.dumps(_dead_writer())
+    for folder in [generated, *saved]:
+        folder.mkdir()
+        (folder / IN_USE_MARKER).write_text(marker, encoding="utf-8")
+        (folder / "saved").write_bytes(b"recovery copy")
+    backup._sweep_leftovers(tmp_path, prefix, time.time())
+    assert not generated.exists()
+    for folder in saved:
+        assert (folder / "saved").read_bytes() == b"recovery copy"
+        assert (folder / IN_USE_MARKER).read_text(encoding="utf-8") == marker
