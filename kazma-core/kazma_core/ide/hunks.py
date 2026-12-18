@@ -14,15 +14,18 @@ def file_diff(before: str, after: str, name: str = "file") -> str:
 
     One function for the checkpoint review (the hunks the page lists) and the
     per-hunk restore (the hunk it undoes), so an index means the same hunk in
-    both. Lines are compared without their endings.
+    both. Mark an unterminated line explicitly so reversal is lossless.
     """
-    return "\n".join(difflib.unified_diff(
-        before.splitlines(),
-        after.splitlines(),
-        fromfile="a/" + name,
-        tofile="b/" + name,
-        lineterm="",
-    ))
+    lines = difflib.unified_diff(
+        before.splitlines(keepends=True), after.splitlines(keepends=True),
+        fromfile="a/" + name, tofile="b/" + name,
+    )
+    out: list[str] = []
+    for line in lines:
+        out.append(line.removesuffix("\n").removesuffix("\r"))
+        if not line.endswith("\n"):
+            out.append(r"\ No newline at end of file")
+    return "\n".join(out)
 
 _HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
@@ -98,7 +101,7 @@ def split_hunks(diff: str) -> list[dict[str, Any]]:
         if current is None:
             continue
         if old_rem is not None and new_rem is not None:
-            if old_rem <= 0 and new_rem <= 0:
+            if old_rem <= 0 and new_rem <= 0 and line != r"\ No newline at end of file":
                 continue
             if line.startswith("-"):
                 old_rem -= 1
@@ -128,20 +131,6 @@ def apply_reverse_hunk(text: str, header: str, hunk_lines: list[str]) -> str:
     if not m:
         raise ValueError(f"bad hunk header: {header}")
     new_start, new_count = _range(m[3], m[4])
-    lines = str(text or "").splitlines()
-    old_region: list[str] = []
-    for hl in hunk_lines:
-        if not hl:
-            continue
-        tag, body = hl[0], hl[1:]
-        if tag == " ":
-            old_region.append(body)
-        elif tag == "-":
-            old_region.append(body)
-        elif tag == "+":
-            continue
-        else:
-            old_region.append(hl)
-    end = new_start + max(new_count, 0)
-    rebuilt = lines[:new_start] + old_region + lines[end:]
-    return "\n".join(rebuilt) + ("\n" if text.endswith("\n") else "")
+    lines = text.splitlines(keepends=True)
+    old_region, _ = _payload(hunk_lines)
+    return "".join(lines[:new_start] + old_region + lines[new_start + new_count:])
