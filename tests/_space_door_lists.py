@@ -40,10 +40,14 @@ MADE: dict[str, str] = {
         "own sign-in: reads the server's WAL archiver state, no row of any table",
     "kazma-core/kazma_core/documents/backup.py::promoted_versions_from_postgres":
         "own sign-in: the document backup reads every space's promoted versions, as the owner",
+    "kazma-core/kazma_core/documents/backup.py::_ready_versions_from_postgres":
+        "own sign-in: the document backup reads every space's ready versions and their records, as the owner",
     "kazma-core/kazma_core/documents/backup_pg.py::perform_pg_document_backup":
         "own sign-in: the document backup copies every space's document rows, as the owner",
     "kazma-core/kazma_core/documents/backup_pg.py::restore_pg_document_backup":
         "own sign-in: the document restore writes every space's document rows back, as the owner",
+    "kazma-core/kazma_core/documents/backup_pg.py::_restored_ready_mismatch":
+        "own sign-in: the document restore checks every space's restored ready versions, as the owner",
     "kazma-core/kazma_core/migration/exporter.py::_export_postgres_document_content":
         "own sign-in: a migration bundle carries every space's documents, as the owner",
     "kazma-core/kazma_core/migration/pg_bridge.py::_create_kazma_functions":
@@ -128,11 +132,14 @@ CHECKOUTS: dict[str, tuple[str, ...]] = {
         "PostgresDocumentJobRepository.enqueue", "PostgresDocumentJobRepository.events",
         "PostgresDocumentJobRepository.get", "PostgresDocumentJobRepository.get_by_idempotency_key",
         "PostgresDocumentJobRepository.hand_back", "PostgresDocumentJobRepository.interrupted_intake_jobs",
-        "PostgresDocumentJobRepository.latest_jobs_by_document", "PostgresDocumentJobRepository.queue_stats",
-        "PostgresDocumentJobRepository.recent_jobs", "PostgresDocumentJobRepository.record_failure",
+        "PostgresDocumentJobRepository.latest_jobs_by_document", "PostgresDocumentJobRepository.mark_unresolved",
+        "PostgresDocumentJobRepository.publication_guard", "PostgresDocumentJobRepository.queue_stats",
+        "PostgresDocumentJobRepository.ready_parse", "PostgresDocumentJobRepository.recent_jobs",
+        "PostgresDocumentJobRepository.record_failure", "PostgresDocumentJobRepository.record_publication",
         "PostgresDocumentJobRepository.recover_expired_leases", "PostgresDocumentJobRepository.release_leases",
         "PostgresDocumentJobRepository.renew_lease", "PostgresDocumentJobRepository.request_cancel",
-        "PostgresDocumentJobRepository.tenant_load", "PostgresDocumentJobRepository.transition",
+        "PostgresDocumentJobRepository.retry_successor", "PostgresDocumentJobRepository.tenant_load",
+        "PostgresDocumentJobRepository.transition", "PostgresDocumentJobRepository.unsettled_ready_jobs",
     ),
     "kazma-core/kazma_core/documents/repository_pg.py": (
         "PostgresDocumentRepository._ensure_schema", "PostgresDocumentRepository.active_index_entries",
