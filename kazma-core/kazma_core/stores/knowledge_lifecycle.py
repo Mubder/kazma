@@ -50,6 +50,17 @@ a library (the Web API, the agent's tool):
   the record asks the library inside its own transaction, serialized per
   document with the unindex's mark of it (recheck 6,
   ``documents.knowledge``).
+- **What a delete still owes is where it is kept** (the eighth re-check): a
+  delete that stopped part way -- one document's chunks taken out, its
+  Documents record not marked -- left the record behind when retried, since
+  it read only the documents the library holds searchable; it said it was
+  complete, and the record put the text into a library made again under the
+  id. Each attempt now also tells the Documents platform about every
+  document the Documents store records as searchable in the library
+  (``indexed_document_ids``), whenever the library holds or held a
+  document's row, and removes nothing until every one is marked: the
+  records themselves are the debt, read again at every retry, before or
+  after a restart.
 
 The Knowledge Library works on a single-operator install (decision D1,
 KB-S04): libraries, chunks and crawl jobs are not separated per user, so an
@@ -154,10 +165,11 @@ def delete_library(library_id: str) -> dict[str, Any]:
             # reads, until the rows are gone (KnowledgeStore.closed_to_documents).
             closed.enter_context(store.closed_to_documents(library_id, generation))
             documents = store.library_document_ids(library_id, generation=generation)
+            held = store.library_document_ids(library_id, generation=generation, taken_out=True)
         except KnowledgeLibraryGone:
             return _NOT_THIS_LIBRARY | {"documents": 0}
-        if documents:
-            told, still = _unindex_documents(store, library_id, generation, documents)
+        if held:  # it holds or held a document: the Documents platform is told
+            documents, told, still = _unindex_documents(store, library_id, generation, documents, held)
             if not still:  # another library of this id now: none of this delete's to touch
                 logger.info("[knowledge] library %s was deleted (or made again) while its delete told "
                             "the Documents platform; this delete stops", library_id)
@@ -259,11 +271,35 @@ def _forget_finished_crawls(store: Any, library_id: str) -> int | None:
         return None
 
 
-def _unindex_documents(store: Any, library_id: str, generation: str,
-                       documents: list[tuple[str, str]]) -> tuple[int, bool]:
-    """Unindex *documents* from the library through the Documents platform;
-    returns how many were unindexed, and whether the library is still the
-    one the delete read (False: the delete stops). Each unindex carries *generation* to where it
+def _with_records_left(service: Any, library_id: str, documents: list[tuple[str, str]],
+                       held: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """*documents* (the library's searchable ones) and every document the
+    Documents store (*service*) still records as searchable in the library:
+    an unindex that took the chunks out and failed to mark the record (a
+    delete that stopped part way, or one on its own) left it, and a library
+    made again under the id took the text from it at the next reconcile
+    (the eighth re-check). Asked when the library holds or held any
+    document's row (*held*, searchable or taken out) -- a record is written
+    only while the library holds the chunks, and their rows stay until the
+    library goes -- so a library of web pages alone never asks."""
+    tenant = held[0][0]  # the library's own space: every row reads it
+    known = set(documents)
+    left = {(tenant, str(document))
+            for document in service.indexed_document_ids(tenant_id=tenant, library_id=library_id)} - known
+    if left:
+        logger.info("[knowledge] library %s: %d document(s) the Documents platform still lists there without "
+                    "searchable chunks are finished with the delete", library_id, len(left))
+    return sorted(known | left)
+
+
+def _unindex_documents(store: Any, library_id: str, generation: str, documents: list[tuple[str, str]],
+                       held: list[tuple[str, str]]) -> tuple[list[tuple[str, str]], int, bool]:
+    """Unindex from the library, through the Documents platform, *documents*
+    and every one it still lists there (:func:`_with_records_left`; *held*:
+    every document the library holds a row of); returns them, how many were
+    unindexed, and whether the library is still the one the delete read
+    (False: the delete stops). Nothing is removed while the Documents
+    platform cannot answer (:class:`KnowledgeDocumentsUnavailable`). Each unindex carries *generation* to where it
     writes (``KnowledgeStore.unindex_document`` checks it inside its
     transaction): a check made before a document's lookup was no fence --
     the library deleted and made again while the lookup ran, the document
@@ -276,6 +312,7 @@ def _unindex_documents(store: Any, library_id: str, generation: str,
         from kazma_core.documents.models import DocumentId
 
         service = get_ingestion_service()
+        documents = _with_records_left(service, library_id, documents, held)
         for tenant, document in documents:
             record = service.repository.get_document(tenant_id=tenant, document_id=DocumentId(document))
             if record is None:
@@ -284,12 +321,12 @@ def _unindex_documents(store: Any, library_id: str, generation: str,
                                      library_id=library_id, library_generation=generation)
             told += 1
             if store.library_generation(library_id) != generation:
-                return told, False
+                return documents, told, False
     except Exception as exc:
         if store.library_generation(library_id) != generation:
-            return told, False  # refused for the library made again: not this delete's to tell
+            return documents, told, False  # refused for the library made again: not this delete's to tell
         raise KnowledgeDocumentsUnavailable(
             f"The library holds documents and the Documents platform could not be told: "
             f"{type(exc).__name__}"
         ) from exc
-    return told, True
+    return documents, told, True

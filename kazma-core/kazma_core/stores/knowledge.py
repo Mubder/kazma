@@ -77,6 +77,7 @@ __all__ = [
     "KnowledgeLibraryClosing",
     "KnowledgeLibraryGone",
     "KnowledgeLibraryLimit",
+    "KnowledgeLibraryNotInTenant",
     "KnowledgeStorageFull",
     "KnowledgeStore",
     "KnowledgeUrlRefused",
@@ -124,6 +125,16 @@ class KnowledgeLibraryClosing(KnowledgeLibraryGone):
     into it now would be missed by what the delete read, its chunks removed
     with the library and its Documents record left behind. Refused before
     anything is written (:meth:`KnowledgeStore.closed_to_documents`)."""
+
+
+class KnowledgeLibraryNotInTenant(KnowledgeLibraryGone, PermissionError):
+    """No library of this id in the tenant a document write names: deleted
+    -- a library delete overtook the publication or the unindex after it
+    checked -- or another tenant's, which reads exactly like none (FA-234).
+    A :class:`PermissionError` as it always was, and a
+    :class:`KnowledgeLibraryGone`, so the Documents platform says the
+    library is gone (``library_not_found``) rather than that the document
+    may not be read (the eighth re-check's interleaved sessions)."""
 
 
 class CopiesMoved(RuntimeError):
@@ -2186,23 +2197,26 @@ class KnowledgeStore:
         return [{"library_id": str(r[0]), "generation": str(r[1]), "holder": str(r[2]), "since": str(r[3])}
                 for r in rows]
 
-    def library_document_ids(self, library_id: str, *,
-                             generation: str | None = None) -> list[tuple[str, str]]:
+    def library_document_ids(self, library_id: str, *, generation: str | None = None,
+                             taken_out: bool = False) -> list[tuple[str, str]]:
         """``(tenant, document)`` for every document with searchable chunks in
         the library: what the Documents platform is told when the library
-        is deleted (KB-E08). *generation*, when given, is the library the
-        delete read: read in one transaction with the documents, a library
-        made again since raises :class:`KnowledgeLibraryGone` (recheck 3, X1)."""
+        is deleted (KB-E08). With *taken_out*, every document the library
+        holds a row of, searchable or taken out (tombstones): a library
+        that holds none never had a document recorded in it. *generation*,
+        when given, is the library the delete read: read in one transaction
+        with the documents, a library made again since raises
+        :class:`KnowledgeLibraryGone` (recheck 3, X1)."""
+        searchable = "" if taken_out else " AND c.active = 1 AND c.tombstoned = 0"
         with self._lock:
             conn = self._get_conn()
             conn.execute("BEGIN")  # one read: the generation and the documents together
             try:
                 self._still_generation(conn, library_id, generation)
                 rows = conn.execute(
-                    """SELECT DISTINCT l.tenant_id, c.document_id
+                    f"""SELECT DISTINCT l.tenant_id, c.document_id
                        FROM knowledge_chunks c JOIN knowledge_libraries l ON l.id = c.library_id
-                       WHERE c.library_id = ? AND c.document_id IS NOT NULL
-                         AND c.active = 1 AND c.tombstoned = 0
+                       WHERE c.library_id = ? AND c.document_id IS NOT NULL{searchable}
                        ORDER BY c.document_id""",
                     (library_id,),
                 ).fetchall()
@@ -2407,7 +2421,9 @@ class KnowledgeStore:
         Every row written carries the publication's own token (returned as
         ``publication``): its undo (:meth:`withdraw_document_publication`)
         touches the document only while every searchable row is that
-        publication's.
+        publication's. A replay of the version held writes nothing and
+        returns the token the library holds it under, so the Documents
+        record names the rows the library has.
         """
         tenant = str(tenant_id).strip()
         document = str(document_id).strip()
@@ -2429,11 +2445,11 @@ class KnowledgeStore:
                     (library_id, tenant),
                 ).fetchone()
                 if library is None:
-                    raise PermissionError("knowledge library is unavailable in this tenant")
+                    raise KnowledgeLibraryNotInTenant("knowledge library is unavailable in this tenant")
                 made = str(library[0])
                 self._refuse_if_closed(conn, library_id, made)
                 existing = conn.execute(
-                    """SELECT id, content_hash FROM knowledge_chunks
+                    """SELECT id, content_hash, publication FROM knowledge_chunks
                        WHERE library_id = ? AND document_id = ? AND version_id = ?
                          AND active = 1 AND tombstoned = 0
                        ORDER BY chunk_index""",
@@ -2442,11 +2458,15 @@ class KnowledgeStore:
                 present = [(row["id"], row["content_hash"]) for row in existing]
                 if present == wanted:
                     conn.execute("COMMIT")
+                    held = {str(row["publication"] or "") for row in existing}
                     return {
                         "published": False,
                         "new_ids": [item[0] for item in wanted],
                         "retired_ids": [],
                         "generation": made,
+                        # The publication the library holds the version under:
+                        # what its record names (one, or none known).
+                        "publication": held.pop() if len(held) == 1 else "",
                     }
                 if admit:
                     # New text, admitted by what is committed now: no
@@ -2552,21 +2572,41 @@ class KnowledgeStore:
             (int(count_row["c"]), now, library_id, tenant),
         )
 
-    def document_taken_out(self, library_id: str, document_id: str, version_id: str) -> bool:
-        """Whether the library holds *version_id* of the document only as
-        taken out: tombstones of that version (an unindex's,
-        :meth:`unindex_document`) and no searchable row of the document. The
-        library's own word that the document left it -- the index reconcile
-        finishes the Documents mark an unindex could not write instead of
-        publishing the version again (``DocumentIngestionService.reconcile_index``)."""
+    def document_taken_out(self, library_id: str, document_id: str, version_id: str,
+                           publication: str) -> str | None:
+        """Whether the library took out the publication a Documents record
+        names -- *publication*, the token of *version_id* the record holds:
+
+        - ``"taken_out"``: a tombstone of that very publication (an unindex's,
+          :meth:`unindex_document`) and no searchable row of the document.
+          The library's own word that it left: the index reconcile finishes
+          the Documents mark an unindex could not write instead of
+          publishing the version again (``DocumentIngestionService.reconcile_index``).
+        - ``"unknown"``: the record names no publication (written before
+          they were named), the version is held only as tombstones and
+          nothing is searchable: whether the removal came before the record
+          or after it cannot be told. The reconcile keeps the record,
+          publishes nothing and reports it.
+        - None: not taken out -- searchable, never held, or held only as
+          tombstones of other publications of the version: an older copy of
+          the library, restored, whose removal the record came after (the
+          eighth re-check: a version id alone let such a copy cancel a later
+          successful index)."""
+        token = str(publication or "")
         with self._lock:
             row = self._get_conn().execute(
                 """SELECT COALESCE(SUM(active = 1 AND tombstoned = 0), 0),
-                          COALESCE(SUM(version_id = ? AND tombstoned = 1), 0)
+                          COALESCE(SUM(version_id = ? AND tombstoned = 1), 0),
+                          COALESCE(SUM(version_id = ? AND tombstoned = 1 AND publication = ?), 0)
                    FROM knowledge_chunks WHERE library_id = ? AND document_id = ?""",
-                (str(version_id), library_id, str(document_id)),
+                (str(version_id), str(version_id), token, library_id, str(document_id)),
             ).fetchone()
-        return int(row[0]) == 0 and int(row[1]) > 0
+        searchable, tombstones, its_own = int(row[0]), int(row[1]), int(row[2])
+        if searchable or not tombstones:
+            return None
+        if not token:
+            return "unknown"
+        return "taken_out" if its_own else None
 
     def _held_version(self, library_id: str, document: str, version: str) -> list[tuple[str, str]]:
         """The ``(id, content_hash)`` rows the library holds searchable for
@@ -2614,7 +2654,7 @@ class KnowledgeStore:
                     (library_id, tenant),
                 ).fetchone()
                 if library is None:
-                    raise PermissionError("knowledge library is unavailable in this tenant")
+                    raise KnowledgeLibraryNotInTenant("knowledge library is unavailable in this tenant")
                 self._still_generation(conn, library_id, generation)
                 identifiers = self._take_document_out_locked(conn, tenant, library_id, document_id)
                 conn.execute("COMMIT")
@@ -2647,6 +2687,7 @@ class KnowledgeStore:
     def withdraw_document_publication(
         self, *, tenant_id: str, library_id: str, document_id: str, generation: str, publication: str,
         restore: list[dict[str, Any]] | None = None, whole_document: bool = False,
+        restore_publication: str = "",
     ) -> dict[str, Any]:
         """Undo one document publication whose Documents record failed
         (``documents.knowledge``), in ONE write transaction, only while it
@@ -2662,8 +2703,9 @@ class KnowledgeStore:
         text, and a newer publication was erased (the seventh re-check,
         Part 1).
 
-        Then *restore* -- the version the publication replaced, which the
-        Documents store still records -- is searchable again and the
+        Then *restore* -- the chunks the publication replaced, which the
+        Documents store still records -- are searchable again under
+        *restore_publication* (the publication that record names) and the
         publication's rows lose their text; with no *restore*, the
         publication's rows are taken out, or every row of the document when
         *whole_document* (the Documents store records it nowhere here).
@@ -2704,7 +2746,7 @@ class KnowledgeStore:
                 if ordered:
                     retired = self._write_document_version_locked(
                         conn, tenant, library_id, document, version, digest, ordered, now,
-                        uuid.uuid4().hex, clear=[(int(row[0]), token) for row in held])
+                        str(restore_publication or ""), clear=[(int(row[0]), token) for row in held])
                 else:
                     retired = self._take_document_out_locked(
                         conn, tenant, library_id, document, publication=None if whole_document else token)
@@ -2833,7 +2875,7 @@ class KnowledgeStore:
     ) -> list[dict[str, Any]]:
         """Return citation rows for an explicitly scoped document/version."""
         if self.get_library_for_tenant(library_id, tenant_id) is None:
-            raise PermissionError("knowledge library is unavailable in this tenant")
+            raise KnowledgeLibraryNotInTenant("knowledge library is unavailable in this tenant")
         clauses = ["library_id = ?", "document_id = ?"]
         params: list[Any] = [library_id, document_id]
         if version_id is not None:
@@ -2846,7 +2888,7 @@ class KnowledgeStore:
                 f"""SELECT id, library_id, source_url, document_title, section_header,
                            chunk_index, content_hash, has_code, char_count, content,
                            metadata_json, document_id, version_id, source_sha256,
-                           active, tombstoned, created_at
+                           active, tombstoned, created_at, publication
                     FROM knowledge_chunks WHERE {' AND '.join(clauses)}
                     ORDER BY version_id, chunk_index""",
                 params,
@@ -2891,6 +2933,24 @@ class KnowledgeStore:
             (str(r["tenant_id"]), str(r["library_id"]), str(r["document_id"]), str(r["version_id"] or ""))
             for r in rows
         }
+
+    def document_index_chunk_ids(self) -> dict[tuple[str, str, str, str], frozenset[str]]:
+        """The searchable chunk ids of every document version a library
+        holds, by ``(tenant, library, document, version)``: compared by the
+        index reconcile with the chunks the Documents store records for the
+        version (a failed publication with other chunk sizes left other
+        chunks under the same version; the eighth re-check)."""
+        with self._lock:
+            rows = self._get_conn().execute(
+                """SELECT l.tenant_id, c.library_id, c.document_id, c.version_id, c.id
+                   FROM knowledge_chunks c
+                   JOIN knowledge_libraries l ON l.id = c.library_id
+                   WHERE c.document_id IS NOT NULL AND c.active = 1 AND c.tombstoned = 0"""
+            ).fetchall()
+        found: dict[tuple[str, str, str, str], set[str]] = {}
+        for tenant, library, document, version, chunk in rows:
+            found.setdefault((str(tenant), str(library), str(document), str(version or "")), set()).add(str(chunk))
+        return {entry: frozenset(chunks) for entry, chunks in found.items()}
 
     def existing_hashes(self, library_id: str) -> dict[str, str]:
         """Map ``content_hash -> chunk_id`` for all chunks in a library.
@@ -3353,6 +3413,7 @@ class KnowledgeStore:
             "active": bool(row["active"]) if "active" in keys else True,
             "tombstoned": bool(row["tombstoned"]) if "tombstoned" in keys else False,
             "created_at": row["created_at"],
+            **({"publication": str(row["publication"] or "")} if "publication" in keys else {}),
         }
 
     def close(self) -> None:

@@ -12,6 +12,7 @@ from kazma_core.safety.prompt_fence import format_untrusted_block
 from kazma_core.stores.knowledge import (
     KnowledgeLibraryClosing,
     KnowledgeLibraryGone,
+    KnowledgeLibraryNotInTenant,
     KnowledgeStorageFull,
     KnowledgeStore,
 )
@@ -26,7 +27,7 @@ from .config import DocumentConfig
 from .indexer import chunk_document_ir, knowledge_chunk_id
 from .models import DocumentIR, DocumentResult
 from .policy import DocumentPolicy, policy_operation
-from .repository import DocumentAccessError, DocumentRepository, PublicationNotHeld
+from .repository import DocumentAccessError, DocumentRepository, IndexRecord, PublicationNotHeld
 
 __all__ = [
     "DocumentIndexResult",
@@ -276,6 +277,8 @@ class DocumentKnowledgeAdapter:
                 # holds every chunk, asked inside the record's transaction: a
                 # delete (another process's) that took them out after they
                 # were written leaves no record behind (the sixth re-check).
+                # The record names the publication the library holds them
+                # under: an unindex is finished, and an undo decides, by it.
                 self.repository.record_indexed_version(
                     tenant_id=tenant_id,
                     library_id=library_id,
@@ -283,6 +286,7 @@ class DocumentKnowledgeAdapter:
                     version_id=document.version_id,
                     chunks=chunks,
                     still_published=lambda ids: self._searchable_now(library_id, ids, generation=generation),
+                    publication=str(publication.get("publication") or ""),
                 )
             except PublicationNotHeld:
                 # Nothing to put back: what the record was for is gone already.
@@ -309,6 +313,20 @@ class DocumentKnowledgeAdapter:
                 document_id=document.document_id,
                 version_id=document.version_id,
             )
+        except KnowledgeLibraryClosing:
+            # A delete of the library has read the documents it takes out:
+            # refused before anything was written, as the library about to
+            # be gone (KnowledgeStore.closed_to_documents).
+            logger.info("[documents.knowledge] document %s not indexed into %s: the library is being "
+                        "deleted", document.document_id, library_id)
+            return _library_not_found(document.document_id, document.version_id)
+        except KnowledgeLibraryNotInTenant:
+            # Deleted after the check above and before its write -- it read
+            # as access denied (the eighth re-check's interleaved sessions):
+            # nothing was written.
+            logger.info("[documents.knowledge] document %s not indexed into %s: the library was deleted "
+                        "before it was written", document.document_id, library_id)
+            return _library_not_found(document.document_id, document.version_id)
         except (DocumentAccessError, PermissionError) as exc:
             return DocumentResult(
                 ok=False,
@@ -317,13 +335,6 @@ class DocumentKnowledgeAdapter:
                 document_id=document.document_id,
                 version_id=document.version_id,
             )
-        except KnowledgeLibraryClosing:
-            # A delete of the library has read the documents it takes out:
-            # refused before anything was written, as the library about to
-            # be gone (KnowledgeStore.closed_to_documents).
-            logger.info("[documents.knowledge] document %s not indexed into %s: the library is being "
-                        "deleted", document.document_id, library_id)
-            return _library_not_found(document.document_id, document.version_id)
         except KnowledgeStorageFull as exc:
             # The Knowledge Library's own admission (its quota, or the
             # space's share): refused before anything was written, in
@@ -482,22 +493,25 @@ class DocumentKnowledgeAdapter:
         document what the Documents store records, or nothing.
 
         The undo used to put back the cached *previous* version, or take
-        the document out by its id, whatever happened meanwhile: a failed
-        verification read put an unindexed document's text back, gave a
-        library made again the old text, and erased a newer publication; a
-        failed replacement put back a version that never finished publishing
-        (the seventh re-check, Part 1). Now:
+        the document out by its id, whatever happened meanwhile (the seventh
+        re-check, Part 1); then it decided by version ids, and a version
+        published again with other chunk sizes kept the new chunks under a
+        record of the old ones (the eighth re-check). Now:
 
         - a publication that wrote nothing (the version was held already)
           has nothing to undo;
         - the decision is made while the document's Documents record is
           held (``while_index_record_held``: no record or mark of it lands
-          meanwhile), from the versions it records there: the publication's
-          own version recorded (another writer of it) stands; *previous*
-          is put back only when its version is the one recorded -- a
-          committed predecessor, never one still provisional; with nothing
-          recorded every row of the document goes, and with another version
-          recorded only this publication's rows;
+          meanwhile), from what it records there -- the chunk ids and the
+          publication that names them (:class:`IndexRecord`): a record of
+          this very publication (another writer's replay of it, or a commit
+          whose answer was lost) stands; *previous* is put back only when
+          its chunks are exactly the recorded ones, under the publication
+          the record names -- never a version still provisional, never other
+          chunks of the same version; with nothing recorded every row of the
+          document goes, and with anything else recorded only this
+          publication's rows (the index reconcile puts back what is
+          recorded);
         - Knowledge acts in one transaction only while the library is the
           one published into and every searchable row of the document is
           this publication's (its token,
@@ -512,17 +526,21 @@ class DocumentKnowledgeAdapter:
             logger.info("[documents.knowledge] document %s: the failed publication into %s wrote nothing; "
                         "nothing to undo", document.document_id, library_id)
             return
-        version = str(document.version_id)
-        before = str(previous[0]["version_id"]) if previous else None
+        before = frozenset(str(row["id"]) for row in previous)
 
-        def decide(recorded: frozenset[str]) -> dict[str, Any] | None:
-            if version in recorded:
-                return None  # recorded meanwhile, by another writer of this version: it stands
-            restore = previous if before is not None and before in recorded else None
+        def decide(recorded: IndexRecord) -> dict[str, Any] | None:
+            if token in recorded.publications:
+                return None  # this publication is what is recorded: it stands
+            held = frozenset(knowledge_chunk_id(library_id, chunk) for chunk in recorded.chunk_ids)
+            # Put back only the very chunks recorded, under the publication
+            # that names them: a record names one (or none, before they were).
+            restore = previous if previous and held and held == before else None
+            named = sorted(recorded.publications)
             return self.store.withdraw_document_publication(
                 tenant_id=tenant_id, library_id=library_id, document_id=str(document.document_id),
                 generation=str(publication["generation"]), publication=token,
-                restore=restore, whole_document=not recorded)
+                restore=restore, whole_document=not held,
+                restore_publication=named[0] if len(named) == 1 else "")
 
         try:
             withdrawn = self.repository.while_index_record_held(

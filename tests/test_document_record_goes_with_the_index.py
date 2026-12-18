@@ -274,10 +274,11 @@ def test_the_held_record_answers_what_is_recorded_and_writes_nothing(recorded):
     before = _searchable(repo, tenant, document)
     versions = _recorded_versions(repo, tenant, document)
     assert len(versions) == 1
-    assert repo.while_index_record_held(tenant_id=tenant, library_id="docs", document_id=document.id,
-                                        act=lambda held: held) == versions
+    held = repo.while_index_record_held(tenant_id=tenant, library_id="docs", document_id=document.id,
+                                        act=lambda held: held)
+    assert held.versions == versions and held.chunk_ids == before and held.publications == {""}
     assert repo.while_index_record_held(tenant_id=tenant, library_id="elsewhere", document_id=document.id,
-                                        act=lambda held: held) == frozenset()
+                                        act=lambda held: held) == ((frozenset(),) * 3)
     assert _searchable(repo, tenant, document) == before
 
 
@@ -308,7 +309,7 @@ def test_a_record_waits_while_an_undo_decides(recorded, tmp_path):
 
     before = _recorded_versions(repo, tenant, document)
     assert repo.while_index_record_held(tenant_id=tenant, library_id="docs", document_id=document.id,
-                                        act=decide) == before
+                                        act=decide).versions == before
     writer.join(timeout=30)
     assert landed == [None]
     assert _recorded_versions(repo, tenant, document) == {str(version.id)}

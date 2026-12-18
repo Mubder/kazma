@@ -36,12 +36,14 @@ from .repository import (
     DocumentAccessError,
     DocumentChunkRecord,
     DocumentRecord,
+    IndexRecord,
     StillSearchable,
     TombstoneRecord,
     VersionRecord,
     _ACL_COVERS,
     _ACL_PERMISSIONS,
     _BLOB_KINDS,
+    _chunk_ids_by_entry,
     _decode_json,
     gc_marks_from_rows,
     _json_object,
@@ -155,6 +157,8 @@ CREATE TABLE IF NOT EXISTS document_chunks (
     PRIMARY KEY (tenant_id, library_id, id),
     UNIQUE (tenant_id, library_id, version_id, chunk_index)
 );
+-- The Knowledge publication a row records (repository.PUBLICATION_COLUMN).
+ALTER TABLE document_chunks ADD COLUMN IF NOT EXISTS publication TEXT NOT NULL DEFAULT '';
 CREATE TABLE IF NOT EXISTS document_audit_events (
     id BIGSERIAL PRIMARY KEY,
     tenant_id TEXT NOT NULL,
@@ -273,6 +277,7 @@ def _chunk(row: Any) -> DocumentChunkRecord:
         active=bool(r["active"]),
         created_at=str(r["created_at"]),
         updated_at=str(r["updated_at"]),
+        publication=str(r.get("publication") or ""),
     )
 
 
@@ -898,10 +903,12 @@ class PostgresDocumentRepository:
         version_id: VersionId,
         chunks: list[Any],
         still_published: StillSearchable | None = None,
+        publication: str = "",
     ) -> list[DocumentChunkRecord]:
         """Postgres twin of ``DocumentRepository.record_indexed_version``:
         serialized with an unindex's mark of the document
-        (:func:`_lock_document_index`), *still_published* asked inside it."""
+        (:func:`_lock_document_index`), *still_published* asked inside it,
+        *publication* recorded with every row."""
         tenant = _required(tenant_id, "tenant_id")
         library = _required(library_id, "library_id")
         document = DocumentId(document_id)
@@ -955,9 +962,9 @@ class PostgresDocumentRepository:
                                 source_url, source_sha256, chunk_index, chunk_hash,
                                 page_start, page_end, block_ids_json, block_hashes_json,
                                 coordinates_json, provenance_json, metadata_json,
-                                index_status, active, created_at, updated_at)
+                                index_status, active, created_at, updated_at, publication)
                                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
-                                       'indexed', TRUE, %s, %s)""",
+                                       'indexed', TRUE, %s, %s, %s)""",
                             (
                                 item.chunk_id,
                                 tenant,
@@ -982,6 +989,7 @@ class PostgresDocumentRepository:
                                 _json_object(item.metadata),
                                 now,
                                 now,
+                                str(publication or ""),
                             ),
                         )
                 conn.commit()
@@ -1088,12 +1096,12 @@ class PostgresDocumentRepository:
         return int(count or 0)
 
     def while_index_record_held(self, *, tenant_id: str, library_id: str, document_id: DocumentId,
-                                act: Callable[[frozenset[str]], Any]) -> Any:
+                                act: Callable[[IndexRecord], Any]) -> Any:
         """Postgres twin of ``DocumentRepository.while_index_record_held``:
-        *act* is called with the versions recorded as searchable for the
-        document in the library inside one transaction that holds the
-        document's record lock (:func:`_lock_document_index`, which a record
-        and an unindex's mark take first). Writes nothing."""
+        *act* is called with what is recorded as searchable for the document
+        in the library (``IndexRecord``) inside one transaction that holds
+        the document's record lock (:func:`_lock_document_index`, which a
+        record and an unindex's mark take first). Writes nothing."""
         tenant = _required(tenant_id, "tenant_id")
         library = _required(library_id, "library_id")
         document = DocumentId(document_id)
@@ -1101,12 +1109,13 @@ class PostgresDocumentRepository:
         with self._pool.connection() as conn, conn.transaction(), conn.cursor() as cur:
             _lock_document_index(cur, tenant, document)
             cur.execute(
-                """SELECT DISTINCT version_id FROM document_chunks
+                """SELECT version_id, id, publication FROM document_chunks
                    WHERE tenant_id = %s AND library_id = %s AND document_id = %s
                      AND active = TRUE AND index_status = 'indexed'""",
                 (tenant, library, str(document)),
             )
-            recorded = frozenset(str(_as_dict(row)["version_id"]) for row in cur.fetchall())
+            rows = [_as_dict(row) for row in cur.fetchall()]
+            recorded = IndexRecord.of_rows((r["version_id"], r["id"], r["publication"]) for r in rows)
             return act(recorded)
 
     @install_statements("what is searchable in every space, listed")
@@ -1124,6 +1133,36 @@ class PostgresDocumentRepository:
             conn.commit()
         return [(str(r["tenant_id"]), str(r["library_id"]), str(r["document_id"]), str(r["version_id"]))
                 for r in rows]
+
+    @install_statements("what is searchable in every space, by chunk")
+    def active_index_chunk_ids(self) -> dict[tuple[str, str, str, str], frozenset[str]]:
+        """Postgres twin of ``DocumentRepository.active_index_chunk_ids``."""
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """SELECT tenant_id, library_id, document_id, version_id, id
+                       FROM document_chunks WHERE active = TRUE AND index_status = 'indexed'"""
+                )
+                rows = [_as_dict(row) for row in cur.fetchall()]
+            conn.commit()
+        return _chunk_ids_by_entry(
+            (r["tenant_id"], r["library_id"], r["document_id"], r["version_id"], r["id"]) for r in rows)
+
+    def indexed_document_ids(self, *, tenant_id: str, library_id: str) -> tuple[str, ...]:
+        """Postgres twin of ``DocumentRepository.indexed_document_ids``."""
+        tenant = _required(tenant_id, "tenant_id")
+        library = _required(library_id, "library_id")
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """SELECT DISTINCT document_id FROM document_chunks
+                       WHERE tenant_id = %s AND library_id = %s AND active = TRUE AND index_status = 'indexed'
+                       ORDER BY document_id""",
+                    (tenant, library),
+                )
+                rows = [_as_dict(row) for row in cur.fetchall()]
+            conn.commit()
+        return tuple(str(r["document_id"]) for r in rows)
 
     def list_indexed_libraries(
         self, *, tenant_id: str, document_id: DocumentId

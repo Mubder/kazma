@@ -276,8 +276,13 @@ def _index(ir_of: Callable[[Any], Any], world, prepared) -> None:
 
 
 def _finish_unindex(world) -> None:
-    """The index reconcile's recovery of an unindex whose mark failed."""
-    if world.store.document_taken_out("docs", str(world.v1.document_id), str(world.v1.version_id)):
+    """The index reconcile's recovery of an unindex whose mark failed: by
+    the publication the record names."""
+    rows = world.repository.list_document_chunks(tenant_id=TENANT, library_id="docs",
+                                                 document_id=world.v1.document_id)
+    named = {row.publication for row in rows}
+    if len(named) == 1 and world.store.document_taken_out(
+            "docs", str(world.v1.document_id), str(world.v1.version_id), named.pop()) == "taken_out":
         world.adapter.finish_unindex(tenant_id=TENANT, library_id="docs", document_id=world.v1.document_id)
 
 

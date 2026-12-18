@@ -350,17 +350,39 @@ citations. In the `container` profile there is no Docling tier.
   the document's publication lock, so a concurrent unindex is never undone. A
   missing library, a superseded version or a missing manifest is reported,
   not invented. This is what brings the libraries back after a restore of the
-  document store alone. A version the library holds only as an unindex left
-  it (tombstones, nothing searchable: the unindex's mark of the record failed)
-  is reported as `taken_out` and its mark finished, never published again.
+  document store alone. Every record names the publication the library holds
+  its chunks under (`document_chunks.publication`). A version the library holds
+  only as an unindex left it -- tombstones of that very publication, nothing
+  searchable: the unindex's mark of the record failed -- is reported as
+  `taken_out` and its mark finished, never published again. Tombstones of
+  another publication of the version are an older copy of the library
+  (restored beside a later index): the version is published again. A record
+  that names no publication (written before they were named) beside such
+  tombstones is kept, its text withheld, and reported as `conflict` until
+  someone indexes or removes the document. A version the library holds under
+  other chunks than the recorded ones (a re-index with other chunk sizes whose
+  record failed) is reported as `mismatched` and published again.
 - **A publication whose record fails is undone only where it is still the
   library's.** The undo decides while the document's record is held, from the
-  versions the store records there: the version put back is the one recorded,
-  never one still being added; with nothing recorded the document leaves the
-  library. Knowledge acts only while the library is the one published into and
-  every searchable row carries that publication's token, so an unindex, a
-  library made again or a newer publication meanwhile is never undone. A
-  publication that wrote nothing (the version was held already) undoes nothing.
+  chunks the store records there and the publication they name: a record of
+  this very publication stands; the chunks put back are exactly the recorded
+  ones, under the recorded publication -- never a version still being added,
+  never other chunks of the same version; with nothing recorded the document
+  leaves the library. Knowledge acts only while the library is the one
+  published into and every searchable row carries that publication's token,
+  so an unindex, a library made again or a newer publication meanwhile is
+  never undone. A publication that wrote nothing (the version was held
+  already) undoes nothing, and its record names the publication the library
+  holds.
+- **A library delete finishes every record before it removes anything.**
+  Besides the documents the library holds searchable, each delete finishes
+  every document the store still records as searchable in the library (one
+  whose unindex took the chunks out and failed to mark the record), whenever
+  the library holds or held a document. A delete that stopped part way and is
+  retried, before or after a restart, says it is complete only once nothing is
+  recorded there, so a library made again under the same name gets none of the
+  old text. When the store cannot say what it still records, the delete stops
+  and removes nothing.
 
 ### Generation & conversion
 

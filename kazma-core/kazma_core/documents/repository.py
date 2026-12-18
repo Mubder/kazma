@@ -11,9 +11,10 @@ from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from kazma_core.config_store import apply_sqlite_pragmas
+from kazma_core.db.sqlite_columns import add_missing_columns
 
 from .models import (
     ArtifactId,
@@ -36,6 +37,7 @@ __all__ = [
     "DocumentRecord",
     "DocumentChunkRecord",
     "DocumentRepository",
+    "IndexRecord",
     "PublicationNotHeld",
     "StillSearchable",
     "TombstoneRecord",
@@ -290,6 +292,33 @@ class ArtifactRecord:
 StillSearchable = Callable[[list[str]], Collection[str]]
 
 
+class IndexRecord(NamedTuple):
+    """What the Documents store records as searchable for one document in
+    one library (``while_index_record_held``): the versions, the chunk ids
+    (the store's own, ``knowledge_chunk_id`` makes the library's) and the
+    publications those rows record (``''``: a row recorded before
+    publications were named). One version at most: a record replaces every
+    row of the document in the library."""
+
+    versions: frozenset[str]
+    chunk_ids: frozenset[str]
+    publications: frozenset[str]
+
+    @classmethod
+    def of_rows(cls, rows: Iterable[tuple[Any, Any, Any]]) -> IndexRecord:
+        """From ``(version_id, chunk_id, publication)`` rows."""
+        listed = [(str(v), str(c), str(p or "")) for v, c, p in rows]
+        return cls(frozenset(v for v, _c, _p in listed), frozenset(c for _v, c, _p in listed),
+                   frozenset(p for _v, _c, p in listed))
+
+
+#: The column a record names its publication by: the token Knowledge wrote
+#: the chunks under (``KnowledgeStore.publish_document_version``). An unindex
+#: is finished, and an undo decides, by it (the eighth re-check: a version id
+#: alone could not tell a removal from a later publication of that version).
+PUBLICATION_COLUMN = ("publication", "TEXT NOT NULL DEFAULT ''")
+
+
 class PublicationNotHeld(RuntimeError):
     """A publication's record refused: the library no longer holds every
     chunk it would record (:meth:`DocumentRepository.record_indexed_version`
@@ -310,6 +339,14 @@ def require_still_published(still_published: StillSearchable, chunks: list[Any])
     if missing:
         raise PublicationNotHeld(
             f"the library no longer holds {missing} of the {len(wanted)} chunks this record is for")
+
+
+def _chunk_ids_by_entry(rows: Iterable[tuple[Any, ...]]) -> dict[tuple[str, str, str, str], frozenset[str]]:
+    """``(tenant, library, document, version, chunk_id)`` rows, by entry."""
+    found: dict[tuple[str, str, str, str], set[str]] = {}
+    for tenant, library, document, version, chunk in rows:
+        found.setdefault((str(tenant), str(library), str(document), str(version)), set()).add(str(chunk))
+    return {entry: frozenset(chunks) for entry, chunks in found.items()}
 
 
 @dataclass(frozen=True, slots=True)
@@ -344,6 +381,8 @@ class DocumentChunkRecord:
     active: bool
     created_at: str
     updated_at: str
+    #: The Knowledge publication the row records (:data:`PUBLICATION_COLUMN`).
+    publication: str = ""
 
 
 def _now() -> str:
@@ -464,6 +503,7 @@ def _chunk(row: sqlite3.Row) -> DocumentChunkRecord:
         active=bool(row["active"]),
         created_at=row["created_at"],
         updated_at=row["updated_at"],
+        publication=str(row["publication"] or "") if "publication" in row.keys() else "",
     )
 
 
@@ -492,6 +532,7 @@ class DocumentRepository:
         self._open_connection()
         with self._lock:
             self._conn.executescript(_SCHEMA)
+            add_missing_columns(self._conn, "document_chunks", (PUBLICATION_COLUMN,))
 
     def _open_connection(self) -> None:
         """Open the repository's connection: autocommit, every pragma."""
@@ -1054,6 +1095,7 @@ class DocumentRepository:
         version_id: VersionId,
         chunks: list[Any],
         still_published: StillSearchable | None = None,
+        publication: str = "",
     ) -> list[DocumentChunkRecord]:
         """Atomically record citation metadata and activate one indexed version.
 
@@ -1062,7 +1104,9 @@ class DocumentRepository:
         now: unless it holds every one, nothing is recorded
         (:class:`PublicationNotHeld`). An unindex's mark of the document
         asks the library inside its own write transaction, so whichever
-        comes first, no record is left for chunks the library lost."""
+        comes first, no record is left for chunks the library lost.
+        *publication* is the token the library holds the chunks under
+        (:data:`PUBLICATION_COLUMN`), recorded with every row."""
         tenant = _required(tenant_id, "tenant_id")
         library = _required(library_id, "library_id")
         document = DocumentId(document_id)
@@ -1109,9 +1153,9 @@ class DocumentRepository:
                             source_url, source_sha256, chunk_index, chunk_hash,
                             page_start, page_end, block_ids_json, block_hashes_json,
                             coordinates_json, provenance_json, metadata_json,
-                            index_status, active, created_at, updated_at)
+                            index_status, active, created_at, updated_at, publication)
                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                                   'indexed', 1, ?, ?)""",
+                                   'indexed', 1, ?, ?, ?)""",
                         (
                             item.chunk_id,
                             tenant,
@@ -1136,6 +1180,7 @@ class DocumentRepository:
                             _json_object(item.metadata),
                             now,
                             now,
+                            str(publication or ""),
                         ),
                     )
                 self._conn.execute("COMMIT")
@@ -1247,9 +1292,10 @@ class DocumentRepository:
         return marked
 
     def while_index_record_held(self, *, tenant_id: str, library_id: str, document_id: DocumentId,
-                                act: Callable[[frozenset[str]], Any]) -> Any:
-        """Call *act* with the versions this store records as searchable for
-        the document in the library, while no record or mark of it can be
+                                act: Callable[[IndexRecord], Any]) -> Any:
+        """Call *act* with what this store records as searchable for the
+        document in the library (:class:`IndexRecord`: the version, its chunk
+        ids and their publication), while no record or mark of it can be
         written: inside a ``BEGIN IMMEDIATE`` transaction (SQLite's write
         lock, which :meth:`record_indexed_version` and the unindex's mark
         take too). Returns what *act* returns. Writes nothing: the
@@ -1262,8 +1308,8 @@ class DocumentRepository:
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
-                recorded = frozenset(str(row[0]) for row in self._conn.execute(
-                    """SELECT DISTINCT version_id FROM document_chunks
+                recorded = IndexRecord.of_rows(tuple(row) for row in self._conn.execute(
+                    """SELECT version_id, id, publication FROM document_chunks
                        WHERE tenant_id = ? AND library_id = ? AND document_id = ?
                          AND active = 1 AND index_status = 'indexed'""",
                     (tenant, library, str(document)),
@@ -1283,6 +1329,37 @@ class DocumentRepository:
             ).fetchall()
         return [(str(r["tenant_id"]), str(r["library_id"]), str(r["document_id"]), str(r["version_id"]))
                 for r in rows]
+
+    def active_index_chunk_ids(self) -> dict[tuple[str, str, str, str], frozenset[str]]:
+        """The chunk ids this store records as searchable, by
+        ``(tenant, library, document, version)``: the index reconcile
+        compares them with the library's (a version published again with
+        other chunk sizes holds other chunks under the same version)."""
+        with self._lock:
+            rows = self._conn.execute(
+                """SELECT tenant_id, library_id, document_id, version_id, id
+                   FROM document_chunks WHERE active = 1 AND index_status = 'indexed'"""
+            ).fetchall()
+        return _chunk_ids_by_entry(tuple(row) for row in rows)
+
+    def indexed_document_ids(self, *, tenant_id: str, library_id: str) -> tuple[str, ...]:
+        """The documents this store records as searchable in the library:
+        what a library delete must still tell the Documents platform about
+        besides the documents the library holds searchable -- one whose
+        unindex took its chunks out and whose mark of this record failed
+        (the eighth re-check: a retried delete reported itself complete and
+        left the record, which put the text into a library made again under
+        the id)."""
+        tenant = _required(tenant_id, "tenant_id")
+        library = _required(library_id, "library_id")
+        with self._lock:
+            rows = self._conn.execute(
+                """SELECT DISTINCT document_id FROM document_chunks
+                   WHERE tenant_id = ? AND library_id = ? AND active = 1 AND index_status = 'indexed'
+                   ORDER BY document_id""",
+                (tenant, library),
+            ).fetchall()
+        return tuple(str(row[0]) for row in rows)
 
     def list_indexed_libraries(
         self, *, tenant_id: str, document_id: DocumentId

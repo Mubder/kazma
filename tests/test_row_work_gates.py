@@ -81,6 +81,8 @@ INSTALL: dict[str, str] = {
         "the document tables are made once, for every space",
     "kazma-core/kazma_core/documents/repository_pg.py::PostgresDocumentRepository.active_index_entries":
         "lists what every space must find; each entry is then put back in its own",
+    "kazma-core/kazma_core/documents/repository_pg.py::PostgresDocumentRepository.active_index_chunk_ids":
+        "the chunks every space's entries record, compared with the library's; each is then put back in its own",
     "kazma-core/kazma_core/documents/retention.py::DocumentGarbageCollector.collect":
         "what any space refers to decides what may go",
     "kazma-core/kazma_core/memory/health.py::build_memory_health":
@@ -176,6 +178,9 @@ ROWS: dict[str, tuple[str, tuple[str, ...]]] = {
         ("statements_of(tenant)",)),
     "kazma-core/kazma_core/documents/ingestion.py::DocumentIngestionService.move_document": (
         "statements: the audit row of each of the move's two spaces, whose rule was asked",
+        ("statements_of(tenant)",)),
+    "kazma-core/kazma_core/documents/ingestion.py::DocumentIngestionService.indexed_document_ids": (
+        "statements: the library's own space, read from its row by the library's delete",
         ("statements_of(tenant)",)),
     "kazma-core/kazma_core/documents/ingestion.py::DocumentIngestionService.recover_interrupted_intake": (
         "Kazma's own work: the job's own tenant and person",

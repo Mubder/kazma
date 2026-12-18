@@ -487,17 +487,18 @@ def test_a_delete_tells_the_documents_platform(kb, monkeypatch):
 
     kb.store.create_library("docs", "Docs")
     told: list[tuple] = []
-    monkeypatch.setattr(kb.store, "library_document_ids", lambda library, generation: [("default", "doc-1")])
+    monkeypatch.setattr(kb.store, "library_document_ids",
+                        lambda library, generation, taken_out=False: [("default", "doc-1")])
 
-    def tell(store, library, generation, documents):
+    def tell(store, library, generation, documents, held):
         told.append((library, documents))
-        return len(documents), True
+        return documents, len(documents), True
 
     monkeypatch.setattr(knowledge_lifecycle, "_unindex_documents", tell)
     assert knowledge_lifecycle.delete_library("docs")["documents"] == 1
     assert told == [("docs", [("default", "doc-1")])]
 
-    def unreachable(store, library, generation, documents):
+    def unreachable(store, library, generation, documents, held):
         raise knowledge_lifecycle.KnowledgeDocumentsUnavailable("down")
 
     kb.store.create_library("docs", "Docs")

@@ -150,7 +150,7 @@ class _Store:
         self.seen("store.closed_to_documents")
         return nullcontext()
 
-    def library_document_ids(self, lib_id, *, generation=None):
+    def library_document_ids(self, lib_id, *, generation=None, taken_out=False):
         self.seen("store.library_document_ids")
         return []
 

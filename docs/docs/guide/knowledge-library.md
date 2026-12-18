@@ -51,7 +51,11 @@ manifest instead of inventing one (`scripts/document_pg_backup.py index` runs
 the same check by hand). A document the store records as **deleted** that a
 restored library still holds is taken out of the library at that check, with a
 WARNING and the ops alert `documents.index_drift`. Deleting a library tells the
-Documents platform too: every document it holds is unindexed from it first. See
+Documents platform too: every document it holds is unindexed from it first, and
+so is every document the Documents platform still lists there (a document whose
+removal stopped half way), so a delete tried again after it stopped says it is
+complete only once nothing is listed there and a library made again under the
+same name gets none of the old text. See
 [Document Intelligence](./document-intelligence.md).
 
 ## How ingestion works
@@ -177,7 +181,7 @@ Libraries can be **archived** — hidden without deleting their chunks.
 - An archived library leaves the Active list, auto-inject and every search across libraries. An explicit search **by its id** (the tool's `library`, `/kb search`, the page's test search) still reads it.
 - **Restore** brings it back; archive is reversible.
 
-**Delete** is permanent and goes through one path for every surface (`kazma-core/kazma_core/stores/knowledge_lifecycle.py`): it is refused while a crawl of the library runs, it unindexes every document the library holds through the Documents platform (and is refused while that platform cannot be told), then removes the library's chunks and keyword-index rows (in bounded batches), its vectors and the fetched pages kept with it (`<data dir>/knowledge_provenance/<library>`). Its words then leave the keyword index's files too (see Storage), and its vector folder leaves the disk (see Meaning vectors). The vector catalog never held its text; text an older build stored there leaves the file at the next maintenance pass.
+**Delete** is permanent and goes through one path for every surface (`kazma-core/kazma_core/stores/knowledge_lifecycle.py`): it is refused while a crawl of the library runs, it unindexes every document the library holds, and every document the Documents platform still lists in it, through the Documents platform (and is refused while that platform cannot be told or asked), then removes the library's chunks and keyword-index rows (in bounded batches), its vectors and the fetched pages kept with it (`<data dir>/knowledge_provenance/<library>`). Its words then leave the keyword index's files too (see Storage), and its vector folder leaves the disk (see Meaning vectors). The vector catalog never held its text; text an older build stored there leaves the file at the next maintenance pass.
 
 A copy outside `knowledge.db` that cannot be removed at once -- a vector store that will not open, a fetched page another program holds open -- is **owed**, never forgotten: it is recorded before the delete starts, the answer names it (`complete: false`, `pending`; the page and `/kb delete` say it in words), and every maintenance pass tries again until it is gone. Readiness, the daily digest and `kazma_kb_removals_owed` count what is still owed. When a library of the same name has been made since, only what the new library does not hold is removed. A page that was being stored while its library was deleted keeps no copy: its rows, vectors and fetched text belong to the library it was published into, and a library deleted (or deleted and made again) meanwhile refuses them.
 

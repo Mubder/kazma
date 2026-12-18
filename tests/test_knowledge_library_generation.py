@@ -341,6 +341,13 @@ class _Platform:
 
         return DocumentIngestionService._result_payload(self._adapter.unindex_document(**kwargs))
 
+    def indexed_document_ids(self, **kwargs):
+        """What the Documents store still lists in the library (the delete
+        finishes those too: ``knowledge_lifecycle._with_records_left``)."""
+        from kazma_core.documents.ingestion import DocumentIngestionService
+
+        return DocumentIngestionService.indexed_document_ids(self, **kwargs)
+
 
 @pytest.fixture()
 def library_of_documents(at_share, monkeypatch):

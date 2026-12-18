@@ -100,20 +100,20 @@ def _recorded(lib, document) -> tuple[str, ...]:
 def _delete_with_the_second_published(lib, monkeypatch, order: str, publish=_publish) -> tuple[dict, str]:
     """Delete "docs" with the second document published (by *publish*: in
     this process, or in another) before the delete reads the library's
-    documents, or right after it read them."""
+    documents, or right after its last read of them -- the library's, then
+    what the Documents store still lists there (``_with_records_left``)."""
     published: dict[str, str] = {}
     if order == "published_before_the_read":
         published["code"] = publish(lib, lib.second)
     else:
-        real = lib.store.library_document_ids
+        real = knowledge_lifecycle._with_records_left
 
         def read(*args, **kwargs):
             found = real(*args, **kwargs)
-            monkeypatch.setattr(lib.store, "library_document_ids", real)
             published["code"] = publish(lib, lib.second)
             return found
 
-        monkeypatch.setattr(lib.store, "library_document_ids", read)
+        monkeypatch.setattr(knowledge_lifecycle, "_with_records_left", read)
     with in_space(lib.tenant, "alice"):
         outcome = knowledge_lifecycle.delete_library("docs")
     assert published, "the second document was never published"
