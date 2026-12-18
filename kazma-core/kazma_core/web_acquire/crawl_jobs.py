@@ -477,7 +477,8 @@ def _settle_discovery_unknown(row):
 
 def _check_job_bytes(row) -> int:
     size = _encoded(row)
-    for block in row.get('page_blocks', []) + ([row['walk_lists']] if 'walk_lists' in row else []):
+    blocks = [row[key] for key in ('walk_lists', 'remainder') if key in row]
+    for block in row.get('page_blocks', []) + blocks:
         if not isinstance(block, list) or len(block) != 2 or type(block[0]) is not int or block[0] < 0:
             raise _storage_error()
         size += block[0]
@@ -695,7 +696,63 @@ def _terminal_bytes_to_free(jobs, job_id):
     return total + _MAX_JOB_BYTES - _MAX_BYTES
 
 
-def start(library, seed, policy, *, job_id=None, resume=False, kind=None):
+def next_pages(row):
+    """The action a finished Knowledge run can offer. Its offset fences stale clicks."""
+    if (row.get('kind', 'site') not in _KB_KINDS or row['status'] not in {'completed', 'partial'}
+            or not row.get('remainder') or not row.get('page_capped')):
+        return {}
+    left = row['pages_left']
+    return dict(pages_left=left, next_pages=min(left, row['policy']['max_pages']), after=len(row['pages']))
+
+
+def _advance(row, after):
+    if next_pages(row).get('after') != after:
+        raise AcquisitionError(FetchErrorCode.POLICY, 'This crawl has no matching continuation.')
+    urls, queue, known = _unpack_list(row.pop('remainder'))
+    row.pop('pages_left')
+    if (not isinstance(urls, list) or any(not isinstance(url, str) or len(url) > 8192 for url in urls)
+            or not isinstance(queue, list) or not isinstance(known, list)):
+        raise _storage_error()
+    row.update(page_capped=False, progress={}, continued_after=after)
+    if queue:
+        # Continue the walk from its pending nodes. Keep visited identities
+        # (including failures) but give this batch its own visit allowance.
+        old = row['discovery']
+        state = dict(stage='bfs', queue=queue, known=known, ordered=[], extra=urls,
+                     ambiguous=old['ambiguous'], limited=old['limited'], inflight=None, visited=0)
+        if not _valid_discovery(state):
+            raise _storage_error()
+        row.update(discovered=False, discovery=state, prior_known=len(known) - len(queue))
+    else:
+        cap = row['policy']['max_pages']
+        row['pages'].extend(_pending(urls[:cap]))
+        _save_tail(row, urls[cap:])
+        _reserve_outcomes(row, min(len(urls), cap))
+
+
+def _reserve_outcomes(row, count):
+    if _check_job_bytes(row) + 180 * count > _MAX_JOB_BYTES - 64 * 1024:
+        raise AcquisitionError(FetchErrorCode.LIMIT, 'Durable crawl frontier exceeds the job budget.')
+
+
+def _pending(urls):
+    return [{'url': url, 'status': 'pending', 'receipt': None} for url in urls]
+
+
+def _save_tail(row, urls):
+    state = row.get('discovery') or {}
+    held = {p['url'] for p in row['pages']}
+    urls = list(dict.fromkeys(url for url in urls if url not in held))
+    held.update(urls)
+    queue = [node for node in state.get('queue', []) if node[0] not in held]
+    if urls or queue:
+        if any(not isinstance(url, str) or len(url) > 8192 for url in urls):
+            raise AcquisitionError(FetchErrorCode.LIMIT, 'Crawl tail exceeds its URL budget.')
+        known = state['known'] if queue else []
+        row.update(page_capped=True, pages_left=len(urls) + len(queue), remainder=_pack_list([urls, queue, known]))
+
+
+def start(library, seed, policy, *, job_id=None, resume=False, kind=None, after=None):
     from kazma_core.web_acquire.policy import acquisition_policy
     policy = dict(policy, browser_network=acquisition_policy().browser_network)
     if not isinstance(seed, str) or len(seed) > 8192 or not isinstance(library, str) or len(library) > 200:
@@ -719,7 +776,9 @@ def start(library, seed, policy, *, job_id=None, resume=False, kind=None):
         _recover(jobs)
         row = jobs.get(job_id)
         if resume:
-            if row is None or row['status'] != 'interrupted':
+            if after is not None and row is not None:
+                _advance(row, after)
+            elif row is None or row['status'] != 'interrupted':
                 raise AcquisitionError(FetchErrorCode.POLICY, 'Only an interrupted durable crawl can resume; active or completed work was refused.')
             if (row['library_id'], row['seed'], row['policy']) != (library, seed, policy):
                 raise AcquisitionError(FetchErrorCode.POLICY, 'Crawl scope, limits or acquisition policy changed; start a new crawl.')
@@ -851,7 +910,7 @@ class _CrawlJob:
             return answer
         return _mutate_job(self.job_id, apply, hot=hot)
 
-    def frontier(self, urls):
+    def frontier(self, urls, *, remaining=()):
         urls = list(dict.fromkeys(urls))
         if any(not isinstance(url, str) or len(url) > 8192 for url in urls):
             raise AcquisitionError(FetchErrorCode.LIMIT, 'Durable crawl frontier exceeds its URL budget.')
@@ -865,7 +924,10 @@ class _CrawlJob:
                 raise AcquisitionError(FetchErrorCode.LIMIT, 'Durable crawl frontier exceeds the job budget; crawl fewer pages.')
             if row['discovered']:
                 raise AcquisitionError(FetchErrorCode.POLICY, 'Persisted crawl frontier is immutable.')
-            row.update(pages=[{'url': url, 'status': 'pending', 'receipt': None} for url in urls], discovered=True)
+            row['pages'].extend(_pending(urls))
+            row['discovered'] = True
+            if kb:
+                _save_tail(row, remaining)
             state = row.get('discovery')
             if state is not None:
                 row['discovery'] = dict(stage='complete', ambiguous=state['ambiguous'], limited=state['limited'])
@@ -875,6 +937,8 @@ class _CrawlJob:
             if row.get('kind', 'site') in _KB_KINDS and 'metadata' in row:
                 row['metadata'] = {url: record for url, record in row['metadata'].items()
                                    if record['status'] != 'completed'}
+            if kb:
+                _reserve_outcomes(row, len(urls))
         self.update(change)
 
     def discovery(self, state):
@@ -1488,7 +1552,7 @@ def projection(job_id, *, within=None):
     status = row['status']
     phase = row['progress'].get('phase', 'starting') if status == 'running' else {
         'completed': 'done', 'partial': 'done', 'failed': 'error', 'interrupted': 'interrupted'}[status]
-    return {**row['progress'], 'job_id': job_id, 'library_id': row['library_id'], 'url': row['seed'], 'kind': row.get('kind', 'site'),
+    return {**row['progress'], **next_pages(row), 'job_id': job_id, 'library_id': row['library_id'], 'url': row['seed'], 'kind': row.get('kind', 'site'),
         'phase': phase, 'fetched': fetched, 'failed': failed + len(ambiguous),
         'excluded': 0 if pipeline else row.get('excluded', 0),
         'removed': 0 if pipeline else row.get('removed', 0),

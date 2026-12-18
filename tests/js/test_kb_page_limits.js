@@ -36,5 +36,15 @@ async function run() {
   window.kazmaConfirm = async () => true;
   await page.ingest("site");
   assert.equal(sent[0].max_pages, 0);
+  let continued;
+  page.activeJob = { job_id: "docs:abc", after: 200, next_pages: 39 };
+  global.fetch = async url => {
+    continued = url;
+    return { json: async () => ({ ok: true, job_id: "docs:abc" }) };
+  };
+  await page.resumeCrawl();
+  assert.equal(continued, undefined);
+  await page.resumeCrawl(true);
+  assert.equal(continued, "/api/kb/jobs/docs%3Aabc/resume?after=200");
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

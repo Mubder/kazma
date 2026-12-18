@@ -13,6 +13,7 @@ import logging
 import time
 from urllib.parse import quote
 
+from kazma_core.observability.alert_catalog import CRAWL_LIMIT_ACTION, CRAWL_LIMIT_DETAIL, CRAWL_LIMIT_TITLE
 from kazma_core.db import availability
 from kazma_core.web_acquire.durable_state import mutate
 from kazma_core.web_acquire.result import AcquisitionError
@@ -34,8 +35,9 @@ _paged = False
 _PAGE_KEY = 'acquisition.monitor_unavailable'
 _DEFAULTS = dict(enabled=True, stall_seconds=180, low_credit_threshold=100,
                  notify_completed=True)
-_TERMINAL = {'done', 'partial', 'error', 'cancelled', 'interrupted', 'empty'}
+_TERMINAL = {'page_cap', 'done', 'partial', 'error', 'cancelled', 'interrupted', 'empty'}
 _LABELS = {
+    'page_cap': CRAWL_LIMIT_TITLE,
     'done': ('Research completed', 'اكتمل البحث'),
     'completed': ('Crawl completed', 'اكتمل الزحف'),
     'partial': ('Partial results — review missing sources', 'نتائج جزئية — راجع المصادر الناقصة'),
@@ -165,7 +167,10 @@ def _collect():
         status = {'completed': 'done', 'failed': 'error'}.get(row['status'], row['status']) if research else row['status']
         if status == 'completed' and 'nothing_stored' in row.get('notes', []):
             status = 'empty'  # done, but nothing reached the library: a warning
-        jobs.append(dict(key='job:' + row['job_id'], status=status, stage=phase,
+        action = crawl_jobs.next_pages(row)
+        if action:
+            status = 'page_cap'
+        jobs.append(dict(action=action, key='job:' + row['job_id'], status=status, stage=phase,
             created=row['created_at'], updated=row['updated_at'], sources=counts['fetched'],
             progress=[phase, counts, row['ingested'],
                       {key: effect['status'] for key, effect in effects.items()},
@@ -294,7 +299,7 @@ def _identity(key):
 #: warning: "Crawl completed" took the yellow banner (live 2026-10-31).
 _SUCCESS = frozenset({'done', 'completed'})
 #: A library's later success settles these, and the monitor's own warnings.
-_SETTLED_BY_SUCCESS = frozenset({'failed', 'error', 'partial', 'stalled', 'interrupted', 'empty'})
+_SETTLED_BY_SUCCESS = frozenset({'page_cap', 'failed', 'error', 'partial', 'stalled', 'interrupted', 'empty'})
 _ALERT_SEVERITY = {'WARNING': 'warn', 'ERROR': 'error', 'INFO': 'info', 'SUCCESS': 'success'}
 
 
@@ -349,7 +354,7 @@ def _observe_jobs(state, jobs, cfg, now, event):
             if terminal and not baseline:
                 if cfg['notify_completed'] or status not in {'done', 'completed'}:
                     event(key, status, job['link'], sources=job['sources'], result_available=job['result_available'],
-                          subject=job.get('subject'), notes=job.get('notes'), space=job.get('space', INSTALL))
+                          subject=job.get('subject'), notes=job.get('notes'), space=job.get('space', INSTALL), action=job.get('action'))
                 elif status in _SUCCESS:  # not announced, still settles the library's warnings
                     _settle_for_success(state, dict(key=key, subject=job.get('subject'), timestamp=now))
         elif previous['signature'] != signature:
@@ -359,6 +364,8 @@ def _observe_jobs(state, jobs, cfg, now, event):
             # deploy that added one re-sent every finished run's "Partial
             # results" and "Crawl failed" to Telegram, live 2026-10-31).
             repeat = terminal and previous['status'] == status and not was_stalled
+            if status == 'page_cap' and previous.get('after') != job['action']['after']:
+                repeat = False
             previous.update(signature=signature, since=now, status=status, stalled=False,
                             observed_at=job['updated'])
             if repeat:
@@ -366,7 +373,7 @@ def _observe_jobs(state, jobs, cfg, now, event):
             elif terminal or was_stalled:
                 if not terminal or cfg['notify_completed'] or status not in {'done', 'completed'}:
                     event(key, status if terminal else 'resumed', job['link'], sources=job['sources'], result_available=job['result_available'],
-                          subject=job.get('subject'), notes=job.get('notes'), space=job.get('space', INSTALL))
+                          subject=job.get('subject'), notes=job.get('notes'), space=job.get('space', INSTALL), action=job.get('action'))
                 else:
                     for old in state['events']:
                         if old['key'] == key and old['condition'] == 'stalled':
@@ -449,7 +456,7 @@ def tick(*, now=None):
 
         def event(key, condition, link, *, sources=None, result_available=False,
                   provider=None, remaining=None, observed_at=None, http_status=None,
-                  subject=None, notes=None, space=INSTALL):
+                  subject=None, notes=None, space=INSTALL, action=None):
             for old in state['events']:
                 if old['key'] == key and old['condition'] == 'stalled':
                     old['resolved'] = condition != 'stalled'
@@ -458,7 +465,12 @@ def tick(*, now=None):
                 timestamp=now, link=link, sources=sources, result_available=result_available,
                 resolved=False, dispatch='uncertain', provider=provider, remaining=remaining,
                 observed_at=observed_at, http_status=http_status, subject=subject,
-                notes=list(notes or []), space=space)
+                notes=list(notes or []), space=space, action=action)
+            if condition == 'page_cap':
+                state['jobs'][key]['after'] = action['after']
+            for old in state['events']:
+                if old['key'] == key and old['condition'] == 'page_cap':
+                    old['resolved'] = True
             state['events'].append(row)
             emitted.append(row)
             if condition in _SUCCESS:
@@ -573,6 +585,9 @@ def _detail(row, language):
     if notes:
         parts.append(('ملاحظات: ' if ar else 'Notes: ') + '، '.join(notes) if ar else
                      'Notes: ' + ', '.join(notes))
+    if row['condition'] == 'page_cap':
+        parts.append(CRAWL_LIMIT_DETAIL[int(ar)].format(left=row['action']['pages_left']))
+        parts.append(CRAWL_LIMIT_ACTION[int(ar)].format(n=row['action']['next_pages']))
     if row['condition'] == 'stalled':
         parts.append('قد يكون العمل جارياً؛ هذه ملاحظة وليست حكماً بالفشل.' if ar else
                      'Work may still be running; this observation does not mark the job failed.')
@@ -640,7 +655,9 @@ def _recent_alerts(language):
             continue
         result.append(dict(id=row['id'], title=_LABELS[row['condition']][int(ar)],
             subsystem='Acquisition', status=row['condition'], reason=_detail(row, language),
-            callback_id='link:' + row['link'], button_text='عرض التنفيذ والنتائج' if ar else 'View run and results',
+            callback_id='link:' + row['link'], button_text=(
+                CRAWL_LIMIT_ACTION[int(ar)].format(n=row['action']['next_pages']) if row['condition'] == 'page_cap'
+                else 'عرض التنفيذ والنتائج' if ar else 'View run and results'),
             timestamp=row['timestamp'], severity=_severity(row['condition']), dispatch=row['dispatch']))
     checked = state.get('checked_at') or _LAUNCHED_AT
     if install_ok and settings()['enabled'] and checked and time.time() - checked > 60:

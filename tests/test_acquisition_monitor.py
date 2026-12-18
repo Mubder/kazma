@@ -850,3 +850,19 @@ def test_a_journal_that_refuses_the_cleanup_keeps_the_scan_going(fixture, monkey
         _REAL_COLLECT()
     said = [r for r in caplog.records if r.name == monitor.logger.name and 'stay in the' in r.getMessage()]
     assert len(said) == 1  # once, not every scan
+
+
+def test_page_cap_alert_has_the_count_and_links_the_same_run(fixture):
+    row = job('page_cap', sources=3)
+    row.update(key='job:docs', link='/knowledge?job=docs', kind='crawl', subject='docs',
+               action=dict(pages_left=8, next_pages=3, after=3))
+    fixture.jobs = [row]
+    assert monitor.tick(now=1000)[0]['condition'] == 'page_cap'
+    card = monitor.recent_alerts('en')[0]
+    assert '8 known pages' in card['reason'] and card['button_text'] == 'Fetch the next 3 pages'
+    assert card['callback_id'] == 'link:/knowledge?job=docs'
+    assert '8' in monitor.recent_alerts('ar')[0]['reason']
+    assert not monitor.tick(now=1001)
+    row.update(updated=1002, progress=['reading', 6], action=dict(pages_left=5, next_pages=3, after=6))
+    assert monitor.tick(now=1002)[0]['condition'] == 'page_cap'
+    assert events()[0]['resolved']

@@ -1062,6 +1062,7 @@ async def _bfs_discover(
     ordered: list[str] = []
     visited = 0
     work_cap = max_pages * 4 if max_pages else None
+    prior_known = (saved or {}).get('prior_known', 0)
     limited = False
     state = saved.get('discovery') if saved else None
     if state is not None:
@@ -1105,7 +1106,7 @@ async def _bfs_discover(
                     continue
                 if not variants.admit(key):
                     continue
-                if work_cap is not None and len(queued) >= work_cap:
+                if work_cap is not None and len(queued) >= prior_known + work_cap:
                     limited = True
                     break
                 queued[key] = None
@@ -1879,7 +1880,7 @@ def _crawl_scope_for(store, library_id: str, scope: str | None, *, resume_job_id
 
 
 async def _prepare_ingest_site(library_id, seed_url, *, max_pages=None, job_id=None, resume=False, scope=None,
-                               allow_unlimited=False):
+                               allow_unlimited=False, after=None):
     """Admit a crawl: a refused seed (not http(s), KB-S09; on a private
     network or not resolving, :func:`_admit_public_seed`) or a store at its
     quota (KB-E10) is refused here, before anything is fetched or created;
@@ -1912,7 +1913,7 @@ async def _prepare_ingest_site(library_id, seed_url, *, max_pages=None, job_id=N
     # the library only after this returns, no library.
     await _admit_public_seed(seed_url)
     job = await crawl_jobs.call(crawl_jobs.start, library_id, seed_url, snapshot, job_id=job_id,
-        resume=resume, on_cancel=lambda created: created.finish('interrupted'))
+        resume=resume, after=after, on_cancel=lambda created: created.finish('interrupted'))
     return job, policy, respect, page_cap
 
 
@@ -2359,12 +2360,10 @@ async def _new_frontier(checkpoint, store, library_id: str, seed_url: str, scope
         revisits = await call(_pages_to_revisit, store, library_id, seed_url, scope_mode,
                               pages[:page_cap - share], share)
     kept = pages[:page_cap - len(revisits)]
-    if len(pages) > len(kept):
-        # The owner's page cap, a note on the result -- never a failure.
-        await call(checkpoint.update, lambda row: row.update(page_capped=True))
+    remaining = pages[len(kept):]
     held = set(kept)
     pages = kept + [url for url in revisits if url not in held]
-    await call(checkpoint.frontier, pages)
+    await call(checkpoint.frontier, pages, remaining=remaining)
     return pages
 
 
@@ -2670,8 +2669,15 @@ async def _ingest_site_impl(
     index = await call(_knowledge_index)
     store = await call(_knowledge_store)
     if not saved['discovered']:
-        pages = await _new_frontier(checkpoint, store, library_id, seed_url, scope_mode, pages,
-                                    page_cap, refresh=saved.get('kind') == 'refresh')
+        seen = {page['url'] for page in saved['pages']}
+        pages = await _new_frontier(checkpoint, store, library_id, seed_url, scope_mode,
+                                    [url for url in pages if url not in seen],
+                                    page_cap, refresh=not seen and saved.get('kind') == 'refresh')
+    # History remains in the same job for counts, redirects and duplicate
+    # text. A resume or continuation never claims a settled page again.
+    settled = {page['url'] for page in saved['pages'] if page['status'] != 'pending'}
+    if not saved['discovered'] and settled:
+        pages = [page['url'] for page in saved['pages']] + pages
     result.pages_discovered = len(pages)
     yield ProgressUpdate(
         phase="discover", discovered=len(pages), started_at=started,
@@ -2705,6 +2711,8 @@ async def _ingest_site_impl(
     generation = await _crawl_generation(checkpoint, store, library_id, saved)
     async with _pw_browser_scope():
         for i, url in enumerate(pages):
+            if url in settled:
+                continue
             # A deleted library stops its crawl before the next fetch: no
             # more egress, allowance or writes for it (KB-E02); nor for one
             # made again under its id since.

@@ -634,7 +634,7 @@ def create_kb_router() -> APIRouter:
 
     async def _start_site(lib_id: str, url: str, *, max_pages: int | None, kind: str,
                           name: str = "", resume_job_id: str | None = None, scope: str | None = None,
-                          request: Request | None = None) -> Any:
+                          request: Request | None = None, after: int | None = None) -> Any:
         """Admit a crawl in the journal, make sure its library exists, and
         run it in the background. The library is created only once the
         crawl was admitted (KB-S09)."""
@@ -656,7 +656,7 @@ def create_kb_router() -> APIRouter:
         job_id = resume_job_id or f"{lib_id}:{uuid.uuid4().hex}"
         try:
             prepared = await _prepare_ingest_site(lib_id, url, max_pages=max_pages, job_id=job_id,
-                                                  resume=bool(resume_job_id), scope=scope, allow_unlimited=max_pages == 0)
+                                                  resume=bool(resume_job_id), scope=scope, allow_unlimited=max_pages == 0, after=after)
         except AcquisitionError as exc:
             return _acquisition_failure(exc)
         except KnowledgeStorageFull as exc:
@@ -676,7 +676,8 @@ def create_kb_router() -> APIRouter:
                 if kind == "site" and not resume_job_id:
                     store.set_crawl_page_limit(lib_id, prepared[3])
 
-            await asyncio.to_thread(_ensure_library)
+            if not resume_job_id:
+                await asyncio.to_thread(_ensure_library)
 
             async def _run() -> None:
                 from kazma_core.stores.knowledge_ingest import ingest_site
@@ -771,26 +772,48 @@ def create_kb_router() -> APIRouter:
             return _fail("not_found", 'This job belongs to research; inspect acquisition readiness.', 404)
         return {'ok': True, 'job': durable}
 
+    def _admit_continuation(row, after):
+        from kazma_core.agent.tool_refusal import RefusedBeforeEffect
+        from kazma_core.spaces.features import tool_door_refusal
+        from kazma_core.web_acquire.crawl_jobs import next_pages
+
+        store = _store()
+        library = store.get_library(row['library_id'])
+        if (not library or library.get("archived") or not row.get("generation")
+                or store.library_generation(row['library_id']) != row['generation']
+                or next_pages(row).get("after") != after):
+            raise RefusedBeforeEffect("This library or crawl is no longer available to continue.")
+        refused = tool_door_refusal("knowledge_ingest_site")
+        if refused:
+            raise RefusedBeforeEffect(refused)
+
     @router.post('/jobs/{job_id}/resume')
-    async def resume_job(job_id: str, request: Request = None) -> Any:
+    async def resume_job(job_id: str, request: Request = None, after: int | None = None) -> Any:
         """The one resume path (KB-S13: ``/ingest`` no longer takes a job id)."""
+        from kazma_core.agent.tool_refusal import RefusedBeforeEffect
         from kazma_core.web_acquire.crawl_jobs import call, inspect_jobs, jobs_here, recover
 
         try:
-            await call(recover)
+            if after is None:
+                await call(recover)
             row = await call(inspect_jobs, job_id, within=await call(jobs_here))
         except AcquisitionError as exc:
             return _acquisition_failure(exc)
         if row is None:
             return _fail("not_found", "Unknown crawl job.", 404)
-        if row['status'] != 'interrupted':
+        if after is None and row['status'] != 'interrupted':
             return _fail("resume_refused", 'Only an interrupted durable crawl can resume.', 409)
         if row.get('kind', 'site') not in {'site', 'refresh'}:
             return _fail("resume_refused", 'Research crawls resume through crawl_site with identical options.', 409)
         mine = await asyncio.to_thread(_own_libraries)
         if mine is not None and row['library_id'] not in mine:
             return _fail("not_found", "Unknown crawl job.", 404)
-        if not await asyncio.to_thread(lambda: _store().get_library(row['library_id'])):
+        if after is not None:
+            try:
+                await asyncio.to_thread(_admit_continuation, row, after)
+            except RefusedBeforeEffect as exc:
+                return _fail("resume_refused", str(exc), 409)
+        elif not await asyncio.to_thread(lambda: _store().get_library(row['library_id'])):
             return _fail("not_found", 'The crawl library no longer exists.', 404)
         from kazma_core.spaces.daily_limits import own_keys_scope
 
@@ -799,7 +822,7 @@ def create_kb_router() -> APIRouter:
         # spawned inside this block, keeps off the install's paid readers.
         with own_keys_scope(bool(row.get('own_keys_only'))):
             return await _start_site(row['library_id'], row['seed'], max_pages=row['policy']['max_pages'],
-                                     kind=row.get('kind', 'site'), resume_job_id=job_id, request=request)
+                                     kind=row.get('kind', 'site'), resume_job_id=job_id, request=request, after=after)
 
     _RESUME_ROUTE["resume"] = resume_job
 

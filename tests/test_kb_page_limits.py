@@ -11,6 +11,7 @@ from tests.test_crawl_preview import SEED as DOCS, _client, _finished, site  # n
 from tests.test_knowledge_crawl_journal import journal  # noqa: F401
 
 SEED = "https://example.test/"
+_real_walk = ki._bfs_discover
 
 
 def test_large_frontier_round_trip_and_budget(journal, monkeypatch):
@@ -171,3 +172,64 @@ def test_existing_libraries_inherit_the_limit(tmp_path):
         assert upgraded.crawl_page_limit("docs") == 500
     finally:
         upgraded.close()
+
+
+def test_continue_uses_the_saved_tail_once(site):
+    with _client() as client:
+        result = _complete(client, _post(client, 3))
+        job_id = result["job_id"]
+        url = f"/api/kb/jobs/{job_id}/resume"
+        assert client.post(url).status_code == 409
+        card = crawl_jobs.projection(job_id)
+        assert card["pages_left"] == 4 and card["next_pages"] == 3
+        site["sitemap"].clear()  # re-discovery cannot recover these URLs
+        for offset, left in [(3, 1), (6, 0)]:
+            response = client.post(url, params={"after": offset})
+            row = _complete(client, response)
+            assert row["job_id"] == job_id and row["library_id"] == "docs"
+            assert row.get("pages_left", 0) == left
+            assert len(site["fetched"]) == len(set(site["fetched"]))
+            assert client.post(url, params={"after": offset}).status_code == 409
+        assert len(site["fetched"]) == row["fetched"] == 7
+        assert "page_cap" not in row["notes"] and not crawl_jobs.next_pages(row)
+
+
+@pytest.mark.parametrize("change", ["archived", "deleted", "recreated"])
+def test_gone_library_refuses_before_continuation(site, change):
+    with _client() as client:
+        job_id = _complete(client, _post(client, 2))["job_id"]
+        store = site["store"]
+        if change == "archived":
+            store.archive_library("docs")
+        else:
+            store.delete_library("docs")
+            if change == "recreated":
+                store.create_library("docs", "Recreated", seed_url=DOCS)
+        before = crawl_jobs.inspect_jobs(job_id)
+        refused = client.post(f"/api/kb/jobs/{job_id}/resume?after=2")
+        assert refused.status_code in (404, 409)
+        assert crawl_jobs.inspect_jobs(job_id) == before
+        assert len(site["admitted"]) == 1 and len(site["fetched"]) == 2
+
+
+def test_link_walk_continues_without_revisiting_the_seed(site, monkeypatch):
+    site["sitemap"].clear()
+    walked = []
+
+    async def fetch(url, **kwargs):
+        discovery = kwargs["purpose"] == "kb_discovery"
+        (walked if discovery else site["fetched"]).append(url)
+        links = [DOCS + str(i) for i in range(6)] if url == DOCS else []
+        return FetchResult(ok=True, url=url, final_url=url, text=f"# {url} " + "article " * 60,
+                           links=tuple(links), links_complete=True, http_status=200)
+
+    monkeypatch.setattr(ki, "_bfs_discover", _real_walk)
+    monkeypatch.setattr(ki, "_web_fetch_text", fetch)
+    monkeypatch.setattr(ki, "_pw_browser_scope", contextlib.nullcontext)
+    with _client() as client:
+        job = _complete(client, _post(client, 3))
+        assert job["pages_left"] == 4
+        for offset in (3, 6):
+            job = _complete(client, client.post(f"/api/kb/jobs/{job['job_id']}/resume?after={offset}"))
+        assert len(set(walked)) == len(walked) == 7
+        assert site["fetched"] == walked

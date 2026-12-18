@@ -167,6 +167,13 @@
       <div translate="no" style="font-size:0.88rem;color:var(--text-secondary);" x-text="activeJob.message || ''"></div>
       <div role="status" translate="no" x-show="activeJob.poll_error" x-text="activeJob.poll_error" x-cloak></div>
       <button class="btn btn-secondary btn-sm" x-show="activeJob.resume_available" @click="resumeCrawl()" x-cloak>{{ t('knowledge.resume') }}</button>
+      <template x-if="activeJob.next_pages">
+        <div class="mt-2">
+          <span x-text="kazmaT('knowledge.pages_left', '', { n: KazmaFormat.number(activeJob.pages_left) })"></span>
+          <button class="btn btn-secondary btn-sm" @click="resumeCrawl(true)" :disabled="!!_resumeAbort"
+            x-text="kazmaT('knowledge.fetch_next', '', { n: KazmaFormat.number(activeJob.next_pages) })"></button>
+        </div>
+      </template>
       <template x-if="activeJob.acquisition">
         <div style="margin-top:6px;font-size:0.8rem;">
           <div>{{ t('knowledge.acquisition_pending') }}: <bdi x-text="activeJob.acquisition.pending"></bdi> · {{ t('knowledge.acquisition_ambiguous') }}: <bdi x-text="activeJob.acquisition.ambiguous"></bdi></div>

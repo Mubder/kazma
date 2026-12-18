@@ -8,6 +8,14 @@ One slice of the translation catalog, extracted from the former
 from __future__ import annotations
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
+    "knowledge.pages_left": {
+        "en": "{n} known pages still to fetch",
+        "ar": "تبقّى جلب {n} صفحة معروفة",
+    },
+    "knowledge.fetch_next": {
+        "en": "Fetch the next {n} pages",
+        "ar": "جلب الصفحات التالية ({n})",
+    },
     "knowledge.err.admin_limit": {
         "en": "Only an admin can remove the page limit.",
         "ar": "وحده المسؤول يستطيع إلغاء حد الصفحات.",

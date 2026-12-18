@@ -299,23 +299,25 @@ function knowledgePage() {
       }
     },
 
-    async resumeCrawl() {
-      if (this._destroyed || !this.activeJob || !this.activeJob.resume_available) return;
+    async resumeCrawl(more = false) {
+      if (this._destroyed || this._resumeAbort || !this.activeJob) return;
+      if (more ? !this.activeJob.next_pages : !this.activeJob.resume_available) return;
+      const query = more ? "?after=" + this.activeJob.after : "";
       const jobId = this.activeJob.job_id;
       this.activeJob.resume_available = false;
       const controller = new AbortController();
       this._resumeAbort = controller;
       const deadline = setTimeout(() => controller.abort(), 10000);
       try {
-        const response = await fetch(`/api/kb/jobs/${encodeURIComponent(jobId)}/resume`, { method: 'POST', signal: controller.signal });
+        const response = await fetch(`/api/kb/jobs/${encodeURIComponent(jobId)}/resume${query}`, { method: 'POST', signal: controller.signal });
         const data = await response.json();
         if (this._destroyed) return;
         if (!data.ok) throw new Error(errorText(data, 'knowledge.resume_failed', 'Could not resume crawl'));
-        this.activeJob = { ...this.activeJob, phase: 'starting', poll_error: '' };
+        this.activeJob = { ...this.activeJob, next_pages: 0, phase: 'starting', poll_error: '' };
         this._pollJob(data.job_id);
       } catch (error) {
         if (this._destroyed) return;
-        this.activeJob.resume_available = true;
+        this.activeJob.resume_available = !more;
         this.activeJob.poll_error = error.message;
       } finally {
         clearTimeout(deadline);
