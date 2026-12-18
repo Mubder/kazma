@@ -40,6 +40,9 @@ def page_state(state: dict[str, Any], *, after: int = 0, thinking_shown: bool = 
     (with what each is doing, its cost and its tallies), its points with
     their statuses, and its messages with ``rev`` above *after*."""
     council = {k: state["council"].get(k) for k in _COUNCIL_FIELDS}
+    council["cap_unlimited"] = bool(state["council"].get("cap_unlimited"))
+    if council["cap_unlimited"]:
+        council["cap_usd"] = council["cap_tokens"] = None
     #: Some model has no price: the dollars are a floor ("at least").
     council["at_least"] = bool(state["council"].get("unpriced"))
     #: Some call is counted at its worst case (cut, failed, or no usage
@@ -121,7 +124,7 @@ def list_row(row: dict[str, Any], labels: dict[str, str] | None = None) -> dict[
         "status": row["status"], "pause_reason": row.get("pause_reason") or "",
         "stop_reason": row.get("stop_reason") or "", "round": int(row.get("round") or 1),
         "spent_usd": float(row.get("spent_usd") or 0.0), "at_least": bool(row.get("unpriced")),
-        "estimated": bool(row.get("estimated")),
+        "estimated": bool(row.get("estimated")), "cap_unlimited": bool(row.get("cap_unlimited")),
         "created_at": row.get("created_at"), "ended_at": row.get("ended_at"),
         "seats": [{"letter": s["letter"], "label": s["label"] or s["model"], "provider": s["provider"],
                    "provider_label": (labels or {}).get(s["provider"]) or s["provider"],

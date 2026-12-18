@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 
 #: The answer's HTTP status for each refusal the engine gives.
 _STATUS = {"not_found": 404, "busy": 409, "ended": 409, "limit": 429, "feature_off": 403,
-           "daily_limit": 429, "unavailable": 503}
+           "daily_limit": 429, "unavailable": 503, "unlimited_admin": 403}
 #: How long the stream waits for a change before it says it is still there.
 _HEARTBEAT_S = 15.0
 
@@ -80,6 +80,11 @@ def create_council_router(templates: Jinja2Templates) -> APIRouter:
 
     router = APIRouter(tags=["council"])
     mutating = [Depends(rate_limit("council", 20))]
+
+    async def allow_unlimited(request: Request, body: dict[str, Any]) -> bool:
+        from kazma_ui.auth import admin_decision
+
+        return body.get("cap_usd") == engine.UNLIMITED and await asyncio.to_thread(admin_decision, request) == "ok"
 
     @router.get("/council", response_class=HTMLResponse)
     def council_page(request: Request) -> HTMLResponse:
@@ -129,6 +134,7 @@ def create_council_router(templates: Jinja2Templates) -> APIRouter:
             council_id = await engine.start(
                 subject=str(body.get("subject") or ""), seats=list(body.get("seats") or []),
                 max_rounds=body.get("max_rounds") or 0, cap_usd=body.get("cap_usd"),
+                allow_unlimited=await allow_unlimited(request, body),
                 cap_tokens=body.get("cap_tokens"), sealed_view=str(body.get("sealed_view") or ""))
         except CouncilRefused as exc:
             return _refused(exc)
@@ -219,7 +225,8 @@ def create_council_router(templates: Jinja2Templates) -> APIRouter:
         body = await _body(request) or {}
         try:
             await engine.continue_council(council_id, cap_usd=body.get("cap_usd"),
-                                          cap_tokens=body.get("cap_tokens"))
+                                          cap_tokens=body.get("cap_tokens"),
+                                          allow_unlimited=await allow_unlimited(request, body))
         except CouncilRefused as exc:
             return _refused(exc)
         return JSONResponse({"ok": True})
