@@ -58,6 +58,7 @@ from kazma_core.atomic_files import atomic_write_text
 
 from .backup import (
     INVENTORY_FIELDS,
+    _remove_proofs_last,
     STANDING_CONTRADICTORY,
     STANDING_RECORDED,
     STANDING_UNRESOLVED,
@@ -1273,6 +1274,18 @@ def _written_here(path: Path, entry: Any) -> bool:
     return _sha256_file(path) == digest
 
 
+def _folders_in(top: Path) -> list[Path]:
+    """*top* and every folder under it, links not followed; raises when one
+    cannot be listed (an undo never takes a failed listing for empty)."""
+    if not _there(top) or not stat.S_ISDIR(os.lstat(top).st_mode):
+        return []
+
+    def unread(error: OSError) -> None:
+        raise error
+
+    return [Path(folder) for folder, _dirs, _files in os.walk(top, onerror=unread)]
+
+
 def _undo_files(root: Path, record: dict[str, Any]) -> str:
     """Take out the files the run of *record* wrote, by their recorded
     identity (recheck 10, R10-1): in its own folder (the whole folder only
@@ -1288,7 +1301,9 @@ def _undo_files(root: Path, record: dict[str, Any]) -> str:
         except FileNotFoundError:
             mark = ""
         if mark == record["run"]:
-            shutil.rmtree(staging, ignore_errors=True)
+            # The run's mark last: a removal cut short keeps the proof whose
+            # the folder is, for the next restore's undo.
+            _remove_proofs_last(staging, (_STAGING_MARK,))
         else:
             # Not marked as the run's: only the files it recorded go, and
             # what writing its own mark left (atomic_files' temporary name).
@@ -1298,7 +1313,7 @@ def _undo_files(root: Path, record: dict[str, Any]) -> str:
                     folders.update(p for p in (staging / rel).parents if staging in p.parents)
             for left in staging.glob(f".{_STAGING_MARK}.*.tmp"):
                 left.unlink()
-            folders.add(staging)
+            folders.update(_folders_in(staging))  # only the empty ones go
         if mark == record["run"] and _there(staging):
             kept.append(f"{staging.name} (could not be removed)")
     for rel, entry in sorted(files.items()):
@@ -1310,6 +1325,10 @@ def _undo_files(root: Path, record: dict[str, Any]) -> str:
             folders.update(p for p in path.parents if p != root and root in p.parents)
         else:
             kept.append(f"{rel} (changed, or another writer's)")
+    # The folders the run moved in, and the empty ones in them its files did
+    # not name (made by the store it checked them with): only empty ones go.
+    for name in {*(record.get("published") or []), *([record["moving"]] if record.get("moving") else [])}:
+        folders.update(_folders_in(root / str(name)))
     for folder in sorted(folders, key=lambda p: len(p.parts), reverse=True):
         try:
             folder.rmdir()  # only when empty: what someone else put there stays
