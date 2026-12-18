@@ -40,9 +40,10 @@ from kazma_gateway.gateway import IncomingMessage
 
 PASSWORD = "a-long-enough-password"
 
-#: One message for every command of the catalog.
+#: One message for every command of the catalog. ``/help 2`` opens the Kazma
+#: Guide's second topic (``kazma_gateway.guide_command``), as the account.
 SAMPLES = {
-    "help": "/help", "sessions": "/sessions", "seasons": "/seasons", "session": "/session",
+    "help": "/help 2", "sessions": "/sessions", "seasons": "/seasons", "session": "/session",
     "season": "/season", "switch": "/switch", "space": "/space", "new": "/new Garden plans",
     "reset": "/reset", "compact": "/compact", "research": "/research deep tulip bulbs",
     "swarm": "/swarm", "ide": "/ide", "skill": "/skill list", "documents": "/documents",

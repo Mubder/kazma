@@ -583,9 +583,15 @@ def _tool_hints(msg: Any, suggester: Any) -> list[str]:
     agent chooses its tools, and a hint after it acted is noise ("I can read
     and summarize that" under a swarm's summary, "I can read that URL" under
     a browser refusal; live 2026-10-20). The handler records the turn's tools
-    in ``context_metadata["turn_tools"]``.
+    in ``context_metadata["turn_tools"]``. Never after Help (``guide_command.is_help``),
+    a guard's refusal included: Help is answered and starts no turn, and a
+    hint offered a tool for its question (the Guide re-review, R8).
     """
     if suggester is None or not getattr(suggester, "enabled", True) or not getattr(msg, "text", ""):
+        return []
+    from kazma_gateway.guide_command import is_help
+
+    if is_help(msg.text):
         return []
     turn_tools = (getattr(msg, "context_metadata", None) or {}).get("turn_tools")
     if turn_tools:

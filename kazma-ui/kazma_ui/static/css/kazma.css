@@ -2500,6 +2500,41 @@ tbody tr:last-child td {
     text-align: start;
 }
 .notif-report { width: 100%; text-align: start; color: var(--text-muted); }
+/* Help: the Kazma Guide's panel (components/guide_panel.html). A reply's
+   lines, results and actions take the reply's own direction (the panel sets
+   dir on them); everything aligns to its own start. The look is the owner's. */
+.guide-view { display: flex; flex-direction: column; gap: var(--sp-4, 16px); margin-top: var(--sp-3, 12px); }
+.modal-body form.guide-ask { max-width: none; margin: 0; }
+.guide-ask textarea { width: 100%; resize: vertical; }
+.guide-topic-heading { font-size: 1rem; font-weight: 600; margin: 0 0 var(--sp-2, 8px); }
+.guide-line { margin: 0 0 var(--sp-2, 8px); line-height: 1.6; color: var(--text-secondary); }
+.guide-heading { font-size: 0.8rem; font-weight: 600; color: var(--text-muted); margin: 0 0 var(--sp-2, 8px); }
+.guide-topics,
+.guide-results,
+.guide-actions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.guide-actions { flex-direction: row; flex-wrap: wrap; align-items: center; }
+.guide-topic {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 10px 12px;
+    text-align: start;
+    font: inherit;
+    color: var(--text-primary);
+    background: var(--surface-sunken);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    cursor: pointer;
+}
+.guide-topic:hover,
+.guide-topic:focus-visible { border-color: var(--accent); }
+.guide-topic-summary { font-size: 0.8rem; color: var(--text-muted); }
+.guide-area + .guide-area { margin-top: var(--sp-3, 12px); }
+.guide-result { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+.guide-result-text { flex: 1 1 60%; line-height: 1.5; }
+.guide-detail { flex-basis: 100%; margin: 0; font-size: 0.8rem; color: var(--text-muted); }
+.guide-command code { font-family: var(--font-mono); padding: 2px 6px; background: var(--surface-sunken); border-radius: 6px; }
 
 .modal-overlay {
   position: fixed;

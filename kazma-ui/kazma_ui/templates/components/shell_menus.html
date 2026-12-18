@@ -73,6 +73,11 @@
         <a role="menuitem" tabindex="-1" href="/settings?tab=shortcuts">
             <span class="ki" data-icon="key" aria-hidden="true"></span>{{ t('settings.keyboard_shortcuts') }}
         </a>
+        {# Help: the Kazma Guide (every signed-in person; components/guide_panel.html). #}
+        <button role="menuitem" tabindex="-1" type="button" id="open-guide" aria-haspopup="dialog"
+                @click="window.kazmaOpenGuide && window.kazmaOpenGuide()">
+            <span class="ki" data-icon="compass" aria-hidden="true"></span>{{ t('guide.panel.entry') }}
+        </button>
         {% if install_settings_here is not defined or install_settings_here() %}
         <button role="menuitem" tabindex="-1" type="button" id="report-problem" @click="window.kazmaReportProblem({})">
             <span class="ki" data-icon="flag" aria-hidden="true"></span>{{ t('support.report_title') }}

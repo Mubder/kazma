@@ -1,0 +1,141 @@
+{# Help: the Kazma Guide's panel (دليل كاظمه, Phase 1). The account menu's
+   Help opens it (window.kazmaOpenGuide); Alpine.store('guide') in
+   static/js/modules/guide.js reads /api/guide (kazma_ui/guide_api.py). A
+   reply's words are the catalog's reviewed ones, in the reply's own
+   language and direction; the panel's labels follow the page. Its look is
+   the owner's to change. #}
+<template x-if="$store.guide.shown">
+    <div class="modal-overlay" id="guide-panel"
+         data-dialog-guard x-init="KazmaDialogGuard.opened($el)"
+         @click.self="KazmaDialogGuard.close($el, () => $store.guide.close())"
+         @keydown.escape.window="KazmaDialogGuard.escape($event, $el, () => $store.guide.close())">
+        <div class="modal modal-lg guide-panel" role="dialog" aria-modal="true" aria-labelledby="guide-title">
+            <div class="modal-header">
+                <h2 id="guide-title">{{ t('guide.name') }}</h2>
+                <button type="button" class="modal-close" @click="$store.guide.close()" aria-label="{{ t('common.close') }}">&times;</button>
+            </div>
+            <div class="modal-body">
+                <form class="guide-ask" x-show="$store.guide.understands()" x-cloak @submit.prevent="$store.guide.ask()">
+                    <label class="form-label" for="guide-question">{{ t('guide.panel.question_label') }}</label>
+                    <textarea id="guide-question" class="form-input" rows="2" maxlength="1000"
+                              placeholder="{{ t('guide.panel.question_hint') }}"
+                              x-model="$store.guide.question"
+                              @keydown.enter="if (!$event.shiftKey) { $event.preventDefault(); $store.guide.ask(); }"></textarea>
+                    <div class="report-actions">
+                        <button type="submit" id="guide-ask" class="btn btn-primary btn-sm"
+                                :disabled="!$store.guide.question.trim() || !!$store.guide.asking"
+                                x-text="$store.guide.asking ? t('guide.panel.asking') : t('guide.panel.ask')"></button>
+                    </div>
+                </form>
+                <p class="form-hint" x-show="$store.guide.loading" x-cloak>{{ t('common.loading') }}</p>
+                <p class="notice tone-danger" id="guide-failed" role="alert" x-show="$store.guide.failed" x-cloak>{{ t('guide.panel.failed') }}</p>
+                <template x-if="$store.guide.current()">
+                    <div class="guide-view" id="guide-view" role="region" aria-live="polite" aria-labelledby="guide-title"
+                         :data-kind="$store.guide.current().kind">
+                        <div class="guide-reply" translate="no" :lang="$store.guide.langOf($store.guide.current())"
+                             :dir="$store.guide.dirOf($store.guide.langOf($store.guide.current()))">
+                            <h3 class="guide-topic-heading" id="guide-answer-title" x-show="$store.guide.current().kind === 'answer'"
+                                x-text="$store.guide.current().title"></h3>
+                            <template x-for="(line, i) in ($store.guide.current().lines || [])" :key="i">
+                                <p class="guide-line" x-text="line"></p>
+                            </template>
+                            <ul class="guide-topics" x-show="$store.guide.current().kind === 'choose'">
+                                <template x-for="choice in ($store.guide.current().choices || [])" :key="choice.id">
+                                    <li><button type="button" class="guide-topic" :data-topic="choice.id"
+                                                @click="$store.guide.openTopic(choice.id)" x-text="choice.title"></button></li>
+                                </template>
+                            </ul>
+                        </div>
+
+                        <section class="guide-section" x-show="$store.guide.results().length > 0" aria-labelledby="guide-found">
+                            <h3 class="guide-heading" id="guide-found">{{ t('guide.panel.found') }}</h3>
+                            <ul class="guide-results" translate="no" :lang="$store.guide.langOf($store.guide.reply)"
+                                :dir="$store.guide.dirOf($store.guide.langOf($store.guide.reply))">
+                                <template x-for="(row, i) in $store.guide.results()" :key="row.check + ':' + row.code + ':' + i">
+                                    <li class="guide-result" :data-code="row.code">
+                                        <span class="badge" :class="$store.guide.statusTone(row.status)" translate="yes"
+                                              x-text="$store.guide.statusWord(row.status)"></span>
+                                        <bdi class="guide-result-of" dir="auto" x-show="!!row.name" x-text="row.name"></bdi>
+                                        <small class="guide-result-when" dir="ltr" x-show="!!row.at" x-text="$store.guide.timeOf(row.at)"></small>
+                                        <span class="guide-result-text" x-text="row.text"></span>
+                                        <template x-if="row.detail">
+                                            <p class="guide-detail"><span translate="yes">{{ t('guide.detail_label') }}</span>
+                                                <bdi dir="auto" x-text="row.detail"></bdi></p>
+                                        </template>
+                                    </li>
+                                </template>
+                            </ul>
+                            <button type="button" class="btn btn-ghost btn-sm" id="guide-check-again" x-show="$store.guide.canCheck()"
+                                    :disabled="!!$store.guide.checking" @click="$store.guide.checkAgain()"
+                                    x-text="$store.guide.checking ? t('guide.panel.checking') : t('guide.panel.check_again')"></button>
+                        </section>
+
+                        <section class="guide-section" x-show="!!$store.guide.reply && $store.guide.hasNext()" aria-labelledby="guide-next">
+                            <h3 class="guide-heading" id="guide-next">{{ t('guide.panel.next') }}</h3>
+                            <ul class="guide-actions" translate="no" :lang="$store.guide.langOf($store.guide.reply)"
+                                :dir="$store.guide.dirOf($store.guide.langOf($store.guide.reply))">
+                                <template x-for="action in $store.guide.links()" :key="'page:' + action.target">
+                                    <li><a class="btn btn-secondary btn-sm" :href="$store.guide.href(action)"
+                                           @click="$store.guide.follow()" x-text="action.label"></a></li>
+                                </template>
+                                <template x-for="action in $store.guide.tests()" :key="'test:' + action.target">
+                                    <li><button type="button" class="btn btn-secondary btn-sm guide-test"
+                                                :disabled="!!$store.guide.testing" @click="$store.guide.runTest(action)">
+                                        <span x-text="$store.guide.testing === action.target ? t('guide.panel.testing') : action.label"></span>
+                                        <bdi dir="auto" x-show="!!action.name" x-text="action.name"></bdi>
+                                    </button></li>
+                                </template>
+                                <template x-for="action in $store.guide.actionsOf('show_command')" :key="'command:' + action.target">
+                                    <li class="guide-command"><span x-text="action.label"></span>
+                                        <code dir="ltr" x-text="action.target"></code></li>
+                                </template>
+                                <template x-for="action in $store.guide.actionsOf('open_report')" :key="'report:' + action.label">
+                                    <li x-show="$store.guide.canReport()"><button type="button" class="btn btn-secondary btn-sm"
+                                                @click="$store.guide.openReport()" x-text="action.label"></button></li>
+                                </template>
+                                <template x-for="action in $store.guide.actionsOf('show_topics')" :key="'topics:' + action.label">
+                                    <li><button type="button" class="btn btn-secondary btn-sm"
+                                                @click="$store.guide.showMenu()" x-text="action.label"></button></li>
+                                </template>
+                            </ul>
+                        </section>
+
+                        <template x-if="$store.guide.current().kind === 'menu'">
+                            <nav class="guide-menu" aria-label="{{ t('guide.panel.topics_label') }}">
+                                <section class="guide-area" x-show="$store.guide.firstTopics().length > 0" aria-labelledby="guide-first">
+                                    <h3 class="guide-heading" id="guide-first">{{ t('guide.panel.first') }}</h3>
+                                    <ul class="guide-topics" translate="no" :lang="$store.guide.langOf($store.guide.current())"
+                                        :dir="$store.guide.dirOf($store.guide.langOf($store.guide.current()))">
+                                        <template x-for="topic in $store.guide.firstTopics()" :key="'first:' + topic.id">
+                                            <li><button type="button" class="guide-topic" :data-topic="topic.id"
+                                                        @click="$store.guide.openTopic(topic.id)" x-text="topic.title"></button></li>
+                                        </template>
+                                    </ul>
+                                </section>
+                                <template x-for="area in $store.guide.areas()" :key="area.area">
+                                    <section class="guide-area" translate="no" :lang="$store.guide.langOf($store.guide.current())"
+                                             :dir="$store.guide.dirOf($store.guide.langOf($store.guide.current()))">
+                                        <h3 class="guide-heading" x-text="area.title"></h3>
+                                        <ul class="guide-topics">
+                                            <template x-for="topic in area.topics" :key="topic.id">
+                                                <li><button type="button" class="guide-topic" :data-topic="topic.id"
+                                                            @click="$store.guide.openTopic(topic.id)">
+                                                    <span class="guide-topic-title" x-text="topic.title"></span>
+                                                    <span class="guide-topic-summary" x-text="topic.summary"></span>
+                                                </button></li>
+                                            </template>
+                                        </ul>
+                                    </section>
+                                </template>
+                            </nav>
+                        </template>
+
+                        <div class="report-actions" x-show="!!$store.guide.reply">
+                            <button type="button" class="btn btn-ghost btn-sm" id="guide-not-this" @click="$store.guide.showMenu()">{{ t('guide.not_this') }}</button>
+                        </div>
+                    </div>
+                </template>
+            </div>
+        </div>
+    </div>
+</template>

@@ -3,7 +3,10 @@ agent.  This keeps responses instant (<50ms) and saves tokens.
 
 Resolved here (every other command is handled by the gateway's handler
 before this resolver runs, or returns None from it):
-  /help         — list available commands grouped by category
+  /help         — list available commands grouped by category, then the Kazma
+                  Guide's line; a chat app answers ``/help`` and its Guide
+                  forms (``/help <question>``, ``/help <n>``) in the person's
+                  language first (``kazma_gateway.guide_command``)
   /status       — the gateway: each chat app's connection, the queue, messages in progress
   /memory       — report memory stats; /memory off|on — keep this chat out of memory
   /cost         — this chat's model calls: tokens and cost, from the per-call ledger
@@ -38,6 +41,7 @@ __all__ = [
     "BOT_MENU_COMMANDS",
     "changes_global_config",
     "decided_in_the_space",
+    "help_text",
     "is_slash_command",
     "resolve_slash_command",
     "switch_model_from_chat",
@@ -164,8 +168,14 @@ def _get_replay_components():
 
 
 def is_slash_command(text: str) -> bool:
-    """Check if a message is a slash command."""
-    return text.startswith("/") and len(text) > 1
+    """Whether a message is a slash command, read the way the command
+    parser reads one (``command_catalog.command_name``: leading whitespace
+    skipped). " /status" was not one here while the parser and the Guide
+    read it as one, so it went on to steer a running task (the Guide
+    review, H6)."""
+    from kazma_core.agent.command_catalog import command_name
+
+    return command_name(text or "") is not None
 
 
 def changes_global_config(text: str) -> bool:
@@ -305,7 +315,16 @@ def resolve_slash_command(text: str, context: dict[str, Any] | None = None) -> s
     return None  # not a recognised command → passed to LLM
 
 
-def _cmd_help() -> str:
+def help_text(language: str = "en") -> str:
+    """Bare ``/help``: the command list, then the Kazma Guide's line in
+    *language* (``ar`` or ``en``)."""
+    return _cmd_help(language)
+
+
+def _cmd_help(language: str = "en") -> str:
+    from kazma_ui.i18n import t
+
+    guide_line = t("guide.chat.help_line", "ar" if language == "ar" else "en")
     return (
         "*Available commands:*\n\n"
         "🔄 *Session*\n"
@@ -376,7 +395,8 @@ def _cmd_help() -> str:
         "`/memory changes` — what changed in facts you told Kazma (undo, confirm, dismiss)\n"
         "• `/cost` — Tokens and cost of this chat\n"
         "• `/report <what happened>` — Report a problem: shows what would be sent, then `/report send` (admin)\n\n"
-        "For anything else, just ask the agent directly!"
+        "For anything else, just ask the agent directly!\n\n"
+        + guide_line
     )
 
 

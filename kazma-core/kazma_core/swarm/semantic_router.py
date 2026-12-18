@@ -10,8 +10,10 @@ too, reaching the HF Hub).
 
 Now the task and every profile are embedded by Kazma's own embedder
 (:func:`kazma_core.memory.embedder.get_embedder`, the one memory uses), the
-vectors are explicit, and they are compared here by cosine, exactly, as
-memory compares by meaning (AGENTS §15F/G). There is no vector store: a swarm
+vectors are explicit, and they are compared by cosine, exactly, as memory
+compares by meaning (AGENTS §15F/G), with the helpers the Kazma Guide shares
+(``memory/meaning_match.py``: the cosine, the bounded task text, the
+embedder's own reason). There is no vector store: a swarm
 has tens of workers, and a store's default embedding function is how the two
 spaces were mixed. A profile's vector is kept per embedder INSTANCE
 (``embedder_identity``) and text, so a model switch re-embeds it.
@@ -40,12 +42,13 @@ in a thread; it is in ``_LOOP_STALL_HELPERS``.
 from __future__ import annotations
 
 import logging
-import math
 import threading
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
+
+from kazma_core.memory.meaning_match import bounded_question, cosine, embedder_problem
 
 __all__ = [
     "MATCH_FLOOR",
@@ -67,9 +70,6 @@ MATCH_FLOOR = 0.045
 _BACKGROUND_PRIOR = 0.40
 _BACKGROUND_MIN = 3
 
-#: The task text compared: its start and its end (memory's rule for a long
-#: paste, ``recall._bounded_question``).
-_QUERY_MAX_CHARS = 2000
 #: How much of a worker's system prompt describes it.
 _PROFILE_PROMPT_CHARS = 200
 #: Profile vectors kept (embedder identity and text): far more than a swarm
@@ -95,27 +95,6 @@ def profile_text(profile: dict[str, Any]) -> str:
     if description:
         text += f"Description: {description[:_PROFILE_PROMPT_CHARS]}\n"
     return text
-
-
-def _query_text(prompt: str) -> str:
-    """The task as it is embedded: at most ``_QUERY_MAX_CHARS``, its start
-    and its end."""
-    q = str(prompt or "")
-    if len(q) <= _QUERY_MAX_CHARS:
-        return q
-    head = _QUERY_MAX_CHARS // 4
-    return q[:head] + " " + q[-(_QUERY_MAX_CHARS - head):]
-
-
-def _cosine(a: list[float], b: list[float]) -> float | None:
-    if not a or not b or len(a) != len(b):
-        return None
-    dot = sum(x * y for x, y in zip(a, b))
-    na = math.sqrt(sum(x * x for x in a))
-    nb = math.sqrt(sum(y * y for y in b))
-    if not na or not nb:
-        return None
-    return dot / (na * nb)
 
 
 def evidence(similarities: dict[str, float]) -> dict[str, float]:
@@ -221,14 +200,14 @@ class SemanticRouter:
         from kazma_core.memory.vector_store_global import embedder_identity
 
         identity = embedder_identity(embedder)
-        query = [float(x) for x in (embedder.encode(_query_text(prompt)) or [])]
+        query = [float(x) for x in (embedder.encode(bounded_question(prompt)) or [])]
         if not query:
-            return SemanticUnavailable("embed_failed", _embedder_problem(embedder))
+            return SemanticUnavailable("embed_failed", embedder_problem(embedder))
         by_text: dict[str, float] = {}
         for text in sorted(set(texts.values())):
-            sim = _cosine(query, self._vector(embedder, identity, text))
+            sim = cosine(query, self._vector(embedder, identity, text))
             if sim is None:
-                return SemanticUnavailable("embed_failed", _embedder_problem(embedder))
+                return SemanticUnavailable("embed_failed", embedder_problem(embedder))
             by_text[text] = sim
         stands_out = evidence(by_text)
         similarities = {name: by_text[text] for name, text in texts.items()}
@@ -237,13 +216,6 @@ class SemanticRouter:
                          key=lambda name: (-similarities[name], name))
         return SemanticScores(similarities=similarities, evidence=worker_evidence, matches=matches,
                               model=identity, unprofiled=unprofiled)
-
-
-def _embedder_problem(embedder: Any) -> str:
-    """What the embedder's own breaker says (Memory audit M16), if anything."""
-    breaker = getattr(embedder, "breaker", None)
-    state = breaker.state() if breaker is not None and hasattr(breaker, "state") else {}
-    return str(state.get("last_error") or "the embedder returned no vector")[:300]
 
 
 # ── Reporting: a change of state is said once ─────────────────────────────

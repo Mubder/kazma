@@ -14,6 +14,7 @@ from kazma_ui.i18n.catalog import common as _common
 from kazma_ui.i18n.catalog import council as _council
 from kazma_ui.i18n.catalog import dashboard as _dashboard
 from kazma_ui.i18n.catalog import documents as _documents
+from kazma_ui.i18n.catalog import guide as _guide
 from kazma_ui.i18n.catalog import knowledge as _knowledge
 from kazma_ui.i18n.catalog import language as _language
 from kazma_ui.i18n.catalog import memory as _memory
@@ -56,6 +57,7 @@ CATALOG_MODULES = (
     _council,
     _dashboard,
     _documents,
+    _guide,
     _knowledge,
     _language,
     _memory,

@@ -187,6 +187,30 @@ def test_each_manager_installs_the_table(machine, manager, tmp_path, monkeypatch
     assert len(refresh) == 1, "the signatures get a daily refresh of their own"
 
 
+@pytest.mark.parametrize("manager", sorted(PLATFORMS))
+def test_one_program_is_checked_as_check_all_checks_it(machine, manager, tmp_path, monkeypatch):
+    """``check_one`` is the check ``check_all`` runs for that program, alone
+    (the Kazma Guide's OCR and Docker topics run only theirs): the same
+    answer, on a whole machine and on one missing Arabic OCR and Docker."""
+    monkeypatch.setenv("PROGRAMFILES", str(tmp_path))
+    platform = PLATFORMS[manager]
+    for langs, docker in ((("ara", "eng"), True), (("eng",), False)):
+        machine.langs, machine.docker = langs, docker
+        every = {s.name: s for s in sd.check_all(platform, run=machine.run, which=machine.which,
+                                                 **machine.finders())}
+        for dep in every:
+            assert sd.check_one(dep, platform, run=machine.run, which=machine.which,
+                                **machine.finders()) == every[dep], dep
+    ocr = sd.check_one("ocr", platform, run=machine.run, which=machine.which)
+    assert ocr.ok is False and ocr.missing == ["ara"]
+
+
+def test_one_program_check_refuses_a_name_it_does_not_know(machine):
+    with pytest.raises(ValueError, match="no system dependency"):
+        sd.check_one("tesseract", PLATFORMS["apt"], run=machine.run, which=machine.which)
+    assert sd.check_one("vcruntime", PLATFORMS["apt"]).ok is True, "not needed off Windows"
+
+
 def test_only_what_is_missing_is_installed(machine):
     machine.langs = ("eng", "osd")  # tesseract without Arabic
     states = sd.check_all(PLATFORMS["apt"], run=machine.run, which=machine.which, **machine.finders())
