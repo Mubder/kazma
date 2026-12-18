@@ -1020,7 +1020,8 @@ class TaskStore:
                 rows = _pg_execute(
                     """SELECT worker, SUM(tasks_completed) AS tasks_completed,
                               SUM(tasks_failed) AS tasks_failed,
-                              AVG(avg_latency) AS avg_latency,
+                              COALESCE(SUM(avg_latency * (tasks_completed + tasks_failed))
+                                  / NULLIF(SUM(tasks_completed + tasks_failed), 0), 0.0) AS avg_latency,
                               SUM(total_tokens) AS total_tokens,
                               SUM(total_cost) AS total_cost
                        FROM kazma_swarm_worker_metrics
@@ -1032,7 +1033,8 @@ class TaskStore:
             rows = conn.execute(
                 """SELECT worker, SUM(tasks_completed) AS tasks_completed,
                           SUM(tasks_failed) AS tasks_failed,
-                          AVG(avg_latency) AS avg_latency,
+                              COALESCE(SUM(avg_latency * (tasks_completed + tasks_failed))
+                              / NULLIF(SUM(tasks_completed + tasks_failed), 0), 0.0) AS avg_latency,
                           SUM(total_tokens) AS total_tokens,
                           SUM(total_cost) AS total_cost
                    FROM swarm_worker_metrics

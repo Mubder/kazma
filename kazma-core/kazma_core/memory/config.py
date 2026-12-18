@@ -12,6 +12,7 @@ through :func:`read_memory_cfg` so the TUI ``memory.enabled`` toggle is real.
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any
 
 __all__ = [
@@ -43,8 +44,6 @@ DEFAULT_MEMORY_CFG: dict[str, Any] = {
         "use_llm": True,
         "min_user_chars": 24,
         "every_n_turns": 1,
-        "skip_adapter_if_auto_stored": True,
-        "skip_llm_if_auto_stored": True,
         "skip_llm_in_demo": True,
     },
     # ── Memory V2 cognitive engine (bi-temporal beliefs + tiers + PPR) ──
@@ -176,8 +175,6 @@ def _read_store_overlay() -> dict[str, Any]:
             "use_llm",
             "min_user_chars",
             "every_n_turns",
-            "skip_adapter_if_auto_stored",
-            "skip_llm_if_auto_stored",
             "skip_llm_in_demo",
         ):
             val = store.get(f"memory.consolidation.{sub}")
@@ -250,7 +247,6 @@ def _coerce(cfg: dict[str, Any]) -> dict[str, Any]:
         for bk in (
             "enabled",
             "use_llm",
-            "skip_adapter_if_auto_stored",
             "skip_llm_in_demo",
         ):
             if bk in c2:
@@ -366,6 +362,16 @@ def _coerce_v2(out: dict[str, Any]) -> None:
         if ik in c2:
             c2[ik] = _to_int(c2[ik], _to_int(defaults.get(ik), 0))
     out["v2"] = c2
+
+
+def extraction_policy(cfg: dict[str, Any]) -> tuple[bool, int]:
+    """The model pass must satisfy both independently configured cost limits."""
+    cons = cfg.get("consolidation") or {}
+    v2 = cfg.get("v2") or {}
+    enabled = _to_bool(cons.get("enabled", True)) and _to_bool(cons.get("use_llm", True))
+    every = max(1, _to_int(cons.get("every_n_turns"), 1))
+    v2_every = max(1, _to_int(v2.get("extraction_every_n_turns"), 1))
+    return enabled, math.lcm(every, v2_every)
 
 
 def read_memory_cfg() -> dict[str, Any]:

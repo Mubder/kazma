@@ -299,7 +299,7 @@ class Harness:
     workspace: str = ""
 
 
-def isolated_config(tmp_dir: str) -> str:
+def isolated_config(tmp_dir: str, *, scripted: bool = True) -> str:
     """Write an isolated ``kazma.yaml`` into *tmp_dir* and return its path.
 
     ``KAZMA_DATA_DIR`` alone is not isolation. The first run of this harness
@@ -329,19 +329,29 @@ def isolated_config(tmp_dir: str) -> str:
     # filesystem MCP server; a deterministic harness does not get to depend
     # on npx being installed, or on what it would be pointed at.
     cfg["mcp"] = {"servers": []}
-    # The chat route refuses to start a turn when the active profile is a
-    # cloud endpoint with no usable key (``sse_chat/__init__.py:627``), and
-    # it is right to. Point the profile at a loopback endpoint with a real
-    # -shaped key: the gate is satisfied honestly, and nothing dials it
-    # because ``scripted_provider`` owns the provider boundary above it.
-    llm = dict(cfg.get("llm") or {})
-    llm["base_url"] = "http://127.0.0.1:1/v1"
-    llm["api_key"] = "sk-unified-turn-harness"
-    llm["model"] = "harness-model"
-    cfg["llm"] = llm
+    if scripted:
+        # The chat route refuses to start a turn when the active profile is a
+        # cloud endpoint with no usable key (``sse_chat/__init__.py:627``), and
+        # it is right to. Point the profile at a loopback endpoint with a real
+        # -shaped key: the gate is satisfied honestly, and nothing dials it
+        # because ``scripted_provider`` owns the provider boundary above it.
+        llm = dict(cfg.get("llm") or {})
+        llm["base_url"] = "http://127.0.0.1:1/v1"
+        llm["api_key"] = "sk-unified-turn-harness"
+        llm["model"] = "harness-model"
+        cfg["llm"] = llm
     out = Path(tmp_dir) / "kazma.yaml"
     out.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
     return str(out)
+
+
+@contextlib.contextmanager
+def isolated_browser_config(tmp_dir: str, *, scripted: bool = False) -> Iterator[str]:
+    """Share the app and store seed with the MCP fallback for the server's lifetime."""
+    config_path = isolated_config(tmp_dir, scripted=scripted)
+    # Module-scoped servers start before the per-test working directory exists.
+    with mock.patch("kazma_core.agent_runner.CONFIG_FILE", config_path):
+        yield config_path
 
 
 @contextlib.contextmanager
@@ -520,7 +530,8 @@ def unified_turn_server(
         workspace = os.path.join(tmp_dir, "workspace")
         os.makedirs(workspace, exist_ok=True)
         os.environ["KAZMA_WORKSPACE"] = workspace
-        cs = ConfigStore(db_path=os.path.join(tmp_dir, "utb_settings.db"))
+        config_path = stack.enter_context(isolated_browser_config(tmp_dir, scripted=True))
+        cs = ConfigStore(db_path=os.path.join(tmp_dir, "utb_settings.db"), yaml_path=config_path)
         set_config_store(cs)
         # The model registry resolves the active profile from ConfigStore,
         # not from the YAML (``model_registry._resolve_provider_config``),
@@ -534,6 +545,14 @@ def unified_turn_server(
         # server's whole life, and its turns' memory work drained before the
         # stand-ins come down (tests/_no_models.py).
         stack.enter_context(background_memory_contained())
+        # A browser fixture has no host services or installed office binaries.
+        for target in ("kazma_core.security.service_exposure.report_exposure",
+                       "kazma_core.windows_trust.report_at_boot"):
+            stack.enter_context(mock.patch(target, return_value=None))
+        for module in ("registry", "renderers"):
+            stack.enter_context(mock.patch(
+                f"kazma_core.documents.{module}._binary_versions", return_value=({}, None),
+            ))
         script = script or four_gate_script(workspace)
         if approved_fixture:
             script.steps[1].args = {"command": "git --version"}
@@ -543,7 +562,7 @@ def unified_turn_server(
             obsolete.write_text("// obsolete fixture\n", encoding="utf-8")
         with scripted_provider(script):
             port = free_port()
-            app = create_app(isolated_config(tmp_dir))
+            app = create_app(config_path)
             if asgi_wrapper is not None:
                 app = asgi_wrapper(app)
             config = uvicorn.Config(

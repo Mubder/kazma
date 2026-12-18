@@ -89,7 +89,7 @@ def allow_absolute_paths() -> bool:
 
 
 def get_process_pin() -> Path | None:
-    """Return the current process pin (may be None)."""
+    """Test inspection of the process pin. Product callers use resolve_active_root()."""
     return _WORKSPACE_ROOT
 
 

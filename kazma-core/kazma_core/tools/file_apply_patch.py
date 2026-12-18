@@ -96,7 +96,7 @@ def _hunk_to_pair(hunk_lines: list[str]) -> tuple[str, str]:
         elif raw.startswith(" "):
             old_lines.append(raw[1:])
             new_lines.append(raw[1:])
-        elif raw.startswith("@@") or raw.startswith("---") or raw.startswith("+++"):
+        elif raw.startswith("@@"):
             continue
         else:
             old_lines.append(raw)
@@ -119,8 +119,7 @@ def _iter_hunks(patch: str) -> list[tuple[str, str]]:
             current = []
             in_hunk = True
             continue
-        if line.startswith("---") or line.startswith("+++"):
-            continue
+        # Header-like payloads (++counter, --option) are ordinary hunk lines.
         if in_hunk:
             if line.startswith("diff ") or line.startswith("index "):
                 if current:
@@ -155,6 +154,16 @@ def _morph_to_unified(text: str) -> str:
 
 def apply_unified_diff(original: str, patch: str) -> str:
     """Apply unified-diff (or Morph) hunks in order. Raises :class:`PatchError`."""
+    if any(line.startswith("@@ -") for line in patch.splitlines()):
+        from kazma_core.ide.hunks import apply_numbered_patch
+        from kazma_core.ide.service import _said
+
+        try:
+            updated = apply_numbered_patch(original.replace("\r\n", "\n"), patch.replace("\r\n", "\n"))
+        except ValueError as exc:
+            raise PatchError(_said("ide.patch_mismatch")) from exc
+        return in_newline_style(updated, newline_of(original))
+
     hunks = _iter_hunks(patch)
     if not hunks:
         raise PatchError("patch contained no hunks")

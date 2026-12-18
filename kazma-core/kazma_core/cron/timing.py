@@ -79,9 +79,16 @@ class Recurrence:
     hour: int
     minute: int
     weekdays: tuple[int, ...] = ()  # 0 = Monday; empty for daily
-    until: datetime | None = None  # aware; the last allowed instant
+    until: date | None = None  # inclusive local day or exact datetime
     count: int | None = None
     tzid: str | None = None  # a zone pinned by the rule itself
+
+    def cutoff(self, zone: tzinfo) -> datetime | None:
+        if self.until is None:
+            return None
+        if isinstance(self.until, datetime):
+            return self.until if self.until.tzinfo else self.until.replace(tzinfo=zone)
+        return datetime.combine(self.until, time(23, 59, 59), tzinfo=zone)
 
     def describe(self) -> str:
         """The canonical friendly text (round-trips through :func:`parse_recurrence`)."""
@@ -93,7 +100,11 @@ class Recurrence:
         else:
             text = f"weekly on {','.join(_WEEKDAYS[d] for d in self.weekdays)} at {at}"
         if self.until is not None:
-            text += f" until {self.until.date().isoformat()}"
+            if isinstance(self.until, datetime):
+                end = self.until.isoformat(timespec="seconds").replace("+00:00", "Z")
+                text += " until " + end.replace("-", "").replace(":", "")
+            else:
+                text += f" until {self.until.isoformat()}"
         if self.count is not None:
             text += f" count {self.count}"
         if self.tzid:
@@ -169,17 +180,16 @@ def _days(text: str) -> tuple[int, ...]:
     return tuple(sorted(out))
 
 
-def _until(text: str) -> datetime:
+def _until(text: str) -> date:
     raw = text.strip()
     try:
-        if re.fullmatch(r"\d{8}(T\d{6}Z?)?", raw):  # RRULE form
-            day = date(int(raw[:4]), int(raw[4:6]), int(raw[6:8]))
-        else:
-            day = date.fromisoformat(raw[:10])
+        if re.fullmatch(r"\d{8}T\d{6}Z?", raw):
+            return datetime.fromisoformat(raw)
+        if re.fullmatch(r"\d{8}|\d{4}-\d{2}-\d{2}", raw):
+            return date.fromisoformat(raw)
+        raise ValueError(raw)
     except ValueError:
         raise TimingError(f"Unreadable end date {text!r}. Use YYYY-MM-DD.") from None
-    # The whole end day is included; the zone is applied when it is compared.
-    return datetime.combine(day, time(23, 59, 59), tzinfo=UTC)
 
 
 def _count(text: str) -> int:
@@ -197,7 +207,7 @@ _FRIENDLY_RE = re.compile(
     r"|(?P<weekdays>weekdays|every\s+weekday)"
     r"|(?:weekly\s+on|every)\s+(?P<days>[a-z ,/]+?))"
     r"\s+at\s+(?P<clock>[0-9:. apm]+?)"
-    r"(?:\s+until\s+(?P<until>[0-9-]{10}))?"
+    r"(?:\s+until\s+(?P<until>[0-9-]{10}|\d{8}T\d{6}Z?))?"
     r"(?:\s+(?:count|for)\s+(?P<count>\d+)(?:\s+times)?)?"
     r"(?:\s+tz\s+(?P<tz>[A-Za-z0-9_+/-]+))?$",
     re.IGNORECASE,
@@ -354,10 +364,9 @@ def next_occurrence(rec: Recurrence, *, zone: tzinfo, after: datetime,
         day += timedelta(days=1)
     if found is None:
         return None
-    if rec.until is not None:
-        until_local = datetime.combine(rec.until.date(), time(23, 59, 59), tzinfo=zone)
-        if found > until_local:
-            return None
+    cutoff = rec.cutoff(zone)
+    if cutoff is not None and found.astimezone(UTC) > cutoff.astimezone(UTC):
+        return None
     if rec.count is not None and series_start is not None:
         if _occurrences_through(rec, zone, series_start, found) > rec.count:
             return None
@@ -407,7 +416,8 @@ def resolve_timing(text: str, *, zone: tzinfo, zone_name: str = "", now: datetim
 
     rec = parse_recurrence(raw)
     if rec is not None:
-        if rec.until is not None and rec.until - now > MAX_HORIZON:
+        cutoff = rec.cutoff(_zone_named(rec.tzid) if rec.tzid else zone)
+        if cutoff is not None and cutoff - now > MAX_HORIZON:
             raise TimingError(f"A recurrence may run at most {MAX_HORIZON.days} days.")
         first = next_occurrence(rec, zone=zone, after=now)
         if first is None:

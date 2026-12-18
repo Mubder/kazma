@@ -162,12 +162,22 @@ def background_memory_contained(*, embedder: Any = None) -> Iterator[None]:
     """
     import pytest
 
+    from unittest.mock import AsyncMock
+
+    from kazma_core.mcp.manager import AsyncMCPManager
+
+    # Every browser server enters here, including module-scoped smoke tests.
+    # Intercept before a child can bypass the Python socket guard. Check on
+    # exit because startup and the reconnect loop both handle transport errors.
+    connect = AsyncMock(return_value=0)
     mp = pytest.MonkeyPatch()
     keep_models_out(mp, embedder=embedder, llm=False)
+    mp.setattr(AsyncMCPManager, "connect_from_config", connect)
     try:
         yield
     finally:
         try:
             drain_background_memory()
+            assert not connect.await_count, "Browser fixture attempted to start an MCP transport"
         finally:
             mp.undo()

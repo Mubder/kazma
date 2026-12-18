@@ -17,6 +17,15 @@ _OLLAMA_PORTS = {11434}
 _LITELLM_PORTS = {4000}
 
 
+def is_openrouter_url(base_url: str) -> bool:
+    """Use the same host boundary for attribution and reported prices."""
+    try:
+        host = (urlparse(base_url or "").hostname or "").lower()
+    except ValueError:
+        return False
+    return host == "openrouter.ai" or host.endswith(".openrouter.ai")
+
+
 def _declared_preset_urls() -> frozenset[str]:
     """Base URLs Kazma ships, lowercased and without a trailing slash.
 

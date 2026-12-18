@@ -176,9 +176,6 @@ DECLARED: dict[tuple[str, str], str] = {
     ('kazma-core/kazma_core/x_api/_text/regexp/valid_ascii_domain.py',
      '(?:(?:[\\-a-z0-9#{latin_accent_chars}]+)\\.)+(?:#{valid_gtld}|#{valid_cctld}|#{valid_punycode})'):
         'A template: regex_supplant fills its #{...} names, so this literal is never matched as written.',
-    ('kazma-gateway/kazma_gateway/adapters/telegram_send.py',
-     '<[^>]+>'):
-        "Telegram HTML Kazma built: md_to_tg_html escapes every '<' of the reply itself, so only Kazma's own tags are read.",
     ('kazma-gateway/kazma_gateway/routers/github_client.py',
      '<([^>]+)>'):
         "A segment of GitHub's own Link header.",
