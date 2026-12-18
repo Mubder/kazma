@@ -2214,8 +2214,9 @@ async def _send_model_reply(
     manager: Any,
     thread_id: str,
     text: str,
-) -> None:
-    """Send a model command reply through the gateway.
+) -> bool:
+    """Send a model command reply through the gateway; whether it was
+    delivered (``GatewayManager.send``).
 
     For Telegram, converts Markdown to HTML so command output (e.g. /help,
     /models) renders bold/code instead of showing literal markers.
@@ -2231,11 +2232,11 @@ async def _send_model_reply(
         out_text: str = md_to_tg_html(text)
     else:
         out_ctx, out_text = ctx, text
-    await manager.send(OutboundMessage(
+    return bool(await manager.send(OutboundMessage(
         target_id=_build_target_id(msg.platform, ctx),
         text=out_text,
         context_metadata=out_ctx,
-    ))
+    )))
 
 
 async def _build_slash_ctx(

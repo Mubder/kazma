@@ -126,7 +126,7 @@ def test_approve_registers_resume_before_unpause() -> None:
 
 def test_approve_json_clears_hitl_wait_so_reattach_can_run() -> None:
     chat = _src(_CHAT_JS)
-    approve = chat.split("function submitApproval(action, scope)", 1)[1].split(
+    approve = chat.split("function submitApproval(action, scope, effectAnswer)", 1)[1].split(
         "var onceBtn", 1
     )[0]
     assert "_awaitingApproval = false" in approve
@@ -148,7 +148,7 @@ def test_approve_json_clears_hitl_wait_so_reattach_can_run() -> None:
 
 def test_chat_and_dashboard_approve_are_json_fetch() -> None:
     chat = _src(_CHAT_JS)
-    approve = chat.split("function submitApproval(action, scope)", 1)[1].split(
+    approve = chat.split("function submitApproval(action, scope, effectAnswer)", 1)[1].split(
         "var onceBtn", 1
     )[0]
     assert "fetch(approvalUrl" in approve
@@ -304,7 +304,7 @@ def test_hitl_claimed_match_is_interrupt_scoped() -> None:
     assert "_findHitlCard(iid, content)" not in chat
     view = _src(_UI / "static" / "js" / "modules" / "turn_view.js")
     assert "'hitl:' + interruptIdOf(part, TD)" in view
-    approve = chat.split("function submitApproval(action, scope)", 1)[1].split(
+    approve = chat.split("function submitApproval(action, scope, effectAnswer)", 1)[1].split(
         "var onceBtn", 1
     )[0]
     assert "_clearStoreApproval()" in approve
@@ -313,7 +313,7 @@ def test_hitl_claimed_match_is_interrupt_scoped() -> None:
 def test_hitl_card_is_not_torn_down_after_approve() -> None:
     chat = _src(_CHAT_JS)
     render = chat.split("function renderHitlCard(data, opts)", 1)[1].split(
-        "function submitApproval(action, scope)", 1
+        "function submitApproval(action, scope, effectAnswer)", 1
     )[0]
     assert "messagesEl.querySelectorAll('.hitl-approval-card').forEach" not in render
     # The builder no longer removes ANY card on its way in — it does not
@@ -338,7 +338,7 @@ def test_hitl_card_is_not_torn_down_after_approve() -> None:
         "the answer region is dropped on something other than the document "
         "actually having no answer"
     )
-    approve = chat.split("function submitApproval(action, scope)", 1)[1].split(
+    approve = chat.split("function submitApproval(action, scope, effectAnswer)", 1)[1].split(
         "var onceBtn", 1
     )[0]
     assert "_awaitingApproval = true" in approve
@@ -377,7 +377,7 @@ def test_http_approve_once_does_not_grant() -> None:
 
 def test_approve_409_running_is_not_error() -> None:
     chat = _src(_CHAT_JS)
-    approve = chat.split("function submitApproval(action, scope)", 1)[1].split(
+    approve = chat.split("function submitApproval(action, scope, effectAnswer)", 1)[1].split(
         "var onceBtn", 1
     )[0]
     assert "res.status === 409" in approve

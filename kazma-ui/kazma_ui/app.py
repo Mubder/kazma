@@ -1779,6 +1779,11 @@ class KazmaAppBuilder:
 
         self.app.include_router(create_support_router())
 
+        # ── Help: the Kazma Guide (the account menu's Help, the panel) ──
+        from kazma_ui.guide_api import create_guide_router
+
+        self.app.include_router(create_guide_router())
+
         # ── Kazma as an app: the web app manifest (REMAINING 4.1) ──
         from kazma_ui.web_app import create_web_app_router
 
@@ -1803,6 +1808,16 @@ class KazmaAppBuilder:
         except Exception as e:
             logger.warning("Scheduled router failed to mount: %s", e)
             self._init_errors.append({"subsystem": "scheduled_api", "error": str(e)})
+
+        # ── Council: several models discussing a subject (its own page) ──
+        try:
+            from kazma_ui.council_api import create_council_router
+
+            self.app.include_router(create_council_router(self.templates))
+            logger.info("Council router mounted at /council, /api/council/*")
+        except ImportError as e:
+            logger.warning("Council router failed to mount: %s", e)
+            self._init_errors.append({"subsystem": "council_api", "error": str(e)})
 
         # ── Documents API (shared DocumentIngestionService) ──
         # The router delegates to app.state.documents (wired in _on_startup).
@@ -1847,6 +1862,14 @@ class KazmaAppBuilder:
         except ImportError as e:
             logger.warning("[Spaces] Failed to mount the chat move API: %s", e)
             self._init_errors.append({"subsystem": "chat_move_api", "error": str(e)})
+        # ── The settle card a move or fork refusal offers (review 7, R7-2) ──
+        try:
+            from kazma_ui.settle_card_api import create_settle_card_router
+
+            self.app.include_router(create_settle_card_router())
+        except ImportError as e:
+            logger.warning("[Chat] Failed to mount the settle card API: %s", e)
+            self._init_errors.append({"subsystem": "settle_card_api", "error": str(e)})
         # ── The Files panel: a space's own files, and moving one's own (S2-12) ──
         try:
             from kazma_ui.space_files_api import create_space_files_router

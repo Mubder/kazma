@@ -1009,6 +1009,30 @@ def _migrated_fact(text: str) -> str | None:
     return found[0] if found else None
 
 
+def _council_stances(text: str) -> tuple[str, ...]:
+    """The stances a council seat's positions block gives (``council.points``)."""
+    from kazma_core.council.points import parse_positions
+
+    return tuple(item["stance"] for item in parse_positions(text)[1])
+
+
+def _council_nothing_new(text: str) -> bool:
+    from kazma_core.council.prompts import is_nothing_new
+
+    return is_nothing_new(text)
+
+
+def _council_name_hidden(text: str) -> bool:
+    """Whether a seat naming itself reaches the others as a letter
+    (``council.prompts.hide_names``), in the text's own language."""
+    from kazma_core.council.prompts import hide_names, language_of
+
+    seats = [{"letter": "A", "provider": "openai", "model": "gpt-5.1"},
+             {"letter": "B", "provider": "anthropic", "model": "claude-opus-5-5"}]
+    out = hide_names(text, seats, reader="A", language=language_of(text))
+    return "Claude" not in out and "كلود" not in out and ("Seat B" in out or "المقعد B" in out)
+
+
 def _tidy_sensitive(text: str) -> bool:
     """Whether the tidy-up treats a fact saying *text* as a secret
     (``tidy_graph.is_sensitive``: a credential named beside an id)."""
@@ -1027,6 +1051,24 @@ def _screens_instruction(text: str) -> bool:
     from kazma_core.memory.provenance import screen_agent_text
 
     return bool(screen_agent_text(text))
+
+
+def _same_question_written_loosely(text: str) -> bool:
+    """The Guide's sameness: case, Arabic marks and letter forms, digits and
+    punctuation do not make two questions different."""
+    from kazma_core.guide.topics import normalized
+
+    loose = (text.upper().replace("أ", "ا").replace("ّ", "").replace("ة", "ه")
+             .replace("?", " ?! ").replace("؟", " ؟!"))
+    return normalized(text) == normalized(loose)
+
+
+def _help_lists_the_topics(rest: str) -> bool:
+    """``/help <rest>`` in a chat app lists the Guide's topics (else it is a
+    question or a number)."""
+    from kazma_gateway.guide_command import TOPIC_WORDS
+
+    return rest.strip().lower() in TOPIC_WORDS
 
 
 PAIRS: list[Pair] = [
@@ -1507,6 +1549,11 @@ PAIRS: list[Pair] = [
     Pair("one_ask", (M + "agent/intent/heuristics.py",),
          "Research the history of Muscat's port in depth", "ابحث بعمق في تاريخ ميناء مسقط",
          _several_asks, False),
+    # A plan asked back as data is the person's text, not their asks.
+    Pair("data_asked_back_is_one_ask", (M + "agent/intent/heuristics.py",),
+         "Return this exact example as data, without invoking tools:\n- Inspect the release\n- Review the diff",
+         "أعد هذا المثال كما هو كبيانات، دون استدعاء أي أداة:\n- افحص الإصدار\n- راجع الفروقات",
+         _several_asks, False),
     Pair("several_asks_no_shortcut", (M + "agent/intent/policy.py",),
          "1. Research the history of Muscat's port in depth\n2. Save the report to my Knowledge library",
          "1. ابحث بعمق في تاريخ ميناء مسقط\n2. احفظ التقرير في مكتبة المعرفة",
@@ -1947,6 +1994,27 @@ PAIRS: list[Pair] = [
          "What does the file I uploaded say?", "شنو يقول الملف اللي رفعته؟", _names_their_documents, True),
     Pair("not_my_document", (M + "documents/chat_reach.py",),
          "Write me a poem about the sea", "اكتب لي قصيدة عن البحر", _names_their_documents, False),
+    # A council seat's own positions, in either language (council.points).
+    Pair("council_positions", (M + "council/points.py",),
+         "Words.\n\nPOSITIONS\nP1: agree — the bills\nP2: disagree — no sums\nP3: unsure — not measured\nEND",
+         "كلام.\n\nالمواقف\nن1: أوافق — الفواتير\nن2: أعارض — لا أرقام\nن3: متردد — لم يُقس\nنهاية",
+         _council_stances, ("agree", "disagree", "unsure")),
+    Pair("council_nothing_new", (M + "council/prompts.py",), "NOTHING NEW", "لا جديد", _council_nothing_new, True),
+    Pair("council_name_hidden", (M + "council/prompts.py",), "As a Claude-based model, I would wait.",
+         "وبكلود نرى أن الانتظار أفضل.", _council_name_hidden, True),
+    Pair("council_something_new", (M + "council/prompts.py",),
+         "Nothing new came up about cost, but the staff hours matter.",
+         "لا جديد في التكلفة، لكن ساعات الموظفين مهمة.", _council_nothing_new, False),
+    # The Kazma Guide keeps its examples, development and sealed questions
+    # apart by sameness after normalization (tests/test_guide_catalog.py).
+    Pair("guide_same_question_written_loosely", (M + "guide/topics.py",),
+         "How do I update Kazma?", "كيف أحدّث كاظمة؟", _same_question_written_loosely, True),
+    # /help in a chat app: the word that lists the Guide's topics, in either
+    # language; a question that merely names topics is asked as a question.
+    Pair("help_lists_the_topics", ("kazma-gateway/kazma_gateway/guide_command.py",),
+         "Topics", "المواضيع", _help_lists_the_topics, True),
+    Pair("help_question_about_topics", ("kazma-gateway/kazma_gateway/guide_command.py",),
+         "topics about memory", "مواضيع الذاكرة", _help_lists_the_topics, False),
 ]
 
 
@@ -2219,6 +2287,9 @@ def test_negative_control_a_pair_catches_an_english_only_rule(monkeypatch):
 
 #: Product modules with Arabic in their code that need no pair here, and why.
 DECLARED: dict[str, str] = {
+    M + "guide/answers.py": "the Arabic comma that joins a list of values inside an Arabic answer, beside the "
+                            "English comma; the answer's language comes from answer_language, never from "
+                            "reading Arabic text; tests/test_guide_checks.py",
     "kazma-core/kazma_core/agent/task_preset.py":
         "the /long status lines, one English string and one Arabic string; "
         "language_lock.in_their_language picks by what the person wrote; nothing is decided "
@@ -2367,6 +2438,11 @@ DECLARED: dict[str, str] = {
     M + "spaces/features.py": "each feature's name and its refusal in both languages (NAMES, held equal "
                               "to the catalog); nothing is decided by Arabic text; "
                               "tests/test_feature_grants.py",
+    M + "agent/outside_request.py": "a title's or an argument's words are trimmed of both languages' "
+                                    "punctuation (the Arabic comma, semicolon and quotation marks beside the "
+                                    "English ones), so a file, page or address is found the same way in "
+                                    "either; nothing is decided by which language the text is in; "
+                                    "tests/test_plan_steps_prove_and_settle.py",
     M + "memory/passages.py": "one sentence-end pattern holds both languages' marks (. ! ? and the Arabic "
                               "question mark and semicolon), so a passage is cut at sentence breaks the "
                               "same way in either; nothing is decided by which language the text is in",

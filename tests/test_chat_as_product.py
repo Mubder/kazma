@@ -166,7 +166,7 @@ def test_sidebar_shows_every_destination_grouped() -> None:
     # (kazma_ui/nav_menu.py) since 2026-12-04.
     assert GROUPS[0].title_key == "nav.primary"
     nav = nav_chunk(rendered_sidebar())
-    assert nav.count('class="nav-link ') == 17  # Activity (Spaces S2-09)
+    assert nav.count('class="nav-link ') == 18  # Activity (Spaces S2-09), Council
     assert nav.count('class="nav-section-title"') >= 5
 
 

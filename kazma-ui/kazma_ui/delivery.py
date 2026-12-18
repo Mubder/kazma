@@ -107,8 +107,7 @@ def _with_turn_id(thread_id: str, frame: dict[str, Any]) -> dict[str, Any]:
     Only done, turn_complete and hitl frames used to (three of sixty in one
     replay), so every client filed the rest under "the current turn" and
     correctness hung on knowing where one turn ended -- a guess that went
-    wrong twice on 2026-09-26 (KNOWN_GAPS "Most chat frames do not say which
-    turn they belong to"). The id comes from the emitting task's bound turn,
+    wrong twice on 2026-09-26 (``tests/test_frames_name_their_turn.py``). The id comes from the emitting task's bound turn,
     so a superseded turn's late frames keep their own; else the thread's open
     reply turn. A frame that already names one keeps it, and a frame emitted
     between turns stays unnamed. ``data`` is where both mouths read it (SSE

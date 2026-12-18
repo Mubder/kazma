@@ -23,7 +23,12 @@ Who answers a card asked for *asker* in *space*:
   asker does not approve their own cards;
 * else **the asker**;
 * a card that names no asker (work no person asked for, a card from before
-  Spaces) is answered by the space's owners.
+  Spaces) is answered by the space's owners;
+* a repeat card (*own*: it asks before an outside action might repeat an
+  earlier one, ``effect_journal.repeat_of``) is the asker's own, as a forget
+  of their memory is, and the space's owners answer it too -- never another
+  member, an approver or the admin of N21 (who may act on the work:
+  ``task_ledger.another_persons_task``, ``runs.spaces.may_act``).
 
 Nobody who may no longer act is asked (2026-12: a disabled account still got
 the cards and their pushes): a disabled approver or owner is skipped, and the
@@ -185,10 +190,11 @@ def _name(registry: dict[str, Any], account_id: str) -> str:
     return str(account.get("name") or "").strip() or account_id
 
 
-def _answerers(space_id: str, asker: str | None, tools: Iterable[str] = ()) -> Answerers:
+def _answerers(space_id: str, asker: str | None, tools: Iterable[str] = (), *, own: bool = False) -> Answerers:
     """Who may answer a card *asker* is asked in *space_id* about *tools*
-    (the module's rules). Reads the identity store whether or not Spaces is
-    enforced; raises ``IdentityUnavailable`` when it cannot answer."""
+    (the module's rules; *own*, a repeat card). Reads the identity store
+    whether or not Spaces is enforced; raises ``IdentityUnavailable`` when it
+    cannot answer."""
     from kazma_core.spaces.identity import _acts_in, read_registry
 
     registry = read_registry()
@@ -197,7 +203,11 @@ def _answerers(space_id: str, asker: str | None, tools: Iterable[str] = ()) -> A
     accounts = registry.get("accounts") or {}
     names = tuple(tools)
     ordered: tuple[str, ...]
-    if who and who in accounts:
+    if own:
+        mine = (who,) if who and who in accounts and _acts_in(registry, who, space) else ()
+        ordered = tuple(dict.fromkeys((*mine, *_space_owners(registry, space)))) or (_admin_of(registry),)
+        why = "asker" if mine else "space_owners"
+    elif who and who in accounts:
         admin = _admin_of(registry)
         shared_host = (space != OWNER_SPACE_ID
                        and ((registry.get("spaces") or {}).get(space) or {}).get("kind") == "host")
@@ -221,7 +231,7 @@ def _answerers(space_id: str, asker: str | None, tools: Iterable[str] = ()) -> A
 
 
 def answer_refusal(space_id: str, asker: str | None, tools: Iterable[str] = (), *,
-                   caller: str | None = None) -> str | None:
+                   caller: str | None = None, own: bool = False) -> str | None:
     """Why *caller* (the account bound now when None) may not answer this
     card, or None when they may: ``not_yours`` (work that names no person
     answers nothing), or ``identity_unavailable`` when who answers cannot be
@@ -235,7 +245,7 @@ def answer_refusal(space_id: str, asker: str | None, tools: Iterable[str] = (), 
     if not person:
         return NOT_YOURS
     try:
-        found = _answerers(space_id, asker, tools)
+        found = _answerers(space_id, asker, tools, own=own)
     except IdentityUnavailable:
         return IDENTITY_UNAVAILABLE
     return None if person in found.accounts else NOT_YOURS
@@ -263,7 +273,7 @@ def resume_refusal(space_id: str, asker: str | None) -> str | None:
         return IDENTITY_UNAVAILABLE
 
 
-def card_fields(space_id: str, asker: str | None, tools: Iterable[str] = ()) -> dict[str, Any]:
+def card_fields(space_id: str, asker: str | None, tools: Iterable[str] = (), *, own: bool = False) -> dict[str, Any]:
     """What a card carries about who answers it, once Spaces is enforced:
     ``asker`` (whose card it is), ``answered_by`` (the accounts) and
     ``answered_by_names``. Empty while it is not enforced (the card is as
@@ -275,7 +285,7 @@ def card_fields(space_id: str, asker: str | None, tools: Iterable[str] = ()) -> 
 
     out: dict[str, Any] = {"asker": str(asker or "")}
     try:
-        found = _answerers(space_id, asker, tools)
+        found = _answerers(space_id, asker, tools, own=own)
     except IdentityUnavailable:
         return out
     out["answered_by"] = list(found.ordered)
@@ -332,7 +342,7 @@ def own_click_refusal(lang: str = "en") -> str | None:
     names ="، ".join(_name(registry, a) for a in approvers) if lang == "ar" else ", ".join(
         _name(registry, a) for a in approvers)
     if lang == "ar":
-        return (f"منشوراتك على X تحتاج موافقة {names}: اطلب من كاظمه في المحادثة أن ينشر أو يحذف، "
+        return (f"منشوراتك على X تحتاج موافقة {names}: اطلب من كاظمه في المحادثة أن تنشر أو تحذف، "
                 f"فيجيب {names} على البطاقة.")
     return (f"Your posts on X need {names}'s approval: ask Kazma in chat to post or delete it, "
             f"and {names} answers the card.")

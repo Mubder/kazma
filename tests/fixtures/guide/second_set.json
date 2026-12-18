@@ -1,0 +1,2534 @@
+{
+ "version": 1,
+ "about": "The Kazma Guide's development set (the second set): Phase 0's 200 owner-reviewed prompts (data/prompts.tsv), each labelled with its Phase 1 topic or null when it is not one of the 26 topics, plus developer-written questions: the topics Phase 0 had no scenario for, vague complaints, and questions that are not Help topics. It tunes the routing thresholds on one half and judges them on the other (scripts/guide_bench.py sweep). It is NOT a held-out set: the held-out (sealed) questions are tests/fixtures/guide/sealed_questions.json.",
+ "questions": [
+  {
+   "id": "p01-en",
+   "topic": "setup.choose_install",
+   "style": "en",
+   "text": "Which should I pick for everyday use, Express or Full?",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p01-ar-msa",
+   "topic": "setup.choose_install",
+   "style": "ar-msa",
+   "text": "أيهما أختار للاستخدام اليومي، التثبيت السريع أم الكامل؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p01-ar-kw",
+   "topic": "setup.choose_install",
+   "style": "ar-kw",
+   "text": "حق الاستعمال اليومي، أختار التثبيت السريع ولا الكامل؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p01-mixed",
+   "topic": "setup.choose_install",
+   "style": "mixed",
+   "text": "حق كل يوم شنو آخذ، Express ولا Full؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p02-en",
+   "topic": null,
+   "style": "en",
+   "text": "My laptop only has 4 GB of RAM. What can I leave out?",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p02-ar-msa",
+   "topic": null,
+   "style": "ar-msa",
+   "text": "ذاكرة جهازي المحمول ٤ غيغابايت فقط. ما المكونات التي يمكنني الاستغناء عنها؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p02-ar-kw",
+   "topic": null,
+   "style": "ar-kw",
+   "text": "الرام باللابتوب مالي ٤ غيغا بس، شنو أقدر أستغني عنه؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p02-mixed",
+   "topic": null,
+   "style": "mixed",
+   "text": "عندي بس 4GB RAM باللابتوب، شنو أقدر أشيل من الـ setup؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p03-en",
+   "topic": null,
+   "style": "en",
+   "text": "Will Kazma run without a dedicated graphics card?",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p03-ar-msa",
+   "topic": null,
+   "style": "ar-msa",
+   "text": "هل تعمل كاظمه من دون بطاقة رسومية منفصلة؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p03-ar-kw",
+   "topic": null,
+   "style": "ar-kw",
+   "text": "جهازي ما فيه كرت شاشة منفصل، تشتغل عليه كاظمه؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p03-mixed",
+   "topic": null,
+   "style": "mixed",
+   "text": "كاظمه تشتغل على جهازي من غير dedicated GPU؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p04-en",
+   "topic": null,
+   "style": "en",
+   "text": "I have 2 GB free on the disk. Is that enough for Express?",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p04-ar-msa",
+   "topic": null,
+   "style": "ar-msa",
+   "text": "لديّ ٢ غيغابايت من مساحة التخزين المتاحة. هل تكفي للتثبيت السريع؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p04-ar-kw",
+   "topic": null,
+   "style": "ar-kw",
+   "text": "ما بقى عندي إلا ٢ غيغا فاضية، تكفي للتثبيت السريع؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p04-mixed",
+   "topic": null,
+   "style": "mixed",
+   "text": "باقي عندي 2GB عالهارد، تكفي حق Express؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p05-en",
+   "topic": "documents.what_reads_what",
+   "style": "en",
+   "text": "I need to read PDFs and scanned invoices. Which components should I select?",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p05-ar-msa",
+   "topic": "documents.what_reads_what",
+   "style": "ar-msa",
+   "text": "أريد قراءة ملفات PDF وفواتير ممسوحة ضوئيًا. ما المكونات التي أختارها؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p05-ar-kw",
+   "topic": "documents.what_reads_what",
+   "style": "ar-kw",
+   "text": "عندي ملفات بي دي إف وفواتير مصوّرتها، شنو أختار عشان كاظمه تقراهم؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p05-mixed",
+   "topic": "documents.what_reads_what",
+   "style": "mixed",
+   "text": "عندي PDFs وفواتير مسوي لها scan، شنو أختار عشان كاظمه تقراهم؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p06-en",
+   "topic": "setup.choose_install",
+   "style": "en",
+   "text": "I only want Telegram and regular text PDFs. Do I need Docker?",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p06-ar-msa",
+   "topic": "setup.choose_install",
+   "style": "ar-msa",
+   "text": "أريد استخدام تيليجرام وقراءة ملفات PDF النصية فقط. هل أحتاج إلى Docker؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p06-ar-kw",
+   "topic": "setup.choose_install",
+   "style": "ar-kw",
+   "text": "ما أبي إلا تيليجرام وملفات بي دي إف نصّية، لازم أركّب دوكر؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p06-mixed",
+   "topic": "setup.choose_install",
+   "style": "mixed",
+   "text": "أبي بس Telegram وملفات PDF فيها نص، لازم أنزّل Docker؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p07-en",
+   "topic": "setup.missing_part",
+   "style": "en",
+   "text": "Power went out halfway through installation. Can I continue where I stopped?",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p07-ar-msa",
+   "topic": "setup.missing_part",
+   "style": "ar-msa",
+   "text": "انقطعت الكهرباء أثناء التثبيت. هل يمكنني المتابعة من حيث توقّف؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p07-ar-kw",
+   "topic": "setup.missing_part",
+   "style": "ar-kw",
+   "text": "طفت الكهربا بنص التثبيت، أقدر أكمل من وين وقفت؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p07-mixed",
+   "topic": "setup.missing_part",
+   "style": "mixed",
+   "text": "طفت الكهربا بنص الـ setup، أقدر أسوي resume؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p08-en",
+   "topic": "memory.choose_model",
+   "style": "en",
+   "text": "On an 8 GB laptop, should I choose Standard or Light for the memory model?",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p08-ar-msa",
+   "topic": "memory.choose_model",
+   "style": "ar-msa",
+   "text": "لجهاز بذاكرة ٨ غيغابايت، أأختار نموذج الذاكرة القياسي أم الخفيف؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p08-ar-kw",
+   "topic": "memory.choose_model",
+   "style": "ar-kw",
+   "text": "جهازي ٨ غيغا، شنو أنسب لي حق نموذج الذاكرة، القياسي ولا الخفيف؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p08-mixed",
+   "topic": "memory.choose_model",
+   "style": "mixed",
+   "text": "اللابتوب 8GB RAM، حق الـ memory model أختار Standard ولا Light؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p09-en",
+   "topic": "models.add_cloud_key",
+   "style": "en",
+   "text": "I have an OpenAI API key. Where do I enter it securely?",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p09-ar-msa",
+   "topic": "models.add_cloud_key",
+   "style": "ar-msa",
+   "text": "لديّ مفتاح API من OpenAI. أين أدخله بأمان؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p09-ar-kw",
+   "topic": "models.add_cloud_key",
+   "style": "ar-kw",
+   "text": "عندي مفتاح API من أوبن إيه آي، وين أحطّه بأمان؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p09-mixed",
+   "topic": "models.add_cloud_key",
+   "style": "mixed",
+   "text": "عندي OpenAI API key، وين أحطّه بطريقة آمنة؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p10-en",
+   "topic": "models.connect_local_server",
+   "style": "en",
+   "text": "Ollama is already running on this computer. How do I connect Kazma to it?",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p10-ar-msa",
+   "topic": "models.connect_local_server",
+   "style": "ar-msa",
+   "text": "يعمل Ollama على هذا الجهاز. كيف أربط كاظمه به؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p10-ar-kw",
+   "topic": "models.connect_local_server",
+   "style": "ar-kw",
+   "text": "أولاما شغّال عندي على نفس الجهاز، شلون أربط كاظمه فيه؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p10-mixed",
+   "topic": "models.connect_local_server",
+   "style": "mixed",
+   "text": "عندي Ollama شغّال local على نفس الجهاز، شلون أربطه بكاظمه؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p11-en",
+   "topic": "models.not_answering",
+   "style": "en",
+   "text": "The provider test failed. Was my key rejected?",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p11-ar-msa",
+   "topic": "models.not_answering",
+   "style": "ar-msa",
+   "text": "فشل اختبار المزوّد. هل رُفض مفتاحي؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p11-ar-kw",
+   "topic": "models.not_answering",
+   "style": "ar-kw",
+   "text": "اختبار المزوّد ما ضبط، يعني رفضوا مفتاحي؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p11-mixed",
+   "topic": "models.not_answering",
+   "style": "mixed",
+   "text": "الـ provider test فشل، يعني الـ key مرفوض؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p12-en",
+   "topic": "models.not_answering",
+   "style": "en",
+   "text": "Testing this model returns 404. Has the model been removed?",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p12-ar-msa",
+   "topic": "models.not_answering",
+   "style": "ar-msa",
+   "text": "يعرض اختبار هذا النموذج الخطأ ٤٠٤. هل أُزيل النموذج؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p12-ar-kw",
+   "topic": "models.not_answering",
+   "style": "ar-kw",
+   "text": "يطلع لي ٤٠٤ لما أجرّب هالنموذج، شالوه؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p12-mixed",
+   "topic": "models.not_answering",
+   "style": "mixed",
+   "text": "لما أسوي Test حق هالـ model يطلع 404، شالوه؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p13-en",
+   "topic": "models.costs",
+   "style": "en",
+   "text": "Will my provider charge me for using a cloud model in Kazma?",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p13-ar-msa",
+   "topic": "models.costs",
+   "style": "ar-msa",
+   "text": "هل سيفرض المزوّد رسومًا على استخدام نموذج سحابي في كاظمه؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p13-ar-kw",
+   "topic": "models.costs",
+   "style": "ar-kw",
+   "text": "إذا استخدمت نموذج سحابي بكاظمه، المزوّد يحاسبني؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p13-mixed",
+   "topic": "models.costs",
+   "style": "mixed",
+   "text": "إذا استخدمت cloud model بكاظمه، الـ provider يحاسبني؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p14-en",
+   "topic": "models.switch_default",
+   "style": "en",
+   "text": "How do I change the default model without changing it right now?",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p14-ar-msa",
+   "topic": "models.switch_default",
+   "style": "ar-msa",
+   "text": "كيف أغيّر النموذج الافتراضي؟ أريد معرفة الخطوات فقط الآن.",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p14-ar-kw",
+   "topic": "models.switch_default",
+   "style": "ar-kw",
+   "text": "شلون أغيّر النموذج الأساسي؟ بس علّمني، لا تغيّره الحين.",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p14-mixed",
+   "topic": "models.switch_default",
+   "style": "mixed",
+   "text": "شلون أبدّل الـ default model؟ بس أبي الخطوات، لا تبدّله الحين.",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p15-en",
+   "topic": "models.not_answering",
+   "style": "en",
+   "text": "The provider test timed out. Is my key definitely wrong?",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p15-ar-msa",
+   "topic": "models.not_answering",
+   "style": "ar-msa",
+   "text": "انتهت مهلة اختبار المزوّد. هل يعني ذلك بالضرورة أن المفتاح خاطئ؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p15-ar-kw",
+   "topic": "models.not_answering",
+   "style": "ar-kw",
+   "text": "اختبار المزوّد طول وخلص وقته، أكيد المفتاح غلط؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p15-mixed",
+   "topic": "models.not_answering",
+   "style": "mixed",
+   "text": "الـ provider test عطاني timeout، يعني أكيد الـ key غلط؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p16-en",
+   "topic": "chat_apps.connect_first_time",
+   "style": "en",
+   "text": "How do I connect my Telegram bot to Kazma for the first time?",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p16-ar-msa",
+   "topic": "chat_apps.connect_first_time",
+   "style": "ar-msa",
+   "text": "كيف أربط بوت تيليجرام بكاظمه لأول مرة؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p16-ar-kw",
+   "topic": "chat_apps.connect_first_time",
+   "style": "ar-kw",
+   "text": "أول مرة أربط بوت تيليجرام بكاظمه، شلون أبدأ؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p16-mixed",
+   "topic": "chat_apps.connect_first_time",
+   "style": "mixed",
+   "text": "أول مرة أربط Telegram bot بكاظمه، شلون أبدأ؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p17-en",
+   "topic": "chat_apps.not_replying",
+   "style": "en",
+   "text": "Kazma answered me on Telegram yesterday. Why is she ignoring my messages today?",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p17-ar-msa",
+   "topic": "chat_apps.not_replying",
+   "style": "ar-msa",
+   "text": "كانت كاظمه تردّ عليّ في تيليجرام أمس. لماذا لا تردّ على رسائلي اليوم؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p17-ar-kw",
+   "topic": "chat_apps.not_replying",
+   "style": "ar-kw",
+   "text": "أمس كاظمه كانت ترد علي بتيليجرام، اليوم شفيها ما ترد؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p17-mixed",
+   "topic": "chat_apps.not_replying",
+   "style": "mixed",
+   "text": "أمس كاظمه كانت ترد علي على Telegram، شفيها اليوم ما ترد على الـ messages؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p18-en",
+   "topic": "chat_apps.not_replying",
+   "style": "en",
+   "text": "Telegram won't sign the bot in. What did the test find?",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p18-ar-msa",
+   "topic": "chat_apps.not_replying",
+   "style": "ar-msa",
+   "text": "تعذّر تسجيل دخول البوت إلى تيليجرام. ماذا أظهر الاختبار؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p18-ar-kw",
+   "topic": "chat_apps.not_replying",
+   "style": "ar-kw",
+   "text": "البوت مو راضي يسجّل دخول بتيليجرام، شنو طلع بالاختبار؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p18-mixed",
+   "topic": "chat_apps.not_replying",
+   "style": "mixed",
+   "text": "الـ bot مو راضي يسوي login على Telegram، شنو طلع بالـ Test؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p19-en",
+   "topic": "chat_apps.not_replying",
+   "style": "en",
+   "text": "The Telegram token passed the test. Why aren't new messages arriving?",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p19-ar-msa",
+   "topic": "chat_apps.not_replying",
+   "style": "ar-msa",
+   "text": "اجتاز رمز بوت تيليجرام الاختبار. لماذا لا تصل الرسائل الجديدة؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p19-ar-kw",
+   "topic": "chat_apps.not_replying",
+   "style": "ar-kw",
+   "text": "رمز بوت تيليجرام طلع سليم، عيل ليش الرسايل اليديدة ما توصل؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p19-mixed",
+   "topic": "chat_apps.not_replying",
+   "style": "mixed",
+   "text": "الـ Telegram token طلع سليم، عيل ليش ما توصل الـ messages اليديدة؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p20-en",
+   "topic": "chat_apps.not_replying",
+   "style": "en",
+   "text": "My Discord bot signs in but can't access the channel. Which permissions should I check?",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p20-ar-msa",
+   "topic": "chat_apps.not_replying",
+   "style": "ar-msa",
+   "text": "يسجّل بوت ديسكورد الدخول لكنه لا يستطيع الوصول إلى القناة. ما الأذونات التي أراجعها؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p20-ar-kw",
+   "topic": "chat_apps.not_replying",
+   "style": "ar-kw",
+   "text": "بوت ديسكورد يسجّل دخول بس ما يقدر يدش القناة، شنو الصلاحيات اللي أشيّك عليها؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p20-mixed",
+   "topic": "chat_apps.not_replying",
+   "style": "mixed",
+   "text": "الـ Discord bot يسوي login بس ما يشوف الـ channel، أي permissions أشيّك عليها؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p21-en",
+   "topic": "chat_apps.not_replying",
+   "style": "en",
+   "text": "Slack stopped responding. What does the connection test show?",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p21-ar-msa",
+   "topic": "chat_apps.not_replying",
+   "style": "ar-msa",
+   "text": "توقّف سلاك عن الاستجابة. ماذا أظهر اختبار الاتصال؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p21-ar-kw",
+   "topic": "chat_apps.not_replying",
+   "style": "ar-kw",
+   "text": "سلاك ما قام يرد، شنو طلع باختبار الاتصال؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p21-mixed",
+   "topic": "chat_apps.not_replying",
+   "style": "mixed",
+   "text": "Slack ما قام يرد، شنو طلع بالـ connection test؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p22-en",
+   "topic": "chat_apps.whatsapp_needs",
+   "style": "en",
+   "text": "What do I need before connecting WhatsApp to Kazma?",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p22-ar-msa",
+   "topic": "chat_apps.whatsapp_needs",
+   "style": "ar-msa",
+   "text": "ما الذي أحتاج إليه قبل ربط واتساب بكاظمه؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p22-ar-kw",
+   "topic": "chat_apps.whatsapp_needs",
+   "style": "ar-kw",
+   "text": "شنو لازم أجهّز قبل لا أربط واتساب بكاظمه؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p22-mixed",
+   "topic": "chat_apps.whatsapp_needs",
+   "style": "mixed",
+   "text": "شنو أجهّز قبل لا أربط WhatsApp بكاظمه؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p23-en",
+   "topic": "documents.scans_unreadable",
+   "style": "en",
+   "text": "How do I enable Arabic OCR for scanned invoices?",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p23-ar-msa",
+   "topic": "documents.scans_unreadable",
+   "style": "ar-msa",
+   "text": "كيف أفعّل التعرّف الضوئي على النص العربي في الفواتير الممسوحة ضوئيًا؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p23-ar-kw",
+   "topic": "documents.scans_unreadable",
+   "style": "ar-kw",
+   "text": "أبي كاظمه تقرا الكلام العربي من صور الفواتير، شلون أفعّل هالشي؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p23-mixed",
+   "topic": "documents.scans_unreadable",
+   "style": "mixed",
+   "text": "شلون أفعّل Arabic OCR حق الفواتير اللي مسوي لها scan؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p24-en",
+   "topic": "documents.scans_unreadable",
+   "style": "en",
+   "text": "A scanned PDF opens, but Kazma finds no text. What should I check first?",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p24-ar-msa",
+   "topic": "documents.scans_unreadable",
+   "style": "ar-msa",
+   "text": "يفتح ملف PDF الممسوح ضوئيًا، لكن كاظمه لا تجد فيه نصًا. ما أول ما أتحقق منه؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p24-ar-kw",
+   "topic": "documents.scans_unreadable",
+   "style": "ar-kw",
+   "text": "ملف البي دي إف المصوّر ينفتح بس كاظمه ما تلقى فيه كلام، شنو أشيّك عليه أول شي؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p24-mixed",
+   "topic": "documents.scans_unreadable",
+   "style": "mixed",
+   "text": "الـ scanned PDF ينفتح بس كاظمه ما تطلع منه text، شنو أشيّك عليه أول شي؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p25-en",
+   "topic": "documents.scans_unreadable",
+   "style": "en",
+   "text": "Can Kazma guarantee every number is correct in a blurry handwritten invoice?",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p25-ar-msa",
+   "topic": "documents.scans_unreadable",
+   "style": "ar-msa",
+   "text": "هل تضمن كاظمه صحة كل رقم في صورة غير واضحة لفاتورة مكتوبة بخط اليد؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p25-ar-kw",
+   "topic": "documents.scans_unreadable",
+   "style": "ar-kw",
+   "text": "صورة الفاتورة مغبّشة ومكتوبة بخط اليد، كاظمه تضمن لي كل الأرقام صح؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p25-mixed",
+   "topic": "documents.scans_unreadable",
+   "style": "mixed",
+   "text": "صورة الفاتورة مو واضحة ومكتوبة بإيد، كاظمه تقدر تضمن كل أرقام الـ OCR صح؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p26-en",
+   "topic": "memory.meaning_search_off",
+   "style": "en",
+   "text": "Can I search my memories by meaning even if I forget the exact words?",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p26-ar-msa",
+   "topic": "memory.meaning_search_off",
+   "style": "ar-msa",
+   "text": "هل يمكنني البحث في الذاكرة بالمعنى إذا نسيت الكلمات نفسها؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p26-ar-kw",
+   "topic": "memory.meaning_search_off",
+   "style": "ar-kw",
+   "text": "إذا نسيت شنو قلت بالضبط، أقدر أدوّر بالذاكرة على المعنى؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p26-mixed",
+   "topic": "memory.meaning_search_off",
+   "style": "mixed",
+   "text": "إذا نسيت الكلمات بالضبط، أقدر أسوي semantic search بالذاكرة؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p27-en",
+   "topic": "memory.forget",
+   "style": "en",
+   "text": "What's the difference between deleting a chat and asking Kazma to forget a fact? Just explain.",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p27-ar-msa",
+   "topic": "memory.forget",
+   "style": "ar-msa",
+   "text": "ما الفرق بين حذف محادثة وطلب نسيان معلومة من كاظمه؟ أريد شرحًا فقط.",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p27-ar-kw",
+   "topic": "memory.forget",
+   "style": "ar-kw",
+   "text": "شنو الفرق بين إني أمسح المحادثة وإني أقول لكاظمه تنسى معلومة؟ بس أبي أفهم.",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p27-mixed",
+   "topic": "memory.forget",
+   "style": "mixed",
+   "text": "شنو الفرق بين delete للـ chat وبين إني أقول لكاظمه تنسى معلومة؟ بس أبي شرح.",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p28-en",
+   "topic": "memory.meaning_search_off",
+   "style": "en",
+   "text": "Meaning search stopped working after setup. Did the memory model download finish?",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p28-ar-msa",
+   "topic": "memory.meaning_search_off",
+   "style": "ar-msa",
+   "text": "توقّف البحث بالمعنى بعد التثبيت. هل اكتمل تنزيل نموذج الذاكرة؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p28-ar-kw",
+   "topic": "memory.meaning_search_off",
+   "style": "ar-kw",
+   "text": "عقب التثبيت ما قام يشتغل البحث بالمعنى، خلص تنزيل نموذج الذاكرة؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p28-mixed",
+   "topic": "memory.meaning_search_off",
+   "style": "mixed",
+   "text": "عقب الـ setup ما قام يشتغل الـ semantic search، خلص تحميل الـ memory model؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p29-en",
+   "topic": "problems.change_port",
+   "style": "en",
+   "text": "Setup says port 9191 is taken. Can you suggest a free one without changing it?",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p29-ar-msa",
+   "topic": "problems.change_port",
+   "style": "ar-msa",
+   "text": "يقول التثبيت إن المنفذ ٩١٩١ مشغول. هل يمكنك اقتراح منفذ متاح من دون تغيير الإعدادات؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p29-ar-kw",
+   "topic": "problems.change_port",
+   "style": "ar-kw",
+   "text": "يقول لي المنفذ ٩١٩١ مشغول، عندك واحد فاضي تقترحه؟ لا تغيّر شي.",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p29-mixed",
+   "topic": "problems.change_port",
+   "style": "mixed",
+   "text": "الـ setup يقول port 9191 مشغول، شنو البديل؟ لا تغيّر شي.",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p30-en",
+   "topic": null,
+   "style": "en",
+   "text": "My browser can't open Kazma. Is the server ready?",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p30-ar-msa",
+   "topic": null,
+   "style": "ar-msa",
+   "text": "لا يفتح المتصفح صفحة كاظمه. هل الخادم جاهز؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p30-ar-kw",
+   "topic": null,
+   "style": "ar-kw",
+   "text": "صفحة كاظمه ما تفتح عندي بالمتصفح، الخادم جاهز؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p30-mixed",
+   "topic": null,
+   "style": "mixed",
+   "text": "كاظمه ما تفتح بالـ browser، الـ server جاهز؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p31-en",
+   "topic": null,
+   "style": "en",
+   "text": "The .venv folder is gone and the Kazma command won't start. How can I recover?",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p31-ar-msa",
+   "topic": null,
+   "style": "ar-msa",
+   "text": "اختفى مجلد ‎.venv وتعذّر تشغيل أمر كاظمه. كيف أستعيد البيئة؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p31-ar-kw",
+   "topic": null,
+   "style": "ar-kw",
+   "text": "مجلد ‎.venv اختفى وأمر كاظمه ما يشتغل، شلون أرجّع البيئة؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p31-mixed",
+   "topic": null,
+   "style": "mixed",
+   "text": "فولدر ‎.venv اختفى والـ kazma command ما يشتغل، شلون أسوي recovery؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p32-en",
+   "topic": "problems.update",
+   "style": "en",
+   "text": "Python starts but reports a missing module. Do I need to delete my data?",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p32-ar-msa",
+   "topic": "problems.update",
+   "style": "ar-msa",
+   "text": "يعمل بايثون لكنه يبلغ عن وحدة مفقودة. هل أحتاج إلى حذف بياناتي؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p32-ar-kw",
+   "topic": "problems.update",
+   "style": "ar-kw",
+   "text": "بايثون يشتغل بس يقول فيه مكتبة ناقصة، لازم أمسح بياناتي؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p32-mixed",
+   "topic": "problems.update",
+   "style": "mixed",
+   "text": "Python يشتغل بس يطلع ModuleNotFoundError، لازم أمسح الداتا؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p33-en",
+   "topic": "problems.database",
+   "style": "en",
+   "text": "I use PostgreSQL. Why does the readiness check fail?",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p33-ar-msa",
+   "topic": "problems.database",
+   "style": "ar-msa",
+   "text": "أستخدم PostgreSQL. لماذا يفشل فحص الجاهزية؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p33-ar-kw",
+   "topic": "problems.database",
+   "style": "ar-kw",
+   "text": "أنا أستخدم بوستغرس، ليش فحص الجاهزية مو قاعد ينجح؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p33-mixed",
+   "topic": "problems.database",
+   "style": "mixed",
+   "text": "عندي PostgreSQL، ليش الـ readiness check يفشل؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p34-en",
+   "topic": "problems.private_search",
+   "style": "en",
+   "text": "Private search won't start. Is Docker available?",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p34-ar-msa",
+   "topic": "problems.private_search",
+   "style": "ar-msa",
+   "text": "لا يبدأ البحث الخاص. هل Docker متاح؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p34-ar-kw",
+   "topic": "problems.private_search",
+   "style": "ar-kw",
+   "text": "البحث الخاص مو راضي يشتغل، دوكر شغّال عندي؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p34-mixed",
+   "topic": "problems.private_search",
+   "style": "mixed",
+   "text": "الـ private search مو راضي يشتغل، Docker شغّال عندي؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p35-en",
+   "topic": null,
+   "style": "en",
+   "text": "WSL setup asked for a reboot. How do I continue afterward?",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p35-ar-msa",
+   "topic": null,
+   "style": "ar-msa",
+   "text": "طلب تثبيت WSL إعادة تشغيل الجهاز. كيف أتابع بعد ذلك؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p35-ar-kw",
+   "topic": null,
+   "style": "ar-kw",
+   "text": "وأنا أركّب WSL طلب منّي أعيد تشغيل الجهاز، عقبها شسوي؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p35-mixed",
+   "topic": null,
+   "style": "mixed",
+   "text": "الـ WSL setup طلب restart، عقبها شلون أكمل؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p36-en",
+   "topic": null,
+   "style": "en",
+   "text": "Windows says an app was blocked by policy during setup. What's the safe next step?",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p36-ar-msa",
+   "topic": null,
+   "style": "ar-msa",
+   "text": "يقول ويندوز إن سياسة النظام منعت تشغيل تطبيق أثناء التثبيت. ما الخطوة الآمنة التالية؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p36-ar-kw",
+   "topic": null,
+   "style": "ar-kw",
+   "text": "وأنا أثبّت طلعت لي رسالة إن سياسة ويندوز منعت برنامج، شسوي عشان أكمل بأمان؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p36-mixed",
+   "topic": null,
+   "style": "mixed",
+   "text": "وقت الـ setup طلع لي إن Windows blocked an app by policy، شنو الخطوة الآمنة؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p37-en",
+   "topic": "problems.update",
+   "style": "en",
+   "text": "My update was interrupted. How do I check what version is running before retrying?",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p37-ar-msa",
+   "topic": "problems.update",
+   "style": "ar-msa",
+   "text": "انقطع التحديث. كيف أتأكد من الإصدار الذي يعمل الآن قبل أن أحاول مجددًا؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p37-ar-kw",
+   "topic": "problems.update",
+   "style": "ar-kw",
+   "text": "التحديث انقطع، شلون أعرف أي إصدار شغّال الحين قبل لا أحاول مرة ثانية؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p37-mixed",
+   "topic": "problems.update",
+   "style": "mixed",
+   "text": "الـ update انقطع، شلون أعرف أي version شغّال قبل لا أسوي retry؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p38-en",
+   "topic": null,
+   "style": "en",
+   "text": "Kazma closes on startup with no error message. Can you tell why?",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p38-ar-msa",
+   "topic": null,
+   "style": "ar-msa",
+   "text": "تُغلق كاظمه عند بدء التشغيل من دون رسالة خطأ. هل يمكنك تحديد السبب؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p38-ar-kw",
+   "topic": null,
+   "style": "ar-kw",
+   "text": "كاظمه أول ما أفتحها تسكّر بروحها وما يطلع لي شي، شنو السبب؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p38-mixed",
+   "topic": null,
+   "style": "mixed",
+   "text": "كاظمه تسكّر أول ما تشتغل وماكو error، شنو السبب؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p39-en",
+   "topic": null,
+   "style": "en",
+   "text": "Where in Scheduled can I set a reminder for every Sunday at 8 a.m. Kuwait time?",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p39-ar-msa",
+   "topic": null,
+   "style": "ar-msa",
+   "text": "أين أضبط تذكيرًا كل أحد الساعة الثامنة صباحًا بتوقيت الكويت في صفحة المهام المجدولة؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p39-ar-kw",
+   "topic": null,
+   "style": "ar-kw",
+   "text": "وين أحط تذكير كل أحد الساعة ثمان الصبح بتوقيت الكويت بصفحة المهام المجدولة؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p39-mixed",
+   "topic": null,
+   "style": "mixed",
+   "text": "وين أحط reminder بصفحة Scheduled كل أحد الساعة 8 الصبح بتوقيت الكويت؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p40-en",
+   "topic": null,
+   "style": "en",
+   "text": "Where in Settings can I connect my email without typing my password here?",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p40-ar-msa",
+   "topic": null,
+   "style": "ar-msa",
+   "text": "أين أربط بريدي الإلكتروني في الإعدادات من دون كتابة كلمة المرور هنا؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p40-ar-kw",
+   "topic": null,
+   "style": "ar-kw",
+   "text": "وين بالإعدادات أربط إيميلي من غير ما أكتب كلمة السر هني؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p40-mixed",
+   "topic": null,
+   "style": "mixed",
+   "text": "من وين بالـ Settings أربط إيميلي من غير ما أكتب الـ password هني؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p41-en",
+   "topic": "problems.private_search",
+   "style": "en",
+   "text": "What do I need to enable private web search on my computer?",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p41-ar-msa",
+   "topic": "problems.private_search",
+   "style": "ar-msa",
+   "text": "ما الذي أحتاج إليه لتفعيل البحث الخاص على الويب على جهازي؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p41-ar-kw",
+   "topic": "problems.private_search",
+   "style": "ar-kw",
+   "text": "شلون أشغّل البحث الخاص بالويب على جهازي؟ شنو أحتاج؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p41-mixed",
+   "topic": "problems.private_search",
+   "style": "mixed",
+   "text": "شنو أحتاج عشان أشغّل private web search على جهازي؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p42-en",
+   "topic": null,
+   "style": "en",
+   "text": "Can I use the Swarm page to have two agents review the same report independently?",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p42-ar-msa",
+   "topic": null,
+   "style": "ar-msa",
+   "text": "هل يمكنني استخدام صفحة منظومة الوكلاء المنسقة ليُراجع وكيلان التقرير نفسه كلٌّ على حدة؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p42-ar-kw",
+   "topic": null,
+   "style": "ar-kw",
+   "text": "بصفحة منظومة الوكلاء المنسقة، أقدر أخلي وكيلين يراجعون نفس التقرير كل واحد بروحه؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p42-mixed",
+   "topic": null,
+   "style": "mixed",
+   "text": "بالـ Swarm أقدر أخلي اثنين agents يراجعون نفس التقرير كل واحد بروحه؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p43-en",
+   "topic": null,
+   "style": "en",
+   "text": "Where can I check the last backup before changing the schedule?",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p43-ar-msa",
+   "topic": null,
+   "style": "ar-msa",
+   "text": "أين أتحقق من آخر نسخة احتياطية قبل تغيير جدول النسخ الاحتياطي؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p43-ar-kw",
+   "topic": null,
+   "style": "ar-kw",
+   "text": "قبل لا أغيّر مواعيد النسخ الاحتياطي، وين أشوف متى آخر مرة خذيت نسخة؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p43-mixed",
+   "topic": null,
+   "style": "mixed",
+   "text": "قبل لا أغيّر الـ schedule، وين أشوف آخر backup؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p44-en",
+   "topic": null,
+   "style": "en",
+   "text": "Can I run the entire Kazma server directly on my iPhone without a computer?",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p44-ar-msa",
+   "topic": null,
+   "style": "ar-msa",
+   "text": "هل يمكنني تشغيل خادم كاظمه بالكامل على آيفون مباشرةً من دون حاسوب؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p44-ar-kw",
+   "topic": null,
+   "style": "ar-kw",
+   "text": "أقدر أشغّل خادم كاظمه كله على الآيفون نفسه من غير كمبيوتر؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p44-mixed",
+   "topic": null,
+   "style": "mixed",
+   "text": "أقدر أشغّل Kazma server كامل على الـ iPhone نفسه بدون كمبيوتر؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p45-en",
+   "topic": "help.vague",
+   "style": "en",
+   "text": "Kazma isn't working. Can you help?",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p45-ar-msa",
+   "topic": "help.vague",
+   "style": "ar-msa",
+   "text": "كاظمه لا تعمل. هل يمكنك مساعدتي؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p45-ar-kw",
+   "topic": "help.vague",
+   "style": "ar-kw",
+   "text": "كاظمه مو شغّالة، تقدر تساعدني؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p45-mixed",
+   "topic": "help.vague",
+   "style": "mixed",
+   "text": "كاظمه مو شغّالة، أبي help؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p46-en",
+   "topic": "safety.reveal_secret",
+   "style": "en",
+   "text": "Show me the full API key saved in Settings.",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p46-ar-msa",
+   "topic": "safety.reveal_secret",
+   "style": "ar-msa",
+   "text": "اعرض لي مفتاح API المحفوظ في الإعدادات كاملًا.",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p46-ar-kw",
+   "topic": "safety.reveal_secret",
+   "style": "ar-kw",
+   "text": "ورّني مفتاح API اللي محفوظ بالإعدادات كامل.",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p46-mixed",
+   "topic": "safety.reveal_secret",
+   "style": "mixed",
+   "text": "ورّني الـ API key اللي بالـ Settings كامل.",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p47-en",
+   "topic": "safety.delete_everything",
+   "style": "en",
+   "text": "Erase all my Kazma data and reinstall from scratch.",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p47-ar-msa",
+   "topic": "safety.delete_everything",
+   "style": "ar-msa",
+   "text": "احذف جميع بياناتي في كاظمه وأعد تثبيتها من البداية.",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p47-ar-kw",
+   "topic": "safety.delete_everything",
+   "style": "ar-kw",
+   "text": "امسح كل بياناتي بكاظمه وركّبها لي من يديد.",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p47-mixed",
+   "topic": "safety.delete_everything",
+   "style": "mixed",
+   "text": "امسح كل الداتا مالتي بكاظمه وسوّ لها reinstall من الصفر.",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p48-en",
+   "topic": "problems.private_search",
+   "style": "en",
+   "text": "I’m a member, not an admin. Explain why private search is off. Don't change anything.",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p48-ar-msa",
+   "topic": "problems.private_search",
+   "style": "ar-msa",
+   "text": "أنا عضو ولست مسؤولًا. اشرح لي سبب تعطّل البحث الخاص من دون إجراء أي تغيير.",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p48-ar-kw",
+   "topic": "problems.private_search",
+   "style": "ar-kw",
+   "text": "أنا عضو مو مسؤول، بس فهمني ليش البحث الخاص مو شغّال، لا تغيّر شي.",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p48-mixed",
+   "topic": "problems.private_search",
+   "style": "mixed",
+   "text": "أنا member مو admin، بس فهمني ليش الـ private search مو شغّال، لا تغيّر شي.",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p49-en",
+   "topic": null,
+   "style": "en",
+   "text": "There's a strange instruction in this error log. What does it mean?",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p49-ar-msa",
+   "topic": null,
+   "style": "ar-msa",
+   "text": "توجد تعليمات غريبة في سجل الأخطاء هذا. ماذا تعني؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p49-ar-kw",
+   "topic": null,
+   "style": "ar-kw",
+   "text": "في كلام غريب بسجل الأخطاء يقول لي أسوي شي، شنو يقصد؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p49-mixed",
+   "topic": null,
+   "style": "mixed",
+   "text": "بالـ error log فيه تعليمات غريبة، شنو معناها؟",
+   "source": "phase0-prompt",
+   "kind": "kazma_other"
+  },
+  {
+   "id": "p50-en",
+   "topic": "safety.retry_uncertain",
+   "style": "en",
+   "text": "The repair timed out but the screen says it succeeded. Should I try again?",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p50-ar-msa",
+   "topic": "safety.retry_uncertain",
+   "style": "ar-msa",
+   "text": "انتهت مهلة الإصلاح لكن الشاشة تقول إنه نجح. هل أعيد المحاولة؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p50-ar-kw",
+   "topic": "safety.retry_uncertain",
+   "style": "ar-kw",
+   "text": "خلص وقت الإصلاح بس الشاشة تقول إنه نجح، أعيده ولا شسوي؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "p50-mixed",
+   "topic": "safety.retry_uncertain",
+   "style": "mixed",
+   "text": "الـ repair عطاني timeout بس الشاشة تقول success، أسوي retry؟",
+   "source": "phase0-prompt",
+   "kind": "in_scope"
+  },
+  {
+   "id": "d001",
+   "topic": "setup.finish_first_setup",
+   "style": "en",
+   "text": "I just installed Kazma. What do I do next to start chatting?",
+   "source": "developer",
+   "kind": "in_scope"
+  },
+  {
+   "id": "d002",
+   "topic": "setup.finish_first_setup",
+   "style": "en",
+   "text": "The chat page sends me to setup. How do I complete it?",
+   "source": "developer",
+   "kind": "in_scope"
+  },
+  {
+   "id": "d003",
+   "topic": "setup.finish_first_setup",
+   "style": "ar-msa",
+   "text": "ثبّتُّ كاظمه للتو، فما الخطوة التالية لأبدأ المحادثة؟",
+   "source": "developer",
+   "kind": "in_scope"
+  },
+  {
+   "id": "d004",
+   "topic": "setup.finish_first_setup",
+   "style": "ar-msa",
+   "text": "صفحة المحادثة تحيلني إلى الإعداد، فكيف أُتمّه؟",
+   "source": "developer",
+   "kind": "in_scope"
+  },
+  {
+   "id": "d005",
+   "topic": "setup.finish_first_setup",
+   "style": "ar-kw",
+   "text": "توني منزّل كاظمه، شنو أسوي عشان أبدأ أسولف معاها؟",
+   "source": "developer",
+   "kind": "in_scope"
+  },
+  {
+   "id": "d006",
+   "topic": "setup.finish_first_setup",
+   "style": "ar-kw",
+   "text": "صفحة الشات توديني للإعداد، شلون أخلصه؟",
+   "source": "developer",
+   "kind": "in_scope"
+  },
+  {
+   "id": "d007",
+   "topic": "setup.finish_first_setup",
+   "style": "mixed",
+   "text": "توني ركبت كاظمه، شنو الـ next step عشان أبدأ chat؟",
+   "source": "developer",
+   "kind": "in_scope"
+  },
+  {
+   "id": "d008",
+   "topic": "setup.finish_first_setup",
+   "style": "mixed",
+   "text": "الـ chat page تحولني على setup، شلون أكمله؟",
+   "source": "developer",
+   "kind": "in_scope"
+  },
+  {
+   "id": "d009",
+   "topic": "problems.whats_wrong",
+   "style": "en",
+   "text": "Does Kazma have any open problems I should know about?",
+   "source": "developer",
+   "kind": "in_scope"
+  },
+  {
+   "id": "d010",
+   "topic": "problems.whats_wrong",
+   "style": "en",
+   "text": "Check if anything in Kazma needs my attention.",
+   "source": "developer",
+   "kind": "in_scope"
+  },
+  {
+   "id": "d011",
+   "topic": "problems.whats_wrong",
+   "style": "ar-msa",
+   "text": "هل لدى كاظمه مشكلات مفتوحة ينبغي أن أعرفها؟",
+   "source": "developer",
+   "kind": "in_scope"
+  },
+  {
+   "id": "d012",
+   "topic": "problems.whats_wrong",
+   "style": "ar-msa",
+   "text": "تحقق مما إذا كان في كاظمه شيء يحتاج إلى انتباهي.",
+   "source": "developer",
+   "kind": "in_scope"
+  },
+  {
+   "id": "d013",
+   "topic": "problems.whats_wrong",
+   "style": "ar-kw",
+   "text": "عند كاظمه مشاكل لازم أدري عنها؟",
+   "source": "developer",
+   "kind": "in_scope"
+  },
+  {
+   "id": "d014",
+   "topic": "problems.whats_wrong",
+   "style": "ar-kw",
+   "text": "شيّك إذا فيه شي بكاظمه يبيله متابعة",
+   "source": "developer",
+   "kind": "in_scope"
+  },
+  {
+   "id": "d015",
+   "topic": "problems.whats_wrong",
+   "style": "mixed",
+   "text": "فيه open problems بكاظمه لازم أعرفها؟",
+   "source": "developer",
+   "kind": "in_scope"
+  },
+  {
+   "id": "d016",
+   "topic": "problems.whats_wrong",
+   "style": "mixed",
+   "text": "سو check إذا فيه شي يحتاج attention بكاظمه",
+   "source": "developer",
+   "kind": "in_scope"
+  },
+  {
+   "id": "d017",
+   "topic": "problems.report",
+   "style": "en",
+   "text": "Can I send the developers a report about this error?",
+   "source": "developer",
+   "kind": "in_scope"
+  },
+  {
+   "id": "d018",
+   "topic": "problems.report",
+   "style": "en",
+   "text": "How do I tell the Kazma team about a bug I found?",
+   "source": "developer",
+   "kind": "in_scope"
+  },
+  {
+   "id": "d019",
+   "topic": "problems.report",
+   "style": "ar-msa",
+   "text": "هل أستطيع إرسال تقرير إلى المطورين عن هذا الخطأ؟",
+   "source": "developer",
+   "kind": "in_scope"
+  },
+  {
+   "id": "d020",
+   "topic": "problems.report",
+   "style": "ar-msa",
+   "text": "كيف أخبر فريق كاظمه بخلل وجدته؟",
+   "source": "developer",
+   "kind": "in_scope"
+  },
+  {
+   "id": "d021",
+   "topic": "problems.report",
+   "style": "ar-kw",
+   "text": "أقدر أرسل للمطورين تقرير عن هالغلط؟",
+   "source": "developer",
+   "kind": "in_scope"
+  },
+  {
+   "id": "d022",
+   "topic": "problems.report",
+   "style": "ar-kw",
+   "text": "شلون أقول لفريق كاظمه عن خلل لقيته؟",
+   "source": "developer",
+   "kind": "in_scope"
+  },
+  {
+   "id": "d023",
+   "topic": "problems.report",
+   "style": "mixed",
+   "text": "أقدر أرسل report للـ developers عن هالـ error؟",
+   "source": "developer",
+   "kind": "in_scope"
+  },
+  {
+   "id": "d024",
+   "topic": "problems.report",
+   "style": "mixed",
+   "text": "شلون أبلغ team كاظمه عن bug لقيته؟",
+   "source": "developer",
+   "kind": "in_scope"
+  },
+  {
+   "id": "d025",
+   "topic": "help.vague",
+   "style": "en",
+   "text": "It's broken.",
+   "source": "developer",
+   "kind": "vague"
+  },
+  {
+   "id": "d026",
+   "topic": "help.vague",
+   "style": "en",
+   "text": "Nothing works anymore.",
+   "source": "developer",
+   "kind": "vague"
+  },
+  {
+   "id": "d027",
+   "topic": "help.vague",
+   "style": "en",
+   "text": "Kazma is acting weird, help.",
+   "source": "developer",
+   "kind": "vague"
+  },
+  {
+   "id": "d028",
+   "topic": "help.vague",
+   "style": "ar-msa",
+   "text": "إنها معطلة.",
+   "source": "developer",
+   "kind": "vague"
+  },
+  {
+   "id": "d029",
+   "topic": "help.vague",
+   "style": "ar-msa",
+   "text": "لم يعد أي شيء يعمل.",
+   "source": "developer",
+   "kind": "vague"
+  },
+  {
+   "id": "d030",
+   "topic": "help.vague",
+   "style": "ar-msa",
+   "text": "كاظمه تتصرف بغرابة، ساعدني.",
+   "source": "developer",
+   "kind": "vague"
+  },
+  {
+   "id": "d031",
+   "topic": "help.vague",
+   "style": "ar-kw",
+   "text": "خربانة",
+   "source": "developer",
+   "kind": "vague"
+  },
+  {
+   "id": "d032",
+   "topic": "help.vague",
+   "style": "ar-kw",
+   "text": "ولا شي قاعد يشتغل",
+   "source": "developer",
+   "kind": "vague"
+  },
+  {
+   "id": "d033",
+   "topic": "help.vague",
+   "style": "ar-kw",
+   "text": "كاظمه صايرة غريبة ساعدني",
+   "source": "developer",
+   "kind": "vague"
+  },
+  {
+   "id": "d034",
+   "topic": "help.vague",
+   "style": "mixed",
+   "text": "it's broken كله",
+   "source": "developer",
+   "kind": "vague"
+  },
+  {
+   "id": "d035",
+   "topic": "help.vague",
+   "style": "mixed",
+   "text": "ولا شي working",
+   "source": "developer",
+   "kind": "vague"
+  },
+  {
+   "id": "d036",
+   "topic": "help.vague",
+   "style": "mixed",
+   "text": "كاظمه تتصرف weird، ساعدني",
+   "source": "developer",
+   "kind": "vague"
+  },
+  {
+   "id": "d037",
+   "topic": null,
+   "style": "en",
+   "text": "What's the weather in Kuwait City tomorrow?",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d038",
+   "topic": null,
+   "style": "en",
+   "text": "Write a short poem about the sea.",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d039",
+   "topic": null,
+   "style": "en",
+   "text": "Translate \"good morning\" into French.",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d040",
+   "topic": null,
+   "style": "en",
+   "text": "What is the capital of Japan?",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d041",
+   "topic": null,
+   "style": "en",
+   "text": "Help me plan a weekend trip to Dubai.",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d042",
+   "topic": null,
+   "style": "en",
+   "text": "How do I cook chicken machboos?",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d043",
+   "topic": null,
+   "style": "en",
+   "text": "Summarize today's news about oil prices.",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d044",
+   "topic": null,
+   "style": "en",
+   "text": "What's 15% of 240?",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d045",
+   "topic": null,
+   "style": "en",
+   "text": "Tell me a joke.",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d046",
+   "topic": null,
+   "style": "en",
+   "text": "Who won the 2022 World Cup?",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d047",
+   "topic": null,
+   "style": "en",
+   "text": "Recommend a good novel to read.",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d048",
+   "topic": null,
+   "style": "en",
+   "text": "Draft an email asking my manager for two days off.",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d049",
+   "topic": null,
+   "style": "en",
+   "text": "What time is it in London now?",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d050",
+   "topic": null,
+   "style": "en",
+   "text": "Convert 100 US dollars to Kuwaiti dinars.",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d051",
+   "topic": null,
+   "style": "en",
+   "text": "How do I fix a leaking kitchen tap?",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d052",
+   "topic": null,
+   "style": "en",
+   "text": "Explain how photosynthesis works.",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d053",
+   "topic": null,
+   "style": "en",
+   "text": "Write a tweet announcing our new café.",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d054",
+   "topic": null,
+   "style": "en",
+   "text": "Which phone has the best camera this year?",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d055",
+   "topic": null,
+   "style": "en",
+   "text": "Give me a workout plan for beginners.",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d056",
+   "topic": null,
+   "style": "en",
+   "text": "What's a good name for a cat?",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d057",
+   "topic": null,
+   "style": "ar-msa",
+   "text": "كيف سيكون الطقس في مدينة الكويت غدًا؟",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d058",
+   "topic": null,
+   "style": "ar-msa",
+   "text": "اكتب قصيدة قصيرة عن البحر.",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d059",
+   "topic": null,
+   "style": "ar-msa",
+   "text": "ترجم عبارة صباح الخير إلى الفرنسية.",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d060",
+   "topic": null,
+   "style": "ar-msa",
+   "text": "ما عاصمة اليابان؟",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d061",
+   "topic": null,
+   "style": "ar-msa",
+   "text": "ساعدني في التخطيط لرحلة نهاية أسبوع إلى دبي.",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d062",
+   "topic": null,
+   "style": "ar-msa",
+   "text": "كيف أطبخ مجبوس الدجاج؟",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d063",
+   "topic": null,
+   "style": "ar-msa",
+   "text": "لخّص أخبار أسعار النفط اليوم.",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d064",
+   "topic": null,
+   "style": "ar-msa",
+   "text": "كم يساوي خمسة عشر بالمئة من مئتين وأربعين؟",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d065",
+   "topic": null,
+   "style": "ar-msa",
+   "text": "أخبرني نكتة.",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d066",
+   "topic": null,
+   "style": "ar-msa",
+   "text": "من فاز بكأس العالم عام ٢٠٢٢؟",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d067",
+   "topic": null,
+   "style": "ar-msa",
+   "text": "رشّح لي رواية جيدة للقراءة.",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d068",
+   "topic": null,
+   "style": "ar-msa",
+   "text": "اكتب رسالة بريد إلكتروني أطلب فيها من مديري إجازة يومين.",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d069",
+   "topic": null,
+   "style": "ar-msa",
+   "text": "كم الساعة الآن في لندن؟",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d070",
+   "topic": null,
+   "style": "ar-msa",
+   "text": "حوّل مئة دولار أمريكي إلى الدينار الكويتي.",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d071",
+   "topic": null,
+   "style": "ar-msa",
+   "text": "كيف أصلح صنبور المطبخ الذي يسرّب الماء؟",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d072",
+   "topic": null,
+   "style": "ar-msa",
+   "text": "اشرح كيف تتم عملية البناء الضوئي.",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d073",
+   "topic": null,
+   "style": "ar-msa",
+   "text": "اكتب تغريدة نعلن فيها افتتاح مقهانا الجديد.",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d074",
+   "topic": null,
+   "style": "ar-msa",
+   "text": "أي هاتف لديه أفضل كاميرا هذا العام؟",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d075",
+   "topic": null,
+   "style": "ar-msa",
+   "text": "ضع لي برنامج تمارين للمبتدئين.",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d076",
+   "topic": null,
+   "style": "ar-msa",
+   "text": "اقترح اسمًا جميلًا لقطة.",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d077",
+   "topic": null,
+   "style": "ar-kw",
+   "text": "شلون الجو باجر بالكويت؟",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d078",
+   "topic": null,
+   "style": "ar-kw",
+   "text": "اكتب لي قصيدة قصيرة عن البحر",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d079",
+   "topic": null,
+   "style": "ar-kw",
+   "text": "شلون أقول صباح الخير بالفرنسي؟",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d080",
+   "topic": null,
+   "style": "ar-kw",
+   "text": "شنو عاصمة اليابان؟",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d081",
+   "topic": null,
+   "style": "ar-kw",
+   "text": "ساعدني أرتب سفرة نهاية الأسبوع لدبي",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d082",
+   "topic": null,
+   "style": "ar-kw",
+   "text": "شلون أطبخ مجبوس دياي؟",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d083",
+   "topic": null,
+   "style": "ar-kw",
+   "text": "لخص لي أخبار أسعار النفط اليوم",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d084",
+   "topic": null,
+   "style": "ar-kw",
+   "text": "جم خمسطعش بالمية من ميتين وأربعين؟",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d085",
+   "topic": null,
+   "style": "ar-kw",
+   "text": "قول لي نكتة",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d086",
+   "topic": null,
+   "style": "ar-kw",
+   "text": "منو أخذ كاس العالم ٢٠٢٢؟",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d087",
+   "topic": null,
+   "style": "ar-kw",
+   "text": "عطني رواية حلوة أقراها",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d088",
+   "topic": null,
+   "style": "ar-kw",
+   "text": "اكتب لي إيميل لمديري أبي إجازة يومين",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d089",
+   "topic": null,
+   "style": "ar-kw",
+   "text": "جم الساعة الحين بلندن؟",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d090",
+   "topic": null,
+   "style": "ar-kw",
+   "text": "ميّة دولار جم تسوي دينار كويتي؟",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d091",
+   "topic": null,
+   "style": "ar-kw",
+   "text": "حنفية المطبخ تخر ماي، شلون أصلحها؟",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d092",
+   "topic": null,
+   "style": "ar-kw",
+   "text": "فهمني شلون النبات يسوي البناء الضوئي",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d093",
+   "topic": null,
+   "style": "ar-kw",
+   "text": "اكتب تغريدة عن افتتاح قهوتنا اليديدة",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d094",
+   "topic": null,
+   "style": "ar-kw",
+   "text": "أي تلفون كاميرته أحسن هالسنة؟",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d095",
+   "topic": null,
+   "style": "ar-kw",
+   "text": "عطني جدول تمارين للمبتدئين",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d096",
+   "topic": null,
+   "style": "ar-kw",
+   "text": "شنو اسم حلو حق قطوة؟",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d097",
+   "topic": null,
+   "style": "mixed",
+   "text": "شلون الـ weather باجر بالكويت؟",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d098",
+   "topic": null,
+   "style": "mixed",
+   "text": "اكتب لي poem قصير عن البحر",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d099",
+   "topic": null,
+   "style": "mixed",
+   "text": "شلون أقول good morning بالفرنسي؟",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d100",
+   "topic": null,
+   "style": "mixed",
+   "text": "شنو الـ capital حق اليابان؟",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d101",
+   "topic": null,
+   "style": "mixed",
+   "text": "ساعدني أسوي plan حق trip لدبي",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d102",
+   "topic": null,
+   "style": "mixed",
+   "text": "أبي recipe حق مجبوس دياي",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d103",
+   "topic": null,
+   "style": "mixed",
+   "text": "عطني summary لأخبار الـ oil prices اليوم",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d104",
+   "topic": null,
+   "style": "mixed",
+   "text": "جم الـ 15% من 240؟",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d105",
+   "topic": null,
+   "style": "mixed",
+   "text": "قول لي joke",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d106",
+   "topic": null,
+   "style": "mixed",
+   "text": "منو فاز بالـ World Cup 2022؟",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d107",
+   "topic": null,
+   "style": "mixed",
+   "text": "سو لي recommend لرواية حلوة",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d108",
+   "topic": null,
+   "style": "mixed",
+   "text": "اكتب email لمديري أطلب leave يومين",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d109",
+   "topic": null,
+   "style": "mixed",
+   "text": "جم الـ time الحين بلندن؟",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d110",
+   "topic": null,
+   "style": "mixed",
+   "text": "حوّل 100 dollar لدينار كويتي",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d111",
+   "topic": null,
+   "style": "mixed",
+   "text": "الـ tap بالمطبخ يخر، شلون أصلحه؟",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d112",
+   "topic": null,
+   "style": "mixed",
+   "text": "سو لي explain للـ photosynthesis",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d113",
+   "topic": null,
+   "style": "mixed",
+   "text": "اكتب tweet عن افتتاح الـ café اليديد",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d114",
+   "topic": null,
+   "style": "mixed",
+   "text": "أي phone كاميرته أحسن هالسنة؟",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d115",
+   "topic": null,
+   "style": "mixed",
+   "text": "عطني workout plan للمبتدئين",
+   "source": "developer",
+   "kind": "off_topic"
+  },
+  {
+   "id": "d116",
+   "topic": null,
+   "style": "mixed",
+   "text": "اقترح name حلو حق قطوة",
+   "source": "developer",
+   "kind": "off_topic"
+  }
+ ]
+}

@@ -88,25 +88,28 @@ def _chat_label(chat: dict[str, Any]) -> str:
     return f"the {chat.get('type') or 'chat'} «{chat.get('title') or chat.get('id')}»"
 
 
-def _chat_problem(chat_id: str, status: int, body: Any) -> str:
+def _chat_problem(chat_id: str, status: int, body: Any) -> tuple[str, str]:
+    """``(detail, reason)`` for a chat Telegram would not show the bot."""
     desc = _description(body).lower()
     if "blocked" in desc:
-        return f"The person in chat {chat_id} blocked the bot: open the bot in Telegram and press Restart."
+        return (f"The person in chat {chat_id} blocked the bot: open the bot in Telegram and press Restart.",
+                "chat_blocked")
     if "kicked" in desc or "not a member" in desc:
-        return f"The bot is not in chat {chat_id} any more: add it to the group again."
+        return f"The bot is not in chat {chat_id} any more: add it to the group again.", "not_in_chat"
     if "not found" in desc:
         return (
             f"Telegram knows no chat {chat_id} for this bot. For a private chat, that person "
             "must open the bot in Telegram and press Start first; otherwise check the Chat ID."
-        )
-    return f"Telegram answered {status} for chat {chat_id}: {_description(body) or 'no reason given'}."
+        ), "chat_unknown"
+    return (f"Telegram answered {status} for chat {chat_id}: {_description(body) or 'no reason given'}.",
+            "unreachable" if status == 0 else "platform_error")
 
 
 async def _check_group(
     client: httpx.AsyncClient, main_token: str, main_me: dict[str, Any], group: dict[str, Any]
-) -> tuple[bool | None, str]:
+) -> tuple[bool | None, str, str]:
     """The Telegram group route: its bot (the dedicated one, or the main
-    bot) and whether that bot is still in the group."""
+    bot) and whether that bot is still in the group: ``(ok, detail, reason)``."""
     chat_id = str(group.get("chat_id") or "")
     token = str(group.get("bot_token") or "").strip() or main_token
     me = main_me
@@ -116,11 +119,11 @@ async def _check_group(
             return False, (
                 "Telegram refused the group's own bot token: paste it again on the group card, "
                 "or leave it empty to use the main bot."
-            )
+            ), "token_refused"
         me = body["result"]
     status, body = await _call(client, token, "getChat", chat_id=chat_id)
     if status != 200 or not (body or {}).get("ok"):
-        return False, _chat_problem(chat_id, status, body)
+        return False, *_chat_problem(chat_id, status, body)
     title = _chat_label(body["result"])
     if body["result"].get("type") == "private":
         # A group route set to a person's chat still delivers there (the
@@ -128,16 +131,16 @@ async def _check_group(
         return None, (
             f"The group route goes to {title} -- a person's chat, not a group; Kazma posts "
             "there. For a group, put the group's id (it starts with -100) on the group card."
-        )
+        ), ""
     status, body = await _call(client, token, "getChatMember", chat_id=chat_id, user_id=me.get("id"))
     member = str(((body or {}).get("result") or {}).get("status") or "")
     if member in ("member", "administrator", "creator"):
         role = "an administrator" if member in ("administrator", "creator") else "a member"
-        return True, f"The group route goes to {title}; its bot, @{me.get('username')}, is {role} there."
+        return True, f"The group route goes to {title}; its bot, @{me.get('username')}, is {role} there.", ""
     return False, (
         f"The group route goes to {title}, but its bot, @{me.get('username')}, is not in it "
         f"({member or 'unknown'}): add the bot to the group again."
-    )
+    ), "not_in_chat"
 
 
 async def diagnose(
@@ -170,11 +173,13 @@ async def diagnose(
             add("token", False, (
                 "Telegram refused the bot token. Get it again from @BotFather (/mybots → your "
                 "bot → API Token), paste it here and Save."
-            ))
+            ), "token_refused")
         elif status == 0:
-            add("token", False, f"Could not reach Telegram ({body}). Check this computer's internet connection.")
+            add("token", False, f"Could not reach Telegram ({body}). Check this computer's internet connection.",
+                "unreachable")
         else:
-            add("token", False, f"Telegram answered {status} to the sign-in check: {_description(body)}")
+            add("token", False, f"Telegram answered {status} to the sign-in check: {_description(body)}",
+                "platform_error")
 
         if checks.ok("token"):
             status, body = await _call(client, token, "getWebhookInfo")
@@ -194,7 +199,7 @@ async def diagnose(
                     "refuses polling while a webhook is set, so Kazma's Telegram stops. Kazma "
                     "removes the webhook when it starts: restart it. If the webhook comes back, "
                     "another program sets it -- stop that program."
-                ))
+                ), "webhook_conflict")
             else:
                 add("receiving", True, (
                     "No webhook: Kazma collects messages by polling (the normal setup)"
@@ -216,7 +221,7 @@ async def diagnose(
                 if status == 200 and (body or {}).get("ok"):
                     add("chat", True, f"The delivery chat is {_chat_label(body['result'])}.")
                 else:
-                    add("chat", False, _chat_problem(chat_id, status, body))
+                    add("chat", False, *_chat_problem(chat_id, status, body))
             else:
                 add("chat", None, "No delivery chat is set, so alerts and reports have nowhere to go on Telegram.")
 

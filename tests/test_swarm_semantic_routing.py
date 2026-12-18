@@ -112,14 +112,15 @@ def test_the_task_and_every_profile_are_embedded_by_the_one_embedder() -> None:
     """The SW-E10 witness inverted: no collection embeds a profile with its own
     function -- every vector compared comes from the embedder routing was
     given (Kazma's), explicitly."""
-    from kazma_core.swarm.semantic_router import SemanticRouter, SemanticScores, _query_text, profile_text
+    from kazma_core.memory.meaning_match import bounded_question
+    from kazma_core.swarm.semantic_router import SemanticRouter, SemanticScores, profile_text
 
     embedder = _Embedder()
     profiles = [{"name": "alpha", "expertise": ["alpha work"]}, {"name": "gamma", "expertise": ["gamma"]},
                 {"name": "delta", "expertise": ["delta"]}]
     outcome = SemanticRouter(embedder_getter=lambda: embedder).semantic_scores("an alpha task", profiles)
     assert isinstance(outcome, SemanticScores), outcome
-    assert _query_text("an alpha task") in embedder.texts
+    assert bounded_question("an alpha task") in embedder.texts
     assert {profile_text(p) for p in profiles} <= set(embedder.texts)
     assert outcome.matches == ["alpha"]
     assert outcome.similarities["alpha"] == pytest.approx(1.0)

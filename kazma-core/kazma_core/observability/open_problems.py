@@ -11,7 +11,8 @@ resolved leaves by itself:
 * the acquisition monitor's open research and crawl alerts;
 * unmet install requirements (``install_requirements``);
 * open dependency advisories (``security.advisory_watch``);
-* the outside observer's open incident (``observability.outside_watch``);
+* the outside observer's open incident (``observability.outside_watch``):
+  paired with no summary to read, the source is named unread;
 * Spaces' second lock on Postgres asked for and not armed, disarmed while
   running, or armed with its rules not put back (``db.second_lock``);
 * the document malware scanner: uploads refused because a required scan
@@ -40,7 +41,9 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import math
 import sqlite3
+import threading
 import time
 from dataclasses import asdict, dataclass, field
 from typing import Any
@@ -151,17 +154,131 @@ def _advisories(language: str) -> list[Problem]:
     return out
 
 
+def _observer_time(value: Any) -> bool:
+    """Whether *value* is a time the observer writes (its incidents'
+    ``started_at``/``ended_at`` are integer seconds, ``deploy/observer``):
+    a finite number a float holds, never a boolean, a word or an integer
+    too large for a float. Pure."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _as_time(value: Any) -> float | None:
+    """*value* as a time a list may sort and a page may show, else None. Pure."""
+    return float(value) if _observer_time(value) else None
+
+
+#: What an open incident's fields may hold for the list to show it: its
+#: words are text, its id text or a whole number (absent or null: none).
+_INCIDENT_WORDS = ("title", "condition", "detail")
+
+
+def _readable_incident(incident: Any) -> bool:
+    """Whether the list can use *incident*: an object that says whether it
+    is open -- ``ended_at`` null (open) or a time (ended); "unknown" read as
+    ended, and Help said nothing was open (the Guide re-review, H5) -- and,
+    when open, whose start is a time and whose words are text. A start of
+    "unknown" stopped the whole Dashboard list on its sort, local problems
+    and all (re-review 3, F1). Pure."""
+    if not isinstance(incident, dict):
+        return False
+    ended = incident.get("ended_at")
+    if ended is not None:
+        return _observer_time(ended)
+    start, ident = incident.get("started_at"), incident.get("id")
+    return ((start is None or _observer_time(start))
+            and (ident is None or isinstance(ident, str) or (isinstance(ident, int) and not isinstance(ident, bool)))
+            and all(incident.get(k) is None or isinstance(incident.get(k), str) for k in _INCIDENT_WORDS))
+
+
+def _observer_problems(observer: dict[str, Any]) -> list[Problem]:
+    """The open incidents of an observer summary. A summary whose week of
+    incidents is not a list says nothing about what is open: the source is
+    unread (:class:`_SourceNotRead`), never "none" (the Guide re-review,
+    R4). An entry the list cannot use (a null, an end or a start time that
+    is a word, words that are not text) makes the source unread too, and
+    the readable open incidents beside it are still the list's: one bad
+    entry hid a critical incident from the Dashboard (re-review 2, D2), and
+    Help, which reads the source as unread, says it could not tell."""
+    incidents = observer.get("incidents_7d")
+    if not isinstance(incidents, list):
+        raise _SourceNotRead("the observer's summary holds no readable list of incidents")
+    readable = [i for i in incidents if _readable_incident(i)]
+    found = [Problem(_pid("observer", i.get("id") or i.get("started_at")), "observer",
+                     str(i.get("title") or i.get("condition") or ""), str(i.get("detail") or ""),
+                     i.get("started_at"), "/settings?tab=alerts", "critical")
+             for i in readable if i.get("ended_at") is None]
+    if len(readable) != len(incidents):
+        raise _SourceNotRead(f"{len(incidents) - len(readable)} of the observer's incidents cannot be read",
+                             readable=found)
+    return found
+
+
 def _observer(language: str) -> list[Problem]:
+    """Kazma Watch's open incidents, from its summary (a signed request, kept
+    a minute, ``outside_watch``). Not paired: nothing, and nothing said.
+    Paired with no summary to read -- the observer did not answer or refused,
+    or the pairing file is there and cannot be used -- the source is unread,
+    never "none": the Dashboard showed nothing from Kazma Watch, as if it had
+    no open incident (18 Dec 2026). A cold cache asks the observer, so the
+    first read after a start is an answer, never flagged for being first
+    (``not_read`` is the passive read's, :func:`_observer_held`)."""
     from kazma_core.observability.outside_watch import outside_status
 
-    observer = (outside_status().get("observer") or {})
-    if not observer.get("ok"):
+    status = outside_status()
+    observer = status.get("observer")
+    if observer is None:
+        if status.get("pairing_unreadable"):
+            raise _SourceNotRead("Kazma Watch's pairing file is there and cannot be used")
         return []
-    open_ones = [i for i in observer.get("incidents_7d") or [] if isinstance(i, dict) and not i.get("ended_at")]
-    return [Problem(_pid("observer", i.get("id") or i.get("started_at")), "observer",
-                    str(i.get("title") or i.get("condition") or ""), str(i.get("detail") or ""),
-                    i.get("started_at"), "/settings?tab=alerts", "critical")
-            for i in open_ones]
+    if not isinstance(observer, dict) or observer.get("ok") is not True:
+        raise _SourceNotRead(f"Kazma Watch gave no summary ({_watch_error(observer)})")
+    return _observer_problems(observer)
+
+
+def _watch_error(observer: Any) -> str:
+    """Why Kazma Watch gave no summary, for the log: ``outside_watch``'s own
+    code (``unreachable``, ``refused``) and the HTTP status it got. Pure."""
+    error = observer.get("error") if isinstance(observer, dict) else None
+    status = observer.get("status") if isinstance(observer, dict) else None
+    said = error if isinstance(error, str) and error.isidentifier() else "no usable answer"
+    if isinstance(status, int) and not isinstance(status, bool):
+        said += f", HTTP {status}"
+    return said
+
+
+class _SourceNotRead(RuntimeError):
+    """A source has nothing it may use, or only part of it (*readable*: the
+    problems it could read): :func:`open_problems` names the source unread,
+    never "none", and lists what it could read."""
+
+    def __init__(self, message: str, *, readable: list[Problem] | None = None) -> None:
+        super().__init__(message)
+        self.readable = list(readable or ())
+
+
+def _observer_held(language: str) -> list[Problem]:
+    """:func:`_observer` from what this process last read of the observer:
+    never a request. A paired observer with no fresh, readable summary held
+    is not read (a 503 read as "nothing open", the Guide review, H5). Help's
+    read is strict: a summary with an entry it cannot read lists nothing of
+    it, and Help says it could not tell (the ordinary read keeps the
+    readable ones, re-review 2, D2)."""
+    from kazma_core.observability.outside_watch import held_summary
+
+    observer = held_summary()
+    if observer is None:
+        return []
+    if observer.get("ok") is not True:
+        raise _SourceNotRead(f"the observer's last summary is {observer.get('error') or 'not usable'}")
+    try:
+        return _observer_problems(observer)
+    except _SourceNotRead as exc:
+        raise _SourceNotRead(str(exc)) from None
 
 
 def _integrity(language: str) -> list[Problem]:
@@ -274,9 +391,53 @@ def _document_dead_letters(language: str) -> list[Problem]:
 
 _SOURCES = (_alerts, _incidents, _acquisition, _requirements, _advisories, _observer, _second_lock,
             _malware_scanner, _document_dead_letters, _integrity)
+#: A passive read's stand-ins (``open_problems(passive=True)``): what reaches
+#: out of the machine reads what this process already holds instead.
+_PASSIVE = {_observer: _observer_held}
 #: The install's own problems: the admin's only once Spaces is enforced
 #: (S1-32). The incidents and acquisition alerts keep to their space.
 _INSTALL_SOURCES = (_alerts, _requirements, _advisories, _observer, _second_lock, _malware_scanner, _integrity)
+
+
+#: The sources each kind of read last found it could not read (``"read"``:
+#: the Dashboard's and the digest's; ``"passive"``: Help's, which holds no
+#: request of its own). A source is said when it stops being readable and
+#: when it reads again, never on every read: the Dashboard asks every 30 s,
+#: and a Kazma Watch outage wrote a warning a poll (``tests/test_quiet_logs.py``:
+#: no routine line more than 30 times an hour). Each source keeps its own
+#: account, so one long outage never hides another source's first warning.
+_said_lock = threading.Lock()
+_unread_said: dict[str, set[str]] = {}
+#: Problems whose time could not be read, said once each (the newest kept).
+_untimed_said: dict[str, None] = {}
+
+
+def _say_unread(kind: str, read: list[str], why: dict[str, str]) -> None:
+    """Say what changed among the sources of *read*: a warning for each now
+    unread (*why*: its reason) that was readable before, a line for each
+    unread before and readable now. Per *kind* of read."""
+    with _said_lock:
+        held = _unread_said.setdefault(kind, set())
+        lost = [name for name in why if name not in held]
+        back = [name for name in dict.fromkeys(read) if name in held and name not in why]
+        held.update(lost)
+        held.difference_update(back)
+    where = "" if kind == "read" else f" ({kind} read)"
+    for name in lost:
+        logger.warning("[problems] %s could not be read%s: %s", name, where, why[name])
+    for name in back:
+        logger.info("[problems] %s can be read again%s", name, where)
+
+
+def _first_untimed(problem_id: str) -> bool:
+    """Whether *problem_id*'s unreadable time is new to this process."""
+    with _said_lock:
+        if problem_id in _untimed_said:
+            return False
+        _untimed_said[problem_id] = None
+        while len(_untimed_said) > _KEEP_SEEN:
+            _untimed_said.pop(next(iter(_untimed_said)))
+    return True
 
 
 def _seen() -> dict[str, dict[str, Any]]:
@@ -287,10 +448,15 @@ def _seen() -> dict[str, dict[str, Any]]:
 
 
 def open_problems(language: str = "en", *, now: float | None = None, include_hidden: bool = False,
-                  sources: tuple | None = None) -> dict[str, Any]:
+                  sources: tuple | None = None, passive: bool = False) -> dict[str, Any]:
     """``{"problems": [...], "hidden": n, "unreadable": [source...]}``: every open
     problem, newest first, without the acknowledged and snoozed ones (unless
-    *include_hidden*). A source that cannot be read is named, never "none".
+    *include_hidden*). A source that cannot be read is named, never "none",
+    and logged when it stops being readable and when it reads again
+    (:func:`_say_unread`), never on every read. *passive*: nothing reaches
+    out of the machine (:data:`_PASSIVE`: the
+    observer's last summary, never a request) -- the Kazma Guide's Help, run
+    inside a read-only diagnostic, where no store is created either.
     Blocking (stores, files, the observer): call it from a thread."""
     now = time.time() if now is None else now
     sources = _SOURCES if sources is None else sources
@@ -300,26 +466,43 @@ def open_problems(language: str = "en", *, now: float | None = None, include_hid
         sources = tuple(source for source in sources if source not in _INSTALL_SOURCES)
     found: list[Problem] = []
     unreadable: list[str] = []
+    why: dict[str, str] = {}
     for source in sources:
+        read = _PASSIVE.get(source, source) if passive else source
+        name = source.__name__.lstrip("_")
         try:
-            found.extend(source(language))
+            found.extend(read(language))
+        except _SourceNotRead as exc:
+            # Unread, and what it could read is still listed (re-review 2, D2).
+            found.extend(exc.readable)
+            unreadable.append(name)
+            why[name] = str(exc)
         except (OSError, RuntimeError, ValueError, KeyError, TypeError, ImportError, sqlite3.Error) as exc:
-            unreadable.append(source.__name__.lstrip("_"))
-            logger.warning("[problems] %s could not be read: %s", source.__name__, exc)
+            unreadable.append(name)
+            why[name] = str(exc)
+    _say_unread("passive" if passive else "read", [s.__name__.lstrip("_") for s in sources], why)
     seen = _seen()
     shown, hidden = [], 0
     for problem in found:
-        mark = seen.get(problem.id) or {}
-        until = float(mark.get("until") or 0)
+        mark = seen.get(problem.id)
+        until = _as_time(mark.get("until") or 0) if isinstance(mark, dict) else None
+        if until is None:  # no mark, or one that cannot be read: shown
+            mark, until = {}, 0.0
         hide = bool(mark) and (until == 0 or until > now)
         if hide and not include_hidden:
             hidden += 1
             continue
         row = asdict(problem)
+        # One time no source checked (a word, NaN) never stops the whole
+        # list on its sort or its page's JSON (re-review 3, F1): it shows
+        # without a time.
+        row["since"] = _as_time(problem.since)
+        if row["since"] is None and problem.since is not None and _first_untimed(problem.id):
+            logger.warning("[problems] a %s problem's time cannot be read: shown without one", problem.source)
         row["acknowledged"] = bool(mark) and until == 0
         row["snoozed_until"] = until if until > now else None
         shown.append(row)
-    shown.sort(key=lambda r: -(float(r["since"] or 0)))
+    shown.sort(key=lambda r: -(r["since"] or 0.0))
     return {"problems": shown, "hidden": hidden, "unreadable": unreadable}
 
 

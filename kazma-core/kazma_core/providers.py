@@ -218,7 +218,10 @@ PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
     "hyperbolic": _p("Hyperbolic", "https://api.hyperbolic.xyz/v1", "https://app.hyperbolic.xyz/settings"),
     "cloudflare": _p("Cloudflare Workers AI", "https://api.cloudflare.com/client/v4/accounts/ACCOUNT_ID/ai/v1",
                      "https://dash.cloudflare.com/profile/api-tokens",
-                     default_model="@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+                     # Calls tools, sees images, 256,000 tokens of context (its
+                     # model page, 2026-12-17); Llama 3.3 70B held 24,000, too
+                     # few for Kazma's prompt with a chat's history.
+                     default_model="@cf/google/gemma-4-26b-a4b-it",
                      url_hint="Replace ACCOUNT_ID with your Cloudflare account id."),
     # ── Cloud platforms with their own sign-in ────────────────────────
     "azure": _p("Azure OpenAI", "", "https://learn.microsoft.com/azure/ai-services/openai",

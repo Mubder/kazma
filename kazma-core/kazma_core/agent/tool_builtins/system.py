@@ -964,6 +964,12 @@ def register_system_tools(registry: Any) -> None:
         from kazma_core.safety.outside_text_fetch import delegation_state
 
         _carried = delegation_state()
+        # The dispatch this call's receipt keys its job's calls by: a run of
+        # it again after a restart cut it is the same job's
+        # (effect_journal.delegation_scope).
+        from kazma_core.agent.effect_journal import delegation_scope
+
+        _scope = delegation_scope()
         task = SwarmTask(
             prompt=prompt,
             workers=workers,
@@ -972,6 +978,7 @@ def register_system_tools(registry: Any) -> None:
             timeout=_dispatch_timeout(timeout_seconds, unrestricted=unrestricted),
             metadata={"source": "chat", "kind": "research", "unrestricted": unrestricted,
                       **_swarm_origin(),
+                      **({"effect_scope": _scope} if _scope else {}),
                       **({"outside_text": _carried} if _carried is not None else {})},
         )
         # Dispatch in the background so the tool returns immediately.

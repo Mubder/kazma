@@ -249,8 +249,8 @@ that asks nothing keeps Standard).
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `skills.path` | string | `kazma-skills/manifests/` | Skill manifest directory. |
-| `skills.auto_discover` | bool | `true` | Auto-load manifests on startup. |
+| `skills.path` | string | `kazma-skills/manifests/` | Read by nothing. Kazma's skills load from `kazma-skills/kazma_skills/native/` (`NativeSkillLoader`). |
+| `skills.auto_discover` | bool | `true` | Read by nothing: the native skills always load at start. |
 
 ### `connectors`
 
@@ -271,7 +271,7 @@ that asks nothing keeps Standard).
 | `voice.enabled` | bool | `false` | Voice (STT inbound + TTS outbound) across **all platforms** (Telegram, Discord, Slack) + Web. Also settable at runtime via Settings → Voice. |
 | `voice.stt_provider` | string | `openai` | Speech-to-text **name**: `openai`, `groq`, `cohere`, `nvidia`, or `faster-whisper`. API keys come from Settings → Providers, not this block. Whisper is not a chat model. |
 | `voice.stt_language` | string | `auto` | STT language (`auto`, `ar`, `en`, …). Settings uses the same `form-select` as the other Voice fields. |
-| `voice.stt_model` | string | `default` | Whisper / transcribe model id for the chosen STT provider. |
+| `voice.stt_model` | string | `default` | Transcription model id for the chosen STT provider (`default`: OpenAI's `gpt-transcribe`). |
 | `voice.tts_provider` | string | `edgetts` | Text-to-speech provider: `edgetts` (free, default), `openai`, `nvidia`, `kokoro` (local), `coqui` (local). |
 
 Voice is one setting, `voice.*`, the one Settings → Voice writes and every surface reads. It was `gateway.voice.*` in kazma.yaml, read once at boot beside it; a stored `gateway.voice` value moves to `voice` at the next start (providers stage 2).
@@ -351,10 +351,10 @@ With a separate alerts bot, the Telegram route goes to its chat and Kazma's chat
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `ui.host` | string | `127.0.0.1` | Bind host. Switches to `0.0.0.0` under `kazma serve` only if `KAZMA_SECRET` is set. |
-| `ui.port` | int | `8000` | Bind port. |
 | `ui.rtl` | bool | `true` | UI RTL. |
 | `ui.title` | string | `Kazma Dashboard` | Page title. |
+
+There is no `ui.host` or `ui.port`: nothing read them, and they were removed (`kazma_core/config_defaults.py`, `RETIRED_DEFAULTS`). Kazma listens on `KAZMA_PORT` (default `9090`, changed with `kazma setup port N`) and binds `KAZMA_HOST` (default `127.0.0.1`); see [Environment variables](../reference/environment-variables).
 
 ### `logging`
 

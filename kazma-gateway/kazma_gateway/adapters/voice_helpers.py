@@ -11,6 +11,15 @@ Env / ConfigStore keys (shared with Settings UI)::
     voice.tts_reply          # auto voice-note replies on platforms (after STT turns)
     voice.stt_provider / voice.stt_language / voice.stt_api_key / voice.stt_model
     voice.tts_provider / voice.tts_voice / voice.tts_output_format
+
+**A person's switch (Spaces S2-11).** Once Spaces is enforced a voice note
+is work of its sender's "Images and voice" (Settings → People), as the web's
+voice routes are: :func:`voice_refusal` asks it before a voice note is
+downloaded or transcribed, and :func:`voice_reply_refused` before a reply is
+spoken. With it off nothing is transcribed or spoken; the sender is told once
+per voice note, in their language, and the note is not handed on
+(:data:`VOICE_OFF`). Both are the feature's admissions
+(``kazma_core.spaces.features.ADMISSIONS``).
 """
 
 from __future__ import annotations
@@ -20,21 +29,35 @@ import logging
 import re
 from typing import Any
 
-from kazma_gateway.gateway import Attachment, IncomingMessage
+from kazma_gateway.gateway import TURN_OF_KEY, Attachment, IncomingMessage, OutboundMessage
+from kazma_gateway.receive_log import logged_text
 
 logger = logging.getLogger(__name__)
 
 __all__ = [
     "MAX_VOICE_BYTES",
+    "VOICE_FEATURE",
+    "VOICE_OFF",
     "download_audio_bytes",
     "find_audio_attachment",
     "live_voice_settings",
     "prepare_tts_text",
     "should_send_tts_reply",
     "synthesize_speech",
+    "tell_voice_off",
     "transcribe_audio",
     "transcribe_inbound_message",
+    "voice_refusal",
+    "voice_refused",
+    "voice_reply_refused",
 ]
+
+#: The People switch a voice note and a spoken reply belong to.
+VOICE_FEATURE = "images_voice"
+#: The receive-log reason of a voice note not listened to for it, and the
+#: context key that carries what its sender is told
+#: (:func:`transcribe_inbound_message`).
+VOICE_OFF = "voice_off"
 
 
 def _as_bool(val: Any, default: bool = False) -> bool:
@@ -108,12 +131,124 @@ def should_send_tts_reply(context_metadata: dict[str, Any] | None = None) -> boo
     - ``voice.enabled``
     - ``voice.tts_reply`` (Settings → Voice → auto voice-note replies)
     - This turn's inbound was transcribed voice (``voice_transcribed``)
+    - The person of the turn may be spoken to (:func:`voice_reply_refused`)
+
+    Blocking (settings, and the identity store once Spaces is enforced).
     """
     cfg = live_voice_settings()
     if not cfg.get("enabled") or not cfg.get("tts_reply", True):
         return False
     meta = context_metadata or {}
-    return bool(meta.get("voice_transcribed"))
+    return bool(meta.get("voice_transcribed")) and not voice_reply_refused(meta)
+
+
+def _their_language(platform: str, user_id: Any, user_text: str | None) -> str:
+    """The sender's language for what they are told: the words they sent
+    with the note, else the one they chose for Kazma, else both
+    (``approval_words.BOTH``). Memory only."""
+    from kazma_core.language_lock import detect_user_language
+    from kazma_core.spaces import chat_links
+
+    from kazma_gateway.approval_words import BOTH, LANGS
+
+    found = detect_user_language(user_text or "")
+    if found in LANGS:
+        return found
+    chosen = chat_links.language_of_sender(platform, user_id)
+    return chosen if chosen in LANGS else BOTH
+
+
+def voice_refusal(platform: str, user_id: Any, user_text: str | None = None) -> str:
+    """What the sender of a voice note on *platform* is told when it is not
+    listened to, in their language; "" when it is.
+
+    Once Spaces is enforced a voice note is the work of the linked person's
+    "Images and voice" (People): with it off -- or when who may use it cannot
+    be read -- nothing of it is downloaded or transcribed. Before Spaces
+    nothing is read; a sender linked to no person is the sender rule's to
+    refuse. Images and voice's admission on the chat apps
+    (``features.ADMISSIONS``). Blocking (the identity store)."""
+    from kazma_core.spaces.scope import spaces_enforced
+
+    if not spaces_enforced():
+        return ""
+    from kazma_core.spaces import chat_links, identity
+    from kazma_core.spaces.features import work_refusal
+
+    from kazma_gateway.approval_words import say_key
+
+    account = chat_links._linked_account(platform, user_id)
+    if not account:
+        return ""
+    lang = _their_language(platform, user_id, user_text)
+    try:
+        refused = work_refusal(VOICE_FEATURE, account)
+    except identity.IdentityUnavailable:
+        logger.warning("[voice] whether a %s voice note may be listened to cannot be read; it was not",
+                       platform)
+        return say_key("gateway.voice.unchecked", lang)
+    if refused:
+        logger.info("[voice] a %s voice note was not listened to: Images and voice is off for its sender",
+                    platform)
+        return say_key("gateway.voice.off", lang)
+    return ""
+
+
+async def voice_refused(platform: str, user_id: Any, user_text: str | None = None) -> str:
+    """:func:`voice_refusal` off the loop; no thread while Spaces is not
+    enforced."""
+    from kazma_core.spaces.scope import spaces_enforced
+
+    if not spaces_enforced():
+        return ""
+    return await asyncio.to_thread(voice_refusal, platform, user_id, user_text)
+
+
+def voice_reply_refused(context_metadata: dict[str, Any] | None) -> bool:
+    """Whether a reply is not spoken for the person whose turn it ends: once
+    Spaces is enforced, their "Images and voice" is off, or who they are
+    (the reply's ``TURN_OF_KEY``) is not known or cannot be read -- nothing
+    is spoken on a guess. Images and voice's admission for spoken replies
+    (``features.ADMISSIONS``). Blocking (the identity store)."""
+    from kazma_core.spaces.scope import spaces_enforced
+
+    if not spaces_enforced():
+        return False
+    whose = (context_metadata or {}).get(TURN_OF_KEY)
+    if not isinstance(whose, (list, tuple)) or len(whose) != 2 or not whose[1]:
+        logger.info("[voice] a reply was not spoken: whose turn it ends is not known")
+        return True
+    from kazma_core.spaces import identity
+    from kazma_core.spaces.features import work_refusal
+
+    try:
+        refused = work_refusal(VOICE_FEATURE, str(whose[1]), space=str(whose[0]))
+    except identity.IdentityUnavailable:
+        logger.warning("[voice] a reply was not spoken: whether its person may hear one cannot be read")
+        return True
+    if refused:
+        logger.info("[voice] a reply was not spoken: Images and voice is off for its person")
+    return bool(refused)
+
+
+async def tell_voice_off(adapter: Any, target_id: str, context_metadata: dict[str, Any], words: str) -> None:
+    """Tell the sender of a voice note that was not listened to why
+    (:func:`voice_refusal`'s *words*), once, in the chat it came from. Best
+    effort: the note's drop is recorded whatever becomes of this, and a
+    notice the platform did not take is logged here."""
+    import httpx
+
+    meta = {k: v for k, v in (context_metadata or {}).items()
+            if k not in (VOICE_OFF, "voice_transcribed", "native_reply_id")}
+    why = "not taken"
+    try:
+        sent = bool(await adapter.send(OutboundMessage(target_id=target_id, text=words,
+                                                       context_metadata=meta, durable=False)))
+    except (httpx.HTTPError, OSError, RuntimeError, ValueError, TypeError) as exc:
+        sent, why = False, type(exc).__name__
+    if not sent:
+        logger.warning("[voice] a %s sender was not told that their voice note was not listened to (%s)",
+                       target_id.split(":", 1)[0], why)
 
 
 def find_audio_attachment(msg: IncomingMessage) -> Attachment | None:
@@ -214,10 +349,10 @@ async def transcribe_audio(
         )
         if text:
             logger.info(
-                "[voice] STT ok provider=%s lang=%s: %.100s",
+                "[voice] STT ok provider=%s lang=%s: %s",
                 provider,
                 language,
-                text,
+                logged_text(text),
             )
             record_voice_stt(provider, "ok", time.monotonic() - _t0)
             record_voice_utterance("gateway", "ok")
@@ -260,18 +395,30 @@ async def transcribe_inbound_message(
 ) -> IncomingMessage:
     """Telegram-depth STT path for Discord/Slack (and any attachment-based platform).
 
+    - Asks the sender's "Images and voice" first (:func:`voice_refusal`):
+      with it off the audio is taken off the message, nothing is downloaded
+      or transcribed, and ``VOICE_OFF`` carries what the sender is told --
+      the adapter tells them and does not hand the message on
     - Respects ``voice.enabled``
     - Downloads with size caps
     - Transcribes with language + provider from ConfigStore
     - Tags ``voice_transcribed``, ``stt_provider``, ``stt_language``, byte size
     - Never drops the turn on STT failure
     """
-    cfg = await asyncio.to_thread(live_voice_settings)
-    if not cfg.get("enabled"):
-        return msg
-
     audio = find_audio_attachment(msg)
     if audio is None:
+        return msg
+    meta_in = msg.context_metadata or {}
+    # The parsers' "[audio]" stands for no words: it says no language.
+    said = "" if (msg.text or "").strip() == f"[{msg.attachments[0].kind}]" else msg.text
+    refused = await voice_refused(msg.platform, meta_in.get("user_id"), said)
+    if refused:
+        msg.attachments = [a for a in msg.attachments if a is not audio]
+        msg.context_metadata = {**meta_in, VOICE_OFF: refused}
+        return msg
+
+    cfg = await asyncio.to_thread(live_voice_settings)
+    if not cfg.get("enabled"):
         return msg
 
     try:

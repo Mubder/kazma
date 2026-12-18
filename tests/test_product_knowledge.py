@@ -112,8 +112,6 @@ class TestDefaultPromptBrand:
 # Each exception is scoped to the spelling in a particular phrase. A new
 # product string on the same page must still fail. Counts prevent drift.
 _ALLOWED = {
-    "README.md": [("**Kazma** (كاظمة) was a coastal oasis", 1, "The Kuwaiti place")],
-    "README.ar.md": [("من **كاظمة**، الواحة الساحلية", 1, "The Kuwaiti place")],
     "kazma-core/kazma_core/product_knowledge.py": [
         ('ARABIC_NAME_VARIANT = "كاظمة"', 1, "Recognise and correct legacy input"),
         ('ARABIC_NAME_FORBIDDEN = "كازما"', 1, "Recognise and correct phonetic input"),
@@ -169,6 +167,11 @@ def test_arabic_product_name_in_shipped_text():
 
 
 def test_control_an_old_name_even_beside_a_place_name_is_caught():
-    assert _wrong_names("README.md", "**Kazma** (كاظمة) was a coastal oasis\nتطبيق كاظمة") == [2]
+    # The oasis is spelled كاظمه too, so the old spelling is caught even there.
+    assert _wrong_names("README.md", "**Kazma** (كاظمة) was a coastal oasis\nتطبيق كاظمه") == [1]
+    # An allowed phrase never hides an old name on another line of the same file.
+    knowledge = "kazma-core/kazma_core/product_knowledge.py"
+    allowed = 'ARABIC_NAME_VARIANT = "كاظمة"\nARABIC_NAME_FORBIDDEN = "كازما"'
+    assert _wrong_names(knowledge, allowed + "\nتطبيق كاظمة") == [3]
     for wrong in ("كازما", "كاظمة", "كَـازْمَا", "كاظِمَة", "كاظما"):
         assert _wrong_names("catalog.py", f"كاظمه\nتطبيق {wrong}") == [2]

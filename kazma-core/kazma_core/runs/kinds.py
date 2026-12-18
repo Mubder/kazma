@@ -104,6 +104,18 @@ KINDS: dict[str, KindSpec] = {spec.kind: spec for spec in (
         stall_after_s=600.0, slow_after_s=1800.0, dead_after_s=60.0,
     ),
     KindSpec(
+        kind="council",
+        adapter="kazma_core.runs.adapters.council:ADAPTER",
+        label="Council", label_ar="مجلس النماذج",
+        source="the councils of models (councils in council.db)",
+        tables=("councils",),
+        # A seat's call is bounded at 300 s (call_bounds, council_seat); a
+        # council with no step for 10 minutes is stuck. A paused one waits
+        # for its person (WAITING_HUMAN), and so does one whose driver died
+        # with a restart. Its owner is this process's driver task.
+        stall_after_s=600.0, slow_after_s=3600.0, dead_after_s=60.0,
+    ),
+    KindSpec(
         kind="chat_task",
         adapter="kazma_core.runs.adapters.chat_task:ADAPTER",
         label="Chat task", label_ar="مهمة محادثة",
@@ -129,6 +141,8 @@ KINDS: dict[str, KindSpec] = {spec.kind: spec for spec in (
 
 #: Tables holding a status or state column that are not runs, with why.
 NOT_RUNS: dict[str, str] = {
+    "council_seats": "a council's seats (active, resting or out): its run is the council's own row",
+    "council_messages": "a council's messages (writing, done, cut): its run is the council's own row",
     "activity": "a space's record of finished actions: its status is the answer's HTTP status, not work",
     "commitments": "commitment-layer decisions about one tool call, settled inside its turn",
     "entity_merges": "memory entity merge records (a ledger, not work)",

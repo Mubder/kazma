@@ -77,6 +77,10 @@ def world(monkeypatch, tmp_path):
     from kazma_core.swarm import SwarmConfig, SwarmEngine, TaskStore
     from kazma_core.swarm.worker import SwarmWorker
 
+    # Each case's own receipts: every case dispatches the same request on the
+    # same thread, and the session's shared folder would hold one case's
+    # dispatch as done for the next (effect_journal.Fence).
+    monkeypatch.setenv("KAZMA_DATA_DIR", str(tmp_path / "data"))
     bus, asked = _recording_bus(answer=False)
     monkeypatch.setattr(bus_mod, "get_message_bus", lambda: bus)
     monkeypatch.setenv("KAZMA_COMMITMENT_ENABLED", "0")
@@ -170,7 +174,7 @@ def test_the_old_step_wide_flag_lets_it_run_unasked(world, monkeypatch, graph):
     from kazma_core.agent import tool_registry
 
     reg, asked, ran, settle = world
-    monkeypatch.setattr(tool_registry, "claim_call_authority", lambda var, name: var.get() is not None)
+    monkeypatch.setattr(tool_registry, "claim_call_authority", lambda var, name, *_args: var.get() is not None)
     monkeypatch.setattr("kazma_core.safety.call_authority.detached_context",
                         lambda: __import__("contextvars").copy_context())
     monkeypatch.setattr("kazma_core.safety.call_authority.without_call_authority",
@@ -245,7 +249,7 @@ def test_work_a_covered_call_starts_asks_the_bus(monkeypatch, starter, authority
     var = _graph_hitl_gate_ctx if authority == "graph" else _hitl_approved_ctx
 
     async def turn() -> None:
-        with call_authority(var, "covered_tool"):
+        with call_authority(var, "covered_tool", {}, "covered-1"):
             await reg.execute("covered_tool", {})
 
     asyncio.run(turn())
@@ -279,8 +283,9 @@ def test_the_covered_call_itself_is_not_asked_twice(monkeypatch, authority):
     var = _graph_hitl_gate_ctx if authority == "graph" else _hitl_approved_ctx
 
     async def turn() -> None:
-        with call_authority(var, "file_write"):
-            await reg.execute("file_write", {"path": "covered.txt", "content": "x"})
+        args = {"path": "covered.txt", "content": "x"}
+        with call_authority(var, "file_write", args, "write-1"):
+            await reg.execute("file_write", args)
             await reg.execute("file_write", {"path": "again.txt", "content": "x"})
 
     asyncio.run(turn())

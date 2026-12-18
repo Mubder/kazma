@@ -614,6 +614,30 @@ def _fork_title(thread_id: str, turn_index: int, lang: str) -> str:
     return t("replay.fork_title", lang, title=source[:80], turn=turn_index)
 
 
+def _no_unknown_outcome(thread_id: str) -> None:
+    """Refuse a fork while something the chat sent outside Kazma has an
+    unknown outcome no card has answered: the card that asks before its tool
+    runs again is bound to this chat's receipts, and a fork is a new chat
+    with none (``effect_journal.unanswered_unknown``; the review-6 finding
+    L6). One that cannot be read refuses too. Blocking."""
+    from kazma_core.agent.effect_journal import unanswered_unknown
+    from kazma_core.spaces.scope import require_space_id
+
+    try:
+        unknown = unanswered_unknown(thread_id, space=require_space_id())
+    except (sqlite3.Error, OSError) as exc:
+        logger.warning("[rewind] whether %s has an unknown outcome could not be read; the fork is refused",
+                       thread_id[:12], exc_info=True)
+        raise RewindRefused("effect_unknown", "Whether something this chat sent outside Kazma happened could "
+                            "not be checked, so nothing was forked.", status=503) from exc
+    if unknown:
+        # The page offers its settle card (settle_card_api; review 7, R7-2).
+        raise RewindRefused("effect_unknown", "Something this chat sent outside Kazma may or may not have "
+                            "happened, and nobody has settled it yet, so nothing was forked. Check it where it was "
+                            "sent, then settle it on its card: 'It went out' or 'Skip' settles it, and so does "
+                            "'Send it again' on its card when it is asked for again in the chat.")
+
+
 async def fork_thread(
     graph: Any,
     thread_id: str,
@@ -649,6 +673,7 @@ async def fork_thread(
         if thread_busy(thread_id):
             raise RewindRefused("turn_running", "A turn is running in this chat. Fork it when it ends.")
         await asyncio.to_thread(_in_this_space, thread_id, new_id)
+        await asyncio.to_thread(_no_unknown_outcome, thread_id)
         if owner:
             from kazma_core.sessions.directory import record_thread_owner
 

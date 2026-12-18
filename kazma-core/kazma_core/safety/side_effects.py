@@ -28,20 +28,30 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from enum import Enum
+from typing import Any
 
 from kazma_core.safety.hitl import CANONICAL_DANGER_TOOLS, TOOL_TIERS
 
 __all__ = [
-    "CARDED_EFFECTS", "EffectKind", "OUTBOUND_TARGET_FIELDS", "READ_ONLY_ARGUMENTS", "SecurityTier",
+    "CARDED_EFFECTS", "EffectKind", "OUTBOUND_TARGET_FIELDS", "READ_ONLY_ARGUMENTS", "Reach", "SecurityTier",
     "SemanticTier", "UNCARDED_EFFECTS",
     "ToolEffectProfile", "get_effect_profile", "classify_mcp_tool_effect",
-    "is_read_only", "read_only_arguments", "requires_semantic_check", "requires_security_approval",
+    "DESTINATIONS", "MCP_DESTINATION_FIELDS", "REACH", "destination_defaults",
+    "destination_fields", "is_plain_read", "is_read_only", "reach",
+    "read_only_arguments", "requires_semantic_check",
+    "requires_security_approval", "writes_only_working_state",
 ]
 
 
 class EffectKind(Enum):
     NONE = "none"
     READ = "read"
+    #: Writes only the turn's own working state -- the scratchpad, the long
+    #: task's plan -- which nothing but the agent's own context reads back
+    #: (``store_registry.TOOL_WRITES`` readers all ``context:``), each note
+    #: stamped with what its turn had read. Asks nothing after outside-sourced
+    #: memory (:func:`writes_only_working_state`, 2026-12-17).
+    WORKING_STATE = "working_state"
     WRITE_MEMORY = "write_memory"
     WRITE_FS = "write_fs"
     EXEC = "exec"
@@ -298,7 +308,8 @@ _PROF: dict[str, tuple[EffectKind, SemanticTier, str | None, tuple[str, ...]]] =
                               ("recipient_id",)),
     "context_info": (EffectKind.READ, SemanticTier.NONE, None, ()),
     "read_my_chats": (EffectKind.READ, SemanticTier.NONE, None, ()),
-    "update_scratchpad": (EffectKind.NONE, SemanticTier.NONE, None, ()),
+    # A finding fed back into this chat's own working memory, stamped.
+    "update_scratchpad": (EffectKind.WORKING_STATE, SemanticTier.NONE, None, ()),
     # Durable draft persistence (context-integrity S1-3) — effect-free from
     # the commitment layer's view: it only WRITES an artifact row. Its whole
     # purpose is to make the outbound act VERIFIABLE, not to act.
@@ -311,8 +322,8 @@ _PROF: dict[str, tuple[EffectKind, SemanticTier, str | None, tuple[str, ...]]] =
     # Internal task-state bookkeeping (mutates only the ledger DB, never the
     # world) — unregistered, the commitment layer denied it as a fail-closed
     # unregistered mutator (2026-08-27 live: the model's add_finding was
-    # rejected mid-turn).
-    "task_plan": (EffectKind.NONE, SemanticTier.NONE, None, ()),
+    # rejected mid-turn). The plan is fed back into the chat's context only.
+    "task_plan": (EffectKind.WORKING_STATE, SemanticTier.NONE, None, ()),
     "wait_for_child_run": (EffectKind.READ, SemanticTier.NONE, None, ()),
     "mcp_test_server": (EffectKind.READ, SemanticTier.NONE, None, ()),
     # knowledge library
@@ -461,10 +472,284 @@ def get_effect_profile(tool_name: str) -> ToolEffectProfile:
 
 
 def is_read_only(tool_name: str) -> bool:
-    """True if the tool has no durable side effect (read / none)."""
+    """True if the tool has no durable side effect (read / none / the turn's
+    own working state)."""
     p = get_effect_profile(tool_name)
-    return p.effect in (EffectKind.READ, EffectKind.NONE) and p.security_tier in (
+    return p.effect in (EffectKind.READ, EffectKind.NONE, EffectKind.WORKING_STATE) and p.security_tier in (
         SecurityTier.SAFE, SecurityTier.WRITE)
+
+
+def is_plain_read(tool_name: str) -> bool:
+    """True if the tool only reads: its effect is a read (or none) and its
+    tier is a read tier (``TOOL_TIERS`` ``read`` or ``safe``). A write-tier
+    tool profiled with no effect still saves a file, a draft, a document or a
+    skill, so it is not one."""
+    p = get_effect_profile(tool_name)
+    return p.effect in (EffectKind.READ, EffectKind.NONE) and p.security_tier is SecurityTier.SAFE
+
+
+def writes_only_working_state(tool_name: str) -> bool:
+    """True if the tool writes only the turn's own working state
+    (:attr:`EffectKind.WORKING_STATE`, declared by name in this registry) at
+    the write tier. ``tests/test_outside_memory_working_state.py`` holds each
+    such declaration to the tool's other declarations: what it writes, who
+    reads it back, and the stamp on its words."""
+    p = get_effect_profile(tool_name)
+    return p.registered and p.effect is EffectKind.WORKING_STATE and p.security_tier is SecurityTier.WRITE
+
+
+class Reach(Enum):
+    """How far a call's effect may go (:func:`reach`)."""
+
+    READ = "read"          # it only looks
+    LOCAL = "local"        # it changes this machine or Kazma's own records
+    MAYBE = "maybe"        # it drives a page or a desktop: it may act outside, or not
+    OUTSIDE = "outside"    # it acts outside, or cannot be told apart from a tool that does
+
+
+#: Tools with no durable effect that only look, or keep Kazma's own notes.
+_LOOKS_ONLY = frozenset({"browser_navigate", "task_plan", "update_scratchpad"})
+#: Local by their profile, but they reach another machine.
+_REACHES_OUT = frozenset({"git_push", "git_push_pull"})
+#: Commands: what a command reaches is its own (:func:`_command_reaches_out`),
+#: or an external step's: that step acts outside through it.
+_COMMANDS = frozenset({"shell_exec", "code_exec", "python_exec"})
+#: They drive a page or a desktop, and a click may send or submit.
+_DRIVES = frozenset({"browser_click", "browser_fill_form", "browser_eval_js", "computer_use"})
+_LOCAL_EFFECTS = frozenset({
+    EffectKind.WRITE_FS, EffectKind.WRITE_MEMORY, EffectKind.CONFIG, EffectKind.SCHEDULE, EffectKind.EXEC,
+})
+
+#: How far each tool that writes or acts with no effect of its own in the
+#: profiles above reaches (known by its tier alone). Every such tool is
+#: declared here: ``tests/test_outside_actions_run_once.py`` fails on one
+#: that is not (:func:`_reach_declared`).
+REACH: dict[str, Reach] = {
+    # documents, exports and research: files on this machine
+    "activate_skill": Reach.LOCAL, "convert_document": Reach.LOCAL, "digest_research_file": Reach.LOCAL,
+    "document_cancel": Reach.LOCAL, "document_convert": Reach.LOCAL, "document_import": Reach.LOCAL,
+    "document_index": Reach.LOCAL, "document_redact": Reach.LOCAL, "export_session": Reach.LOCAL,
+    "generate_image": Reach.LOCAL, "generate_markdown_doc": Reach.LOCAL, "generate_pptx": Reach.LOCAL,
+    "generate_ui_mockup": Reach.LOCAL, "ocr_document": Reach.LOCAL, "pdf_fill_form": Reach.LOCAL,
+    "pdf_merge": Reach.LOCAL, "pdf_redact": Reach.LOCAL, "pdf_split": Reach.LOCAL,
+    "read_url_to_file": Reach.LOCAL, "run_research_pipeline": Reach.LOCAL,
+    "summarize_research_file": Reach.LOCAL, "synthesize_from_digests": Reach.LOCAL,
+    # this machine's repository and vault
+    "git_checkout": Reach.LOCAL, "vault_store": Reach.LOCAL,
+    # a skill folder on this machine
+    "install_agent_skill": Reach.LOCAL, "uninstall_agent_skill": Reach.LOCAL,
+    # the person's calendar and GitHub
+    "create_event": Reach.OUTSIDE, "update_event": Reach.OUTSIDE, "delete_event": Reach.OUTSIDE,
+    "github_create_issue": Reach.OUTSIDE, "github_comment_issue": Reach.OUTSIDE,
+}
+
+#: The words of a command that send or publish: ``git push``, a ``curl`` or
+#: ``wget`` that sends data, ``gh`` that creates, changes or deletes.
+_SENDING_METHODS = frozenset({"post", "put", "patch", "delete"})
+_CURL_SENDS = frozenset({"-d", "--data", "--data-raw", "--data-binary", "--data-urlencode", "--json", "-F",
+                         "--form", "-T", "--upload-file"})
+_GH_CHANGES = frozenset({"create", "merge", "close", "reopen", "edit", "delete", "comment", "review",
+                         "upload", "fork", "transfer", "archive"})
+_PUBLISHES = {"npm": "publish", "twine": "upload", "docker": "push", "cargo": "publish", "gem": "push"}
+
+
+def _segments(command: str) -> list[list[str]]:
+    """*command*'s simple commands (split at ``;``, ``&&``, ``||`` and
+    ``|``), each its words. Linear: one pass over the text."""
+    import shlex
+
+    try:
+        lexer = shlex.shlex(str(command or ""), posix=True, punctuation_chars=";&|")
+        lexer.whitespace_split = True
+        tokens = list(lexer)
+    except ValueError:
+        tokens = str(command or "").split()
+    out: list[list[str]] = [[]]
+    for token in tokens:
+        if token and set(token) <= set(";&|"):
+            out.append([])
+        else:
+            out[-1].append(token)
+    return [seg for seg in out if seg]
+
+
+def _command_reaches_out(command: str) -> bool:
+    """Whether a shell command sends, pushes or publishes outside this
+    machine (module table above). Unknown words are local."""
+    for seg in _segments(command):
+        program = seg[0].replace("\\", "/").rsplit("/", 1)[-1].lower().removesuffix(".exe")
+        rest = [w.lower() for w in seg[1:]]
+        if program == "git" and "push" in rest:
+            return True
+        if program == "curl":
+            if any(w in _CURL_SENDS or w.startswith(("--data", "--form", "--json")) for w in seg[1:]):
+                return True
+            for i, w in enumerate(rest):
+                method = w[2:] if w.startswith("-x") and len(w) > 2 else (
+                    rest[i + 1] if w in ("-x", "--request") and i + 1 < len(rest) else "")
+                if method.split("=")[-1] in _SENDING_METHODS:
+                    return True
+                if w.startswith("--request=") and w.split("=", 1)[1] in _SENDING_METHODS:
+                    return True
+        if program == "wget" and any(w.startswith(("--post", "--method=post", "--method=put",
+                                                   "--method=delete", "--body")) for w in rest):
+            return True
+        if program == "gh" and (any(w in _GH_CHANGES for w in rest[:3]) or (
+                rest[:1] == ["api"] and any(w in ("-x", "--method", "-f", "--field", "--raw-field",
+                                                  "--input") for w in rest))):
+            return True
+        if program in _PUBLISHES and _PUBLISHES[program] in rest:
+            return True
+        if program in ("ssh", "scp", "sftp", "rsync") and (program != "rsync" or any(":" in w for w in rest)):
+            return True
+    return False
+
+
+def _reach_declared(tool_name: str) -> bool:
+    """Whether *tool_name*'s reach comes from a declaration: a profile with an
+    effect of its own, the tables above, or the MCP rule -- never a guess."""
+    name = tool_name or ""
+    if name in REACH or name in _LOOKS_ONLY or name in _REACHES_OUT or name in _COMMANDS or name in _DRIVES:
+        return True
+    profile = get_effect_profile(name)
+    if name.startswith("mcp__") or profile.effect != EffectKind.NONE or name in _PROF:
+        return True
+    return profile.security_tier == SecurityTier.SAFE
+
+
+def reach(tool_name: str, *, step_kind: str = "", arguments: Any = None) -> Reach:
+    """How far a call of *tool_name* (with *arguments*) may reach, for a plan
+    step of *step_kind*.
+
+    The one answer to "may this call have acted outside this machine": the
+    effect receipts never repeat an :attr:`Reach.OUTSIDE` call by themselves
+    (``agent.effect_journal``), and a plan step names the calls that can
+    prove it by it (``agent.step_proof``). Each tool's reach is declared
+    (:func:`_reach_declared`); an MCP server's write reaches outside (another
+    program, often another service). A tool nothing declares -- a plugin
+    registered at run time -- is :attr:`Reach.MAYBE`: never held back as an
+    outside action, never refused as a local one.
+    """
+    name = tool_name or ""
+    if name in REACH:
+        return REACH[name]
+    profile = get_effect_profile(name)
+    effect = profile.effect
+    if name in _LOOKS_ONLY or effect == EffectKind.READ or (
+        effect == EffectKind.NONE and profile.security_tier == SecurityTier.SAFE
+    ):
+        return Reach.READ
+    if name in _REACHES_OUT or effect in (EffectKind.OUTBOUND, EffectKind.IDENTITY, EffectKind.DELEGATE):
+        return Reach.OUTSIDE
+    if name in _COMMANDS:
+        command = arguments.get("command") or arguments.get("code") if isinstance(arguments, dict) else ""
+        sends = _command_reaches_out(str(command or ""))
+        return Reach.OUTSIDE if sends or str(step_kind or "").strip().lower() == "external" else Reach.LOCAL
+    if name in _DRIVES:
+        return Reach.MAYBE
+    if effect in _LOCAL_EFFECTS or (effect == EffectKind.NONE and name in _PROF):
+        return Reach.LOCAL
+    if name.startswith("mcp__"):
+        return Reach.OUTSIDE
+    return Reach.MAYBE
+
+
+#: Where a call of each tool that reaches outside goes: the argument fields
+#: naming who or what receives it -- recipients, a chat, an issue, an event,
+#: a post, a remote -- each a parameter the tool takes. A done call is asked
+#: about only within its own turn, plan task or scheduled occurrence, and
+#: there where it goes decides whether a second call is the same work
+#: (``effect_journal.Fence``); a call naming none is compared by its tool. A
+#: command's destination is the command. Every tool that may reach outside is
+#: declared (:func:`_destinations_declared`), each field a parameter of the
+#: tool (``tests/test_outside_actions_run_once.py``).
+DESTINATIONS: dict[str, tuple[str, ...]] = {
+    # messages and mail
+    "email_send": ("to", "cc", "message_id"),
+    "email_delete": ("message_id",), "email_categorize": ("message_id",),
+    "send_message": ("target_id", "backend"),
+    "dispatch_notification": ("channel", "recipient_id"),
+    "send_file": (), "send_approval_request": (),
+    # the person's calendar: a new event has no guests, only the calendar
+    "create_event": (), "update_event": ("event_id",), "delete_event": ("event_id",),
+    # GitHub and git remotes
+    "git_push": ("remote", "branch"), "git_push_pull": ("remote", "branch"),
+    "github_create_issue": (), "github_comment_issue": ("number",),
+    "github_create_pr": ("head", "base"), "github_merge_pr": ("number",),
+    "github_follow": ("users",), "github_unfollow": ("users",),
+    # X
+    "x_post": ("reply_to_id", "quote_tweet_id"), "x_schedule_post": ("reply_to_id", "quote_tweet_id"),
+    "x_delete_post": ("tweet_id",), "x_schedule_repost": ("tweet_id",),
+    "x_cancel_scheduled_post": ("post_id",), "x_upload_media": (), "x_api_act": ("operation", "path"),
+    # work handed to another worker: the work itself is the destination
+    "dispatch_swarm": (), "handoff_to_worker": (), "spawn_agent": (), "spawn_agents": (),
+    "start_deep_research": (),
+    # commands, when they send or serve an external step
+    "shell_exec": ("command",), "code_exec": ("code",), "python_exec": ("code",),
+}
+
+#: The value a destination field takes when a call leaves it out: the
+#: tool's own default, so ``send_message(target_id="42")`` and the same with
+#: ``backend="telegram"`` go to one chat.
+_DESTINATION_DEFAULTS: dict[str, dict[str, str]] = {
+    "send_message": {"backend": "telegram"},
+    "git_push": {"remote": "origin"}, "git_push_pull": {"remote": "origin"},
+    "github_create_pr": {"base": "main"},
+}
+
+#: An MCP server's write (its tools are named at run time): the argument
+#: fields that name its destination. A call's field is read without case,
+#: ``_`` or ``-`` (``teamId`` is ``team_id``: ``outside_request._field_name``).
+MCP_DESTINATION_FIELDS: tuple[str, ...] = (
+    "to", "cc", "bcc", "recipient", "recipients", "email", "attendees", "phone", "phone_number",
+    "channel", "channel_id", "chat_id", "thread_ts", "user_id", "team_id", "conversation_id", "recipient_id",
+    "target_id", "space_id", "page_id", "database_id", "parent", "parent_id", "block_id", "document_id",
+    "file_id", "folder_id", "spreadsheet_id", "sheet_id",
+    "repo", "repository", "owner", "number", "issue_number", "pull_number", "issue_id", "issue_key",
+    "ticket_id", "project_id", "project_key", "board_id", "list_id", "card_id",
+    "calendar_id", "event_id", "payment_intent", "charge", "customer", "customer_id", "invoice",
+    "subscription", "account_id",
+    "url", "id",
+)
+
+
+def destination_fields(tool_name: str) -> tuple[str, ...] | None:
+    """The argument fields naming where a call of *tool_name* goes
+    (:data:`DESTINATIONS`, :data:`MCP_DESTINATION_FIELDS` for an MCP write);
+    ``()`` for a tool that names none; None for a tool nothing declares."""
+    name = tool_name or ""
+    if name in DESTINATIONS:
+        return DESTINATIONS[name]
+    if name.startswith("mcp__"):
+        return MCP_DESTINATION_FIELDS
+    return None
+
+
+def destination_defaults(tool_name: str) -> dict[str, str]:
+    """The defaults of *tool_name*'s destination fields
+    (:data:`_DESTINATION_DEFAULTS`)."""
+    return dict(_DESTINATION_DEFAULTS.get(tool_name or "", {}))
+
+
+#: The destination field naming the chat platform a chat-sending tool's
+#: chat is on: ``send_message(target_id="telegram:42")`` and
+#: ``send_message(target_id="42", backend="telegram")`` go to one chat
+#: (``outside_request._chat_place``).
+_DESTINATION_PLATFORM: dict[str, str] = {"send_message": "backend", "dispatch_notification": "channel"}
+
+
+def destination_platform_field(tool_name: str) -> str:
+    """The destination field of *tool_name* naming its chat's platform
+    (:data:`_DESTINATION_PLATFORM`); "" for a tool that has none."""
+    return _DESTINATION_PLATFORM.get(tool_name or "", "")
+
+
+def _destinations_declared(tool_name: str) -> bool:
+    """Whether a tool that may reach outside -- by itself, or as the command
+    of an external step -- says where its calls go (:data:`DESTINATIONS`)."""
+    if reach(tool_name, step_kind="external") != Reach.OUTSIDE:
+        return True
+    return destination_fields(tool_name) is not None
 
 
 def requires_semantic_check(tool_name: str, *, enabled: bool = True) -> bool:

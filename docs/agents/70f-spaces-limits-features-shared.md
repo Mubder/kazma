@@ -18,6 +18,7 @@
 **Features**
 
 - Declare every page, route, tool, command, loop and connected account in `spaces/features.py` or justified ALWAYS_ON or INSTALL groups. Reject stale entries (`tests/test_feature_grants.py`).
+- Every People switch closes a door; one with no route, tool or admission names its doors in `SWITCH_DOORS` (`tests/test_feature_grants.py`).
 - Grant admins all features except switchable Development. Default members to documents, knowledge, research, web, images and voice. Audit People changes. Preserve host restrictions (`tests/test_feature_grants.py`).
 - Skip checks and reads without enforcement. Validate stored switches against feature table before adding accounts (`tests/test_feature_grants.py`).
 - Apply route features plus ALSO_NEEDS alongside host checks. Return localized 403 `feature_off` pages. Reject sockets with 4403 at handshake (`tests/test_feature_grants.py`).

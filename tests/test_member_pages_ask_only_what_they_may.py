@@ -103,6 +103,7 @@ HANDLER_ADMIN_ONLY: tuple[str, ...] = (
     "/api/documents/ops/audit",
     "/api/documents/ops/maintenance/dry-run",
     "/api/documents/ops/maintenance/run",
+    "/api/guide/check/{topic_id}",
     "/api/saas/status",
     "/api/saas/tenants",
     "/api/saas/users",

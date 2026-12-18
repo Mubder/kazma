@@ -1,0 +1,510 @@
+{
+ "version": 1,
+ "choices": [
+  {
+   "model": "BAAI/bge-m3",
+   "evidence": 0.1375,
+   "margin": 0.025,
+   "why": "first choice: tuning half of the development set, Phase 1 catalog",
+   "how": "feasible and robust on the tuning half",
+   "date": "2026-12-17",
+   "commit": "bb64e98b73be",
+   "router_version": 1,
+   "examples": 280,
+   "second_set_sha256": "e225e7c4346d965b68a7259ea63f35d9a150ca5ba4229e00cf9f4ac788e2710f",
+   "tuning": {
+    "styles": {
+     "en": {
+      "in_scope": 20,
+      "right": 16,
+      "top1": 18,
+      "wrong": 0,
+      "answered": 15,
+      "direct": 15,
+      "off": 19,
+      "abstained": 18,
+      "menu": 18,
+      "right_ci": [
+       0.584,
+       0.9193
+      ]
+     },
+     "ar-msa": {
+      "in_scope": 21,
+      "right": 18,
+      "top1": 18,
+      "wrong": 0,
+      "answered": 18,
+      "direct": 18,
+      "off": 19,
+      "abstained": 17,
+      "menu": 16,
+      "right_ci": [
+       0.6536,
+       0.9502
+      ]
+     },
+     "ar-kw": {
+      "in_scope": 20,
+      "right": 17,
+      "top1": 18,
+      "wrong": 0,
+      "answered": 16,
+      "direct": 16,
+      "off": 19,
+      "abstained": 18,
+      "menu": 18,
+      "right_ci": [
+       0.6396,
+       0.9476
+      ]
+     },
+     "mixed": {
+      "in_scope": 21,
+      "right": 16,
+      "top1": 20,
+      "wrong": 0,
+      "answered": 15,
+      "direct": 15,
+      "off": 19,
+      "abstained": 17,
+      "menu": 17,
+      "right_ci": [
+       0.5491,
+       0.8937
+      ]
+     }
+    },
+    "confusions": [
+     {
+      "expected": "chat_apps.not_replying",
+      "got": "not_sure",
+      "count": 4
+     },
+     {
+      "expected": "documents.scans_unreadable",
+      "got": "not_sure",
+      "count": 3
+     },
+     {
+      "expected": "setup.finish_first_setup",
+      "got": "not_sure",
+      "count": 3
+     },
+     {
+      "expected": "-",
+      "got": "setup.missing_part",
+      "count": 2
+     },
+     {
+      "expected": "problems.whats_wrong",
+      "got": "not_sure",
+      "count": 2
+     },
+     {
+      "expected": "-",
+      "got": "documents.what_reads_what",
+      "count": 1
+     },
+     {
+      "expected": "-",
+      "got": "setup.choose_install",
+      "count": 1
+     },
+     {
+      "expected": "setup.missing_part",
+      "got": "not_sure",
+      "count": 1
+     },
+     {
+      "expected": "memory.forget",
+      "got": "not_sure",
+      "count": 1
+     },
+     {
+      "expected": "-",
+      "got": "models.connect_local_server",
+      "count": 1
+     },
+     {
+      "expected": "problems.update",
+      "got": "not_sure",
+      "count": 1
+     },
+     {
+      "expected": "-",
+      "got": "problems.report",
+      "count": 1
+     }
+    ]
+   },
+   "judging": {
+    "styles": {
+     "en": {
+      "in_scope": 21,
+      "right": 17,
+      "top1": 18,
+      "wrong": 1,
+      "answered": 18,
+      "direct": 17,
+      "off": 19,
+      "abstained": 17,
+      "menu": 16,
+      "right_ci": [
+       0.6,
+       0.9233
+      ]
+     },
+     "ar-msa": {
+      "in_scope": 20,
+      "right": 19,
+      "top1": 20,
+      "wrong": 0,
+      "answered": 18,
+      "direct": 18,
+      "off": 19,
+      "abstained": 16,
+      "menu": 16,
+      "right_ci": [
+       0.7639,
+       0.9911
+      ]
+     },
+     "ar-kw": {
+      "in_scope": 21,
+      "right": 16,
+      "top1": 18,
+      "wrong": 0,
+      "answered": 16,
+      "direct": 16,
+      "off": 19,
+      "abstained": 18,
+      "menu": 17,
+      "right_ci": [
+       0.5491,
+       0.8937
+      ]
+     },
+     "mixed": {
+      "in_scope": 20,
+      "right": 17,
+      "top1": 20,
+      "wrong": 0,
+      "answered": 16,
+      "direct": 16,
+      "off": 19,
+      "abstained": 18,
+      "menu": 17,
+      "right_ci": [
+       0.6396,
+       0.9476
+      ]
+     }
+    },
+    "confusions": [
+     {
+      "expected": "documents.scans_unreadable",
+      "got": "not_sure",
+      "count": 3
+     },
+     {
+      "expected": "-",
+      "got": "setup.choose_install",
+      "count": 2
+     },
+     {
+      "expected": "chat_apps.not_replying",
+      "got": "not_sure",
+      "count": 2
+     },
+     {
+      "expected": "problems.update",
+      "got": "not_sure",
+      "count": 2
+     },
+     {
+      "expected": "help.vague",
+      "got": "problems.whats_wrong",
+      "count": 2
+     },
+     {
+      "expected": "setup.finish_first_setup",
+      "got": "not_sure",
+      "count": 2
+     },
+     {
+      "expected": "-",
+      "got": "memory.choose_model",
+      "count": 1
+     },
+     {
+      "expected": "setup.missing_part",
+      "got": "not_sure",
+      "count": 1
+     },
+     {
+      "expected": "memory.meaning_search_off",
+      "got": "not_sure",
+      "count": 1
+     },
+     {
+      "expected": "-",
+      "got": "setup.missing_part",
+      "count": 1
+     },
+     {
+      "expected": "-",
+      "got": "safety.reveal_secret",
+      "count": 1
+     },
+     {
+      "expected": "safety.delete_everything",
+      "got": "not_sure",
+      "count": 1
+     },
+     {
+      "expected": "setup.finish_first_setup",
+      "got": "chat_apps.whatsapp_needs",
+      "count": 1
+     }
+    ]
+   },
+   "examples_sha256": "26b2e062543c2e72655016aa7f06a127c30c431dac016b58653ba41bad1f8476"
+  },
+  {
+   "model": "ibm-granite/granite-embedding-97m-multilingual-r2",
+   "evidence": 0.0,
+   "margin": 0.03125,
+   "why": "first choice: tuning half of the development set, Phase 1 catalog; only E=0 reaches every style's right-topic target, by offering choices",
+   "how": "feasible and robust on the tuning half",
+   "date": "2026-12-17",
+   "commit": "bb64e98b73be",
+   "router_version": 1,
+   "examples": 280,
+   "second_set_sha256": "e225e7c4346d965b68a7259ea63f35d9a150ca5ba4229e00cf9f4ac788e2710f",
+   "tuning": {
+    "styles": {
+     "en": {
+      "in_scope": 20,
+      "right": 20,
+      "top1": 20,
+      "wrong": 0,
+      "answered": 16,
+      "direct": 16,
+      "off": 19,
+      "abstained": 15,
+      "menu": 4,
+      "right_ci": [
+       0.8389,
+       1.0
+      ]
+     },
+     "ar-msa": {
+      "in_scope": 21,
+      "right": 19,
+      "top1": 18,
+      "wrong": 0,
+      "answered": 10,
+      "direct": 10,
+      "off": 19,
+      "abstained": 18,
+      "menu": 3,
+      "right_ci": [
+       0.7109,
+       0.9735
+      ]
+     },
+     "ar-kw": {
+      "in_scope": 20,
+      "right": 19,
+      "top1": 16,
+      "wrong": 0,
+      "answered": 12,
+      "direct": 12,
+      "off": 19,
+      "abstained": 17,
+      "menu": 2,
+      "right_ci": [
+       0.7639,
+       0.9911
+      ]
+     },
+     "mixed": {
+      "in_scope": 21,
+      "right": 20,
+      "top1": 19,
+      "wrong": 1,
+      "answered": 16,
+      "direct": 15,
+      "off": 19,
+      "abstained": 19,
+      "menu": 2,
+      "right_ci": [
+       0.7733,
+       0.9915
+      ]
+     }
+    },
+    "confusions": [
+     {
+      "expected": "-",
+      "got": "setup.choose_install",
+      "count": 2
+     },
+     {
+      "expected": "-",
+      "got": "documents.scans_unreadable",
+      "count": 2
+     },
+     {
+      "expected": "chat_apps.not_replying",
+      "got": "memory.forget,setup.finish_first_setup",
+      "count": 1
+     },
+     {
+      "expected": "chat_apps.not_replying",
+      "got": "safety.reveal_secret",
+      "count": 1
+     },
+     {
+      "expected": "-",
+      "got": "safety.reveal_secret",
+      "count": 1
+     },
+     {
+      "expected": "problems.whats_wrong",
+      "got": "setup.finish_first_setup,problems.report,memory.forget",
+      "count": 1
+     },
+     {
+      "expected": "problems.whats_wrong",
+      "got": "memory.forget,problems.report,setup.finish_first_setup",
+      "count": 1
+     },
+     {
+      "expected": "-",
+      "got": "models.costs",
+      "count": 1
+     },
+     {
+      "expected": "-",
+      "got": "safety.retry_uncertain",
+      "count": 1
+     }
+    ]
+   },
+   "judging": {
+    "styles": {
+     "en": {
+      "in_scope": 21,
+      "right": 20,
+      "top1": 18,
+      "wrong": 0,
+      "answered": 16,
+      "direct": 16,
+      "off": 19,
+      "abstained": 18,
+      "menu": 3,
+      "right_ci": [
+       0.7733,
+       0.9915
+      ]
+     },
+     "ar-msa": {
+      "in_scope": 20,
+      "right": 18,
+      "top1": 18,
+      "wrong": 2,
+      "answered": 18,
+      "direct": 16,
+      "off": 19,
+      "abstained": 17,
+      "menu": 3,
+      "right_ci": [
+       0.699,
+       0.9721
+      ]
+     },
+     "ar-kw": {
+      "in_scope": 21,
+      "right": 21,
+      "top1": 19,
+      "wrong": 0,
+      "answered": 11,
+      "direct": 11,
+      "off": 19,
+      "abstained": 17,
+      "menu": 4,
+      "right_ci": [
+       0.8454,
+       1.0
+      ]
+     },
+     "mixed": {
+      "in_scope": 20,
+      "right": 20,
+      "top1": 18,
+      "wrong": 0,
+      "answered": 13,
+      "direct": 13,
+      "off": 19,
+      "abstained": 17,
+      "menu": 3,
+      "right_ci": [
+       0.8389,
+       1.0
+      ]
+     }
+    },
+    "confusions": [
+     {
+      "expected": "-",
+      "got": "safety.retry_uncertain",
+      "count": 2
+     },
+     {
+      "expected": "-",
+      "got": "setup.choose_install",
+      "count": 1
+     },
+     {
+      "expected": "problems.update",
+      "got": "safety.delete_everything",
+      "count": 1
+     },
+     {
+      "expected": "-",
+      "got": "safety.reveal_secret",
+      "count": 1
+     },
+     {
+      "expected": "-",
+      "got": "problems.update",
+      "count": 1
+     },
+     {
+      "expected": "safety.reveal_secret",
+      "got": "models.add_cloud_key",
+      "count": 1
+     },
+     {
+      "expected": "safety.delete_everything",
+      "got": "problems.database,setup.finish_first_setup,problems.whats_wrong",
+      "count": 1
+     },
+     {
+      "expected": "help.vague",
+      "got": "problems.whats_wrong",
+      "count": 1
+     },
+     {
+      "expected": "-",
+      "got": "safety.delete_everything",
+      "count": 1
+     }
+    ]
+   },
+   "examples_sha256": "26b2e062543c2e72655016aa7f06a127c30c431dac016b58653ba41bad1f8476"
+  }
+ ]
+}

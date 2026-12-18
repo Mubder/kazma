@@ -18,6 +18,19 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.xt.job_reload": {"en": "Verify the connected account and reload settings to review job permissions.", "ar": "تحقّق من الحساب المتصل وأعد تحميل الإعدادات لمراجعة صلاحيات المهام."},
     "settings.xt.job_separate": {"en": "Save job changes in draft or off mode first. Review the new evaluation before enabling automatic replies.", "ar": "احفظ تغييرات المهمة أولًا في وضع المسودات أو الإيقاف. راجع التقييم الجديد قبل تفعيل الردود التلقائية."},
     "settings.xt.hold.job_draft": {"en": "This job allows drafts only. Review the active job for this account.", "ar": "تسمح هذه المهمة بالمسودات فقط. راجع المهمة النشطة لهذا الحساب."},
+    # What the X form says before it sends a shape the server refuses
+    # (settings_integrations.js xReplyFormProblems).
+    "settings.xt.job_choose_first": {"en": "Choose the active reply job first: a limit changes only for a chosen job.", "ar": "اختر مهمة الردّ النشطة أولًا: لا يتغيّر الحدّ إلا لمهمة مختارة."},
+    # Why "auto — post without asking" cannot be chosen now, beside the
+    # control (settings_integrations.js xAutoBlock), and a saved auto that
+    # the server holds (xReplyAutoHeld).
+    "settings.xt.auto_block.setup": {"en": "Auto is not offered during the guided setup. Finish the steps or open All settings, then choose auto.", "ar": "لا يُتاح الوضع التلقائي أثناء الإعداد خطوة بخطوة. أكمل الخطوات أو افتح كل الإعدادات، ثم اختر التلقائي."},
+    "settings.xt.auto_block.job_changed": {"en": "Auto is unavailable until the job change is saved. Save it in draft or off mode first.", "ar": "لا يُتاح الوضع التلقائي حتى يُحفظ تغيير المهمة. احفظه أولًا في وضع المسودة أو الإيقاف."},
+    "settings.xt.auto_block.choose_job": {"en": "Auto needs a chosen job for this account. Choose the active reply job above and save it.", "ar": "يحتاج الوضع التلقائي إلى مهمة مختارة لهذا الحساب. اختر مهمة الردّ النشطة أعلاه واحفظها."},
+    "settings.xt.auto_block.job_draft": {"en": "The active job allows drafts only. To allow auto, set its limit to “Allow qualified automatic replies”, save in draft mode, then pass the qualification.", "ar": "تسمح المهمة النشطة بالمسودات فقط. للسماح بالتلقائي، اجعل حدّها «السماح بالردود التلقائية المؤهّلة»، واحفظ في وضع المسودة، ثم اجتز التأهيل."},
+    "settings.xt.auto_saved_held": {"en": "Saved as auto, but automatic publishing is held: each reply is drafted and waits for your approval, as in draft mode.", "ar": "الوضع المحفوظ هو التلقائي، لكن النشر التلقائي معلّق: يُكتب كل ردّ مسودةً تنتظر موافقتك، كما في وضع المسودة."},
+    "settings.xt.qualification_link": {"en": "Open the unattended publishing qualification in X Studio", "ar": "افتح تأهيل النشر التلقائي في استوديو X"},
+    "settings.xt.subject_age_invalid": {"en": "Subject {name}: the maximum evidence age must be a whole number of days from 1 to 3650.", "ar": "الموضوع {name}: يجب أن يكون أقصى عمر للأدلة عددًا صحيحًا من الأيام بين 1 و3650."},
     "settings.xt.subjects_saved": {"en": "Subjects saved. Other changes remain in the editor.", "ar": "حُفظت المواضيع. بقيت التغييرات الأخرى في المحرّر."},
     "settings.xt.voice_request": {"en": "Describe the change", "ar": "صِف التغيير"},
     "settings.xt.voice_examples": {"en": "Try “Please reply in Kuwaiti Arabic and keep it short” or “Arabic and English, up to two sentences, no slang”. Review the proposed changes before applying.", "ar": "جرّب «لو سمحت رد باللهجة الكويتية واختصر» أو «بالعربية والإنجليزية، بجملتين، بدون عامية». راجع التغييرات المقترحة قبل تطبيقها."},
@@ -161,7 +174,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "About me",
     },
     "settings.about_me_hint": {
-        "ar": "ما تكتبه هنا يقرؤه كاظمه في بداية كل رد: اسمك، عملك، مكانك، وكيف تحب أن يجيبك. يكتبه أنت فقط، ولا يستنتجه كاظمه؛ وما تقوله في المحادثة لاحقًا يتقدم عليه.",
+        "ar": "ما تكتبه هنا تقرؤه كاظمه في بداية كل رد: اسمك، عملك، مكانك، وكيف تحب أن تجيبك. يكتبه أنت فقط، ولا تستنتجه كاظمه؛ وما تقوله في المحادثة لاحقًا يتقدم عليه.",
         "en": "Kazma reads this at the start of every reply: your name, your work, where you are, how you like to be answered. Only you write it; Kazma never infers it, and what you say later in a chat wins over it.",
     },
     "settings.about_me_placeholder": {
@@ -201,7 +214,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Use my own key",
     },
     "settings.own_keys_help": {
-        "ar": "يستدعي كاظمه النماذج بمفاتيح هذا التثبيت، ضمن حدك اليومي. يمكنك بدلًا من ذلك استخدام مفتاح خاص بك لمزوّد ما: يُحفظ مختومًا في مساحتك الشخصية، ولا يراه أحد غيرك، ولا المسؤول، وما تنفقه به لا يُحسب من حدك.",
+        "ar": "تستدعي كاظمه النماذج بمفاتيح هذا التثبيت، ضمن حدك اليومي. يمكنك بدلًا من ذلك استخدام مفتاح خاص بك لمزوّد ما: يُحفظ مختومًا في مساحتك الشخصية، ولا يراه أحد غيرك، ولا المسؤول، وما تنفقه به لا يُحسب من حدك.",
         "en": "Kazma calls models with the install's keys, under your daily limit. You can use a key of your own for a provider instead: it is kept sealed in your personal space, nobody else sees it, the admin included, and what you spend with it does not count against your limit.",
     },
     "settings.own_keys_input": {
@@ -361,7 +374,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "When on, supervisor Soul refinements wait here until you confirm or reject. Auto-on in production / multi-user.",
     },
     "settings.install_edits_allowed": {
-        "ar": "السماح لـ كاظمه بتغيير تثبيته",
+        "ar": "السماح لـ كاظمه بتغيير تثبيتها",
         "en": "Let Kazma change its own install",
     },
     "settings.install_edits_allowed_hint": {
@@ -441,7 +454,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Backend:",
     },
     "settings.backup_desc": {
-        "ar": "ينسخ بيانات كاظمه احتياطياً كل 6 ساعات: كل قواعد بيانات كاظمه، سجل المحادثات، الذاكرة، الإعدادات، المستندات ومساحة العمل. لقاعدة Postgres نسخة خاصة بها على الجدول نفسه، ويسجّل النسخ الاحتياطي إن كانت حديثة. متجهات البحث لا تُنسخ، فكاظمه يعيد بناءها. استخدم هذا الزر لتشغيله الآن.",
+        "ar": "ينسخ بيانات كاظمه احتياطياً كل 6 ساعات: كل قواعد بيانات كاظمه، سجل المحادثات، الذاكرة، الإعدادات، المستندات ومساحة العمل. لقاعدة Postgres نسخة خاصة بها على الجدول نفسه، ويسجّل النسخ الاحتياطي إن كانت حديثة. متجهات البحث لا تُنسخ، فكاظمه تعيد بناءها. استخدم هذا الزر لتشغيله الآن.",
         "en": "Backs up Kazma's data every 6 hours: every Kazma database, chat history, memory, settings, documents and the workspace. Postgres gets its own dump on the same schedule, and the backup records whether it is fresh. Search vectors are not copied: Kazma rebuilds them. Use this button to run it now.",
     },
     "settings.backup_done": {
@@ -485,7 +498,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Keep cloud copies",
     },
     "settings.offsite_keep_hint": {
-        "ar": "عدد النسخ التي يبقيها كاظمه في السحابة. بعد كل رفع ناجح يحذف نسخه الأقدم من هذا العدد من مجلد النسخ الاحتياطي (Google Drive وS3 وWebDAV وFTP تحذف فوراً؛ OneDrive ينقلها إلى سلة المحذوفات، وتبقى محسوبة من مساحتك حتى تُفرغ). 0 يحتفظ بكل النسخ. استخدم مجلداً سحابياً واحداً لكل تثبيت: يعدّ كاظمه كل نسخة يجدها فيه.",
+        "ar": "عدد النسخ التي تبقيها كاظمه في السحابة. بعد كل رفع ناجح تحذف نسخها الأقدم من هذا العدد من مجلد النسخ الاحتياطي (Google Drive وS3 وWebDAV وFTP تحذف فوراً؛ OneDrive ينقلها إلى سلة المحذوفات، وتبقى محسوبة من مساحتك حتى تُفرغ). 0 يحتفظ بكل النسخ. استخدم مجلداً سحابياً واحداً لكل تثبيت: تعدّ كاظمه كل نسخة تجدها فيه.",
         "en": "How many copies Kazma keeps in the cloud. After every upload that succeeds it deletes its copies older than this from the backup folder (Google Drive, S3, WebDAV and FTP delete at once; OneDrive moves them to its recycle bin, which counts against your storage until emptied). 0 keeps every copy. Use one cloud folder per install: Kazma counts every backup it finds there.",
     },
     # The backup folder on this computer (backup.folder_copy).
@@ -494,7 +507,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "A copy on another drive",
     },
     "settings.bkf.desc": {
-        "ar": "نسخ كاظمه الاحتياطية محفوظة على القرص نفسه الذي يعمل عليه، فلا تنجو إن تعطل. اختر مجلداً على قرص آخر أو قرص USB أو مجلد مشترك على الشبكة، فتُنسخ إليه كل نسخة احتياطية مشفرة بكلمة مرور النسخ الاحتياطي في كاظمه. النسخة التي لا تكتمل لا تُحسب، والنسخ القديمة لا تُحذف إلا بعد نسخة سليمة.",
+        "ar": "نسخ كاظمه الاحتياطية محفوظة على القرص نفسه الذي تعمل عليه، فلا تنجو إن تعطل. اختر مجلداً على قرص آخر أو قرص USB أو مجلد مشترك على الشبكة، فتُنسخ إليه كل نسخة احتياطية مشفرة بكلمة مرور النسخ الاحتياطي في كاظمه. النسخة التي لا تكتمل لا تُحسب، والنسخ القديمة لا تُحذف إلا بعد نسخة سليمة.",
         "en": "Kazma's backups are kept on the same disk Kazma runs on, so they do not survive that disk. Choose a folder on another drive, a USB disk or a network share, and every backup is also copied there, encrypted with Kazma's backup passphrase. A copy that does not finish is never counted, and old copies go only after a good one.",
     },
     "settings.bkf.enabled": {
@@ -510,7 +523,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "D:\\KazmaBackups",
     },
     "settings.bkf.path_hint": {
-        "ar": "مسار كامل: حرف قرص أو مجلد مشترك على الشبكة (اكتب مسار المجلد المشترك بنفسك). يضع كاظمه نسخه في مجلد kazma-restic داخله.",
+        "ar": "مسار كامل: حرف قرص أو مجلد مشترك على الشبكة (اكتب مسار المجلد المشترك بنفسك). تضع كاظمه نسخها في مجلد kazma-restic داخله.",
         "en": "A full path: a drive letter, or a network share (type a share's path yourself). Kazma keeps its copies in a kazma-restic folder inside it.",
     },
     "settings.bkf.browse": {
@@ -582,11 +595,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "On: every backup is copied to {repo}.",
     },
     "settings.bkf.state_missing": {
-        "ar": "المجلد {path} غير موجود الآن. تستمر النسخ الاحتياطية بدون هذه النسخة، ويخبرك كاظمه حين يعود.",
+        "ar": "المجلد {path} غير موجود الآن. تستمر النسخ الاحتياطية بدون هذه النسخة، وتخبرك كاظمه حين يعود.",
         "en": "The folder {path} is not there now. Backups go on without this copy; Kazma tells you when it is back.",
     },
     "settings.bkf.state_missing_since": {
-        "ar": "المجلد {path} غير موجود منذ {since}. تستمر النسخ الاحتياطية بدون هذه النسخة، ويخبرك كاظمه حين يعود.",
+        "ar": "المجلد {path} غير موجود منذ {since}. تستمر النسخ الاحتياطية بدون هذه النسخة، وتخبرك كاظمه حين يعود.",
         "en": "The folder {path} has not been there since {since}. Backups go on without this copy; Kazma tells you when it is back.",
     },
     "settings.bkf.test_ok": {
@@ -598,15 +611,15 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "The folder cannot hold backups yet.",
     },
     "settings.bkf.check_writable": {
-        "ar": "يستطيع كاظمه الكتابة فيه",
+        "ar": "تستطيع كاظمه الكتابة فيه",
         "en": "Kazma can write there",
     },
     "settings.bkf.check_made": {
-        "ar": "أنشأ كاظمه المجلد ويستطيع الكتابة فيه",
+        "ar": "أنشأت كاظمه المجلد وتستطيع الكتابة فيه",
         "en": "Kazma made the folder and can write there",
     },
     "settings.bkf.check_not_writable": {
-        "ar": "لا يستطيع كاظمه الكتابة فيه",
+        "ar": "لا تستطيع كاظمه الكتابة فيه",
         "en": "Kazma cannot write there",
     },
     "settings.bkf.check_free": {
@@ -630,7 +643,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "restic is installed",
     },
     "settings.bkf.check_no_restic": {
-        "ar": "برنامج restic غير مثبت: يحتاجه كاظمه لهذه النسخة",
+        "ar": "برنامج restic غير مثبت: تحتاجه كاظمه لهذه النسخة",
         "en": "restic is not installed: Kazma needs it for this copy",
     },
     "settings.bkf.check_passphrase": {
@@ -741,7 +754,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.migrate.damaged_opt_outs": {
         "ar": "الملف {path} تالف ولا يمكن قراءته، ولم يتغير شيء. انقل الملف إلى مكان آخر ثم أعد المحاولة. "
               "نقله يُفقد ما يحفظه وحده: من طلبوا إيقاف ردود إكس، والمحادثات التي انتهت مدة حفظها. "
-              "وقد يرد كاظمه عليهم من جديد.",
+              "وقد ترد كاظمه عليهم من جديد.",
         "en": "{path} is damaged and cannot be read. Nothing was changed. Move that file aside and run this again. "
               "Moving it aside loses what only that file holds: who asked for X replies to stop, and which "
               "conversations expired. Kazma could then reply to them again.",
@@ -838,7 +851,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Copy every backup to the cloud, encrypted",
     },
     "settings.bkc.hint": {
-        "ar": "تستخدم مفتاح بطاقة S3 / Backblaze B2 وسرّها وحاويتها: لا شيء جديد تكتبه. يحفظ كاظمه هذه النسخ في مجلد kazma-restic داخل تلك الحاوية، بجانب مجلد kazma-backups للملفات المضغوطة غير المشفرة، ويحتفظ بالعدد الذي يحدده «الاحتفاظ بالنسخ السحابية».",
+        "ar": "تستخدم مفتاح بطاقة S3 / Backblaze B2 وسرّها وحاويتها: لا شيء جديد تكتبه. تحفظ كاظمه هذه النسخ في مجلد kazma-restic داخل تلك الحاوية، بجانب مجلد kazma-backups للملفات المضغوطة غير المشفرة، وتحتفظ بالعدد الذي يحدده «الاحتفاظ بالنسخ السحابية».",
         "en": "It uses the S3 / Backblaze B2 card's key, secret and bucket: nothing new to type. Kazma keeps these copies in a kazma-restic folder in that bucket, beside the kazma-backups folder of the unencrypted zips, and keeps as many as Keep cloud copies says.",
     },
     "settings.bkc.load_failed": {
@@ -894,7 +907,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "you have not confirmed a copy of the backup passphrase is kept off this machine",
     },
     "settings.bkc.problem_not_writable": {
-        "ar": "لا يستطيع كاظمه الكتابة في الحاوية («اختبر النسخة السحابية» يبيّن السبب)",
+        "ar": "لا تستطيع كاظمه الكتابة في الحاوية («اختبر النسخة السحابية» يبيّن السبب)",
         "en": "Kazma cannot write to the bucket (Test the cloud copy shows why)",
     },
     "settings.bkc.problem_wrong_passphrase": {
@@ -1069,7 +1082,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "the database's WAL archive",
     },
     "settings.bkc.drill_stopped": {
-        "ar": "لم يكتمل آخر إثبات للاستعادة (توقف كاظمه أثناءه). أعد «أثبت الاستعادة».",
+        "ar": "لم يكتمل آخر إثبات للاستعادة (توقفت كاظمه أثناءه). أعد «أثبت الاستعادة».",
         "en": "The last restore proof did not finish (Kazma stopped during it). Prove a restore again.",
     },
     "settings.bkc.drill_started": {
@@ -1137,11 +1150,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "The secret key is not saved (or the vault could not be read)",
     },
     "settings.bkc.check_writable": {
-        "ar": "يستطيع كاظمه الكتابة في الحاوية",
+        "ar": "تستطيع كاظمه الكتابة في الحاوية",
         "en": "Kazma can write to the bucket",
     },
     "settings.bkc.check_not_writable": {
-        "ar": "لا يستطيع كاظمه الكتابة في الحاوية: {detail}",
+        "ar": "لا تستطيع كاظمه الكتابة في الحاوية: {detail}",
         "en": "Kazma cannot write to the bucket: {detail}",
     },
     "settings.bkc.check_repo_ready": {
@@ -1189,31 +1202,31 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Cloud copies kept must be 0 (keep every copy) or more",
     },
     "settings.offsite_keep_all_saved": {
-        "ar": "حُفظ — يحتفظ كاظمه بكل النسخ السحابية",
+        "ar": "حُفظ — تحتفظ كاظمه بكل النسخ السحابية",
         "en": "Saved — Kazma keeps every cloud copy",
     },
     "settings.offsite_keep_saved.zero": {
-        "ar": "حُفظ — يحتفظ كاظمه بكل النسخ السحابية",
+        "ar": "حُفظ — تحتفظ كاظمه بكل النسخ السحابية",
         "en": "Saved — Kazma keeps every cloud copy",
     },
     "settings.offsite_keep_saved.one": {
-        "ar": "حُفظ — يحتفظ كاظمه بأحدث نسخة سحابية",
+        "ar": "حُفظ — تحتفظ كاظمه بأحدث نسخة سحابية",
         "en": "Saved — Kazma keeps the newest cloud copy",
     },
     "settings.offsite_keep_saved.two": {
-        "ar": "حُفظ — يحتفظ كاظمه بأحدث نسختين سحابيتين",
+        "ar": "حُفظ — تحتفظ كاظمه بأحدث نسختين سحابيتين",
         "en": "Saved — Kazma keeps the newest {n} cloud copies",
     },
     "settings.offsite_keep_saved.few": {
-        "ar": "حُفظ — يحتفظ كاظمه بأحدث {n} نسخ سحابية",
+        "ar": "حُفظ — تحتفظ كاظمه بأحدث {n} نسخ سحابية",
         "en": "Saved — Kazma keeps the newest {n} cloud copies",
     },
     "settings.offsite_keep_saved.many": {
-        "ar": "حُفظ — يحتفظ كاظمه بأحدث {n} نسخة سحابية",
+        "ar": "حُفظ — تحتفظ كاظمه بأحدث {n} نسخة سحابية",
         "en": "Saved — Kazma keeps the newest {n} cloud copies",
     },
     "settings.offsite_keep_saved.other": {
-        "ar": "حُفظ — يحتفظ كاظمه بأحدث {n} نسخة سحابية",
+        "ar": "حُفظ — تحتفظ كاظمه بأحدث {n} نسخة سحابية",
         "en": "Saved — Kazma keeps the newest {n} cloud copies",
     },
     "settings.backup_running": {
@@ -1565,7 +1578,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "The calendar skill (list_events / create_event) uses your real Google Calendar when connected. Without a calendar token it used to fall back silently to an empty sandbox.",
     },
     "settings.calendar_disconnect_confirm": {
-        "ar": "فصل تقويم Google؟ يتوقف كاظمه عن قراءته وتعديله حتى تربطه من هنا مرة أخرى. يبقى Gmail مربوطًا.",
+        "ar": "فصل تقويم Google؟ تتوقف كاظمه عن قراءته وتعديله حتى تربطه من هنا مرة أخرى. يبقى Gmail مربوطًا.",
         "en": "Disconnect Google Calendar? Kazma stops reading and changing it until you connect it again here. Gmail stays connected.",
     },
     "settings.calendar_gmail_oauth_note": {
@@ -1605,11 +1618,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Disconnect",
     },
     "settings.email_disconnect_gmail_confirm": {
-        "ar": "فصل Gmail؟ يتوقف كاظمه عن قراءة بريده والإرسال منه. ولتقويم Google زر فصل خاص به في بطاقة التقويم أدناه.",
+        "ar": "فصل Gmail؟ تتوقف كاظمه عن قراءة بريده والإرسال منه. ولتقويم Google زر فصل خاص به في بطاقة التقويم أدناه.",
         "en": "Disconnect Gmail? Kazma stops reading and sending its mail. Google Calendar has its own switch on the calendar card below.",
     },
     "settings.email_disconnect_ms_confirm": {
-        "ar": "فصل بريد Microsoft؟ يتوقف كاظمه عن قراءة بريده والإرسال منه. ولتقويم Outlook زر فصل خاص به في بطاقة التقويم أدناه.",
+        "ar": "فصل بريد Microsoft؟ تتوقف كاظمه عن قراءة بريده والإرسال منه. ولتقويم Outlook زر فصل خاص به في بطاقة التقويم أدناه.",
         "en": "Disconnect Microsoft mail? Kazma stops reading and sending its mail. Outlook Calendar has its own switch on the calendar card below.",
     },
     "settings.email_docs_hint": {
@@ -1892,6 +1905,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "نموذج مخصص…",
         "en": "Custom model…",
     },
+    "settings.embedder_model_does_not_exist": {
+        "ar": "هذا النموذج غير موجود على Hugging Face، لذلك لا تصنع كاظمه به أي متجهات للبحث. اختر نموذجًا آخر.",
+        "en": "This model does not exist on Hugging Face, so Kazma makes no search vectors with it. Choose another model.",
+    },
     "settings.embedder_model_hint": {
         "ar": "BAAI/bge-m3 هو الافتراضي متعدد اللغات الموصى به (1024 بُعدًا). تغيير النموذج يتطلب إعادة بناء حتى تبقى كل الصفوف في نفس فضاء المتجهات.",
         "en": "BAAI/bge-m3 is the recommended multilingual default (1024-dim). Switching models requires a rebuild so all rows live in the same vector space.",
@@ -1959,7 +1976,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Model size",
     },
     "settings.embedder_profile_hint": {
-        "ar": "يحفظ كاظمه كل ذكرى مع تضمينها: أرقام تمثّل معنى النص، فيجد الذكرى بمعناها لا بكلماتها وحدها. النموذج القياسي يجد أكثر ويحتاج ذاكرة أكبر، والخفيف لجهاز ذاكرته قليلة ويجد أقل قليلًا، ولا سيما بالعربية. يمكنك التبديل هنا متى شئت، والتبديل يعيد تضمين الذكريات المحفوظة.",
+        "ar": "تحفظ كاظمه كل ذكرى مع تضمينها: أرقام تمثّل معنى النص، فتجد الذكرى بمعناها لا بكلماتها وحدها. النموذج القياسي يجد أكثر ويحتاج ذاكرة أكبر، والخفيف لجهاز ذاكرته قليلة ويجد أقل قليلًا، ولا سيما بالعربية. يمكنك التبديل هنا متى شئت، والتبديل يعيد تضمين الذكريات المحفوظة.",
         "en": "Kazma keeps each memory with an embedding: numbers that stand for what the text means, so it finds a memory by its meaning and not only by its words. Standard finds the most and needs more memory; Light is for a PC with little memory and finds somewhat less, most of all in Arabic. You can switch here at any time; switching re-embeds the stored memories.",
     },
     "settings.embedder_profile_standard": {
@@ -1971,7 +1988,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Light (for smaller PCs)",
     },
     "settings.embedder_profile_standard_what": {
-        "ar": "النموذج الذي استخدمه كاظمه حتى الآن: الأفضل في إيجاد الذكريات، بالإنجليزية وبالعربية.",
+        "ar": "النموذج الذي استخدمته كاظمه حتى الآن: الأفضل في إيجاد الذكريات، بالإنجليزية وبالعربية.",
         "en": "The model Kazma has used so far: the best at finding memories, in English and in Arabic.",
     },
     "settings.embedder_profile_light_what": {
@@ -2035,11 +2052,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "This PC's memory could not be read, so nothing is suggested: Standard is the default.",
     },
     "settings.embedder_switch_warning": {
-        "ar": "التبديل يعيد تضمين كل ذكرى محفوظة بالنموذج الجديد ({rows}): نحو {time} على جهاز مكتبي سريع، وأطول على جهاز أبطأ. وإلى أن يُعاد تضمين الذكرى يجدها كاظمه بكلماتها وحدها.",
+        "ar": "التبديل يعيد تضمين كل ذكرى محفوظة بالنموذج الجديد ({rows}): نحو {time} على جهاز مكتبي سريع، وأطول على جهاز أبطأ. وإلى أن يُعاد تضمين الذكرى تجدها كاظمه بكلماتها وحدها.",
         "en": "Switching re-embeds every stored memory with the new model ({rows}): about {time} on a fast desktop, longer on a slower PC. Until a memory is re-embedded, Kazma finds it by its words only.",
     },
     "settings.embedder_switch_rows_unknown": {
-        "ar": "التبديل يعيد تضمين كل ذكرى محفوظة بالنموذج الجديد، وتعذّر عدّها هنا. وإلى أن يُعاد تضمين الذكرى يجدها كاظمه بكلماتها وحدها.",
+        "ar": "التبديل يعيد تضمين كل ذكرى محفوظة بالنموذج الجديد، وتعذّر عدّها هنا. وإلى أن يُعاد تضمين الذكرى تجدها كاظمه بكلماتها وحدها.",
         "en": "Switching re-embeds every stored memory with the new model; how many could not be counted. Until a memory is re-embedded, Kazma finds it by its words only.",
     },
     "settings.embedder_switch_restart": {
@@ -2275,7 +2292,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Models",
     },
     "settings.models_lede": {
-        "ar": "ما تضبطه بنفسك للنماذج التي يمكنك اختيارها: أيها تستخدمه المحادثات الجديدة، وما يقدر عليه كل نموذج، وكم يكلّف. لا يغيّر كاظمه قيمك؛ ما يذكره المزوّد يملأ ما تتركه فارغًا فقط.",
+        "ar": "ما تضبطه بنفسك للنماذج التي يمكنك اختيارها: أيها تستخدمه المحادثات الجديدة، وما يقدر عليه كل نموذج، وكم يكلّف. لا تغيّر كاظمه قيمك؛ ما يذكره المزوّد يملأ ما تتركه فارغًا فقط.",
         "en": "What you set by hand for the models you can choose: which one new chats use, what each model can do, and what it costs. Kazma never changes your values; what a provider reports fills in only what you leave empty.",
     },
     "settings.models_stat_models": {
@@ -2567,7 +2584,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Click Test Neo4j — must say Connected",
     },
     "settings.memory_neo4j_step4": {
-        "ar": "يُحدِّث كاظمه النسخة في Neo4j بنفسه كل 15 دقيقة؛ زر مزامنة المعتقدات يفعل ذلك الآن",
+        "ar": "تُحدِّث كاظمه النسخة في Neo4j بنفسها كل 15 دقيقة؛ زر مزامنة المعتقدات يفعل ذلك الآن",
         "en": "Kazma brings the copy in Neo4j up to date by itself every 15 minutes; Sync beliefs → Neo4j does it now",
     },
     "settings.memory_neo4j_title": {
@@ -2874,11 +2891,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Opt-in addon for resilience to IP blocks. Web scraping routes through this proxy only when .env sets KAZMA_ACQUISITION_MODE=local_first_with_remote_fallback and KAZMA_ACQUISITION_REMOTE_PROVIDERS includes proxy, then Kazma is reloaded. Leave disabled for direct fetching.",
     },
     "settings.proxy_policy_on": {
-        "ar": "سياسة الجلب تسمح بالبروكسي: يستخدمه كاظمه عند تفعيله.",
+        "ar": "سياسة الجلب تسمح بالبروكسي: تستخدمه كاظمه عند تفعيله.",
         "en": "The acquisition policy allows the proxy: Kazma uses it when enabled.",
     },
     "settings.proxy_policy_off": {
-        "ar": "لا يستخدم كاظمه هذا البروكسي الآن: اضبط ‎KAZMA_ACQUISITION_MODE=local_first_with_remote_fallback وأضف proxy إلى ‎KAZMA_ACQUISITION_REMOTE_PROVIDERS في ‎.env، ثم أعد تحميل كاظمه.",
+        "ar": "لا تستخدم كاظمه هذا البروكسي الآن: اضبط ‎KAZMA_ACQUISITION_MODE=local_first_with_remote_fallback وأضف proxy إلى ‎KAZMA_ACQUISITION_REMOTE_PROVIDERS في ‎.env، ثم أعد تحميل كاظمه.",
         "en": "Kazma does not use this proxy now: set KAZMA_ACQUISITION_MODE=local_first_with_remote_fallback and add proxy to KAZMA_ACQUISITION_REMOTE_PROVIDERS in .env, then reload Kazma.",
     },
     "settings.proxy_host": {
@@ -3154,7 +3171,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "The listed models are speech models, not chat. Type a chat model.",
     },
     "settings.provider_check.speech_provider": {
-        "ar": "هذا المزوّد يقدّم خدمات الكلام، لا الدردشة: لا يرسل له كاظمه رسالة دردشة، فلا شيء يُختبر هنا. اضبط الكلام في الإعدادات ← الصوت.",
+        "ar": "هذا المزوّد يقدّم خدمات الكلام، لا الدردشة: لا ترسل له كاظمه رسالة دردشة، فلا شيء يُختبر هنا. اضبط الكلام في الإعدادات ← الصوت.",
         "en": "This provider serves speech, not chat: Kazma sends it no chat message, so there is nothing to test here. Set speech up in Settings → Voice.",
     },
     "settings.provider_check.list_failed": {
@@ -3174,7 +3191,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Save without a working test?",
     },
     "settings.save_untested_body": {
-        "ar": "لم يحصل الاختبار على إجابة من هذا المزوّد. يحفظه كاظمه كما هو، وتفشل المحادثة معه حتى يُجيب.",
+        "ar": "لم يحصل الاختبار على إجابة من هذا المزوّد. تحفظه كاظمه كما هو، وتفشل المحادثة معه حتى يُجيب.",
         "en": "The test did not get an answer from this provider. Kazma saves it as it is; chat will fail on it until it answers.",
     },
     "settings.backup_served_by": {
@@ -3210,7 +3227,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Use",
     },
     "settings.profile_in_use": {
-        "ar": "يستخدم كاظمه الآن {model}",
+        "ar": "تستخدم كاظمه الآن {model}",
         "en": "Kazma now uses {model}",
     },
     "settings.profile_not_used": {
@@ -3467,7 +3484,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "settings.people_record_broken": {
         "en": "The record of changes to accounts was edited outside Kazma. Kazma keeps working, and this stays shown.",
-        "ar": "عُدِّل سجل التغييرات على الحسابات من خارج كاظمه. يواصل كاظمه العمل، ويبقى هذا التنبيه ظاهرًا.",
+        "ar": "عُدِّل سجل التغييرات على الحسابات من خارج كاظمه. تواصل كاظمه العمل، ويبقى هذا التنبيه ظاهرًا.",
     },
     "settings.people_name": {"en": "Name", "ar": "الاسم"},
     "settings.people_add": {"en": "Add person", "ar": "إضافة شخص"},
@@ -3487,7 +3504,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.people_delete_confirm": {
         "en": "They can no longer sign in and leave every space. Kazma disconnects the accounts they linked "
               "in each shared space. Their own space stays closed until it is erased.",
-        "ar": "لن يتمكن من الدخول بعد الآن ويخرج من كل مساحة. يفصل كاظمه الحسابات التي ربطها في كل مساحة "
+        "ar": "لن يتمكن من الدخول بعد الآن ويخرج من كل مساحة. تفصل كاظمه الحسابات التي ربطها في كل مساحة "
               "مشتركة. تبقى مساحته الخاصة مغلقة حتى تُمحى.",
     },
     "settings.people_deleted": {"en": "{name} was deleted.", "ar": "حُذف {name}."},
@@ -3518,7 +3535,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.people_limit_for_people": {"en": "The limit for people", "ar": "الحد للأشخاص"},
     "settings.people_limit_for_people_help": {
         "en": "For everyone who has no limit of their own. Kazma's own is {limit}.",
-        "ar": "لكل من ليس له حد خاص. حد كاظمه نفسه: {limit}.",
+        "ar": "لكل من ليس له حد خاص. حد كاظمه نفسها: {limit}.",
     },
     "settings.people_limit_tokens": {"en": "Tokens a day", "ar": "الرموز في اليوم"},
     "settings.people_limit_usd": {"en": "Dollars a day (0: none)", "ar": "الدولارات في اليوم (0: بلا حد)"},
@@ -3586,7 +3603,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.people_code_title": {"en": "Code", "ar": "الشيفرة"},
     "settings.people_code_help": {
         "en": "Code Kazma runs for someone other than you runs only in a container, never on this machine, and with no network unless you allow it here. Allowed, it reaches the public internet only: never this computer, your local network or a cloud machine's metadata. Kazma can hold it there only on its own container engine. Your own code keeps its rules.",
-        "ar": "الشيفرة التي يشغّلها كاظمه لغيرك تعمل في حاوية فقط، لا على هذا الجهاز، ومن دون شبكة إلا إذا سمحت بها هنا. وإن سمحت بها تصل إلى الإنترنت العام فقط: لا إلى هذا الجهاز ولا إلى شبكتك المحلية ولا إلى بيانات الجهاز السحابي. ولا يستطيع كاظمه حصرها هناك إلا على محرّك الحاويات الخاص به. شيفرتك أنت تبقى على قواعدها.",
+        "ar": "الشيفرة التي تشغّلها كاظمه لغيرك تعمل في حاوية فقط، لا على هذا الجهاز، ومن دون شبكة إلا إذا سمحت بها هنا. وإن سمحت بها تصل إلى الإنترنت العام فقط: لا إلى هذا الجهاز ولا إلى شبكتك المحلية ولا إلى بيانات الجهاز السحابي. ولا تستطيع كاظمه حصرها هناك إلا على محرّك الحاويات الخاص بها. شيفرتك أنت تبقى على قواعدها.",
     },
     "settings.people_code_network": {"en": "Code may use the public internet", "ar": "يمكن للشيفرة استخدام الإنترنت العام"},
     "settings.people_code_network_of": {"en": "Code of {name} may use the public internet", "ar": "يمكن لشيفرة {name} استخدام الإنترنت العام"},
@@ -3610,13 +3627,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "settings.people_err.code_network_engine": {
         "en": "Network for members' code needs Kazma's own container engine (kazma setup engine): only there can Kazma limit it to the public internet.",
-        "ar": "تحتاج الشبكة لشيفرة الأعضاء محرّك الحاويات الخاص بـ كاظمه (kazma setup engine): هناك فقط يستطيع كاظمه حصرها في الإنترنت العام.",
+        "ar": "تحتاج الشبكة لشيفرة الأعضاء محرّك الحاويات الخاص بـ كاظمه (kazma setup engine): هناك فقط تستطيع كاظمه حصرها في الإنترنت العام.",
     },
     "settings.people_err.code_network_no_filter": {
         "en": "Kazma's engine has no filtered network yet: run kazma setup engine to put it in.",
         "ar": "لا توجد شبكة مفلترة في محرّك كاظمه بعد: شغّل kazma setup engine لإضافتها.",
     },
     "settings.space_limit.scheduled": {"en": "Scheduled jobs at once", "ar": "المهام المجدولة في آن واحد"},
+    "settings.space_limit.councils": {"en": "Councils at once", "ar": "المجالس في آن واحد"},
     "settings.people_err.unknown_limit": {"en": "There is no such limit.", "ar": "لا يوجد حد بهذا الاسم."},
     "settings.people_err.bad_limits": {"en": "Limits are a number for each limit.", "ar": "الحدود عدد لكل حد."},
     "settings.people_err.no_such_space": {"en": "There is no such space.", "ar": "لا توجد مساحة كهذه."},
@@ -3651,6 +3669,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.feature.knowledge": {"en": "Knowledge", "ar": "المعرفة"},
     "settings.feature.research": {"en": "Research", "ar": "البحث"},
     "settings.feature.swarm": {"en": "Swarm", "ar": "السرب"},
+    "settings.feature.council": {"en": "Council", "ar": "مجلس النماذج"},
     "settings.feature.scheduled": {"en": "Scheduled", "ar": "المجدولة"},
     "settings.feature.code": {"en": "Code", "ar": "الكود"},
     "settings.feature.web": {"en": "Web", "ar": "الويب"},
@@ -3682,8 +3701,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.feature_means.research": {
         "en": "Deep research: research reports from many sources (the Research page and its tools). Off, Kazma "
               "does no research for them; with Web on it can still look a thing up quickly.",
-        "ar": "البحث المعمّق: تقارير بحثية من مصادر عديدة (صفحة البحث وأدواتها). عند تعطيله لا يجري كاظمه بحثًا "
-              "له؛ ومع تفعيل الويب يظل بإمكانه البحث السريع عن معلومة.",
+        "ar": "البحث المعمّق: تقارير بحثية من مصادر عديدة (صفحة البحث وأدواتها). عند تعطيله لا تجري كاظمه بحثًا "
+              "له؛ ومع تفعيل الويب يظل بإمكانها البحث السريع عن معلومة.",
+    },
+    "settings.feature_means.council": {
+        "en": "Council: putting one subject to several models at once, which discuss it in rounds.",
+        "ar": "مجلس النماذج: طرح موضوع واحد على عدة نماذج معًا تتناقش فيه على جولات.",
     },
     "settings.feature_means.swarm": {
         "en": "The swarm: sending work to several worker agents at once.",
@@ -3700,7 +3723,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.feature_means.web": {
         "en": "Searching the web and reading pages. It is also how Kazma looks a thing up by hand: turning "
               "Research off alone does not stop web lookups.",
-        "ar": "البحث في الويب وقراءة الصفحات. وبه أيضًا يبحث كاظمه عن المعلومات بنفسه: تعطيل البحث وحده لا "
+        "ar": "البحث في الويب وقراءة الصفحات. وبه أيضًا تبحث كاظمه عن المعلومات بنفسها: تعطيل البحث وحده لا "
               "يوقف البحث في الويب.",
     },
     "settings.feature_means.browser": {
@@ -3716,7 +3739,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
               "Off, they cannot link one, Kazma does not answer the ones they linked, and reminders meant "
               "for them wait; the links are kept.",
         "ar": "التحدث مع كاظمه من تطبيقات المحادثة (تيليجرام وواتساب وسلاك وديسكورد)، ويربطها من حسابي. "
-              "عند تعطيلها لا يمكنه ربط تطبيق، ولا يرد كاظمه على ما ربطه، وتنتظر التذكيرات المرسلة إليها؛ "
+              "عند تعطيلها لا يمكنه ربط تطبيق، ولا ترد كاظمه على ما ربطه، وتنتظر التذكيرات المرسلة إليها؛ "
               "ويبقى الربط محفوظًا.",
     },
     "settings.feature_means.development": {
@@ -3829,7 +3852,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.space_data_export": {"en": "Export this space", "ar": "تصدير هذه المساحة"},
     "settings.space_data_export_password": {
         "en": "Choose a password for the export (at least 12 characters). It opens with 7-Zip, WinZip or Keka, not with the zip tools built into Windows or macOS. Kazma does not keep it.",
-        "ar": "اختر كلمة مرور للملف المُصدَّر (12 حرفًا على الأقل). يُفتح ببرنامج 7-Zip أو WinZip أو Keka، لا بأدوات الضغط المدمجة في ويندوز أو ماك. لا يحتفظ كاظمه بها.",
+        "ar": "اختر كلمة مرور للملف المُصدَّر (12 حرفًا على الأقل). يُفتح ببرنامج 7-Zip أو WinZip أو Keka، لا بأدوات الضغط المدمجة في ويندوز أو ماك. لا تحتفظ كاظمه بها.",
     },
     "settings.space_data_export_again": {"en": "Type the password again.", "ar": "اكتب كلمة المرور مرة أخرى."},
     "settings.space_data_err.password_too_short": {
@@ -3845,12 +3868,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.space_data_move_title": {"en": "Move {name}?", "ar": "نقل {name}؟"},
     "settings.space_data_move_confirm": {
         "en": "Kazma makes a bundle of this space, sealed with a password you choose: its chats, memory, files, documents, libraries, settings and secrets. Only you arrive with it: the other members are invited again there, and what Kazma remembers about them, their work and the accounts they connected stay here. Its scheduled jobs, tasks and posts arrive stopped, to be started there. A project folder's files stay on this machine. On the other install, its admin brings the bundle in with that password and chooses who owns it there. Nothing leaves this install: the space stays here until you delete it.",
-        "ar": "يصنع كاظمه حزمة بهذه المساحة مختومة بكلمة مرور تختارها: محادثاتها وذاكرتها وملفاتها ومستنداتها ومكتباتها وإعداداتها وأسرارها. لا يصل معها غيرك: يُدعى الأعضاء الآخرون من جديد هناك، ويبقى هنا ما يتذكره كاظمه عنهم وأعمالهم والحسابات التي ربطوها. وتصل مواعيدها ومهامها ومنشوراتها متوقفة، لتُشغَّل هناك. وتبقى ملفات مجلد المشروع على هذا الجهاز. وفي التثبيت الآخر، يُدخل مسؤوله الحزمة بكلمة المرور هذه ويختار من يملكها هناك. لا يغادر شيء هذا التثبيت: تبقى المساحة هنا حتى تحذفها.",
+        "ar": "تصنع كاظمه حزمة بهذه المساحة مختومة بكلمة مرور تختارها: محادثاتها وذاكرتها وملفاتها ومستنداتها ومكتباتها وإعداداتها وأسرارها. لا يصل معها غيرك: يُدعى الأعضاء الآخرون من جديد هناك، ويبقى هنا ما تتذكره كاظمه عنهم وأعمالهم والحسابات التي ربطوها. وتصل مواعيدها ومهامها ومنشوراتها متوقفة، لتُشغَّل هناك. وتبقى ملفات مجلد المشروع على هذا الجهاز. وفي التثبيت الآخر، يُدخل مسؤوله الحزمة بكلمة المرور هذه ويختار من يملكها هناك. لا يغادر شيء هذا التثبيت: تبقى المساحة هنا حتى تحذفها.",
     },
     "settings.space_data_move_go": {"en": "Make the bundle", "ar": "إنشاء الحزمة"},
     "settings.space_data_move_password": {
         "en": "Choose a password for the bundle (at least 12 characters). Give it to the other install's admin another way than the file. Kazma does not keep it.",
-        "ar": "اختر كلمة مرور للحزمة (12 حرفًا على الأقل). أعطها لمسؤول التثبيت الآخر بطريقة غير الملف. لا يحتفظ كاظمه بها.",
+        "ar": "اختر كلمة مرور للحزمة (12 حرفًا على الأقل). أعطها لمسؤول التثبيت الآخر بطريقة غير الملف. لا تحتفظ كاظمه بها.",
     },
     "settings.space_data_err.passwords_differ_move": {
         "en": "The two passwords differ. No bundle was made.",
@@ -3870,7 +3893,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "تغيّرت الحزمة بعد إنشائها، فلم يُدخل شيء.",
     },
     "settings.space_data_err.not_a_bundle": {"en": "That file is not a space's bundle.", "ar": "هذا الملف ليس حزمة مساحة."},
-    "settings.space_data_err.too_big": {"en": "The bundle is larger than Kazma brings in.", "ar": "الحزمة أكبر مما يُدخله كاظمه."},
+    "settings.space_data_err.too_big": {"en": "The bundle is larger than Kazma brings in.", "ar": "الحزمة أكبر مما تُدخله كاظمه."},
     "settings.space_data_err.space_exists": {
         "en": "This install already has that space, so nothing was brought in.",
         "ar": "في هذا التثبيت تلك المساحة أصلًا، فلم يُدخل شيء.",
@@ -3885,7 +3908,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "settings.space_data_err.reserved_name": {
         "en": "The space's folder holds a file or folder named .kazma-arriving, a name Kazma uses itself, so nothing was moved. Rename it, then make the bundle again.",
-        "ar": "في مجلد المساحة ملف أو مجلد اسمه .kazma-arriving، وهو اسم يستخدمه كاظمه نفسه، فلم يُنقل شيء. أعِد تسميته ثم أنشئ الحزمة من جديد.",
+        "ar": "في مجلد المساحة ملف أو مجلد اسمه .kazma-arriving، وهو اسم تستخدمه كاظمه نفسها، فلم يُنقل شيء. أعِد تسميته ثم أنشئ الحزمة من جديد.",
     },
     "settings.space_data_err.foreign_setting": {
         "en": "The bundle holds a setting of another space, so nothing was brought in.",
@@ -3897,7 +3920,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "settings.space_data_err.unknown_column": {
         "en": "The bundle was made by a Kazma that keeps something this one does not, so nothing was brought in. Update this install first.",
-        "ar": "أنشأ الحزمةَ كاظمه يحفظ شيئًا لا يحفظه هذا، فلم يُدخل شيء. حدِّث هذا التثبيت أولًا.",
+        "ar": "أنشأت الحزمةَ كاظمه تحفظ شيئًا لا تحفظه هذه، فلم يُدخل شيء. حدِّث هذا التثبيت أولًا.",
     },
     "settings.space_data_err.no_such_account": {
         "en": "There is no such person on this install.",
@@ -3917,7 +3940,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "settings.space_data_err.foreign_member": {
         "en": "The bundle holds what Kazma remembers about someone who does not arrive with the space, so nothing was brought in.",
-        "ar": "تحوي الحزمة ما يتذكره كاظمه عن شخص لا يصل مع المساحة، فلم يُدخل شيء.",
+        "ar": "تحوي الحزمة ما تتذكره كاظمه عن شخص لا يصل مع المساحة، فلم يُدخل شيء.",
     },
     "settings.space_data_err.members_work": {
         "en": "The bundle holds work of someone who does not arrive with the space, so nothing was brought in.",
@@ -3978,7 +4001,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "settings.space_data_err.vectors_unknown": {
         "en": "Kazma cannot find this space's vectors in memory's vector index, so nothing was deleted.",
-        "ar": "لا يستطيع كاظمه إيجاد متجهات هذه المساحة في فهرس متجهات الذاكرة، فلم يُحذف شيء.",
+        "ar": "لا تستطيع كاظمه إيجاد متجهات هذه المساحة في فهرس متجهات الذاكرة، فلم يُحذف شيء.",
     },
     "settings.space_data_err.no_such_space": {"en": "There is no such space.", "ar": "لا توجد مساحة كهذه."},
     "settings.space_data_err.personal_space_lives": {
@@ -4003,7 +4026,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "settings.space_data_err.unknown_table": {
         "en": "Kazma does not know how to find this space's records in one of its stores, so nothing was done. Report this problem.",
-        "ar": "لا يعرف كاظمه كيف يجد سجلات هذه المساحة في أحد مخازنه، فلم يُفعل شيء. أبلغ عن هذه المشكلة.",
+        "ar": "لا تعرف كاظمه كيف تجد سجلات هذه المساحة في أحد مخازنها، فلم يُفعل شيء. أبلغ عن هذه المشكلة.",
     },
     "settings.space_data_err.spaces_off": {"en": "This is done once Spaces is on for this install.", "ar": "يتم ذلك بعد تشغيل المساحات في هذا التثبيت."},
     "settings.space_data_err.identity_unavailable": {"en": "Accounts cannot be read right now. Try again.", "ar": "تتعذّر قراءة الحسابات الآن. حاول مجددًا."},
@@ -4021,32 +4044,32 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.people_pre.space_keys": {"en": "A key per space", "ar": "مفتاح لكل مساحة"},
     "settings.people_pre.earlier_mode": {"en": "Nothing left of the older multi-user mode", "ar": "لم يبقَ شيء من وضع تعدّد المستخدمين القديم"},
     "settings.people_pre.second_lock": {"en": "Spaces' second lock on Postgres is armed", "ar": "القفل الثاني للمساحات على Postgres مُفعَّل"},
-    "settings.people_pre_why.off": {"en": "The switch is off: KAZMA_PG_ROW_SECURITY was not set when Kazma started. Make the role kazma_space (kazma setup postgres), add KAZMA_PG_ROW_SECURITY=1 to the install's .env, then reload Kazma when it is idle.", "ar": "المفتاح مطفأ: لم يكن «KAZMA_PG_ROW_SECURITY» مضبوطًا عند بدء كاظمه. أنشئ الدور «kazma_space» («kazma setup postgres»)، وأضف «KAZMA_PG_ROW_SECURITY=1» إلى ملف «.env» الخاص بالتثبيت، ثم أعد تحميل كاظمه حين يكون خاملًا."},
-    "settings.people_pre_why.switch_gone": {"en": "KAZMA_PG_ROW_SECURITY is not set, but the lock was armed before or people are in Spaces. Put KAZMA_PG_ROW_SECURITY=1 back in the install's .env, then reload Kazma when it is idle.", "ar": "«KAZMA_PG_ROW_SECURITY» غير مضبوط، مع أن القفل كان مُفعَّلًا من قبل أو أن في المساحات أشخاصًا. أعد «KAZMA_PG_ROW_SECURITY=1» إلى ملف «.env» الخاص بالتثبيت، ثم أعد تحميل كاظمه حين يكون خاملًا."},
-    "settings.people_pre_why.spaces_off": {"en": "Spaces was off when Kazma started: the lock arms only at a start with Spaces on. Reload Kazma when it is idle.", "ar": "كانت المساحات مطفأة عند بدء كاظمه، والقفل لا يُفعَّل إلا عند بدءٍ والمساحات مشغّلة. أعد تحميل كاظمه حين يكون خاملًا."},
-    "settings.people_pre_why.no_driver": {"en": "The Postgres driver (psycopg) is not installed. Run kazma update --reinstall -y, then reload Kazma when it is idle.", "ar": "مشغّل Postgres («psycopg») غير مثبّت. شغّل «kazma update --reinstall -y»، ثم أعد تحميل كاظمه حين يكون خاملًا."},
-    "settings.people_pre_why.failed": {"en": "Its rules could not be put in place when Kazma started. python scripts/row_security.py apply, then prove, says what stops it; then reload Kazma when it is idle.", "ar": "تعذّر وضع قواعده في مكانها عند بدء كاظمه. يبيّن «python scripts/row_security.py apply» ثم «prove» ما يمنع ذلك؛ ثم أعد تحميل كاظمه حين يكون خاملًا."},
-    "settings.people_pre_why.rules": {"en": "Not all of its rules were in place when Kazma started. python scripts/row_security.py apply, then prove, says what stops it; then reload Kazma when it is idle.", "ar": "لم تكن كل قواعده في مكانها عند بدء كاظمه. يبيّن «python scripts/row_security.py apply» ثم «prove» ما يمنع ذلك؛ ثم أعد تحميل كاظمه حين يكون خاملًا."},
-    "settings.people_pre_why.backfill": {"en": "The saved chat states were not given their spaces when Kazma started. python scripts/row_security.py apply, then prove, says what stops it; then reload Kazma when it is idle.", "ar": "لم تُنسب حالات المحادثات المحفوظة إلى مساحاتها عند بدء كاظمه. يبيّن «python scripts/row_security.py apply» ثم «prove» ما يمنع ذلك؛ ثم أعد تحميل كاظمه حين يكون خاملًا."},
-    "settings.people_pre_why.proof": {"en": "Its proof did not hold when Kazma started. python scripts/row_security.py prove lists each row or table to fix first; then reload Kazma when it is idle.", "ar": "لم يثبت برهانه عند بدء كاظمه. يسرد «python scripts/row_security.py prove» كل صف أو جدول يجب إصلاحه أولًا؛ ثم أعد تحميل كاظمه حين يكون خاملًا."},
-    "settings.people_pre_why.budget": {"en": "Its connections would not fit the database server's limit. Lower KAZMA_PG_POOL_MAX or raise the server's max_connections, then reload Kazma when it is idle.", "ar": "لن تتسع اتصالاته لحدّ خادم قاعدة البيانات. اخفض «KAZMA_PG_POOL_MAX» أو ارفع «max_connections» في الخادم، ثم أعد تحميل كاظمه حين يكون خاملًا."},
-    "settings.people_pre_why.refused": {"en": "Spaces was switched off while the lock was arming. Switch Spaces on, then reload Kazma when it is idle.", "ar": "أُطفئت المساحات أثناء تفعيل القفل. شغّل المساحات، ثم أعد تحميل كاظمه حين يكون خاملًا."},
-    "settings.people_pre_why.not_here": {"en": "It was armed when Kazma started and is no longer armed in this Kazma. Reload Kazma when it is idle; its log says why if it does not arm.", "ar": "كان مُفعَّلًا عند بدء كاظمه ولم يعد مُفعَّلًا فيه. أعد تحميل كاظمه حين يكون خاملًا؛ وسجلّه يبيّن السبب إن لم يُفعَّل."},
-    "settings.people_pre_why.disarmed": {"en": "Spaces was switched off while Kazma ran, and the lock with it. Switch Spaces on, then reload Kazma when it is idle.", "ar": "أُطفئت المساحات أثناء عمل كاظمه، وأُلغي القفل معها. شغّل المساحات، ثم أعد تحميل كاظمه حين يكون خاملًا."},
-    "settings.people_pre_why.rules_missing": {"en": "It is armed, but some of its rules are not in place and Kazma could not put them back. Its check every 15 minutes tries again, but it only puts its own pieces back and takes away what opens a space's rows; anything else stays until it is fixed by hand. python scripts/row_security.py check lists them.", "ar": "هو مُفعَّل، لكن بعض قواعده ليست في مكانها ولم يستطع كاظمه إعادتها. يحاول فحصه مجددًا كل 15 دقيقة، لكنه لا يعيد إلا أجزاءه الخاصة ولا يزيل إلا ما يفتح صفوف مساحةٍ لغيرها؛ وما سوى ذلك يبقى حتى يُصلَح يدويًا. يسردها «python scripts/row_security.py check»."},
+    "settings.people_pre_why.off": {"en": "The switch is off: KAZMA_PG_ROW_SECURITY was not set when Kazma started. Make the role kazma_space (kazma setup postgres), add KAZMA_PG_ROW_SECURITY=1 to the install's .env, then reload Kazma when it is idle.", "ar": "المفتاح مطفأ: لم يكن «KAZMA_PG_ROW_SECURITY» مضبوطًا عند بدء كاظمه. أنشئ الدور «kazma_space» («kazma setup postgres»)، وأضف «KAZMA_PG_ROW_SECURITY=1» إلى ملف «.env» الخاص بالتثبيت، ثم أعد تحميل كاظمه حين تكون خاملة."},
+    "settings.people_pre_why.switch_gone": {"en": "KAZMA_PG_ROW_SECURITY is not set, but the lock was armed before or people are in Spaces. Put KAZMA_PG_ROW_SECURITY=1 back in the install's .env, then reload Kazma when it is idle.", "ar": "«KAZMA_PG_ROW_SECURITY» غير مضبوط، مع أن القفل كان مُفعَّلًا من قبل أو أن في المساحات أشخاصًا. أعد «KAZMA_PG_ROW_SECURITY=1» إلى ملف «.env» الخاص بالتثبيت، ثم أعد تحميل كاظمه حين تكون خاملة."},
+    "settings.people_pre_why.spaces_off": {"en": "Spaces was off when Kazma started: the lock arms only at a start with Spaces on. Reload Kazma when it is idle.", "ar": "كانت المساحات مطفأة عند بدء كاظمه، والقفل لا يُفعَّل إلا عند بدءٍ والمساحات مشغّلة. أعد تحميل كاظمه حين تكون خاملة."},
+    "settings.people_pre_why.no_driver": {"en": "The Postgres driver (psycopg) is not installed. Run kazma update --reinstall -y, then reload Kazma when it is idle.", "ar": "مشغّل Postgres («psycopg») غير مثبّت. شغّل «kazma update --reinstall -y»، ثم أعد تحميل كاظمه حين تكون خاملة."},
+    "settings.people_pre_why.failed": {"en": "Its rules could not be put in place when Kazma started. python scripts/row_security.py apply, then prove, says what stops it; then reload Kazma when it is idle.", "ar": "تعذّر وضع قواعده في مكانها عند بدء كاظمه. يبيّن «python scripts/row_security.py apply» ثم «prove» ما يمنع ذلك؛ ثم أعد تحميل كاظمه حين تكون خاملة."},
+    "settings.people_pre_why.rules": {"en": "Not all of its rules were in place when Kazma started. python scripts/row_security.py apply, then prove, says what stops it; then reload Kazma when it is idle.", "ar": "لم تكن كل قواعده في مكانها عند بدء كاظمه. يبيّن «python scripts/row_security.py apply» ثم «prove» ما يمنع ذلك؛ ثم أعد تحميل كاظمه حين تكون خاملة."},
+    "settings.people_pre_why.backfill": {"en": "The saved chat states were not given their spaces when Kazma started. python scripts/row_security.py apply, then prove, says what stops it; then reload Kazma when it is idle.", "ar": "لم تُنسب حالات المحادثات المحفوظة إلى مساحاتها عند بدء كاظمه. يبيّن «python scripts/row_security.py apply» ثم «prove» ما يمنع ذلك؛ ثم أعد تحميل كاظمه حين تكون خاملة."},
+    "settings.people_pre_why.proof": {"en": "Its proof did not hold when Kazma started. python scripts/row_security.py prove lists each row or table to fix first; then reload Kazma when it is idle.", "ar": "لم يثبت برهانه عند بدء كاظمه. يسرد «python scripts/row_security.py prove» كل صف أو جدول يجب إصلاحه أولًا؛ ثم أعد تحميل كاظمه حين تكون خاملة."},
+    "settings.people_pre_why.budget": {"en": "Its connections would not fit the database server's limit. Lower KAZMA_PG_POOL_MAX or raise the server's max_connections, then reload Kazma when it is idle.", "ar": "لن تتسع اتصالاته لحدّ خادم قاعدة البيانات. اخفض «KAZMA_PG_POOL_MAX» أو ارفع «max_connections» في الخادم، ثم أعد تحميل كاظمه حين تكون خاملة."},
+    "settings.people_pre_why.refused": {"en": "Spaces was switched off while the lock was arming. Switch Spaces on, then reload Kazma when it is idle.", "ar": "أُطفئت المساحات أثناء تفعيل القفل. شغّل المساحات، ثم أعد تحميل كاظمه حين تكون خاملة."},
+    "settings.people_pre_why.not_here": {"en": "It was armed when Kazma started and is no longer armed in this Kazma. Reload Kazma when it is idle; its log says why if it does not arm.", "ar": "كان مُفعَّلًا عند بدء كاظمه ولم يعد مُفعَّلًا فيها. أعد تحميل كاظمه حين تكون خاملة؛ وسجلّها يبيّن السبب إن لم يُفعَّل."},
+    "settings.people_pre_why.disarmed": {"en": "Spaces was switched off while Kazma ran, and the lock with it. Switch Spaces on, then reload Kazma when it is idle.", "ar": "أُطفئت المساحات أثناء عمل كاظمه، وأُلغي القفل معها. شغّل المساحات، ثم أعد تحميل كاظمه حين تكون خاملة."},
+    "settings.people_pre_why.rules_missing": {"en": "It is armed, but some of its rules are not in place and Kazma could not put them back. Its check every 15 minutes tries again, but it only puts its own pieces back and takes away what opens a space's rows; anything else stays until it is fixed by hand. python scripts/row_security.py check lists them.", "ar": "هو مُفعَّل، لكن بعض قواعده ليست في مكانها ولم تستطع كاظمه إعادتها. يحاول فحصه مجددًا كل 15 دقيقة، لكنه لا يعيد إلا أجزاءه الخاصة ولا يزيل إلا ما يفتح صفوف مساحةٍ لغيرها؛ وما سوى ذلك يبقى حتى يُصلَح يدويًا. يسردها «python scripts/row_security.py check»."},
     "settings.people_pre_why.differ_now": {"en": "It is armed, but its rules in the database differ now. Kazma's next check (within 15 minutes) puts its own pieces back and takes away what opens a space's rows; anything else stays until it is fixed by hand. python scripts/row_security.py check lists them.", "ar": "هو مُفعَّل، لكن قواعده في قاعدة البيانات تختلف الآن. يعيد فحص كاظمه التالي (خلال 15 دقيقة) أجزاءه الخاصة ويزيل ما يفتح صفوف مساحةٍ لغيرها؛ وما سوى ذلك يبقى حتى يُصلَح يدويًا. يسردها «python scripts/row_security.py check»."},
-    "settings.people_pre_why.reference_no_createdb": {"en": "Kazma could not make its own copy of the rules to compare its tables with: its database login may not create a database (CREATEDB). Run kazma setup postgres, which gives it. Then an armed Kazma tries again at its next check (within 15 minutes); one that is not armed, at its next start: reload it when it is idle.", "ar": "تعذّر على كاظمه إنشاء نسخته الخاصة من القواعد ليقارن بها جداوله: لا يحق لحساب دخوله إلى قاعدة البيانات إنشاء قاعدة بيانات («CREATEDB»). شغّل «kazma setup postgres» الذي يمنحه ذلك. بعدها يحاول كاظمه المُفعَّل مجددًا في فحصه التالي (خلال 15 دقيقة)، وغير المُفعَّل عند بدئه التالي: أعد تحميله حين يكون خاملًا."},
-    "settings.people_pre_why.reference_no_template": {"en": "Kazma could not make its own copy of the rules to compare its tables with: pgvector's table is compared, only the database superuser may make pgvector, and the server has no kazma_vector_template. As the superuser, run deploy/postgres/kazma_vector_template.sql once. Then an armed Kazma tries again at its next check (within 15 minutes); one that is not armed, at its next start: reload it when it is idle.", "ar": "تعذّر على كاظمه إنشاء نسخته الخاصة من القواعد ليقارن بها جداوله: جدول pgvector مما يُقارن، ولا يُنشئ pgvector إلا المستخدم الأعلى صلاحية في قاعدة البيانات («superuser»)، وليس في الخادم «kazma_vector_template». شغّل «deploy/postgres/kazma_vector_template.sql» مرة واحدة بصفة المستخدم الأعلى صلاحية. بعدها يحاول كاظمه المُفعَّل مجددًا في فحصه التالي (خلال 15 دقيقة)، وغير المُفعَّل عند بدئه التالي: أعد تحميله حين يكون خاملًا."},
-    "settings.people_pre_why.reference_template": {"en": "Kazma could not make its own copy of the rules to compare its tables with: the server's kazma_vector_template is not a template the database superuser owns and no one may connect to, or it holds more than pgvector. As the superuser, drop it and run deploy/postgres/kazma_vector_template.sql again. Then an armed Kazma tries again at its next check (within 15 minutes); one that is not armed, at its next start: reload it when it is idle.", "ar": "تعذّر على كاظمه إنشاء نسخته الخاصة من القواعد ليقارن بها جداوله: «kazma_vector_template» في الخادم ليس قالبًا يملكه المستخدم الأعلى صلاحية في قاعدة البيانات («superuser») ولا يتصل به أحد، أو أنه يحوي أكثر من pgvector. احذفه بصفة المستخدم الأعلى صلاحية وشغّل «deploy/postgres/kazma_vector_template.sql» من جديد. بعدها يحاول كاظمه المُفعَّل مجددًا في فحصه التالي (خلال 15 دقيقة)، وغير المُفعَّل عند بدئه التالي: أعد تحميله حين يكون خاملًا."},
-    "settings.people_pre_why.reference_no_role": {"en": "Kazma could not compare its tables with its own copy of the rules: the role kazma_space does not exist on the database server. As the database superuser, run deploy/postgres/kazma_app_role.sql (kazma setup postgres does). Then an armed Kazma tries again at its next check (within 15 minutes); one that is not armed, at its next start: reload it when it is idle.", "ar": "تعذّر على كاظمه مقارنة جداوله بنسخته الخاصة من القواعد: الدور «kazma_space» غير موجود في خادم قاعدة البيانات. شغّل «deploy/postgres/kazma_app_role.sql» بصفة المستخدم الأعلى صلاحية في قاعدة البيانات («superuser»)، أو شغّل «kazma setup postgres» الذي يشغّله. بعدها يحاول كاظمه المُفعَّل مجددًا في فحصه التالي (خلال 15 دقيقة)، وغير المُفعَّل عند بدئه التالي: أعد تحميله حين يكون خاملًا."},
-    "settings.people_pre_why.reference_failed": {"en": "Kazma could not make its own copy of the rules to compare its tables with. python scripts/row_security.py check says why (kazma.log too); fix that. Then an armed Kazma tries again at its next check (within 15 minutes); one that is not armed, at its next start: reload it when it is idle.", "ar": "تعذّر على كاظمه إنشاء نسخته الخاصة من القواعد ليقارن بها جداوله. يبيّن «python scripts/row_security.py check» السبب (و«kazma.log» أيضًا)؛ أصلحه. بعدها يحاول كاظمه المُفعَّل مجددًا في فحصه التالي (خلال 15 دقيقة)، وغير المُفعَّل عند بدئه التالي: أعد تحميله حين يكون خاملًا."},
-    "settings.second_lock_now.armed": {"en": "The running Kazma armed the second lock at its start ({when}).", "ar": "فعّل كاظمه العامل القفل الثاني عند بدئه ({when})."},
-    "settings.second_lock_now.armed_missing": {"en": "The running Kazma armed the second lock at its start ({when}), but some of its rules are not in place now.", "ar": "فعّل كاظمه العامل القفل الثاني عند بدئه ({when})، لكن بعض قواعده ليست في مكانها الآن."},
-    "settings.second_lock_now.not_armed": {"en": "The running Kazma has not armed the second lock.", "ar": "لم يفعّل كاظمه العامل القفل الثاني."},
-    "settings.second_lock_now.unknown": {"en": "Whether a running Kazma armed the second lock is not known.", "ar": "لا يُعرف هل فعّل كاظمه عاملٌ القفل الثاني."},
-    "settings.second_lock_now.unreadable": {"en": "Its record, second_lock.json in the data folder, could not be read. Kazma writes it again at its next start.", "ar": "تعذّرت قراءة سجلّه، «second_lock.json» في مجلد البيانات. يكتبه كاظمه من جديد عند بدئه التالي."},
-    "settings.people_pre_why.nothing_kept": {"en": "No start of Kazma has said yet whether it is armed. Reload Kazma when it is idle.", "ar": "لم يُبيّن أي بدء لـ كاظمه بعدُ هل هو مُفعَّل. أعد تحميل كاظمه حين يكون خاملًا."},
-    "settings.people_pre_why.stale": {"en": "What was kept about it comes from a Kazma that is no longer running. Reload Kazma when it is idle.", "ar": "ما حُفظ عنه صادر عن كاظمه لم يعد يعمل. أعد تحميل كاظمه حين يكون خاملًا."},
+    "settings.people_pre_why.reference_no_createdb": {"en": "Kazma could not make its own copy of the rules to compare its tables with: its database login may not create a database (CREATEDB). Run kazma setup postgres, which gives it. Then an armed Kazma tries again at its next check (within 15 minutes); one that is not armed, at its next start: reload it when it is idle.", "ar": "تعذّر على كاظمه إنشاء نسختها الخاصة من القواعد لتقارن بها جداولها: لا يحق لحساب دخولها إلى قاعدة البيانات إنشاء قاعدة بيانات («CREATEDB»). شغّل «kazma setup postgres» الذي يمنحه ذلك. بعدها تحاول كاظمه المُفعَّلة مجددًا في فحصها التالي (خلال 15 دقيقة)، وغير المُفعَّلة عند بدئها التالي: أعد تحميلها حين تكون خاملة."},
+    "settings.people_pre_why.reference_no_template": {"en": "Kazma could not make its own copy of the rules to compare its tables with: pgvector's table is compared, only the database superuser may make pgvector, and the server has no kazma_vector_template. As the superuser, run deploy/postgres/kazma_vector_template.sql once. Then an armed Kazma tries again at its next check (within 15 minutes); one that is not armed, at its next start: reload it when it is idle.", "ar": "تعذّر على كاظمه إنشاء نسختها الخاصة من القواعد لتقارن بها جداولها: جدول pgvector مما يُقارن، ولا يُنشئ pgvector إلا المستخدم الأعلى صلاحية في قاعدة البيانات («superuser»)، وليس في الخادم «kazma_vector_template». شغّل «deploy/postgres/kazma_vector_template.sql» مرة واحدة بصفة المستخدم الأعلى صلاحية. بعدها تحاول كاظمه المُفعَّلة مجددًا في فحصها التالي (خلال 15 دقيقة)، وغير المُفعَّلة عند بدئها التالي: أعد تحميلها حين تكون خاملة."},
+    "settings.people_pre_why.reference_template": {"en": "Kazma could not make its own copy of the rules to compare its tables with: the server's kazma_vector_template is not a template the database superuser owns and no one may connect to, or it holds more than pgvector. As the superuser, drop it and run deploy/postgres/kazma_vector_template.sql again. Then an armed Kazma tries again at its next check (within 15 minutes); one that is not armed, at its next start: reload it when it is idle.", "ar": "تعذّر على كاظمه إنشاء نسختها الخاصة من القواعد لتقارن بها جداولها: «kazma_vector_template» في الخادم ليس قالبًا يملكه المستخدم الأعلى صلاحية في قاعدة البيانات («superuser») ولا يتصل به أحد، أو أنه يحوي أكثر من pgvector. احذفه بصفة المستخدم الأعلى صلاحية وشغّل «deploy/postgres/kazma_vector_template.sql» من جديد. بعدها تحاول كاظمه المُفعَّلة مجددًا في فحصها التالي (خلال 15 دقيقة)، وغير المُفعَّلة عند بدئها التالي: أعد تحميلها حين تكون خاملة."},
+    "settings.people_pre_why.reference_no_role": {"en": "Kazma could not compare its tables with its own copy of the rules: the role kazma_space does not exist on the database server. As the database superuser, run deploy/postgres/kazma_app_role.sql (kazma setup postgres does). Then an armed Kazma tries again at its next check (within 15 minutes); one that is not armed, at its next start: reload it when it is idle.", "ar": "تعذّر على كاظمه مقارنة جداولها بنسختها الخاصة من القواعد: الدور «kazma_space» غير موجود في خادم قاعدة البيانات. شغّل «deploy/postgres/kazma_app_role.sql» بصفة المستخدم الأعلى صلاحية في قاعدة البيانات («superuser»)، أو شغّل «kazma setup postgres» الذي يشغّله. بعدها تحاول كاظمه المُفعَّلة مجددًا في فحصها التالي (خلال 15 دقيقة)، وغير المُفعَّلة عند بدئها التالي: أعد تحميلها حين تكون خاملة."},
+    "settings.people_pre_why.reference_failed": {"en": "Kazma could not make its own copy of the rules to compare its tables with. python scripts/row_security.py check says why (kazma.log too); fix that. Then an armed Kazma tries again at its next check (within 15 minutes); one that is not armed, at its next start: reload it when it is idle.", "ar": "تعذّر على كاظمه إنشاء نسختها الخاصة من القواعد لتقارن بها جداولها. يبيّن «python scripts/row_security.py check» السبب (و«kazma.log» أيضًا)؛ أصلحه. بعدها تحاول كاظمه المُفعَّلة مجددًا في فحصها التالي (خلال 15 دقيقة)، وغير المُفعَّلة عند بدئها التالي: أعد تحميلها حين تكون خاملة."},
+    "settings.second_lock_now.armed": {"en": "The running Kazma armed the second lock at its start ({when}).", "ar": "فعّلت كاظمه العاملة القفل الثاني عند بدئها ({when})."},
+    "settings.second_lock_now.armed_missing": {"en": "The running Kazma armed the second lock at its start ({when}), but some of its rules are not in place now.", "ar": "فعّلت كاظمه العاملة القفل الثاني عند بدئها ({when})، لكن بعض قواعده ليست في مكانها الآن."},
+    "settings.second_lock_now.not_armed": {"en": "The running Kazma has not armed the second lock.", "ar": "لم تفعّل كاظمه العاملة القفل الثاني."},
+    "settings.second_lock_now.unknown": {"en": "Whether a running Kazma armed the second lock is not known.", "ar": "لا يُعرف هل فعّلت كاظمه عاملةٌ القفل الثاني."},
+    "settings.second_lock_now.unreadable": {"en": "Its record, second_lock.json in the data folder, could not be read. Kazma writes it again at its next start.", "ar": "تعذّرت قراءة سجلّه، «second_lock.json» في مجلد البيانات. تكتبه كاظمه من جديد عند بدئها التالي."},
+    "settings.people_pre_why.nothing_kept": {"en": "No start of Kazma has said yet whether it is armed. Reload Kazma when it is idle.", "ar": "لم يُبيّن أي بدء لـ كاظمه بعدُ هل هو مُفعَّل. أعد تحميل كاظمه حين تكون خاملة."},
+    "settings.people_pre_why.stale": {"en": "What was kept about it comes from a Kazma that is no longer running. Reload Kazma when it is idle.", "ar": "ما حُفظ عنه صادر عن كاظمه لم تعد تعمل. أعد تحميل كاظمه حين تكون خاملة."},
     "settings.people_pre_why.not_postgres": {"en": "Does not apply: Kazma's database is not Postgres.", "ar": "لا ينطبق: قاعدة بيانات كاظمه ليست Postgres."},
     "settings.people_pre_why.unbound_answers": {"en": "Some of Kazma's own code still answers when no space is bound. It closes with a Kazma update, not a setting.", "ar": "ما زال بعض شيفرة كاظمه نفسها يجيب حين لا تكون أي مساحة مربوطة. يُغلق هذا بتحديث لـ كاظمه، لا بإعداد."},
     "settings.people_pre_why.unbound_fallbacks": {"en": "Places in Kazma's own code still fall back to the owner's space when no space is named. It closes with a Kazma update, not a setting.", "ar": "ما زالت مواضع في شيفرة كاظمه نفسها ترجع إلى مساحة المالك حين لا تُسمّى أي مساحة. يُغلق هذا بتحديث لـ كاظمه، لا بإعداد."},
@@ -4061,7 +4084,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.people_pre_why.space_key_lost": {"en": "Some secrets name a key that is lost, and cannot be recovered here. Restore the vault from a backup that holds the key.", "ar": "بعض الأسرار تشير إلى مفتاح مفقود ولا يمكن استعادتها هنا. استعد الخزنة من نسخة احتياطية تحوي المفتاح."},
     "settings.people_pre_why.earlier_accounts": {"en": "Accounts from the older multi-user mode are still here. Remove those users in Settings, or wait for the Kazma update that moves them.", "ar": "ما زالت هنا حسابات من وضع تعدّد المستخدمين القديم. احذف أولئك المستخدمين من الإعدادات، أو انتظر تحديث كاظمه الذي ينقلها."},
     "settings.people_pre_why.unchecked": {"en": "It could not be checked: kazma.log says why. Check again once that is fixed.", "ar": "تعذّر فحصه: يبيّن «kazma.log» السبب. افحصه مجددًا بعد إصلاح ذلك."},
-    "settings.people_pre_why.switch_unread": {"en": "KAZMA_PG_ROW_SECURITY is not set, and whether Spaces is on with people in it could not be read when Kazma started. Kazma reads it again within 15 minutes once its settings database answers; if people are in Spaces, put KAZMA_PG_ROW_SECURITY=1 back in the install's .env, then reload Kazma when it is idle.", "ar": "«KAZMA_PG_ROW_SECURITY» غير مضبوط، وتعذّرت عند بدء كاظمه قراءة هل المساحات مشغّلة وفيها أشخاص. يعيد كاظمه قراءته خلال 15 دقيقة حين تجيب قاعدة بيانات إعداداته؛ وإن كان في المساحات أشخاص فأعد «KAZMA_PG_ROW_SECURITY=1» إلى ملف «.env» الخاص بالتثبيت، ثم أعد تحميل كاظمه حين يكون خاملًا."},
+    "settings.people_pre_why.switch_unread": {"en": "KAZMA_PG_ROW_SECURITY is not set, and whether Spaces is on with people in it could not be read when Kazma started. Kazma reads it again within 15 minutes once its settings database answers; if people are in Spaces, put KAZMA_PG_ROW_SECURITY=1 back in the install's .env, then reload Kazma when it is idle.", "ar": "«KAZMA_PG_ROW_SECURITY» غير مضبوط، وتعذّرت عند بدء كاظمه قراءة هل المساحات مشغّلة وفيها أشخاص. تعيد كاظمه قراءته خلال 15 دقيقة حين تجيب قاعدة بيانات إعداداتها؛ وإن كان في المساحات أشخاص فأعد «KAZMA_PG_ROW_SECURITY=1» إلى ملف «.env» الخاص بالتثبيت، ثم أعد تحميل كاظمه حين تكون خاملة."},
     "settings.people_err.bad_name": {"en": "A name is 1 to 64 characters.", "ar": "الاسم من حرف واحد إلى 64 حرفًا."},
     "settings.people_err.weak_password": {"en": "A password is at least 8 characters.", "ar": "كلمة المرور 8 أحرف على الأقل."},
     "settings.people_err.name_taken": {"en": "Someone already has that name.", "ar": "هذا الاسم مستخدم لشخص آخر."},
@@ -4095,7 +4118,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.people_space_folder_help": {
         "en": "A folder on this computer that the space works in. Never Kazma's own folders, and never "
               "another space's folder.",
-        "ar": "مجلد على هذا الحاسوب تعمل فيه المساحة. ليس أحد مجلدات كاظمه نفسه، ولا مجلد مساحة أخرى.",
+        "ar": "مجلد على هذا الحاسوب تعمل فيه المساحة. ليس أحد مجلدات كاظمه نفسها، ولا مجلد مساحة أخرى.",
     },
     "settings.people_space_create": {"en": "Make the space", "ar": "إنشاء المساحة"},
     "settings.people_bring_in_title": {"en": "Bring in a space", "ar": "إدخال مساحة"},
@@ -4161,7 +4184,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.people_err.forget_failed": {
         "en": "The person is out of the space, but the facts Kazma filed under them there could not be "
               "forgotten yet. Tell the admin.",
-        "ar": "خرج الشخص من المساحة، لكن تعذّر حتى الآن نسيان الحقائق التي سجّلها كاظمه عنه فيها. أبلغ المسؤول.",
+        "ar": "خرج الشخص من المساحة، لكن تعذّر حتى الآن نسيان الحقائق التي سجّلتها كاظمه عنه فيها. أبلغ المسؤول.",
     },
     "settings.people_development_means": {
         "en": "Development, for someone other than you: in a shared space with a project folder that they are "
@@ -4193,7 +4216,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.space_add_gender": {"en": "Gender", "ar": "الجنس"},
     "settings.space_gender_hint": {
         "en": "Arabic writes \"she says\" and \"you say\" alike. Kazma reads such a word after this person's name by this.",
-        "ar": "العربية تكتب «هي تقول» و«أنت تقول» بنفس الكلمة. يقرأ كاظمه هذه الكلمة بعد اسم هذا الشخص بحسب هذا الاختيار.",
+        "ar": "العربية تكتب «هي تقول» و«أنت تقول» بنفس الكلمة. تقرأ كاظمه هذه الكلمة بعد اسم هذا الشخص بحسب هذا الاختيار.",
     },
     "settings.space_gender_unsaid": {"en": "Not said", "ar": "غير محدد"},
     "settings.people_gender_title": {"en": "Gender", "ar": "الجنس"},
@@ -4212,8 +4235,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
               "what others said about them. Kazma disconnects the accounts they linked here. "
               "Their messages stay in its chats. They are told at their next "
               "page load.",
-        "ar": "ينسى كاظمه كل حقيقة سجّلها عنه في هذه المساحة: ما قاله عن نفسه وما قاله الآخرون عنه. تبقى "
-              "رسائله في محادثاتها. يفصل كاظمه الحسابات التي ربطها هنا. سيُبلَّغ عند تحميل صفحته التالية.",
+        "ar": "تنسى كاظمه كل حقيقة سجّلتها عنه في هذه المساحة: ما قاله عن نفسه وما قاله الآخرون عنه. تبقى "
+              "رسائله في محادثاتها. تفصل كاظمه الحسابات التي ربطها هنا. سيُبلَّغ عند تحميل صفحته التالية.",
     },
     "settings.space_removed": {"en": "{name} was taken out.", "ar": "أُخرج {name}."},
     "settings.space_leave": {"en": "Leave this space", "ar": "مغادرة هذه المساحة"},
@@ -4223,8 +4246,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
               "yourself and what others said about you. Kazma disconnects the accounts you linked here. "
               "Your messages stay in its chats, as the "
               "conversation's history. To come back, the admin adds you again.",
-        "ar": "عند مغادرتك ينسى كاظمه كل حقيقة سجّلها عنك في هذه المساحة: ما قلته عن نفسك وما قاله الآخرون "
-              "عنك. يفصل كاظمه الحسابات التي ربطتها هنا. تبقى رسائلك في محادثاتها، جزءًا من تاريخ المحادثة. "
+        "ar": "عند مغادرتك تنسى كاظمه كل حقيقة سجّلتها عنك في هذه المساحة: ما قلته عن نفسك وما قاله الآخرون "
+              "عنك. تفصل كاظمه الحسابات التي ربطتها هنا. تبقى رسائلك في محادثاتها، جزءًا من تاريخ المحادثة. "
               "وللعودة يضيفك المسؤول من جديد.",
     },
     "settings.space_left": {"en": "You left {name}.", "ar": "غادرت {name}."},
@@ -4241,12 +4264,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "account.notice_removed_body": {
         "en": "You were taken out of {space} on {when}. Kazma forgot the facts it filed under you there; "
               "your messages stay in its chats.",
-        "ar": "أُخرجت من {space} في {when}. نسي كاظمه الحقائق التي سجّلها عنك هناك، وتبقى رسائلك في محادثاتها.",
+        "ar": "أُخرجت من {space} في {when}. نسيت كاظمه الحقائق التي سجّلتها عنك هناك، وتبقى رسائلك في محادثاتها.",
     },
     "account.notice_removed_body_pending": {
         "en": "You were taken out of {space} on {when}. Kazma is forgetting the facts it filed under you there; "
               "your messages stay in its chats.",
-        "ar": "أُخرجت من {space} في {when}. ينسى كاظمه الحقائق التي سجّلها عنك هناك، وتبقى رسائلك في محادثاتها.",
+        "ar": "أُخرجت من {space} في {when}. تنسى كاظمه الحقائق التي سجّلتها عنك هناك، وتبقى رسائلك في محادثاتها.",
     },
     "account.notice_reset_title": {"en": "Your password was reset", "ar": "أُعيد تعيين كلمة مرورك"},
     "account.notice_signed_out_title": {"en": "You were signed out everywhere", "ar": "سُجّل خروجك من كل مكان"},
@@ -4610,19 +4633,19 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "The machine is not reachable (power, network or sleep)",
     },
     "settings.outside_watch_cond_tunnel_down": {
-        "ar": "النفق متوقف؛ كاظمه نفسه يعمل",
+        "ar": "النفق متوقف؛ كاظمه نفسها تعمل",
         "en": "The tunnel is down; Kazma itself is running",
     },
     "settings.outside_watch_cond_kazma_restarting": {
-        "ar": "كاظمه متوقف؛ الحارس يعيد تشغيله",
+        "ar": "كاظمه متوقفة؛ الحارس يعيد تشغيلها",
         "en": "Kazma is down; the guard is restarting it",
     },
     "settings.outside_watch_cond_kazma_down": {
-        "ar": "كاظمه متوقف",
+        "ar": "كاظمه متوقفة",
         "en": "Kazma is down",
     },
     "settings.outside_watch_cond_dependency_down": {
-        "ar": "كاظمه يعمل؛ لكن أحد ما يعتمد عليه غائب",
+        "ar": "كاظمه تعمل؛ لكن أحد ما تعتمد عليه غائب",
         "en": "Kazma is up; a dependency is away",
     },
     "settings.outside_watch_cond_guard_gone": {
@@ -4642,7 +4665,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Kazma is not reachable",
     },
     "settings.outside_watch_cond_heartbeat_silent": {
-        "ar": "لا يسمع Kazma Watch شيئًا من كاظمه (الكهرباء أو الشبكة أو السكون أو حارسه)",
+        "ar": "لا يسمع Kazma Watch شيئًا من كاظمه (الكهرباء أو الشبكة أو السكون أو حارسها)",
         "en": "Kazma Watch hears nothing from Kazma (power, network, sleep or its guard)",
     },
     "settings.outside_watch_week": {
@@ -4810,7 +4833,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Every X API call — posts, replies, deletes, errors — with the tweet text and timestamp. Click a row to read the tweet.",
     },
     "settings.x_audit_moved": {
-        "ar": "كل طلب أرسله كاظمه إلى إكس مع النص الكامل — أصبح الآن في صفحة المهام المجدولة بجوار المنشورات التي أنتجته.",
+        "ar": "كل طلب أرسلته كاظمه إلى إكس مع النص الكامل — أصبح الآن في صفحة المهام المجدولة بجوار المنشورات التي أنتجته.",
         "en": "Every X call Kazma made, with full content — now on the Scheduled page, next to the posts that produced it.",
     },
     "settings.x_audit_open": {
@@ -4930,7 +4953,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Outbound allowed targets",
     },
     "settings.outbound_allowed_targets_hint": {
-        "ar": "فارغ = مسموح (تبقى الموافقة كما هي). قائمة مفصولة بفواصل بالعناوين والمحادثات (مثل owner@example.com أو telegram:12345) التي يرسل إليها كاظمه دون سؤال إضافي: البريد (إلى ونسخة) ورسائل تيليجرام وديسكورد وسلاك. أي مستلم آخر يسألك عنه أولاً. الرد في المحادثة الحالية لا يخضع لها.",
+        "ar": "فارغ = مسموح (تبقى الموافقة كما هي). قائمة مفصولة بفواصل بالعناوين والمحادثات (مثل owner@example.com أو telegram:12345) التي ترسل إليها كاظمه دون سؤال إضافي: البريد (إلى ونسخة) ورسائل تيليجرام وديسكورد وسلاك. أي مستلم آخر تسألك عنه أولاً. الرد في المحادثة الحالية لا يخضع لها.",
         "en": "Empty = permissive (approvals still apply). A comma-separated list of the addresses and chats (e.g. owner@example.com or telegram:12345) Kazma may send to without asking again: email (To and Cc) and Telegram, Discord and Slack messages. Any other recipient is asked about first. Replies in the conversation you are in are not held by it.",
     },
     "settings.shortcut_updated": {
@@ -5146,11 +5169,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Left as they are: {count} of Kazma's own records and sign-in records.",
     },
     "settings.restore_learned_kept": {
-        "ar": "ما تعلّمه كاظمه (الروح) يبقى كما هو الآن.",
+        "ar": "ما تعلّمته كاظمه (الروح) يبقى كما هو الآن.",
         "en": "What Kazma learned (its Soul) stays as it is now.",
     },
     "settings.restore_retired_kept": {
-        "ar": "القيم الافتراضية التي غيّرها كاظمه بعد النسخة تبقى على قيمتها الجديدة: {count}",
+        "ar": "القيم الافتراضية التي غيّرتها كاظمه بعد النسخة تبقى على قيمتها الجديدة: {count}",
         "en": "Defaults Kazma changed since the backup keep their new value: {count}",
     },
     "settings.restore_refused": {
@@ -6032,7 +6055,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Allowed User IDs",
     },
     "settings.hub.tg_allowed_ph": {
-        "ar": "123456789 — مفصولة بفواصل؛ الفراغ يجعل البوت خاصًا: لا يرد إلا على حسابك الذي يعرفه كاظمه",
+        "ar": "123456789 — مفصولة بفواصل؛ الفراغ يجعل البوت خاصًا: لا يرد إلا على حسابك الذي تعرفه كاظمه",
         "en": "123456789 — comma-separated; empty keeps the bot private: only your own account Kazma knows",
     },
     "settings.hub.tg_group": {
@@ -6224,7 +6247,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Authenticates securely via <strong>Application Default Credentials (ADC)</strong>. Keep project ID empty to auto-resolve from local gcloud config.",
     },
     "settings.hub.vertex_key_hint": {
-        "ar": "يُحتسب على رصيد Google Cloud الخاص بك. المنطقة الافتراضية هي global. لا يستخدم كاظمه Google AI Studio لهذا المفتاح.",
+        "ar": "يُحتسب على رصيد Google Cloud الخاص بك. المنطقة الافتراضية هي global. لا تستخدم كاظمه Google AI Studio لهذا المفتاح.",
         "en": "Billed to your Google Cloud credits. Location defaults to global. Kazma does not use Google AI Studio for this key.",
     },
     "settings.hub.vertex_guide_1": {
@@ -6240,11 +6263,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Open APIs & Services, then Credentials. Choose Create credentials, then API key. Under API restrictions, choose Agent Platform API.",
     },
     "settings.hub.vertex_guide_4": {
-        "ar": "الصق المفتاح ومعرّف المشروع من منتقي المشاريع والمنطقة. المنطقة الافتراضية هي global. نماذج 3.x لا تجيب إلا في global: وفي منطقة واحدة مثل us-central1 يعرض كاظمه نماذج 2.5 وحدها.",
+        "ar": "الصق المفتاح ومعرّف المشروع من منتقي المشاريع والمنطقة. المنطقة الافتراضية هي global. نماذج 3.x لا تجيب إلا في global: وفي منطقة واحدة مثل us-central1 تعرض كاظمه نماذج 2.5 وحدها.",
         "en": "Paste the key, the project ID from the project picker, and the location. The location defaults to global. The 3.x models answer only at global: in one region, such as us-central1, Kazma lists only the 2.5 models.",
     },
     "settings.hub.vertex_guide_header": {
-        "ar": "يرسل كاظمه المفتاح في ترويسة Google الخاصة به نيابةً عنك.",
+        "ar": "ترسل كاظمه المفتاح في ترويسة Google الخاصة به نيابةً عنك.",
         "en": "Kazma sends the key in Google's own header for you.",
     },
     "settings.hub.vertex_guide_studio": {
@@ -6341,7 +6364,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Auto-reply",
     },
     "settings.xt.intro": {
-        "ar": "أشر إلى حسابك ويردّ كاظمه. لا يلزم تحديد موضوع — الرمز التعبيري في الإشارة يحدد النبرة (😂 سخرية، 🤬 غضب، 🙄 جفاف، ❤️ دعم). أضف موضوعًا فقط حين تريد رأيًا معلنًا في مسألة؛ فالمواضيع تتقدّم على الصوت الافتراضي.",
+        "ar": "أشر إلى حسابك وتردّ كاظمه. لا يلزم تحديد موضوع — الرمز التعبيري في الإشارة يحدد النبرة (😂 سخرية، 🤬 غضب، 🙄 جفاف، ❤️ دعم). أضف موضوعًا فقط حين تريد رأيًا معلنًا في مسألة؛ فالمواضيع تتقدّم على الصوت الافتراضي.",
         "en": "Mention @yourhandle and Kazma replies. No subject is required — the emoji in the mention picks the tone (😂 roast, 🤬 angry, 🙄 dry, ❤️ supportive). Add a subject only when you want a declared view on a topic; those still win over the default voice.",
     },
     "settings.xt.live": {
@@ -6557,7 +6580,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Poll interval (s)",
     },
     "settings.xt.first_read_hint": {
-        "ar": "في المرة الأولى يقرأ كاظمه ما يصل إلى 800 إشارة سابقة، وتُحسب من حصة القراءة في إكس. يلتزم بطلبات إيقاف الردود فيها، ولا يكتب مسودات إلا لإشارات آخر 24 ساعة.",
+        "ar": "في المرة الأولى تقرأ كاظمه ما يصل إلى 800 إشارة سابقة، وتُحسب من حصة القراءة في إكس. تلتزم بطلبات إيقاف الردود فيها، ولا تكتب مسودات إلا لإشارات آخر 24 ساعة.",
         "en": "The first time, Kazma reads up to 800 earlier mentions, which count against your X read quota. It respects requests to stop in them and drafts replies only to mentions from the last 24 hours.",
     },
     "settings.xt.floor_hint": {
@@ -6589,7 +6612,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Imported policy is staged. Review changes before saving; automatic permission is disabled.",
     },
     "settings.xt.no_subjects": {
-        "ar": "لا مواضيع — لا بأس. يبقى كاظمه يرد؛ ورمز الاستدعاء يحدد النبرة. أضف موضوعًا حين تريد أن يدافع عن رأي كتبته، أو أعطِ موضوعًا الكلمة المفتاحية <code>*</code> لتكتب الصوت بنفسك.",
+        "ar": "لا مواضيع — لا بأس. تبقى كاظمه ترد؛ ورمز الاستدعاء يحدد النبرة. أضف موضوعًا حين تريدها أن تدافع عن رأي كتبته، أو أعطِ موضوعًا الكلمة المفتاحية <code>*</code> لتكتب الصوت بنفسك.",
         "en": "No subjects — that is fine. Kazma still replies; the summon emoji picks the tone. Add a subject when you want it to argue a view you wrote, or give one the keyword <code>*</code> to write the voice yourself.",
     },
     "settings.xt.unnamed": {
@@ -6889,11 +6912,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "The whole X API",
     },
     "settings.xapi.intro": {
-        "ar": "إلى جانب النشر، يستطيع كاظمه القراءة والتنفيذ عبر كل عمليات واجهة X الرسمية: الإعجابات والمتابعة والقوائم والإشارات المرجعية والرسائل الخاصة والمساحات وغيرها. كل إجراء على X يسألك أولاً ببطاقة تسمّيه. بعض العمليات تحتاج رمز Bearer الخاص بالتطبيق أو تسجيل الدخول بحساب X بدل المفاتيح الأربعة أعلاه.",
+        "ar": "إلى جانب النشر، تستطيع كاظمه القراءة والتنفيذ عبر كل عمليات واجهة X الرسمية: الإعجابات والمتابعة والقوائم والإشارات المرجعية والرسائل الخاصة والمساحات وغيرها. كل إجراء على X يسألك أولاً ببطاقة تسمّيه. بعض العمليات تحتاج رمز Bearer الخاص بالتطبيق أو تسجيل الدخول بحساب X بدل المفاتيح الأربعة أعلاه.",
         "en": "Besides posting, Kazma can read and act through every operation of X's own API: likes, follows, lists, bookmarks, direct messages, Spaces and more. Every action on X asks you first, on a card that names it. Some operations take the app's Bearer token or Sign in with X instead of the four keys above.",
     },
     "settings.xapi.callable": {
-        "ar": "عمليات واجهة X التي يستطيع كاظمه استدعاءها الآن:",
+        "ar": "عمليات واجهة X التي تستطيع كاظمه استدعاءها الآن:",
         "en": "X API operations Kazma can call now:",
     },
     "settings.xapi.auth_user": {
@@ -7528,7 +7551,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "the provider has no base URL",
     },
     "settings.hub.discover_reason.blocked_url": {
-        "ar": "لا يرسل كاظمه طلبات إلى ذلك العنوان",
+        "ar": "لا ترسل كاظمه طلبات إلى ذلك العنوان",
         "en": "Kazma does not send requests to that address",
     },
     "settings.hub.discover_reason.unreachable": {
@@ -7652,7 +7675,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Save failed",
     },
     "settings.agentjs.memory_one_memory_saved": {
-        "ar": "حُفظ. يحفظ كاظمه ذاكرة واحدة من الدور التالي.",
+        "ar": "حُفظ. تحفظ كاظمه ذاكرة واحدة من الدور التالي.",
         "en": "Saved. Kazma keeps one memory from the next turn.",
     },
     "settings.agentjs.memory_knowledge_settings_saved": {
@@ -7947,6 +7970,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "يُحفظ مشفّرًا في الخزنة. يظهر هكذا <code>********</code> عند تعيينه — تفريغ الحقل لا يحذفه.",
         "en": "Stored encrypted in the vault. Shown as <code>********</code> when one is set — clearing the box does not delete it.",
     },
+    "settings.voice_openai_stopped": {
+        "ar": "أوقفت OpenAI نماذج تحويل النص إلى كلام في 6 يناير 2027 ولا تقدّم بديلًا تستطيع كاظمه استخدامه. تُقرأ الردود الآن بـ:",
+        "en": "OpenAI stopped its text-to-speech models on 6 January 2027 and offers no replacement Kazma can use. Replies are read with:",
+    },
     "settings.voice_auto_hint": {
         "ar": "يختار صوتًا لكل رد حسب نصه. أي خيار آخر هنا يثبّت صوتًا واحدًا لكل الردود، بكل اللغات.",
         "en": "Picks a voice per reply from the text. Anything else here pins one voice to every reply, in every language.",
@@ -8160,7 +8187,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Disconnect Outlook Calendar",
     },
     "settings.calendar_disconnect_outlook_confirm": {
-        "ar": "فصل تقويم Outlook؟ يتوقف كاظمه عن قراءته وتعديله حتى تربطه من هنا مرة أخرى. يبقى بريد Microsoft مربوطًا.",
+        "ar": "فصل تقويم Outlook؟ تتوقف كاظمه عن قراءته وتعديله حتى تربطه من هنا مرة أخرى. يبقى بريد Microsoft مربوطًا.",
         "en": "Disconnect Outlook Calendar? Kazma stops reading and changing it until you connect it again here. Microsoft mail stays connected.",
     },
     "settings.email_account_signed_in": {
@@ -8196,7 +8223,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Other accounts",
     },
     "settings.email_accounts_hint": {
-        "ar": "صناديق بريد أخرى من Google أو Microsoft أو IMAP إلى جانب الحسابين الرئيسيين أعلاه. في المحادثة، اذكر اسم الحساب أو عنوانه («تحقق من بريد العمل»، «أرسل من you@example.com»)؛ وإن لم تذكر حسابًا يستخدم كاظمه الحساب الرئيسي. ويأتي تقويم حساب Google أو Microsoft مع تسجيل دخوله.",
+        "ar": "صناديق بريد أخرى من Google أو Microsoft أو IMAP إلى جانب الحسابين الرئيسيين أعلاه. في المحادثة، اذكر اسم الحساب أو عنوانه («تحقق من بريد العمل»، «أرسل من you@example.com»)؛ وإن لم تذكر حسابًا تستخدم كاظمه الحساب الرئيسي. ويأتي تقويم حساب Google أو Microsoft مع تسجيل دخوله.",
         "en": "More Google, Microsoft or IMAP mailboxes beside the main ones above. In chat, name an account or its address (“check my work inbox”, “send from you@example.com”); with none named, Kazma uses the main account. A Google or Microsoft account's calendar comes with its sign-in.",
     },
     "settings.email_accounts_none": {
@@ -8264,7 +8291,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Remove account",
     },
     "settings.email_account_remove_confirm": {
-        "ar": "إزالة «{name}» ({address})؟ ينسى كاظمه تسجيل دخوله ويتوقف عن استخدامه، ولا يُمس صندوق البريد نفسه.",
+        "ar": "إزالة «{name}» ({address})؟ تنسى كاظمه تسجيل دخوله وتتوقف عن استخدامه، ولا يُمس صندوق البريد نفسه.",
         "en": "Remove “{name}” ({address})? Kazma forgets its sign-in and stops using it; the mailbox itself is not touched.",
     },
     "settings.email_account_form_name": {
@@ -8308,7 +8335,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Sending server (SMTP host)",
     },
     "settings.email_account_form_hint": {
-        "ar": "يجرّب كاظمه تسجيل الدخول قبل حفظ الحساب. وليس لحساب كلمة المرور تقويم.",
+        "ar": "تجرّب كاظمه تسجيل الدخول قبل حفظ الحساب. وليس لحساب كلمة المرور تقويم.",
         "en": "Kazma tries the login before keeping the account. A password account has no calendar.",
     },
     "settings.email_account_form_submit": {
@@ -8360,7 +8387,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Allowed users",
     },
     "settings.hub.check_listening": {
-        "ar": "كاظمه يستمع",
+        "ar": "كاظمه تستمع",
         "en": "Kazma is listening",
     },
     "settings.hub.check_commands": {
@@ -8452,7 +8479,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.xt.opinion_only": {"en": "Opinion only; no added factual claims", "ar": "رأي فقط؛ دون إضافة ادعاءات واقعية"},
     "settings.xt.target_hint": {"en": "The person, institution or claim this position applies to. The card ID is internal.", "ar": "الشخص أو المؤسسة أو الفكرة التي ينطبق عليها الموقف. معرّف البطاقة داخلي."},
     "settings.hub.status_started": {
-        "ar": "عاد كاظمه للعمل (مع حالة اتصال كل تطبيق محادثة)",
+        "ar": "عادت كاظمه للعمل (مع حالة اتصال كل تطبيق محادثة)",
         "en": "Kazma is back up (with each chat app's connection)",
     },
     "settings.hub.status_startup_failed": {
@@ -8464,7 +8491,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Kazma is starting",
     },
     "settings.hub.status_shutting_down": {
-        "ar": "كاظمه يتوقف عن العمل",
+        "ar": "كاظمه تتوقف عن العمل",
         "en": "Kazma is shutting down",
     },
     "settings.hub.custom_endpoint": {
@@ -8488,7 +8515,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "AWS session token (optional)",
     },
     "settings.hub.bedrock_hint": {
-        "ar": "إذا تُركت فارغة يستخدم كاظمه بيانات اعتماد AWS على هذا الجهاز (متغيرات البيئة أو ملف بيانات الاعتماد المشترك أو دور IAM). ومعرّفات النماذج هي معرّفات Bedrock، مثل anthropic.claude-sonnet-5-5.",
+        "ar": "إذا تُركت فارغة تستخدم كاظمه بيانات اعتماد AWS على هذا الجهاز (متغيرات البيئة أو ملف بيانات الاعتماد المشترك أو دور IAM). ومعرّفات النماذج هي معرّفات Bedrock، مثل anthropic.claude-sonnet-5-5.",
         "en": "Left empty, Kazma uses the AWS credentials on this computer (environment, shared credentials file or an IAM role). Model ids are Bedrock's, such as anthropic.claude-sonnet-5-5.",
     },
     "settings.hub.azure_endpoint": {
@@ -8520,7 +8547,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Use this address exactly as typed",
     },
     "settings.hub.url_as_typed_hint": {
-        "ar": "يضيف كاظمه /v1 إلى العنوان الذي لا يذكر إصدارًا. ضع علامة هنا لخادم لا يحتوي مساره على إصدار.",
+        "ar": "تضيف كاظمه /v1 إلى العنوان الذي لا يذكر إصدارًا. ضع علامة هنا لخادم لا يحتوي مساره على إصدار.",
         "en": "Kazma adds /v1 to an address that names no version. Tick this for a server whose path has none.",
     },
     "settings.hub.headers": {
@@ -8552,7 +8579,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "More keys",
     },
     "settings.hub.extra_keys_hint": {
-        "ar": "حين يُرفض مفتاح أو ينفد رصيده أو عدد طلباته، ينتقل كاظمه إلى المفتاح التالي ويخبرك.",
+        "ar": "حين يُرفض مفتاح أو ينفد رصيده أو عدد طلباته، تنتقل كاظمه إلى المفتاح التالي وتخبرك.",
         "en": "When a key is refused, out of credit or out of requests, Kazma switches to the next one and tells you.",
     },
     "settings.hub.extra_key_label": {
@@ -8640,7 +8667,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Show {n} providers that are off and have no key",
     },
     "settings.model_details_lede": {
-        "ar": "ما يعرفه كاظمه عن كل نموذج يمكنك اختياره، ومن أين: قيمتك أنت، أو قائمة نماذج المزوّد، أو كتالوج كاظمه (أسعار الموردين المعلنة على واجهاتهم، مؤرخة). ونافذة السياق هي ما يذكره المزوّد أو ما تضعه أنت، لا تخمين أبدًا. ولا يرسل كاظمه أكثر من النافذة المعروفة للنموذج أو حد مخرجاته.",
+        "ar": "ما تعرفه كاظمه عن كل نموذج يمكنك اختياره، ومن أين: قيمتك أنت، أو قائمة نماذج المزوّد، أو كتالوج كاظمه (أسعار الموردين المعلنة على واجهاتهم، مؤرخة). ونافذة السياق هي ما يذكره المزوّد أو ما تضعه أنت، لا تخمين أبدًا. ولا ترسل كاظمه أكثر من النافذة المعروفة للنموذج أو حد مخرجاته.",
         "en": "What Kazma knows about each model you can choose, and where from: your own value, the provider's model list, or Kazma's catalog (vendors' list prices on their own API, dated). A context window is the provider's own or yours, never a guess. Kazma sends no more than a model's known window or output limit.",
     },
     "settings.model_details_load_failed": {
@@ -8824,7 +8851,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Speech services",
     },
     "settings.speech_services_hint": {
-        "ar": "مزوّدو تحويل الكلام إلى نص. تُستبعد من كل قوائم نماذج الدردشة، وتختار الإعدادات ← الصوت ما يستخدمه كاظمه منها.",
+        "ar": "مزوّدو تحويل الكلام إلى نص. تُستبعد من كل قوائم نماذج الدردشة، وتختار الإعدادات ← الصوت ما تستخدمه كاظمه منها.",
         "en": "Speech-to-text providers. Kept out of every chat model list; Settings → Voice chooses which one Kazma uses.",
     },
     "settings.default_model_hint": {
@@ -8892,7 +8919,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": 'Webhook address for Meta',
     },
     "settings.hub.whatsapp_webhook_missing": {
-        "ar": 'لا يعرف كاظمه عنوانه العام: اضبط KAZMA_PUBLIC_URL في ملف .env وأعد التشغيل، ثم يظهر العنوان هنا.',
+        "ar": 'لا تعرف كاظمه عنوانها العام: اضبط KAZMA_PUBLIC_URL في ملف .env وأعد التشغيل، ثم يظهر العنوان هنا.',
         "en": 'Kazma does not know its public address: set KAZMA_PUBLIC_URL in .env and restart, then the address shows here.',
     },
     "settings.hub.whatsapp_allowed": {

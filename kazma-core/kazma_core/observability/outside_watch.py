@@ -55,6 +55,7 @@ __all__ = [
     "PairingError",
     "outside_digest_line",
     "EMAIL_TO_KEY",
+    "held_summary",
     "leave_observer",
     "outside_status",
     "pair_with_observer",
@@ -306,6 +307,29 @@ def _observer_summary(pairing: dict[str, str] | None = None, *, fresh: bool = Fa
     return dict(value)
 
 
+def held_summary() -> dict[str, Any] | None:
+    """The observer's summary as this process last read it, while it is
+    fresh (a minute); never a request. None when this install is not paired
+    (no pairing file); ``{"ok": False, "error": "pairing_unreadable"}`` when
+    a pairing file is there and cannot be used -- not "not paired" (a
+    truncated file read as no observer, the Guide re-review, R4);
+    ``{"ok": False, "error": "not_read"}`` when nothing fresh is held. For a
+    reader that may not reach out of the machine: the Kazma Guide's Help
+    asked the observer on opening a topic (the Guide review, H5). Reads the
+    pairing file."""
+    pairing = _read_pairing()
+    if pairing is None:
+        if _pairing_path().exists():
+            return {"ok": False, "error": "pairing_unreadable"}
+        return None
+    cache_key = (pairing["url"], pairing["install"])
+    with _cache_lock:
+        if (_cache["key"] == cache_key and isinstance(_cache["value"], dict)
+                and time.monotonic() - _cache["at"] < _SUMMARY_TTL_S):
+            return dict(_cache["value"])
+    return {"ok": False, "error": "not_read"}
+
+
 def _guard_state_path() -> Path:
     """The guard's state file: the one it handed the server
     (``KAZMA_GUARD_STATE_FILE``), else ``<install>/.kazma/guard.state.json``,
@@ -338,11 +362,15 @@ def _guard_view() -> dict[str, Any] | None:
 
 def outside_status(*, fresh: bool = False) -> dict[str, Any]:
     """What Settings -> Alerts shows: paired or not, the guard's view, the
-    observer's (``fresh`` skips the minute's cache). Blocking (files, a
+    observer's (``fresh`` skips the minute's cache). Not paired,
+    ``pairing_unreadable`` says whether a pairing file is there that cannot
+    be used (the guard refuses it too): the Dashboard names Kazma Watch
+    unread then, as Help does (:func:`held_summary`). Blocking (files, a
     signed request)."""
     pairing = _read_pairing()
     if pairing is None:
         return {"paired": False, "guard": _guard_view(), "observer": None,
+                "pairing_unreadable": _pairing_path().exists(),
                 "pair_command": "kazma observer pair"}
     return {
         "paired": True,

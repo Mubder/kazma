@@ -42,6 +42,7 @@ import re
 import sqlite3
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -152,6 +153,25 @@ def _default_constraints() -> dict[str, Any]:
 # ── Model ─────────────────────────────────────────────────────────────
 
 
+#: ``LedgerStep.settled_by`` of a step the person decided against.
+SETTLED_BY_PERSON = "person"
+
+#: The reasons a plan saved before ``settled_by`` existed wrote for a step
+#: the person decided against: such a plan is read as settled by them.
+_PERSON_REASONS = ("Skipped by user after uncertain effect.", "read-only lock kept by user")
+_PERSON_DECLINED = "the person declined "
+
+
+def _settled_before(raw: dict[str, Any]) -> str:
+    """``settled_by`` of a step saved before the field, from its reason."""
+    reason = str(raw.get("blocked_reason") or "")
+    if str(raw.get("status") or "").strip().lower() == "blocked" and (
+        reason in _PERSON_REASONS or reason.startswith(_PERSON_DECLINED)
+    ):
+        return SETTLED_BY_PERSON
+    return ""
+
+
 @dataclass
 class LedgerStep:
     text: str
@@ -163,10 +183,18 @@ class LedgerStep:
     evidence: dict[str, Any] = field(default_factory=dict)
     blocked_reason: str = ""
     pending_claim: dict[str, Any] = field(default_factory=dict)
+    #: :data:`SETTLED_BY_PERSON` when the person skipped, declined or kept it
+    #: out (:meth:`TaskLedger.settle_step`): settled, never "next" again.
+    settled_by: str = ""
 
     @property
     def title(self) -> str:
         return self.text
+
+    @property
+    def settled(self) -> bool:
+        """The person decided against this step: it is not work left to do."""
+        return self.status == "blocked" and self.settled_by == SETTLED_BY_PERSON
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -178,6 +206,7 @@ class LedgerStep:
             "opened_at_iter": int(self.opened_at_iter or 0),
             "evidence": dict(self.evidence) if isinstance(self.evidence, dict) else {},
             "blocked_reason": str(self.blocked_reason or ""),
+            "settled_by": str(self.settled_by or ""),
             "result": self.result,
         }
         if self.pending_claim:
@@ -204,6 +233,7 @@ class LedgerStep:
             evidence=dict(ev) if isinstance(ev, dict) else {},
             blocked_reason=str(raw.get("blocked_reason") or ""),
             pending_claim=dict(claim) if isinstance(claim, dict) else {},
+            settled_by=(str(raw.get("settled_by") or "") if "settled_by" in raw else _settled_before(raw)),
         )
 
 
@@ -316,6 +346,37 @@ class TaskLedger:
         if action:
             self.next_action = action[:400]
             self.touch()
+
+    def settle_step(self, step: LedgerStep, reason: str) -> None:
+        """The person skipped, declined or kept out *step*: blocked and
+        settled by them (:attr:`LedgerStep.settled`). A "continue" never
+        goes on with it (:meth:`continuation_step`)."""
+        step.status = "blocked"
+        step.blocked_reason = str(reason or "")[:240]
+        step.settled_by = SETTLED_BY_PERSON
+        step.pending_claim = {}
+        self.touch()
+
+    def continuation_step(self) -> LedgerStep | None:
+        """The step a "continue" goes on with, by its status, never by the
+        declared next action's words (a model's "Now I'll email Bob" can name
+        a step the person declined in other words): the running step, else
+        the first pending one, else the first blocked one the person did not
+        settle. None when nothing is left."""
+        for wanted in ("running", "pending"):
+            step = next((s for s in self.steps if s.status == wanted), None)
+            if step is not None:
+                return step
+        return next((s for s in self.steps if s.status == "blocked" and not s.settled), None)
+
+    def next_open_action(self) -> str:
+        """What a "continue" binds to: the title of :meth:`continuation_step`
+        for a plan with steps ("" when nothing is left); the declared next
+        action for a record with none."""
+        if self.task_id and self.steps:
+            step = self.continuation_step()
+            return step.text[:400] if step is not None else ""
+        return self.next_action
 
     def mark_step(self, index: int, status: str, result: str = "") -> None:
         if 0 <= index < len(self.steps):
@@ -682,8 +743,12 @@ class TaskLedgerStore:
             finally:
                 conn.close()
 
-    def save(self, ledger: TaskLedger) -> bool:
+    def save(self, ledger: TaskLedger, *, unless: Callable[[], bool] | None = None) -> bool:
         """Write *ledger*'s whole row; False when nothing was written.
+
+        *unless*: asked inside the write transaction, before the write; when
+        it says False nothing is written (the start pass parks a task only
+        while no turn has started on it: ``task_liveness.watching``).
 
         A copy read from the store is written back only while its row is as
         it was read: the same ``stop_gen``, not forgotten, and not stopped
@@ -717,6 +782,10 @@ class TaskLedgerStore:
                     "WHERE thread_id = ?",
                     (tid,),
                 ).fetchone()
+                if unless is not None and not unless():
+                    conn.rollback()
+                    logger.info("[task-ledger] thread %s was not written: a turn started on it meanwhile", tid)
+                    return False
                 if ledger._read_stop_gen is not None and _moved_since_read(ledger, stored):
                     conn.rollback()
                     logger.info(
@@ -1516,6 +1585,8 @@ def format_ledger_block(ledger: TaskLedger, *, binding: str = "") -> str:
             for s in ledger.steps[:MAX_STEPS]:
                 mark = {"done": "x", "running": ">", "blocked": "-", "failed": "!"}.get(s.status, " ")
                 suffix = f" [blocked: {s.blocked_reason}]" if s.status == "blocked" and s.blocked_reason else ""
+                if s.settled:
+                    suffix = f" [settled by the person: {s.blocked_reason or 'skipped'}; do not redo it]"
                 lines.append(f"  [{mark}] {s.id} ({s.kind}): {s.text[:140]}{suffix}")
     else:
         if ledger.goal:
@@ -1526,8 +1597,9 @@ def format_ledger_block(ledger: TaskLedger, *, binding: str = "") -> str:
             for i, s in enumerate(ledger.steps[-6:], start=max(0, len(ledger.steps) - 6)):
                 mark = {"done": "x", "running": ">", "failed": "!"}.get(s.status, " ")
                 lines.append(f"  [{mark}] {s.text[:140]}")
-    if ledger.next_action:
-        lines.append(f"NEXT STEP (declared): {ledger.next_action}")
+    next_action = ledger.next_open_action()
+    if next_action:
+        lines.append(f"NEXT STEP (declared): {next_action}")
     for f in ledger.findings[-5:]:
         lines.append(f"  finding: {f[:160]}")
     if binding:
@@ -1577,11 +1649,14 @@ def resolve_continuation(
                 "the next pipeline steps."
             ),
         }
-    if ledger.next_action:
+    # Never a step the person skipped or declined: "continue" goes on with
+    # what is left, and never reopens their decision.
+    next_action = ledger.next_open_action()
+    if next_action:
         return {
             "mode": "bound",
-            "binding": f'"{ledger.next_action}"',
-            "next_action": ledger.next_action,
+            "binding": f'"{next_action}"',
+            "next_action": next_action,
         }
     # Continuation with no declared target: structural clarify. The goal,
     # if present, shapes the question; the supervisor locks tools off so

@@ -1506,3 +1506,130 @@ def test_control_a_handover_that_asks_nothing_moves_it(world, monkeypatch, frm, 
 
     _during_the_copy(monkeypatch, removed)
     w.moved("reem", i[frm], session, i[to])  # the fault
+
+
+# ── review 6, L6: an unanswered unknown outcome stays with its chat ─────────
+
+
+def _fork_it(w: World, space: str, thread: str) -> Any:
+    """Fork the chat's step, as the Time Travel routes do."""
+    from types import SimpleNamespace as _NS
+
+    from kazma_ui import thread_rewind
+
+    async def read() -> Any:
+        return await w.held["graph"].aget_state(tt.config(thread))
+
+    state = dict(w.run(space, "reem", read).values)
+    record = _NS(truncated=False, turn_index=1, seq=1, get_state=lambda: state,
+                 timestamp="2026-12-17T09:00:00+00:00")
+
+    async def fork() -> Any:
+        try:
+            return await thread_rewind.fork_thread(w.held["graph"], thread, "step", actor="reem", surface="web",
+                                                   recorder=_NS(get=lambda *a, **k: record))
+        except thread_rewind.RewindRefused as refused:
+            return refused
+
+    return w.run(space, "reem", fork)
+
+
+def test_review6_l6_a_chat_whose_outside_action_has_an_unknown_outcome_is_not_moved_or_forked(world) -> None:
+    """The review-6 finding L6: a move (a new thread elsewhere) or a fork (a
+    new chat) left the receipts that ask before the tool runs again behind,
+    so the same send ran in the copy unasked. Refused with ``effect_unknown``
+    until its card is answered; control: answered, both go ahead."""
+    from kazma_core import paths
+    from kazma_core.agent import effect_journal as journal
+    from kazma_ui import thread_rewind
+
+    w, i = world, world.ids
+    session, thread = w.chat("reem", i["mine"], mark="sent")
+    w.turn("reem", i["mine"], thread, "question sent")
+    receipts = journal._EffectJournal(paths.tool_effects_db())
+    receipts.begin("cut", "h", thread, "email_send", space=i["mine"],
+                   fence=journal.Fence(turn_at="one", process="a-process-gone"), outside=True)  # started: unknown
+    refused = w.move("reem", i["mine"], session, i["family"])
+    assert refused.status_code == 409 and refused.json()["error"] == "effect_unknown", refused.text
+    forked = _fork_it(w, i["mine"], thread)
+    assert isinstance(forked, thread_rewind.RewindRefused) and forked.code == "effect_unknown"
+    assert threads.record_of(thread).space_id == i["mine"]
+    # Answered on its card ("It went out"): the guard is settled, and the chat may go.
+    assert receipts.record_answer(thread, i["mine"], ["cut"], "the-call", "went_out", i["reem"]) == 1
+    assert not isinstance(_fork_it(w, i["mine"], thread), thread_rewind.RewindRefused)
+    assert w.move("reem", i["mine"], session, i["family"]).status_code == 200
+
+
+def _cut_send(thread: str, space: str, person: str) -> None:
+    """A send of *person* in the chat *thread* whose outcome is unknown (a
+    restart cut it)."""
+    from kazma_core import paths
+    from kazma_core.agent import effect_journal as journal
+
+    journal._EffectJournal(paths.tool_effects_db()).begin(
+        f"cut-{thread}", "h", thread, "email_send", space=space, outside=True,
+        fence=journal.Fence(turn_at="one", process="a-process-gone", person=person))
+
+
+def _outcomes(w: World, who: str, space: str, thread: str) -> Any:
+    return w.call(who, "GET", f"/api/chat/threads/{thread}/unknown-outcomes", space=space)
+
+
+def _settle(w: World, who: str, space: str, thread: str, receipts: list[str], answer: str) -> Any:
+    return w.call(who, "POST", f"/api/chat/threads/{thread}/unknown-outcomes", space=space,
+                  json={"receipts": receipts, "answer": answer})
+
+
+def test_review7_r7_2_the_refusal_s_settle_card_lets_the_chat_move_and_fork(world) -> None:
+    """The review-7 finding R7-2: the refusal said "ask for it again in this
+    chat and answer its card", and offered no card of its own. Now the move
+    and fork refusals offer the settle card, bound to exactly the receipts it
+    shows: "Skip" (seen and decided) or "It went out" lets the chat go."""
+    from kazma_ui import thread_rewind
+
+    w, i = world, world.ids
+    session, thread = w.chat("reem", i["mine"], mark="settle")
+    w.turn("reem", i["mine"], thread, "question settle")
+    _cut_send(thread, i["mine"], i["reem"])
+    assert w.move("reem", i["mine"], session, i["family"]).json()["error"] == "effect_unknown"
+    card = _outcomes(w, "reem", i["mine"], thread)
+    assert card.status_code == 200, card.text
+    [item] = card.json()["items"]
+    assert item["tool"] == "email_send" and item["may_answer"] and card.json()["answers"] == ["went_out", "skip"]
+    assert _outcomes(w, "omar", i["omars"], thread).status_code == 404  # another space's chat: none
+    assert _settle(w, "omar", i["omars"], thread, [item["receipt"]], "skip").status_code == 404
+    bad = _settle(w, "reem", i["mine"], thread, [item["receipt"]], "again")  # no call waits: nothing to send
+    assert bad.status_code == 400 and bad.json()["error"] == "not_an_answer"
+    assert isinstance(_fork_it(w, i["mine"], thread), thread_rewind.RewindRefused)
+    done = _settle(w, "reem", i["mine"], thread, [item["receipt"]], "skip")
+    assert done.status_code == 200 and done.json() == {"ok": True, "settled": 1}, done.text
+    assert _outcomes(w, "reem", i["mine"], thread).json()["items"] == []
+    again = _settle(w, "reem", i["mine"], thread, [item["receipt"]], "skip")
+    assert again.status_code == 409 and again.json()["error"] == "gone"
+    assert not isinstance(_fork_it(w, i["mine"], thread), thread_rewind.RewindRefused)
+    assert w.move("reem", i["mine"], session, i["family"]).status_code == 200
+
+
+def test_review7_r7_2_another_member_is_shown_the_card_and_may_not_answer_it(world) -> None:
+    w, i = world, world.ids
+    _session, thread = w.chat("reem", i["family"], mark="shared settle")
+    _cut_send(thread, i["family"], i["reem"])
+    seen = _outcomes(w, "omar", i["family"], thread)
+    assert seen.status_code == 200, seen.text
+    [item] = seen.json()["items"]
+    assert item["may_answer"] is False and item["answered_by_names"]  # who may: Reem, the space's owner
+    refused = _settle(w, "omar", i["family"], thread, [item["receipt"]], "went_out")
+    assert refused.status_code == 403 and refused.json()["error"] == "not_yours"
+    assert [x["receipt"] for x in _outcomes(w, "reem", i["family"], thread).json()["items"]] == [item["receipt"]]
+    assert _settle(w, "reem", i["family"], thread, [item["receipt"]], "went_out").status_code == 200
+
+
+def test_review6_l6_a_receipts_store_that_cannot_be_read_refuses_the_move(world, monkeypatch) -> None:
+    from kazma_core.agent import effect_journal as journal
+
+    w, i = world, world.ids
+    session, thread = w.chat("reem", i["mine"], mark="unread")
+    w.turn("reem", i["mine"], thread, "question unread")
+    monkeypatch.setattr(journal, "unanswered_unknown", fails(sqlite3.OperationalError("locked")))
+    refused = w.move("reem", i["mine"], session, i["family"])
+    assert refused.status_code == 503 and refused.json()["error"] == "effect_unknown", refused.text

@@ -11,7 +11,10 @@ user who added a key started with a model nobody answers. Kazma's price list
   with the reason; ``scripts/model_prices.py check`` lists the ones that stop
   within 90 days;
 * no product file offers, as a fallback or an example to copy, a model its
-  maker shut down;
+  maker shut down -- a chat model, or one that draws, speaks or transcribes
+  (DALL-E 3 drew every paid image until 17 December 2026, seven months after
+  OpenAI shut it down); the image, speech and transcription models Kazma
+  sends are in the list and served;
 * the rules that read a model's name know today's names: a model that sees
   images is never called blind.
 
@@ -144,14 +147,31 @@ KNOWS_OLD_NAMES = {
     "kazma-core/kazma_core/config_defaults.py": "values kazma.yaml shipped before",
     "kazma-core/kazma_core/anthropic_llm.py": "the output limits of old Claude models",
     "kazma-core/kazma_core/vision_capability.py": "which names see images, old ones too",
+    "kazma-core/kazma_core/models/modality.py": "which names speak or transcribe, old ones too",
+    "kazma-core/kazma_core/council/prompts.py": "the names a seat's family is hidden by in the others' words, "
+                                                "old ones too (o3): a model still writes them",
+    "kazma-core/kazma_core/council/spend.py": "the thinking a retired reasoner billed outside its output limit: "
+                                              "a seat still named so is held for it, so the cap holds",
 }
-_PLACEHOLDER = re.compile(r"""placeholder=["']([^"']*)["']""")
+#: A stopped model one file may still name, and why: it sends it only while
+#: the model is served (the test of each says so).
+USED_UNTIL_ITS_LAST_DAY = {
+    ("kazma-core/kazma_core/voice/tts.py", "tts-1"): (
+        "OpenAI's speech model: from its last day the OpenAI voice is not offered and a saved one is read by "
+        "another provider (test_on_the_speech_models_last_day_kazma_neither_offers_nor_sends_it)"),
+}
+_PLACEHOLDER = re.compile(r"""(?:placeholder|value)=["']([^"']*)["']""")
+#: A script's comments, and its quoted strings (Settings -> Voice listed
+#: ``whisper-1`` in one until 17 December 2026; the gate read no script).
+_JS_COMMENT = re.compile(r"/\*.*?\*/|(?<![:\\'\"])//[^\n]*", re.S)
+_JS_STRING = re.compile(r"""'((?:\\.|[^'\\\n])*)'|"((?:\\.|[^"\\\n])*)"|`((?:\\.|[^`\\])*)`""")
 
 
-def _stopped_names() -> set[str]:
-    """The ids no provider in the list serves any more."""
-    served = {row["model"].lower() for row in SHIPPED_PRICES if not has_stopped(row)}
-    return {row["model"].lower() for row in SHIPPED_PRICES if has_stopped(row)} - served
+def _stopped_names(day: str = "") -> set[str]:
+    """The ids no provider in the list serves any more (on *day*, today by
+    default)."""
+    served = {row["model"].lower() for row in SHIPPED_PRICES if not has_stopped(row, day)}
+    return {row["model"].lower() for row in SHIPPED_PRICES if has_stopped(row, day)} - served
 
 
 def _offers(path: str, text: str, stopped: set[str]) -> list[str]:
@@ -164,10 +184,15 @@ def _offers(path: str, text: str, stopped: set[str]) -> list[str]:
         for node in ast.walk(tree):
             if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docs:
                 words += re.split(r"[\s,;()\"'`:/]+", node.value) if len(node.value) < 4000 else []
+    if path.endswith(".js"):
+        for found in _JS_STRING.finditer(_JS_COMMENT.sub("", text)):
+            value = next(g for g in found.groups() if g is not None)
+            words += re.split(r"[\s,;()\"'`:/]+", value) if len(value) < 4000 else []
     for value in _PLACEHOLDER.findall(text):
         words += re.split(r"[\s,;]+", value)
     if path.endswith((".yaml", ".example", ".toml")):
-        words += re.split(r"[\s=,\"']+", text)
+        # Its values, not its comments.
+        words += re.split(r"[\s=,\"']+", re.sub(r"(^|\s)#.*", r"\1", text, flags=re.M))
     return sorted({w for w in (w.strip(".").lower() for w in words) if w in stopped})
 
 
@@ -180,9 +205,9 @@ def _product_files() -> list[str]:
 
 def test_no_product_file_offers_a_model_its_maker_shut_down():
     stopped = _stopped_names()
-    assert {"gpt-5-mini", "deepseek-chat", "claude-sonnet-4"} <= stopped
-    found = {p: names for p in _product_files()
-             if p not in KNOWS_OLD_NAMES and (names := _offers(p, (ROOT / p).read_text(encoding="utf-8"), stopped))}
+    assert {"gpt-5-mini", "deepseek-chat", "claude-sonnet-4", "dall-e-3", "dall-e-2", "gpt-image-1"} <= stopped
+    found = {p: names for p in _product_files() if p not in KNOWS_OLD_NAMES and (names := [
+        n for n in _offers(p, (ROOT / p).read_text(encoding="utf-8"), stopped) if (p, n) not in USED_UNTIL_ITS_LAST_DAY])}
     assert found == {}, "name a model that is served (kazma_core.providers.default_model_for), or say why not"
 
 
@@ -192,7 +217,102 @@ def test_control_a_planted_offer_is_found():
     assert _offers("a.py", 'x = "Add one (e.g. gpt-5-mini, or Gemini)."\n', stopped) == ["gpt-5-mini"]
     assert _offers("a.html", '<input placeholder="gpt-5-mini, gpt-5">', stopped) == ["gpt-5-mini"]
     assert _offers("kazma.yaml", "llm:\n  model: deepseek-chat\n", stopped) == ["deepseek-chat"]
+    assert _offers("kazma.yaml", "# a stale gpt-5-mini entry\nllm:\n  model: x  # not deepseek-chat\n", stopped) == []
     assert _offers("a.py", '"""It was deepseek-chat."""\n# gpt-5-mini\nx = "gpt-5-mini-tts"\n', stopped) == []
+
+
+def test_control_a_script_listing_a_stopped_model_is_found():
+    """Settings -> Voice's list of OpenAI transcription models before
+    17 December 2026, on the day ``whisper-1`` stops; a comment naming it is
+    no offer."""
+    old = ("        _sttFallbackModels(provider) {\n            var map = {\n"
+           "                openai: [{ id: 'whisper-1', label: 'whisper-1' }],\n            };\n")
+    stopped = _stopped_names("2027-02-26")
+    assert _offers("kazma-ui/kazma_ui/static/js/settings_integrations.js", old, stopped) == ["whisper-1"]
+    assert _offers("a.js", "// whisper-1 stopped\n/* tts-1 too */\nvar x = 'https://x/y';\n", stopped) == []
+    assert _offers("a.html", '<option value="whisper-1">', stopped) == ["whisper-1"]
+
+
+def test_control_the_paid_image_option_as_it_was_is_found():
+    """The OpenAI image backend before 17 December 2026."""
+    old = 'class DallEBackend:\n    def __init__(self, api_key=None, model: str = "dall-e-3") -> None:\n        pass\n'
+    assert _offers("kazma-core/kazma_core/tools/image_backends/dall_e.py", old, _stopped_names()) == ["dall-e-3"]
+
+
+# ── the models outside chat ─────────────────────────────────────────────
+
+
+def _sent_outside_chat() -> dict[str, str]:
+    """The model each OpenAI endpoint outside chat is sent, by what it does."""
+    from kazma_core.tools.image_backends import dall_e
+    from kazma_core.voice import stt, tts
+
+    return {"draws": dall_e.MODEL, "transcribes": stt.OPENAI_STT_MODEL, "speaks": tts.OPENAI_TTS_MODEL}
+
+
+def _sent_but_stopped() -> list[str]:
+    """The models Kazma sends outside chat that their maker stopped, except
+    one whose provider is no longer offered (OpenAI's voice from the last day
+    of ``tts-1``: another provider reads)."""
+    from kazma_core.voice.tts import list_tts_providers
+
+    out = []
+    for does, model in _sent_outside_chat().items():
+        facts = model_details._catalog("openai", model)
+        if not facts:
+            out.append(f"{model} ({does}) is not in the price list")
+        elif has_stopped(facts) and not (does == "speaks" and "openai" not in list_tts_providers()):
+            out.append(f"{model} ({does}) is no longer served")
+    return out
+
+
+def test_the_image_speech_and_transcription_models_kazma_sends_are_served():
+    assert _sent_but_stopped() == []
+
+
+def test_on_the_speech_models_last_day_kazma_neither_offers_nor_sends_it(monkeypatch):
+    """OpenAI stops ``tts-1`` on 2027-01-06 and names only a Realtime model
+    after it: the OpenAI voice is no longer offered (its replies are read by
+    another provider, ``tests/test_media_models.py``), and the gates pass."""
+    from kazma_core import model_prices
+    from kazma_core.voice.tts import list_tts_providers
+
+    monkeypatch.setattr(model_prices, "_today", lambda: "2027-01-06")
+    assert "openai" not in list_tts_providers() and _sent_but_stopped() == []
+    text = (ROOT / "kazma-core/kazma_core/voice/tts.py").read_text(encoding="utf-8")
+    assert [n for n in _offers("kazma-core/kazma_core/voice/tts.py", text, _stopped_names())
+            if ("kazma-core/kazma_core/voice/tts.py", n) not in USED_UNTIL_ITS_LAST_DAY] == []
+
+
+def test_control_a_stopped_model_still_offered_is_caught(monkeypatch):
+    """The same day, with the OpenAI voice still offered: caught."""
+    from kazma_core import model_prices
+    from kazma_core.voice import tts
+
+    monkeypatch.setattr(model_prices, "_today", lambda: "2027-01-06")
+    monkeypatch.setattr(tts, "stopped_tts_providers", frozenset)
+    assert _sent_but_stopped() == ["tts-1 (speaks) is no longer served"]
+
+
+def test_control_the_gate_finds_the_speech_model_on_its_last_day():
+    """``tts-1`` stops on 2027-01-06: the gate names it in tts.py from that
+    day, and not the day before."""
+    text = (ROOT / "kazma-core/kazma_core/voice/tts.py").read_text(encoding="utf-8")
+    assert _offers("kazma-core/kazma_core/voice/tts.py", text, _stopped_names("2027-01-05")) == []
+    assert "tts-1" in _offers("kazma-core/kazma_core/voice/tts.py", text, _stopped_names("2027-01-06"))
+    assert has_stopped(model_details._catalog("openai", "whisper-1"), "2027-02-26")
+
+
+#: The context window each Cloudflare default's model page gives (read
+#: 2026-12-17): the list holds no context, and a model that cannot hold
+#: Kazma's prompt with a chat's history answers nothing useful.
+CLOUDFLARE_CONTEXT = {"@cf/meta/llama-3.3-70b-instruct-fp8-fast": 24_000, "@cf/google/gemma-4-26b-a4b-it": 256_000}
+
+
+def test_cloudflares_default_holds_a_long_chat():
+    assert CLOUDFLARE_CONTEXT[default_model_for("cloudflare")] >= 128_000
+    # Control: the default before 17 December 2026.
+    assert CLOUDFLARE_CONTEXT["@cf/meta/llama-3.3-70b-instruct-fp8-fast"] < 128_000
 
 
 # ── the rules that read names ───────────────────────────────────────────

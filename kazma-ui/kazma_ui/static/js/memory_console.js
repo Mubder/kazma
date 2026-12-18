@@ -76,7 +76,7 @@
   function _errText(key, fallback, d) {
     var code = d && (d.code || d.error);
     if (code && _ERR[code]) return _mt(_ERR[code][0], _ERR[code][1]);
-    return (d && (d.error || d.detail)) || _mt(key, fallback);
+    return window.kazmaErrorText(d, _mt(key, fallback));
   }
   // A value from the data shown as a label (an entity type, a predicate
   // type): the catalog's name for it, else the value itself, marked as
@@ -654,7 +654,7 @@
               } else {
                 const detail = res.detail === 'not_a_memory_backup'
                   ? _mt('memory.page.restore_not_memory', 'That file is not a backup of memory, so nothing was restored.')
-                  : _mt('memory.console.restoration_error', 'Restoration error: {error}', { error: res.detail || ('HTTP ' + r.status) });
+                  : _mt('memory.console.restoration_error', 'Restoration error: {error}', { error: window.kazmaErrorText(res, 'HTTP ' + r.status) });
                 window.kazmaAlert({ title: _mt('memory.console.error', 'Error'), message: detail, variant: 'btn-danger' });
               }
             } catch (e) {
@@ -704,7 +704,7 @@
       } else {
         const why = res.detail === 'nothing_backed_up'
           ? _mt('memory.page.backup_nothing', 'Nothing was backed up.')
-          : I18N.backupFailed + ': ' + (res.detail || ('HTTP ' + resp.status));
+          : I18N.backupFailed + ': ' + window.kazmaErrorText(res, 'HTTP ' + resp.status);
         window.kazmaAlert({ title: _mt('memory.console.error', 'Error'), message: why, variant: 'btn-danger' });
       }
     } catch (e) {
@@ -734,7 +734,7 @@
         const lines = Object.keys(res.details).map((k) => '• ' + res.details[k]);
         window.kazmaAlert({ title: _mt('memory.console.error', 'Error'), message: _mt('memory.page.optimize_partial', 'Not every database could be compacted:') + '\n' + lines.join('\n'), variant: 'btn-danger' });
       } else {
-        window.kazmaAlert({ title: _mt('memory.console.error', 'Error'), message: I18N.optimizeFailed + ': ' + (res.detail || ('HTTP ' + resp.status)), variant: 'btn-danger' });
+        window.kazmaAlert({ title: _mt('memory.console.error', 'Error'), message: I18N.optimizeFailed + ': ' + window.kazmaErrorText(res, 'HTTP ' + resp.status), variant: 'btn-danger' });
       }
     } catch (e) {
       window.kazmaAlert({ title: _mt('memory.console.error', 'Error'), message: I18N.optimizeFailed + ': ' + e, variant: 'btn-danger' });
@@ -780,7 +780,7 @@
                 : _mt('memory.console.auto_maintain_off', '\n\nAuto-maintenance is OFF — run manually here.')),
           });
         } else {
-          window.kazmaAlert({ title: _mt('memory.console.error', 'Error'), message: _mt('memory.console.cleanup_failed', 'Cleanup failed: {error}', { error: res.detail || _mt('memory.console.unknown_error', 'unknown error') }), variant: 'btn-danger' });
+          window.kazmaAlert({ title: _mt('memory.console.error', 'Error'), message: _mt('memory.console.cleanup_failed', 'Cleanup failed: {error}', { error: window.kazmaErrorText(res, _mt('memory.console.unknown_error', 'unknown error')) }), variant: 'btn-danger' });
         }
       } catch (e) {
         window.kazmaAlert({ title: _mt('memory.console.error', 'Error'), message: _mt('memory.console.cleanup_failed', 'Cleanup failed: {error}', { error: e }), variant: 'btn-danger' });
@@ -1246,7 +1246,7 @@
       if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
       const r = await fetch('/api/memory/v2/queue/clear-failed', { method: 'POST' });
       const d = await r.json();
-      if (window.showToast) window.showToast(d.ok ? window.kazmaCount('memory.console.cleared_failed', d.deleted || 0) : (d.error || d.detail || _mt('memory.console.failed', 'Failed')), d.ok ? 'success' : 'error');
+      if (window.showToast) window.showToast(d.ok ? window.kazmaCount('memory.console.cleared_failed', d.deleted || 0) : window.kazmaErrorText(d, _mt('memory.console.failed', 'Failed')), d.ok ? 'success' : 'error');
       loadV2Queue();
       pollV2Health();
     } catch (e) {
@@ -1404,7 +1404,7 @@
       if (!out) return;
       if (!resp.ok) {
         // 403: the benchmark is the install's, admins only.
-        out.textContent = data.detail || data.error || _mt('memory.console.eval_failed_http', 'Eval failed: HTTP {status}', { status: resp.status });
+        out.textContent = window.kazmaErrorText(data, _mt('memory.console.eval_failed_http', 'Eval failed: HTTP {status}', { status: resp.status }));
         return;
       }
       if (!data.ok && data.error && !data.total) {
@@ -1460,7 +1460,7 @@
       if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
       const r = await fetch('/api/memory/v2/reconsolidate', { method: 'POST' });
       const d = await r.json().catch(() => ({}));
-      if (window.showToast) window.showToast(d.ok ? _mt('memory.console.reconsol_enqueued', 'Reconsolidation enqueued') : (d.error || d.detail || _mt('memory.console.failed', 'Failed')), d.ok ? 'success' : 'error');
+      if (window.showToast) window.showToast(d.ok ? _mt('memory.console.reconsol_enqueued', 'Reconsolidation enqueued') : window.kazmaErrorText(d, _mt('memory.console.failed', 'Failed')), d.ok ? 'success' : 'error');
       loadV2Queue();
     } catch (e) {
       if (window.showToast) window.showToast(_mt('memory.console.failed', 'Failed'), 'error');

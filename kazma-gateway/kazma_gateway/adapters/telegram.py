@@ -48,7 +48,7 @@ from kazma_gateway.gateway import (
     RateLimiter,
 )
 from kazma_gateway.adapters.telegram_receive import TELEGRAM_REASONS, message_of, update_kind, where_of
-from kazma_gateway.receive_log import ReceiveLog
+from kazma_gateway.receive_log import ReceiveLog, logged_text
 from kazma_gateway.sender_rule import LINK_CODE, SenderGate
 from kazma_core.http_tls import shared_ssl_context
 
@@ -722,10 +722,10 @@ class TelegramAdapter(SenderGate, BaseAdapter):
                 queue.put_nowait(msg)
                 self._receive.note_passed_on(msg_key)
                 logger.info(
-                    "[telegram] Enqueued from %s (chat=%d): %.80s",
+                    "[telegram] Enqueued from %s (chat=%d): %s",
                     msg.context_metadata.get("username", "?"),
                     msg.context_metadata.get("chat_id", 0),
-                    msg.text,
+                    logged_text(msg.text),
                 )
                 # Fire 👀 reaction on the user's message
                 if msg.context_metadata.get("message_id"):
@@ -911,7 +911,28 @@ class TelegramAdapter(SenderGate, BaseAdapter):
             self._note_drop("duplicate", message)
             return None
         caption = (message.get("caption") or "").strip()
+        from kazma_gateway.forwarded import telegram_forward_origin
+        from kazma_gateway.guide_command import help_as_typed
+
+        if help_as_typed(message.get("text") or caption, forwarded=telegram_forward_origin(message) is not None):
+            # A typed Help request: its words alone, its file or voice note
+            # never read (guide_command.help_as_typed).
+            msg = self._parse_update(update)
+            if msg is None:
+                self._note_drop("unsupported", message)
+            return msg
         if self.detect_voice_message(message):
+            # The sender's "Images and voice" first (People): with it off
+            # nothing is downloaded or transcribed, they are told once, and
+            # the note is not handed on (voice_helpers.voice_refusal).
+            from kazma_gateway.adapters.voice_helpers import VOICE_OFF, tell_voice_off, voice_refused
+
+            words = await voice_refused("telegram", (message.get("from") or {}).get("id"), caption)
+            if words:
+                self._note_drop(VOICE_OFF, message)
+                await tell_voice_off(self, f"telegram:{(message.get('chat') or {}).get('id')}",
+                                     {**message_metadata(update, message), "parse_mode": ""}, words)
+                return None
             transcript = await self._handle_voice_message(message)
             if transcript is not None:
                 meta = message_metadata(update, message)
@@ -1645,9 +1666,9 @@ class TelegramAdapter(SenderGate, BaseAdapter):
             try:
                 self._queue.put_nowait(msg)
                 logger.info(
-                    "[telegram] Callback enqueued from %s: %.80s",
+                    "[telegram] Callback enqueued from %s: %s",
                     username,
-                    text,
+                    logged_text(text),
                 )
             except asyncio.QueueFull:
                 logger.warning(

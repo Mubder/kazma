@@ -32,6 +32,7 @@ import httpx
 
 from kazma_core.background import spawn_background
 from kazma_gateway.adapters.discord_receive import DiscordReceiveLog
+from kazma_gateway.receive_log import logged_text
 from kazma_gateway.sender_rule import LINK_CODE, SenderGate
 from kazma_gateway.gateway import (
     Attachment,
@@ -561,7 +562,22 @@ class DiscordAdapter(SenderGate, BaseAdapter):
         raw = {"id": meta.get("message_id"), "author": {"id": meta.get("user_id")},
                "channel_id": meta.get("channel_id"), "guild_id": meta.get("guild_id")}
         try:
-            msg = await self._maybe_transcribe_audio(msg)
+            from kazma_gateway.guide_command import help_as_typed
+
+            if help_as_typed(msg.text):
+                msg.attachments = []  # Help reads its words alone: nothing fetched or transcribed
+            else:
+                msg = await self._maybe_transcribe_audio(msg)
+            from kazma_gateway.adapters.voice_helpers import VOICE_OFF, tell_voice_off
+
+            words = msg.context_metadata.get(VOICE_OFF)
+            if words:
+                # Their "Images and voice" is off (People): not transcribed,
+                # told once, not handed on.
+                self._note_drop(VOICE_OFF, raw)
+                where = meta.get("discord_thread_id") or meta.get("channel_id")
+                await tell_voice_off(self, f"discord:{where}", msg.context_metadata, words)
+                return
             try:
                 # The record's id for it, so a message the gateway leaves (its
                 # flood guard) is recorded under the same id.
@@ -569,10 +585,10 @@ class DiscordAdapter(SenderGate, BaseAdapter):
                 queue.put_nowait(msg)
                 self._receive.note_passed_on(meta.get("message_id"))
                 logger.info(
-                    "[discord] Enqueued from %s (ch=%s): %.80s",
+                    "[discord] Enqueued from %s (ch=%s): %s",
                     msg.context_metadata.get("username", "?"),
                     msg.context_metadata.get("channel_id", "?"),
-                    msg.text,
+                    logged_text(msg.text),
                 )
             except asyncio.QueueFull:
                 self._note_drop("queue_full", raw)
@@ -1026,11 +1042,13 @@ class DiscordAdapter(SenderGate, BaseAdapter):
             # Voice reply: if the inbound turn was transcribed audio and TTS
             # is enabled, synthesize the text and send it back as audio.
             if outbound.context_metadata.get("voice_transcribed") and outbound.text:
-                spawn_background(self._send_voice_reply(channel_id, outbound.text), name="discord-voice-reply")
+                spawn_background(self._send_voice_reply(channel_id, outbound.text, outbound.context_metadata),
+                                 name="discord-voice-reply")
         return all_sent
 
-    async def _send_voice_reply(self, channel_id: str, text: str) -> bool:
-        """Synthesize *text* and upload it as an audio attachment (TG-depth path)."""
+    async def _send_voice_reply(self, channel_id: str, text: str, context_metadata: dict[str, Any]) -> bool:
+        """Synthesize *text* and upload it as an audio attachment (TG-depth path),
+        when the reply's turn may be spoken (``voice_helpers.should_send_tts_reply``)."""
         if not self._http:
             return False
         from kazma_gateway.adapters.discord_stt import send_voice_reply
@@ -1040,6 +1058,7 @@ class DiscordAdapter(SenderGate, BaseAdapter):
             channel_id=channel_id,
             text=text,
             rate_limiter=self._rate_limiter,
+            context_metadata=context_metadata,
         )
 
     async def _maybe_transcribe_audio(self, msg: IncomingMessage) -> IncomingMessage:

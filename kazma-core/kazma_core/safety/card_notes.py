@@ -16,6 +16,12 @@ Notes (2026-11-11):
   file, a forward the user shared before), so every call with an effect asks,
   YOLO included (``safety.outside_text_fetch.memory_taint_asks``, the memory
   poisoning fix, 2026-12-01).
+* ``already_done`` / ``repeat_unknown`` -- an action outside Kazma to the
+  same place was already done in this chat, or tried with an outcome nobody
+  knows: when, which tool, where -- never what it returned. Kazma never
+  decides whether the call repeats it; the card asks
+  (``agent.effect_journal.repeat_of``, 2026-12). ``note_where`` words the
+  place.
 * ``git_programs`` -- the repository configures programs git runs for this
   command: hooks, filter and diff drivers, an ssh command, a pager
   (``safety.git_repo_programs``).
@@ -43,7 +49,7 @@ __all__ = ["NOTE_TEXT", "card_fields", "card_language", "forget_card_fits", "for
 NOTE_TEXT: dict[str, dict[str, str]] = {
     "outside_fetch": {
         "en": "This address came from text Kazma read, not from you or a search result: {host}",
-        "ar": "هذا العنوان جاء من نص قرأه كاظمه، لا منك ولا من نتيجة بحث: {host}",
+        "ar": "هذا العنوان جاء من نص قرأته كاظمه، لا منك ولا من نتيجة بحث: {host}",
     },
     "outside_memory": {
         "en": "Kazma's memory in this turn quotes a page, a file or a forwarded message you shared before, so every action asks you first.",
@@ -56,6 +62,19 @@ NOTE_TEXT: dict[str, dict[str, str]] = {
     "readd_deletes": {
         "en": "You asked to re-add or schedule posts; this deletes published ones.",
         "ar": "طلبت إعادة إضافة المنشورات أو جدولتها؛ هذا يحذف منشورات منشورة.",
+    },
+    "already_done": {
+        "en": "Already done at {when}: {tool}{where}. Do this one too?",
+        "ar": "تم هذا من قبل في {when}: {tool}{where}. هل تنفّذ هذا أيضًا؟",
+    },
+    "repeat_unknown": {
+        "en": "Tried at {when}: {tool}{where}, and whether it happened is unknown. Send it again, say it went "
+              "out, or skip it.",
+        "ar": "جرت محاولة في {when}: {tool}{where}، ولا يُعرف إن تمت. أرسله مرة أخرى، أو قل إنه تم إرساله، أو تخطَّه.",
+    },
+    "note_where": {
+        "en": " to {destination}",
+        "ar": " إلى {destination}",
     },
     "forget_mentions_forms": {
         "en": "Forget everything that mentions \u201c{text}\u201d. What it forgets for good: {total}. "
@@ -90,7 +109,7 @@ NOTE_TEXT: dict[str, dict[str, str]] = {
     "forget_kind_prefixed": {"en": "with a prefix", "ar": "مع سابقة"},
     "forget_kind_article": {"en": "with or without the article", "ar": "مع أل التعريف أو دونها"},
     "forget_kind_attached": {"en": "inside a handle or beside digits", "ar": "داخل معرّف أو بجانب أرقام"},
-    "forget_kind_id": {"en": "in a name or id Kazma keeps", "ar": "في اسم أو معرّف يحفظه كاظمه"},
+    "forget_kind_id": {"en": "in a name or id Kazma keeps", "ar": "في اسم أو معرّف تحفظه كاظمه"},
     "forget_kind_other_alphabet": {"en": "the name in the other alphabet", "ar": "الاسم بالحروف الأخرى"},
     "forget_forms_more": {"en": "Forms not listed here: {more}.", "ar": "صيغ لم تُذكر هنا: {more}."},
     "forget_own_only": {
@@ -106,7 +125,7 @@ NOTE_TEXT: dict[str, dict[str, str]] = {
     },
     "forget_turn_facts": {
         "en": "Each memory forgotten takes with it the facts its message taught.",
-        "ar": "كل ذكرى تُنسى تُنسى معها الحقائق التي تعلّمها كاظمه من رسالتها.",
+        "ar": "كل ذكرى تُنسى تُنسى معها الحقائق التي تعلّمتها كاظمه من رسالتها.",
     },
     "forget_examples_web": {
         "en": "Examples of each form are on this card in Kazma's web chat.",
@@ -201,6 +220,10 @@ def card_fields(card: Any) -> dict[str, Any]:
         out["jail_note"] = card["jail_note"]
     if isinstance(card.get("message_note"), str):
         out["message_note"] = card["message_note"]
+    if isinstance(card.get("effect_card"), dict):
+        # A repeat card: its answers and the receipts it asks about, so every
+        # surface draws its own buttons (``effect_journal.repeat_of``).
+        out["effect_card"] = card["effect_card"]
     return out
 
 
@@ -477,13 +500,21 @@ def _note_text(note: dict[str, Any], lang: str) -> str:
         half = _FORGET_BUDGET // 2
         return f"{_forget_lines(note, 'ar', budget=half)}\n{_forget_lines(note, 'en', budget=half)}"
     items = note.get("items") or []
-    values = {
-        "host": str(note.get("host") or ""),
-        "items": "; ".join(str(i) for i in items) if isinstance(items, list) else str(items),
-    }
+    destination = " ".join(str(note.get("destination") or "").split())
+
+    def values(each: str) -> dict[str, str]:
+        return {
+            "host": str(note.get("host") or ""),
+            "items": "; ".join(str(i) for i in items) if isinstance(items, list) else str(items),
+            "when": str(note.get("when") or ""),
+            "tool": str(note.get("tool") or ""),
+            # Where it went, when the call names it (a repeat's note).
+            "where": NOTE_TEXT["note_where"][each].format(destination=destination) if destination else "",
+        }
+
     if lang in ("ar", "en"):
-        return text[lang].format(**values)
-    return f"{text['ar'].format(**values)}\n{text['en'].format(**values)}"
+        return text[lang].format(**values(lang))
+    return f"{text['ar'].format(**values('ar'))}\n{text['en'].format(**values('en'))}"
 
 
 def note_lines(notes: Any, lang: str = "") -> list[str]:

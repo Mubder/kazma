@@ -545,10 +545,9 @@
 
             setupError(answer) {
                 const data = answer.data || {};
-                const detail = data.detail && typeof data.detail === 'object' ? data.detail : {};
-                const code = String(data.error_code || data.code || detail.code || '');
+                const code = String(data.error_code || data.code || data.detail?.code || '');
                 if (code === 'unreachable_kazma') return _k('settings.setup.err_kazma', 'Kazma did not answer. Try again.');
-                const said = data.error || detail.message || (typeof data.detail === 'string' ? data.detail : '') || ('HTTP ' + answer.status);
+                const said = window.kazmaErrorText(data, 'HTTP ' + answer.status);
                 const vars = { project: data.project || '', model: data.chat_model || data.model || '', location: data.location || '' };
                 return code ? _k('settings.provider_check.' + code, said, vars) : said;
             },
@@ -951,7 +950,7 @@
                     await root.kazmaSave('/api/providers/tidy', { method: 'POST', body: { merge: merge, remove: remove } });
                     saved = true;
                 } catch (e) {
-                    const code = e && e.body && e.body.detail && e.body.detail.code;
+                    const code = e?.body?.detail?.code;
                     showToast(_k('settings.setup.tidy_failed', 'Nothing was changed: {error}',
                         { error: code ? this.tidyWhy(code) : e.message }), 'error');
                 }

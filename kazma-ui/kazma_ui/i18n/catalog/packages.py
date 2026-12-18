@@ -106,7 +106,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Security advisories",
     },
     "packages.advisories_hint": {
-        "ar": "ما وجده الفحص اليومي ضد الحزم المثبتة. يذكر كل منها هل صدر إصدار يصلحه، وما يفعله كاظمه في الأثناء.",
+        "ar": "ما وجده الفحص اليومي ضد الحزم المثبتة. يذكر كل منها هل صدر إصدار يصلحه، وما تفعله كاظمه في الأثناء.",
         "en": "What the daily check found against the installed packages. Each says whether a fixed version is released, and what Kazma does meanwhile.",
     },
     "packages.advisory.fixed_in": {
@@ -118,11 +118,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "No fixed version released yet. Installed: {version}.",
     },
     "packages.advisory.meanwhile_through": {
-        "ar": "في الأثناء: لا يستخدم كود كاظمه نفسه {package}؛ يأتي فقط عبر {parents}. يُعلمك الفحص اليومي يوم صدور إصلاح.",
+        "ar": "في الأثناء: لا يستخدم كود كاظمه نفسها {package}؛ يأتي فقط عبر {parents}. يُعلمك الفحص اليومي يوم صدور إصلاح.",
         "en": "Meanwhile: Kazma's own code does not use {package}; it comes in only through {parents}. The daily check names the release that fixes it the day it is out.",
     },
     "packages.advisory.meanwhile_direct": {
-        "ar": "في الأثناء: يستخدم كاظمه {package} مباشرة. يُعلمك الفحص اليومي يوم صدور إصلاح.",
+        "ar": "في الأثناء: تستخدم كاظمه {package} مباشرة. يُعلمك الفحص اليومي يوم صدور إصلاح.",
         "en": "Meanwhile: Kazma uses {package} directly. The daily check names the release that fixes it the day it is out.",
     },
     "packages.advisory.meanwhile_watch": {
@@ -214,8 +214,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Document Intelligence engines",
     },
     "packages.extra.durable.desc": {
-        "ar": "إرسال السرب عبر Temporal (استئناف بعد الانهيار). يحتاج KAZMA_TEMPORAL_HOST. الافتراضي داخل العملية.",
-        "en": "Temporal-wrapped swarm dispatch (crash-resume). Needs KAZMA_TEMPORAL_HOST. Default is in-process.",
+        "ar": "تشغيل السرب عبر Temporal: لكل تشغيل هوية وسجل دائمان، والتشغيل الذي انهار يُسجَّل بنتيجة غير "
+              "معروفة ولا يُعاد تشغيله أبداً. يحتاج KAZMA_TEMPORAL_HOST. الافتراضي داخل العملية.",
+        "en": "Temporal-wrapped swarm runs: each run gets a durable identity and history, and a crashed run is "
+              "recorded as an unknown outcome, never run again. Needs KAZMA_TEMPORAL_HOST. Default is in-process.",
     },
     "packages.extra.durable.title": {
         "ar": "سرب Temporal الدائم",

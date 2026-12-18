@@ -469,7 +469,7 @@ only go down, and blocking calls are kept off the event loop by static gates.
 
 ## Origin of the name
 
-**Kazma** (كاظمة) was a coastal oasis in Kuwait, a network of freshwater wells
+**Kazma** (كاظمه) was a coastal oasis in Kuwait, a network of freshwater wells
 on the trade routes between civilizations. In 633 CE it was the site of the
 **Battle of Chains** (ذات السلاسل), where an army that had chained its ranks
 into one rigid wall lost to adaptive, decentralized manoeuvre. Kazma borrows
@@ -486,6 +486,14 @@ instead of brittle pipelines.
   or [admin@kazma.ai](mailto:admin@kazma.ai)
 - **Website:** [kazma.ai](https://kazma.ai)
 - **Pilots and partnerships:** [admin@kazma.ai](mailto:admin@kazma.ai)
+
+## Thanks
+
+People outside the team who have improved Kazma:
+
+- [Ali Zulfiqar](https://github.com/codewithfourtix): the IDE's checkpoint review keeps
+  lines that begin with `--` or `++` when it splits a change and restores one part of it
+  ([#281](https://github.com/KazmaAI/kazma/pull/281)).
 
 ## License
 

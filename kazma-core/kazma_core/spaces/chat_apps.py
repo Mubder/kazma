@@ -142,10 +142,12 @@ class ChatPlace:
     group: bool = False
 
 
-def _is_direct(platform: str, meta: dict[str, Any]) -> bool:
+def is_direct_chat(platform: str, meta: dict[str, Any]) -> bool:
     """Whether a message came in a direct chat with the bot: a Telegram
     private chat, a Discord direct message (no server), a Slack direct
-    message (a ``D`` channel), WhatsApp (always one person)."""
+    message (a ``D`` channel), WhatsApp (always one person). The chat apps'
+    one answer: where a chat works (Spaces) and where the Kazma Guide shows
+    an admin the install's checks (``kazma_gateway.guide_command``). Pure."""
     plat = (platform or "").strip().lower()
     if plat == "telegram":
         return str(meta.get("chat_type") or "private") == "private"
@@ -341,7 +343,7 @@ def chat_place(platform: str, meta: dict[str, Any], sender_id: str,
     uid = _user_of(plat, meta, sender_id)
     reg = identity.read_registry()
     account, refused = _linked_person(reg, plat, uid)
-    direct = _is_direct(plat, meta)
+    direct = is_direct_chat(plat, meta)
     if refused:
         # Queued before the link went, or the switch was turned off: the
         # adapter refuses the next one and says why. Not run, not answered.
@@ -468,12 +470,12 @@ def space_command(platform: str, meta: dict[str, Any], sender_id: str, text: str
         # Chat apps is off for them: nothing is bound, and a group ignores them.
         from kazma_core.spaces.features import chat_apps_refusal
 
-        return _say(text, chat_apps_refusal("en"), chat_apps_refusal("ar")) if _is_direct(plat, meta) else ""
+        return _say(text, chat_apps_refusal("en"), chat_apps_refusal("ar")) if is_direct_chat(plat, meta) else ""
     if not account:
         return _say(text, "Link this account to your Kazma account first (My account → Chat apps).",
                     "اربط هذا الحساب بحسابك في كاظمه أولًا (حسابي ← تطبيقات الدردشة).")
     mine = [s for s in identity.spaces_of(account) if not s.get("erasing_at")]
-    direct = _is_direct(plat, meta)
+    direct = is_direct_chat(plat, meta)
     bindings = _bindings()
 
     def pick(word: str) -> dict[str, Any] | None:

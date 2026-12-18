@@ -1262,7 +1262,7 @@ def _hook(event, args, k, c, e, f):  # type: ignore[no-untyped-def]
         raise perm_error(
             "Kazma's install guard refused " + event + ": " + why + ". Kazma's running code "
             "changes only by a deploy from the developer's own checkout.\n"
-            "رفض حارس تثبيت كاظمه " + event + ": هذا جزء من تثبيت كاظمه نفسه أو خارج ما يُسمح "
+            "رفض حارس تثبيت كاظمه " + event + ": هذا جزء من تثبيت كاظمه نفسها أو خارج ما يُسمح "
             "به هنا. لا تتغيّر شيفرة كاظمه العاملة إلا بنشرٍ من نسخة المطوّر الخاصة.")
 
 

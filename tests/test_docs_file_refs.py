@@ -72,10 +72,7 @@ NOT_REPOSITORY_FILES = {
     ".config/zed/settings.json": "Zed's settings file",
     "claude_desktop_config.json": "Claude Desktop's settings file",
     "ruleset.json": "a GitHub ruleset export",
-    "_pytest/capture.py": "pytest's own module, in a crash's stack",
     # examples
-    "my_skill.py": "an example skill",
-    "kazma-skills/manifests/my-skill/skill_manifest.yaml": "an example skill's manifest",
     "manifest.yaml": "a skill manifest's accepted name",
     "manifest.yml": "a skill manifest's accepted name",
     "ar.json": "named to say there are no such files",
@@ -86,6 +83,9 @@ NOT_REPOSITORY_FILES = {
     "src/plugins/check-internal-links.mjs": "kazma.ai's file",
     "src/plugins/remark-heading-ids.mjs": "kazma.ai's file",
     "kazma/scripts/website_sync_plan.py": "this repository's script, seen from beside it",
+    # the Guide benchmark package, a download on kazma.ai (benchmarks.md#guide-small-models)
+    "runner/summarize.py": "the Guide benchmark package's script that scores its recorded trials",
+    "results/rebuild.py": "the Guide benchmark package's script that rebuilds its tables",
 }
 
 #: A page naming a module that is gone, to say so: (page, name) -> why.
@@ -96,7 +96,6 @@ REMOVED_AND_SAID_SO = {
     ("docs/docs/guide/glossary.md", "memory/vector_store.py"): "an entry for the removed V1 memory",
     ("docs/docs/guide/skills-mcp-and-tools.md", "kazma_core/hub/api.py"): "says the hub API was removed",
     ("docs/docs/contributing/testing.md", "crawl.py"): "the deletion incident behind the import gate",
-    ("docs/KNOWN_GAPS.md", "tool_builtins.py"): "the pre-split module an old catalog generator read",
     ("docs/docs/guide/configuration.md", "kazma-security.yaml"): "says the declaration no code read was removed (2026-11-27)",
 }
 

@@ -153,9 +153,13 @@ class DocumentCapacityGuard:
         clock: Callable[[], float] = time.monotonic,
         admissions: Any = None,
         policy: DocumentPolicy | None = None,
+        library: Any = None,
     ) -> None:
         self._policy = policy or DocumentPolicy(config)
         self._jobs = jobs
+        #: The document store: a dead letter counts while its document is in
+        #: it (``dead_letters.standing_dead_letters``).
+        self._library = library
         self._storage_root = Path(storage_root)
         self._limiter = _SlidingWindowLimiter(clock=clock)
         self._admissions = admissions
@@ -305,18 +309,17 @@ class DocumentCapacityGuard:
             elif stats.non_terminal >= cfg.capacity_max_queued_jobs * 0.9:
                 degraded.append("queue_near_capacity")
             # Dead letters are counted where the Dashboard's open problem
-            # counts them (``documents.dead_letters.problem_tenant``): the
-            # page said "degraded, dead_letter_present" while the Dashboard
-            # said nothing was wrong (live, 6 Dec 2026).
-            from .dead_letters import problem_tenant
+            # counts them (``documents.dead_letters``, one rule): the page
+            # said "degraded, dead_letter_present" while the Dashboard said
+            # nothing was wrong (live, 6 Dec 2026).
+            from .dead_letters import problem_tenant, standing_dead_letters
 
             # With no space bound (the install's own health, a sweep) the
             # install's count stands.
             _shown, dead_tenant = problem_tenant()
-            if dead_tenant is None:
-                dead = stats.dead_letter
-            else:
-                dead = self._jobs.queue_stats(tenant_id=dead_tenant).dead_letter
+            _letters, dead = standing_dead_letters(
+                self._jobs, self._library, tenant_id=dead_tenant, limit=1,
+                total=stats.dead_letter if dead_tenant is None else None)
             data["queue"]["dead_letter"] = dead
             if dead > 0:
                 degraded.append("dead_letter_present")

@@ -97,6 +97,10 @@ _ADMIN_PREFIXES = (
     "/api/setup/models",
     "/api/setup/bootstrap",
     "/api/setup/check",
+    # The Kazma Guide's checks read the install (its setup, parts, programs,
+    # chat apps, database and updates): the admin's. The topics and ask
+    # routes beside it are everyone's answers (kazma_ui.guide_api).
+    "/api/guide/check",
 )
 
 # Writes that change the whole install: a credential every chat uses, the
@@ -189,6 +193,15 @@ _OWN_SETTINGS = (
 _OWN_ARRANGEMENT = (
     ("/api/nav-menu", "PUT"),
     ("/api/account/name", "PUT"),
+)
+
+#: Help (the Kazma Guide) is every signed-in role's, a viewer's too: its
+#: menu and its reviewed explanations, which read and change nothing. Its
+#: checks stay the admin's (``/api/guide/check``, :data:`_ADMIN_PREFIXES`),
+#: and the ask route runs a check for the admin only (``guide.run_checks``).
+_HELP_FOR_EVERY_ROLE = (
+    ("/api/guide/topics", "GET"),
+    ("/api/guide/ask", "POST"),
 )
 
 
@@ -307,7 +320,7 @@ def role_allows(role: str, path: str, method: str = "GET") -> bool:
         return rank >= ROLE_RANK["operator"]
     if _reaches_own_settings(path, m):
         return rank >= ROLE_RANK["viewer"]
-    if (path.rstrip("/") or "/", m) in _OWN_ARRANGEMENT:
+    if (path.rstrip("/") or "/", m) in _OWN_ARRANGEMENT or (path.rstrip("/") or "/", m) in _HELP_FOR_EVERY_ROLE:
         return rank >= ROLE_RANK["viewer"]
     # Credentials and publication policy grant continuing authority. Operators
     # can review individual drafts, but only administrators can change that grant.

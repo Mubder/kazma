@@ -15,7 +15,7 @@ description: Kazma Skills, MCP & Tools — code-audited reference (unified docs,
 | Term | Meaning |
 |---|---|
 | **Tool** | A function the supervisor can call (file ops, shell, memory, web, …). Registered in `ToolRegistry`. |
-| **Skill** | A packaged, optionally-signed Python entry point + manifest that registers one or more tools. Lives under `kazma-skills/manifests/` or the Hub registry. |
+| **Skill** | A manifest + Python module that registers one or more tools. Kazma's own live in `kazma-skills/kazma_skills/native/<folder>/` and load at start; the Hub registry lists skills but cannot install them (§4.3). |
 | **MCP server** | An external Model Context Protocol server (stdio, SSE, or Streamable HTTP) whose tools are discovered at runtime and proxied into the agent. |
 | **Hub** | The skill registry/marketplace (`kazma hub …`) with certification and signing. |
 
@@ -43,12 +43,29 @@ See [Security & Safety](security-and-safety) for the danger-tool classification 
 
 ### 3.1 Manifest location & discovery
 
-- Config: `skills.path: kazma-skills/manifests/`, `skills.auto_discover: true` (`kazma.yaml:55-57`).
-- On startup, the loader scans the path and loads each `skill_manifest.yaml`.
+- Kazma's skills live in `kazma-skills/kazma_skills/native/`, one folder each: a `skill_manifest.yaml` whose `tools:` mapping names each tool (its description, category and Arabic name) and a `tools.py` that defines them.
+- When the agent is built, `NativeSkillLoader` (`kazma-skills/kazma_skills/native_loader.py`) loads every folder there that has a manifest, and tags each tool `native:<folder>` so the Skills page can switch the skill off. It checks no signature.
+- `skills.path` and `skills.auto_discover` in `kazma.yaml` are read by nothing, and `kazma-skills/manifests/` holds one old manifest that no code loads.
 
 ### 3.2 Manifest shape
 
-A skill manifest declares the entry point, capabilities, and (when signed) integrity fields:
+A native skill's manifest names its tools:
+
+```yaml
+# kazma-skills/kazma_skills/native/system_health_monitor/skill_manifest.yaml
+name: system-health-monitor
+version: 0.1.0
+description: Host Resource Profiler, process inspector, and secure log streaming diagnostics …
+author: Kazma Team
+license: MIT
+tools:
+  get_system_stats:              # a function of the same name in tools.py
+    arabic_name: "الحصول على إحصائيات النظام"
+    description: "Fetches CPU, RAM, and Disk space utilization metrics of the host system."
+    category: "diagnostics"
+```
+
+A hub skill's manifest (`kazma_core/hub/manifest_schema.py`) declares the entry point, capabilities, and (when signed) integrity fields:
 
 ```yaml
 # skill_manifest.yaml
@@ -103,17 +120,13 @@ Verification uses `hmac.compare_digest` (constant-time) for both checksum and si
 
 ### 3.4 Adding a custom skill (minimal example)
 
-1. Create `kazma-skills/manifests/my-skill/skill_manifest.yaml` + `my_skill.py`.
-2. Implement the tool function(s) your skill exposes.
-3. (Recommended) Sign it:
+A skill with tools is a change to Kazma's own source (a fork or a contribution), and each new tool is declared where Kazma's checks look for it (`AGENTS.md`, "Declare what you add"):
 
-```bash
-export KAZMA_SECRET="$(openssl rand -hex 32)"
-kazma hub sign kazma-skills/manifests/my-skill
-kazma hub validate kazma-skills/manifests/my-skill
-```
+1. Create a folder `kazma-skills/kazma_skills/native/my_skill/` with a `skill_manifest.yaml` (the shape in §3.2) and a `tools.py`.
+2. In `tools.py`, define one function per tool the manifest's `tools:` mapping names. A tool the module does not define is skipped with a warning.
+3. Restart Kazma. `NativeSkillLoader` loads the folder when the agent is built. The security section of `kazma self-check` names a skill whose tools module does not import or lacks a tool's function.
 
-4. Restart the server (or rely on `skills.auto_discover`). The loader verifies the signature with `KAZMA_SECRET` and refuses to load on mismatch.
+Instructions without code are an Agent Skill (§3.5), and a tool from outside Kazma is an MCP server (§5); neither needs a change to Kazma.
 
 ### 3.5 Agent Skills (`SKILL.md`) {#agent-skills}
 

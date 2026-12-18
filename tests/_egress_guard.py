@@ -416,10 +416,11 @@ def _guard_local_embedder() -> None:
             return []
         return real_encode(self, text)
 
-    def _ensure_model(self):
+    def _ensure_model(self, **kwargs):
+        # **kwargs: the loader's own (local_only, the Kazma Guide's load).
         if _reaches_the_real_model(self):
             return None
-        return real_ensure(self)
+        return real_ensure(self, **kwargs)
 
     encode.__wrapped__ = real_encode  # type: ignore[attr-defined]
     _ensure_model.__wrapped__ = real_ensure  # type: ignore[attr-defined]

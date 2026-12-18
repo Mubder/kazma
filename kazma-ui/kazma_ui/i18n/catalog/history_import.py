@@ -7,7 +7,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "memory.import.intro": {
         "en": "Import your ChatGPT or Claude conversations into Kazma's memory, so it knows what you talked "
               "about before. Each turn keeps its own date, and Forget forgets it like any memory.",
-        "ar": "استورد محادثاتك في ChatGPT أو Claude إلى ذاكرة كاظمه، ليعرف ما تحدثت عنه من قبل. "
+        "ar": "استورد محادثاتك في ChatGPT أو Claude إلى ذاكرة كاظمه، لتعرف ما تحدثت عنه من قبل. "
               "يحتفظ كل دور بتاريخه، ويُنسى بالنسيان كأي ذكرى.",
     },
     "memory.import.file": {"en": "The export", "ar": "ملف التصدير"},
@@ -52,7 +52,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "memory.import.not_read": {"en": "The file could not be read: {why}", "ar": "تعذّرت قراءة الملف: {why}"},
     "memory.import.not_started": {"en": "The import did not start: {why}", "ar": "لم يبدأ الاستيراد: {why}"},
-    "memory.import.failed": {"en": "Kazma did not answer. Try again.", "ar": "لم يُجب كاظمه. حاول مرة أخرى."},
+    "memory.import.failed": {"en": "Kazma did not answer. Try again.", "ar": "لم تُجب كاظمه. حاول مرة أخرى."},
     "memory.import.why_left_space": {
         "en": "The import ended: the person who brought this history is no longer in this space.",
         "ar": "انتهى الاستيراد: من أحضر هذا السجل لم يعد في هذه المساحة.",
@@ -63,7 +63,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "memory.import.why_not_an_export": {
         "en": "The import ended: this file is not an export Kazma can read.",
-        "ar": "انتهى الاستيراد: هذا الملف ليس تصديرًا يستطيع كاظمه قراءته.",
+        "ar": "انتهى الاستيراد: هذا الملف ليس تصديرًا تستطيع كاظمه قراءته.",
     },
     "memory.import.why_failed": {
         "en": "The import stopped with an error; the server log names it. Import it again to go on: what is there is skipped.",

@@ -62,7 +62,7 @@ from kazma_gateway.adapters.whatsapp_parse import (
 )
 from kazma_gateway.adapters.whatsapp_receive import WHATSAPP_REASONS
 from kazma_gateway.gateway import Attachment, BaseAdapter, IncomingMessage, OutboundMessage
-from kazma_gateway.receive_log import ReceiveLog
+from kazma_gateway.receive_log import ReceiveLog, logged_text
 from kazma_gateway.sender_rule import LINK_CODE, SenderGate
 
 logger = logging.getLogger(__name__)
@@ -390,7 +390,10 @@ class WhatsAppAdapter(SenderGate, BaseAdapter):
             self._note_drop("unsupported_type", m)
             return
         attachments: list[Attachment] = []
-        if m.media_id:
+        from kazma_gateway.guide_command import help_as_typed
+
+        # A typed Help request goes on with its words alone (guide_command.help_as_typed).
+        if m.media_id and not help_as_typed(m.text, forwarded=m.forwarded):
             try:
                 data, mime = await self._client.download_media(m.media_id)
             except _META_FAILURES as exc:
@@ -423,9 +426,16 @@ class WhatsAppAdapter(SenderGate, BaseAdapter):
             # The shared speech-to-text path (as Discord and Slack): with voice
             # off or a failed transcription the note is handed on as a file,
             # never dropped.
-            from kazma_gateway.adapters.voice_helpers import transcribe_inbound_message
+            from kazma_gateway.adapters.voice_helpers import VOICE_OFF, tell_voice_off, transcribe_inbound_message
 
             msg = await transcribe_inbound_message(msg)
+            words = msg.context_metadata.get(VOICE_OFF)
+            if words:
+                # Their "Images and voice" is off (People): not transcribed,
+                # told once, not handed on.
+                self._note_drop(VOICE_OFF, m)
+                await tell_voice_off(self, f"whatsapp:{m.from_id}", {"chat_id": m.from_id}, words)
+                return
             if m.forwarded and msg.context_metadata.get("voice_transcribed") and msg.text:
                 # A forwarded voice note is someone else speaking: its
                 # transcript reaches the agent fenced, as a forwarded text
@@ -446,7 +456,7 @@ class WhatsAppAdapter(SenderGate, BaseAdapter):
             self._note_drop("queue_full", m)
             return
         self._receive.note_passed_on(m.message_id)
-        logger.info("[whatsapp] Enqueued from %s: %.80s", m.name or m.from_id, msg.text)
+        logger.info("[whatsapp] Enqueued from %s: %s", m.name or m.from_id, logged_text(msg.text))
 
     async def _button(self, m: WaInbound) -> None:
         """A press on one of Kazma's buttons: the callback scheme every chat app shares."""

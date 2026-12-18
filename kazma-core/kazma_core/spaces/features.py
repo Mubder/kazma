@@ -237,6 +237,13 @@ FEATURES: dict[str, Feature] = {f.id: f for f in (
             "kazma-core/kazma_core/agent/tool_builtins/system.py::register_system_tools.check_swarm_task",
         ),
     ),
+    # A council of models (its own page): off for new members, as Swarm. A
+    # seat has no tools; its calls are admitted again every round.
+    Feature(
+        "council", "space", False,
+        pages=("/council",),
+        routes=("/council$", "/api/council"),
+    ),
     Feature(
         "scheduled", "space", False,
         pages=("/scheduled",),
@@ -296,6 +303,7 @@ NAMES: dict[str, tuple[str, str]] = {
     "knowledge": ("Knowledge", "المعرفة"),
     "research": ("Research", "البحث"),
     "swarm": ("Swarm", "السرب"),
+    "council": ("Council", "مجلس النماذج"),
     "scheduled": ("Scheduled", "المجدولة"),
     "code": ("Code", "الكود"),
     "web": ("Web", "الويب"),
@@ -355,8 +363,15 @@ ADMISSIONS: dict[str, tuple[str, ...]] = {
     ),
     "research": ("kazma-core/kazma_core/web_acquire/research_runtime.py::_frozen",),
     "swarm": ("kazma-core/kazma_core/swarm/worker_dispatch.py::_worker_scope",),
+    "council": ("kazma-core/kazma_core/council/engine.py::_admit",),  # at start, Continue and every round
     "scheduled": ("kazma-core/kazma_core/cron/scheduler.py::_fire_binding",),
-    "images_voice": ("kazma-ui/kazma_ui/space_binding.py::_socket_feature_refusal",),
+    "images_voice": (
+        "kazma-ui/kazma_ui/space_binding.py::_socket_feature_refusal",
+        # A chat app's voice note, before it is downloaded or transcribed,
+        # and a reply spoken back (2026-12-17: both ignored the switch).
+        "kazma-gateway/kazma_gateway/adapters/voice_helpers.py::voice_refusal",
+        "kazma-gateway/kazma_gateway/adapters/voice_helpers.py::voice_reply_refused",
+    ),
 }
 
 #: The features with no work admitted outside a tool call or a request,
@@ -484,6 +499,8 @@ NOT_A_TOOL_DOOR: dict[tuple[str | None, str], str] = {
     (None, "/api/memory"): ("the person's own memory on the Memory page: a switch is what Kazma's agent may do "
                             "for them; Forget and the page's edits stay theirs (the user decides what is kept)"),
     (None, "/api/replay"): "Time Travel over the person's own chats",
+    (None, "/api/council"): ("the person's own councils on the Council page: a seat has no tools, so no "
+                             "switchable tool starts or changes one"),
     (None, "/api/sessions"): "the person's own chats",
     (None, "/api/approve"): "answering an approval card",
     (None, "/api/pending-approvals"): "clearing one's own waiting cards",
@@ -669,6 +686,11 @@ ALWAYS_ON: dict[str, AlwaysOn] = {
                 "/api/build$",
                 # Where a member who must have a second factor sets it up.
                 "/second-factor$"),
+    ),
+    "guide": AlwaysOn(
+        "Help (the Kazma Guide): reviewed answers about setting up, using and fixing Kazma, for "
+        "everyone signed in; its install checks are the admin's (platform_rbac._ADMIN_PREFIXES).",
+        routes=("/api/guide",),
     ),
 }
 

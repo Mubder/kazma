@@ -7,6 +7,8 @@ const context = {
   document: { querySelector: () => ({ textContent: 'Follower Count' }) },
 };
 vm.createContext(context);
+// The page has error_words.js (base.html): a refusal reads as words.
+vm.runInContext(fs.readFileSync('kazma-ui/kazma_ui/static/js/error_words.js', 'utf8'), context);
 vm.runInContext(fs.readFileSync('kazma-ui/kazma_ui/static/js/x_datasets.js', 'utf8'), context);
 
 async function main() {
@@ -22,7 +24,7 @@ async function main() {
   context.fetch = async () => ({ ok: false, status: 422,
     json: async () => ({ detail: [{ loc: ['body', 'case'], msg: 'Invalid annotation' }] }) });
   await editor.save();
-  assert.match(editor.error, /body.case: Invalid annotation/);
+  assert.equal(editor.error, '“case”: Invalid annotation');
   assert.equal(JSON.stringify(editor.form), original);
   assert.equal(editor.dirty, true);
 

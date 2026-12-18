@@ -142,6 +142,7 @@
     </div>
   </div>
   <script src="/static/js/safe_next.js?v={{ js_version() }}"></script>
+  <script src="/static/js/error_words.js?v={{ js_version() }}"></script>
   <script src="/static/js/sign_in_language.js?v={{ js_version() }}"></script>
   <script>
     (function () {
@@ -223,7 +224,7 @@
           }
           if (!res.ok) {
             err.textContent = data.error === 'sign_in_busy' ? {{ t('login.busy') | tojson }}
-              : data.detail || data.message || data.error || {{ t('login.failed') | tojson }};
+              : window.kazmaErrorText(data, {{ t('login.failed') | tojson }});
             err.classList.add('show');
             if (btn) btn.disabled = false;
             return;

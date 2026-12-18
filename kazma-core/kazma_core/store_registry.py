@@ -187,6 +187,8 @@ STORES: dict[str, Store] = {
     "swarm_tasks.db": Store("swarm tasks and their results", "bundle"),
     "pipeline_logs.db": Store("swarm pipeline logs", "bundle"),
     "research_sessions.db": Store("deep-research sessions", "bundle"),
+    "council.db": Store("councils of models: seats, messages, points and positions (kazma_core.council.store)",
+                        "bundle"),
     # ── X ──────────────────────────────────────────────────────────────
     "x_posts.db": Store(
         "the X post ledger: what was posted (duplicate and cap checks)", "bundle"),
@@ -335,8 +337,9 @@ RETENTION: dict[str, str] = {
     "agent_artifacts.db": "the artifact GC sweep: a per-chat cap and an age-out of spent draft sets",
     "task_ledgers.db": "the task ledger retention sweep: done and superseded ledgers after 90 days; "
                        "an active one is kept",
-    "tool_effects.db": "the tool receipt retention sweep: completed receipts after 90 days; a receipt "
-                       "of an unknown outcome (started) is kept",
+    "tool_effects.db": "the tool receipt retention sweep: receipts and the card answers about them after "
+                       "90 days; an unknown outcome no card answered is kept with no words (tool, times, "
+                       "space, thread), so the same tool still asks",
     "memory_state.db": "kept: the owner's memory; archival, Forget and the summaries manage it (AGENTS 15)",
     "memory_ops.db": "the task queue purge (completed tasks after 7 days); dead letters until the "
                      "operator clears them; the audit log is kept (the trail of every change)",
@@ -355,6 +358,7 @@ RETENTION: dict[str, str] = {
     "pipeline_logs.db": "the pipeline log retention sweep, with the swarm task retention's days",
     "research_sessions.db": "bounded: 256 runs and 128 MiB of research, 1024 rows and 32 MiB of chat "
                             "web searches",
+    "council.db": "kept: a council and every row of it until its person deletes it or its space is erased",
     "x_posts.db": "kept: the duplicate and daily-cap checks read every post published",
     "x_scheduled.db": "kept: every scheduled post and its outcome (the daily and monthly caps count them)",
     "x_replies.db": "closed reply content, history and notices by opt-in Space period on the X cycle. Keep deduplication, unresolved outcomes and suppression keys",
@@ -734,7 +738,12 @@ SPACE_RULES: dict[str, SpaceRule] = {
     "tool_effects.db": SpaceRule(
         "row",
         why="a receipt is found by its identity, which is made from the space, the thread, "
-            "the turn and the call; nothing reads the store by space",
+            "the turn and the call; the check that an outside action might repeat an earlier "
+            "one and the inspection read a thread's receipts in its own space (the space "
+            "column); a receipt names whose call it was by account id (person), never words; a "
+            "repeat card's answers (tool_effect_answers) name receipts by id, hold no "
+            "words and carry their receipts' space (its space column); a forgotten turn's and "
+            "chat's and a deleted chat's results go, an unknown outcome kept with no words",
         content={"tool_effects": ("result_json",)}, today="carries"),
     "memory_state.db": SpaceRule("row", content=_MEMORY_STATE_CONTENT, today="apart"),
     "memory_ops.db": SpaceRule(
@@ -796,6 +805,13 @@ SPACE_RULES: dict[str, SpaceRule] = {
         "row",
         content={"research_sessions": (
             "topic", "message", "log_json", "report_path", "summary", "error", "meta_json")},
+        today="apart"),
+    "council.db": SpaceRule(
+        "row",
+        content={"councils": ("title", "subject", "sealed_view", "settings_json"),
+                 "council_messages": ("text", "gist", "thinking", "error", "parts_json"),
+                 "council_points": ("name", "statement"),
+                 "council_positions": ("why", "changed_because")},
         today="apart"),
     # ── X ──────────────────────────────────────────────────────────────
     "x_posts.db": SpaceRule("row", content={"x_posts": ("text_preview",)}, today="apart"),

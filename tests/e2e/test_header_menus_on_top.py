@@ -186,3 +186,13 @@ def test_control_anchored_on_the_right_an_arabic_phone_menu_leaves_the_window(ha
             assert found["off"], f"control: the old anchor should open the menu past the window's edge: {found}"
         finally:
             browser.close()
+
+
+# Help (the Kazma Guide), opened from the account menu, in both languages and
+# both themes. Its cases are in their own module, run here with this file's
+# browser job.
+from tests.e2e._guide_browser_cases import (  # noqa: E402,F401
+    stubbed,
+    test_help_answers_a_question_and_opens_a_topic,
+    test_the_menu_is_the_whole_panel_while_questions_are_not_understood,
+)

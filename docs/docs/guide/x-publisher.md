@@ -253,11 +253,28 @@ notes alongside the passages and files within the same character budget.
 Preferences guide drafting only. The verifier receives the factual sources.
 Declining a draft never creates an approved note.
 
+Every note needs a kind, a title (1–100 characters), public text (up to 1,200
+characters, no keys or tokens, no spaces at either end), and both dates, the
+end on or after the start and within one year. For example:
+
+| Kind | Title | Text | From → until |
+|---|---|---|---|
+| release | Kazma 0.22.2 is out | Kazma 0.22.2 adds invitations by email, a clearer approval card, and image and voice models that still answer. | 2026-12-17 → 2027-02-28 |
+| fact | Kazma is open source | Kazma is open source under the MIT licence. You install it on your own computer or server; your chats and memory stay there. | 2026-12-01 → 2027-11-30 |
+| correction | Spaces is off until you turn it on | Correction: Spaces is opt-in. An install shares nothing between people until its owner switches Spaces on. | 2026-12-17 → 2027-06-30 |
+| preference | How to write Kazma's name in Arabic | Write the name as كاظمه and treat it as feminine: كاظمه تقترح، وأنت تقرّر. | 2026-12-17 → 2027-12-16 |
+
 في **الإعدادات ← إكس ← ملاحظات معتمدة** أضف حقيقة عامة أو ملاحظة إصدار
 أو تصحيحًا أو تفضيلًا أسلوبيًا. حدّد التاريخ الأصلي وآخر يوم للصلاحية
 بالتوقيت العالمي. راجع القائمة بالكامل للحساب الموثّق عند الحفظ. الحذف
 يسحب الاعتماد. اختر حتى ست ملاحظات مع النصوص والملفات ضمن الحد المشترك.
 التفضيلات للصياغة فقط ولا تصل إلى المدقّق كدليل. رفض مسودة لا يعتمد أي ملاحظة.
+
+كل ملاحظة تحتاج نوعًا وعنوانًا (من حرف إلى 100) ونصًا عامًا (حتى 1200 حرف، بلا مفاتيح
+أو رموز، وبلا مسافة في أوله أو آخره)، وتاريخين: النهاية في يوم البداية أو بعده وضمن
+سنة واحدة. مثال: النوع «حقيقة»، العنوان «كاظمه تعمل بالعربية والإنجليزية»، النص
+«كاظمه مساعدة مفتوحة المصدر تستضيفها بنفسك، وتعمل بالعربية والإنجليزية بالقدر نفسه.»،
+من 2026-12-17 إلى 2027-12-16.
 
 For a generated post with selected passages, notes or reference files, booking binds the
 ordered sources and their versions. If a source changes or loses permission
@@ -496,7 +513,7 @@ a different machine cannot know about later opt-outs from an unavailable
 installation. Reconcile those records before resuming replies.
 
 عند استعادة نسخة احتياطية شاملة أو استيراد حزمة ترحيل فوق تثبيت قائم،
-يحتفظ كاظمه بطلبات إيقاف الردود الأحدث في مساحاتها الأصلية. إذا لم يتوفر
+تحتفظ كاظمه بطلبات إيقاف الردود الأحدث في مساحاتها الأصلية. إذا لم يتوفر
 التثبيت الأصلي، فراجع طلبات الإيقاف اللاحقة قبل استئناف الردود.
 
 In **Activity**, a publishing control can record a hold before there is

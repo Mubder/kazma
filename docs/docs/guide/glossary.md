@@ -230,7 +230,7 @@ Reciprocal Rank Fusion — a rank-blending algorithm. The V1 `UnifiedMemoryAdapt
 The platform ID ↔ thread_id mapping (`gateway.py:185`). SQLite or in-memory. Never holds graph state.
 
 **Skill**
-A packaged, optionally-signed Python entry point + manifest registering one or more tools. Loaded from `kazma-skills/manifests/` or the Hub.
+A manifest + Python module registering one or more tools. Kazma's own are loaded at start from `kazma-skills/kazma_skills/native/` by `NativeSkillLoader`; the Hub lists skills but cannot install them. Not to be confused with an Agent Skill (a `SKILL.md` of instructions).
 
 **Strict tools**
 OpenAI Structured Outputs for function calling (`function.strict: true`, every property required, optionals as `T | null`). Kazma generates closed schemas (`additionalProperties: false`) always; the `strict` flag is opt-in via `KAZMA_STRICT_TOOLS=1`.
@@ -297,10 +297,10 @@ Post-turn librarian (`memory/consolidator.py`): extracts durable facts + SPO tri
 ## K
 
 **Kazma (كاظمه)**
-The product name in Latin script is **Kazma**. The Arabic product name is **كاظمه**. Product self-knowledge is injected via `kazma_core.product_knowledge` into the supervisor system prompt.
+The product name in Latin script is **Kazma**. The Arabic product name is **كاظمه**, grammatically feminine (كاظمه تقترح، أنا جاهزة). Product self-knowledge is injected via `kazma_core.product_knowledge` into the supervisor system prompt.
 
 **Web research tools**
-Built-in search/scrape/research stack: `web_search`, `read_url` (paging), `read_url_to_file`, `crawl_site` (bounded multi-page), chunk/digest helpers. Used from chat (no `/research` slash). Guide: [Web research](web-research).
+Built-in search/scrape/research stack: `web_search`, `read_url` (paging), `read_url_to_file`, `crawl_site` (bounded multi-page), chunk/digest helpers. Used from chat, `/research deep <topic>` (a chat turn to the same agent) and the Research page. Guide: [Web research](web-research).
 
 ---
 

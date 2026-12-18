@@ -100,6 +100,7 @@ from kazma_core.safety.call_authority import (  # noqa: E402
     _graph_hitl_gate_ctx,
     _hitl_approved_ctx,
     call_authority,
+    call_arguments_digest,
     claim_call_authority,
 )
 
@@ -530,10 +531,9 @@ class LocalToolRegistry:
         # trust this flag from the arguments dict (prompt-injection risk);
         # only the ContextVar set by graph_builder is honored.
         arguments.pop("_hitl_approved", None)
-        # This call's authority only (SW-S01): an approval or the graph's
-        # gate covers the call it names, never the work that call starts.
-        _hitl_already_approved = claim_call_authority(_hitl_approved_ctx, tool_name)
-        _graph_is_authority = claim_call_authority(_graph_hitl_gate_ctx, tool_name)
+        # What the call arrived with: the arguments the graph classified and
+        # the person approved (compared at the claim below).
+        _received_arguments = dict(arguments) if isinstance(arguments, dict) else {}
         tool = self._tools.get(tool_name)
         # Every answer given before the tool is invoked is a refusal before
         # effect (``"refused": True``): nothing ran, the model may correct
@@ -630,6 +630,35 @@ class LocalToolRegistry:
                     }
             except Exception:
                 pass
+
+        # Claim this call's authority here: after every hook and commitment
+        # resolver has produced the arguments that will run, and before the
+        # checks that ask whether the call was approved (the pre-card refusal
+        # in ``call_preflight`` reads :func:`claimed_tool`). The graph
+        # classified, and the person approved, the arguments bound in
+        # CallAuthority; if a hook or resolver changed them, the authority is
+        # discarded and the changed call goes to the bus. The tidying further
+        # down (dropping keys the tool does not take, "3" to 3) follows from
+        # these arguments alone, so it is compared before, not after: an
+        # approved call never asks twice because the model wrote a number as
+        # text.
+        # Dropping keys the closed schema does not take (and a JSON null on a
+        # defaulted parameter) is not a change: it follows from the approved
+        # arguments alone. Anything else a hook or resolver did is.
+        _claimed_arguments = arguments
+        try:
+            if call_arguments_digest(
+                filter_tool_arguments(dict(_received_arguments), tool.input_schema)
+            ) == call_arguments_digest(arguments):
+                _claimed_arguments = _received_arguments
+        except (TypeError, ValueError, KeyError, AttributeError):
+            logger.debug("[ToolRegistry] could not compare the approved arguments", exc_info=True)
+        _hitl_already_approved = claim_call_authority(
+            _hitl_approved_ctx, tool_name, _claimed_arguments
+        )
+        _graph_is_authority = claim_call_authority(
+            _graph_hitl_gate_ctx, tool_name, _claimed_arguments
+        )
 
         # ── Retryable exception types (network/timeout only) ──────
         retryable_exc: tuple[type[Exception], ...] = (ConnectionError, TimeoutError, asyncio.TimeoutError)
@@ -733,6 +762,95 @@ class LocalToolRegistry:
                     "refused": True,
                 }
 
+        # Finalize the exact invocation object before authority is claimed or
+        # a bus card is shown. Nothing between the HITL decision and tool.func
+        # may silently drop or coerce an argument the person approved.
+        import inspect as _inspect
+
+        try:
+            sig = _inspect.signature(tool.func)
+            valid_params = {
+                key: value
+                for key, value in arguments.items()
+                if key in sig.parameters
+            }
+            if len(valid_params) < len(arguments):
+                dropped = set(arguments) - set(valid_params)
+                logger.debug(
+                    "Tool '%s': dropped unexpected args: %s",
+                    tool_name,
+                    dropped,
+                )
+        except (ValueError, TypeError):
+            sig = None
+            valid_params = arguments
+
+        # LLMs routinely pass numbers/bools as strings ("500", "true").
+        # Preserve the established coercion, but make its result the object
+        # that is compared with authority and, when needed, shown on the bus.
+        if sig is not None:
+            for pname, pval in list(valid_params.items()):
+                ann = sig.parameters[pname].annotation
+                if ann is _inspect.Parameter.empty or not isinstance(pval, str):
+                    continue
+                try:
+                    if ann is int:
+                        valid_params[pname] = int(pval.strip())
+                    elif ann is float:
+                        valid_params[pname] = float(pval.strip())
+                    elif ann is bool:
+                        valid_params[pname] = pval.strip().lower() in (
+                            "1", "true", "yes", "on"
+                        )
+                except (ValueError, TypeError, AttributeError):
+                    pass  # Leave it for the tool's own validation.
+        arguments = valid_params
+
+        # Refuse incomplete calls before any card. The old placement below
+        # HITL asked the person to approve an invocation that could not run.
+        if sig is not None:
+            required = [
+                param.name
+                for param in sig.parameters.values()
+                if param.default is _inspect.Parameter.empty
+                and param.kind in (
+                    _inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                    _inspect.Parameter.KEYWORD_ONLY,
+                )
+            ]
+            missing = [param for param in required if param not in arguments]
+            if missing:
+                schema_hint = tool.input_schema or {}
+                from kazma_core.observability.log_words import args_for_log
+
+                logger.warning(
+                    "Tool '%s' called without required args %s — raw arguments: %s",
+                    tool_name,
+                    missing,
+                    args_for_log(
+                        arguments,
+                        json.dumps(arguments, ensure_ascii=False)[:500],
+                    ),
+                )
+                await asyncio.to_thread(
+                    _record_procedural_outcome,
+                    tool_name,
+                    arguments,
+                    success=False,
+                )
+                return {
+                    "content": (
+                        f"Error: Tool '{tool_name}' was called with missing required "
+                        f"argument(s): {', '.join(missing)}. "
+                        f"Expected parameters: "
+                        f"{json.dumps(schema_hint, ensure_ascii=False)[:800]}. "
+                        "Re-issue the tool call with ALL required arguments as valid JSON."
+                    ),
+                    "is_error": True,
+                    "refused": True,
+                }
+
+
         # ── Safety check — gate danger-tier tools (HITL) ───────────
         # Use the async check() so a real bus adapter can post an approval
         # request and await the operator's response. check_sync() only
@@ -822,95 +940,15 @@ class LocalToolRegistry:
 
         for attempt in range(1, max_attempts + 1):
             try:
-                # Filter arguments to only those the function accepts. The LLM
-                # sometimes injects extra keys (e.g. "raw") that aren't in the
-                # function signature, causing TypeError on **kwargs splat.
-                import inspect as _inspect
-                try:
-                    sig = _inspect.signature(tool.func)
-                    valid_params = {
-                        k: v for k, v in arguments.items()
-                        if k in sig.parameters
-                    }
-                    if len(valid_params) < len(arguments):
-                        dropped = set(arguments) - set(valid_params)
-                        logger.debug(
-                            "Tool '%s': dropped unexpected args: %s",
-                            tool_name, dropped,
-                        )
-                except (ValueError, TypeError):
-                    sig = None
-                    valid_params = arguments
-
-                # ── Type coercion against signature annotations ────────
-                # LLMs routinely pass numbers/bools as strings ("500",
-                # "true"). Coerce to the annotated type so strict
-                # comparisons and arithmetic inside tools don't blow up
-                # (audit M8). Best-effort: un-coercible values pass through
-                # unchanged (the tool's own validation reports the error).
-                if sig is not None:
-                    for pname, pval in list(valid_params.items()):
-                        ann = sig.parameters[pname].annotation
-                        if ann is _inspect.Parameter.empty or not isinstance(pval, str):
-                            continue
-                        try:
-                            if ann is int:
-                                valid_params[pname] = int(pval.strip())
-                            elif ann is float:
-                                valid_params[pname] = float(pval.strip())
-                            elif ann is bool:
-                                valid_params[pname] = pval.strip().lower() in ("1", "true", "yes", "on")
-                        except (ValueError, TypeError, AttributeError):
-                            pass  # leave as-is; tool validation handles it
-
-                # ── Argument validation BEFORE invocation ─────────────
-                # Models (notably DeepSeek under long contexts) sometimes
-                # emit empty/truncated tool-call JSON. Invoking the tool
-                # with missing required args raises a raw TypeError whose
-                # message tells the model nothing — it retries the same
-                # broken call in a loop. Return a corrective error that
-                # names the missing params and the full expected schema so
-                # the model can self-repair on the next turn.
-                if sig is not None:
-                    required = [
-                        p.name for p in sig.parameters.values()
-                        if p.default is _inspect.Parameter.empty
-                        and p.kind in (
-                            _inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                            _inspect.Parameter.KEYWORD_ONLY,
-                        )
-                    ]
-                    missing = [p for p in required if p not in valid_params]
-                    if missing:
-                        schema_hint = tool.input_schema or {}
-                        from kazma_core.observability.log_words import args_for_log
-
-                        logger.warning(
-                            "Tool '%s' called without required args %s — raw arguments: %s",
-                            tool_name, missing,
-                            args_for_log(arguments, json.dumps(arguments, ensure_ascii=False)[:500]),
-                        )
-                        await asyncio.to_thread(_record_procedural_outcome, tool_name, arguments, success=False)
-                        return {
-                            "content": (
-                                f"Error: Tool '{tool_name}' was called with missing required "
-                                f"argument(s): {', '.join(missing)}. "
-                                f"Expected parameters: {json.dumps(schema_hint, ensure_ascii=False)[:800]}. "
-                                "Re-issue the tool call with ALL required arguments as valid JSON."
-                            ),
-                            "is_error": True,
-                            "refused": True,
-                        }
-
                 from kazma_core.agent.dispatch_effects import note_effect_invocation
 
                 note_effect_invocation(tool_name)
                 _invoked = True
                 if tool.is_async:
-                    result = await tool.func(**valid_params)
+                    result = await tool.func(**arguments)
                 else:
                     # Run sync functions in a thread pool
-                    result = await asyncio.to_thread(lambda: tool.func(**valid_params))
+                    result = await asyncio.to_thread(lambda: tool.func(**arguments))
 
                 duration_ms = (time.monotonic() - start) * 1000
                 logger.info("Tool '%s' executed in %.0fms", tool_name, duration_ms)

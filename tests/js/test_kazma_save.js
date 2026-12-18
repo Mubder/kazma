@@ -42,6 +42,9 @@ global.fetch = async (url, init) => {
   sent.push({ url, init });
   return nextResponse;
 };
+// base.html loads error_words.js before auth-guard.js: refusals read as words.
+const WORDS = path.join(path.dirname(SRC), "error_words.js");
+vm.runInThisContext(fs.readFileSync(WORDS, "utf8"), { filename: WORDS });
 vm.runInThisContext(fs.readFileSync(SRC, "utf8"), { filename: SRC });
 
 async function rejects(promise) {
@@ -85,10 +88,15 @@ async function main() {
   respond(200, { ok: true });
   assert.deepStrictEqual(await window.kazmaSave("/api/x", { method: "PUT" }), { ok: true });
 
-  // FastAPI validation errors carry a list in `detail`.
+  // FastAPI validation errors carry a list in `detail`: read as words, the
+  // field named, never "[object Object]".
   respond(422, { detail: [{ loc: ["body", "value"], msg: "field required" }] });
   err = await rejects(window.kazmaSave("/api/settings", { method: "PUT" }));
-  assert.match(err.message, /field required/);
+  assert.strictEqual(err.message, "“value”: field required");
+  respond(422, { detail: [{ loc: ["body", "mode"], type: "missing", msg: "Field required" },
+    { loc: ["body", "limit"], type: "int_parsing", msg: "Input should be a valid integer" }] });
+  err = await rejects(window.kazmaSave("/api/settings", { method: "PUT" }));
+  assert.strictEqual(err.message, "“mode”: is required · “limit”: must be a whole number");
 
   // A forbidden response with no JSON body still rejects, with the status.
   respond(403, "<html>Forbidden</html>");

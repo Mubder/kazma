@@ -918,6 +918,7 @@ SENSITIVE_PREFIXES: tuple[str, ...] = (
     "/observability",
     "/replay",
     "/research",
+    "/council",
     "/knowledge",  # Knowledge Library admin shell (audit residual)
     "/x",
     "/documents",
@@ -1568,6 +1569,10 @@ MEMBER_INSTALL_ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/api/spaces/{space_id}/export"): "an owner exports their own space (spaces_api._refusal asks)",
     ("POST", "/api/spaces/{space_id}/move"): "an owner moves their own shared space out (spaces_api._refusal asks)",
     ("DELETE", "/api/spaces/{space_id}"): "an owner erases their own shared space (spaces_api._refusal asks)",
+    ("GET", "/api/guide/topics"): "the Help panel's topic menu: the shipped catalog's titles in the "
+    "page's language, and why typed questions are not understood now",
+    ("POST", "/api/guide/ask"): "the Help panel asks a question or opens a topic: reviewed answers for "
+    "everyone; a check runs for the admin only (guide.run_checks); the question is kept nowhere",
 }
 
 @lru_cache(maxsize=1)

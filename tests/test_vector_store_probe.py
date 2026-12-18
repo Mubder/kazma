@@ -217,7 +217,7 @@ def test_a_missing_extension_warns_once_and_names_the_fix(monkeypatch, caplog):
     assert len(warned) == 1
     text = warned[0].getMessage()
     assert "no 'vector' extension" in text
-    assert "pgvector/pgvector:pg16" in text
+    assert "pgvector/pgvector:pg18" in text
     assert "KAZMA_PGVECTOR=0" in text
     assert "s3cret-pw" not in text and "db.internal" not in text
 
@@ -507,7 +507,7 @@ def test_capability_reports_a_missing_extension(monkeypatch):
     assert cap["vector_remote_state"] == "missing"
     assert cap["vector_search_ready"] is False
     detail = cap["vector_status_detail"]
-    assert "pgvector/pgvector:pg16" in detail and "KAZMA_PGVECTOR=0" in detail
+    assert "pgvector/pgvector:pg18" in detail and "KAZMA_PGVECTOR=0" in detail
     assert "s3cret-pw" not in detail
 
 

@@ -102,6 +102,11 @@ def _ocr_engine_health(cfg: Any) -> dict[str, Any]:
         return {"selected": None, "neural_ready": False, "neural_reason": None, "reason": safe_error(exc)}
 
 
+#: Embedding models Settings once offered that do not exist on Hugging Face
+#: (it answers 401 for them, 2026-12-17). Sentence-transformers cannot load
+#: one, so the embedder makes no vectors with it.
+_EMBEDDERS_THAT_DO_NOT_EXIST = frozenset({"sentence-transformers/paraphrase-multilingual-mistral"})
+
 #: A restore or its undo on the in-memory fallback would be gone at the restart.
 _VOLATILE_SETTINGS = (
     "The settings database is not available, so Kazma is running on settings held "
@@ -1308,6 +1313,9 @@ class SettingsRouterBuilder:
                 # Memory's vectors also kept in Postgres: that table keeps its
                 # size, and a switch stops it until it names a new table.
                 "pgvector_table": pgvector_table(get_backends_cfg()),
+                # A saved model in this list is the owner's and stays; the page
+                # says it does not exist (its download fails: no vectors).
+                "missing_models": sorted(_EMBEDDERS_THAT_DO_NOT_EXIST),
                 "rebuild": get_rebuild_status(),
                 "presets": [
                     {"model": "BAAI/bge-m3", "dim": 1024, "label": "BAAI/bge-m3 — multilingual (recommended)", "note": "multilingual_recommended", "multilingual": True},
@@ -1315,7 +1323,7 @@ class SettingsRouterBuilder:
                     {"model": "intfloat/multilingual-e5-large", "dim": 1024, "label": "intfloat/multilingual-e5-large", "multilingual": True},
                     {"model": "Snowflake/snowflake-arctic-embed-l", "dim": 1024, "label": "Snowflake arctic-embed-l (English)", "note": "english", "multilingual": False},
                     {"model": "nomic-ai/nomic-embed-text-v1.5", "dim": 768, "label": "nomic-embed-text-v1.5", "multilingual": False},
-                    {"model": "sentence-transformers/paraphrase-multilingual-mistral", "dim": 768, "label": "paraphrase-multilingual-mistral", "multilingual": True},
+                    {"model": "sentence-transformers/paraphrase-multilingual-mpnet-base-v2", "dim": 768, "label": "paraphrase-multilingual-mpnet-base-v2", "multilingual": True},
                     {"model": "all-MiniLM-L6-v2", "dim": 384, "label": "all-MiniLM-L6-v2 — lightweight (legacy)", "note": "lightweight_legacy", "multilingual": False},
                 ],
             }

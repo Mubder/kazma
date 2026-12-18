@@ -21,8 +21,8 @@ def _scripted_run(*results):
     That matters here specifically. ``chunk 00`` on CI dies inside THIS file,
     on the 5th test, the first ``async`` one, with MainThread parked in
     ``run_until_complete`` -> ``selector.poll`` — an event loop waiting for I/O
-    that never arrives. It has never reproduced off Linux, and the standing
-    hypothesis in ``docs/KNOWN_GAPS.md`` is that ``_git_sync`` makes one MORE
+    that never arrives. It has never reproduced off Linux, and the hypothesis
+    recorded on 2026-09-21 is that ``_git_sync`` makes one MORE
     subprocess call on the runner than on a dev box, because some git config
     present here is absent there — which would exhaust exactly these lists.
 
@@ -42,7 +42,7 @@ def _scripted_run(*results):
                 f"subprocess.run called {len(seen)} times but only "
                 f"{len(results)} results were scripted. The unscripted call "
                 f"was: {cmd!r}\nCalls so far: {seen!r}\n"
-                "If this fires on CI and not locally, that is the KNOWN_GAPS "
+                "If this fires on CI and not locally, that is the 2026-09-21 "
                 "chunk-00 hypothesis confirmed — an extra git invocation on "
                 "the runner — and it is now a readable failure instead of a "
                 "hang."

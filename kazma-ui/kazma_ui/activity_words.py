@@ -42,6 +42,7 @@ RULES: tuple[tuple[str, str, str], ...] = (
     ("POST", "/api/chat/sessions/{session_id}/pin$", "pinned_chat"),
     ("POST", "/api/chat/sessions/{session_id}/unpin$", "unpinned_chat"),
     ("POST", "/api/chat/sessions/{session_id}/move$", "moved_chat"),
+    ("POST", "/api/chat/threads/{thread_id}/unknown-outcomes$", "settled_outcome"),
     ("PUT", "/api/memory/v2/chats/{chat_id}/memory$", "chat_memory"),
     ("*", "/api/sessions", "cleared_history"),
     ("*", "/api/replay", "chat_steps"),
@@ -89,6 +90,9 @@ RULES: tuple[tuple[str, str, str], ...] = (
     ("POST", "/api/x/post$", "posted_on_x"),
     ("*", "/api/x", "x_account"),
     ("*", "/api/swarm", "swarm"),
+    ("POST", "/api/council$", "started_council"),
+    ("DELETE", "/api/council/{council_id}$", "deleted_council"),
+    ("*", "/api/council", "council"),
     ("*", "/api/research", "research"),
     ("*", "/api/scheduled", "scheduled"),
     ("*", "/api/ide", "code"),
@@ -128,6 +132,8 @@ RULES: tuple[tuple[str, str, str], ...] = (
     ("*", "/api/alerts", "notices"),
     ("*", "/api/runs", "notices"),
     ("*", "/api/support", "support"),
+    ("POST", "/api/guide/ask$", "asked_guide"),
+    ("POST", "/api/guide/check/{topic_id}$", "ran_guide_check"),
     ("*", "/api/security", "security"),
 )
 

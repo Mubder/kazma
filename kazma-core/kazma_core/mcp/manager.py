@@ -226,7 +226,7 @@ def mcp_safe_allowlist_names_a_tool() -> bool:
 
 
 # Argument names that hold a path, compared lower-case with "_" and "-"
-# removed, at any depth: the old fixed list (path, paths, directory,
+# removed, at any supported depth: the old fixed list (path, paths, directory,
 # filePath, source, destination, src, dst, target, folder), its spellings
 # across MCP servers (``file_path``, ``repo_path``, ``uri``, ``cwd``,
 # ``root``...), and any name ending in one of the suffixes. The fixed list let
@@ -251,8 +251,13 @@ _PATH_SHAPED = re.compile(
     re.IGNORECASE,
 )
 _URL_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
-_MAX_ARG_DEPTH = 6
-_MAX_ARG_STRINGS = 512
+# How far the path check reads an MCP call's arguments. Past either limit
+# the call is refused, not passed unread (the arguments go to the server
+# whole). Wide enough for real payloads: a Notion page's nested blocks run
+# about ten levels deep, a batch of rows thousands of strings; reading
+# 20,000 strings against one pattern takes milliseconds.
+_MAX_ARG_DEPTH = 32
+_MAX_ARG_STRINGS = 20_000
 
 
 def _is_path_key(key: Any) -> bool:
@@ -272,19 +277,26 @@ def _path_value(value: str) -> str | None:
     return text
 
 
-def _path_arguments(arguments: Any) -> list[str]:
-    """Every path an MCP call's arguments name, at any depth.
+def _path_arguments(arguments: Any) -> tuple[list[str], bool]:
+    """Return paths named by bounded MCP arguments and whether traversal completed.
 
     A value under a path-named key is a path (a relative one resolves inside
     the workspace); any other single-line string is one only when it is
     path-shaped (:data:`_PATH_SHAPED`), so prose and queries are not judged.
+    Callers must refuse an incomplete traversal because the original argument
+    object, including anything beyond these denial-of-service limits, is sent
+    to the MCP server unchanged.
     """
     found: list[str] = []
     seen = 0
+    complete = True
 
     def visit(value: Any, path_key: bool, depth: int) -> None:
-        nonlocal seen
-        if depth > _MAX_ARG_DEPTH or seen >= _MAX_ARG_STRINGS:
+        nonlocal complete, seen
+        if not complete:
+            return
+        if depth > _MAX_ARG_DEPTH:
+            complete = False
             return
         if isinstance(value, dict):
             for key, item in value.items():
@@ -301,6 +313,9 @@ def _path_arguments(arguments: Any) -> list[str]:
         if not isinstance(value, str):
             return
         seen += 1
+        if seen > _MAX_ARG_STRINGS:
+            complete = False
+            return
         if not path_key and ("\n" in value or not _PATH_SHAPED.match(value.strip())):
             return
         named = _path_value(value)
@@ -308,7 +323,9 @@ def _path_arguments(arguments: Any) -> list[str]:
             found.append(named)
 
     visit(arguments if isinstance(arguments, dict) else {}, False, 0)
-    return found
+    return found, complete
+
+
 # Filesystem verbs that are writes but not always in `_MUTATOR_TOKENS`
 # (append/patch/edit/unix short names). Unioned with the side_effects SoT.
 _FS_WRITE_EXTRA = frozenset({
@@ -367,8 +384,23 @@ def _gate_mcp_path_access(
     the hole where MCP ``filesystem`` tools bypassed the path-grant system
     entirely (their own allowlist was the only gate).
     """
-    # Every path the arguments name, by key or by shape, at any depth (AUD-059).
-    paths = _path_arguments(arguments)
+    # Every path the arguments name, by key or by shape, within the bounded
+    # traversal (AUD-059). The original arguments are forwarded unchanged, so
+    # an incomplete inspection must never be treated as an empty/complete one.
+    paths, complete = _path_arguments(arguments)
+    if not complete:
+        logger.warning(
+            "[MCP] Path inspection limit exceeded for '%s'; denying call",
+            raw_tool_name,
+        )
+        return {
+            "content": (
+                "Access denied: MCP path inspection could not examine every "
+                "argument; call blocked (fail-closed)."
+            ),
+            "is_error": True,
+            "outcome": "hard",
+        }
     if not paths:
         return None  # no path args → not a filesystem op
 
@@ -2465,7 +2497,11 @@ class UnifiedToolExecutor:
                 from kazma_core.agent.tool_registry import _hitl_approved_ctx, claim_call_authority
 
                 # This call's approval only (SW-S01): never the work it starts.
-                _hitl_already_approved = claim_call_authority(_hitl_approved_ctx, tool_name)
+                # The hook has already produced the final MCP arguments, so a
+                # rewrite invalidates the graph approval and reaches the bus.
+                _hitl_already_approved = claim_call_authority(
+                    _hitl_approved_ctx, tool_name, arguments
+                )
                 _unasked_by: str | None = None
                 _tid = ""
                 if not _hitl_already_approved:

@@ -223,3 +223,12 @@ def test_a_failed_step_list_is_shown_as_an_error(answer: str):
                 assert "No steps" in listed, listed
         finally:
             browser.close()
+
+
+# The settle card a move or fork refusal offers (review 7, R7-2), on the chat
+# page and on this one, in both languages. Its cases are in their own module,
+# run here with this file's browser job.
+from tests.e2e._settle_card_browser_cases import (  # noqa: E402,F401
+    test_a_fork_refused_for_an_unknown_outcome_settles_on_its_card_and_forks,
+    test_a_move_refused_for_an_unknown_outcome_settles_on_its_card_and_moves,
+)

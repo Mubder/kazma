@@ -221,3 +221,44 @@ def test_the_tui_lists_restores_and_forks_over_the_api(tmp_path, monkeypatch):
     assert out["fork"][0] == "system" and "Forked step" in out["fork"][1], out["fork"]
     assert out["fork_id"] != thread_id
     assert any("tea" in c for c in out["fork_state"]) and not any("coffee" in c for c in out["fork_state"])
+
+
+@pytest.mark.parametrize(("extra", "lang"), [("", "both"), (" لو سمحت", "ar"), (" please", "en")])
+def test_a_chat_app_fork_under_an_unknown_outcome_is_refused_in_the_catalog_s_words(tmp_path, monkeypatch,
+                                                                                    extra, lang):
+    """Review 7: the chat apps' /fork refusal for an unsettled unknown
+    outcome was English only, and said to ask again in the chat. Its words
+    are the catalog's now, in both languages (the command itself says none),
+    naming where it is settled; nothing is forked."""
+    from kazma_core import paths
+    from kazma_core.agent import effect_journal as journal
+    from kazma_core.sessions import directory
+    from kazma_core.time_travel import SnapshotRecorder, set_process_recorder
+    from kazma_gateway.agent_handler.graph import create_graph_handler
+    from kazma_gateway.agent_handler.store import _InMemoryStore
+    from kazma_gateway.gateway import IncomingMessage
+    from kazma_ui.i18n import t
+
+    rec = SnapshotRecorder(db_path=str(tmp_path / "snapshots.db"))
+    set_process_recorder(rec)
+    thread_id = f"gw-discord-{uuid.uuid4().hex[:8]}"
+    monkeypatch.setattr(directory, "find_mouth_thread", lambda *a, **k: thread_id)
+
+    async def main() -> str:
+        async with tt.open_saver("sqlite", tmp_path) as cp:
+            graph = tt.build_graph(rec, [], cp)
+            await tt.run_turn(graph, thread_id, "tea please")
+            journal._EffectJournal(paths.tool_effects_db()).begin(
+                "cut", "h", thread_id, "email_send", outside=True,
+                fence=journal.Fence(turn_at="one", process="a-process-gone"))
+            manager = SimpleNamespace(send=AsyncMock(), adapters=[])
+            handler = create_graph_handler(graph=graph, manager=manager, store=_InMemoryStore())
+            target = _turn_one_last_step(rec, thread_id)
+            await handler(IncomingMessage("discord", "discord:4242", f"/fork {target[:8]}{extra}",
+                                          context_metadata={"channel_id": "c1", "user_id": "4242"}))
+            return "\n".join(c.args[0].text for c in manager.send.await_args_list)
+
+    said = tt.run(main())
+    en, ar = t("chat.fork_app_effect_unknown", "en"), t("chat.fork_app_effect_unknown", "ar")
+    assert {"both": ar + "\n" + en, "ar": ar, "en": en}[lang] in said, said
+    assert "Forked step" not in said

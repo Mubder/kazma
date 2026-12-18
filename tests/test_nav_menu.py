@@ -82,7 +82,7 @@ def test_the_catalog_is_whole_and_settings_cannot_be_hidden() -> None:
     # The owner's request: the IDE leaves Work, for Agents & tools.
     by_id = {item.id: item for item in ITEMS}
     assert by_id["ide"].group == "agents"
-    assert [item.id for item in ITEMS if item.group == "work"] == ["chat", "workspace"]
+    assert [item.id for item in ITEMS if item.group == "work"] == ["chat", "workspace", "council"]
 
 
 def _unknown_rules(items: list[NavItem]) -> list[str]:
@@ -183,8 +183,8 @@ def test_a_layout_moves_orders_names_and_hides() -> None:
     drawn = nav_menu.arranged(layout, _everything)
     ids = _ids(drawn)
     # Placed items in the layout's order; an item it does not place stays
-    # in its default group, after (Workspace, Skills).
-    assert ids["work"] == ["ide", "chat", "workspace"]
+    # in its default group, after (Workspace and Council, Skills).
+    assert ids["work"] == ["ide", "chat", "workspace", "council"]
     assert ids["agents"] == ["mcp", "agents", "skills"]
     assert drawn[0]["name"] == "Daily"
     hidden = {entry["item"].id for group in drawn for entry in group["items"] if entry["hidden"]}
@@ -453,7 +453,7 @@ def test_a_saved_menu_is_drawn_on_the_next_page_and_reset_brings_the_default(cli
     reset = client.put("/api/nav-menu", json={"layout": None})
     assert reset.status_code == 200 and reset.json() == {"ok": True, "layout": None}
     page = client.get("/chat").text
-    assert _group_items(page, "work") == ["chat", "workspace"]
+    assert _group_items(page, "work") == ["chat", "workspace", "council"]
     assert not re.search(r'data-nav-item="replay"\s+hidden', _nav(page))
 
 

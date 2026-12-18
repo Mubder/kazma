@@ -202,6 +202,7 @@
     {# Modal Container #}
     {% include "components/modal.html" %}
     {% include "components/report_dialog.html" %}
+    {% include "components/guide_panel.html" %}
 
     {# i18n: inject translations + language for client-side (Alpine) use #}
     <script id="kazma-i18n-data" type="application/json">{{ translations_json|safe }}</script>
@@ -309,6 +310,9 @@
     <script src="/static/js/space_scope.js?v={{ js_version() }}"></script>
     <script src="/static/js/person_colours.js?v={{ js_version() }}"></script>
     <script src="/static/js/shell_actions.js?v={{ js_version() }}"></script>
+    {# What a refused request says, in words (kazmaErrorText): before every
+       script that shows one, kazmaSave among them. #}
+    <script src="/static/js/error_words.js?v={{ js_version() }}"></script>
     <script src="/static/js/auth-guard.js?v={{ js_version() }}"></script>
     {# Dates, times and numbers in the page's language (window.KazmaFormat). #}
     <script src="/static/js/locale_format.js?v={{ js_version() }}"></script>
@@ -340,7 +344,9 @@
         "/static/js/modules/turn_presentation.js": "/static/js/modules/turn_presentation.js?v={{ js_version() }}",
         "/static/js/modules/turn_visibility.js": "/static/js/modules/turn_visibility.js?v={{ js_version() }}",
         "/static/js/modules/push_client.js": "/static/js/modules/push_client.js?v={{ js_version() }}",
-        "/static/js/modules/build_watch.js": "/static/js/modules/build_watch.js?v={{ js_version() }}"
+        "/static/js/modules/build_watch.js": "/static/js/modules/build_watch.js?v={{ js_version() }}",
+        "/static/js/modules/settle_card.js": "/static/js/modules/settle_card.js?v={{ js_version() }}",
+        "/static/js/modules/guide.js": "/static/js/modules/guide.js?v={{ js_version() }}"
       }
     }
     </script>
