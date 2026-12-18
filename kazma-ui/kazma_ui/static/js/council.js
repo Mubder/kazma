@@ -1214,9 +1214,16 @@
     clearTimeout(estTimer);
     window.__kazmaCouncilOff = null;
   };
-  if (typeof window.kazmaAddLeaveHook === 'function') {
-    window.kazmaAddLeaveHook(function () { if (window.__kazmaCouncilOff) window.__kazmaCouncilOff(); });
+  /* The words (KAZMA_I18N, kazmaT), the reader (kazmaGetJson) and the leave
+     hook come from scripts placed after this one: on a first load of the page
+     start once the document is read; arriving from the sidebar they are there
+     already (live 18 Dec: a direct load drew the raw keys and "load failed"). */
+  function start() {
+    if (typeof window.kazmaAddLeaveHook === 'function') {
+      window.kazmaAddLeaveHook(function () { if (window.__kazmaCouncilOff) window.__kazmaCouncilOff(); });
+    }
+    route();
   }
-
-  route();
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
+  else start();
 })();
