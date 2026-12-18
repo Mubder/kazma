@@ -9,6 +9,11 @@ from textual._context import active_app
 logger = logging.getLogger(__name__)
 
 CATALOG = {
+    "swarm.usage": ("/swarm status · /swarm list · /swarm <task>", "/swarm status · /swarm list · /swarm <مهمة>"),
+    "swarm.config": ("View swarm configuration on the web (/swarm).", "اعرض إعدادات السرب على الويب (/swarm)."),
+    "swarm.workers": ("Workers · {count}", "العاملون · {count}"),
+    "swarm.dispatch": ("Sending task to the swarm…", "جارٍ إرسال المهمة إلى السرب…"),
+    "swarm.sent": ("Task submitted. Follow progress at /swarm.", "أُرسلت المهمة. تابع التقدّم في /swarm."),
     "gate.web": ("Review this request in web Chat (/chat).", "راجع هذا الطلب في محادثة الويب (/chat)."),
     "gate.expired": ("This request is no longer pending.", "لم يعد هذا الطلب معلّقًا."),
     "gate.thread": ("Chat", "المحادثة"),

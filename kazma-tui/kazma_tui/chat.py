@@ -1232,130 +1232,31 @@ class ChatPanel(Vertical):
             self.write("error", f"Export failed: {e}")
 
     async def _handle_swarm_command(self, text: str) -> None:
-        """Handle /swarm commands and bare 'swarm' mentions in the TUI chat.
+        from kazma_core.agent.slash_turns import is_control_slash
 
-        Subcommands (with /swarm prefix):
-            /swarm                — show help
-            /swarm status         — show swarm status
-            /swarm list           — list workers
-            /swarm <task>         — auto-route and dispatch
-            /swarm <worker> <task>— dispatch to specific worker
-            /swarm broadcast <task>— all workers
-
-        Bare mentions (no /swarm prefix):
-            "swarm: do X"         — dispatch as task
-            "use the swarm to Y"  — dispatch as task
-            "swarm analyze Z"     — dispatch as task
-        """
-        import re
-
-        # Determine if this is a /swarm command or a bare mention
-        is_slash = text.lower().startswith("/swarm")
-
-        try:
-            if is_slash:
-                parts = text.split(None, 2)  # ["/swarm", sub, rest]
-                if len(parts) < 2:
-                    self.write("system",
-                        "Swarm Commands:\n"
-                        "  /swarm <task> — auto-route to best worker\n"
-                        "  /swarm <worker> <task> — dispatch to one worker\n"
-                        "  /swarm broadcast <task> — all workers\n"
-                        "  /swarm status — show swarm status\n"
-                        "  /swarm list — list workers")
-                    return
-                sub = parts[1].lower()
-                task_body = parts[2] if len(parts) > 2 else ""
-                if sub in ("status", "list", "ls"):
+        parts = text.split(None, 2)
+        sub = parts[1].lower() if len(parts) > 1 else ""
+        if is_control_slash(text):
+            if sub == "config":
+                self.write("system", handoff("swarm.config"))
+            elif sub in {"list", "ls", "status"}:
+                try:
                     data = await self._api("GET", "/api/swarm/status")
-                    workers = (data or {}).get("workers") or []
-                    if sub == "status":
-                        lines = [f"Swarm Status ({count_noun(len(workers), 'worker')}, live API):"]
-                        for w in workers:
-                            name = w.get("name") or "?"
-                            model = w.get("model") or "?"
-                            st = w.get("status") or ""
-                            lines.append(f"  {name} [{model}] {st}".rstrip())
-                        if not workers:
-                            lines.append("  (no workers registered)")
-                        self.write("system", "\n".join(lines))
-                    elif not workers:
-                        self.write(
-                            "system",
-                            "No workers registered. Add workers via the Web UI Swarm panel.",
-                        )
-                    else:
-                        lines = [f"Workers ({len(workers)}):"]
-                        for w in workers:
-                            name = w.get("name") or "?"
-                            role = w.get("role") or ""
-                            model = w.get("model") or ""
-                            lines.append(
-                                f"  {name}"
-                                + (f" ({role})" if role else "")
-                                + (f" [{model}]" if model else "")
-                            )
-                        self.write("system", "\n".join(lines))
-                    return
+                    workers = data["workers"]
+                    lines = [word("swarm.workers", count=len(workers))]
+                    for worker in workers:
+                        lines.append(" · ".join(str(worker.get(k) or "—") for k in ("name", "role", "model", "status")))
+                    self.write("system", "\n".join(lines))
+                except Exception:
+                    self.write("error", handoff("swarm.unavailable"))
             else:
-                # Bare mention: strip "swarm" keyword and treat the rest as a task
-                sub = ""
-                # Remove "swarm" (and optional colon) from the start or middle
-                task_body = re.sub(r'\bswarm\b\s*:?\s*', '', text, count=1, flags=re.IGNORECASE).strip()
-                if not task_body:
-                    self.write("system",
-                        "Swarm Commands:\n"
-                        "  /swarm <task> — auto-route to best worker\n"
-                        "  /swarm <worker> <task> — dispatch to one worker\n"
-                        "  /swarm broadcast <task> — all workers\n"
-                        "  /swarm status — show swarm status\n"
-                        "  /swarm list — list workers\n"
-                        "  Or just say: swarm <task>")
-                    return
-
-            status = await self._api("GET", "/api/swarm/status") or {}
-            worker_names = [
-                str(w.get("name") or "").lower()
-                for w in (status.get("workers") or [])
-                if w.get("name")
-            ]
-
-            # sub and task_body are already set above (in the is_slash / else block)
-
-            # ── Known subcommands (only for /swarm prefix) ──────────────
-            if is_slash:
-                # /swarm broadcast <task>
-                if sub == "broadcast":
-                    if not task_body:
-                        self.write("error", "Usage: /swarm broadcast <task>")
-                        return
-                    await self._dispatch_swarm(task_body, broadcast=True)
-                    return
-
-                # /swarm <worker> <task>
-                if sub in worker_names:
-                    if not task_body:
-                        self.write("error", f"Usage: /swarm {sub} <task>")
-                        return
-                    await self._dispatch_swarm(task_body, worker_name=sub)
-                    return
-
-                # /swarm <task> — auto-route
-                task = text[len("/swarm "):].strip()
-                if not task:
-                    self.write("error", "Usage: /swarm <task>")
-                    return
-                await self._dispatch_swarm(task)
-                return
-
-            # Bare mention: dispatch the extracted task body
-            await self._dispatch_swarm(task_body)
-        finally:
-            self._busy = False
-            try:
-                self.query_one("#chat-input", Input).disabled = False
-            except Exception:
-                pass
+                self.write("system", word("swarm.usage"))
+            return
+        # Work slash turns are normally rewritten before this handler.
+        if not sub or (sub in {"pipeline", "consult", "fanout", "broadcast"} and len(parts) < 3):
+            self.write("system", word("swarm.usage"))
+            return
+        await self._dispatch_swarm(text.partition(" ")[2].strip())
 
     async def _dispatch_swarm(
         self,
@@ -1364,7 +1265,7 @@ class ChatPanel(Vertical):
         broadcast: bool = False,
     ) -> None:
         """Dispatch a task via the live server API (same mouth as the Web UI)."""
-        self.write("system", "Dispatching to swarm...")
+        self.write("system", word("swarm.dispatch"))
         try:
             payload: dict[str, Any] = {"task": task}
             if broadcast:
@@ -1392,14 +1293,12 @@ class ChatPanel(Vertical):
             if output:
                 self._last_response = str(output)
                 self.write("assistant", str(output))
-            elif status in ("ok", "warning") and data.get("message"):
-                self.write("system", str(data["message"]))
-            elif data.get("error") or data.get("message"):
-                self.write("error", f"Swarm error: {data.get('error') or data.get('message')}")
+            elif status == "ok" and not data.get("error"):
+                self.write("system", word("swarm.sent"))
             else:
-                self.write("system", "Swarm task completed (no output).")
-        except Exception as exc:
-            self.write("error", f"Swarm dispatch failed: {exc}")
+                self.write("error", handoff("swarm.unavailable"))
+        except Exception:
+            self.write("error", handoff("swarm.unavailable"))
 
     async def _generate_response(self, prompt: str) -> None:
         await self.write_stream(prompt)
