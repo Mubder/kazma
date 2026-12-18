@@ -692,29 +692,15 @@ class ChatPanel(Vertical):
             self.write("error", f"Status unavailable: {e}")
 
     async def _cmd_cost(self) -> None:
-        sid = self._session_id
-        if not sid:
-            self.write("system", "No season yet — send a message first.")
+        if not self._session_id:
+            self.write("system", word("session.none"))
             return
         try:
-            data = await self._api(
-                "GET", f"/api/chat/sessions/{sid}/messages?stats=1"
-            )
-            if isinstance(data, list):
-                cost = 0.0
-                tokens = 0
-            else:
-                cost = float((data or {}).get("total_cost") or 0.0)
-                tokens = int((data or {}).get("total_tokens") or 0)
-            lines = [
-                "Season Cost (live session totals)",
-                f"  Total Cost:   ${cost:.4f}",
-                f"  Total Tokens: {tokens:,}",
-                f"  Season:       #{sid[-8:]}",
-            ]
-            self.write("system", "\n".join(lines))
-        except Exception as e:
-            self.write("error", f"Cost tracking unavailable: {e}")
+            rows, tokens, cost = await self._session_message_payload()
+            self.write("system", word("usage.cost", amount=f"{cost:.4f}") + "\n" +
+                       word("usage.billed", tokens=f"{tokens:,}", count=len(rows)))
+        except Exception:
+            self.write("error", word("usage.missing"))
 
     async def _session_message_payload(
         self,
@@ -725,7 +711,7 @@ class ChatPanel(Vertical):
             return [], 0, 0.0
         data = await self._api("GET", f"/api/chat/sessions/{sid}/messages?stats=1")
         if isinstance(data, list):
-            return list(data), 0, 0.0
+            raise ValueError("Server omitted usage")
         data = data or {}
         msgs = list(data.get("messages") or [])
         tokens = int(data.get("total_tokens") or 0)
@@ -735,28 +721,14 @@ class ChatPanel(Vertical):
     async def _cmd_context(self) -> None:
         try:
             ctx = await self._api("GET", "/api/settings/agent/context") or {}
-            window = int(ctx.get("max_context_tokens") or 128_000)
-            msgs: list[dict[str, Any]] = []
-            tokens = 0
+            window = int(ctx["max_context_tokens"])
+            lines = [word("usage.context", size=f"{window:,}")]
             if self._session_id:
-                msgs, tokens, _cost = await self._session_message_payload()
-            pct = (tokens / window * 100) if window else 0
-            bar_len = 20
-            filled = max(0, min(bar_len, int(bar_len * pct / 100)))
-            bar = "#" * filled + "-" * (bar_len - filled)
-            sid = self._session_id or ""
-            lines = [
-                "Context Window (live server)",
-                f"  Season tokens: {tokens:,} / {window:,} ({pct:.1f}%)",
-                f"  [{bar}]",
-                f"  Messages:      {len(msgs)}"
-                + (f"  #{sid[-8:]}" if sid else "  (no season yet)"),
-                "  Totals are billed session usage from /api/chat/sessions, "
-                "not this TUI process's local buffer.",
-            ]
+                rows, tokens, _ = await self._session_message_payload()
+                lines.append(word("usage.billed", tokens=f"{tokens:,}", count=len(rows)))
             self.write("system", "\n".join(lines))
-        except Exception as e:
-            self.write("error", f"Context info unavailable: {e}")
+        except Exception:
+            self.write("error", word("usage.missing"))
 
     def _format_personality_row(self, item: dict[str, Any]) -> str:
         name = str(item.get("name") or "?")

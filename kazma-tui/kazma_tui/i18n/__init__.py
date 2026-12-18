@@ -9,6 +9,10 @@ from textual._context import active_app
 logger = logging.getLogger(__name__)
 
 CATALOG = {
+    "usage.context": ("Configured window · {size} tokens\nCurrent occupancy unavailable.", "حجم السياق المحدّد · {size} رمزًا\nالاستخدام الحالي غير متاح."),
+    "usage.billed": ("Billed tokens · {tokens} · Messages · {count}", "الرموز المحتسبة · {tokens} · عدد الرسائل · {count}"),
+    "usage.cost": ("Total cost · ${amount}", "التكلفة الإجمالية · ${amount}"),
+    "usage.missing": ("Usage unavailable.", "بيانات الاستخدام غير متاحة."),
     "server.offline": ("Server unavailable", "الخادم غير متاح"),
     "server.online": ("Server online", "الخادم متصل"),
     "server.check": ("Checking server…", "جارٍ التحقّق من الخادم…"),
