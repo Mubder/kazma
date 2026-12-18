@@ -5,6 +5,7 @@
 - The driver works out each step from stored rows; a cut turn is unsettled and asked again once (`core/council/steps.py`, `tests/test_council_engine.py`).
 - Taking a council is one compare-and-set; a second Continue is refused busy (`core/council/store.py` resume).
 - A call reserves its worst case in one guarded UPDATE before sending; the closing's share is kept from the start (`store._CAP_GUARD`, `tests/test_council_spend.py`).
+- Only admins may confirm Unlimited; reservations, accounting, daily limits, round bounds and closing still apply (`tests/test_council_unlimited.py`, `tests/test_council_spend.py`).
 - Every prompt is bounded; the closing reserve is the closing prompt's bound (`prompts.close_prompt_bound`).
 - Other seats' words, gists and points reach a model only fenced, names replaced by letters (`core/council/prompts.py`).
 - The opening reads the rules and the subject only (`prompts.opening_messages`).

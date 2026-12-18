@@ -211,7 +211,7 @@ def test_continue_racing_a_direct_answers_release_never_answers_ok_with_nothing_
 
 def test_control_the_old_resume_answers_ok_with_nothing_running(monkeypatch):
     def old_resume(tenant, asker, council_id, token, *, own="", cap_usd=None, cap_tokens=None, closing=False,
-                   stops=None):
+                   stops=None, cap_unlimited=None):
         with store._connection() as conn, store._immediate(conn):
             cur = conn.execute(
                 "UPDATE councils SET status = 'running', pause_reason = '', driver = ? "

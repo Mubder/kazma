@@ -31,7 +31,9 @@ the cap together, and the closing's share is kept back from the start
 reports, past its reservation too; a call settled without one, or cut by a
 Stop, a restart, a fault or a move, counts its reservation and is marked an
 estimate (``estimated``). When what was counted leaves less than the
-closing's share, the council pauses (``overrun``) and says so.
+closing's share, a limited council pauses (``overrun``) and says so.
+With ``cap_unlimited``, both numeric caps are inactive. Reservations and
+settlement still use the same updates for every call.
 
 Blocking: async callers use ``asyncio.to_thread``.
 """
@@ -214,7 +216,8 @@ CREATE INDEX IF NOT EXISTS idx_council_positions ON council_positions(council_id
 #: ate into the closing's share, until a Continue makes the share whole
 #: again (:func:`cap_reason`).
 _ADDED_COLUMNS = (("councils", (("stops", "INTEGER NOT NULL DEFAULT 0"),
-                                ("overran", "INTEGER NOT NULL DEFAULT 0"))),)
+                                ("overran", "INTEGER NOT NULL DEFAULT 0"),
+                                ("cap_unlimited", "INTEGER NOT NULL DEFAULT 0"))),)
 
 #: Dollars below this are float residue, never money (a reservation let go
 #: leaves ``2.7e-17``): compared and stored with this tolerance.
@@ -234,17 +237,17 @@ _CLOSE_USED_TOKENS = ("(SELECT COALESCE(SUM(m.reserved_tokens + m.counted_tokens
 SHARE_LEFT_USD = f"MAX(0, councils.close_reserve_usd - {_CLOSE_USED_USD})"
 SHARE_LEFT_TOKENS = f"MAX(0, councils.close_reserve_tokens - {_CLOSE_USED_TOKENS})"
 
-#: The cap's guard on a reservation. A call is reserved only when what is
+#: For a limited council, a call is reserved only when what is
 #: spent, what is reserved and this call's worst case stay under the cap,
 #: less what is still kept back for the closing unless this call is the
 #: closing. One ``UPDATE``, so concurrent reservations are serialized by
 #: SQLite and cannot pass the cap together (``tests/test_council_spend.py``
 #: takes it out as a control).
 _CAP_GUARD = (
-    "spent_usd + reserved_usd + :usd <= cap_usd"
+    "(cap_unlimited = 1 OR (spent_usd + reserved_usd + :usd <= cap_usd"
     f" - (CASE WHEN :closing THEN 0 ELSE {SHARE_LEFT_USD} END) + {USD_EPSILON}"
     " AND spent_tokens + reserved_tokens + :tokens <= cap_tokens"
-    f" - (CASE WHEN :closing THEN 0 ELSE {SHARE_LEFT_TOKENS} END)"
+    f" - (CASE WHEN :closing THEN 0 ELSE {SHARE_LEFT_TOKENS} END)))"
 )
 
 #: The council statuses each kind of call is sent in. A round's call is
@@ -414,17 +417,17 @@ def _next_seq(conn: sqlite3.Connection, council_id: str) -> int:
 def create_council(*, tenant: str, asker: str, council_id: str, title: str, subject: str,
                    language: str, seats: list[dict[str, str]], max_rounds: int, cap_usd: float,
                    cap_tokens: int, close_reserve_usd: float, close_reserve_tokens: int,
-                   sealed_view: str, settings: dict[str, Any], driver: str) -> None:
+                   sealed_view: str, settings: dict[str, Any], driver: str, cap_unlimited: bool = False) -> None:
     """Write a new council, running and held by *driver*, with its seats."""
     now = time.time()
     with _connection() as conn, _immediate(conn):
         conn.execute(
             "INSERT INTO councils (id, tenant_id, asker, title, subject, language, status, round, "
-            "max_rounds, settings_json, sealed_view, cap_usd, cap_tokens, close_reserve_usd, "
+            "max_rounds, settings_json, sealed_view, cap_usd, cap_tokens, cap_unlimited, close_reserve_usd, "
             "close_reserve_tokens, driver, rev, created_at, progress_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, 'running', 1, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
+            "VALUES (?, ?, ?, ?, ?, ?, 'running', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
             (council_id, tenant, asker, title, subject, language, int(max_rounds),
-             json.dumps(settings, ensure_ascii=False), sealed_view, float(cap_usd), int(cap_tokens),
+             json.dumps(settings, ensure_ascii=False), sealed_view, float(cap_usd), int(cap_tokens), int(cap_unlimited),
              float(close_reserve_usd), int(close_reserve_tokens), driver, now, now))
         conn.executemany(
             "INSERT INTO council_seats (council_id, letter, tenant_id, asker, provider, model, label, rev) "
@@ -523,7 +526,7 @@ def list_councils(tenant: str, asker: str) -> list[dict[str, Any]]:
     alive = _alive_now()
     with _connection() as conn:
         councils = _rows(conn, "SELECT id, title, subject, language, status, pause_reason, stop_reason, "
-                               "round, cap_usd, spent_usd, spent_tokens, reserved_usd, reserved_tokens, unpriced, "
+                               "round, cap_usd, cap_unlimited, spent_usd, spent_tokens, reserved_usd, reserved_tokens, unpriced, "
                                "estimated, driver, created_at, ended_at FROM councils WHERE tenant_id = ? "
                                "AND asker = ? ORDER BY created_at DESC LIMIT ?", (tenant, asker, LIST_LIMIT))
         ids = [c["id"] for c in councils]
@@ -766,7 +769,7 @@ def cut_message(council_id: str, message_id: str, *, note: str) -> None:
 
 
 def resume(tenant: str, asker: str, council_id: str, token: str, *, own: str = "",
-           cap_usd: float | None = None, cap_tokens: int | None = None,
+           cap_usd: float | None = None, cap_tokens: int | None = None, cap_unlimited: bool | None = None,
            closing: bool = False, stops: int | None = None) -> bool:
     """Continue a paused council: one compare-and-set on its status, so two
     tabs pressing Continue together start one driver. With *own*, the token
@@ -786,12 +789,14 @@ def resume(tenant: str, asker: str, council_id: str, token: str, *, own: str = "
         cur = conn.execute(
             "UPDATE councils SET status = CASE WHEN closing = 1 OR :closing THEN 'closing' ELSE 'running' END, "
             "closing = CASE WHEN :closing THEN 1 ELSE closing END, pause_reason = '', driver = :token, overran = 0, "
+            "cap_unlimited = COALESCE(:cap_unlimited, cap_unlimited), "
             "cap_usd = COALESCE(:cap_usd, cap_usd), cap_tokens = COALESCE(:cap_tokens, cap_tokens) "
             "WHERE id = :id AND status = 'paused' AND driver = :held AND (:stops IS NULL OR stops = :stops) "
-            f"AND COALESCE(:cap_usd, cap_usd) >= spent_usd + reserved_usd + {SHARE_LEFT_USD} - :eps "  # nosec B608 - fixed numbers
-            f"AND COALESCE(:cap_tokens, cap_tokens) >= spent_tokens + reserved_tokens + {SHARE_LEFT_TOKENS}",
+            "AND (COALESCE(:cap_unlimited, cap_unlimited) = 1 OR ("
+            f"COALESCE(:cap_usd, cap_usd) >= spent_usd + reserved_usd + {SHARE_LEFT_USD} - :eps "  # nosec B608 - fixed numbers
+            f"AND COALESCE(:cap_tokens, cap_tokens) >= spent_tokens + reserved_tokens + {SHARE_LEFT_TOKENS}))",
             {"closing": 1 if closing else 0, "token": token, "held": own or "",
-             "cap_usd": cap_usd, "cap_tokens": cap_tokens, "id": council_id,
+             "cap_usd": cap_usd, "cap_tokens": cap_tokens, "cap_unlimited": cap_unlimited, "id": council_id,
              "stops": None if stops is None else int(stops), "eps": USD_EPSILON})
         if cur.rowcount != 1:
             return False
@@ -1007,10 +1012,10 @@ def _closing_share_whole(conn: sqlite3.Connection, council_id: str) -> bool:
     the closing: a provider charging past a call's worst case can eat into
     it."""
     row = conn.execute(
-        f"SELECT cap_usd - spent_usd - reserved_usd >= {SHARE_LEFT_USD} - ? AS usd_ok, "  # nosec B608 - fixed text
+        f"SELECT cap_unlimited, cap_usd - spent_usd - reserved_usd >= {SHARE_LEFT_USD} - ? AS usd_ok, "  # nosec B608 - fixed text
         f"cap_tokens - spent_tokens - reserved_tokens >= {SHARE_LEFT_TOKENS} AS tokens_ok "
         "FROM councils WHERE id = ?", (USD_EPSILON, council_id)).fetchone()
-    return row is None or (bool(row["usd_ok"]) and bool(row["tokens_ok"]))
+    return row is None or row["cap_unlimited"] == 1 or (bool(row["usd_ok"]) and bool(row["tokens_ok"]))
 
 
 def next_attempt(council_id: str, message_id: str, token: str, *, reserve_usd: float, reserve_tokens: int,

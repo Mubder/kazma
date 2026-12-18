@@ -30,23 +30,23 @@ from tests._council_world import make_world, seats_of, wait_for
 D = store.new_driver_token()
 
 
-def _council(*, cap_usd=1.0, cap_tokens=1_000_000, close_usd=0.0, close_tokens=0) -> str:
+def _council(*, cap_usd=1.0, cap_tokens=1_000_000, close_usd=0.0, close_tokens=0, unlimited=False) -> str:
     cid = "c" + str(time.monotonic_ns())[-12:]
     store.create_council(tenant="default", asker="owner", council_id=cid, title="t", subject="s", language="en",
                          seats=[{"letter": x, "provider": "p", "model": f"m{x}"} for x in "ABCDEFGHI"],
                          max_rounds=0, cap_usd=cap_usd, cap_tokens=cap_tokens, close_reserve_usd=close_usd,
-                         close_reserve_tokens=close_tokens, sealed_view="", settings={}, driver=D)
+                         close_reserve_tokens=close_tokens, sealed_view="", settings={}, driver=D, cap_unlimited=unlimited)
     return cid
 
 
-def _nine_at_once(cid: str, usd: float) -> list[dict | None]:
+def _nine_at_once(cid: str, usd: float, tokens: int = 100) -> list[dict | None]:
     barrier = threading.Barrier(9)
     out: list[dict | None] = [None] * 9
 
     def one(i: int) -> None:
         barrier.wait()
         out[i] = store.begin_turn(cid, D, kind="opening", round_no=1, seat="ABCDEFGHI"[i], provider="p",
-                                  model="m", reserve_usd=usd, reserve_tokens=100)
+                                  model="m", reserve_usd=usd, reserve_tokens=tokens)
 
     threads = [threading.Thread(target=one, args=(i,)) for i in range(9)]
     for t in threads:
@@ -54,6 +54,29 @@ def _nine_at_once(cid: str, usd: float) -> list[dict | None]:
     for t in threads:
         t.join(30)
     return out
+
+
+@pytest.mark.parametrize(("usd", "tokens", "fit"), [(3, 100, 6), (1, 600_000, 8), (3, 600_000, 6)])
+def test_unlimited_reserves_and_counts_all_nine_calls(usd, tokens, fit):
+    limited = _council(cap_usd=20, cap_tokens=5_000_000)
+    assert sum(m is not None for m in _nine_at_once(limited, usd, tokens)) == fit
+    cid = _council(cap_usd=20, cap_tokens=5_000_000, unlimited=True)
+    calls = _nine_at_once(cid, usd, tokens)
+    assert all(calls)
+    state = store.load_state("default", "owner", cid)
+    assert len(state["messages"]) == 9
+    assert (state["council"]["reserved_usd"], state["council"]["reserved_tokens"]) == (9 * usd, 9 * tokens)
+    assert all((m["reserved_usd"], m["reserved_tokens"]) == (usd, tokens) for m in state["messages"])
+    # One retry and one missing usage report still count at the reservation.
+    assert store.next_attempt(cid, calls[0]["id"], D, reserve_usd=usd, reserve_tokens=tokens, sent=True) == "ok"
+    for i, call in enumerate(calls):
+        usage = {"tokens_in": tokens, "tokens_out": 1, "cost_usd": usd + 1} if i else {}
+        assert store.finish_turn(cid, call["id"], state="done", **usage)
+    state = store.load_state("default", "owner", cid)
+    c = state["council"]
+    assert (c["spent_usd"], c["spent_tokens"]) == (10 * usd + 8, 10 * tokens + 8)
+    assert c["estimated"] and c["reserved_usd"] == c["reserved_tokens"] == 0
+    assert c["status"] == "running" and not c["overran"] and not c["pause_reason"]
 
 
 def test_nine_calls_at_once_cannot_pass_the_cap():

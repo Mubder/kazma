@@ -518,3 +518,214 @@ def test_a_final_view_and_a_question_waiting_say_so_as_the_store_keeps_them(coun
     assert words("council.direct_waiting.daily_limit") in out["talk"], out["talk"]
     assert words("council.me_direct_note") not in out["talk"], out["talk"]
 
+
+
+# ── Choosing the models: a reason never squeezes a name; Kazma's checkbox ──
+
+#: The picker's list as /api/council gives it (models/options.py): a provider
+#: whose last check failed to chat, a default its location does not serve, a
+#: model with no price, and two ordinary ones.
+PICKER_OPTIONS = [
+    {"ref": f"Qwen 1:{m}", "provider": "Qwen 1", "provider_label": "Qwen (Alibaba Cloud Model Studio)", "model": m,
+     "local": False, "served": True, "failing": "chat_failing", "price": {"input": 0.4, "output": 1.2}}
+    for m in ("qwen3.8-omni-flash-realtime", "qwen3.8-max-preview-2026-12")
+] + [
+    {"ref": "deepseek:deepseek-v4-pro", "provider": "deepseek", "provider_label": "deepseek",
+     "model": "deepseek-v4-pro", "local": False, "served": True, "failing": "", "price": {"input": 0.3, "output": 1.1}},
+    {"ref": "deepseek:deepseek-flash", "provider": "deepseek", "provider_label": "deepseek",
+     "model": "deepseek-flash", "local": False, "served": True, "failing": "", "price": {"input": 0.1, "output": 0.3}},
+    {"ref": "vertex_key:google/gemini-3.8-flash", "provider": "vertex_key",
+     "provider_label": "Google Agent Platform (API key)", "model": "google/gemini-3.8-flash", "local": False,
+     "served": False, "failing": "", "price": {"input": 0.3, "output": 2.5}},
+    {"ref": "openrouter:nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", "provider": "openrouter",
+     "provider_label": "OpenRouter", "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", "local": False,
+     "served": True, "failing": "", "price": None},
+]
+
+#: Each row of the picker as drawn: how many lines its name takes (one line
+#: box per line), its width, whether its reason sits below it; and the
+#: checkbox's look against the accent.
+PICKER = """() => {
+  const rows = [...document.querySelectorAll('#cn-new .opt')].map((r) => {
+    const name = r.querySelector('.opt-n .nm'), cell = r.querySelector('.opt-n'), why = r.querySelector('.opt-c .warn');
+    const box = cell.getBoundingClientRect();
+    return {name: name.textContent, lines: name.getClientRects().length, width: Math.round(box.width),
+            below: why ? why.getBoundingClientRect().top >= box.bottom - 1 : null};
+  });
+  const box = document.querySelector('#cn-new .opt input[type=checkbox]');
+  const probe = document.createElement('span');
+  probe.style.color = 'var(--accent)';
+  document.querySelector('#council-root').appendChild(probe);
+  const accent = getComputedStyle(probe).color;
+  probe.remove();
+  const doc = document.documentElement;
+  return {rows, look: getComputedStyle(box).appearance, edge: getComputedStyle(box).borderTopColor, accent,
+          fits: doc.scrollWidth <= doc.clientWidth + 1};
+}"""
+
+#: The control: the picker as it was drawn before (a reason in the price's
+#: column, the browser's own checkbox).
+_OLD_PICKER = """() => {
+  document.querySelector('#council-root').classList.remove('kz-checks');
+  document.querySelectorAll('#cn-new .has-why, #cn-new .is-why').forEach((e) => e.classList.remove('has-why', 'is-why'));
+}"""
+
+
+def _picker(harness: Harness, lang: str, width: int, *, old: bool = False) -> dict[str, Any]:
+    import json
+    import re
+
+    from playwright.sync_api import sync_playwright
+
+    def with_options(route) -> None:
+        response = route.fetch()
+        data = response.json()
+        data["options"] = PICKER_OPTIONS
+        route.fulfill(response=response, body=json.dumps(data), content_type="application/json")
+
+    with sync_playwright() as p:
+        browser, context = _browser(p, harness, lang, width, 900)
+        try:
+            pg = context.new_page()
+            errors: list[str] = []
+            pg.on("pageerror", lambda e: errors.append(str(e)))
+            pg.route(re.compile(r".*/api/council$"), with_options)
+            open_council_by_sidebar(pg, harness, None)
+            pg.locator("#council-root [data-do='new']").first.click()
+            pg.wait_for_function("document.querySelectorAll('#cn-new .opt').length >= 6", timeout=20000)
+            if old:
+                pg.evaluate(_OLD_PICKER)
+            out = pg.evaluate(PICKER)
+            out["errors"] = errors
+            return out
+        finally:
+            context.close()
+            browser.close()
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+@pytest.mark.parametrize("width", [1280, 375])
+def test_a_reason_beside_a_model_never_squeezes_its_name(council_harness: Harness, lang: str, width: int) -> None:
+    out = _picker(council_harness, lang, width)
+    assert not out["errors"] and out["fits"], out
+    for row in out["rows"]:
+        assert row["lines"] <= 2 and row["width"] >= 120, row
+        assert row["below"] in (None, True), row
+    assert sum(1 for r in out["rows"] if r["below"]) == 4, out["rows"]
+    # Kazma's checkbox: drawn by Kazma (no browser look), edged with the accent.
+    assert out["look"] == "none" and out["edge"] == out["accent"], out
+    if width == 1280:
+        # Control: the picker as drawn before squeezes a name to a letter or
+        # two a line, and the checkbox is the browser's own.
+        old = _picker(council_harness, lang, width, old=True)
+        squeezed = [r for r in old["rows"] if r["lines"] > 2 or r["width"] < 60]
+        assert squeezed and old["look"] != "none", old
+
+
+def _choose_unlimited(pg, selector: str, lang: str, action: str) -> None:
+    from kazma_ui.i18n.catalog.council import TRANSLATIONS
+    from playwright.sync_api import expect
+
+    select = pg.locator(selector)
+    previous = select.input_value()
+    assert select.locator("option").last.text_content() == TRANSLATIONS["council.unlimited"][lang]
+    select.select_option("unlimited")
+    # Even while the dialog is open the pending value cannot be submitted.
+    assert select.input_value() == previous, "selected without confirmation"
+    dialog = pg.locator("[role=dialog]:visible").filter(has=pg.locator(".confirm-message"))
+    expect(dialog.locator(".confirm-message")).to_have_text(TRANSLATIONS["council.unlimited_confirm"][lang])
+    assert dialog.evaluate("el => getComputedStyle(el).direction") == ("rtl" if lang == "ar" else "ltr")
+    if action == "escape":
+        pg.keyboard.press("Escape")
+    else:
+        dialog.locator(".modal-footer .btn-danger" if action == "confirm" else ".modal-footer .btn-outline").click()
+    expect(dialog).to_have_count(0)
+    expect(select).to_have_value("unlimited" if action == "confirm" else previous)
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_unlimited_requires_confirmation_and_shows_spend(council_harness: Harness, lang: str, monkeypatch) -> None:
+    from kazma_core.council import choice, store
+    from kazma_ui.i18n.catalog.council import TRANSLATIONS
+    from playwright.sync_api import expect, sync_playwright
+
+    from tests._council_world import make_world, seats_of
+
+    world = make_world(monkeypatch, 2)
+    options = [{**s, "provider_label": s["provider"], "ref": s["provider"] + ":" + s["model"],
+                "price": {"input": 1, "output": 2}} for s in seats_of(world)]
+    monkeypatch.setattr(choice, "options", lambda account: {"options": options})
+    with sync_playwright() as p:
+        browser, context = _browser(p, council_harness, lang, 1440, 1000)
+        try:
+            pg = context.new_page()
+            errors: list[str] = []
+            pg.on("pageerror", lambda e: errors.append(str(e)))
+            open_council_by_sidebar(pg, council_harness, None)
+            root = pg.locator("#council-root")
+            root.locator("[data-do=new]").first.click()
+            select = pg.locator("#cn-cap")
+            select.select_option("6")
+            expect(root.locator(".capset .meter")).to_have_count(1)
+            # Control: prevent the page's change handler from asking.
+            select.evaluate("el => el.addEventListener('change', e => e.stopPropagation(), {once:true})")
+            with pytest.raises(AssertionError, match="selected without confirmation"):
+                _choose_unlimited(pg, "#cn-cap", lang, "confirm")
+            select.select_option("6")
+            _choose_unlimited(pg, "#cn-cap", lang, "cancel")
+            _choose_unlimited(pg, "#cn-cap", lang, "escape")
+            _choose_unlimited(pg, "#cn-cap", lang, "confirm")
+            expect(root.locator(".capset .meter")).to_have_count(0)
+            pg.locator("#cn-subject").fill(WORDS[lang]["subject"])
+            for option in options:
+                root.locator(f"input[data-ref='{option['ref']}']").check()
+            with pg.expect_response(lambda r: r.url.endswith("/api/council") and r.request.method == "POST") as post:
+                root.locator("[data-do=start]").first.click()
+            response = post.value
+            assert response.ok, response.text()
+            cid = response.json()["id"]
+            root.locator(".result").wait_for(timeout=20000)
+            c = store.load_state(SPACE, ASKER, cid)["council"]
+            assert c["cap_unlimited"] and c["spent_usd"] > 0 and world.calls
+            expected = TRANSLATIONS["council.spent_unlimited"][lang].format(sum=f"${c['spent_usd']:.3f}")
+            expect(root.locator(".cbar .cost")).to_have_text(expected)
+            expect(root.locator(".res-side")).to_contain_text(expected)
+            root.locator(".cbar .cost").click()
+            expect(root.locator("#cn-costs .headline")).to_have_text(expected)
+            expect(root.locator(".meter, .track, .fall, .raise")).to_have_count(0)
+            expect(root.locator("#cn-costs tbody tr")).to_have_count(2)
+            root.locator(".cbar [data-do=home]").click()
+            expect(root.locator(f"[data-council='{cid}'] .sv-meta")).to_contain_text(expected)
+            # The member's page gets no Unlimited option.
+            pg.evaluate("document.querySelector('meta[name=kazma-install-settings]').content = '0'")
+            root.locator("[data-do=new]").first.click()
+            expect(select).to_be_visible()
+            expect(select.locator("option[value=unlimited]")).to_have_count(0)
+            assert not errors, errors
+        finally:
+            context.close()
+            browser.close()
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_unlimited_raise_at_twenty_never_selects_itself(council_harness: Harness, lang: str) -> None:
+    from kazma_core.council import store
+    from playwright.sync_api import expect, sync_playwright
+
+    cid = seed_council(2, lang, "cap")
+    with store._connection() as conn:
+        conn.execute("UPDATE councils SET cap_usd = 20 WHERE id = ?", (cid,))
+    with sync_playwright() as p:
+        browser, context = _browser(p, council_harness, lang, 1440)
+        try:
+            pg = context.new_page()
+            open_council_by_sidebar(pg, council_harness, cid)
+            expect(pg.locator("#cn-raise")).to_have_value("")
+            expect(pg.locator(".capped [data-do=raise]")).to_be_disabled()
+            _choose_unlimited(pg, "#cn-raise", lang, "cancel")
+            pg.locator("#cn-tab-costs").click()
+            _choose_unlimited(pg, "#cn-capv", lang, "confirm")
+            expect(pg.locator("#cn-costs [data-do=raise]")).to_be_enabled()
+        finally:
+            context.close()
+            browser.close()
