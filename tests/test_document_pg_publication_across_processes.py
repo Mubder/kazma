@@ -169,7 +169,7 @@ def _conflicted(dsn: str, root: str, tenant: str, settle: bool) -> dict:
     record, its verified parse staged, a different whole parse in place.
     With *settle*, read once (the evidence rule decides, and stores why)."""
     _bootstrap(dsn)
-    import psycopg
+    psycopg = pytest.importorskip("psycopg")
 
     svc = _service(root)
     try:
@@ -264,7 +264,7 @@ def database():
 
 
 def _wait_for_the_newer_job(dsn: str, tenant: str, first: dict, *, within: float = 240) -> None:
-    import psycopg
+    psycopg = pytest.importorskip("psycopg")
 
     deadline = time.monotonic() + within
     with psycopg.connect(dsn, autocommit=True) as conn:
@@ -355,7 +355,7 @@ def test_a_version_that_needs_reprocessing_is_restored_still_needing_it(tmp_path
 
 
 def test_a_current_backup_of_a_version_never_settled_is_refused_even_when_asked(tmp_path, databases):  # noqa: F811
-    import psycopg
+    psycopg = pytest.importorskip("psycopg")
     from kazma_core.documents import backup_pg
 
     tenant = f"need-{uuid.uuid4().hex[:8]}"

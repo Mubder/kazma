@@ -115,7 +115,7 @@ def test_a_current_backup_with_an_unrecorded_version_is_never_restored(pg_store,
 
 
 def test_a_version_settled_as_unresolved_is_restored_unresolved_without_asking(pg_store, tmp_path):
-    import psycopg
+    psycopg = pytest.importorskip("psycopg")
 
     _recorded(pg_store, sha="")
     rows = psycopg.connect("stand-in")._refs["manifests"]
@@ -136,7 +136,7 @@ def test_a_version_settled_as_unresolved_is_restored_unresolved_without_asking(p
 
 
 def test_a_restored_ready_version_without_its_file_fails_the_restore(pg_store, tmp_path):
-    import psycopg
+    psycopg = pytest.importorskip("psycopg")
 
     folder, _data = _pg_backup(pg_store, tmp_path)
     # The dump holds a ready version the backup's inventory never named.

@@ -353,7 +353,7 @@ def test_a_current_backup_missing_part_of_its_inventory_is_never_restored(tmp_pa
     ``jobs_backend`` and ``ready_count``. ``--accept-unproven-inventory``
     restored it and reported success with a ready job whose file was not
     there. It is a current backup, not an older build's: always refused."""
-    import psycopg
+    psycopg = pytest.importorskip("psycopg")
 
     from kazma_core.documents.backup_pg import restore_pg_document_backup, verify_pg_document_backup
 

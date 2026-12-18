@@ -132,7 +132,7 @@ def test_mixed_a_whole_replacement_of_a_published_manifest_fails_the_backup(svc,
 
 
 def test_postgres_a_whole_replacement_of_a_published_manifest_fails_the_backup(pg_store, tmp_path):
-    import psycopg
+    psycopg = pytest.importorskip("psycopg")
 
     root, _original = pg_store
     refs = psycopg.connect("stand-in")._refs
@@ -152,7 +152,7 @@ def test_postgres_a_whole_replacement_of_a_published_manifest_fails_the_backup(p
 
 
 def test_postgres_control_the_recorded_manifest_backs_up(pg_store, tmp_path):
-    import psycopg
+    psycopg = pytest.importorskip("psycopg")
 
     root, _original = pg_store
     refs = psycopg.connect("stand-in")._refs

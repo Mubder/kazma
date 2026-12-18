@@ -238,7 +238,7 @@ def test_the_newest_verified_backups_are_always_kept(tmp_path, monkeypatch):
 
 
 def _recorded(pg_store, sha: str | None = None) -> Path:
-    import psycopg
+    psycopg = pytest.importorskip("psycopg")
 
     root, _original = pg_store
     manifest = root / legacy_manifest_rel(DOC, VER)
