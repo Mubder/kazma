@@ -9,6 +9,11 @@ from textual._context import active_app
 logger = logging.getLogger(__name__)
 
 CATALOG = {
+    "files.title": ("Files", "الملفات"),
+    "files.open": ("Open in editor (e)", "فتح في المحرر (e)"),
+    "files.select": ("Choose a file to preview", "اختر ملفًا لمعاينته"),
+    "files.unavailable": ("Open the file in the web workspace (/workspace).", "افتح الملف في مساحة العمل على الويب (/workspace)."),
+    "files.cut": ("Preview truncated", "معاينة مختصرة"),
     "cmd.help": ("Available commands", "الأوامر المتاحة"),
     "cmd.clear": ("Clear the display only", "مسح العرض فقط"),
     "cmd.reset": ("Start a fresh chat", "بدء محادثة جديدة"),
