@@ -58,7 +58,7 @@ async def _notify_cron_denial(tool_name: str, reason: str) -> None:
             backend=target.split(":", 1)[0],
         )
         if send_failed(result):
-            logger.warning("[Safety] could not tell %s that %s was %s: %s", target, tool_name, reason, result)
+            logger.warning("[Safety] could not tell the scheduling chat that a call was %s", reason)
     except Exception:
         logger.warning("[Safety] cron denial notification failed", exc_info=True)
 
@@ -230,7 +230,7 @@ class SafetyMiddleware:
                 return "always_ask" if tool_name in ALWAYS_HITL_TOOLS else "set_to_ask"
             return approval_floor_reason(tool_name, get_hitl_config({}))
         except Exception:
-            logger.warning("[Safety] cannot classify %s: gating it", tool_name, exc_info=True)
+            logger.warning("[Safety] a tool could not be classified: gating it", exc_info=True)
             return "unclassified"
 
     def is_sensitive_read(self, tool_name: str) -> bool:
@@ -292,7 +292,10 @@ class SafetyMiddleware:
             return True
 
         # ── Danger tool — request approval ─────────────────
-        logger.warning("[Safety] Danger tool blocked pending approval: %s", tool_name)
+        # These lines name no value of the call (its tool, task, arguments):
+        # its card and its gate record do; the handler makes every record one
+        # line anyway (tests/test_log_lines_cannot_be_forged.py).
+        logger.warning("[Safety] A danger tool call waits for approval")
         self._blocked_count += 1
 
         from kazma_core.swarm.bus import NullBusAdapter, get_message_bus
@@ -304,10 +307,10 @@ class SafetyMiddleware:
                                                timeout, card_notes=card_notes)
             if approved:
                 self._approved_count += 1
-                logger.info("[Safety] Danger tool APPROVED in its space: %s (task=%s)", tool_name, task_id)
+                logger.info("[Safety] A danger tool call was APPROVED in its space")
             else:
                 self._rejected_count += 1
-                logger.warning("[Safety] Danger tool REJECTED in its space: %s (task=%s)", tool_name, task_id)
+                logger.warning("[Safety] A danger tool call was REJECTED in its space")
             return approved
 
         bus = get_message_bus()
@@ -319,10 +322,7 @@ class SafetyMiddleware:
         if isinstance(bus.adapter, NullBusAdapter):
             if self.allow_headless_danger:
                 self._approved_count += 1
-                logger.info(
-                    "[Safety] Danger tool APPROVED (headless; allow_headless_danger=True): "
-                    "%s (task=%s)", tool_name, task_id,
-                )
+                logger.info("[Safety] A danger tool call was APPROVED headless (allow_headless_danger=True)")
                 return True
             # No bus does not have to mean no human. The gate registry is a
             # cross-process table and the running instance's dashboard renders
@@ -347,30 +347,20 @@ class SafetyMiddleware:
                     )
                     if bridged:
                         self._approved_count += 1
-                        logger.info(
-                            "[Safety] Danger tool APPROVED via gate registry "
-                            "(no bus): %s (task=%s)", tool_name, task_id,
-                        )
+                        logger.info("[Safety] A danger tool call was APPROVED via the gate registry (no bus)")
                         return True
                     self._rejected_count += 1
-                    logger.warning(
-                        "[Safety] Danger tool REJECTED via gate registry "
-                        "(no bus): %s (task=%s)", tool_name, task_id,
-                    )
+                    logger.warning("[Safety] A danger tool call was REJECTED via the gate registry (no bus)")
                     await _notify_cron_denial(tool_name, "denied or timed out")
                     return False
             except Exception:
                 # The bridge is an extra path to a human, never a new way to
                 # fail open. Anything unexpected falls through to the denial --
                 # and the operator never saw the question (SW-E14: was DEBUG).
-                logger.warning("[Safety] approval bridge unavailable; %s is denied unasked",
-                               tool_name, exc_info=True)
+                logger.warning("[Safety] approval bridge unavailable; the call is denied unasked", exc_info=True)
 
             self._rejected_count += 1
-            logger.warning(
-                "[Safety] Danger tool '%s' BLOCKED (no approval bus; "
-                "allow_headless_danger=False) (task=%s)", tool_name, task_id,
-            )
+            logger.warning("[Safety] A danger tool call was BLOCKED: no approval bus (allow_headless_danger=False)")
             await _notify_cron_denial(tool_name, "blocked (no approval bus)")
             return False
 
@@ -379,10 +369,10 @@ class SafetyMiddleware:
 
         if approved:
             self._approved_count += 1
-            logger.info("[Safety] Danger tool APPROVED: %s (task=%s)", tool_name, task_id)
+            logger.info("[Safety] A danger tool call was APPROVED")
         else:
             self._rejected_count += 1
-            logger.warning("[Safety] Danger tool REJECTED: %s (task=%s)", tool_name, task_id)
+            logger.warning("[Safety] A danger tool call was REJECTED")
             # Cron turns have no live conversation — the user would never
             # hear about the denial (the 0/8 silent-failure class). Tell the
             # scheduling conversation directly (2026-08-27 fix).
@@ -447,7 +437,7 @@ class SafetyMiddleware:
             force_danger = True
 
         if not force_danger and self.is_sensitive_read(tool_name):
-            logger.info("[Safety] Sensitive read allowed: %s (task=%s)", tool_name, task_id)
+            logger.info("[Safety] A sensitive read was allowed")
             return True
 
         if not force_danger and not self.is_danger_tool(tool_name):
@@ -529,10 +519,7 @@ class SafetyMiddleware:
         # The card may read Kazma's X records (and, once, X) to name a post.
         card = await _aio.to_thread(render_arguments, tool_args, tool=tool_name)
         if not card.complete:
-            logger.warning(
-                "[Safety] %s refused: its arguments cannot be shown on a chat card (%s)",
-                tool_name, card.text,
-            )
+            logger.warning("[Safety] A call was refused: its arguments cannot be shown on a chat card")
             return False
 
         thread = tid or task_id or "swarm"
@@ -564,7 +551,7 @@ class SafetyMiddleware:
                     ttl_seconds=timeout,
                 )
         except Exception:
-            logger.warning("[Safety] gate register failed for %s", tool_name, exc_info=True)
+            logger.warning("[Safety] a bus approval's gate could not be registered", exc_info=True)
             gate_id = ""
         approval_id = gate_id or ("swarm-" + uuid.uuid4().hex)
         platforms = 1 if bus is None else len(getattr(bus.adapter, "adapters", None) or [bus.adapter])
@@ -613,9 +600,9 @@ class SafetyMiddleware:
         bound = (row.get("tool") == tool_name
                  and row.get("args_hash") == shared_approvals.args_hash(tool_name, tool_args))
         if row.get("status") == "approved" and not bound:
-            logger.error("[Safety] approval %s does not match %s's arguments: refused", approval_id, tool_name)
+            logger.error("[Safety] approval %s does not match its call's arguments: refused", approval_id)
             return False
-        logger.info("[Safety] %s: %s (approval %s, task=%s)", tool_name, row.get("status"), approval_id, task_id)
+        logger.info("[Safety] approval %s: %s", approval_id, row.get("status"))
         return row.get("status") == "approved"
 
     @staticmethod
