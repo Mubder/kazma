@@ -139,3 +139,11 @@ def test_the_admin_sets_limits_per_space_on_people(lang):
             scope.set_enforced(False)
             (files / "big.bin").unlink(missing_ok=True)
     assert refused == [], refused
+
+
+# A space's own limits keep the bytes no one typed: changing its turns sends
+# a byte limit that is a fraction of a MiB back exactly. Its case is in its
+# own module, run here with this file's browser job.
+from tests.e2e._space_quota_browser_cases import (  # noqa: E402,F401
+    test_saving_a_space_limit_keeps_the_bytes_it_did_not_touch,
+)

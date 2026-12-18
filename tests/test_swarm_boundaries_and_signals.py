@@ -192,6 +192,8 @@ _RESULT_TEXT_ONLY = {
     "aggregator.py::aggregate": "merge_all: the task's stored result",
     "aggregator.py::_fallback_synthesis": "the stored result when the synthesis model is down",
     "dispatch_helpers.py::aggregate_outputs": "the task's stored result",
+    "task.py::compare_task_results": "POST /api/research/compare: a diff the research page escapes and shows",
+    "task.py::_output": "compare_task_results: the two runs' text it diffs for the research page",
 }
 _OUTPUT_ATTRS = {"output", "aggregated_output", "synthesized_output"}
 
