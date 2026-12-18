@@ -286,7 +286,7 @@ Config: `memory.*` flags use **ConfigStore ← kazma.yaml** (`kazma_core.memory.
 
 ## 8. Arabic & cultural layer
 
-Kazma is Arabic-native by default (`agent.language: ar`, `agent.rtl: true`). Three components implement this:
+Kazma ships with English and left-to-right layout (`agent.language: en`, `agent.rtl: false`). Arabic text reads right to left. Three components support Arabic across Kazma.
 
 1. **Arabic tokenizer** (`kazma_core/msa_tokenizer.py`) — MSA normalization (alef variants, diacritics). The old `kazma-memory` package was retired.
 2. **i18n + RTL UI** (`kazma-ui/kazma_ui/i18n/` with one catalog module per section, `static/css/kazma.css`) — merged `TRANSLATIONS` dict (EN/AR), per-request `dir`/`lang`, IBM Plex Sans / IBM Plex Sans Arabic, shared 14px root, readability floor on small classes.
