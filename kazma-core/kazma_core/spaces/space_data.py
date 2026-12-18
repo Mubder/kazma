@@ -1458,8 +1458,18 @@ def erase_space(space: str, *, by: str, chats_gone: Callable[[], None] = lambda:
     before, first = _walk(space)
     from kazma_core.stores.knowledge_lifecycle import delete_library
 
+    from kazma_core.config_availability import _storage_failures
+    from kazma_core.web_acquire.crawl_jobs import forget_space
+    from kazma_core.web_acquire.result import AcquisitionError
+
     for library in before.ids["libraries"]:
         delete_library(library)
+    # A retry can find no libraries. Sweep the space itself before retiring
+    # its identity, including saved frontiers whose library no longer exists.
+    try:
+        forget_space(space)
+    except (AcquisitionError, *_storage_failures()) as exc:
+        raise SpaceDataRefused("crawls_remain", 503, "Saved crawls could not be erased. Retry the erase.") from exc
     ctx, found = _walk(space, before)
     # The rows the library delete took, then the rest. Its chats' settings
     # go before the thread records that find them (_erase_order): an erase

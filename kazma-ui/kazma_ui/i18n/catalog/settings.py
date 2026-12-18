@@ -4021,6 +4021,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "This space's folder is a link to another place, so its files would stay there. Nothing was deleted. Ask the admin to put the folder back.",
         "ar": "مجلد هذه المساحة رابط إلى مكان آخر، فستبقى ملفاتها هناك. لم يُحذف شيء. اطلب من المسؤول إعادة المجلد إلى مكانه.",
     },
+    "settings.space_data_err.crawls_remain": {
+        "en": "Saved crawls could not be erased. Retry the erase.",
+        "ar": "تعذّر مسح عمليات الزحف المحفوظة. أعد محاولة المسح.",
+    },
     "settings.space_data_err.files_remain": {
         "en": "A file of this space could not be deleted. Nobody can open the space; delete it again to finish.",
         "ar": "تعذّر حذف ملف من هذه المساحة. لا يستطيع أحد فتحها؛ احذفها مرة أخرى لإكمال الحذف.",

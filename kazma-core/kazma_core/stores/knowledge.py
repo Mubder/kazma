@@ -530,13 +530,13 @@ _GONE_CONFIRM_S = 3600
 _GONE_AT_ONCE = frozenset({410})
 
 #: The copies of a library kept outside knowledge.db (KB-E08): its meaning
-#: vectors and its fetched pages. A delete records each as owed in
+#: vectors, fetched pages and saved crawls. A delete records each as owed in
 #: ``knowledge_removals_due`` before anything is removed, and clears it only
 #: once that copy is confirmed gone; the repair sweep retries what is left
 #: (``knowledge_lifecycle.finish_owed_removals``). A delete whose collection
 #: could not be dropped or whose folder was locked used to answer "deleted"
 #: and leave the copy for good: no library id was left to repair it by.
-REMOVAL_COPIES = ("vectors", "fetched_pages")
+REMOVAL_COPIES = ("vectors", "fetched_pages", "crawl_jobs")
 
 #: The locks a library's copies outside knowledge.db are written and removed
 #: under, one per name the copies are kept by (``library_name_part``; striped,

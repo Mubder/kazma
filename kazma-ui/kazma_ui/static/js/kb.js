@@ -110,6 +110,7 @@ function knowledgePage() {
   // A copy of a deleted library that is still owed its removal, in words.
   function copyWords(copy) {
     if (copy === "vectors") return _k("knowledge.ui.copy_vectors", "its meaning-search vectors");
+    if (copy === "crawl_jobs") return _k("knowledge.ui.copy_crawl_jobs", "its saved crawls");
     if (copy === "fetched_pages") return _k("knowledge.ui.copy_fetched_pages", "the fetched pages kept with it");
     return String(copy);
   }

@@ -8,6 +8,10 @@ One slice of the translation catalog, extracted from the former
 from __future__ import annotations
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
+    "knowledge.ui.copy_crawl_jobs": {
+        "en": "its saved crawls",
+        "ar": "عمليات الزحف المحفوظة للمكتبة",
+    },
     "knowledge.pages_left": {
         "en": "{n} known pages still to fetch",
         "ar": "تبقّى جلب {n} صفحة معروفة",

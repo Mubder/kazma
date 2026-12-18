@@ -475,13 +475,19 @@ def _settle_discovery_unknown(row):
         state.update(inflight=None, limited=True)
 
 
-def _check_job_bytes(row) -> int:
+def _job_bytes(row) -> int:
+    """One charge for admission, retention, and comparison with a previous row."""
     size = _encoded(row)
     blocks = [row[key] for key in ('walk_lists', 'remainder') if key in row]
     for block in row.get('page_blocks', []) + blocks:
         if not isinstance(block, list) or len(block) != 2 or type(block[0]) is not int or block[0] < 0:
             raise _storage_error()
         size += block[0]
+    return size
+
+
+def _check_job_bytes(row) -> int:
+    size = _job_bytes(row)
     if size > _MAX_JOB_BYTES:
         raise AcquisitionError(FetchErrorCode.LIMIT, f'Durable crawl job reached its {_MAX_JOB_BYTES // 1024**2}MiB budget; no further work was dispatched.')
     return size
@@ -503,14 +509,15 @@ def _mutate(change):
             mine = {job_id: entry for job_id, entry in all_jobs.items() if _mine(entry[0], install)}
             jobs = {job_id: copy.deepcopy(row) for job_id, (row, _rev) in mine.items()}
             answer = change(jobs)
-            before_total = sum(_encoded(row) for row, _rev in mine.values())
+            before_total = sum(_job_bytes(row) for row, _rev in mine.values())
             total = 0
             items = [(_REVISION, revision + 1, _CATEGORY)]
             for job_id, row in jobs.items():
-                total += _check_job_bytes(row)
                 before = mine.get(job_id)
                 if before is not None and before[0] == row:
+                    total += _job_bytes(row)
                     continue
+                total += _check_job_bytes(row)
                 items.append((_job_key(job_id), row, _CATEGORY))
                 items.append((_rev_key(job_id), (before[1] + _FENCE) if before else 1, _CATEGORY))
             if total > _MAX_BYTES and total > before_total:  # recovery and purges always pass
@@ -692,7 +699,9 @@ def _waits_for_resume(row, now):
 
 
 def _terminal_bytes_to_free(jobs, job_id):
-    total = sum(_encoded(row) for key, row in jobs.items() if key != job_id)
+    # Other owners can grow their rows without taking the admission lock.
+    total = sum(_MAX_JOB_BYTES if row['status'] == 'running' else _job_bytes(row)
+                for key, row in jobs.items() if key != job_id)
     return total + _MAX_JOB_BYTES - _MAX_BYTES
 
 
@@ -808,8 +817,14 @@ def start(library, seed, policy, *, job_id=None, resume=False, kind=None, after=
         old = sorted((key for key, other in jobs.items() if other['status'] in _TERMINAL and key != job_id
                       and not _waits_for_resume(other, now)),
             key=lambda key: jobs[key]['updated_at'])
-        while old and (len(jobs) >= _MAX_JOBS or _terminal_bytes_to_free(jobs, job_id) > 0):
-            del jobs[old.pop(0)]
+        while old:
+            need = _terminal_bytes_to_free(jobs, job_id)
+            if need <= 0 and (row is not None or len(jobs) < _MAX_JOBS):
+                break
+            # Keep small jobs when evicting one older large job is enough.
+            victim = max(old, key=lambda key: min(need, _job_bytes(jobs[key])))
+            old.remove(victim)
+            del jobs[victim]
         if (row is None and len(jobs) >= _MAX_JOBS) or _terminal_bytes_to_free(jobs, job_id) > 0:
             raise AcquisitionError(FetchErrorCode.LIMIT,
                 'The crawl journal is full of running work and stopped crawls waiting for Resume; resume or '
@@ -1503,6 +1518,23 @@ def purge_terminal(*, kinds=None, include_interrupted=False):
     return _mutate(change)
 
 
+def forget_space(space):
+    """Erase even orphaned crawls on retry, after the library rows are gone."""
+    from kazma_core.stores.knowledge import library_of_space
+
+    def change(jobs):
+        gone = [key for key, row in jobs.items()
+                if row.get('space') == space or (not row.get('space')
+                    and row.get('kind', 'site') in _KB_KINDS and library_of_space(row['library_id'], space))]
+        _recover({key: jobs[key] for key in gone})
+        if any(jobs[key]['status'] == 'running' for key in gone):
+            raise AcquisitionError(FetchErrorCode.POLICY, 'A crawl is still running in the space.')
+        for key in gone:
+            del jobs[key]
+        return len(gone)
+    return _mutate(change)
+
+
 def forget_library(library_id, *, made_now=None):
     """A deleted Knowledge library's finished crawls leave the journal.
 
@@ -1519,6 +1551,10 @@ def forget_library(library_id, *, made_now=None):
     taken to exist."""
     def change(jobs):
         now = made_now() if made_now is not None else None
+        if any(row['library_id'] == library_id and row.get('kind', 'site') in _KB_KINDS
+               and row['status'] == 'running' and (now is None or row.get('generation') not in (None, now))
+               for row in jobs.values()):
+            raise CrawlLibraryBusy(library_id)
         gone = [key for key, row in jobs.items()
                 if row['library_id'] == library_id and row['status'] in _TERMINAL
                 and row.get('kind', 'site') in _KB_KINDS

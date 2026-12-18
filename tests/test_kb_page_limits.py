@@ -277,3 +277,109 @@ async def test_link_walk_prioritizes_the_seed_language_before_the_work_cap(monke
     monkeypatch.setattr(ki, "_kb_max_pages", lambda: 2)
     monkeypatch.setattr(ki, "_pw_browser_scope", contextlib.nullcontext)
     assert await ki._bfs_discover(seed, "domain") == [seed, target]
+
+
+def _capped_job(library, tail):
+    job = crawl_jobs.start(library, SEED, {"max_pages": 1})
+    job.frontier([SEED], remaining=tail)
+    job.finish("completed")
+    return job.job_id
+
+
+def test_running_reservations_and_oversized_registry_recovery(journal, monkeypatch):
+    monkeypatch.setattr(crawl_jobs, "_MAX_JOB_BYTES", 200_000)
+    monkeypatch.setattr(crawl_jobs, "_MAX_BYTES", 600_000)
+    tail = [SEED + str(i) + "/" + "x" * 1000 for i in range(120)]
+    small = _capped_job("small", [SEED + "a"])
+    for n in range(6):
+        _capped_job(str(n), tail)
+    a = crawl_jobs.start("A", SEED, {"max_pages": 1})
+    b = crawl_jobs.start("B", SEED, {"max_pages": 1})
+    try:
+        rows = crawl_jobs._read()[1]
+        assert small in rows
+        assert sum(crawl_jobs._check_job_bytes(row) for row in rows.values()
+                   if row["status"] != "running") <= 200_000
+        for job in (a, b):
+            job.frontier([SEED], remaining=tail)
+    finally:
+        a.finish("completed")
+        b.finish("completed")
+    # Simulate rows left by the old accounting. A read and a small purge
+    # must still succeed while the registry remains above its byte budget.
+    monkeypatch.setattr(crawl_jobs, "_MAX_BYTES", 210_000)
+    rows = crawl_jobs._read()[1]
+    assert sum(map(crawl_jobs._encoded, rows.values())) < 210_000
+    assert sum(map(crawl_jobs._check_job_bytes, rows.values())) > 210_000
+    crawl_jobs.recover()
+    assert crawl_jobs.forget_library("small") == 1
+    assert not journal.get(crawl_jobs._job_key(small))
+
+
+def test_failed_journal_delete_is_owed_and_retried(site, monkeypatch):
+    from types import SimpleNamespace
+
+    from kazma_core.stores import knowledge_index, knowledge_lifecycle
+
+    store = site["store"]
+    store.create_library("docs", "Docs")
+    monkeypatch.setattr(knowledge_index, "get_knowledge_index",
+                        lambda: SimpleNamespace(delete_library=store.delete_library))
+    old = _capped_job("docs", [SEED + "old"])
+    with monkeypatch.context() as patch:
+        def unavailable(*args, **kwargs):
+            raise OSError("unavailable")
+
+        patch.setattr(crawl_jobs, "forget_library", unavailable)
+        result = knowledge_lifecycle.delete_library("docs")
+        assert result["deleted"] and not result["complete"] and result["pending"] == ["crawl_jobs"]
+        assert not knowledge_lifecycle.delete_library("docs")["complete"]
+        assert knowledge_lifecycle.finish_owed_removals(SimpleNamespace(store=store))["owed"]
+        assert crawl_jobs.inspect_jobs(old)["remainder"]
+    assert knowledge_lifecycle.finish_owed_removals(SimpleNamespace(store=store))["finished"] == 1
+    assert not crawl_jobs.inspect_jobs(old) and not store.removals_owed()
+
+
+def test_repair_cannot_acknowledge_a_purge_before_the_library_is_gone(site):
+    from types import SimpleNamespace
+
+    from kazma_core.stores import knowledge_lifecycle
+
+    store = site["store"]
+    index = SimpleNamespace(store=store)
+    store.create_library("docs", "Docs")
+    generation = store.library_generation("docs")
+    job = _capped_job("docs", [SEED + "retained"])
+    with store.closed_to_documents("docs", generation):
+        store.owe_removal("docs", "crawl_jobs", generation)
+        assert knowledge_lifecycle.finish_owed_removals(index)["owed"]
+        assert store.removals_owed("docs")
+        assert store.delete_library("docs", generation)
+    # Simulate exit after the store delete, before its journal cleanup.
+    assert knowledge_lifecycle.finish_owed_removals(index)["finished"] == 1
+    assert not crawl_jobs.inspect_jobs(job)
+
+
+def test_space_erase_retries_orphan_frontiers(tmp_path, monkeypatch):
+    from kazma_core.spaces import identity, scope, space_data
+    from tests._space_world import A, B, own_install
+
+    with own_install(monkeypatch, tmp_path):
+        keys = {}
+        for space in (A, B):
+            identity.create_space(space, created_by=scope.OWNER_ACCOUNT_ID, space_id=space)
+            with scope.bind_scope(space, scope.OWNER_ACCOUNT_ID):
+                keys[space] = crawl_jobs._job_key(_capped_job(space, [SEED + space]))
+        store = crawl_jobs._store()
+        held = store.get(keys[B])
+        with monkeypatch.context() as patch:
+            def offline(*args):
+                raise OSError("offline")
+
+            patch.setattr(crawl_jobs, "forget_space", offline)
+            with pytest.raises(space_data.SpaceDataRefused):
+                space_data.erase_space(A, by=scope.OWNER_ACCOUNT_ID)
+            assert A in identity.read_registry()["spaces"] and store.get(keys[A])["remainder"]
+        space_data.erase_space(A, by=scope.OWNER_ACCOUNT_ID)
+        assert A not in identity.read_registry()["spaces"]
+        assert not store.get(keys[A]) and store.get(keys[B]) == held

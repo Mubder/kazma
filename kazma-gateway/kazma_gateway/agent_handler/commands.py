@@ -976,7 +976,7 @@ def _kb_deleted_text(lib_id: str, outcome: dict[str, Any]) -> str:
     pending = outcome.get("pending") or []
     if not pending:
         return f"🗑️ Deleted library `{lib_id}`, its chunks, vectors and fetched pages{documents}."
-    words = {"vectors": "its meaning vectors", "fetched_pages": "its fetched pages"}
+    words = {"vectors": "its meaning vectors", "fetched_pages": "its fetched pages", "crawl_jobs": "its saved crawls"}
     left = " and ".join(words.get(copy, copy) for copy in pending)
     return (f"🗑️ Deleted library `{lib_id}` and its chunks{documents}, but {left} could not be "
             "removed yet; Kazma keeps trying until they are gone.")

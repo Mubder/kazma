@@ -154,7 +154,8 @@ def delete_library(library_id: str) -> dict[str, Any]:
     store = get_knowledge_store()
     generation = store.library_generation(library_id)
     if generation is None:
-        return _NOT_THIS_LIBRARY | {"documents": 0}
+        pending = [row["copy"] for row in store.removals_owed(library_id)]
+        return _NOT_THIS_LIBRARY | {"documents": 0, "complete": not pending, "pending": pending}
     running = active_for_library(library_id)
     if running:
         raise KnowledgeLibraryBusy(library_id, running)
@@ -177,6 +178,7 @@ def delete_library(library_id: str) -> dict[str, Any]:
         # Owed before anything goes: a process that dies part way leaves the
         # rest to the repair pass, never to no one.
         store.owe_removal(library_id, "fetched_pages", generation)
+        store.owe_removal(library_id, "crawl_jobs", generation)
         # Rows, then vectors (owed there), only while this is still the library read.
         deleted = get_knowledge_index().delete_library(library_id, generation=generation)
     removed = clear_fetched_pages(store, library_id)
@@ -185,6 +187,10 @@ def delete_library(library_id: str) -> dict[str, Any]:
     else:  # owed again: a repair pass that ran meanwhile may have cleared it
         store.owe_removal(library_id, "fetched_pages", generation)
     crawls = _forget_finished_crawls(store, library_id)
+    if crawls is None:
+        store.owe_removal(library_id, "crawl_jobs", generation)
+    else:
+        store.removal_done(library_id, "crawl_jobs", generation)
     pending = [row["copy"] for row in store.removals_owed(library_id)]
     if pending:
         logger.warning("[knowledge] library %s deleted, but %s could not be removed yet; every repair pass "
@@ -230,7 +236,16 @@ def finish_owed_removals(index: Any) -> dict[str, Any]:
     for row in store.removals_owed():
         library_id, copy, generation = row["library_id"], row["copy"], row["generation"]
         try:
-            if copy == "vectors":
+            if copy == "crawl_jobs":
+                # While a delete holds its closure the original library
+                # may still exist. A no-op purge then cannot clear the
+                # obligation the delete just recorded before removing it.
+                if any(item["generation"] == generation for item in store.library_closures(library_id)):
+                    out["owed"].append({key: row[key] for key in ("library_id", "copy", "attempts", "error")})
+                    continue
+                done = _forget_finished_crawls(store, library_id) is not None
+                error = "" if done else "the crawl journal could not remove them yet"
+            elif copy == "vectors":
                 done = index.clear_vectors(library_id)
                 error = "" if done else "the vector store could not remove them yet"
             else:
@@ -256,9 +271,7 @@ def _forget_finished_crawls(store: Any, library_id: str) -> int | None:
     """The library's finished crawls leave the journal (none can resume a
     deleted library) -- never those of a library made again under its id
     meanwhile, read as the journal changes (``crawl_jobs.forget_library``).
-    A journal that cannot be written is a WARNING: the acquisition monitor
-    already leaves a gone library's crawls unreported, and the job is
-    evicted with the journal's other finished jobs."""
+    None leaves a durable removal owed until the journal accepts the purge."""
     from kazma_core.config_availability import _storage_failures
     from kazma_core.web_acquire.crawl_jobs import forget_library
     from kazma_core.web_acquire.result import AcquisitionError
