@@ -27,6 +27,55 @@ def file_diff(before: str, after: str, name: str = "file") -> str:
 _HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
+def _range(start: str, count: str | None) -> tuple[int, int]:
+    size = int(count or "1")
+    # An empty range names the line *before* the insertion.
+    return int(start) - int(size != 0), size
+
+
+def _payload(lines: list[str]) -> tuple[list[str], list[str]]:
+    before: list[str] = []
+    after: list[str] = []
+    marker = r"\ No newline at end of file"
+    for i, line in enumerate(lines):
+        if line == marker and i and lines[i - 1][:1] in (" ", "-", "+"):
+            continue
+        if line[:1] not in (" ", "-", "+"):
+            raise ValueError("invalid hunk body")
+        text = line[1:] + ("" if i + 1 < len(lines) and lines[i + 1] == marker else "\n")
+        if line[0] != "+":
+            before.append(text)
+        if line[0] != "-":
+            after.append(text)
+    return before, after
+
+
+def apply_numbered_patch(original: str, patch: str) -> str:
+    """Validate both ranges and all context against the original, in order."""
+    source = original.splitlines(keepends=True)
+    output: list[str] = []
+    cursor = 0
+    lines = patch.splitlines()
+    headers = [i for i, line in enumerate(lines) if line.startswith("@@")]
+    for i, end in zip(headers, [*headers[1:], len(lines)]):
+        match = _HUNK_RE.match(lines[i])
+        if not match:
+            raise ValueError("invalid hunk header")
+        start, count = _range(match[1], match[2])
+        dest, size = _range(match[3], match[4])
+        before, after = _payload(lines[i + 1:end])
+        if (not cursor <= start <= len(source) or len(before) != count or len(after) != size
+                or source[start:start + count] != before or dest != len(output) + start - cursor):
+            raise ValueError("inconsistent hunk")
+        output.extend(source[cursor:start])
+        output.extend(after)
+        cursor = start + count
+    output.extend(source[cursor:])
+    if any(not line.endswith("\n") for line in output[:-1]):
+        raise ValueError("unterminated interior line")
+    return "".join(output)
+
+
 def split_hunks(diff: str) -> list[dict[str, Any]]:
     """Split a unified diff into indexed hunk dicts with header and body lines."""
     hunks: list[dict[str, Any]] = []
@@ -78,10 +127,7 @@ def apply_reverse_hunk(text: str, header: str, hunk_lines: list[str]) -> str:
     m = _HUNK_RE.match(header.strip())
     if not m:
         raise ValueError(f"bad hunk header: {header}")
-    new_start = int(m.group(3)) - 1
-    new_count = int(m.group(4) or "1")
-    if new_start < 0:
-        new_start = 0
+    new_start, new_count = _range(m[3], m[4])
     lines = str(text or "").splitlines()
     old_region: list[str] = []
     for hl in hunk_lines:

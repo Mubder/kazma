@@ -154,6 +154,16 @@ def _morph_to_unified(text: str) -> str:
 
 def apply_unified_diff(original: str, patch: str) -> str:
     """Apply unified-diff (or Morph) hunks in order. Raises :class:`PatchError`."""
+    if any(line.startswith("@@ -") for line in patch.splitlines()):
+        from kazma_core.ide.hunks import apply_numbered_patch
+        from kazma_core.ide.service import _said
+
+        try:
+            updated = apply_numbered_patch(original.replace("\r\n", "\n"), patch.replace("\r\n", "\n"))
+        except ValueError as exc:
+            raise PatchError(_said("ide.patch_mismatch")) from exc
+        return in_newline_style(updated, newline_of(original))
+
     hunks = _iter_hunks(patch)
     if not hunks:
         raise PatchError("patch contained no hunks")
