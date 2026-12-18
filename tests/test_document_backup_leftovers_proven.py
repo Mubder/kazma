@@ -185,3 +185,86 @@ def test_control_a_removal_cut_short_keeps_its_record_until_last(tmp_path, monke
     assert record["pruned"] == folder.name
     backup._sweep_leftovers(tmp_path, "document-store-", time.time())
     assert not doomed.exists()
+
+
+# ── recheck 10, R10-4: a live writer's partial folder is judged from one mark ──
+
+
+def test_a_live_writers_partial_folder_stays_when_a_second_look_misses_its_mark(tmp_path, monkeypatch):
+    """Astra's ``test_live_partial[True]``: a backup still running in
+    another process; the one look at its mark after the first answers
+    "absent". The sweep left the folder only without that false answer:
+    it took "no mark now" for "the writer died"."""
+    from kazma_core.migration.bundle import IN_USE_MARKER
+
+    partial = tmp_path / ".document-pg-1700000004-abcdefabcdef.partial"
+    child = _writer(partial, "wait")
+    try:
+        marker = partial / IN_USE_MARKER
+        looks: list[str] = []
+        exists, read_text = Path.exists, Path.read_text
+
+        def missing_after_the_first(self, *args, **kwargs):
+            if self == marker:
+                looks.append("exists")
+                if len(looks) > 1:
+                    return False
+            return exists(self, *args, **kwargs)
+
+        def read_once(self, *args, **kwargs):
+            if self == marker:
+                looks.append("read")
+                if len(looks) > 1:
+                    raise FileNotFoundError(2, "injected: the mark is not there", str(self))
+            return read_text(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "exists", missing_after_the_first)
+        monkeypatch.setattr(Path, "read_text", read_once)
+        backup._sweep_leftovers(tmp_path, "document-pg-", time.time())
+        monkeypatch.undo()
+        assert child.poll() is None, "the writer was not running"
+        assert (partial / "documents.pgdump").is_file(), "the sweep removed a running backup's folder"
+    finally:
+        child.kill()
+        child.communicate(timeout=60)
+
+
+def test_a_mark_that_changes_while_its_writer_is_judged_defers_the_sweep(tmp_path, monkeypatch):
+    """The writer named by the mark read first is gone, but the mark is
+    another run's by the time that is known (a new run took the name):
+    nothing is removed. Positive evidence of a dead writer, from the one
+    record read, and that record still there after."""
+    import psutil
+    from kazma_core.migration.bundle import IN_USE_MARKER
+
+    from tests.test_document_failure_matrix import _dead_writer
+
+    partial = tmp_path / ".document-store-1700000006-abcdefabcdef.partial"
+    partial.mkdir()
+    (partial / "documents.db").write_bytes(b"a run's work")
+    dead = _dead_writer()
+    (partial / IN_USE_MARKER).write_text(json.dumps(dead), encoding="utf-8")
+    real = psutil.Process
+
+    def process(pid=None):
+        if pid == dead["pid"]:  # asked about the first record's writer: the mark changes meanwhile
+            (partial / IN_USE_MARKER).write_text(json.dumps({**dead, "pid": os.getpid()}), encoding="utf-8")
+        return real(pid)
+
+    monkeypatch.setattr(psutil, "Process", process)
+    backup._sweep_leftovers(tmp_path, "document-store-", time.time())
+    monkeypatch.undo()
+    assert (partial / "documents.db").is_file(), "the sweep removed a folder whose mark changed while it judged it"
+
+
+def test_control_a_dead_writers_partial_folder_still_goes(tmp_path):
+    from kazma_core.migration.bundle import IN_USE_MARKER
+
+    from tests.test_document_failure_matrix import _dead_writer
+
+    partial = tmp_path / ".document-store-1700000007-abcdefabcdef.partial"
+    partial.mkdir()
+    (partial / "documents.db").write_bytes(b"a dead run's work")
+    (partial / IN_USE_MARKER).write_text(json.dumps(_dead_writer()), encoding="utf-8")
+    backup._sweep_leftovers(tmp_path, "document-store-", time.time())
+    assert not partial.exists()

@@ -495,3 +495,37 @@ def test_a_failed_restore_drops_exactly_its_own_tables_and_runs_again(tmp_path, 
     monkeypatch.setattr(backup_pg, "_restored_ready_mismatch", real)
     assert backup_pg.restore_pg_document_backup(report["path"], target_dsn=target,
                                                 storage_root=tmp_path / "target")["ok"]
+
+
+def test_recovery_keeps_a_later_table_when_the_dead_runs_identities_were_never_read(tmp_path, databases,
+                                                                                    monkeypatch):
+    """Recheck 10, R10-2, on a real server: the restore committed and its
+    tables' identities could not be read, then or in its undo; another
+    writer replaced one of them before the next restore. Recovery drops
+    nothing it cannot prove the dead run made -- on e5aa39188's successor it
+    took the dump's names and their current identities, and dropped the
+    replacement."""
+    psycopg = pytest.importorskip("psycopg")
+    from kazma_core.documents import backup_pg
+
+    report = _backup_for_restore(tmp_path, databases)
+    target, root = databases["target"], tmp_path / "target"
+    real = backup_pg._document_tables
+
+    def unreadable(_dsn):
+        raise psycopg.OperationalError("injected: the catalog cannot be read")
+
+    monkeypatch.setattr(backup_pg, "_document_tables", unreadable)
+    with pytest.raises(psycopg.OperationalError):
+        backup_pg.restore_pg_document_backup(report["path"], target_dsn=target, storage_root=root)
+    monkeypatch.setattr(backup_pg, "_document_tables", real)
+    journal = json.loads(backup_pg._root_journal(root).read_text(encoding="utf-8"))
+    assert journal["phase"] == "restored" and journal["tables"] == {}, journal
+    with psycopg.connect(target, autocommit=True) as other:
+        other.execute("DROP TABLE document_jobs CASCADE")
+        other.execute("CREATE TABLE document_jobs (marker text)")
+        other.execute("INSERT INTO document_jobs VALUES ('a later writer''s table')")
+    with pytest.raises(RuntimeError, match="identities were never recorded"):
+        backup_pg.restore_pg_document_backup(report["path"], target_dsn=target, storage_root=root)
+    with psycopg.connect(target) as conn:
+        assert conn.execute("SELECT marker FROM document_jobs").fetchone()[0] == "a later writer's table"

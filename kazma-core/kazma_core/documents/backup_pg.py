@@ -632,7 +632,13 @@ def restore_pg_document_backup(
                        "version (%s), as asked", ", ".join(verification["problems"]))
     manifest = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
     with _Claim(target_dsn, Path(storage_root)) as claim:
-        return _restore_owned(claim, source, manifest, restore, replace_document_tables=replace_document_tables)
+        try:
+            return _restore_owned(claim, source, manifest, restore, replace_document_tables=replace_document_tables)
+        except RuntimeError as exc:
+            if claim.recovered:
+                exc.add_note("before this, an earlier restore into this target that did not finish was taken "
+                             f"out ({claim.recovered})")
+            raise
 
 
 class RestoreTargetBusy(RuntimeError):
@@ -764,6 +770,9 @@ class _Claim:
         self.root = root
         self.journal = _Journal(_root_journal(root))
         self.identity: dict[str, Any] = {}
+        #: What the undo of an earlier unfinished restore took out before
+        #: this one went on, or "" (said on any refusal after it).
+        self.recovered = ""
         self._stream: Any = None
         self._conn: Any = None
 
@@ -773,6 +782,10 @@ class _Claim:
             self._take_root()
             self._take_database()
             self.identity = _database_identity(self.dsn)
+            # A root that cannot be read is refused before anything of an
+            # earlier restore is undone in it (recheck 10, R10-3): the
+            # refusal's "nothing was changed" stays true.
+            _root_state(self.root)
             earlier = self.journal.read()
             if earlier is not None:
                 _recover(self, earlier)
@@ -872,9 +885,12 @@ class _Journal:
     (:func:`_recover`). A record: ``run``, ``database`` (its identity),
     ``root_made``, ``staging`` (the folder in the root), ``phase``
     (``staging``, ``restoring`` -- the database restore may have run --,
-    ``restored``, ``publishing``, ``done``), ``tables`` (``{table: oid}``
-    this run created), ``published`` (the root's entries it moved in) and
-    ``files`` (every file it put there)."""
+    ``restored``, ``publishing``, ``done``), ``dumped`` (the tables its dump
+    holds), ``tables`` (``{table: oid}`` this run created, read once its
+    restore committed: never supplied later by name), ``files`` (``{rel:
+    [digest, device, file id, size]}`` of every file it wrote, recorded
+    before any moved), ``moving`` (the entry whose move has started and not
+    finished) and ``published`` (the entries moved in)."""
 
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -917,12 +933,13 @@ def _recover(claim: _Claim, earlier: dict[str, Any]) -> None:
     if earlier.get("phase") == "done":
         claim.journal.remove()
         return
-    outcome = _undo(claim, earlier)
+    outcome = _undo(claim, earlier, recovering=True)
     if not outcome.clean:
         raise RuntimeError("an earlier restore into this target did not finish, and what it made could not all "
                            f"be taken out ({outcome}); see {claim.journal.path.name} and recover by hand")
     logger.warning("[documents.backup_pg] an earlier restore into this target did not finish; what it made was "
                    "taken out (%s)", outcome)
+    claim.recovered = str(outcome)
     claim.journal.remove()
 
 
@@ -965,7 +982,7 @@ def _restore_owned(
     record: dict[str, Any] = {
         "run": run, "backup_id": manifest["backup_id"], "database": claim.identity,
         "root_made": state == "absent", "staging": f"{_STAGING}{run}", "phase": "staging",
-        "dumped": sorted(manifest["table_counts"]), "tables": {}, "published": [], "files": [],
+        "dumped": sorted(manifest["table_counts"]), "tables": {}, "files": {}, "moving": None, "published": [],
     }
     timings: dict[str, float] = {}
     started = time.monotonic()
@@ -1038,7 +1055,7 @@ def _restore_owned(
                 f"{', '.join(mismatch[:5])}; the restore is not complete")
         if not claim.holds_database():
             raise RuntimeError("the restore lost its hold on the target database before publishing its files")
-        _publish(claim, staging, record, rels)
+        _publish(claim, staging, record, {rel: manifest["checksums"][rel] for rel in rels})
         # Done only once said durably: a record that says so before then,
         # kept by a failed undo, would let the next restore skip that undo.
         claim.journal.write({**record, "phase": "done"})
@@ -1102,23 +1119,41 @@ def _move_whole(src: Path, dst: Path) -> None:
         os.unlink(src)
 
 
-def _publish(claim: _Claim, staging: Path, record: dict[str, Any], rels: list[str]) -> None:
+def _identity(path: Path) -> list[int]:
+    """``[device, file id, size]`` of the file at *path* -- the same after a
+    rename on the same volume, another file's after a replacement."""
+    info = os.lstat(path)
+    return [int(info.st_dev), int(info.st_ino), int(info.st_size)]
+
+
+def _publish(claim: _Claim, staging: Path, record: dict[str, Any], checksums: dict[str, str]) -> None:
     """Move the run's files from its folder into the root -- only while the
-    root holds nothing else, never over anything there, each entry recorded
-    before it moves -- then remove the run's folder."""
+    root holds nothing else, never over anything there -- then remove the
+    run's folder.
+
+    Before anything moves, the journal records each file the run wrote,
+    with its digest and its identity in the run's folder (recheck 10,
+    R10-1): an undo removes a file only when the one at that name is that
+    very file, unchanged. Each entry's move is journalled as intended
+    before it starts (``moving``) and as done after (``published``); a move
+    that failed, or never happened, leaves what is at its destination --
+    another writer's -- alone."""
     others = sorted(entry.name for entry in claim.root.iterdir() if entry.name != staging.name)
     if others:
         raise RuntimeError(f"the restore target storage root is no longer empty ({', '.join(others[:3])}); "
                            "nothing was published into it")
     record["phase"] = "publishing"
-    record["files"] = rels
+    record["files"] = {rel: [digest, *_identity(staging / rel)] for rel, digest in checksums.items()}
     claim.journal.write(record)
     for entry in sorted(staging.iterdir(), key=lambda p: p.name):
         if entry.name == _STAGING_MARK:
             continue
-        record["published"].append(entry.name)
+        record["moving"] = entry.name
         claim.journal.write(record)
         _move_whole(entry, claim.root / entry.name)
+        record["published"].append(entry.name)
+        record["moving"] = None
+        claim.journal.write(record)
     (staging / _STAGING_MARK).unlink()
     staging.rmdir()
 
@@ -1163,7 +1198,7 @@ class _UndoOutcome:
         return f"database: {self.database}; files: {self.files}"
 
 
-def _undo(claim: _Claim, record: dict[str, Any]) -> _UndoOutcome:
+def _undo(claim: _Claim, record: dict[str, Any], *, recovering: bool = False) -> _UndoOutcome:
     """Take out what the run of *record* made, and nothing else: the tables
     it created (by name and identity, in the database that made them) and
     the files it wrote (its own folder, by its mark; what it published, by
@@ -1174,7 +1209,7 @@ def _undo(claim: _Claim, record: dict[str, Any]) -> _UndoOutcome:
 
     outcome = _UndoOutcome()
     try:
-        outcome.database = _undo_database(claim, record)
+        outcome.database = _undo_database(claim, record, recovering=recovering)
     except store_errors() as exc:  # said, never raised over the restore's own error
         logger.error("[documents.backup_pg] a failed restore's document tables could not be taken out of the "
                      "target database", exc_info=True)
@@ -1188,14 +1223,23 @@ def _undo(claim: _Claim, record: dict[str, Any]) -> _UndoOutcome:
     return outcome
 
 
-def _undo_database(claim: _Claim, record: dict[str, Any]) -> str:
+def _undo_database(claim: _Claim, record: dict[str, Any], *, recovering: bool) -> str:
     made = {str(name): int(oid) for name, oid in (record.get("tables") or {}).items()}
     if not made and record.get("phase") in ("restored", "publishing") and record.get("database") == claim.identity:
-        # Its database restore committed, said in this process before the
-        # tables' identities could be read: the dump's tables there are the
-        # ones it made (it drops nothing; the target had none under the lock).
         dumped = set(record.get("dumped") or ())
-        made = {name: oid for name, oid in _document_tables(claim.dsn).items() if name in dumped}
+        present = {name: oid for name, oid in _document_tables(claim.dsn).items() if name in dumped}
+        if recovering or not claim.holds_database():
+            # Never ownership by name after the fact (recheck 10, R10-2): a
+            # table there now may be a later one, and a current identity
+            # can confirm a recorded one but never supply a missing one.
+            if present:
+                return (f"kept {', '.join(sorted(present))}: a restore committed them, but their identities "
+                        "were never recorded; check they are that restore's and drop them by hand")
+            return "clean"
+        # This run's own restore committed, said in this process with its
+        # hold on the database unbroken since: the dump's tables there are
+        # the ones it made (it drops nothing; the target had none).
+        made = present
     if record.get("database") != claim.identity:
         if made or record.get("phase") not in ("staging", None):
             return f"kept: its tables are in another database ({record.get('database')}); drop them there"
@@ -1213,30 +1257,66 @@ def _undo_database(claim: _Claim, record: dict[str, Any]) -> str:
     return "clean"
 
 
+def _written_here(path: Path, entry: Any) -> bool:
+    """Whether the file at *path* is the one the run wrote: the identity it
+    recorded (``[digest, device, file id, size]``) and the bytes of its
+    digest. Anything else -- a replacement, a change in place, another
+    writer's file at that name -- is not the run's."""
+    if not isinstance(entry, list) or len(entry) != 4:
+        return False
+    digest, *identity = entry
+    try:
+        if not stat.S_ISREG(os.lstat(path).st_mode) or _identity(path) != identity:
+            return False
+    except FileNotFoundError:
+        return False
+    return _sha256_file(path) == digest
+
+
 def _undo_files(root: Path, record: dict[str, Any]) -> str:
+    """Take out the files the run of *record* wrote, by their recorded
+    identity (recheck 10, R10-1): in its own folder (the whole folder only
+    when its mark is the run's) and at their published names, wherever an
+    interrupted move left them; what is not provably the run's stays, said."""
     kept: list[str] = []
+    files = record.get("files") if isinstance(record.get("files"), dict) else {}
+    folders: set[Path] = set()
     staging = root / str(record.get("staging") or "")
     if record.get("staging") and _there(staging):
-        # The run's own: its name, with the run's id, was journalled before
-        # it was made, under the root's lock (the mark in it says the same).
-        shutil.rmtree(staging, ignore_errors=True)
-        if _there(staging):
+        try:
+            mark = (staging / _STAGING_MARK).read_text(encoding="utf-8")
+        except FileNotFoundError:
+            mark = ""
+        if mark == record["run"]:
+            shutil.rmtree(staging, ignore_errors=True)
+        else:
+            # Not marked as the run's: only the files it recorded go, and
+            # what writing its own mark left (atomic_files' temporary name).
+            for rel, entry in files.items():
+                if _written_here(staging / rel, entry):
+                    (staging / rel).unlink()
+                    folders.update(p for p in (staging / rel).parents if staging in p.parents)
+            for left in staging.glob(f".{_STAGING_MARK}.*.tmp"):
+                left.unlink()
+            folders.add(staging)
+        if mark == record["run"] and _there(staging):
             kept.append(f"{staging.name} (could not be removed)")
-    published = [str(name) for name in record.get("published") or []]
-    if published:
-        files = [str(rel) for rel in record.get("files") or []]
-        folders: set[Path] = set()
-        for rel in files:
-            if rel.split("/", 1)[0] not in published:
-                continue
-            (root / rel).unlink(missing_ok=True)
-            folders.update(parent for parent in (root / rel).parents if parent != root and root in parent.parents)
-        for folder in sorted(folders, key=lambda p: len(p.parts), reverse=True):
-            try:
-                folder.rmdir()  # only when empty: what someone else put there stays
-            except FileNotFoundError:
-                pass
-            except OSError:
+    for rel, entry in sorted(files.items()):
+        path = root / rel
+        if not _there(path):
+            continue
+        if _written_here(path, entry):
+            path.unlink()
+            folders.update(p for p in path.parents if p != root and root in p.parents)
+        else:
+            kept.append(f"{rel} (changed, or another writer's)")
+    for folder in sorted(folders, key=lambda p: len(p.parts), reverse=True):
+        try:
+            folder.rmdir()  # only when empty: what someone else put there stays
+        except FileNotFoundError:
+            pass
+        except OSError:
+            if folder != root:
                 kept.append(f"{folder.relative_to(root).as_posix()} (holds what this restore did not write)")
     if record.get("root_made") and _there(root):
         try:

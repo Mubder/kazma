@@ -751,12 +751,33 @@ def discard_partial(out: Path, where: str) -> None:
     never a backup, and one left behind is outside retention."""
     from kazma_core.migration.bundle import IN_USE_MARKER
 
-    # The run's mark last: a removal cut short keeps the proof whose it is.
-    _remove_proofs_last(out, (IN_USE_MARKER,))
+    # Renamed out of the partial names first, with its deletion record, as a
+    # pruned backup is (recheck 10, R10-4): what a removal cut short leaves
+    # is then a ".deleting" folder the sweep can prove its own -- never an
+    # empty partial folder, which a run just starting looks like.
+    doomed = out.with_name(out.name + _DELETING)
+    try:
+        out.rename(doomed)
+    except FileNotFoundError:
+        doomed = out  # removed meanwhile
+    except OSError:
+        doomed = None
+    if doomed is None:
+        # Where it stands, keeping the run's mark: an empty partial folder
+        # is what a run just starting looks like, so this one stays proven,
+        # and goes by a rename at a later sweep.
+        _remove_proofs_last(out, (IN_USE_MARKER,), keep=True)
+    elif doomed != out:
+        try:
+            atomic_write_text(doomed / _PRUNED_RECORD, json.dumps({"pruned": doomed.name[1:-len(_DELETING)],
+                                                                   "at": time.time()}))
+        except OSError:
+            pass  # removed below all the same; the run's mark is removed last
+        _remove_proofs_last(doomed, (IN_USE_MARKER, _PRUNED_RECORD))
     with _RUNNING_LOCK:
         _RUNNING.discard(out.name)  # its run has ended: the sweep may judge it
     try:
-        left = out.exists()
+        left = out.exists() or (doomed is not None and doomed.exists())
     except OSError:
         left = True
     if left:
@@ -1393,6 +1414,9 @@ _PRUNED_RECORD = ".kazma-pruned"
 #: The run part of every name the writers make (``<epoch>-<12 hex>``):
 #: ``perform_document_backup`` and ``backup_pg.perform_pg_document_backup``.
 _RUN_NAME = r"\d+-[0-9a-f]{12}"
+#: An empty partial folder older than this is a removal's leftover (a
+#: writer marks its folder the moment it makes it).
+EMPTY_PARTIAL_S = 24 * 3600
 #: The partial folders this process's backup runs are writing now.
 _RUNNING: set[str] = set()
 _RUNNING_LOCK = threading.Lock()
@@ -1459,10 +1483,11 @@ def _delete_backup(folder: Path) -> bool:
 _PRUNED_PROOFS = ("manifest.json", _PRUNED_RECORD)
 
 
-def _remove_proofs_last(folder: Path, proofs: tuple[str, ...]) -> None:
+def _remove_proofs_last(folder: Path, proofs: tuple[str, ...], *, keep: bool = False) -> None:
     """Remove *folder*, the files that prove whose it is (*proofs*) last
     and only once nothing else is left: a removal cut short keeps them, so
-    the next sweep can still prove the folder Kazma's (recheck 9)."""
+    the next sweep can still prove the folder Kazma's (recheck 9). *keep*:
+    everything but the proofs, which stay with the folder."""
     try:
         for entry in list(folder.iterdir()):
             if entry.name in proofs:
@@ -1471,8 +1496,8 @@ def _remove_proofs_last(folder: Path, proofs: tuple[str, ...]) -> None:
                 shutil.rmtree(entry, ignore_errors=True)
             else:
                 entry.unlink(missing_ok=True)
-        if any(entry.name not in proofs for entry in folder.iterdir()):
-            return  # something is left: the proofs stay with it
+        if keep or any(entry.name not in proofs for entry in folder.iterdir()):
+            return  # kept, or something is left: the proofs stay with it
         for name in proofs:
             (folder / name).unlink(missing_ok=True)
         folder.rmdir()
@@ -1507,35 +1532,53 @@ def _pruned_here(entry: Path) -> bool:
             continue
         if isinstance(record, dict) and record.get(key) == name:
             return True
+    if name.endswith(".partial") and _abandoned(entry):
+        return True  # a failed run's partial folder, renamed to go: its writer's mark, its run gone
     _remove_if_empty(entry)
     return False
 
 
+def _run_mark(entry: Path) -> dict[str, Any] | None:
+    """The writer's mark in the partial folder *entry*, or None when there
+    is none whole to read."""
+    from kazma_core.migration.bundle import IN_USE_MARKER
+
+    try:
+        owner = json.loads((entry / IN_USE_MARKER).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return owner if isinstance(owner, dict) else None
+
+
 def _abandoned(entry: Path) -> bool:
-    """Whether the partial folder *entry* is a run that is gone: its
-    writer's mark names a process no longer running it -- this process's
-    runs are :data:`_RUNNING`; another's by ``migration.bundle``'s rule, its
-    pid and start (another host, or a process that cannot be asked, is
-    still running it). That is the activity check: a gone run never writes
-    again, and the folder's times are no evidence -- a removal cut short
-    changed them."""
+    """Whether the partial folder *entry* is a run that is gone, from
+    positive evidence only: its writer's mark, read once, names a process
+    no longer running it -- this process's runs are :data:`_RUNNING`;
+    another's by ``migration.bundle.owner_in_use``, judged from that one
+    record -- and the mark read again afterwards is the same record. A mark
+    that cannot be read, or that vanished or changed meanwhile, is a run
+    that may still be going (recheck 10, R10-4: a second look for the mark
+    that answered "absent" was taken for a writer that had died, and a live
+    backup's folder was removed). The folder's times are no evidence: a
+    removal cut short changed them."""
     from kazma_core import process_start
-    from kazma_core.migration.bundle import IN_USE_MARKER, working_folder_in_use
+    from kazma_core.migration.bundle import owner_in_use
 
     if entry.is_symlink() or not entry.is_dir():
         return False
     with _RUNNING_LOCK:
         if entry.name in _RUNNING:
             return False
-    try:
-        owner = json.loads((entry / IN_USE_MARKER).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False  # no mark: not a run Kazma can prove it made
-    if not isinstance(owner, dict):
+    owner = _run_mark(entry)
+    if owner is None:
+        return False  # no whole mark: not a run Kazma can prove it made, or one still writing it
+    mine = process_start.is_this_process(owner.get("pid"), owner.get("started"), owner.get("stamp"))
+    if not mine and owner_in_use(owner):
         return False
-    if process_start.is_this_process(owner.get("pid"), owner.get("started"), owner.get("stamp")):
-        return True  # this process runs no backup into it (_RUNNING)
-    return not working_folder_in_use(entry)
+    with _RUNNING_LOCK:
+        if entry.name in _RUNNING:
+            return False
+    return _run_mark(entry) == owner
 
 
 def _remove_if_empty(entry: Path) -> None:
@@ -1568,7 +1611,10 @@ def _sweep_leftovers(dest_dir: Path, prefix: str, now: float) -> None:
             elif partial.fullmatch(entry.name):
                 if _abandoned(entry):
                     discard_partial(entry, "documents.backup")
-                else:
+                elif now - entry.stat().st_mtime > EMPTY_PARTIAL_S:
+                    # Empty and untouched for a day: what a removal cut short
+                    # after its mark left. A writer marks its folder at once,
+                    # so a new empty one is a run starting, never touched.
                     _remove_if_empty(entry)
             elif entry.exists():
                 logger.info("[documents.backup] a folder beside the backups is not one Kazma can prove it left; "
