@@ -175,5 +175,12 @@ def test_the_menu_is_the_whole_panel_while_questions_are_not_understood(stubbed,
             panel.locator(".guide-menu button.guide-topic[data-topic='memory.forget']").click()
             panel.locator("#guide-answer-title").wait_for(state="visible")
             assert stubbed == [], "nothing typed was asked"
+            # Once typed questions are understood again, opening Help again
+            # offers the box, without a page reload (the Guide re-review, N7).
+            page.keyboard.press("Escape")
+            panel.wait_for(state="detached")
+            monkeypatch.setattr(guide, "model_state", lambda: ("stub-model", ""))
+            _open_help(page)
+            page.locator("#guide-panel #guide-question").wait_for(state="visible", timeout=10000)
         finally:
             browser.close()

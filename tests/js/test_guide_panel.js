@@ -17,6 +17,11 @@
  *   stays behind a closed panel; a Test's rows name their chat app and time,
  *   and a newer Test, a failed one or Check again replaces them (the Guide
  *   review of 2026-12-18, L3 and M8).
+ * - The re-review (round 2): an answer leaves a draft typed since; Check
+ *   again and a Test share one generation, so a late result of either --
+ *   success or failure -- never replaces a newer one or reaches another
+ *   topic; a menu that said typed questions are not understood is read
+ *   again on each opening (N5, N6, N7).
  *
  * Run: node tests/js/test_guide_panel.js
  */
@@ -239,6 +244,118 @@ async function main() {
   {
     const tpl = fs.readFileSync(path.join(ui, "templates", "components", "guide_panel.html"), "utf8");
     ok("a Test's row shows its chat app and its time", tpl.includes('x-text="row.name"') && tpl.includes("timeOf(row.at)"));
+  }
+
+  // ── the Guide re-review (2026-12-18, round 2): each failed at 82603adcf ──
+  const okAnswer = (data) => ({ ok: true, status: 200, json: () => Promise.resolve(data) });
+  const deferred = () => { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; };
+  const TOPIC = { kind: "answer", language: "en", topic: "chat_apps.not_replying", results: [{ check: "chat_apps", status: "info" }] };
+  const SLACK_TEST = { target: "/api/connectors/slack/test", method: "POST", test: "connector", name: "slack" };
+  const fresh = () => Object.assign(guideStore(), { menu: { kind: "menu", reason: "" }, reply: TOPIC, shown: true });
+  {
+    // N6: a second draft typed while the first question was answered was emptied.
+    const s = fresh();
+    const pending = deferred();
+    const realFetch = global.fetch;
+    global.fetch = () => pending.promise;
+    s.question = "first";
+    const asking = s.ask();
+    s.question = "a different draft, not sent";
+    pending.resolve(okAnswer(TOPIC));
+    await asking;
+    ok("an answer leaves a draft typed since in the box", s.question === "a different draft, not sent", s.question);
+    // Control: a refused key goes at once, whatever was typed after it.
+    const refused = deferred();
+    global.fetch = () => refused.promise;
+    s.question = "sk-" + "Q".repeat(35);
+    const secret = s.ask();
+    s.question += " and more";
+    refused.resolve(okAnswer({ kind: "guard", reason: "secret", language: "en", lines: ["..."] }));
+    await secret;
+    global.fetch = realFetch;
+    ok("control: a refused key leaves the box whatever was added", s.question === "", s.question);
+  }
+  {
+    // N5 and M8: a failed Check again kept the earlier Test's success beside its failure.
+    const s = fresh();
+    const answers = [okAnswer({}), okAnswer({ results: [{ status: "ok", code: "TEST_PASSED" }] }),
+      { ok: false, status: 503, json: () => Promise.resolve({}) }];
+    const realFetch = global.fetch;
+    global.fetch = () => Promise.resolve(answers.shift());
+    await s.runTest(SLACK_TEST);
+    ok("control: the Test's pass is shown", s.testRows.length === 1 && s.testRows[0].status === "ok");
+    await s.checkAgain();
+    global.fetch = realFetch;
+    ok("a failed Check again leaves no earlier Test row beside its failure", s.failed && s.testRows.length === 0,
+       JSON.stringify(s.testRows));
+  }
+  {
+    // N5: a Test that failed after another topic opened set "failed" on that topic.
+    const s = fresh();
+    const pending = deferred();
+    const realFetch = global.fetch;
+    global.fetch = () => pending.promise;
+    const testing = s.runTest(SLACK_TEST);
+    global.fetch = () => Promise.resolve(okAnswer({ ...TOPIC, topic: "memory.forget" }));
+    await s.openTopic("memory.forget");
+    pending.resolve({ ok: false, status: 503, json: () => Promise.resolve({}) });
+    await testing;
+    global.fetch = realFetch;
+    ok("a late Test failure leaves the newer topic alone", s.reply.topic === "memory.forget" && !s.failed
+       && s.testRows.length === 0, JSON.stringify({ failed: s.failed, rows: s.testRows }));
+  }
+  {
+    // N5: Check again started first, a Slack Test then refused its token, and the late check erased it.
+    const s = fresh();
+    const pending = deferred();
+    const realFetch = global.fetch;
+    global.fetch = () => pending.promise;
+    const checking = s.checkAgain();
+    const answers = [okAnswer({}), okAnswer({ results: [{ status: "problem", code: "TOKEN_REFUSED" }] })];
+    global.fetch = () => Promise.resolve(answers.shift());
+    await s.runTest(SLACK_TEST);
+    ok("control: the newer Test's refusal is shown", s.testRows[0] && s.testRows[0].code === "TOKEN_REFUSED");
+    pending.resolve(okAnswer({ ...TOPIC }));
+    await checking;
+    global.fetch = realFetch;
+    ok("an older Check again never erases a newer Test", s.testRows[0] && s.testRows[0].code === "TOKEN_REFUSED"
+       && !s.checking, JSON.stringify(s.testRows));
+    // ... nor an older failure the newer one.
+    const late = deferred();
+    global.fetch = () => late.promise;
+    const second = s.checkAgain();
+    global.fetch = () => Promise.resolve(answers.length ? answers.shift() : okAnswer({ results: [{ status: "ok", code: "TEST_PASSED" }] }));
+    answers.push(okAnswer({}), okAnswer({ results: [{ status: "ok", code: "TEST_PASSED" }] }));
+    await s.runTest(SLACK_TEST);
+    late.resolve({ ok: false, status: 503, json: () => Promise.resolve({}) });
+    await second;
+    global.fetch = realFetch;
+    ok("an older Check again's failure is dropped too", !s.failed && s.testRows[0].code === "TEST_PASSED",
+       JSON.stringify({ failed: s.failed, rows: s.testRows }));
+  }
+  {
+    // N7: one slow readiness read hid the question box until the page was reloaded.
+    const s = guideStore();
+    let reads = 0;
+    global.kazmaGetJson = () => Promise.resolve({ ...MENU, reason: ++reads === 1 ? "unavailable" : "" });
+    await s.loadMenu();
+    ok("control: the first read said it could not tell", s.reason() === "unavailable" && !s.understands());
+    s.close();
+    s.open();
+    ok("the menu it had stays usable while it is read again", s.menu && s.menu.reason === "unavailable" && !s.loading);
+    await new Promise((r) => setTimeout(r, 0));
+    ok("opening again reads the menu again", reads === 2 && s.understands(), "reads=" + reads);
+    s.close();
+    s.open();
+    await new Promise((r) => setTimeout(r, 0));
+    ok("control: a menu that understands is not read again", reads === 2, "reads=" + reads);
+    // A read again that fails keeps the menu, and says nothing failed.
+    const t = guideStore();
+    t.menu = { ...MENU, reason: "memory_off" };
+    global.kazmaGetJson = () => Promise.resolve(null);
+    t.open();
+    await new Promise((r) => setTimeout(r, 0));
+    ok("a failed read again keeps the menu", t.menu.reason === "memory_off" && !t.failed);
   }
 
   // ── the template and the entry point ────────────────────────────────

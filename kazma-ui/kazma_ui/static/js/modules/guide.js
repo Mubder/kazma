@@ -19,11 +19,17 @@
 // that language's direction whatever the page's; the panel's own labels
 // follow the page. A Test runs in its own route after the person's click.
 //
-// The question is kept only until it is answered: an answer, a refusal or
-// closing the panel empties the box (a refused key stayed in the store,
-// the Guide review, L3). A Test's rows name their chat app and the time
-// it ran; a newer Test, Check again or a Test that failed replaces them,
-// so an older success never stands beside a failure (the review, M8).
+// The question is kept only until it is answered: an answer empties the
+// box of the words it answered (a draft typed since stays, the Guide
+// re-review, N6), a refused key and closing the panel empty it (a refused
+// key stayed in the store, the review, L3). A Test's rows name their chat
+// app and the time it ran. Check again and a Test share one generation:
+// the newer one's result -- its rows, its failure -- is what shows; an
+// older one's success or failure that arrives late is dropped, and Check
+// again drops the earlier Test's rows when it starts, so an older success
+// never stands beside a failure (the review, M8; re-review, N5). A menu
+// that said typed questions are not understood is read again on each
+// opening, and stays usable meanwhile (re-review, N7).
 // ═══════════════════════════════════════════════════════════════════
 
 const QUESTION_MAX = 1000;
@@ -67,8 +73,11 @@ export function guideStore() {
         // The Test running now (its route), and what the Tests found.
         testing: '',
         testRows: [],
-        // Answers that arrive after a newer request are dropped.
+        // Answers that arrive after a newer request are dropped: `_epoch`
+        // for the reply, `_results` for what Check again and a Test found.
         _epoch: 0,
+        _results: 0,
+        _rereading: false,
 
         open() {
             // Each opening starts at the menu, with an empty question.
@@ -76,7 +85,11 @@ export function guideStore() {
             this.question = '';
             this.shown = true;
             this.failed = false;
-            if (!this.menu && !this.loading) this.loadMenu();
+            if (!this.menu) {
+                if (!this.loading) this.loadMenu();
+            } else if (this.reason()) {
+                this._readMenuAgain();
+            }
         },
         close() {
             // Nothing asked stays behind a closed panel.
@@ -115,15 +128,31 @@ export function guideStore() {
             if (got && got.kind === 'menu') this.menu = got;
             else this.failed = true;
         },
+        /** The menu read again while the one it has stays shown: why typed
+         *  questions were not understood may have passed (a read that ran
+         *  out of time, a model that came back). A read that fails keeps it. */
+        async _readMenuAgain() {
+            if (this._rereading || typeof window.kazmaGetJson !== 'function') return;
+            this._rereading = true;
+            try {
+                const got = await window.kazmaGetJson('/api/guide/topics');
+                if (got && got.kind === 'menu') this.menu = got;
+            } finally {
+                this._rereading = false;
+            }
+        },
 
         async ask() {
-            const question = String(this.question || '').trim().slice(0, QUESTION_MAX);
+            const typed = String(this.question || '');
+            const question = typed.trim().slice(0, QUESTION_MAX);
             if (!question || this.asking) return;
-            await this._send({ question });
-            // Answered (or refused): the words go. A failed request keeps
-            // them, to ask again, until the panel closes.
-            if (!this.failed && this.reply) {
-                this.question = '';
+            const shown = await this._send({ question });
+            // Answered: the words it answered go, a draft typed since stays.
+            // A refused key goes whatever was added to it. A failed request
+            // keeps the words, to ask again, until the panel closes.
+            if (shown && this.reply) {
+                const refusedKey = this.reply.kind === 'guard' && this.reply.reason === 'secret';
+                if (refusedKey || this.question === typed) this.question = '';
                 this._answered();
             }
         },
@@ -135,26 +164,38 @@ export function guideStore() {
             if (!id) return;
             await this._send({ topic: String(id) });
         },
+        /** Post *body* and show its reply; whether it was shown (a newer
+         *  request's reply wins, and a failure shows nothing). */
         async _send(body) {
             const epoch = ++this._epoch;
             this.asking = true;
             this.failed = false;
             try {
                 const reply = await postJson('/api/guide/ask', body);
-                if (epoch !== this._epoch) return;
+                if (epoch !== this._epoch) return false;
                 this.reply = reply;
+                this._results++;
                 this.testRows = [];
+                return true;
             } catch (e) {
                 if (epoch === this._epoch) this.failed = true;
+                return false;
             } finally {
                 if (epoch === this._epoch) this.asking = false;
             }
         },
         showMenu() {
             this._epoch++;
+            this._results++;
             this.reply = null;
             this.testRows = [];
             this.asking = false;
+        },
+        /** A new Check again or Test: its generation, and a test of whether
+         *  what it found may still show (no newer one, the same reply). */
+        _resultsRun(reply) {
+            const run = ++this._results;
+            return () => run === this._results && this.reply === reply;
         },
 
         /** Check again: an admin's answer that ran checks. */
@@ -166,17 +207,20 @@ export function guideStore() {
             const r = this.reply;
             if (!r || !r.topic || this.checking) return;
             if (!adminHere()) return;
+            const current = this._resultsRun(r);
             this.checking = true;
             this.failed = false;
+            // What an earlier Test found goes now: never beside this one's failure.
+            this.testRows = [];
             try {
                 if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
                 const fresh = await postJson('/api/guide/check/' + encodeURIComponent(r.topic), {});
-                if (this.reply === r) {
+                if (current()) {
                     this.reply = fresh;
                     this.testRows = [];
                 }
             } catch (e) {
-                this.failed = true;
+                if (current()) this.failed = true;
             } finally {
                 this.checking = false;
             }
@@ -188,6 +232,7 @@ export function guideStore() {
             const route = safePath(action && action.target);
             if (!r || !route || this.testing) return;
             if (!adminHere()) return;
+            const current = this._resultsRun(r);
             this.testing = route;
             this.failed = false;
             // One Test's rows at a time: the last Test's go before this one runs.
@@ -206,11 +251,13 @@ export function guideStore() {
                 const answer = await resp.json();
                 const read = await postJson('/api/guide/check/' + encodeURIComponent(r.topic),
                     { test: { kind: action.test, answer: answer || {} } });
-                if (this.reply === r) this.testRows = (read.results || []).map((row) => ({ ...row, ...label }));
+                if (current()) this.testRows = (read.results || []).map((row) => ({ ...row, ...label }));
             } catch (e) {
-                this.failed = true;
                 // The Test said nothing Kazma could read: it could not tell.
-                if (this.reply === r) this.testRows = [this._unread(action, label)];
+                if (current()) {
+                    this.failed = true;
+                    this.testRows = [this._unread(action, label)];
+                }
             } finally {
                 this.testing = '';
             }
