@@ -75,6 +75,49 @@ def test_a_move_that_fails_on_another_writers_file_leaves_that_file(pg_store, tm
     assert backup_pg.verify_pg_document_backup(source)["ok"]
 
 
+@pytest.mark.parametrize("boundary", ["before", "moving", "moved"])
+def test_destination_ownership_requires_a_move_even_for_the_same_file(pg_store, tmp_path, monkeypatch, boundary):
+    source, _ = _pg_backup(pg_store, tmp_path)
+    root = tmp_path / "target"
+    root.mkdir()
+    write = backup_pg._Journal.write
+    made = {}
+
+    def interrupt(journal, record):
+        write(journal, record)
+        if made or record["phase"] != "publishing":
+            return
+        moving = record["moving"]
+        if not moving and boundary != "before":
+            return
+        rel = next(name for name in record["files"] if not moving or Path(name).parts[0] == moving)
+        staging = root / record["staging"]
+        dst = root / rel
+        if boundary == "moved":
+            backup_pg._move_whole(staging / moving, root / moving)
+        else:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            os.link(staging / rel, dst)
+        made[rel] = dst.read_bytes()
+        raise OSError("interrupted publication")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(backup_pg._Journal, "write", interrupt)
+        with pytest.raises(OSError, match="interrupted publication") as failed:
+            _restore(source, root, lambda *a, **k: 0)
+    assert made
+    journal = backup_pg._root_journal(root)
+    if boundary == "moved":
+        assert not _files(root) and not journal.exists()
+        return
+    assert _files(root) == made and journal.exists()
+    assert any("by hand" in note for note in failed.value.__notes__)
+    # Clearing staging during undo must never turn intent into proof on retry.
+    with pytest.raises(RuntimeError, match="recover by hand"):
+        _restore(source, root, lambda *a, **k: pytest.fail("restored over a rival link"))
+    assert _files(root) == made and journal.exists()
+
+
 _CHILD = """
 import json, os, sys
 from pathlib import Path

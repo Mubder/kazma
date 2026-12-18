@@ -1233,7 +1233,7 @@ def _undo(claim: _Claim, record: dict[str, Any]) -> _UndoOutcome:
         outcome.database = (f"not undone ({type(exc).__name__}): check {names} by hand and drop only "
                             "tables proven to belong to this failed restore")
     try:
-        outcome.files = _undo_files(claim.root, record)
+        outcome.files = _undo_files(claim, record)
     except store_errors() as exc:  # said, never raised over the restore's own error
         logger.error("[documents.backup_pg] a failed restore's files could not be taken out of the target "
                      "storage root", exc_info=True)
@@ -1293,15 +1293,28 @@ def _folders_in(top: Path) -> list[Path]:
     return [Path(folder) for folder, _dirs, _files in os.walk(top, onerror=unread)]
 
 
-def _undo_files(root: Path, record: dict[str, Any]) -> str:
+def _undo_files(claim: _Claim, record: dict[str, Any]) -> str:
     """Take out the files the run of *record* wrote, by their recorded
     identity (recheck 10, R10-1): in its own folder (the whole folder only
     when its mark is the run's) and at their published names, wherever an
     interrupted move left them; what is not provably the run's stays, said."""
+    root = claim.root
     kept: list[str] = []
     files = record.get("files") if isinstance(record.get("files"), dict) else {}
     folders: set[Path] = set()
     staging = root / str(record.get("staging") or "")
+    moved = set(record.get("published") or ())
+    moving = record.get("moving")
+    if moving:
+        # An interrupted rename left its source or its destination. If both
+        # exist, even identical file IDs can be another writer's hard link.
+        # Withdraw the intent durably before removing the source, so another
+        # interruption cannot turn that removal into evidence of a move.
+        if _there(staging / moving):
+            record["moving"] = None
+            claim.journal.write(record)
+        else:
+            moved.add(moving)
     if record.get("staging") and _there(staging):
         try:
             mark = (staging / _STAGING_MARK).read_text(encoding="utf-8")
@@ -1327,14 +1340,16 @@ def _undo_files(root: Path, record: dict[str, Any]) -> str:
         path = root / rel
         if not _there(path):
             continue
-        if _written_here(path, entry):
+        if Path(rel).parts[0] not in moved:
+            kept.append(f"{rel} (move unproven; check this destination by hand)")
+        elif _written_here(path, entry):
             path.unlink()
             folders.update(p for p in path.parents if p != root and root in p.parents)
         else:
             kept.append(f"{rel} (changed, or another writer's)")
     # The folders the run moved in, and the empty ones in them its files did
     # not name (made by the store it checked them with): only empty ones go.
-    for name in {*(record.get("published") or []), *([record["moving"]] if record.get("moving") else [])}:
+    for name in moved:
         folders.update(_folders_in(root / str(name)))
     for folder in sorted(folders, key=lambda p: len(p.parts), reverse=True):
         try:
