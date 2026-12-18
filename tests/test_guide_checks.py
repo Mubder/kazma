@@ -1102,14 +1102,15 @@ def test_with_no_docker_record_private_search_is_inconclusive(monkeypatch) -> No
 
 
 def test_the_dashboard_and_help_on_one_failed_observer_read(monkeypatch, paired_observer) -> None:
-    """The third stated limit, outside the Guide (a control, passing at
-    82603adcf): the Dashboard's own read makes one request and, on a 503,
-    shows nothing open and nothing unread -- tracked apart; Help makes no
-    request and says it could not tell."""
+    """The third stated limit, outside the Guide, closed (18 Dec 2026): the
+    Dashboard's own read makes one request and, on a 503, names the observer
+    unread -- it showed nothing open and nothing unread, as if Kazma Watch
+    had no open incident (``tests/test_open_problems_watch_unread.py``);
+    Help makes no request and says it could not tell."""
     from kazma_core.observability import open_problems as op
 
     result = op.open_problems()
-    assert paired_observer.get.call_count == 1 and not result["problems"] and not result["unreadable"]
+    assert paired_observer.get.call_count == 1 and not result["problems"] and result["unreadable"] == ["observer"]
     assert gc.run_check("open_problems").status == "inconclusive"
     assert paired_observer.get.call_count == 1
 
