@@ -9,6 +9,10 @@ from textual._context import active_app
 logger = logging.getLogger(__name__)
 
 CATALOG = {
+    "cmd.console": ("Command · theme, tab, help, q", "أمر · theme, tab, help, q"),
+    "cmd.tabs": ("Choose a tab · {tabs}", "اختر علامة تبويب · {tabs}"),
+    "cmd.console_help": ("Commands · :tab 1–8 · :theme · :clear · :toggle hc · :quit", "الأوامر · :tab 1–8 · :theme · :clear · :toggle hc · :quit"),
+    "cmd.switch": ("Opened {name}", "فُتحت علامة التبويب {name}"),
     "refresh.failure": ("Some panels could not reload.", "تعذّر تحديث بعض اللوحات."),
     "mem.failed": ("Memory unavailable", "الذاكرة غير متاحة"),
     "mem.search_failed": ("Search failed", "تعذّر البحث"),
