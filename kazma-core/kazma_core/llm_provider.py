@@ -20,7 +20,6 @@ import os
 import re
 import threading
 import time
-import urllib.parse
 import uuid
 import weakref
 from dataclasses import dataclass, field
@@ -37,7 +36,7 @@ from kazma_core.reasoning_text import (
     thinking_text,
 )
 from kazma_core.token_usage import cache_write_tokens, token_counts
-from kazma_core.url_utils import get_dummy_api_key, normalize_model_name, normalize_provider_url
+from kazma_core.url_utils import get_dummy_api_key, is_openrouter_url, normalize_model_name, normalize_provider_url
 
 __all__ = [
     "LLMConfig",
@@ -799,7 +798,6 @@ def _is_balance_exhausted(detail: str) -> bool:
 #: reads to name the app a call came from on its public app rankings. They
 #: name Kazma, never the person: the same two values from every install.
 _ATTRIBUTION = {"HTTP-Referer": "https://kazma.ai", "X-Title": "Kazma"}
-_ATTRIBUTION_HOSTS = ("openrouter.ai",)
 
 
 def _attribution_headers(base_url: str) -> dict[str, str]:
@@ -808,13 +806,7 @@ def _attribution_headers(base_url: str) -> dict[str, str]:
     ``KAZMA_OPENROUTER_ATTRIBUTION=0``."""
     if (os.environ.get("KAZMA_OPENROUTER_ATTRIBUTION") or "").strip().lower() in ("0", "false", "no", "off"):
         return {}
-    try:
-        host = (urllib.parse.urlsplit(base_url or "").hostname or "").lower()
-    except ValueError:
-        return {}
-    if any(host == h or host.endswith("." + h) for h in _ATTRIBUTION_HOSTS):
-        return dict(_ATTRIBUTION)
-    return {}
+    return dict(_ATTRIBUTION) if is_openrouter_url(base_url) else {}
 
 #: The clients that carry a person's own key (Spaces S2-04), kept with the
 #: client they stand in for: ``{client: {(account, key print): twin}}``.
