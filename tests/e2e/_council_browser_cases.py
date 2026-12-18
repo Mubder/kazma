@@ -232,6 +232,55 @@ def open_council_by_sidebar(pg, harness: Harness, council_id: str | None) -> Non
         assert kept == "list", "opening a council from the list loaded the page again"
 
 
+#: The page as a first load of /council draws it, read once the shell's scripts ran.
+_FIRST_LOAD = """() => {
+  const root = document.querySelector('#council-root');
+  const text = root ? root.innerText : '';
+  return {raw: (text.match(/council\\.[a-z_]+/g) || []).length,
+          failed: !!root && !!root.querySelector('.notice-danger'),
+          loaded: !!root && !!root.querySelector('.saved-list, .none, #cn-new')};
+}"""
+
+
+def first_load_of_council(harness: Harness, lang: str, *, early: bool = False) -> dict[str, Any]:
+    """Open /council by its address (no sidebar), as a bookmark or a reload does.
+    *early*: the control, which runs the page's script again before the shell's
+    scripts as the old start did, so a start that does not wait is seen."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser, context = _browser(p, harness, lang, 1280, 900)
+        try:
+            pg = context.new_page()
+            errors: list[str] = []
+            pg.on("pageerror", lambda e: errors.append(str(e)))
+            if early:
+                pg.add_init_script("Object.defineProperty(document, 'readyState', {get: () => 'interactive'});"
+                                   "window.__kazmaEarly = true;")
+            pg.goto(f"{harness.base}/council", wait_until="load", timeout=30000)
+            pg.wait_for_function("!!document.querySelector('#council-root .saved-list, #council-root .none, "
+                                 "#council-root .notice-danger')", timeout=20000)
+            out = pg.evaluate(_FIRST_LOAD)
+            out["errors"] = errors
+            return out
+        finally:
+            context.close()
+            browser.close()
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_a_first_load_of_the_council_page_reads_its_words_and_its_list(council_harness: Harness,
+                                                                       lang: str) -> None:
+    seed_council(2, lang, "done")
+    out = first_load_of_council(council_harness, lang)
+    assert out["raw"] == 0 and not out["failed"] and out["loaded"], out
+    # Control: a start that does not wait for the document (readyState forced to
+    # "interactive", so the script starts at once, before the shell's scripts)
+    # draws raw keys or the load failure.
+    early = first_load_of_council(council_harness, lang, early=True)
+    assert early["raw"] > 0 or early["failed"], early
+
+
 #: Nothing on the page scrolls sideways but a wide table, inside its own box.
 FITS = """() => {
   const doc = document.documentElement;
