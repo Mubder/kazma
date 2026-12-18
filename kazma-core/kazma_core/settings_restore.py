@@ -787,6 +787,10 @@ class _Planner:
                 return backup  # the install holds something else here: the backup's replaces it
             return json.dumps(merged, ensure_ascii=False) if as_text else merged
         inner, as_text = _decode(backup)
+        # An empty list has no item from which to infer the identity field.
+        # All currently named entries were added after this backup.
+        if inner == [] and _named_entries(current) is not None:
+            return current
         if isinstance(inner, dict):
             now, _ = _decode(current) if current is not _MISSING else ({}, False)
             now = now if isinstance(now, dict) else {}
@@ -826,8 +830,9 @@ class _Planner:
         if kind == LEARNED and _present(current):
             plan.kept_learned.append(key)
             return
-        if _present(current) and any(
-            entry.key == base and any(same_value(value, old) for old in entry.old)
+        if any(
+            entry.key == base and (entry.removed or _present(current))
+            and any(same_value(value, old) for old in entry.old)
             for entry in RETIRED_DEFAULTS
         ):
             plan.kept_retired.append(key)

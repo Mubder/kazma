@@ -45,7 +45,7 @@ See [Security & Safety](security-and-safety) for the danger-tool classification 
 
 - Kazma's skills live in `kazma-skills/kazma_skills/native/`, one folder each: a `skill_manifest.yaml` whose `tools:` mapping names each tool (its description, category and Arabic name) and a `tools.py` that defines them.
 - When the agent is built, `NativeSkillLoader` (`kazma-skills/kazma_skills/native_loader.py`) loads every folder there that has a manifest, and tags each tool `native:<folder>` so the Skills page can switch the skill off. It checks no signature.
-- `skills.path` and `skills.auto_discover` in `kazma.yaml` are read by nothing, and `kazma-skills/manifests/` holds one old manifest that no code loads.
+- Native skills load at startup. The retired `skills.path` and `skills.auto_discover` settings have no effect.
 
 ### 3.2 Manifest shape
 

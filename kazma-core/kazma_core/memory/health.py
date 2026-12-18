@@ -633,7 +633,9 @@ def build_memory_health() -> dict[str, Any]:
     # Consolidation flag
     cons = cfg.get("consolidation") if isinstance(cfg.get("consolidation"), dict) else {}
     cons_on = bool(cons.get("enabled", cfg.get("consolidation_enabled", True))) and mem_enabled
-    every_n = cons.get("every_n_turns", 1)
+    from kazma_core.memory.config import extraction_policy
+
+    use_llm, every_n = extraction_policy(cfg)
     components.append(_comp(
         "consolidation",
         "LLM consolidator",
@@ -646,7 +648,7 @@ def build_memory_health() -> dict[str, Any]:
             else "Disabled (memory.consolidation.enabled=false)."
         ),
         meta={
-            "use_llm": bool(cons.get("use_llm", True)),
+            "use_llm": use_llm,
             "every_n_turns": every_n,
             "skip_llm_in_demo": bool(cons.get("skip_llm_in_demo", True)),
         },

@@ -222,7 +222,7 @@ Multi-line string. The default is Arabic-aware: "You are Kazma (كاظمه), an 
 | `memory.provenance` | bool | `true` | Tag memories with source metadata. |
 | `memory.consolidation.enabled` | bool | `true` | Post-turn librarian (facts + graph triples). |
 | `memory.consolidation.use_llm` | bool | `true` | LLM extract; heuristic fallback if fail/off. |
-| `memory.consolidation.every_n_turns` | int | `1` | Cost control: run consolidator every N turns. |
+| `memory.consolidation.every_n_turns` | int | `1` | Run the model pass every N turns. If `memory.v2.extraction_every_n_turns` also limits calls, the turn must satisfy both intervals. |
 | `memory.consolidation.skip_llm_in_demo` | bool | `true` | No LLM under `KAZMA_DEMO_MODE`. |
 | `memory.embedding.provider` | str | `local` | `local` or remote OpenAI-compatible embed API. |
 | `memory.embedding.model` | str | `BAAI/bge-m3` | Embedding model id (multilingual, 1024-dim). |
@@ -245,12 +245,9 @@ suggestion (`docs/plans/EMBEDDER_LIGHT_2026-12.md`). Setup asks the same on a
 new install (`kazma setup install --memory-model standard|light`; an install
 that asks nothing keeps Standard).
 
-### `skills`
+### Native skills
 
-| Key | Type | Default | Description |
-|---|---|---|---|
-| `skills.path` | string | `kazma-skills/manifests/` | Read by nothing. Kazma's skills load from `kazma-skills/kazma_skills/native/` (`NativeSkillLoader`). |
-| `skills.auto_discover` | bool | `true` | Read by nothing: the native skills always load at start. |
+`NativeSkillLoader` loads the bundled skills from `kazma-skills/kazma_skills/native/` at startup. Upgrades remove the old defaults for `skills.path` and `skills.auto_discover`. Custom values remain stored for compatibility and have no effect on discovery.
 
 ### `connectors`
 

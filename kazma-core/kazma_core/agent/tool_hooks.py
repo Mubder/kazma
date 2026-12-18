@@ -87,7 +87,7 @@ def register_post_tool_hook(fn: HookFn, *, matcher: str = "*") -> None:
 
 
 def clear_tool_hooks() -> None:
-    """Drop in-process hooks (tests). Does not touch YAML/ConfigStore."""
+    """Test teardown only. Drop process hooks and leave persisted hooks unchanged."""
     _pre_hooks.clear()
     _post_hooks.clear()
 

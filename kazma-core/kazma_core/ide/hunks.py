@@ -14,17 +14,69 @@ def file_diff(before: str, after: str, name: str = "file") -> str:
 
     One function for the checkpoint review (the hunks the page lists) and the
     per-hunk restore (the hunk it undoes), so an index means the same hunk in
-    both. Lines are compared without their endings.
+    both. Mark an unterminated line explicitly so reversal is lossless.
     """
-    return "\n".join(difflib.unified_diff(
-        before.splitlines(),
-        after.splitlines(),
-        fromfile="a/" + name,
-        tofile="b/" + name,
-        lineterm="",
-    ))
+    lines = difflib.unified_diff(
+        before.splitlines(keepends=True), after.splitlines(keepends=True),
+        fromfile="a/" + name, tofile="b/" + name,
+    )
+    out: list[str] = []
+    for line in lines:
+        out.append(line.removesuffix("\n").removesuffix("\r"))
+        if not line.endswith("\n"):
+            out.append(r"\ No newline at end of file")
+    return "\n".join(out)
 
 _HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+
+def _range(start: str, count: str | None) -> tuple[int, int]:
+    size = int(count or "1")
+    # An empty range names the line *before* the insertion.
+    return int(start) - int(size != 0), size
+
+
+def _payload(lines: list[str]) -> tuple[list[str], list[str]]:
+    before: list[str] = []
+    after: list[str] = []
+    marker = r"\ No newline at end of file"
+    for i, line in enumerate(lines):
+        if line == marker and i and lines[i - 1][:1] in (" ", "-", "+"):
+            continue
+        if line[:1] not in (" ", "-", "+"):
+            raise ValueError("invalid hunk body")
+        text = line[1:] + ("" if i + 1 < len(lines) and lines[i + 1] == marker else "\n")
+        if line[0] != "+":
+            before.append(text)
+        if line[0] != "-":
+            after.append(text)
+    return before, after
+
+
+def apply_numbered_patch(original: str, patch: str) -> str:
+    """Validate both ranges and all context against the original, in order."""
+    source = original.splitlines(keepends=True)
+    output: list[str] = []
+    cursor = 0
+    lines = patch.splitlines()
+    headers = [i for i, line in enumerate(lines) if line.startswith("@@")]
+    for i, end in zip(headers, [*headers[1:], len(lines)]):
+        match = _HUNK_RE.match(lines[i])
+        if not match:
+            raise ValueError("invalid hunk header")
+        start, count = _range(match[1], match[2])
+        dest, size = _range(match[3], match[4])
+        before, after = _payload(lines[i + 1:end])
+        if (not cursor <= start <= len(source) or len(before) != count or len(after) != size
+                or source[start:start + count] != before or dest != len(output) + start - cursor):
+            raise ValueError("inconsistent hunk")
+        output.extend(source[cursor:start])
+        output.extend(after)
+        cursor = start + count
+    output.extend(source[cursor:])
+    if any(not line.endswith("\n") for line in output[:-1]):
+        raise ValueError("unterminated interior line")
+    return "".join(output)
 
 
 def split_hunks(diff: str) -> list[dict[str, Any]]:
@@ -49,7 +101,7 @@ def split_hunks(diff: str) -> list[dict[str, Any]]:
         if current is None:
             continue
         if old_rem is not None and new_rem is not None:
-            if old_rem <= 0 and new_rem <= 0:
+            if old_rem <= 0 and new_rem <= 0 and line != r"\ No newline at end of file":
                 continue
             if line.startswith("-"):
                 old_rem -= 1
@@ -78,24 +130,7 @@ def apply_reverse_hunk(text: str, header: str, hunk_lines: list[str]) -> str:
     m = _HUNK_RE.match(header.strip())
     if not m:
         raise ValueError(f"bad hunk header: {header}")
-    new_start = int(m.group(3)) - 1
-    new_count = int(m.group(4) or "1")
-    if new_start < 0:
-        new_start = 0
-    lines = str(text or "").splitlines()
-    old_region: list[str] = []
-    for hl in hunk_lines:
-        if not hl:
-            continue
-        tag, body = hl[0], hl[1:]
-        if tag == " ":
-            old_region.append(body)
-        elif tag == "-":
-            old_region.append(body)
-        elif tag == "+":
-            continue
-        else:
-            old_region.append(hl)
-    end = new_start + max(new_count, 0)
-    rebuilt = lines[:new_start] + old_region + lines[end:]
-    return "\n".join(rebuilt) + ("\n" if text.endswith("\n") else "")
+    new_start, new_count = _range(m[3], m[4])
+    lines = text.splitlines(keepends=True)
+    old_region, _ = _payload(hunk_lines)
+    return "".join(lines[:new_start] + old_region + lines[new_start + new_count:])

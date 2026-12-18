@@ -410,8 +410,9 @@ def reported_cost(usage: Any, base_url: str) -> float | None:
     """
     if not isinstance(usage, dict):
         return None
-    host = str(base_url or "").lower()
-    if "openrouter.ai" not in host:
+    from kazma_core.url_utils import is_openrouter_url
+
+    if not is_openrouter_url(base_url):
         return None
     value = usage.get("cost")
     if isinstance(value, bool) or not isinstance(value, (int, float)):

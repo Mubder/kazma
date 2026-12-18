@@ -300,7 +300,7 @@ def resolve_slash_command(text: str, context: dict[str, Any] | None = None) -> s
     if cmd == "/config":
         return _cmd_config(text, ctx)
     if cmd == "/personality":
-        return _cmd_config(f"/config {text}", ctx)
+        return _config_personality(["/config", "personality", *text.split()[1:]])
     if cmd == "/context":
         return _cmd_context(text, ctx)
 

@@ -62,8 +62,6 @@
  "memory.consolidation.enabled": true,
  "memory.consolidation.every_n_turns": 1,
  "memory.consolidation.min_user_chars": 24,
- "memory.consolidation.skip_adapter_if_auto_stored": true,
- "memory.consolidation.skip_llm_if_auto_stored": true,
  "memory.consolidation.skip_llm_in_demo": true,
  "memory.consolidation.use_llm": true,
  "memory.embedding.api_key_env": "KAZMA_EMBED_API_KEY",
@@ -208,8 +206,6 @@
   "x_schedule_repost",
   "x_upload_media"
  ],
- "skills.auto_discover": true,
- "skills.path": "kazma-skills/manifests/",
  "storage.engine": "sqlite",
  "storage.path": "kazma-data/checkpoints.db",
  "storage.vector_dim": 384,

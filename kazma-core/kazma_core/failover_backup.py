@@ -99,12 +99,14 @@ def suggest_backups(registry: Any, limit: int = 4, *, beside: str = "") -> list[
         if str(entry.get("health") or "").lower() in _FAILED_HEALTH:
             continue
         visible = registry.get_visible_models(name) or []
-        model = (visible[0] if visible else "") or registry.probe_model_for(name) or default_model_for_row(entry, name)
-        # Only a model the runtime would send to THIS provider: a chain entry
-        # is a bare id, and an id no provider lists goes to the one in use.
-        owner = registry.find_provider_for_model(model) if model else None
-        if not model or str((owner or {}).get("name") or "") != name:
-            continue
+        # Visible models already belong to this enabled row. Looking up
+        # their bare IDs again would prefer the active vendor on a tie.
+        model = next((m for m in visible if m), "")
+        if not model:
+            model = registry.probe_model_for(name) or default_model_for_row(entry, name)
+            owner = registry.find_provider_for_model(model) if model else None
+            if str((owner or {}).get("name") or "") != name:
+                continue
         seen.add(vendor)
         # Named with its provider (providers stage 3): the chain entry goes
         # to this provider whoever else lists the same name.

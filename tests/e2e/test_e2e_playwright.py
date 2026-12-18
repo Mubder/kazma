@@ -13,6 +13,7 @@ import time
 import pytest
 
 from tests._no_models import background_memory_contained
+from tests.e2e._unified_turn_harness import isolated_browser_config
 
 # Skip this entire module if playwright is not installed in the environment
 pytest.importorskip("playwright")
@@ -69,13 +70,17 @@ def uvicorn_server():
     # Use a clean, isolated database path for test-run settings
     from kazma_core.config_store import set_config_store, ConfigStore
     from tempfile import TemporaryDirectory
-    with TemporaryDirectory() as tmp_dir, background_memory_contained():
+    with (
+        TemporaryDirectory() as tmp_dir,
+        background_memory_contained(),
+        isolated_browser_config(tmp_dir) as config_path,
+    ):
         db_path = os.path.join(tmp_dir, "test_e2e_settings.db")
-        cs = ConfigStore(db_path=db_path)
+        cs = ConfigStore(db_path=db_path, yaml_path=config_path)
         set_config_store(cs)
 
         port = get_free_port()
-        app = create_app()
+        app = create_app(config_path=config_path)
 
         config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
         server = uvicorn.Server(config)

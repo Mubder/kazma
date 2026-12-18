@@ -32,12 +32,11 @@ TELEGRAM_MAX_MESSAGE_LEN = 4096
 SEND_MAX_RETRIES = 3
 SEND_BASE_DELAY = 1.0
 
-# Track blockquote open/close when splitting HTML across messages
-_BLOCKQUOTE_TAG_RE = re.compile(
-    r"</?blockquote(?:\s[^>]*)?>",
-    re.IGNORECASE,
+_HTML_TAG_RE = re.compile(r"<[^<>]+>")
+_HTML_TOKEN = re.compile(
+    r"<(/?)([A-Za-z][\w-]*)(?:\s[^<>]*)?>|&(?:#\d+|#x[\da-fA-F]+|[a-zA-Z]+);|[^<&\s]{1,128}|.",
+    re.S,
 )
-_HTML_TAG_RE = re.compile(r"<[^>]+>")
 
 
 def _telegram_units(text: str) -> int:
@@ -93,74 +92,58 @@ def strip_telegram_html(text: str) -> str:
     return html_lib.unescape(_HTML_TAG_RE.sub("", text))
 
 
-def _find_html_split(window: str, max_len: int) -> int:
-    """Pick a split index inside *window* that prefers tag/paragraph boundaries."""
-    min_keep = max(64, max_len // 5)
-    for marker in ("</blockquote>\n", "</blockquote>", "\n\n", "\n", " "):
-        idx = window.rfind(marker)
-        if idx >= min_keep:
-            return idx + len(marker)
-    return boundary(window)
-
-
 def chunk_html_message(text: str, max_len: int = TELEGRAM_MAX_MESSAGE_LEN) -> list[str]:
-    """Split HTML text without breaking tags; re-wrap open blockquotes across chunks.
-
-    Naive ``text[i:i+4096]`` splits mid-tag (e.g. ``<co`` / ``de>``), which makes
-    Telegram reject parse_mode=HTML and fall back to raw tags. This keeps each
-    chunk valid HTML for the tags we emit (b/code/blockquote).
-    """
-    if not text:
-        return [""]
+    """Keep tags and entities intact, budgeting for the entire open stack."""
     if _telegram_units(text) <= max_len:
         return [text]
-
     chunks: list[str] = []
-    remaining = text
-    # Leave room to append closing </blockquote> tags without exceeding max_len
-    close_reserve = len("</blockquote>") * 2  # we only nest one level in practice
-    body_limit = max(256, max_len - close_reserve)
+    stack: list[tuple[str, str]] = []
+    parts: list[str] = []
+    used = reserve = 0
+    content = False
 
-    while remaining:
-        if _telegram_units(remaining) <= max_len:
-            chunks.append(remaining)
-            break
+    def flush() -> None:
+        nonlocal parts, used, content
+        if content:
+            chunks.append("".join(parts) + "".join(close for _, close in reversed(stack)))
+        parts = [opener for opener, _ in stack]
+        used = sum(map(_telegram_units, parts))
+        content = False
 
-        window = remaining[:telegram_cut(remaining, body_limit)]
-        split_at = _find_html_split(window, len(window))
-
-        # Never cut inside an HTML tag
-        last_lt = window[:split_at].rfind("<")
-        last_gt = window[:split_at].rfind(">")
-        if last_lt > last_gt:
-            split_at = last_lt if last_lt > 0 else len(window)
-
-        if split_at <= 0:
-            split_at = len(window)
-
-        part = remaining[:split_at]
-        rest = remaining[split_at:]
-
-        # Close any unclosed <blockquote> in this chunk, reopen on the next
-        depth = 0
-        for m in _BLOCKQUOTE_TAG_RE.finditer(part):
-            tag = m.group(0).lower()
-            if tag.startswith("</"):
-                depth = max(0, depth - 1)
-            else:
-                depth += 1
-
-        if depth > 0:
-            part = part + ("</blockquote>" * depth)
-            rest = ("<blockquote>" * depth) + rest
-
-        # Hard safety: never emit over Telegram's limit
-        if _telegram_units(part) > max_len:
-            part = part[:telegram_cut(part, max_len)]
-
-        chunks.append(part)
-        remaining = rest
-
+    for match in _HTML_TOKEN.finditer(text):
+        token = match[0]
+        if match[1] == "/" and stack and stack[-1][1].lower() == token.lower():
+            _, closing = stack.pop()
+            reserve -= _telegram_units(closing)
+            parts.append(token)
+            used += _telegram_units(token)
+            continue
+        closing = f"</{match[2]}>" if match[2] and not match[1] else ""
+        extra = _telegram_units(closing)
+        size = _telegram_units(token)
+        if used + size + reserve + extra > max_len:
+            flush()
+        if used + size + reserve + extra > max_len:
+            # A small retry budget can fit only part of a word. Never cut
+            # through an entity or drop text to make room for formatting.
+            if closing or token.startswith("&") or max_len - used - reserve < 2:
+                plain = strip_telegram_html(text)
+                return [html_lib.escape(p, quote=False) for p in chunk_message(plain, max(1, max_len // 5))]
+            while used + size + reserve > max_len:
+                take = telegram_cut(token, max_len - used - reserve)
+                parts.append(token[:take])
+                content = True
+                token = token[take:]
+                size = _telegram_units(token)
+                flush()
+        parts.append(token)
+        used += size
+        if closing:
+            stack.append((token, closing))
+            reserve += extra
+        else:
+            content = True
+    flush()
     return chunks
 
 
