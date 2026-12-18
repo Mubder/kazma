@@ -1279,11 +1279,17 @@ def create_graph_handler(
 
     async def _answer_help(msg: IncomingMessage, thread_id: str) -> None:
         """``/help`` and the Kazma Guide, in the person's language; the log
-        says whether the answer was delivered, never what was asked."""
+        says whether the answer was delivered, never what was asked. The
+        answer goes to *place*, the chat the request came from
+        (``guide_command.help_place``), never the thread's stored context:
+        Telegram and Slack keep one thread per person across chats, and a
+        private answer went to their last group (the Guide re-review, N1)."""
         from kazma_gateway.guide_command import try_help_command
 
-        async def _help_reply(text: str) -> bool:
-            return await _send_model_reply(msg, _store, manager, thread_id, text)
+        async def _help_reply(text: str, place: dict[str, Any]) -> bool:
+            out_text, out_ctx = _prepare_tg_outbound(msg, text, place)
+            return bool(await manager.send(OutboundMessage(
+                target_id=_build_target_id(msg.platform, place), text=out_text, context_metadata=out_ctx)))
 
         delivered = await try_help_command(msg, _help_reply, gateway=manager)
         if delivered:
@@ -1336,10 +1342,10 @@ def create_graph_handler(
         if cost_breaker:
             cost_breaker.record_user_interaction()
         if cost_breaker and cost_breaker.should_halt():
-            # Restore platform context for the reply
-            ctx = await _store.get(thread_id)
-            if not ctx:
-                ctx = msg.context_metadata
+            # The message's own chat: the thread's stored context is the
+            # last turn's, and Telegram and Slack keep one thread per person
+            # across chats (the Guide re-review, N1's sibling).
+            ctx = msg.context_metadata
             budget_text, budget_ctx = _prepare_tg_outbound(
                 msg,
                 language_lock.in_their_language(msg.text, "⚠️ This chat's budget is spent.",

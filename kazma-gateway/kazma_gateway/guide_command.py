@@ -22,6 +22,13 @@ no state, no steer, no history, no memory; no adapter logs its words
 Check results and install actions reach a gateway admin only in a direct
 chat with the bot (``spaces.chat_apps.is_direct_chat``): in a group the
 admin reads what everyone reads, and a line saying where the checks are.
+
+The answer goes to the chat the ``/help`` came from, and only there: its
+place is the message's own context (chat, thread, the message it answers),
+read once (:func:`help_place`); "direct" is decided of that place and the
+reply is sent to it. Never a remembered destination: Telegram and Slack
+keep one session per person across chats, and a private Help answer went
+to the group the person had last written in (the Guide re-review, N1).
 """
 
 from __future__ import annotations
@@ -33,7 +40,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["TOPIC_WORDS", "is_help", "try_help_command"]
+__all__ = ["TOPIC_WORDS", "help_as_typed", "help_place", "is_help", "try_help_command"]
 
 #: What ``/help`` takes to list the topics (any other words are a question).
 TOPIC_WORDS = frozenset({"topics", "topic", "menu", "list", "مواضيع", "المواضيع", "الموضوعات", "قائمة", "القائمة"})
@@ -61,6 +68,17 @@ def is_help(text: Any) -> bool:
     the gateway handler answers it before a turn starts, and an adapter's
     log line never shows its words. Pure."""
     return _command_parts(text)[0] == "help"
+
+
+def help_as_typed(text: Any, *, forwarded: bool = False) -> bool:
+    """Whether a message whose typed words are *text* is a Help request to
+    hand on as typed: :func:`is_help`, and the person's own words (a
+    forwarded message is someone else's, read as data). Every adapter asks
+    it before any media work; when it holds, the message goes on with its
+    words alone -- no file fetched, no voice note transcribed. A transcript
+    put before a typed ``/help`` made it an ordinary turn: logged at INFO
+    and built into a turn (the Guide re-review, R1). Pure."""
+    return not forwarded and is_help(text)
 
 #: A result's status, shown before its line (no words: the line says it).
 _STATUS_MARKS = {"ok": "✅", "problem": "⚠️", "info": "ℹ️", "inconclusive": "❔", "not_run": "⏸️"}
@@ -207,29 +225,41 @@ def _is_admin(msg: Any) -> bool:
     return _sender_is_gateway_admin(msg)
 
 
-def _is_direct(msg: Any) -> bool:
+def help_place(msg: Any) -> dict[str, Any]:
+    """Where a Help answer to *msg* goes: a copy of the message's own
+    context (its chat, thread and the message it answers), never a session's
+    remembered one. Read once per request: the direct-chat decision and the
+    send both use it. Pure."""
+    return dict(getattr(msg, "context_metadata", None) or {})
+
+
+def _is_direct(msg: Any, place: Mapping[str, Any] | None = None) -> bool:
     """Whether *msg* came in a direct chat with the bot, by the chat apps'
-    one answer (``spaces.chat_apps.is_direct_chat``)."""
+    one answer (``spaces.chat_apps.is_direct_chat``), asked of *place*
+    (:func:`help_place` of *msg* when not given)."""
     from kazma_core.spaces.chat_apps import is_direct_chat
 
-    return is_direct_chat(str(getattr(msg, "platform", "") or ""), dict(getattr(msg, "context_metadata", None) or {}))
+    return is_direct_chat(str(getattr(msg, "platform", "") or ""), dict(help_place(msg) if place is None else place))
 
 
-async def try_help_command(msg: Any, send: Callable[[str], Awaitable[Any]], *, gateway: Any = None) -> bool | None:
-    """Answer ``/help`` and its Guide forms; *send(text)* replies in the
-    chat and says whether the reply was delivered. None when *msg* is not
-    a Help request (:func:`is_help`); else whether the answer was delivered
-    (the turn does not start either way)."""
+async def try_help_command(msg: Any, send: Callable[[str, dict[str, Any]], Awaitable[Any]], *,
+                           gateway: Any = None) -> bool | None:
+    """Answer ``/help`` and its Guide forms; *send(text, place)* replies in
+    *place* -- the chat the request came from (:func:`help_place`), the one
+    "direct" was decided of -- and says whether the reply was delivered.
+    None when *msg* is not a Help request (:func:`is_help`); else whether
+    the answer was delivered (the turn does not start either way)."""
     from kazma_gateway.slash_commands import help_text
 
     if not is_help(getattr(msg, "text", "")):
         return None
+    place = help_place(msg)
     _head, rest = _command_parts(getattr(msg, "text", ""))
     language = await asyncio.to_thread(_person_language, msg)
     if not rest:
-        return bool(await send(help_text(language)))
+        return bool(await send(help_text(language), place))
     admin = await asyncio.to_thread(_is_admin, msg)  # a settings read (AUD-111)
-    direct = _is_direct(msg)
+    direct = _is_direct(msg, place)
     text = await _guide_reply(rest, language=language, admin=admin and direct, gateway=gateway,
                               admin_elsewhere=admin and not direct)
-    return bool(await send(text))
+    return bool(await send(text, place))

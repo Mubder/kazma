@@ -562,7 +562,12 @@ class DiscordAdapter(SenderGate, BaseAdapter):
         raw = {"id": meta.get("message_id"), "author": {"id": meta.get("user_id")},
                "channel_id": meta.get("channel_id"), "guild_id": meta.get("guild_id")}
         try:
-            msg = await self._maybe_transcribe_audio(msg)
+            from kazma_gateway.guide_command import help_as_typed
+
+            if help_as_typed(msg.text):
+                msg.attachments = []  # Help reads its words alone: nothing fetched or transcribed
+            else:
+                msg = await self._maybe_transcribe_audio(msg)
             from kazma_gateway.adapters.voice_helpers import VOICE_OFF, tell_voice_off
 
             words = msg.context_metadata.get(VOICE_OFF)

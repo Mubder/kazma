@@ -390,7 +390,10 @@ class WhatsAppAdapter(SenderGate, BaseAdapter):
             self._note_drop("unsupported_type", m)
             return
         attachments: list[Attachment] = []
-        if m.media_id:
+        from kazma_gateway.guide_command import help_as_typed
+
+        # A typed Help request goes on with its words alone (guide_command.help_as_typed).
+        if m.media_id and not help_as_typed(m.text, forwarded=m.forwarded):
             try:
                 data, mime = await self._client.download_media(m.media_id)
             except _META_FAILURES as exc:

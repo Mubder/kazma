@@ -475,3 +475,217 @@ def test_an_ordinary_help_feeds_no_steer_and_no_graph(chat, monkeypatch) -> None
     for q in (QUESTION, TOKEN, "كيف أبدأ؟", QUESTION * 50):
         assert q not in chat.say("/help " + q)
     assert not steer.called and not chat.graph.runs
+
+
+# ── the Guide re-review (2026-12-18, G:/KazmaAudit/guide-rereview-astra) ──
+# Each case below failed at 82603adcf.
+
+
+def _chat_message(platform: str, direct: bool, text: str, *, thread: str = "") -> IncomingMessage:
+    """*text* from user 7, parsed by the app's real parser, in a direct chat
+    with the bot or in a group (a Telegram supergroup, a Slack channel);
+    *thread*: a Telegram forum topic or a Slack thread it was sent in."""
+    from kazma_gateway.adapters.slack_parse import parse_message_event
+    from kazma_gateway.adapters.telegram_parse import parse_text_update
+
+    if platform == "telegram":
+        message = {"from": {"id": 7}, "chat": {"type": "private" if direct else "supergroup", "id": 7 if direct else -101},
+                   "message_id": 11, "text": text}
+        if thread:
+            message["message_thread_id"] = int(thread)
+        return parse_text_update({"message": message})
+    event = {"type": "message", "user": "U7", "channel": "D7" if direct else "C101", "ts": "11.0", "text": text}
+    if thread:
+        event["thread_ts"] = thread
+    return parse_message_event(event)
+
+
+#: Where each app's reply to user 7 goes: its direct chat, and the group.
+_DIRECT_TARGET = {"telegram": "telegram:7", "slack": "slack:D7"}
+_GROUP_TARGET = {"telegram": "telegram:-101", "slack": "slack:C101"}
+_THREAD_KEY = {"telegram": "message_thread_id", "slack": "thread_ts"}
+
+
+@pytest.mark.parametrize("platform", ["telegram", "slack"])
+@pytest.mark.parametrize("before", ["/status", "hello there"])
+@pytest.mark.parametrize("help_direct", [True, False], ids=["group-then-direct", "direct-then-group"])
+async def test_help_answers_in_the_chat_it_came_from(monkeypatch, platform, before, help_direct) -> None:
+    """N1 (High): the admin used /status in a Telegram supergroup or a Slack
+    channel, then asked Help privately by number: the port and the setup
+    command went to the group, the session's remembered chat. The reply
+    goes to the chat the /help came from, and only there; "direct" is
+    decided for that message, by the chat apps' one rule."""
+    from kazma_core import server_port
+    from kazma_core.spaces import scope
+
+    from kazma_gateway.agent_handler.graph import create_graph_handler
+    from kazma_gateway.agent_handler.store import _InMemoryStore
+
+    monkeypatch.setattr(scope, "_enforced", False)
+    monkeypatch.setenv("KAZMA_SELF_IMPROVEMENT", "0")
+    monkeypatch.setenv("KAZMA_GATEWAY_ADMINS", "telegram:7,slack:U7")
+    monkeypatch.setattr(server_port, "server_port", lambda: 42187)
+    num = guide_command._numbered_topics().index("problems.change_port") + 1
+    manager = SimpleNamespace(send=AsyncMock(return_value=True), adapters=[])
+    store = _InMemoryStore()
+    handler = create_graph_handler(graph=_Graph(), manager=manager, store=store)
+    first = _chat_message(platform, not help_direct, before, thread="5" if platform == "telegram" else "5.0")
+    await handler(first)
+    assert await store.get(first.context_metadata["thread_id"]), "control: the earlier chat is remembered"
+    second = _chat_message(platform, help_direct, f"/help {num}", thread="9" if platform == "telegram" else "9.0")
+    assert guide_command._is_direct(second) is help_direct and guide_command._is_admin(second)
+    manager.send.reset_mock()
+    await handler(second)
+    assert manager.send.await_count == 1
+    answer = manager.send.await_args.args[0]
+    expected = (_DIRECT_TARGET if help_direct else _GROUP_TARGET)[platform]
+    assert answer.target_id == expected, (answer.target_id, answer.text)
+    key = _THREAD_KEY[platform]
+    assert str(answer.context_metadata.get(key)) == str(second.context_metadata.get(key)), "its own thread"
+    assert ("42187" in answer.text) is help_direct and ("kazma setup port" in answer.text) is help_direct
+
+
+def _voice_world(monkeypatch) -> SimpleNamespace:
+    """Voice on, the sender's "Images and voice" on, a stand-in download
+    and speech-to-text that say whether they were reached."""
+    from kazma_gateway.adapters import voice_helpers as vh
+
+    world = SimpleNamespace(download=AsyncMock(return_value=b"fake"), transcribe=AsyncMock(return_value="hello"))
+    monkeypatch.setattr(vh, "voice_refused", AsyncMock(return_value=None))
+    monkeypatch.setattr(vh, "live_voice_settings", lambda: dict(enabled=True, stt_provider="stub", stt_language="en"))
+    monkeypatch.setattr(vh, "download_audio_bytes", world.download)
+    monkeypatch.setattr(vh, "transcribe_audio", world.transcribe)
+    return world
+
+
+async def _through_the_adapter(platform: str, text: str) -> tuple[IncomingMessage, Any]:
+    """*text* with an audio attachment, parsed and enqueued by the app's
+    real code (its speech-to-text the shared helper)."""
+    from unittest.mock import Mock
+
+    from kazma_gateway.adapters import discord, slack
+    from kazma_gateway.adapters.discord_parse import parse_message_create
+    from kazma_gateway.adapters.slack_parse import parse_message_event
+
+    queue: asyncio.Queue = asyncio.Queue()
+    adapter = SimpleNamespace(_receive=Mock(), _queue=queue, _bot_token="", _voice_was_off=AsyncMock(return_value=False))
+    if platform == "discord":
+        msg = parse_message_create(dict(channel_id="11", author={"id": "7"}, content=text,
+                                        attachments=[dict(content_type="audio/ogg")]))
+        adapter._maybe_transcribe_audio = discord.DiscordAdapter._maybe_transcribe_audio.__get__(adapter)
+        await discord.DiscordAdapter._process_and_enqueue(adapter, msg, queue)
+    else:
+        event = dict(type="message", user="U7", channel="D7", text=text, ts="11", files=[dict(mimetype="audio/ogg")])
+        msg = parse_message_event(event)
+        adapter._maybe_transcribe_audio = slack.SlackAdapter._maybe_transcribe_audio.__get__(adapter)
+        adapter._prefetch_private_files = AsyncMock(return_value=msg)
+        await slack.SlackAdapter._finalize_event(adapter, msg, event)
+    return queue.get_nowait(), adapter
+
+
+@pytest.mark.parametrize("platform", ["discord", "slack"])
+async def test_a_typed_help_with_a_voice_note_stays_help(monkeypatch, caplog, platform) -> None:
+    """R1 (H1, H6): a typed "/help <question>" sent with a voice note: the
+    transcript was put first and the question became its caption -- logged
+    at INFO, no longer Help, and handed to the turn builder. A typed Help
+    request is read before any media work: nothing is downloaded or
+    transcribed for it, and it reaches the Help answer as typed."""
+    from kazma_core.spaces import scope
+
+    from kazma_gateway.agent_handler import graph as gh
+    from kazma_gateway.agent_handler.store import _InMemoryStore
+
+    caplog.set_level(logging.INFO)
+    monkeypatch.setattr(scope, "_enforced", False)
+    monkeypatch.setenv("KAZMA_SELF_IMPROVEMENT", "0")
+    world = _voice_world(monkeypatch)
+    incoming, adapter = await _through_the_adapter(platform, "/help " + QUESTION)
+    assert guide_command.is_help(incoming.text) and QUESTION in incoming.text
+    assert not world.download.called and not world.transcribe.called, "nothing fetched or transcribed for Help"
+    if platform == "slack":
+        assert not adapter._prefetch_private_files.called, "no file fetched for Help"
+    assert QUESTION not in _rendered(caplog)
+    built: list[Any] = []
+
+    async def trap(m, store):
+        built.append(m.text)
+        raise AssertionError("a Help request reached the turn builder")
+
+    monkeypatch.setattr(gh, "_build_initial_state", trap)
+    manager = SimpleNamespace(send=AsyncMock(return_value=True), adapters=[])
+    await gh.create_graph_handler(graph=_Graph(), manager=manager, store=_InMemoryStore())(incoming)
+    assert built == [] and manager.send.await_count == 1
+    # Negative control: an ordinary words-and-voice message is transcribed,
+    # the transcript first, as before.
+    ordinary, _ = await _through_the_adapter(platform, "please listen")
+    assert world.transcribe.called and ordinary.text.startswith("hello")
+
+
+async def test_a_typed_help_caption_on_a_telegram_voice_note_stays_help(monkeypatch) -> None:
+    """R1 on Telegram: a voice note captioned "/help <question>" is read as
+    the typed Help request; the note is not downloaded or transcribed. A
+    forwarded one stays someone else's words (the media path, then fenced)."""
+    from unittest.mock import Mock
+
+    from kazma_gateway.adapters import telegram
+
+    def adapter() -> SimpleNamespace:
+        a = SimpleNamespace(
+            detect_voice_message=lambda m: "voice" in m, _handle_voice_message=AsyncMock(return_value="hello"),
+            _detect_media_message=lambda m: False, _handle_media_message=AsyncMock(), _note_drop=Mock())
+        a._parse_update = lambda u: telegram.TelegramAdapter._parse_update(a, u)
+        return a
+
+    from kazma_gateway.adapters import voice_helpers as vh
+
+    monkeypatch.setattr(vh, "voice_refused", AsyncMock(return_value=None))
+    message = {"from": {"id": 7}, "chat": {"type": "private", "id": 7}, "message_id": 3,
+               "caption": "/help " + QUESTION, "voice": {"file_id": "v"}}
+    a = adapter()
+    msg = await telegram.TelegramAdapter._read_message(a, {"update_id": 1, "message": message}, message)
+    assert msg.text == "/help " + QUESTION and not a._handle_voice_message.called
+    # Controls: an ordinary caption is transcribed with its note; a
+    # forwarded Help caption is the media path's (someone else's words).
+    a = adapter()
+    msg = await telegram.TelegramAdapter._read_message(a, {"update_id": 2, "message": {**message, "caption": "hi"}},
+                                                       {**message, "caption": "hi"})
+    assert a._handle_voice_message.called and "hello" in msg.text
+    a = adapter()
+    forwarded = {**message, "forward_origin": {"type": "user", "sender_user": {"id": 9}}}
+    await telegram.TelegramAdapter._read_message(a, {"update_id": 3, "message": forwarded}, forwarded)
+    assert a._handle_voice_message.called
+
+
+def test_help_gets_no_tool_hints() -> None:
+    """R8: a recognized Help question about installing Kazma was offered
+    shell_exec by the gateway's post-turn hints."""
+    from kazma_gateway.gateway import _tool_hints
+
+    on = SimpleNamespace(enabled=True)
+    for text in (" /help how do I install Kazma?", "/help@KazmaBot install docker", "/HELP " + TOKEN):
+        assert _tool_hints(IncomingMessage("slack", "slack:U7", text), on) == [], text
+    assert _tool_hints(IncomingMessage("slack", "slack:U7", "how do I install Kazma?"), on), "control: a turn gets hints"
+
+
+@pytest.mark.parametrize("platform", ["telegram", "slack"])
+async def test_a_reply_made_before_the_turn_goes_to_the_messages_own_chat(monkeypatch, platform) -> None:
+    """N1's sibling: the spent-budget line is sent before the turn stores
+    the message's context, and read the thread's stored one -- the person's
+    last group."""
+    from kazma_core.spaces import scope
+
+    from kazma_gateway.agent_handler.graph import create_graph_handler
+    from kazma_gateway.agent_handler.store import _InMemoryStore
+
+    monkeypatch.setattr(scope, "_enforced", False)
+    monkeypatch.setenv("KAZMA_SELF_IMPROVEMENT", "0")
+    breaker = SimpleNamespace(record_user_interaction=lambda: None, should_halt=lambda: halted)
+    halted = False
+    manager = SimpleNamespace(send=AsyncMock(return_value=True), adapters=[])
+    handler = create_graph_handler(graph=_Graph(), manager=manager, store=_InMemoryStore(), cost_breaker=breaker)
+    await handler(_chat_message(platform, False, "hello there"))
+    halted = True
+    manager.send.reset_mock()
+    await handler(_chat_message(platform, True, "and now?"))
+    answer = manager.send.await_args.args[0]
+    assert "budget" in answer.text and answer.target_id == _DIRECT_TARGET[platform], answer.target_id

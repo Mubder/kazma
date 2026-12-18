@@ -911,6 +911,13 @@ class TelegramAdapter(SenderGate, BaseAdapter):
             self._note_drop("duplicate", message)
             return None
         caption = (message.get("caption") or "").strip()
+        from kazma_gateway.forwarded import telegram_forward_origin
+        from kazma_gateway.guide_command import help_as_typed
+
+        if help_as_typed(message.get("text") or caption, forwarded=telegram_forward_origin(message) is not None):
+            # A typed Help request: its words alone, its file or voice note
+            # never read (guide_command.help_as_typed).
+            return self._parse_update(update)
         if self.detect_voice_message(message):
             # The sender's "Images and voice" first (People): with it off
             # nothing is downloaded or transcribed, they are told once, and

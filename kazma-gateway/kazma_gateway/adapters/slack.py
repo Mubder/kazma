@@ -645,10 +645,15 @@ class SlackAdapter(SenderGate, BaseAdapter):
     async def _finalize_event(self, msg: IncomingMessage, event: dict) -> None:
         """Heavy tail of an accepted event: file prefetch, STT, enqueue."""
         try:
-            msg = await self._prefetch_private_files(msg)
-            msg = await self._maybe_transcribe_audio(msg)
-            if await self._voice_was_off(msg, event):
-                return
+            from kazma_gateway.guide_command import help_as_typed
+
+            if help_as_typed(msg.text):
+                msg.attachments = []  # Help reads its words alone: nothing fetched or transcribed
+            else:
+                msg = await self._prefetch_private_files(msg)
+                msg = await self._maybe_transcribe_audio(msg)
+                if await self._voice_was_off(msg, event):
+                    return
             try:
                 # The record's id for it, so a message the gateway leaves (its
                 # flood guard) is recorded under the same id.
