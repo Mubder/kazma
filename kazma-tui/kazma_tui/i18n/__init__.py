@@ -9,6 +9,15 @@ from textual._context import active_app
 logger = logging.getLogger(__name__)
 
 CATALOG = {
+    "metric.rpm": ("Local traces/min", "التتبّعات المحلية في الدقيقة"),
+    "metric.latency": ("Worker latency (ms)", "زمن استجابة العامل (مللي ثانية)"),
+    "metric.health": ("This TUI · CPU/Mem", "الطرفية · المعالج والذاكرة"),
+    "metric.vram": ("This TUI · VRAM", "الطرفية · ذاكرة الرسومات"),
+    "metric.error": ("Worker errors (%)", "أخطاء العاملين (%)"),
+    "metric.agents": ("Workers", "العاملون"),
+    "metric.uptime": ("Terminal uptime", "مدة تشغيل الطرفية"),
+    "metric.provider": ("Configured provider", "المزوّد المحدّد"),
+    "metric.tokens": ("Local trace tokens · total", "إجمالي الرموز في التتبّعات المحلية"),
     "opt.memory.enabled": ("Enable RAG memory", "تفعيل ذاكرة الاسترجاع"),
     "opt.memory.per_turn_retrieval": ("Per-turn memory retrieval", "استرجاع الذاكرة في كل دور"),
     "opt.memory.auto_store": ("Auto-store durable facts", "حفظ الحقائق الدائمة تلقائيًا"),
