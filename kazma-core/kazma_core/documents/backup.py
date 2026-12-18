@@ -1594,8 +1594,9 @@ def _sweep_leftovers(dest_dir: Path, prefix: str, now: float) -> None:
     (recheck 9, R9-2): a pruned folder whose removal was cut short, by the
     deletion record its pruner wrote or its own manifest naming it
     (:func:`_pruned_here`), and a run's partial folder -- the name the
-    writers make, their mark, the run gone (:func:`_abandoned`); one of
-    either name that is empty holds nothing of anybody's and goes too.
+    writers make, their mark, the run gone (:func:`_abandoned`). An empty
+    pruned folder goes too; an empty partial one only once a day old
+    (:data:`EMPTY_PARTIAL_S`: a writer makes its folder, then marks it).
     Anything else beside the backups is not Kazma's to remove -- an
     operator's own copy, another tool's folder -- and is left, said."""
     partial = re.compile(rf"\.{re.escape(prefix)}{_RUN_NAME}\.partial")

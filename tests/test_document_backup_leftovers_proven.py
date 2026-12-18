@@ -268,3 +268,19 @@ def test_control_a_dead_writers_partial_folder_still_goes(tmp_path):
     (partial / IN_USE_MARKER).write_text(json.dumps(_dead_writer()), encoding="utf-8")
     backup._sweep_leftovers(tmp_path, "document-store-", time.time())
     assert not partial.exists()
+
+
+def test_a_writers_new_partial_folder_stays_before_its_mark_is_written(tmp_path):
+    """A writer makes its partial folder, then marks it: a sweep between the
+    two found it empty and removed it, and the writer's mark then failed.
+    An empty partial folder goes only once it is a day old (a removal cut
+    short after its mark left). Control: a day-old empty one goes."""
+    new = tmp_path / ".document-store-1700000008-abcdefabcdef.partial"
+    old = tmp_path / ".document-store-1700000009-abcdefabcdef.partial"
+    new.mkdir()
+    old.mkdir()
+    days_ago = time.time() - 3 * 24 * 3600  # past backup.EMPTY_PARTIAL_S (a day)
+    os.utime(old, (days_ago, days_ago))
+    backup._sweep_leftovers(tmp_path, "document-store-", time.time())
+    assert new.is_dir(), "the sweep removed a writer's partial folder before its mark was written"
+    assert not old.exists()

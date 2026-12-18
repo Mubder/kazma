@@ -739,7 +739,8 @@ backup (the `native_backup` task).
   there unchanged afterwards (a run on another host, one that cannot be
   asked, or a mark that cannot be read, vanished or changed, is left). A
   failed run's partial folder is renamed out of the partial names, with a
-  deletion record, before it is removed. Any other
+  deletion record, before it is removed; an empty one goes only once a day
+  old (a writer makes its folder, then marks it). Any other
   hidden folder beside the backups -- an operator's own recovery copy,
   another tool's -- is left, said in the log (a partial run's folder that
   cannot be removed is said too). An
