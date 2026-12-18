@@ -1254,43 +1254,6 @@
     }
   });
 
-  async function loadV2Merges() {
-    const el = document.getElementById('v2-merges-list');
-    if (!el) return;
-    try {
-      const resp = await fetch('/api/memory/v2/entity-merges?limit=20');
-      const data = await resp.json();
-      if (!resp.ok || data.error) throw new Error('HTTP ' + resp.status);
-      const merges = data.merges || [];
-      if (!merges.length) { el.textContent = _mt('memory.console.no_pending_merges', 'No pending merges.'); return; }
-      el.innerHTML = merges.map(function(m) {
-        return '<div class="mem-row" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">' +
-          '<span translate="no">' + _esc(m.source_entity_id) + ' → ' + _esc(m.target_entity_id) +
-          ' <span class="mem-muted">(' + _esc(m.merge_tier) + ' · ' +
-          (m.confidence != null ? Number(m.confidence).toFixed(2) : '') + ')</span></span>' +
-          '<button type="button" data-mid="' + _attr(m.id) + '" data-act="approve" class="v2-merge-act btn btn-xs btn-success" aria-label="' + _attr(_mt('memory.console.approve', 'Approve')) + '">' + KazmaIcons.span('check') + '</button>' +
-          '<button type="button" data-mid="' + _attr(m.id) + '" data-act="reject" class="v2-merge-act btn btn-xs btn-outline" aria-label="' + _attr(_mt('memory.console.reject', 'Reject')) + '">' + KazmaIcons.span('x') + '</button>' +
-          '</div>';
-      }).join('');
-      el.querySelectorAll('.v2-merge-act').forEach(function(btn) {
-        btn.addEventListener('click', async function() {
-          const id = btn.getAttribute('data-mid');
-          const act = btn.getAttribute('data-act');
-          try {
-            await window.kazmaSave('/api/memory/v2/entity-merges/' + encodeURIComponent(id), {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ action: act }),
-            });
-          } catch (e) {
-            window.kazmaAlert({ title: _mt('memory.console.merge_action_failed', 'Merge action failed'), message: (e && e.body) ? _errText('memory.console.failed', 'Failed', e.body) : e.message, variant: 'btn-danger' });
-          }
-          loadV2Merges();
-        });
-      });
-    } catch (e) { el.textContent = _mt('memory.console.merges_load_failed', 'Merges load failed'); }
-  }
-
   // A search that failed or ran without meaning search says so -- never
   // "no hits" (audit 2026-10-26 AUD-026/AUD-057). Recall reports a failure
   // as `degraded: "recall_failed:<code>"`.
@@ -1438,7 +1401,6 @@
     }
   });
   document.getElementById('v2-queue-refresh')?.addEventListener('click', loadV2Queue);
-  document.getElementById('v2-merges-refresh')?.addEventListener('click', loadV2Merges);
   document.getElementById('v2-reconsolidate-btn')?.addEventListener('click', async function() {
     // It merges facts for everyone using this Kazma and cannot be undone:
     // asked first (it ran on one click before the 2026-11-18 review).
@@ -1918,12 +1880,11 @@
   });
   loadV2Summaries();
   loadV2Queue();
-  loadV2Merges();
   loadV2Procedural();
   loadV2Quality();
   // Through _memEvery, which the leave hook clears: a raw setInterval kept
   // polling from every later page (audit 2026-10-26 AUD-030).
-  _memEvery(15000, function() { if (document.hidden) return; loadV2Queue(); loadV2Merges(); loadV2Procedural(); loadV2Quality(); });
+  _memEvery(15000, function() { if (document.hidden) return; loadV2Queue(); loadV2Procedural(); loadV2Quality(); });
 
   async function loadV2Beliefs(q) {
     const list = document.getElementById('v2-belief-list');
