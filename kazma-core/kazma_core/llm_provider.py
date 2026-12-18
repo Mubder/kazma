@@ -618,7 +618,7 @@ class LLMResponse:
     tool_calls: list[ToolCall] = field(default_factory=list)
     finish_reason: str = ""  # "stop", "tool_calls", "length"
     model: str = ""
-    usage: dict[str, int] = field(default_factory=dict)
+    usage: dict[str, Any] = field(default_factory=dict)
     cost_usd: float = 0.0
     #: False when no price was known for the call (kazma_core.model_prices):
     #: ``cost_usd`` is then 0.0 and means "unknown", never "free".
@@ -1970,23 +1970,21 @@ class LLMProvider:
     # ── Streaming (OpenAI-compatible SSE, including LiteLLM proxy) ──
 
     @staticmethod
-    def _merge_usage(base: dict[str, int], into: dict[str, int]) -> dict[str, int]:
-        """Sum two provider usage dicts (keys missing from either are kept).
+    def _merge_usage(base: dict[str, Any], into: dict[str, Any]) -> dict[str, Any]:
+        """Add billed counters, including the provider's per-token details."""
+        def combine(left: dict, right: dict, *, details: bool) -> dict:
+            merged = dict(right)
+            for key, value in left.items():
+                other = right.get(key)
+                if other is None:
+                    merged[key] = value
+                elif details and isinstance(value, dict) and isinstance(other, dict):
+                    merged[key] = combine(value, other, details=False)
+                elif type(value) in (int, float) and type(other) in (int, float):
+                    merged[key] = value + other
+            return merged
 
-        Used when a turn needed more than one billed attempt (truncation
-        retry) so the reported usage reflects what was actually paid.
-        """
-        if not base:
-            return dict(into or {})
-        if not into:
-            return dict(base)
-        merged = dict(into)
-        for key, val in base.items():
-            try:
-                merged[key] = int(merged.get(key, 0)) + int(val)
-            except (TypeError, ValueError):
-                continue
-        return merged
+        return combine(base or {}, into or {}, details=True)
 
     def _chat_payload(
         self,
