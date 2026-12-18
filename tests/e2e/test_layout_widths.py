@@ -116,4 +116,6 @@ from tests.e2e._council_browser_cases import (  # noqa: E402,F401
     test_nine_seats_fit_a_phone_with_no_sideways_scroll,
     test_the_closing_shows_each_final_view_and_claims_no_agreement,
     test_two_seats_on_a_computer_show_and_stop,
+    test_unlimited_raise_at_twenty_never_selects_itself,
+    test_unlimited_requires_confirmation_and_shows_spend,
 )

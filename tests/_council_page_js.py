@@ -63,7 +63,7 @@ def run_page(page: dict[str, Any], functions: tuple[str, ...], expr: str, *, wor
     gives one (so a filled ``{keep}`` can be read)."""
     s = {"c": page, **state}
     script = (_STUBS + "var WORDS = " + json.dumps(words or {}) + ";\nvar S = " + json.dumps(s) + ";\n"
-              + "\n".join(function_source(f) for f in functions)
+              + "\n".join(function_source(f) for f in ("capOptions", "raiseOptions", *functions))
               + "\nconsole.log(JSON.stringify(" + expr + "));\n")
     run = subprocess.run(["node", "-"], input=script, capture_output=True, text=True, encoding="utf-8",
                          check=False, timeout=60)

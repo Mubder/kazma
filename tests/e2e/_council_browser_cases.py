@@ -620,3 +620,112 @@ def test_a_reason_beside_a_model_never_squeezes_its_name(council_harness: Harnes
         old = _picker(council_harness, lang, width, old=True)
         squeezed = [r for r in old["rows"] if r["lines"] > 2 or r["width"] < 60]
         assert squeezed and old["look"] != "none", old
+
+
+def _choose_unlimited(pg, selector: str, lang: str, action: str) -> None:
+    from kazma_ui.i18n.catalog.council import TRANSLATIONS
+    from playwright.sync_api import expect
+
+    select = pg.locator(selector)
+    previous = select.input_value()
+    assert select.locator("option").last.text_content() == TRANSLATIONS["council.unlimited"][lang]
+    select.select_option("unlimited")
+    # Even while the dialog is open the pending value cannot be submitted.
+    assert select.input_value() == previous, "selected without confirmation"
+    dialog = pg.locator("[role=dialog]:visible").filter(has=pg.locator(".confirm-message"))
+    expect(dialog.locator(".confirm-message")).to_have_text(TRANSLATIONS["council.unlimited_confirm"][lang])
+    assert dialog.evaluate("el => getComputedStyle(el).direction") == ("rtl" if lang == "ar" else "ltr")
+    if action == "escape":
+        pg.keyboard.press("Escape")
+    else:
+        dialog.locator(".modal-footer .btn-danger" if action == "confirm" else ".modal-footer .btn-outline").click()
+    expect(dialog).to_have_count(0)
+    expect(select).to_have_value("unlimited" if action == "confirm" else previous)
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_unlimited_requires_confirmation_and_shows_spend(council_harness: Harness, lang: str, monkeypatch) -> None:
+    from kazma_core.council import choice, store
+    from kazma_ui.i18n.catalog.council import TRANSLATIONS
+    from playwright.sync_api import expect, sync_playwright
+
+    from tests._council_world import make_world, seats_of
+
+    world = make_world(monkeypatch, 2)
+    options = [{**s, "provider_label": s["provider"], "ref": s["provider"] + ":" + s["model"],
+                "price": {"input": 1, "output": 2}} for s in seats_of(world)]
+    monkeypatch.setattr(choice, "options", lambda account: {"options": options})
+    with sync_playwright() as p:
+        browser, context = _browser(p, council_harness, lang, 1440, 1000)
+        try:
+            pg = context.new_page()
+            errors: list[str] = []
+            pg.on("pageerror", lambda e: errors.append(str(e)))
+            open_council_by_sidebar(pg, council_harness, None)
+            root = pg.locator("#council-root")
+            root.locator("[data-do=new]").first.click()
+            select = pg.locator("#cn-cap")
+            select.select_option("6")
+            expect(root.locator(".capset .meter")).to_have_count(1)
+            # Control: prevent the page's change handler from asking.
+            select.evaluate("el => el.addEventListener('change', e => e.stopPropagation(), {once:true})")
+            with pytest.raises(AssertionError, match="selected without confirmation"):
+                _choose_unlimited(pg, "#cn-cap", lang, "confirm")
+            select.select_option("6")
+            _choose_unlimited(pg, "#cn-cap", lang, "cancel")
+            _choose_unlimited(pg, "#cn-cap", lang, "escape")
+            _choose_unlimited(pg, "#cn-cap", lang, "confirm")
+            expect(root.locator(".capset .meter")).to_have_count(0)
+            pg.locator("#cn-subject").fill(WORDS[lang]["subject"])
+            for option in options:
+                root.locator(f"input[data-ref='{option['ref']}']").check()
+            with pg.expect_response(lambda r: r.url.endswith("/api/council") and r.request.method == "POST") as post:
+                root.locator("[data-do=start]").first.click()
+            response = post.value
+            assert response.ok, response.text()
+            cid = response.json()["id"]
+            root.locator(".result").wait_for(timeout=20000)
+            c = store.load_state(SPACE, ASKER, cid)["council"]
+            assert c["cap_unlimited"] and c["spent_usd"] > 0 and world.calls
+            expected = TRANSLATIONS["council.spent_unlimited"][lang].format(sum=f"${c['spent_usd']:.3f}")
+            expect(root.locator(".cbar .cost")).to_have_text(expected)
+            expect(root.locator(".res-side")).to_contain_text(expected)
+            root.locator(".cbar .cost").click()
+            expect(root.locator("#cn-costs .headline")).to_have_text(expected)
+            expect(root.locator(".meter, .track, .fall, .raise")).to_have_count(0)
+            expect(root.locator("#cn-costs tbody tr")).to_have_count(2)
+            root.locator(".cbar [data-do=home]").click()
+            expect(root.locator(f"[data-council='{cid}'] .sv-meta")).to_contain_text(expected)
+            # The member's page gets no Unlimited option.
+            pg.evaluate("document.querySelector('meta[name=kazma-install-settings]').content = '0'")
+            root.locator("[data-do=new]").first.click()
+            expect(select).to_be_visible()
+            expect(select.locator("option[value=unlimited]")).to_have_count(0)
+            assert not errors, errors
+        finally:
+            context.close()
+            browser.close()
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_unlimited_raise_at_twenty_never_selects_itself(council_harness: Harness, lang: str) -> None:
+    from kazma_core.council import store
+    from playwright.sync_api import expect, sync_playwright
+
+    cid = seed_council(2, lang, "cap")
+    with store._connection() as conn:
+        conn.execute("UPDATE councils SET cap_usd = 20 WHERE id = ?", (cid,))
+    with sync_playwright() as p:
+        browser, context = _browser(p, council_harness, lang, 1440)
+        try:
+            pg = context.new_page()
+            open_council_by_sidebar(pg, council_harness, cid)
+            expect(pg.locator("#cn-raise")).to_have_value("")
+            expect(pg.locator(".capped [data-do=raise]")).to_be_disabled()
+            _choose_unlimited(pg, "#cn-raise", lang, "cancel")
+            pg.locator("#cn-tab-costs").click()
+            _choose_unlimited(pg, "#cn-capv", lang, "confirm")
+            expect(pg.locator("#cn-costs [data-do=raise]")).to_be_enabled()
+        finally:
+            context.close()
+            browser.close()

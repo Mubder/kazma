@@ -53,7 +53,7 @@ from kazma_core.council import points, prompts, spend, steps, store
 from kazma_core.council.seat import SeatRefused, bind_seat, call_seat, check_seat, price_of
 
 __all__ = ["CouncilRefused", "INSTALL_COUNCILS", "close", "continue_council", "delete", "read",
-           "listing", "rest", "running", "say", "start", "stop"]
+           "listing", "rest", "running", "say", "start", "stop", "UNLIMITED"]
 
 logger = logging.getLogger(__name__)
 
@@ -267,11 +267,22 @@ async def _seat_prices(seats: list[tuple[str, str]]) -> list[spend.Price | None]
     return prices
 
 
+UNLIMITED = "unlimited"
+
+
+def _unlimited(cap_usd: Any, allowed: bool) -> bool:
+    if cap_usd != UNLIMITED:
+        return False
+    if not allowed:
+        raise CouncilRefused("unlimited_admin")
+    return True
+
+
 def _bounded_cap(cap_usd: Any, cap_tokens: Any) -> tuple[float, int]:
     try:
         usd = float(spend.DEFAULT_CAP_USD if cap_usd in (None, "") else cap_usd)
         tokens = int(spend.DEFAULT_CAP_TOKENS if cap_tokens in (None, "") else cap_tokens)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise CouncilRefused("bad_cap") from exc
     if not (0 < usd <= spend.MAX_CAP_USD) or not (0 < tokens <= spend.MAX_CAP_TOKENS):
         raise CouncilRefused("bad_cap")
@@ -279,10 +290,11 @@ def _bounded_cap(cap_usd: Any, cap_tokens: Any) -> tuple[float, int]:
 
 
 async def start(*, subject: str, seats: list[Any], max_rounds: int = 0, cap_usd: Any = None,
-                cap_tokens: Any = None, sealed_view: str = "") -> str:
+                cap_tokens: Any = None, sealed_view: str = "", allow_unlimited: bool = False) -> str:
     """Check everything, write the council and start its opening. Returns
     its id; :class:`CouncilRefused` before anything is written."""
     space, asker = _scope()
+    unlimited = _unlimited(cap_usd, allow_unlimited)
     subject = str(subject or "").strip()
     if not subject:
         raise CouncilRefused("no_subject")
@@ -304,7 +316,7 @@ async def start(*, subject: str, seats: list[Any], max_rounds: int = 0, cap_usd:
         raise CouncilRefused("bad_rounds") from exc
     if rounds not in ROUND_CHOICES:
         raise CouncilRefused("bad_rounds")
-    usd, tokens = _bounded_cap(cap_usd, cap_tokens)
+    usd, tokens = _bounded_cap(None if unlimited else cap_usd, cap_tokens)
     await _admit(space, asker)
     for i, (provider, model) in enumerate(chosen):
         try:
@@ -319,7 +331,7 @@ async def start(*, subject: str, seats: list[Any], max_rounds: int = 0, cap_usd:
     except SeatRefused as exc:
         raise CouncilRefused("seat_refused", exc.code, why=exc.code) from exc
     reserve_usd, reserve_tokens = spend.close_reserve(prices, prompts.close_prompt_bound(), [m for _p, m in chosen])
-    if usd <= reserve_usd or tokens <= reserve_tokens:
+    if not unlimited and (usd <= reserve_usd or tokens <= reserve_tokens):
         raise CouncilRefused("cap_too_low", need_usd=round(reserve_usd, 4), need_tokens=reserve_tokens)
     council_id = "c" + uuid.uuid4().hex[:12]
     token = store.new_driver_token()
@@ -337,7 +349,8 @@ async def start(*, subject: str, seats: list[Any], max_rounds: int = 0, cap_usd:
             title=_title(subject), subject=subject, language=language,
             seats=[{"letter": LETTERS[i], "provider": p, "model": m, "label": labels[i]}
                    for i, (p, m) in enumerate(chosen)],
-            max_rounds=rounds, cap_usd=usd, cap_tokens=tokens, close_reserve_usd=reserve_usd,
+            max_rounds=rounds, cap_usd=usd, cap_tokens=tokens, cap_unlimited=unlimited,
+            close_reserve_usd=reserve_usd,
             close_reserve_tokens=reserve_tokens, sealed_view=str(sealed_view or "").strip(),
             settings={"stage": 1, "tools": [], "web": False}, driver=token)
         written = True
@@ -918,18 +931,26 @@ def _room(council: dict[str, Any]) -> tuple[float, int]:
             + int(council.get("share_left_tokens") or 0))
 
 
+def _short_of_room(council: dict[str, Any], need_usd: float, need_tokens: int) -> bool:
+    return not council["cap_unlimited"] and (
+        float(council["cap_usd"]) < need_usd - store.USD_EPSILON or int(council["cap_tokens"]) < need_tokens
+    )
+
+
 def _too_low(need_usd: float, need_tokens: int) -> CouncilRefused:
     return CouncilRefused("cap_too_low", need_usd=round(need_usd + 0.00005, 4), need_tokens=need_tokens)
 
 
 async def continue_council(council_id: str, *, cap_usd: Any = None, cap_tokens: Any = None,
-                           closing: bool = False) -> None:
+                           closing: bool = False, allow_unlimited: bool = False) -> None:
     """Continue a paused council (raising its cap when given). One
     compare-and-set: a second press, from another tab, is refused ``busy``;
     a press a Stop overtook while it was admitted is refused ``stopped``.
-    The cap must hold what is counted, what calls in flight hold and the
+    A finite cap must hold what is counted, what calls in flight hold and the
     closing's share: a raise that does not is refused, and so is going on
     (or closing with final views) after an overrun ate that share."""
+    # Settling an interrupted turn can write. Check permission first.
+    unlimited = _unlimited(cap_usd, allow_unlimited)
     space, asker, state = await _settled_state(council_id)
     council = state["council"]
     if council["status"] != "paused":
@@ -937,13 +958,17 @@ async def continue_council(council_id: str, *, cap_usd: Any = None, cap_tokens: 
     seen_stops = int(council.get("stops") or 0)
     need_usd, need_tokens = _room(council)
     new_usd = new_tokens = None
-    if cap_usd not in (None, "") or cap_tokens not in (None, ""):
+    new_unlimited = None
+    if unlimited:
+        _bounded_cap(None, cap_tokens)
+        new_unlimited = True
+    elif cap_usd not in (None, "") or cap_tokens not in (None, ""):
+        new_unlimited = False
         new_usd, new_tokens = _bounded_cap(cap_usd if cap_usd not in (None, "") else council["cap_usd"],
                                            cap_tokens if cap_tokens not in (None, "") else council["cap_tokens"])
         if new_usd <= need_usd + store.USD_EPSILON or new_tokens <= need_tokens:
             raise _too_low(need_usd, need_tokens)
-    elif (float(council["cap_usd"]) < need_usd - store.USD_EPSILON
-          or int(council["cap_tokens"]) < need_tokens):
+    elif _short_of_room(council, need_usd, need_tokens):
         raise _too_low(need_usd, need_tokens)
     await _admit(space, asker)
     if await asyncio.to_thread(_install_over):
@@ -951,8 +976,8 @@ async def continue_council(council_id: str, *, cap_usd: Any = None, cap_tokens: 
     existing = _DRIVERS.get(council_id)
     own = existing.token if existing is not None and running(council_id) else ""
     if own and await asyncio.to_thread(store.resume, space, asker, council_id, own, own=own,
-                                       cap_usd=new_usd, cap_tokens=new_tokens, closing=closing,
-                                       stops=seen_stops):
+                                       cap_usd=new_usd, cap_tokens=new_tokens, cap_unlimited=new_unlimited,
+                                       closing=closing, stops=seen_stops):
         # The driver answering a direct question takes the rounds on, and
         # asks every waiting question once more.
         existing.asked.clear()  # type: ignore[union-attr]
@@ -971,8 +996,8 @@ async def continue_council(council_id: str, *, cap_usd: Any = None, cap_tokens: 
     resumed = False
     try:
         resumed = await asyncio.to_thread(store.resume, space, asker, council_id, token,
-                                          cap_usd=new_usd, cap_tokens=new_tokens, closing=closing,
-                                          stops=seen_stops)
+                                          cap_usd=new_usd, cap_tokens=new_tokens, cap_unlimited=new_unlimited,
+                                          closing=closing, stops=seen_stops)
     finally:
         if not resumed:
             store.forget_token(token)
@@ -993,7 +1018,7 @@ async def _not_resumed(space: str, asker: str, council_id: str, seen_stops: int)
     if council["status"] != "paused":
         return CouncilRefused("busy" if council["status"] in store.LIVE else "ended")
     need_usd, need_tokens = _room(council)
-    if float(council["cap_usd"]) < need_usd - store.USD_EPSILON or int(council["cap_tokens"]) < need_tokens:
+    if _short_of_room(council, need_usd, need_tokens):
         return _too_low(need_usd, need_tokens)
     return CouncilRefused("busy")
 
