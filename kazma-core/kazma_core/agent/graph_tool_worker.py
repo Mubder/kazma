@@ -831,13 +831,13 @@ def _repeat_card(calls: list[PendingToolCall], repeats: dict[str, Any]) -> dict[
     None when no call on the card might repeat anything."""
     from kazma_core.agent.effect_journal import DONE_ANSWERS, UNKNOWN_ANSWERS
 
-    bound = {str(tc.get("id") or ""): repeats[str(tc.get("id") or "")] for tc in calls
-             if str(tc.get("id") or "") in repeats}
-    if not bound:
+    on_card = {str(tc.get("id") or ""): repeats[str(tc.get("id") or "")] for tc in calls
+               if str(tc.get("id") or "") in repeats}
+    if not on_card:
         return None
-    kind = "unknown" if any(r.kind == "unknown" for r in bound.values()) else "done"
+    kind = "unknown" if any(r.kind == "unknown" for r in on_card.values()) else "done"
     return {"kind": kind, "answers": list(UNKNOWN_ANSWERS if kind == "unknown" else DONE_ANSWERS),
-            "calls": {call: list(r.receipts) for call, r in bound.items()}}
+            "calls": {call: list(r.receipts) for call, r in on_card.items()}}
 
 
 def _repeat_answer(approval: Any, allowed: bool) -> str | None:

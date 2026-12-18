@@ -186,8 +186,9 @@ _PLAN_WAITING = ("plan_waiting", 409, "This chat is in plan mode. Approve or can
 #: that cannot be read refuses too, never guessed.
 _EFFECT_UNKNOWN = ("effect_unknown", 409,
                    "Something this chat sent outside Kazma may or may not have happened, and nobody has settled it "
-                   "yet. Settle it on its card: 'It went out' or 'Skip' settles it, and so does 'Send it again' on "
-                   "its card when it is asked for again in this chat. Then move the chat.")
+                   "yet. Check it where it was sent, then settle it on its card: 'It went out' or 'Skip' settles it, "
+                   "and so does 'Send it again' on its card when it is asked for again in this chat. Then "
+                   "move the chat.")
 _EFFECT_UNREAD = ("effect_unknown", 503,
                   "Kazma could not check whether something this chat sent outside Kazma has an unknown outcome. "
                   "Try again in a moment.")

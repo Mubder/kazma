@@ -2142,12 +2142,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     # settle card (chat.settle_*).
     "chat.move_err_effect_unknown": {
         "ar": "شيء أرسلته هذه المحادثة خارج كاظمه ربما تم وربما لم يتم، ولم يحسمه أحد بعد "
-              "(أو تعذّرت قراءة ذلك الآن). احسمه في بطاقته: «تم إرساله» أو «تخطَّ» يحسمه، وكذلك "
-              "«أرسله مرة أخرى» في بطاقته حين يُطلب مرة أخرى في هذه المحادثة. ثم انقل المحادثة.",
+              "(أو تعذّرت قراءة ذلك الآن). تحقّق منه حيث أُرسل، ثم احسمه في بطاقته: «تم إرساله» أو «تخطَّ» "
+              "يحسمه، وكذلك «أرسله مرة أخرى» في بطاقته حين يُطلب مرة أخرى في هذه المحادثة. ثم انقل المحادثة.",
         "en": "Something this chat sent outside Kazma may or may not have happened, and nobody has settled it yet "
-              "(or that could not be read just now). Settle it on its card: “It went out” or “Skip” settles it, "
-              "and so does “Send it again” on its card when it is asked for again in this chat. Then move the "
-              "chat.",
+              "(or that could not be read just now). Check it where it was sent, then settle it on its card: “It "
+              "went out” or “Skip” settles it, and so does “Send it again” on its card when it is asked for "
+              "again in this chat. Then move the chat.",
     },
     # The settle card a move or fork refusal offers (effect_journal.settle_card;
     # kazma_ui/settle_card_api.py, static/js/modules/settle_card.js).
@@ -2195,13 +2195,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     # page and the Time Travel page (the gateway's /fork, review 7).
     "chat.fork_app_effect_unknown": {
         "ar": "⏸️ شيء أرسلته هذه المحادثة خارج كاظمه ربما تم وربما لم يتم، ولم يحسمه أحد بعد "
-              "(أو تعذّرت قراءة ذلك الآن)، فلم يُنشأ فرع. احسمه في صفحة المحادثة أو صفحة السفر عبر الزمن: "
+              "(أو تعذّرت قراءة ذلك الآن)، فلم يُنشأ فرع. تحقّق منه حيث أُرسل، ثم احسمه في صفحة المحادثة "
+              "أو صفحة السفر عبر الزمن: "
               "«تم إرساله» أو «تخطَّ» يحسمه، وكذلك «أرسله مرة أخرى» في بطاقته حين يُطلب مرة أخرى هنا. "
               "ثم أنشئ الفرع.",
         "en": "⏸️ Something this chat sent outside Kazma may or may not have happened, and nobody has settled it "
-              "yet (or that could not be read just now), so nothing was forked. Settle it on the chat page or the "
-              "Time Travel page: “It went out” or “Skip” settles it, and so does “Send it again” on its card "
-              "when it is asked for again here. Then fork.",
+              "yet (or that could not be read just now), so nothing was forked. Check it where it was sent, then "
+              "settle it on the chat page or the Time Travel page: “It went out” or “Skip” settles it, and so "
+              "does “Send it again” on its card when it is asked for again here. Then fork.",
     },
     "chat.move_take_out_ok": {
         "ar": 'انقلها',

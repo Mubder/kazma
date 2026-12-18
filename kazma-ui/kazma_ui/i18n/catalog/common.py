@@ -2721,12 +2721,13 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     # (chat.settle_*; review 7, R7-2 and R7-2b).
     "replay.refused_effect_unknown": {
         "ar": "شيء أرسلته هذه المحادثة خارج كاظمه ربما تم وربما لم يتم، ولم يحسمه أحد بعد "
-              "(أو تعذّرت قراءة ذلك الآن)، فلم يُنشأ فرع. احسمه في بطاقته: «تم إرساله» أو «تخطَّ» يحسمه، "
-              "وكذلك «أرسله مرة أخرى» في بطاقته حين يُطلب مرة أخرى في المحادثة. ثم أنشئ الفرع.",
+              "(أو تعذّرت قراءة ذلك الآن)، فلم يُنشأ فرع. تحقّق منه حيث أُرسل، ثم احسمه في بطاقته: «تم إرساله» "
+              "أو «تخطَّ» يحسمه، وكذلك «أرسله مرة أخرى» في بطاقته حين يُطلب مرة أخرى في المحادثة. "
+              "ثم أنشئ الفرع.",
         "en": "Something this chat sent outside Kazma may or may not have happened, and nobody has settled it yet "
-              "(or that could not be read just now), so nothing was forked. Settle it on its card: “It went out” "
-              "or “Skip” settles it, and so does “Send it again” on its card when it is asked for again in the "
-              "chat. Then fork.",
+              "(or that could not be read just now), so nothing was forked. Check it where it was sent, then "
+              "settle it on its card: “It went out” or “Skip” settles it, and so does “Send it again” on its "
+              "card when it is asked for again in the chat. Then fork.",
     },
     "replay.refused_memory_ledger": {
         "ar": "تعذّر نسخ ما تُبقيه هذه المحادثة خارج الذاكرة إلى الفرع، فلم يُنشأ شيء. سجل الخادم يذكر السبب.",

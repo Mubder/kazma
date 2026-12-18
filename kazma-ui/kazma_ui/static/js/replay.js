@@ -64,7 +64,7 @@
     if (code === 'thread_record_unavailable') return tx('replay.refused_thread_record', 'Where this chat lives could not be read or recorded, so nothing was changed. The server log says why.');
     if (code === 'no_space') return tx('replay.refused_no_space', 'This request is not tied to a space, so nothing was forked.');
     if (code === 'not_your_chat') return tx('replay.refused_not_your_chat', 'Only the person who started this chat, or an owner of this space, can restore it, fork it or delete its steps.');
-    if (code === 'effect_unknown') return tx('replay.refused_effect_unknown', 'Something this chat sent outside Kazma may or may not have happened, and nobody has settled it yet (or that could not be read just now), so nothing was forked. Settle it on its card: \u201cIt went out\u201d or \u201cSkip\u201d settles it, and so does \u201cSend it again\u201d on its card when it is asked for again in the chat. Then fork.');
+    if (code === 'effect_unknown') return tx('replay.refused_effect_unknown', 'Something this chat sent outside Kazma may or may not have happened, and nobody has settled it yet (or that could not be read just now), so nothing was forked. Check it where it was sent, then settle it on its card: \u201cIt went out\u201d or \u201cSkip\u201d settles it, and so does \u201cSend it again\u201d on its card when it is asked for again in the chat. Then fork.');
     if (code === 'identity_unavailable') return tx('replay.refused_identity', 'Whose chat this is could not be read right now, so nothing was changed. Try again in a moment.');
     return tx('replay.load_error', 'Could not load the steps (HTTP {status}).', { status: status });
   }

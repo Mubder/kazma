@@ -287,7 +287,7 @@ def test_hitl_frames_ingest_gate_views() -> None:
         "/status went back to assigning gate_views wholesale; it drops every "
         "settled card because live_gates() only returns pending|claimed|resuming"
     )
-    click = js.split("function submitApproval(action, scope)", 1)[1]
+    click = js.split("function submitApproval(action, scope, effectAnswer)", 1)[1]
     # Decision is approved/denied; inflight is the overlay, not part.state
     # (HITL_RANK would then reject the settle frame).
     assert "state: hitlState," in click
@@ -1013,7 +1013,7 @@ def test_approval_freeze_is_scoped_to_the_card_decided() -> None:
         "unscoped freeze reintroduced - it kills a sibling gate's buttons"
     )
     # Deciding gate A does not mean the turn stopped waiting on gate B.
-    submit = js.split("function submitApproval(action, scope)", 1)[1]
+    submit = js.split("function submitApproval(action, scope, effectAnswer)", 1)[1]
     assert "_awaitingApproval = hasLiveGate();" in submit
     # The sibling's countdown is PER CARD, read off the node. It used to be
     # re-read into a page-level clock for the Live Task Card as well; that

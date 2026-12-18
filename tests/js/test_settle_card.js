@@ -58,7 +58,7 @@ const html = en.bodyHtml(CARD);
 ok("each outcome is listed by tool and when", html.includes("email_send") && html.includes("2026-12-17 09:00 UTC"),
    html);
 ok("a tool name is escaped", html.includes("&lt;b&gt;x_post&lt;/b&gt;") && !html.includes("<b>x_post"), html);
-ok("each value keeps its own direction", html.includes("⁨email_send⁩") &&
+ok("each value keeps its own direction", html.includes("\u2068email_send\u2069") &&
    html.includes('dir="auto"'), html);
 ok("who may settle what the reader may not is said", html.includes("Reem") && html.includes("Owner") &&
    html.includes("data-settle-only"), html);
@@ -66,7 +66,7 @@ const ar = load({ "chat.settle_item": "{tool} في {when}", "chat.settle_body": 
                   "chat.settle_only": "لا يحسم هذا إلا: {names}." });
 const arHtml = ar.bodyHtml(CARD);
 ok("Arabic: the card speaks the page's language", arHtml.includes("لا تعرف كاظمه") &&
-   arHtml.includes("⁨email_send⁩ في ⁨2026-12-17 09:00 UTC⁩"), arHtml);
+   arHtml.includes("\u2068email_send\u2069 في \u20682026-12-17 09:00 UTC\u2069"), arHtml);
 
 // ── 2. bound to exactly what the reader may answer ──────────────────────
 ok("only the receipts the reader may answer", JSON.stringify(en.receiptsOf(CARD)) === '["r1"]',

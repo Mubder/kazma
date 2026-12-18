@@ -31,7 +31,7 @@
   }
 
   // A value set into a sentence of either direction keeps its own.
-  function isolate(text) { return '⁨' + String(text == null ? '' : text) + '⁩'; }
+  function isolate(text) { return '\u2068' + String(text == null ? '' : text) + '\u2069'; }
 
   function when(item) {
     try {

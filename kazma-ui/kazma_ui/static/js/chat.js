@@ -7997,7 +7997,7 @@
     chat_app_chat: ['move_err_chat_app', "This chat is a chat app's, so it stays in its space."],
     approval_unknown: ['move_err_approval_unknown', 'Kazma could not check whether this chat waits for an approval. Try again in a moment.'],
     swarm_running: ['move_err_swarm', 'A swarm task this chat started is not over. Move the chat when it is.'],
-    effect_unknown: ['move_err_effect_unknown', 'Something this chat sent outside Kazma may or may not have happened, and nobody has settled it yet (or that could not be read just now). Settle it on its card: \u201cIt went out\u201d or \u201cSkip\u201d settles it, and so does \u201cSend it again\u201d on its card when it is asked for again in this chat. Then move the chat.'],
+    effect_unknown: ['move_err_effect_unknown', 'Something this chat sent outside Kazma may or may not have happened, and nobody has settled it yet (or that could not be read just now). Check it where it was sent, then settle it on its card: \u201cIt went out\u201d or \u201cSkip\u201d settles it, and so does \u201cSend it again\u201d on its card when it is asked for again in this chat. Then move the chat.'],
     plan_waiting: ['move_err_plan', 'This chat is in plan mode. Approve or cancel the plan, then move the chat.'],
     changed: ['move_err_changed', 'Something was written in this chat while it was moved, so it stayed here. Try again.'],
     kept_both: ['move_err_kept_both', 'Both chats were written in while this one was moved, so both are kept: this one here, the other in the other space.'],

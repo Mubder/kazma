@@ -171,7 +171,7 @@ def test_error_frame_finishes_the_sse_stream() -> None:
     err = src.split("case 'error':", 1)[1].split("case ", 1)[0]
     assert "finishStream" in err
     chat = _src(_CHAT_JS)
-    approve = chat.split("function submitApproval(action, scope)", 1)[1].split(
+    approve = chat.split("function submitApproval(action, scope, effectAnswer)", 1)[1].split(
         "var onceBtn", 1
     )[0]
     assert "state: 'error'" in approve
@@ -192,7 +192,7 @@ def test_benign_sse_close_is_not_a_failed_turn() -> None:
     assert "finishStream(undefined)" in pump
     assert "network error" in src
     chat = _src(_CHAT_JS)
-    approve = chat.split("function submitApproval(action, scope)", 1)[1]
+    approve = chat.split("function submitApproval(action, scope, effectAnswer)", 1)[1]
     approve = approve.split("var onceBtn", 1)[0]
     assert "sseFn" not in approve
     assert "fetch(approvalUrl" in approve
