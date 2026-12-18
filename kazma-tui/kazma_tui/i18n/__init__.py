@@ -9,6 +9,12 @@ from textual._context import active_app
 logger = logging.getLogger(__name__)
 
 CATALOG = {
+    "docs.title": ("Title", "العنوان"),
+    "docs.state": ("State", "الحالة"),
+    "docs.choose": ("Choose a document to preview", "اختر مستندًا لمعاينته"),
+    "docs.web": ("Open Documents on the web (/documents).", "افتح المستندات على الويب (/documents)."),
+    "docs.none": ("No documents yet.", "لا توجد مستندات بعد."),
+    "docs.empty": ("No preview text.", "لا يوجد نص للمعاينة."),
     "swarm.active": ("Active tasks", "المهام الجارية"),
     "swarm.none": ("No active tasks", "لا توجد مهام جارية"),
     "swarm.local": ("Local events only. See server activity at /swarm.", "الأحداث المحلية فقط. نشاط الخادم في /swarm."),
