@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+from kazma_tui.i18n import word
+
 import logging
 from textual.app import ComposeResult
 from textual.containers import Container, Horizontal, Vertical
@@ -24,90 +27,13 @@ class TutorialScreen(ModalScreen[bool]):
     """
 
     STEPS = [
-        {
-            "title": "👋 Welcome to Kazma TUI",
-            "message": (
-                "Kazma TUI is a professional terminal dashboard for the Kazma agent framework.\n\n"
-                "This quick tutorial will show you the key features and keyboard shortcuts.\n\n"
-                "Use [bold]Next[/] to continue or [bold]Skip[/] to explore on your own."
-            ),
-            "highlight": None,
-            "buttons": ["skip", "next"],
-        },
-        {
-            "title": "💬 Chat Panel",
-            "message": (
-                "The [bold]Chat[/] panel is where you interact with AI agents.\n\n"
-                "• Type messages and press [bold]Enter[/] to send\n"
-                "• Use [bold]Ctrl+Enter[/] for multi-line messages\n"
-                "• Type [bold]/help[/] for available commands\n"
-                "• Press [bold]Ctrl+C[/] to copy responses"
-            ),
-            "highlight": "chat",
-            "buttons": ["back", "next"],
-        },
-        {
-            "title": "📁 Files Panel",
-            "message": (
-                "Browse and manage workspace files in the [bold]Files[/] panel.\n\n"
-                "• Click files to view contents\n"
-                "• Navigate directories with breadcrumbs\n"
-                "• Search files with [bold]Ctrl+F[/]"
-            ),
-            "highlight": "files",
-            "buttons": ["back", "next"],
-        },
-        {
-            "title": "🐝 Swarm Monitoring",
-            "message": (
-                "The Swarm tab inspects the *running server* (kazma serve).\n\n"
-                "• Live workers and task history via /api/swarm\n"
-                "• Dispatch work from Chat with /swarm <task>\n"
-                "• Email / voice / image tools live on Web + chat, not extra TUI tabs"
-            ),
-            "highlight": "swarm",
-            "buttons": ["back", "next"],
-        },
-        {
-            "title": "⚙️ Settings & Preferences",
-            "message": (
-                "Customize Kazma to your workflow.\n\n"
-                "• Switch between [bold]4 themes[/]\n"
-                "• Configure model and provider\n"
-                "• Toggle auto-scroll and animations\n"
-                "• Preferences saved automatically"
-            ),
-            "highlight": "settings",
-            "buttons": ["back", "next"],
-        },
-        {
-            "title": "⌨️ Keyboard Navigation",
-            "message": (
-                "Master these essential shortcuts:\n\n"
-                "[bold]j/k[/]       Scroll down/up\n"
-                "[bold]g/G[/]       Go to top/bottom\n"
-                "[bold]Ctrl+N/B[/]  Next/Previous tab\n"
-                "[bold]Ctrl+P[/]    Command palette\n"
-                "[bold]Ctrl+L[/]    English / Arabic\n"
-                "[bold]?[/]         Contextual help\n"
-                "[bold]Ctrl+Q[/]    Quit"
-            ),
-            "highlight": None,
-            "buttons": ["back", "next"],
-        },
-        {
-            "title": "🎉 You're Ready!",
-            "message": (
-                "You've completed the Kazma TUI tutorial!\n\n"
-                "Tips for getting started:\n"
-                "• Press [bold]Ctrl+P[/] anytime for the command palette\n"
-                "• Use [bold]?[/] for context-sensitive help\n"
-                "• Check [bold]Settings[/] to customize your experience\n\n"
-                "Happy coding with Kazma! 🚀"
-            ),
-            "highlight": None,
-            "buttons": ["finish"],
-        },
+        ("tour.title", "tour.start"),
+        ("nav.chat", "tour.chat"),
+        ("files.title", "tour.files"),
+        ("swarm.title", "tour.swarm"),
+        ("nav.settings", "tour.settings"),
+        ("tour.keys", "tour.nav"),
+        ("tour.finish", "tour.end"),
     ]
 
     DEFAULT_CSS = """
@@ -170,9 +96,9 @@ class TutorialScreen(ModalScreen[bool]):
 
     def compose(self) -> ComposeResult:
         with Container():
-            yield Static("📚 Kazma TUI Tutorial", classes="tutorial-header")
+            yield Static(word("tour.title"), classes="tutorial-header")
             yield Static(
-                f"Step {self.current_step + 1} of {len(self.STEPS)}",
+                word("tour.step", n=self.current_step + 1, total=len(self.STEPS)),
                 id="step-indicator",
                 classes="step-indicator",
             )
@@ -185,71 +111,29 @@ class TutorialScreen(ModalScreen[bool]):
                 yield Label("", id="tutorial-message")
             # Always create all buttons, but hide/show as needed
             with Horizontal(id="button-container"):
-                yield Button("← Back", variant="default", id="btn-back")
-                yield Button("Skip Tutorial", variant="warning", id="btn-skip")
-                yield Button("Next →", variant="primary", id="btn-next")
-                yield Button("Get Started! 🚀", variant="success", id="btn-finish")
-
-    def _create_buttons(self):
-        """Create buttons for current step."""
-        step = self.STEPS[self.current_step]
-        buttons = []
-
-        if "back" in step["buttons"]:
-            buttons.append(Button("← Back", variant="default", id="btn-back"))
-        if "skip" in step["buttons"]:
-            buttons.append(Button("Skip Tutorial", variant="warning", id="btn-skip"))
-        if "next" in step["buttons"]:
-            buttons.append(Button("Next →", variant="primary", id="btn-next"))
-        if "finish" in step["buttons"]:
-            buttons.append(Button("Get Started! 🚀", variant="success", id="btn-finish"))
-
-        return buttons
+                yield Button(word("common.back"), variant="default", id="btn-back")
+                yield Button(word("tour.skip"), variant="warning", id="btn-skip")
+                yield Button(word("tour.next"), variant="primary", id="btn-next")
+                yield Button(word("tour.finish"), variant="success", id="btn-finish")
 
     def on_mount(self) -> None:
-        """Initialize tutorial state."""
-        step = self.STEPS[self.current_step]
-        try:
-            self.query_one("#tutorial-message", Label).update(f"[bold]{step['title']}[/]\n\n{step['message']}")
-            # Set initial button visibility - hide back/finish, show skip/next
-            self.query_one("#btn-back", Button).set_class(True, "hidden")
-            self.query_one("#btn-skip", Button).set_class(False, "hidden")
-            self.query_one("#btn-next", Button).set_class(False, "hidden")
-            self.query_one("#btn-finish", Button).set_class(True, "hidden")
-            self.query_one("#btn-next", Button).focus()
-        except Exception as exc:
-            logger.debug("Tutorial button update failed: %s", exc)
+        self._update_step()
 
     def _update_step(self) -> None:
-        """Update UI for current step."""
-        step = self.STEPS[self.current_step]
+        from kazma_tui.app import KazmaTUI
 
-        try:
-            self.query_one("#step-indicator", Static).update(f"Step {self.current_step + 1} of {len(self.STEPS)}")
-            self.query_one("#tutorial-progress", ProgressBar).update(progress=self.current_step + 1)
-
-            # Update content
-            content = f"[bold]{step['title']}[/]\n\n{step['message']}"
-            self.query_one("#tutorial-message", Label).update(content)
-
-            # Update button visibility
-            buttons = step["buttons"]
-            self.query_one("#btn-back", Button).set_class("back" not in buttons, "hidden")
-            self.query_one("#btn-skip", Button).set_class("skip" not in buttons, "hidden")
-            self.query_one("#btn-next", Button).set_class("next" not in buttons, "hidden")
-            self.query_one("#btn-finish", Button).set_class("finish" not in buttons, "hidden")
-
-            # Focus first visible button
-            for btn_id in ["btn-back", "btn-skip", "btn-next", "btn-finish"]:
-                btn = self.query_one(f"#{btn_id}", Button)
-                if btn and not btn.has_class("hidden"):
-                    btn.focus()
-                    break
-
-        except Exception as e:
-            import logging
-
-            logging.debug(f"Tutorial step update error: {e}")
+        title, message = self.STEPS[self.current_step]
+        copy = next(b.key for b in KazmaTUI.BINDINGS if b.action == "copy_clipboard")
+        self.query_one("#step-indicator", Static).update(
+            word("tour.step", n=self.current_step + 1, total=len(self.STEPS)))
+        self.query_one("#tutorial-progress", ProgressBar).update(progress=self.current_step + 1)
+        self.query_one("#tutorial-message", Label).update(
+            word(title) + "\n\n" + word(message, copy=copy.title()))
+        last = self.current_step == len(self.STEPS) - 1
+        for key, shown in (("next", not last), ("back", self.current_step > 0),
+                           ("skip", not last), ("finish", last)):
+            self.query_one("#btn-" + key, Button).set_class(not shown, "hidden")
+        self.query_one("#btn-finish" if last else "#btn-next", Button).focus()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         """Handle button presses."""
@@ -272,42 +156,27 @@ class TutorialScreen(ModalScreen[bool]):
             self._complete_tutorial(True)
 
     def _complete_tutorial(self, completed: bool) -> None:
-        """Handle tutorial completion."""
+        self.run_worker(self._save_and_close(completed), exclusive=True)
+
+    async def _save_and_close(self, completed: bool) -> None:
         try:
-            import json
-            from pathlib import Path
-
-            try:
-                from kazma_core.paths import preferences_path, user_home
-
-                prefs_file = preferences_path()
-                config_dir = user_home()
-            except Exception:
-                config_dir = Path.cwd() / ".kazma"
-                prefs_file = config_dir / "preferences.json"
-            config_dir.mkdir(parents=True, exist_ok=True)
-
-            # Read existing preferences to preserve user customizations
-            existing = {}
-            if prefs_file.exists():
-                try:
-                    existing = json.loads(prefs_file.read_text(encoding="utf-8"))
-                except (json.JSONDecodeError, OSError):
-                    existing = {}
-
-            # Merge tutorial completion into existing preferences
-            existing["tutorial_completed"] = True
-            if "theme" not in existing:
-                existing["theme"] = "kazma-dark"
-
-            prefs_file.write_text(
-                json.dumps(existing, indent=2, ensure_ascii=False),
-                encoding="utf-8",
-            )
+            await asyncio.to_thread(self._save_preferences)
         except Exception as exc:
-            logger.debug("Tutorial prefs save failed: %s", exc)
-        # Use call_next to schedule dismiss after current message is processed
+            logger.warning("Tutorial save failed (%s)", type(exc).__name__)
+            self.notify(word("tour.save"), severity="warning")
         self.call_next(self._do_dismiss, completed)
+
+    @staticmethod
+    def _save_preferences() -> None:
+        import json
+        from kazma_core.paths import preferences_path
+
+        path = preferences_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        prefs = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        prefs["tutorial_completed"] = True
+        prefs.setdefault("theme", "kazma-dark")
+        path.write_text(json.dumps(prefs, indent=2, ensure_ascii=False), encoding="utf-8")
 
     def _do_dismiss(self, completed: bool) -> None:
         """Actually dismiss the screen (called via call_next)."""

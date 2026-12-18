@@ -9,6 +9,20 @@ from textual._context import active_app
 logger = logging.getLogger(__name__)
 
 CATALOG = {
+    "tour.title": ("Kazma terminal tour", "جولة في طرفية كاظمه"),
+    "tour.start": ("Use Next to continue or Escape to skip.", "اختر التالي للمتابعة أو اضغط Escape للتخطّي."),
+    "tour.step": ("Step {n} of {total}", "الخطوة {n} من {total}"),
+    "tour.chat": ("Enter sends a message. /help lists commands. {copy} copies the selection or last answer.", "اضغط Enter للإرسال و‎/help لعرض الأوامر. ينسخ {copy} التحديد أو آخر رد."),
+    "tour.files": ("Choose a file for preview. Press e to open the editor.", "اختر ملفًا للمعاينة. اضغط e لفتحه في المحرر."),
+    "tour.swarm": ("View workers and task history. Use /swarm status in Chat.", "اعرض العاملين وسجل المهام. استخدم /swarm status في المحادثة."),
+    "tour.settings": ("Use r to reload settings. Change the theme with :theme.", "اضغط r لتحديث الإعدادات. غيّر المظهر باستخدام ‎:theme."),
+    "tour.keys": ("Keyboard shortcuts", "اختصارات لوحة المفاتيح"),
+    "tour.nav": ("Ctrl+N and Ctrl+B switch tabs. Ctrl+L changes language. Ctrl+P opens commands.", "استخدم Ctrl+N وCtrl+B للتنقّل وCtrl+L لتغيير اللغة وCtrl+P لفتح الأوامر."),
+    "tour.finish": ("Get started", "ابدأ"),
+    "tour.end": ("Press ? for help on the current tab.", "اضغط ? للمساعدة في علامة التبويب الحالية."),
+    "tour.skip": ("Skip", "تخطّي"),
+    "tour.next": ("Next", "التالي"),
+    "tour.save": ("Could not save terminal preferences.", "تعذّر حفظ تفضيلات الطرفية."),
     "cmd.console": ("Command · theme, tab, help, q", "أمر · theme, tab, help, q"),
     "cmd.tabs": ("Choose a tab · {tabs}", "اختر علامة تبويب · {tabs}"),
     "cmd.console_help": ("Commands · :tab 1–8 · :theme · :clear · :toggle hc · :quit", "الأوامر · :tab 1–8 · :theme · :clear · :toggle hc · :quit"),
