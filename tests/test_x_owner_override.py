@@ -221,6 +221,36 @@ def test_a_record_of_another_shape_is_no_override(account, stored):
         assert owner_override.active_override() is not None
 
 
+def test_a_record_only_kazma_yaml_holds_is_off(tmp_path, account):
+    """The settings store's fallback reads kazma.yaml: a record only the file
+    holds was written by no switch, and is no override."""
+    import yaml
+    from kazma_core.config_store import ConfigStore, set_config_store
+
+    good = {"enabled": True, "accepted_by": "owner", "accepted_at": 1.0, "account_id": ACCOUNT,
+            "acknowledgement": ACKNOWLEDGEMENT_VERSION}
+    yaml_path = tmp_path / "kazma.yaml"
+    yaml_path.write_text(yaml.safe_dump({"connectors": {"x": {"reply": {"owner_override": good}}}}),
+                         encoding="utf-8")
+    before = get_config_store()
+    store = ConfigStore(db_path=str(tmp_path / "settings.db"), yaml_path=str(yaml_path))
+    set_config_store(store)
+    try:
+        with tenant_scope("default"):
+            assert store.get(OVERRIDE_KEY) == good  # the fallback does hold it
+            state = owner_override.override_state()
+            assert (state["enabled"], state["active"], state["reason"]) == (False, False, "off")
+            assert owner_override.active_override() is None
+            assert qualification_hold_code(_cfg()) == "evaluation_missing"
+            # The control: the same record in the settings store holds.
+            store.set(OVERRIDE_KEY, good, category="connectors")
+            assert owner_override.override_state()["active"]
+            assert qualification_hold_code(_cfg()) == ""
+    finally:
+        set_config_store(before)
+        store.close()
+
+
 def test_it_cannot_be_turned_on_without_a_verified_account(account):
     account.account_id = ""
     with pytest.raises(owner_override.OverrideRefused) as refused:

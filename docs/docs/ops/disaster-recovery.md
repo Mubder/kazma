@@ -350,6 +350,12 @@ Copy `.env`, `kazma.yaml` and `kazma-data/` into the install root, or point
 `KAZMA_DATA_DIR` at the restored tree. Then:
 
 - `GET /health/ready` → `ready`, all checks ok
+- **X starts paused.** The restore leaves `restored_from_backup.json` in
+  `kazma-data/` (and `kazma restore postgres` leaves it in the install's data
+  folder). The first start pauses X publishing as a migration import does:
+  test the X account in Settings, then resume in X Studio; old queues stay
+  held for review, and an owner override of the X qualification accepted
+  before the restore is off until it is turned on again.
 - **Forgets made after the backup stay forgotten.** Restoring an older
   `memory_state.db` brings back the turns forgotten since; the forget journal
   (`memory_forget_journal.db`, beside it) names them, and Kazma applies them

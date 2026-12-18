@@ -1937,6 +1937,17 @@ class KazmaAppBuilder:
             _swept = await boot_sweep_async(grace_seconds=0)
             if any(_swept.values()):
                 logger.info("[HITL] gate boot sweep: %s", _swept)
+        # A restore's note (backup.restore_marker), before any X loop starts:
+        # X publishing paused until its account is tested again, and an owner
+        # override accepted before the restore off. Left in place on failure,
+        # where it still reads as paused, and tried again at the next start.
+        from kazma_core.backup.restore_marker import apply_pending as _apply_restore_note
+
+        try:
+            await asyncio.to_thread(_apply_restore_note)
+        except Exception:  # noqa: BLE001 -- the note stays and X reads as paused
+            logger.error("[restore] this install was restored, and X could not be paused yet; X stays paused "
+                         "while the restore's note is there", exc_info=True)
         # One TLS context for every httpx client, built here in a thread so no
         # event-loop caller pays the CA load (kazma_core.http_tls). prewarm()
         # does not raise: a failure degrades to httpx's per-client default.

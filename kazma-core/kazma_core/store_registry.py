@@ -533,6 +533,12 @@ DATA_DIR_ENTRIES: dict[str, DataDirEntry] = {
         "this install's identity", "machine",
         reason="two installs must never share one: shared-store peers and the "
                "memory mirror tell installs apart by it"),
+    "restored_from_backup.json": DataDirEntry(
+        "a restore's note to the restored install's next start: pause X until its account is tested "
+        "again, and void an owner override accepted before the restore (backup.restore_marker)", "machine",
+        reason="written by a restore into the tree it restored and removed by that install's next start; "
+               "an older copy would pause a later install for a restore that never happened there",
+        backed_up=False, config=True),
     "outage_pages.json": DataDirEntry(
         "outage pages this process still owes a recovery note "
         "(observability/outage_pages.py)", "machine",

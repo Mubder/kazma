@@ -440,8 +440,11 @@ A restore or an import keeps the opt-outs recorded here since the copy was
 made. If `x_replies.db` is damaged, the import stops and names the file. You
 can move it aside and import again, but that loses the opt-outs only it held.
 
-A migration restore pauses publishing. Verify the account, explicitly resume
-new publishing in Studio, then separately review old held work. Resume never
+A migration import pauses publishing, and so does the first start after a
+whole-install restore from a backup or a Postgres point-in-time restore
+(`restored_from_backup.json`, which those restores leave in the data folder).
+Verify the account, explicitly resume new publishing in Studio, then
+separately review old held work. Resume never
 releases unknown or restored queued operations. Legacy account-unbound
 bookings remain held and must be cancelled/rebooked after review.
 
@@ -461,9 +464,11 @@ publishing controls and Pause all X writes, a subject without automatic
 permission, a check of the reply that does not pass, the caps, the kill
 switches or a person's request to stop.
 
-The override is bound to the verified X account. If you connect another account,
-or Kazma is restored from a migration, the override turns off. A settings
-backup leaves it out, and a restore or an import never turns it on.
+The override is bound to the verified X account. If you connect another
+account, or Kazma is restored (a migration, a backup or a database restore),
+the override turns off. A settings backup leaves it out, and a restore or an
+import never turns it on. Only the settings store holds it: a value written
+into `kazma.yaml` is not an override.
 
 يستطيع المسؤول أن يسمح بنشر الردود التلقائية قبل أن يكتمل تأهيل الإصدار
 بحالاته المئتين التي راجعها إنسان. في الإعدادات ← إكس ← كل الإعدادات، بجوار
@@ -478,9 +483,10 @@ backup leaves it out, and a restore or an import never turns it on.
 التلقائي، ولا فحصًا للرد لم ينجح، ولا الحدود القصوى، ولا مفاتيح الإيقاف، ولا
 طلب شخص أن يتوقف الرد عليه.
 
-يرتبط التجاوز بحساب إكس الموثَّق. إذا ربطت حسابًا آخر، أو استُعيدت كاظمه من
-نقل، يتوقف التجاوز. لا تحمله النسخة الاحتياطية للإعدادات، ولا تفعّله استعادةٌ
-ولا استيراد.
+يرتبط التجاوز بحساب إكس الموثَّق. إذا ربطت حسابًا آخر، أو استُعيدت كاظمه (من
+نقل أو من نسخة احتياطية أو استعادة لقاعدة البيانات)، يتوقف التجاوز. لا تحمله
+النسخة الاحتياطية للإعدادات، ولا تفعّله استعادةٌ ولا استيراد. ولا يحفظه إلا مخزن
+الإعدادات: القيمة المكتوبة في `kazma.yaml` ليست تجاوزًا.
 
 ## Commands
 

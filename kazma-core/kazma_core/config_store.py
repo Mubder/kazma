@@ -1214,6 +1214,18 @@ class SettingsSnapshot:
         self._yaml = copy.deepcopy(yaml_data)
 
     def get(self, key: str, default: Any = None) -> Any:
+        found = self.stored(key, _MISSING)
+        if found is not _MISSING:
+            return found
+        value: Any = self._yaml
+        for part in key.split("."):
+            value = value.get(part) if isinstance(value, dict) else None
+        return copy.deepcopy(value) if value is not None else default
+
+    def stored(self, key: str, default: Any = None) -> Any:
+        """What the settings store holds at *key* (its row, else its merged
+        child rows), never kazma.yaml's fallback: for a record only its own
+        writer may make, such as the X owner override (``x_api.owner_override``)."""
         if key != self._prefix and not key.startswith(self._prefix + "."):
             raise ValueError("Setting is outside this snapshot's prefix")
         if key in self._values:
@@ -1229,12 +1241,7 @@ class SettingsSnapshot:
                     target[part] = {}
                 target = target[part]
             target[parts[-1]] = copy.deepcopy(value)
-        if merged:
-            return merged
-        value: Any = self._yaml
-        for part in key.split("."):
-            value = value.get(part) if isinstance(value, dict) else None
-        return copy.deepcopy(value) if value is not None else default
+        return merged if merged else default
 
 
 class ConfigStoreProtocol(Protocol):

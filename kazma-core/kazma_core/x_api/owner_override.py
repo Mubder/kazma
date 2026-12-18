@@ -25,8 +25,12 @@ account_id, acknowledgement}``. It holds only while every part is true:
 - for the X account verified now: another account, or none, voids it;
 - under the text the switch's dialog shows now (:data:`ACKNOWLEDGEMENT_VERSION`):
   new words need a new acceptance;
-- after the last restore of X's state (``system.x.restore_verification_after``):
-  an override accepted before a migration's restore does not come back with it.
+- after the last restore of X's state (``system.x.restore_verification_after``,
+  stamped by a migration import and by the first start after a whole-install
+  or database restore, ``backup.restore_marker``): an override accepted before
+  a restore does not come back with it.
+
+It is read from the settings store only, never from kazma.yaml's fallback.
 
 **Who writes it**: :func:`set_override`, through the admin's own route
 (``PUT /api/x/reply/owner-override``, ``kazma_ui.x_reply_api``). It is
@@ -105,36 +109,50 @@ def normalize_record(value: Any) -> dict[str, Any] | None:
             "acknowledgement": ack}
 
 
-def _read() -> tuple[dict[str, Any] | None, str, float]:
-    """The record, the X account verified now, and when X's state was last
-    restored. Reads settings: call in a thread."""
+def _stored_record() -> dict[str, Any] | None:
+    """The record the settings store holds, never kazma.yaml's: a value only
+    the file holds was written by no switch (``SettingsSnapshot.stored``)."""
     from kazma_core.config_store import get_config_store
-    from kazma_core.x_api.config import get_x_config
     from kazma_core.x_api.ownership import x_config_key
 
-    store = get_config_store()
-    record = normalize_record(store.get(x_config_key(OVERRIDE_KEY)))
-    restored = store.get("system.x.restore_verification_after", 0)
+    key = x_config_key(OVERRIDE_KEY)
+    return normalize_record(get_config_store().snapshot(key).stored(key))
+
+
+def _read() -> tuple[dict[str, Any] | None, str, float]:
+    """The record, the X account verified now, and when X's state was last
+    restored. A restore's note no start has acted on yet is a restore now
+    (``backup.restore_marker``). Reads settings: call in a thread."""
+    from kazma_core.backup.restore_marker import pending
+    from kazma_core.config_store import get_config_store
+    from kazma_core.x_api.config import get_x_config
+
+    record = _stored_record()
+    restored = get_config_store().get("system.x.restore_verification_after", 0)
     restored_at = float(restored) if type(restored) in (int, float) and math.isfinite(restored) else 0.0
+    if pending():
+        restored_at = math.inf
     return record, str(get_x_config().account_id or ""), restored_at
 
 
 def _void_reason(record: dict[str, Any] | None, account: str, restored_at: float, *, now: float) -> str:
     """Why *record* is no override now: ``off``, ``invalid``,
-    ``acknowledgement_changed``, ``account_unverified``, ``account_changed``
-    or ``restored``; "" when it holds."""
+    ``acknowledgement_changed``, ``restored``, ``account_unverified`` or
+    ``account_changed``; "" when it holds. A restore is said before the
+    account: after one the account is unverified until it is tested again,
+    and the override stays off after that too."""
     if record is None or not record["enabled"]:
         return "off"
     if not record["accepted_by"].strip() or not 0 < record["accepted_at"] <= now + _CLOCK_SKEW_S:
         return "invalid"
     if record["acknowledgement"] != ACKNOWLEDGEMENT_VERSION:
         return "acknowledgement_changed"
+    if record["accepted_at"] < restored_at:
+        return "restored"
     if not account:
         return "account_unverified"
     if record["account_id"] != account:
         return "account_changed"
-    if record["accepted_at"] < restored_at:
-        return "restored"
     return ""
 
 
