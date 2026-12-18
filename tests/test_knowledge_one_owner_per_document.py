@@ -831,3 +831,33 @@ def test_sweep_does_not_redate_removal(world, monkeypatch, redate):
             assert first == second == {"conflict": 1} and not _hits(s, w)
         else:
             assert first == {"reindexed": 1} and not second and _hits(s, w) == 1
+
+
+@pytest.mark.parametrize("local_only", [False, True])
+def test_other_library_sets_the_document_floor(world, monkeypatch, local_only):
+    w = world
+    archive = {**w.scope, "library_id": "archive"}
+    with closing(h._Session(w, "history")) as s:
+        s.index._vector_stores["archive"] = h._NoVector()
+        token = set_current_tenant_id(w.tenant)
+        try:
+            s.store.create_library("archive", "Archive")
+        finally:
+            reset_current_tenant_id(token)
+        before = _documents_then(w)
+        assert s.adapter.index_document_ir(w.target, library_id="archive", tenant_id=w.tenant, actor_id=h.OWNER).ok
+    _documents_restored(w, before)
+    with closing(h._Session(w, "restored")) as s:
+        top = s.store.document_state(**archive).top
+        assert top == 2 and len(_reconcile(s, w)["extra"]) == 1
+        if local_only:
+            read = s.store.document_state
+
+            def local(**kw):
+                state = read(**kw)
+                return state._replace(top=max(state.sequences, default=0))
+
+            monkeypatch.setattr(s.store, "document_state", local)
+        assert _unindex(s, w) == "unindexed"
+        assert s.store.document_state(**w.scope).withdrawn == (top if local_only else top + 1)
+        assert s.store.document_state(**archive).sequences == {top}

@@ -2659,7 +2659,8 @@ class KnowledgeStore:
         document's tenant (``generation``; None: none), the searchable rows
         (ids, versions, publications and their order), the latest unindex
         known (``withdrawn``), the tombstones' ``(version, publication)``
-        and the highest order any row holds (``top``). Read inside the
+        and the highest order across this tenant's libraries for the
+        document (``top``). Read inside the
         document's hold by every decision that changes either store
         (``documents.knowledge``, the index reconcile): a decision is made
         on what holds now, never on a read taken before it (the ninth
@@ -2676,6 +2677,14 @@ class KnowledgeStore:
                     "SELECT created_at FROM knowledge_libraries WHERE id = ? AND tenant_id = ?",
                     (library_id, tenant),
                 ).fetchone()
+                # Only allocation is document-wide. Restore decisions use
+                # this library's own publications and withdrawals below.
+                top = conn.execute(
+                    """SELECT MAX(MAX(index_sequence, withdrawn_sequence))
+                       FROM knowledge_chunks WHERE document_id = ? AND library_id IN
+                       (SELECT id FROM knowledge_libraries WHERE tenant_id = ?)""",
+                    (document, tenant),
+                ).fetchone()[0]
                 rows = conn.execute(
                     """SELECT id, version_id, publication, index_sequence, withdrawn_sequence,
                               active = 1 AND tombstoned = 0, tombstoned
@@ -2694,7 +2703,7 @@ class KnowledgeStore:
             sequences=frozenset(int(row[3] or 0) for row in searchable),
             withdrawn=max((int(row[4] or 0) for row in rows), default=0),
             tombstones=frozenset((str(row[1] or ""), str(row[2] or "")) for row in rows if row[6]),
-            top=max((max(int(row[3] or 0), int(row[4] or 0)) for row in rows), default=0),
+            top=int(top or 0),
         )
 
     def _held_version(self, library_id: str, document: str, version: str) -> list[tuple[str, str]]:
