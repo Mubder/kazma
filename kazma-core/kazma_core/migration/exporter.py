@@ -593,8 +593,12 @@ def _export_document_store(
     dest_root.mkdir(parents=True, exist_ok=True)
     # 1) Consistent DB snapshot into the bundle's data/ dir.
     db_dest = staging / "data" / "documents.db"
-    if _safe_copy(db_src, db_dest):
-        manifest.table_counts["documents.db"] = _count_tables(db_src)
+    if not _safe_copy(db_src, db_dest):
+        # A bundle without its catalog is not the store (recheck 9, the
+        # failure matrix): the export went on, said it was done, and the
+        # import restored files no catalog named.
+        raise RuntimeError("the document catalog could not be copied into the bundle")
+    manifest.table_counts["documents.db"] = _count_tables(db_src)
 
     # 2) Copy referenced content + manifests verbatim (hashed by the manifest
     #    pass, so integrity is verified on import).
@@ -635,7 +639,8 @@ def _export_document_store(
             if not src.is_file():
                 missing_blobs.append(rel)
                 continue
-            if not copy_object(src, dest_root / rel, rel)[1]:
+            # A damaged copy never stands at its name in a bundle (recheck 9).
+            if not copy_object(src, dest_root / rel, rel, keep_damaged=False)[1]:
                 damaged.append(rel)
             blob_count += 1
         if missing_blobs:
@@ -658,10 +663,9 @@ def _export_document_store(
             src = root / rel
             if not src.is_file():
                 continue
-            if not copy_object(src, dest_root / rel, rel)[1]:
+            if not copy_object(src, dest_root / rel, rel, keep_damaged=False)[1]:
                 if (str(tenant), str(doc_id), str(ver_id)) in unresolved:
-                    (dest_root / rel).unlink(missing_ok=True)
-                    left_out.append(rel)
+                    left_out.append(rel)  # never put in place: nothing to take out
                     continue
                 damaged.append(rel)
             manifest_count += 1
@@ -712,11 +716,11 @@ def _export_postgres_document_content(
             if places in refs["blobs"] or places in refs["required_manifests"]:
                 missing.append(rel)
             continue
-        # Checked against its digest as it is copied (``copy_object``).
-        if not copy_object(src, dest_root / rel, rel)[1]:
+        # Checked against its digest as it is copied (``copy_object``); a
+        # damaged copy never stands at its name (recheck 9).
+        if not copy_object(src, dest_root / rel, rel, keep_damaged=False)[1]:
             if places in refs["unresolved_manifests"] and places not in refs["blobs"]:
                 # Settled as needing reprocessing: not required, left out (recheck 7, B2).
-                (dest_root / rel).unlink(missing_ok=True)
                 left_out.append(rel)
                 continue
             damaged.append(rel)

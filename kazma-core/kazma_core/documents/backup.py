@@ -30,9 +30,11 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import sqlite3
 import stat
+import threading
 import time
 import uuid
 from collections.abc import Callable, Iterable
@@ -119,16 +121,28 @@ def copy_object(src: Path, dst: Path, rel: str, *, keep_damaged: bool = True) ->
     a read-only copy, which Windows would not delete -- a damaged optional
     parse could not be left out, the run failed, and its partial folder was
     abandoned. The copy is the backup's own, writable by it; the original
-    is never changed."""
+    is never changed.
+
+    What was written is checked, not only what was read (recheck 9): a
+    write that took fewer bytes than it was given raises, and the finished
+    copy must hold exactly the bytes read -- a stream that answered a short
+    count without raising published a truncated original as intact, its
+    digest taken of the input."""
     digest = hashlib.sha256()
     dst.parent.mkdir(parents=True, exist_ok=True)
     temp: Path | None = dst.with_name(f".{dst.name}.{uuid.uuid4().hex[:12]}.copying")
     try:
+        size = 0
         with src.open("rb") as reader, temp.open("wb") as writer:
             for block in iter(lambda: reader.read(_COPY_CHUNK), b""):
                 digest.update(block)
-                writer.write(block)
+                written = writer.write(block)
+                if written != len(block):
+                    raise OSError(f"a copy wrote {written} of {len(block)} bytes: {rel}")
+                size += len(block)
             times = os.fstat(reader.fileno())
+        if temp.stat().st_size != size:
+            raise OSError(f"a copy holds {temp.stat().st_size} of the {size} bytes read: {rel}")
         os.utime(temp, ns=(times.st_atime_ns, times.st_mtime_ns))
         actual = digest.hexdigest()
         intact = _object_damage(temp, rel, actual) is None
@@ -581,8 +595,9 @@ def perform_document_backup(
         name = f"document-store-{ts}-{uuid.uuid4().hex[:12]}"
         # Written under a partial name and renamed at the end: a failed run
         # leaves no folder that looks like a backup.
-        out = Path(dest_dir) / f".{name}.partial"
-        out.mkdir(parents=True, exist_ok=False)
+        partial = Path(dest_dir) / f".{name}.partial"
+        begin_partial(partial)  # this run's own, marked (the leftover sweep's proof)
+        out = partial
 
         # 1) Consistent DB snapshot FIRST (read lock → point-in-time).
         from kazma_core.memory.backup import backup_one
@@ -691,6 +706,8 @@ def perform_document_backup(
             damaged_at_backup=damaged, ready_versions=ready, inventory=inventory,
         )
         manifest = {
+            # The writer's name for it: what proves a pruned folder a backup (recheck 9).
+            "backup_id": name,
             "created_epoch": ts,
             "referenced_blobs": len(refs),
             "copied_blobs": copied,
@@ -704,9 +721,7 @@ def perform_document_backup(
             "left_out_damaged_unresolved": left_out,
         }
         atomic_write_text(out / "manifest.json", json.dumps(manifest, indent=2, sort_keys=True))
-        final = out.with_name(name)
-        out.rename(final)
-        out = final
+        out = finish_partial(out, out.with_name(name))
         if verification.get("unrecorded"):
             logger.warning(
                 "[documents.backup] %d ready version(s) have no record of their published parse (an older "
@@ -734,14 +749,19 @@ def discard_partial(out: Path, where: str) -> None:
     """Remove a failed run's partial folder (either format's), and say so
     when anything of it is left (recheck 8, R8-4): a partial folder is
     never a backup, and one left behind is outside retention."""
-    shutil.rmtree(out, ignore_errors=True)
+    from kazma_core.migration.bundle import IN_USE_MARKER
+
+    # The run's mark last: a removal cut short keeps the proof whose it is.
+    _remove_proofs_last(out, (IN_USE_MARKER,))
+    with _RUNNING_LOCK:
+        _RUNNING.discard(out.name)  # its run has ended: the sweep may judge it
     try:
         left = out.exists()
     except OSError:
         left = True
     if left:
-        logger.warning("[%s] a failed backup's partial folder could not be removed; it is removed once it is a "
-                       "day old: %s", where, out.name)
+        logger.warning("[%s] a failed backup's partial folder could not be removed; it is removed at a later "
+                       "backup, once its run is gone: %s", where, out.name)
 
 
 def _settle_unrecorded_in_copy(db_path: Path) -> int:
@@ -1364,15 +1384,59 @@ def prune_backups(
 #: named as a backup, never one judged unreadable or damaged -- kept and
 #: alerted on for ever -- under its own name.
 _DELETING = ".deleting"
-#: A run's partial folder older than this was abandoned (a backup's pins
-#: expire at the same age, ``backup_pg._PIN_MAX_AGE_SECONDS``).
-ABANDONED_PARTIAL_S = 24 * 3600
+#: The record retention writes into a backup folder before renaming it out
+#: of the backup names, naming the folder (recheck 9, R9-2): a ``.deleting``
+#: folder is removed only with it. Removed last, so a removal cut short
+#: still carries it. Any hidden folder named like a leftover was removed --
+#: an operator's own recovery copy among them.
+_PRUNED_RECORD = ".kazma-pruned"
+#: The run part of every name the writers make (``<epoch>-<12 hex>``):
+#: ``perform_document_backup`` and ``backup_pg.perform_pg_document_backup``.
+_RUN_NAME = r"\d+-[0-9a-f]{12}"
+#: The partial folders this process's backup runs are writing now.
+_RUNNING: set[str] = set()
+_RUNNING_LOCK = threading.Lock()
+
+
+def begin_partial(out: Path) -> None:
+    """Make a backup run's partial folder *out*, which must not exist, and
+    mark it as this run's (``migration.bundle.mark_working_folder``: host,
+    pid and start). The leftover sweep removes a partial folder only with
+    that mark, once its run is gone (recheck 9, R9-2). A folder made but not
+    marked is taken out again here."""
+    from kazma_core.migration.bundle import mark_working_folder
+
+    out.mkdir(parents=True, exist_ok=False)
+    with _RUNNING_LOCK:
+        _RUNNING.add(out.name)
+    marked = False
+    try:
+        mark_working_folder(out)
+        marked = True
+    finally:
+        if not marked:
+            discard_partial(out, "documents.backup")
+
+
+def finish_partial(out: Path, final: Path) -> Path:
+    """The run writing *out* is done: renamed to *final* -- a backup -- and
+    its mark taken off (a mark left behind in a backup is never read)."""
+    from kazma_core.migration.bundle import release_working_folder
+
+    try:
+        out.rename(final)
+    finally:
+        with _RUNNING_LOCK:
+            _RUNNING.discard(out.name)
+    release_working_folder(final)
+    return final
 
 
 def _delete_backup(folder: Path) -> bool:
     """Delete one backup folder retention no longer keeps: renamed out of
-    the backup names first (one step), then removed. Whether it is no longer
-    a backup."""
+    the backup names first (one step; nothing is written into it before,
+    which would make it the newest by its time), its deletion record then
+    written into it, then removed. Whether it is no longer a backup."""
     doomed = folder.with_name(f".{folder.name}{_DELETING}")
     try:
         folder.rename(doomed)
@@ -1380,12 +1444,45 @@ def _delete_backup(folder: Path) -> bool:
         logger.warning("[documents.backup] could not prune %s; it is judged again at the next run", folder.name,
                        exc_info=True)
         return False
+    try:
+        atomic_write_text(doomed / _PRUNED_RECORD, json.dumps({"pruned": folder.name, "at": time.time()}))
+    except OSError:
+        # Its own manifest still names it (removed last of all but the
+        # record): a removal cut short is still provably a backup's.
+        logger.warning("[documents.backup] a pruned backup's deletion record could not be written: %s",
+                       doomed.name, exc_info=True)
     _remove_doomed(doomed)
     return True
 
 
+#: What proves a pruned folder Kazma's: removed last, in this order.
+_PRUNED_PROOFS = ("manifest.json", _PRUNED_RECORD)
+
+
+def _remove_proofs_last(folder: Path, proofs: tuple[str, ...]) -> None:
+    """Remove *folder*, the files that prove whose it is (*proofs*) last
+    and only once nothing else is left: a removal cut short keeps them, so
+    the next sweep can still prove the folder Kazma's (recheck 9)."""
+    try:
+        for entry in list(folder.iterdir()):
+            if entry.name in proofs:
+                continue
+            if entry.is_dir() and not entry.is_symlink():
+                shutil.rmtree(entry, ignore_errors=True)
+            else:
+                entry.unlink(missing_ok=True)
+        if any(entry.name not in proofs for entry in folder.iterdir()):
+            return  # something is left: the proofs stay with it
+        for name in proofs:
+            (folder / name).unlink(missing_ok=True)
+        folder.rmdir()
+    except OSError:
+        pass  # what is left is said by the caller, and removed at the next run
+
+
 def _remove_doomed(doomed: Path) -> None:
-    shutil.rmtree(doomed, ignore_errors=True)
+    """Remove a pruned folder, what proves it a backup last."""
+    _remove_proofs_last(doomed, _PRUNED_PROOFS)
     try:
         left = doomed.exists()
     except OSError:
@@ -1395,10 +1492,70 @@ def _remove_doomed(doomed: Path) -> None:
                        "next run: %s", doomed.name)
 
 
+def _pruned_here(entry: Path) -> bool:
+    """Whether *entry* (``.<name>.deleting``) is a backup retention renamed
+    to delete: its deletion record names it, or its own manifest does (the
+    writer's: ``backup_id``). One with neither is removed only when it is
+    empty (``rmdir``)."""
+    if entry.is_symlink() or not entry.is_dir():
+        return False
+    name = entry.name[1:-len(_DELETING)]
+    for proof, key in ((_PRUNED_RECORD, "pruned"), ("manifest.json", "backup_id")):
+        try:
+            record = json.loads((entry / proof).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(record, dict) and record.get(key) == name:
+            return True
+    _remove_if_empty(entry)
+    return False
+
+
+def _abandoned(entry: Path) -> bool:
+    """Whether the partial folder *entry* is a run that is gone: its
+    writer's mark names a process no longer running it -- this process's
+    runs are :data:`_RUNNING`; another's by ``migration.bundle``'s rule, its
+    pid and start (another host, or a process that cannot be asked, is
+    still running it). That is the activity check: a gone run never writes
+    again, and the folder's times are no evidence -- a removal cut short
+    changed them."""
+    from kazma_core import process_start
+    from kazma_core.migration.bundle import IN_USE_MARKER, working_folder_in_use
+
+    if entry.is_symlink() or not entry.is_dir():
+        return False
+    with _RUNNING_LOCK:
+        if entry.name in _RUNNING:
+            return False
+    try:
+        owner = json.loads((entry / IN_USE_MARKER).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False  # no mark: not a run Kazma can prove it made
+    if not isinstance(owner, dict):
+        return False
+    if process_start.is_this_process(owner.get("pid"), owner.get("started"), owner.get("stamp")):
+        return True  # this process runs no backup into it (_RUNNING)
+    return not working_folder_in_use(entry)
+
+
+def _remove_if_empty(entry: Path) -> None:
+    """``rmdir``: only an empty folder goes, so nothing of anybody's."""
+    try:
+        entry.rmdir()
+    except OSError:
+        pass
+
+
 def _sweep_leftovers(dest_dir: Path, prefix: str, now: float) -> None:
-    """What earlier runs of this format left beside its backups: pruned
-    folders whose removal was cut short, and partial folders abandoned
-    longer than :data:`ABANDONED_PARTIAL_S` (a running backup's is newer)."""
+    """What earlier runs of this format provably left beside its backups
+    (recheck 9, R9-2): a pruned folder whose removal was cut short, by the
+    deletion record its pruner wrote or its own manifest naming it
+    (:func:`_pruned_here`), and a run's partial folder -- the name the
+    writers make, their mark, the run gone (:func:`_abandoned`); one of
+    either name that is empty holds nothing of anybody's and goes too.
+    Anything else beside the backups is not Kazma's to remove -- an
+    operator's own copy, another tool's folder -- and is left, said."""
+    partial = re.compile(rf"\.{re.escape(prefix)}{_RUN_NAME}\.partial")
     try:
         entries = [entry for entry in dest_dir.iterdir() if entry.name.startswith(f".{prefix}")]
     except OSError:
@@ -1406,10 +1563,16 @@ def _sweep_leftovers(dest_dir: Path, prefix: str, now: float) -> None:
         return
     for entry in entries:
         try:
-            if entry.name.endswith(_DELETING):
+            if entry.name.endswith(_DELETING) and _pruned_here(entry):
                 _remove_doomed(entry)
-            elif entry.name.endswith(".partial") and now - entry.stat().st_mtime > ABANDONED_PARTIAL_S:
-                discard_partial(entry, "documents.backup")
+            elif partial.fullmatch(entry.name):
+                if _abandoned(entry):
+                    discard_partial(entry, "documents.backup")
+                else:
+                    _remove_if_empty(entry)
+            elif entry.exists():
+                logger.info("[documents.backup] a folder beside the backups is not one Kazma can prove it left; "
+                            "it is left as it is: %s", entry.name)
         except OSError:
             logger.warning("[documents.backup] a leftover folder could not be judged: %s", entry.name)
 

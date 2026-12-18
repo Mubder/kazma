@@ -112,7 +112,11 @@ def test_postgres_a_read_only_damaged_parse_is_left_out_of_a_backup_and_an_expor
 def test_a_partial_folder_that_cannot_be_removed_is_said(tmp_path, monkeypatch, caplog):
     partial = tmp_path / ".document-store-1-x.partial"
     partial.mkdir()
-    monkeypatch.setattr(b.shutil, "rmtree", lambda *_a, **_k: None)  # refused, as Windows refused it
+
+    def refused(*_a, **_k):
+        raise PermissionError(13, "refused, as Windows refused it")
+
+    monkeypatch.setattr(os, "rmdir", refused)  # the folder's own removal (its run's mark goes last)
     with caplog.at_level("WARNING", logger="kazma_core.documents.backup"):
         b.discard_partial(partial, "documents.backup")
     assert "could not be removed" in caplog.text and partial.name in caplog.text

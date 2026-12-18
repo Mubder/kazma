@@ -1,0 +1,187 @@
+"""The leftover sweep removes only what Kazma provably left (recheck 9, R9-2).
+
+``backup._sweep_leftovers`` removed any hidden folder beside the backups
+named with the format's prefix and ``.deleting`` at once, and one ending
+``.partial`` a day old -- whoever made it. Astra kept an independently
+verified recovery copy as ``.document-pg-manual-recovery.partial``; with
+the named backup damaged it was the only working copy, and a prune removed
+it while reporting nothing pruned.
+
+The rule now: a ``.deleting`` folder goes only with the deletion record its
+pruner wrote into it (``.kazma-pruned``) or its own manifest naming it
+(both removed last, so a removal cut short keeps them). A ``.partial``
+folder goes only when it has a writer's name
+(``.<prefix><epoch>-<12 hex>.partial``) and the writer's mark
+(``migration.bundle``'s ``.kazma-in-use``: host, pid, start, removed last)
+names a run that is gone. An empty folder of either name goes too.
+Everything else is left, said.
+
+Each case seeds real leftovers, made by the product's own code cut short,
+beside unrelated folders; the bug case fails on e5aa39188.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+from kazma_core.documents import backup, backup_pg
+
+from tests.test_document_backup_counts_only_proven import _pg_backup
+from tests.test_document_backup_digests import pg_store  # noqa: F401
+
+REPO = Path(__file__).resolve().parents[1]
+_DAY = 24 * 3600
+
+
+def _files(folder: Path) -> dict[str, bytes]:
+    return {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+
+def _age(folder: Path, seconds: float) -> None:
+    then = time.time() - seconds
+    for path in [folder, *folder.rglob("*")]:
+        os.utime(path, (then, then))
+
+
+def _prune(dest: Path) -> int:
+    return backup.prune_backups(dest, dest.glob("document-pg-*"), retention=1,
+                                verify=backup_pg.verify_pg_document_backup, prefix="document-pg-")
+
+
+def test_an_operators_own_copy_named_like_a_leftover_is_kept(pg_store, tmp_path):
+    """Astra's probe: the only working copy, hidden and two days old."""
+    folder, _ = _pg_backup(pg_store, tmp_path)
+    dest = folder.parent
+    saved = dest / ".document-pg-manual-recovery.partial"
+    shutil.copytree(folder, saved)
+    _age(saved, 2 * _DAY)
+    before = _files(saved)
+    assert backup_pg.verify_pg_document_backup(saved)["ok"]
+    (folder / "documents.pgdump").write_bytes(b"x")  # the named backup is damaged
+    assert not backup_pg.verify_pg_document_backup(folder)["ok"]
+    assert _prune(dest) == 0
+    assert saved.is_dir() and _files(saved) == before, "the sweep removed a copy Kazma did not make"
+
+
+_BEGIN = """
+import sys
+from pathlib import Path
+from kazma_core.documents import backup
+out = Path(sys.argv[1])
+backup.begin_partial(out)
+(out / "documents.pgdump").write_bytes(b"PGDMP half")
+print("begun", flush=True)
+if sys.argv[2] == "wait":
+    sys.stdin.readline()
+"""
+
+
+def _writer(out: Path, mode: str) -> subprocess.Popen:
+    """A backup run in another process that began *out* (its writer's mark)
+    and then died (``exit``) or still runs (``wait``)."""
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(REPO), str(REPO / "kazma-core")]))
+    child = subprocess.Popen([sys.executable, "-c", _BEGIN, str(out), mode], env=env, stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    assert child.stdout.readline().strip() == "begun", child.stderr.read()
+    return child
+
+
+def test_real_leftovers_go_and_unrelated_folders_beside_them_stay(pg_store, tmp_path, monkeypatch):
+    folder, _ = _pg_backup(pg_store, tmp_path)
+    dest = folder.parent
+    # Real leftovers, made by the product cut short:
+    # a pruned backup whose removal stopped part way ...
+    doomed_source = dest / "document-pg-1700000000-0123456789ab"
+    shutil.copytree(folder, doomed_source)
+    real_rmtree = shutil.rmtree
+
+    def cut_short(path, *args, **kwargs):
+        raise OSError("injected: the removal stopped")
+
+    monkeypatch.setattr(backup.shutil, "rmtree", cut_short)
+    assert backup._delete_backup(doomed_source)
+    monkeypatch.setattr(backup.shutil, "rmtree", real_rmtree)
+    doomed = dest / ".document-pg-1700000000-0123456789ab.deleting"
+    assert doomed.is_dir() and (doomed / backup._PRUNED_RECORD).is_file()
+    # ... and a run whose process died, its partial folder a day and more old.
+    dead = dest / ".document-pg-1700000001-abcdefabcdef.partial"
+    child = _writer(dead, "exit")
+    child.communicate(timeout=60)
+    _age(dead, 2 * _DAY)
+    # Beside them, what is not Kazma's, or not provably:
+    unrelated = {
+        ".document-pg-manual-recovery.partial": b"an operator's copy",
+        ".document-pg-notes.deleting": b"another tool's",
+        ".document-pg-1700000002-fedcbafedcba.partial": b"no writer's mark",
+        ".document-pg-1700000003-0123456789ab.deleting": b"no deletion record",
+    }
+    for name, body in unrelated.items():
+        (dest / name).mkdir()
+        (dest / name / "kept.bin").write_bytes(body)
+        _age(dest / name, 2 * _DAY)
+    _prune(dest)
+    assert not doomed.exists(), "a pruned backup whose removal was cut short was not finished"
+    assert not dead.exists(), "the partial folder of a run that died was not removed"
+    for name, body in unrelated.items():
+        assert (dest / name / "kept.bin").read_bytes() == body, f"the sweep removed {name}"
+
+
+def test_a_partial_folder_of_a_run_still_going_is_kept_however_old(pg_store, tmp_path):
+    folder, _ = _pg_backup(pg_store, tmp_path)
+    dest = folder.parent
+    running = dest / ".document-pg-1700000004-abcdefabcdef.partial"
+    child = _writer(running, "wait")
+    try:
+        _age(running, 2 * _DAY)
+        _prune(dest)
+        assert running.is_dir(), "a running backup's folder was removed"
+    finally:
+        child.kill()
+        child.communicate(timeout=60)
+    _age(running, 2 * _DAY)
+    _prune(dest)
+    assert not running.exists(), "the folder outlived its run"
+
+
+def test_a_partial_folder_this_process_writes_is_kept(tmp_path):
+    out = tmp_path / ".document-store-1700000005-abcdefabcdef.partial"
+    backup.begin_partial(out)
+    try:
+        _age(out, 2 * _DAY)
+        backup._sweep_leftovers(tmp_path, "document-store-", time.time())
+        assert out.is_dir()
+    finally:
+        backup.discard_partial(out, "test")
+
+
+def test_control_a_removal_cut_short_keeps_its_record_until_last(tmp_path, monkeypatch):
+    """The record goes last: a removal stopped part way still carries it."""
+    folder = tmp_path / "document-store-1700000006-abcdefabcdef"
+    folder.mkdir()
+    for n in range(3):
+        (folder / f"f{n}").write_bytes(b"x")
+    real_unlink = Path.unlink
+    calls: list[str] = []
+
+    def stop_at_second(self, *args, **kwargs):
+        calls.append(self.name)
+        if len(calls) == 2:
+            raise OSError("injected: the removal stopped")
+        return real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", stop_at_second)
+    backup._delete_backup(folder)
+    monkeypatch.setattr(Path, "unlink", real_unlink)
+    doomed = tmp_path / f".{folder.name}.deleting"
+    assert doomed.is_dir()
+    record = json.loads((doomed / backup._PRUNED_RECORD).read_text(encoding="utf-8"))
+    assert record["pruned"] == folder.name
+    backup._sweep_leftovers(tmp_path, "document-store-", time.time())
+    assert not doomed.exists()

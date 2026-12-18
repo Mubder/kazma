@@ -437,6 +437,13 @@ def _working_folder_in_use(folder: Path) -> bool:
         return True
 
 
+def working_folder_in_use(folder: Path) -> bool:
+    """Whether a run may still use *folder* (:func:`_working_folder_in_use`):
+    the one answer for every folder a run marks as its own -- a migration's
+    working folder, a document backup's partial folder."""
+    return _working_folder_in_use(folder)
+
+
 def sweep_working_folders(data_dir: Path, prefix: str, *,
                           max_age_s: float = STALE_WORKING_FOLDER_S,
                           now: float | None = None) -> list[str]:

@@ -806,15 +806,21 @@ def _set_aside(staged: Path) -> None:
 
 def _durable_temp(folder: Path, payload: bytes) -> Path:
     """*payload* written and synced to a new temporary file in *folder* (to
-    be renamed into place); removed again if the write fails."""
+    be renamed into place); removed again if the write fails. What was
+    written is checked (recheck 9, the failure matrix): a write that took
+    part of the bytes and said so without raising put a truncated parse in
+    place as the version's manifest."""
     descriptor, temp_name = tempfile.mkstemp(prefix=".manifest-", dir=folder)
     temp_path = Path(temp_name)
     written = False
     try:
         with os.fdopen(descriptor, "wb") as handle:
-            handle.write(payload)
+            if handle.write(payload) != len(payload):
+                raise OSError("a manifest's write took part of its bytes")
             handle.flush()
             os.fsync(handle.fileno())
+        if temp_path.stat().st_size != len(payload):
+            raise OSError("a manifest's temporary file does not hold what was written")
         written = True
     finally:
         if not written:

@@ -1207,6 +1207,20 @@ def _restore_documents_reported(
     return []
 
 
+def _bundle_files(tree: Path) -> list[Path]:
+    """Every file under a bundle's *tree*, links not followed; raises when a
+    folder of it cannot be listed (recheck 9, the failure matrix: ``rglob``
+    passed over a folder it could not list, and the import said it restored
+    a store that lacked that folder's originals)."""
+    def unread(error: OSError) -> None:
+        raise error
+
+    found: list[Path] = []
+    for folder, _dirs, names in os.walk(tree, onerror=unread):
+        found.extend(Path(folder) / name for name in names)
+    return sorted(found)
+
+
 def _restore_document_store(
     staging: Path, staged_data: Path, report: Any, _log: Any
 ) -> None:
@@ -1271,9 +1285,7 @@ def _restore_document_store(
 
         count = 0
         damaged: list[str] = []
-        for src in staged_tree.rglob("*"):
-            if not src.is_file():
-                continue
+        for src in _bundle_files(staged_tree):
             rel = src.relative_to(staged_tree)
             dst = target_root / rel
             if not dst.exists():
