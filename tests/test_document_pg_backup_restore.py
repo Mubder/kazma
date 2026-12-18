@@ -395,8 +395,8 @@ def test_a_restore_whose_ready_version_lost_its_file_reports_failure(tmp_path, d
     assert report["ok"], report
     real = backup_pg.copy_object
 
-    def copied_then_lost(src, dst, rel):
-        result = real(src, dst, rel)
+    def copied_then_lost(src, dst, rel, **kwargs):
+        result = real(src, dst, rel, **kwargs)
         if "manifests/" in rel and ids["ready"][0] in rel:
             dst.unlink()
         return result

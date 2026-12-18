@@ -62,9 +62,12 @@ from .backup import (
     _inventory_rows,
     _queue_inventory_digest,
     _recorded_ok,
+    _retention_sets,
     authoritative_digests,
     check_held_files,
     copy_object,
+    discard_partial,
+    for_the_record,
     inventory_standing,
     newest_ready,
     object_places,
@@ -378,7 +381,7 @@ def perform_pg_document_backup(
         manifest["queue_inventory_sha256"] = _queue_inventory_digest(manifest, snapshot_entry=_DUMP)
         atomic_write_text(out / "manifest.json", json.dumps(manifest, indent=2, sort_keys=True))
         verification = verify_pg_document_backup(out)
-        manifest["verification"] = verification
+        manifest["verification"] = for_the_record(verification)
         atomic_write_text(out / "manifest.json", json.dumps(manifest, indent=2, sort_keys=True))
         out.rename(final)
         out = final
@@ -396,7 +399,7 @@ def perform_pg_document_backup(
     except store_errors() as exc:  # a backup reports, never crashes its scheduler
         logger.warning("[documents.backup_pg] backup failed: %s", type(exc).__name__, exc_info=True)
         if out != final:
-            shutil.rmtree(out, ignore_errors=True)
+            discard_partial(out, "documents.backup_pg")
         return {"ok": False, "path": None, "error": f"{type(exc).__name__}: {str(exc)[:200]}"}
     finally:
         if pin is not None:
@@ -527,6 +530,8 @@ def verify_pg_document_backup(backup_dir: str | Path) -> dict[str, Any]:
         "recorded_ok": _recorded_ok(manifest),
         # Written by a build before the ready inventory (none of its fields).
         "older_format": not any(field in manifest for field in INVENTORY_FIELDS),
+        # In full, for retention alone (recheck 8, R8-1 and R8-2).
+        **_retention_sets(unresolved, checksums),
     }
 
 
@@ -630,54 +635,66 @@ def restore_pg_document_backup(
             raise RuntimeError("restore target database already has document tables")
     timings: dict[str, float] = {}
     started = time.monotonic()
-    restore(source / _DUMP, target_dsn, strict=True)
-    timings["database_seconds"] = round(time.monotonic() - started, 3)
-    files_started = time.monotonic()
-    root.mkdir(parents=True, exist_ok=True)
-    for rel, expected in manifest["checksums"].items():
-        if rel == _DUMP:
-            continue
-        # Checked as it is put back, against the digest the backup verified
-        # and by the stored-object rule (``backup._object_damage``).
-        digest, intact = copy_object(source / rel, root / rel, rel)
-        if digest != expected or not intact:
-            raise RuntimeError(f"restored document file does not match its digest: {rel}")
-    timings["files_seconds"] = round(time.monotonic() - files_started, 3)
-    with psycopg.connect(target_dsn, row_factory=dict_row) as conn:
-        with conn.cursor() as cur:
-            restored_counts = _table_counts(cur)
-            if restored_counts != manifest["table_counts"]:
-                raise RuntimeError(
-                    f"restored row counts differ from the snapshot: {restored_counts} != {manifest['table_counts']}"
-                )
-            # The source process is gone for good: its leases end now, and its
-            # unfinished intakes are rolled back by the recovery at start.
-            active = ",".join(f"'{state}'" for state in _ACTIVE_STATES)
-            cur.execute(
-                f"UPDATE document_jobs SET lease_expires_at = now() - interval '1 second' "  # noqa: S608
-                f"WHERE lease_owner IS NOT NULL AND state IN ({active})"
-            )
-            leases = cur.rowcount
-            reservations = 0
-            cur.execute("SELECT to_regclass('document_intake_reservations') AS reg")
-            if cur.fetchone()["reg"] is not None:
+    root_existed = root.exists()
+    restored = False
+    try:
+        restore(source / _DUMP, target_dsn, strict=True)
+        timings["database_seconds"] = round(time.monotonic() - started, 3)
+        files_started = time.monotonic()
+        root.mkdir(parents=True, exist_ok=True)
+        for rel, expected in manifest["checksums"].items():
+            if rel == _DUMP:
+                continue
+            # Checked as it is put back, against the digest the backup verified
+            # and by the stored-object rule (``backup._object_damage``).
+            digest, intact = copy_object(source / rel, root / rel, rel, keep_damaged=False)
+            if digest != expected or not intact:
+                raise RuntimeError(f"restored document file does not match its digest: {rel}")
+        timings["files_seconds"] = round(time.monotonic() - files_started, 3)
+        with psycopg.connect(target_dsn, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                restored_counts = _table_counts(cur)
+                if restored_counts != manifest["table_counts"]:
+                    raise RuntimeError(
+                        f"restored row counts differ from the snapshot: {restored_counts} != {manifest['table_counts']}"
+                    )
+                # The source process is gone for good: its leases end now, and its
+                # unfinished intakes are rolled back by the recovery at start.
+                active = ",".join(f"'{state}'" for state in _ACTIVE_STATES)
                 cur.execute(
-                    "UPDATE document_intake_reservations SET owner = %s WHERE active = 1",
-                    (json.dumps({"restored": manifest["backup_id"]}, sort_keys=True),),
+                    f"UPDATE document_jobs SET lease_expires_at = now() - interval '1 second' "  # noqa: S608
+                    f"WHERE lease_owner IS NOT NULL AND state IN ({active})"
                 )
-                reservations = cur.rowcount
-            reindex: list[dict[str, str]] = []
-            if "document_chunks" in restored_counts:
-                cur.execute("SELECT DISTINCT tenant_id, document_id, version_id FROM document_chunks")
-                reindex = [{k: str(v) for k, v in row.items()} for row in cur.fetchall()]
-        conn.commit()
-    inventory = (_inventory_of(manifest["ready_versions"]) if isinstance(manifest.get("ready_versions"), list)
-                 else None)
-    mismatch = _restored_ready_mismatch(target_dsn, root, inventory=inventory)
-    if mismatch:
-        raise RuntimeError(
-            f"restored ready versions do not match the files put back ({len(mismatch)}): "
-            f"{', '.join(mismatch[:5])}; the restore is not complete")
+                leases = cur.rowcount
+                reservations = 0
+                cur.execute("SELECT to_regclass('document_intake_reservations') AS reg")
+                if cur.fetchone()["reg"] is not None:
+                    cur.execute(
+                        "UPDATE document_intake_reservations SET owner = %s WHERE active = 1",
+                        (json.dumps({"restored": manifest["backup_id"]}, sort_keys=True),),
+                    )
+                    reservations = cur.rowcount
+                reindex: list[dict[str, str]] = []
+                if "document_chunks" in restored_counts:
+                    cur.execute("SELECT DISTINCT tenant_id, document_id, version_id FROM document_chunks")
+                    reindex = [{k: str(v) for k, v in row.items()} for row in cur.fetchall()]
+            conn.commit()
+        inventory = (_inventory_of(manifest["ready_versions"]) if isinstance(manifest.get("ready_versions"), list)
+                     else None)
+        mismatch = _restored_ready_mismatch(target_dsn, root, inventory=inventory)
+        if mismatch:
+            raise RuntimeError(
+                f"restored ready versions do not match the files put back ({len(mismatch)}): "
+                f"{', '.join(mismatch[:5])}; the restore is not complete")
+        restored = True
+    finally:
+        if not restored:
+            # Nothing half-restored is left looking restored (recheck 8, the
+            # failure matrix): the target was empty, so what is there now is
+            # this restore's own -- taken out again, and the restore can be
+            # run again into the same target. The restore's own error is the
+            # one raised.
+            _undo_restore(target_dsn, root, root_existed=root_existed)
     timings["total_seconds"] = round(time.monotonic() - started, 3)
     return {
         "ok": True,
@@ -690,6 +707,48 @@ def restore_pg_document_backup(
         "replaced_document_tables": replaced,
         "timings": timings,
     }
+
+
+def _undo_restore(target_dsn: str, root: Path, *, root_existed: bool) -> None:
+    """Take out what a failed restore put into its EMPTY targets: the
+    document tables it made (there were none: the restore refuses a
+    database that has them) and every file under the storage root (empty,
+    or not there, before). Said; a failure to undo is said too, never
+    raised over the restore's own error."""
+    import psycopg
+
+    from kazma_core.db.pg_helpers import store_errors
+
+    try:
+        with psycopg.connect(target_dsn) as conn:
+            present = [row[0] for row in conn.execute(
+                "SELECT table_name FROM information_schema.tables "
+                "WHERE table_schema = 'public' AND table_name = ANY(%s)", (list(DOCUMENT_PG_TABLES),)).fetchall()]
+            if present:
+                # Names come from DOCUMENT_PG_TABLES (a constant), never input.
+                conn.execute("DROP TABLE IF EXISTS " + ", ".join(present) + " CASCADE")  # noqa: S608
+            conn.commit()
+    except store_errors():  # said; the restore's own error is the one raised
+        logger.error("[documents.backup_pg] a failed restore's document tables could not be taken out of the "
+                     "target database; drop them before restoring again", exc_info=True)
+    try:
+        if root.exists():
+            for entry in list(root.iterdir()):
+                if entry.is_dir() and not entry.is_symlink():
+                    shutil.rmtree(entry, ignore_errors=True)
+                else:
+                    entry.unlink(missing_ok=True)
+            if not root_existed and not any(root.iterdir()):
+                root.rmdir()
+        left = root.exists() and any(root.iterdir())
+    except OSError:
+        left = True
+    if left:
+        logger.error("[documents.backup_pg] a failed restore's files could not all be taken out of %s; empty it "
+                     "before restoring again", root)
+    else:
+        logger.warning("[documents.backup_pg] the restore failed; its target database and storage root were left "
+                       "empty again")
 
 
 def _restored_ready_mismatch(

@@ -48,6 +48,9 @@ MADE: dict[str, str] = {
         "own sign-in: the document restore writes every space's document rows back, as the owner",
     "kazma-core/kazma_core/documents/backup_pg.py::_restored_ready_mismatch":
         "own sign-in: the document restore checks every space's restored ready versions, as the owner",
+    "kazma-core/kazma_core/documents/backup_pg.py::_undo_restore":
+        "own sign-in: a failed document restore drops the document tables it made in its empty target, "
+        "as the owner",
     "kazma-core/kazma_core/migration/exporter.py::_export_postgres_document_content":
         "own sign-in: a migration bundle carries every space's documents, as the owner",
     "kazma-core/kazma_core/migration/pg_bridge.py::_create_kazma_functions":

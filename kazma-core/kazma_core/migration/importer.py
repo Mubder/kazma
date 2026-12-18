@@ -1278,9 +1278,10 @@ def _restore_document_store(
             dst = target_root / rel
             if not dst.exists():
                 # Each original and manifest is checked against its digest as
-                # it is put back: a damaged one is never installed.
-                if not copy_object(src, dst, rel.as_posix())[1]:
-                    dst.unlink(missing_ok=True)
+                # it is put back: a damaged one is never installed, and a copy
+                # cut short never stands at its name (``copy_object``), which
+                # this loop would take for whole when it is run again.
+                if not copy_object(src, dst, rel.as_posix(), keep_damaged=False)[1]:
                     damaged.append(rel.as_posix())
                     continue
                 count += 1

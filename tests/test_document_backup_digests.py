@@ -323,8 +323,8 @@ def test_a_restore_checks_each_file_as_it_is_put_back(pg_store, tmp_path, monkey
     # Verified, then a file read back differently while it is copied.
     real = backup.copy_object
 
-    def short_read(src, dst, rel):
-        digest, intact = real(src, dst, rel)
+    def short_read(src, dst, rel, **kwargs):
+        digest, intact = real(src, dst, rel, **kwargs)
         return ("0" * 64, intact) if blob_digest(rel) else (digest, intact)
 
     monkeypatch.setattr(backup_pg, "copy_object", short_read)

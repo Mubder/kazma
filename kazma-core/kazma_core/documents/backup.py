@@ -29,6 +29,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import shutil
 import sqlite3
 import stat
@@ -103,19 +104,44 @@ def _object_damage(path: Path, rel: str, digest: str) -> str | None:
     return None
 
 
-def copy_object(src: Path, dst: Path, rel: str) -> tuple[str, bool]:
+def copy_object(src: Path, dst: Path, rel: str, *, keep_damaged: bool = True) -> tuple[str, bool]:
     """Copy one stored object into a backup or a bundle and say whether the
     original was intact: ``(digest of the bytes copied, intact)``, by
-    :func:`_object_damage`. Hashed as it is copied (one read)."""
+    :func:`_object_damage`. Hashed as it is copied (one read).
+
+    Whole or not at all (recheck 8, the failure matrix): the bytes are
+    written under a temporary name beside *dst* and renamed into place only
+    once every one is copied and judged -- a copy cut short never stands at
+    *dst*, where an import that skips files already there took it for
+    whole. *keep_damaged* False: a copy that is not intact is never put in
+    place (a restore, an import). The copy takes the original's times,
+    never its permission bits (recheck 8, R8-4): a read-only original made
+    a read-only copy, which Windows would not delete -- a damaged optional
+    parse could not be left out, the run failed, and its partial folder was
+    abandoned. The copy is the backup's own, writable by it; the original
+    is never changed."""
     digest = hashlib.sha256()
     dst.parent.mkdir(parents=True, exist_ok=True)
-    with src.open("rb") as reader, dst.open("wb") as writer:
-        for block in iter(lambda: reader.read(_COPY_CHUNK), b""):
-            digest.update(block)
-            writer.write(block)
-    shutil.copystat(src, dst)
-    actual = digest.hexdigest()
-    return actual, _object_damage(dst, rel, actual) is None
+    temp: Path | None = dst.with_name(f".{dst.name}.{uuid.uuid4().hex[:12]}.copying")
+    try:
+        with src.open("rb") as reader, temp.open("wb") as writer:
+            for block in iter(lambda: reader.read(_COPY_CHUNK), b""):
+                digest.update(block)
+                writer.write(block)
+            times = os.fstat(reader.fileno())
+        os.utime(temp, ns=(times.st_atime_ns, times.st_mtime_ns))
+        actual = digest.hexdigest()
+        intact = _object_damage(temp, rel, actual) is None
+        if intact or keep_damaged:
+            os.replace(temp, dst)
+            temp = None
+        return actual, intact
+    finally:
+        if temp is not None:
+            try:
+                temp.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("[documents.backup] a copy cut short could not be removed: %s", temp.name)
 
 
 def _damaged_entries(checksums: dict[str, str]) -> list[str]:
@@ -498,7 +524,7 @@ def _perform_installed_pg_backup(dest_dir: str | Path | None, *, retention: int)
         # After every run that left a folder, verified or not: one rule for
         # both formats (recheck 5; ``prune_backups``).
         prune_backups(Path(dest_dir), Path(dest_dir).glob("document-pg-*"), retention=retention,
-                      verify=backup_pg.verify_pg_document_backup, kind="Postgres document")
+                      verify=backup_pg.verify_pg_document_backup, kind="Postgres document", prefix="document-pg-")
     return report
 
 
@@ -563,7 +589,7 @@ def perform_document_backup(
 
         db_dest = out / "documents.db"
         if not backup_one(db_src, db_dest):
-            shutil.rmtree(out, ignore_errors=True)
+            discard_partial(out, "documents.backup")
             return {"ok": False, "error": "documents.db snapshot failed"}
         if jobs_backend == "sqlite":
             # Before the copy is hashed: a ready job with no record and no
@@ -669,7 +695,7 @@ def perform_document_backup(
             "referenced_blobs": len(refs),
             "copied_blobs": copied,
             "manifests": manifests_copied,
-            "verification": verification,
+            "verification": for_the_record(verification),
             **inventory,
             # Originals and manifests that did not match their digest when
             # copied: this backup never verifies, so it never displaces one.
@@ -700,8 +726,22 @@ def perform_document_backup(
     except Exception as exc:  # noqa: BLE001 - backup must never crash the worker
         logger.warning("[documents.backup] backup failed: %s", exc, exc_info=True)
         if out is not None and out.name.endswith(".partial"):
-            shutil.rmtree(out, ignore_errors=True)
+            discard_partial(out, "documents.backup")
         return {"ok": False, "error": str(exc)[:200]}
+
+
+def discard_partial(out: Path, where: str) -> None:
+    """Remove a failed run's partial folder (either format's), and say so
+    when anything of it is left (recheck 8, R8-4): a partial folder is
+    never a backup, and one left behind is outside retention."""
+    shutil.rmtree(out, ignore_errors=True)
+    try:
+        left = out.exists()
+    except OSError:
+        left = True
+    if left:
+        logger.warning("[%s] a failed backup's partial folder could not be removed; it is removed once it is a "
+                       "day old: %s", where, out.name)
 
 
 def _settle_unrecorded_in_copy(db_path: Path) -> int:
@@ -1038,7 +1078,32 @@ def verify_document_backup(
         "contradictory": sorted(set(found.contradictory))[:50],
         "unreadable": unreadable[:50],
         "recorded_ok": recorded_ok,
+        **_retention_sets(found.unresolved, checksums),
     }
+
+
+#: What a verification answers for retention alone, in full (recheck 8, R8-1
+#: and R8-2): never written into a backup's manifest (:func:`for_the_record`).
+_RETENTION_ONLY = ("unresolved_versions", "parses_held")
+
+
+def _retention_sets(unresolved: Iterable[str], checksums: dict[str, Any]) -> dict[str, list[str]]:
+    """Every ``document/version`` the verification found settled unresolved
+    (filtered as it filtered them: live versions only), and every one whose
+    parse the backup holds by the checksums it verified -- uncut, read ONCE,
+    so retention never reads the backup's manifest a second time and never
+    takes the 50-entry display lists, or a raw inventory, for the whole."""
+    from .storage import manifest_identity
+
+    held = {"/".join(identity) for rel in checksums
+            if isinstance(rel, str) and (identity := manifest_identity(rel)) is not None}
+    return {"unresolved_versions": sorted(set(unresolved)), "parses_held": sorted(held)}
+
+
+def for_the_record(verification: dict[str, Any]) -> dict[str, Any]:
+    """*verification* as a backup's manifest and its report keep it: without
+    the full sets only retention reads (:data:`_RETENTION_ONLY`)."""
+    return {key: value for key, value in verification.items() if key not in _RETENTION_ONLY}
 
 
 class _Findings:
@@ -1208,7 +1273,7 @@ def _standing_of(verification: dict[str, Any]) -> str:
 
 def prune_backups(
     dest_dir: Path, folders: Iterable[Path], *, retention: int, verify: Callable[[Path], dict[str, Any]],
-    now: float | None = None, kind: str = "documents",
+    now: float | None = None, kind: str = "documents", prefix: str = "",
 ) -> int:
     """Remove the backup *folders* of *dest_dir* (one format's, *verify* its
     verification) the retention no longer keeps: the one rule of both
@@ -1235,6 +1300,12 @@ def prune_backups(
 
     When backups pile up because they cannot be judged or proven complete,
     retention says so through ``backup.documents_kept`` instead of deleting.
+
+    A backup is deleted by renaming it out of the backup names first
+    (:func:`_delete_backup`), so a deletion cut short never leaves a folder
+    judged as a damaged backup under its own name; with *prefix* (the
+    format's folder names) what earlier runs left -- a deletion cut short,
+    an abandoned partial run -- is removed after (:func:`_sweep_leftovers`).
     """
     parent = dest_dir.resolve()
     moment = time.time() if now is None else now
@@ -1276,77 +1347,125 @@ def prune_backups(
 
     stale = [p for p in standing if standing[p] != UNKNOWN and superseded(p)]
     if verified:
-        _keep_last_parses(stale, standing, newest_first, verified[0], checks[verified[0]], kind=kind)
+        _keep_last_parses(stale, standing, newest_first, verified[0], checks, kind=kind)
     failed = newest_first(p for p in standing if standing[p] == FAILED and p not in stale)
     stale += [p for n, p in enumerate(failed)
               if n >= FAILED_BACKUPS_KEPT or moment - ages[p] > FAILED_BACKUP_MAX_AGE_S]
-    deleted = 0
-    for folder in stale:
-        try:
-            shutil.rmtree(folder)
-            deleted += 1
-        except OSError:
-            logger.warning("[documents.backup] could not prune %s", folder.name, exc_info=True)
+    deleted = sum(1 for folder in stale if _delete_backup(folder))
     _say_what_is_kept(kind, unknown, [p for p in standing if p not in stale and standing[p] != VERIFIED],
                       window=window)
+    if prefix:
+        _sweep_leftovers(parent, prefix, moment)
     return deleted
+
+
+#: What a backup folder is renamed to before it is deleted (recheck 8, the
+#: failure matrix): a deletion cut short part way leaves a folder no longer
+#: named as a backup, never one judged unreadable or damaged -- kept and
+#: alerted on for ever -- under its own name.
+_DELETING = ".deleting"
+#: A run's partial folder older than this was abandoned (a backup's pins
+#: expire at the same age, ``backup_pg._PIN_MAX_AGE_SECONDS``).
+ABANDONED_PARTIAL_S = 24 * 3600
+
+
+def _delete_backup(folder: Path) -> bool:
+    """Delete one backup folder retention no longer keeps: renamed out of
+    the backup names first (one step), then removed. Whether it is no longer
+    a backup."""
+    doomed = folder.with_name(f".{folder.name}{_DELETING}")
+    try:
+        folder.rename(doomed)
+    except OSError:
+        logger.warning("[documents.backup] could not prune %s; it is judged again at the next run", folder.name,
+                       exc_info=True)
+        return False
+    _remove_doomed(doomed)
+    return True
+
+
+def _remove_doomed(doomed: Path) -> None:
+    shutil.rmtree(doomed, ignore_errors=True)
+    try:
+        left = doomed.exists()
+    except OSError:
+        left = True  # its state cannot be read: said, and tried again at the next run
+    if left:
+        logger.warning("[documents.backup] a pruned backup could not be removed completely; it is removed at the "
+                       "next run: %s", doomed.name)
+
+
+def _sweep_leftovers(dest_dir: Path, prefix: str, now: float) -> None:
+    """What earlier runs of this format left beside its backups: pruned
+    folders whose removal was cut short, and partial folders abandoned
+    longer than :data:`ABANDONED_PARTIAL_S` (a running backup's is newer)."""
+    try:
+        entries = [entry for entry in dest_dir.iterdir() if entry.name.startswith(f".{prefix}")]
+    except OSError:
+        logger.warning("[documents.backup] the backups folder could not be listed for leftovers", exc_info=True)
+        return
+    for entry in entries:
+        try:
+            if entry.name.endswith(_DELETING):
+                _remove_doomed(entry)
+            elif entry.name.endswith(".partial") and now - entry.stat().st_mtime > ABANDONED_PARTIAL_S:
+                discard_partial(entry, "documents.backup")
+        except OSError:
+            logger.warning("[documents.backup] a leftover folder could not be judged: %s", entry.name)
 
 
 #: How many entries a verification's lists hold at most (the rest is cut).
 _LISTED = 50
 
 
-def _still_unresolved(folder: Path, checked: dict[str, Any]) -> set[str] | None:
+def _still_unresolved(checked: dict[str, Any]) -> set[str] | None:
     """``document/version`` of every ready version the newest verified
-    backup (*folder*, its verification *checked*) carries as settled
-    unresolved; read from its manifest when the verification's list was
-    cut. None when that manifest cannot be read as one."""
+    backup's verification (*checked*) found settled unresolved -- filtered
+    as it filtered them, live versions only -- in full
+    (``unresolved_versions``; recheck 8, R8-2: past the 50-entry display
+    list the backup's raw inventory was read instead, and a deleted
+    document's version, which the verification had left out, pinned an old
+    backup for ever). None when the verification does not say it in full:
+    what still needs reprocessing is then unknown."""
+    full = checked.get("unresolved_versions")
+    if isinstance(full, list):
+        return {str(item) for item in full}
     listed = [str(item) for item in checked.get("unresolved") or []]
-    if len(listed) < _LISTED:
-        return set(listed)
-    stored, _why = read_backup_manifest(folder)
-    rows = stored.get("ready_versions") if stored is not None else None
-    if not isinstance(rows, list):
-        return None
-    try:
-        return {f"{doc}/{ver}" for (_tenant, doc, ver), value in _inventory_of(rows).items()
-                if inventory_standing(value) == STANDING_UNRESOLVED}
-    except (TypeError, ValueError):
-        return None
+    return set(listed) if len(listed) < _LISTED else None
 
 
-def _parses_held(folder: Path, versions: set[str]) -> set[str]:
-    """Which of *versions* (``document/version``) *folder* holds a parse of,
-    by its recorded checksums (a manifest at ``manifests/<document>/<version>.json``,
-    at the root or in a space's folder); all of them when its manifest
-    cannot be read (the safe side: it is kept)."""
-    stored, _why = read_backup_manifest(folder)
-    checksums = stored.get("checksums") if stored is not None else None
-    if not isinstance(checksums, dict):
-        return set(versions)
-    held: set[str] = set()
-    for rel in checksums:
-        parts = str(rel).split("/")
-        if len(parts) >= 3 and parts[-3] == "manifests" and parts[-1].endswith(".json"):
-            name = f"{parts[-2]}/{parts[-1][:-5]}"
-            if name in versions:
-                held.add(name)
-    return held
+def _parses_held(checked: dict[str, Any], versions: set[str]) -> set[str] | None:
+    """Which of *versions* (``document/version``) a backup holds a parse of,
+    by the checksums its verification (*checked*) read and verified
+    (``parses_held``); None when the verification does not say. Read once,
+    by that verification (recheck 8, R8-1: a second read of the manifest
+    that failed answered "all of them", and an older backup holding the
+    only parse left was deleted as covered)."""
+    held = checked.get("parses_held")
+    if not isinstance(held, list):
+        return None
+    return {str(item) for item in held} & versions
 
 
 def _keep_last_parses(
     stale: list[Path], standing: dict[Path, str], newest_first: Callable[[Any], list[Path]],
-    newest_verified: Path, checked: dict[str, Any], *, kind: str,
+    newest_verified: Path, checks: dict[Path, dict[str, Any]], *, kind: str,
 ) -> None:
     """Take out of *stale* each superseded usable backup holding the only
     parse left of a version still needing reprocessing (recheck 7, R7-3):
     a backup that verifies is not, by that, a successor of one holding a
     readable parse the newer ones do not. A version still needs it while
-    the newest verified backup (*newest_verified*, its verification
-    *checked*) carries it as settled unresolved; the newest holder is kept,
-    one per version, and goes once a newer verified backup carries the
-    version otherwise (its rebuild recorded, or it was deleted)."""
-    pending = _still_unresolved(newest_verified, checked)
+    the newest verified backup (*newest_verified*; *checks* holds each
+    backup's verification) carries it as settled unresolved; the newest
+    holder is kept, one per version, and goes once a newer verified backup
+    carries the version otherwise (its rebuild recorded, or it was
+    deleted).
+
+    Coverage is what each verification read, never read again (recheck 8):
+    a kept backup whose holdings are not known covers nothing, and a
+    superseded one whose holdings are not known is kept while anything
+    still needs reprocessing."""
+    pending = _still_unresolved(checks.get(newest_verified, {}))
     candidates = [p for p in stale if standing[p] in (VERIFIED, USABLE)]
     if pending is None:
         # What still needs reprocessing cannot be read: nothing usable goes.
@@ -1361,9 +1480,16 @@ def _keep_last_parses(
     covered: set[str] = set()
     for path in standing:
         if path not in stale and standing[path] in (VERIFIED, USABLE):
-            covered |= _parses_held(path, pending)
+            covered |= _parses_held(checks.get(path, {}), pending) or set()
     for path in newest_first(candidates):
-        needed = _parses_held(path, pending) - covered
+        held = _parses_held(checks.get(path, {}), pending)
+        if held is None:
+            # It may hold what is needed: kept, and it covers nothing.
+            stale.remove(path)
+            logger.warning("[documents.backup] a %s backup is kept beyond the window: what it holds is not "
+                           "known, and %d document version(s) need reprocessing: %s", kind, len(pending), path.name)
+            continue
+        needed = held - covered
         if needed:
             stale.remove(path)
             covered |= needed
@@ -1399,4 +1525,4 @@ def _say_what_is_kept(kind: str, unknown: dict[str, str], unproven: list[Path], 
 def _prune_old(dest_dir: Path, *, retention: int) -> int:
     """The SQLite store's backups by :func:`prune_backups`."""
     return prune_backups(dest_dir, dest_dir.glob("document-store-*"), retention=retention,
-                         verify=lambda folder: verify_document_backup(backup_dir=folder))
+                         verify=lambda folder: verify_document_backup(backup_dir=folder), prefix="document-store-")

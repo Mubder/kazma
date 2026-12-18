@@ -489,7 +489,15 @@ Side paths: `retry_wait` (transient / lease recovery), `cancelled`, `dead_letter
   transaction on one connection, committed when the publication succeeds,
   so a shared pool of a single connection (`KAZMA_PG_POOL_MAX=1`) publishes
   as a larger one does; nothing inside it asks the catalog (what is said of
-  a version that needs reprocessing is said after it).
+  a version that needs reprocessing is said after it). The staged parse a
+  publication moves stays where it is until the record is committed: its
+  bytes are written in place beside it, and the stage is removed only once
+  the publication's transaction has committed. A record that rolls back
+  (the upgrade writes it inside that transaction) leaves the stage, so the
+  next read records the version from it again -- or, when what stands in
+  place by then is different, settles it as needing reprocessing; it never
+  takes whatever is in place for an older Kazma's parse. A stage that could
+  not be removed is garbage collection's, by the same rule.
 - **After an upgrade.** A version an older Kazma made ready (its newest ready
   job has no record) is recorded when the workers start, or at its first
   read, only when there is positive evidence of the parse that made it
@@ -661,8 +669,13 @@ backup (the `native_backup` task).
   damaged), as it is copied and again whenever a backup is verified later
   (both stores, the migration export and import, and a restore): a file
   damaged on disk fails the backup by name, and the older backups that hold
-  the good copy are kept. A ready version's manifest must also be the bytes
-  its ready job recorded: a different whole parse in its place fails the
+  the good copy are kept. Every copy (a backup, a migration bundle, a
+  restore, an import) is written under a temporary name and renamed into
+  place only when it is whole, so a copy cut short never stands at a file's
+  name, and a restore or an import never puts a damaged copy in place. A
+  copy takes the original's times, never its permission bits: a read-only
+  file in the store never blocks a backup or an export. A ready version's
+  manifest must also be the bytes its ready job recorded: a different whole parse in its place fails the
   backup (both stores). Every backup records where its job queue was
   (`jobs_backend`) and the ready versions with their recorded digests
   (`ready_versions`; with the queue on Postgres, its promotions too), bound
@@ -705,7 +718,17 @@ backup (the `native_backup` task).
   carries a version as needing reprocessing, the newest older usable backup
   that holds a parse of it -- when no backup kept anyway holds one -- is kept
   too, one per version, and goes at the first run after Retry's rebuild is
-  backed up or the document is deleted. An unknown backup (one that could
+  backed up or the document is deleted. What a backup holds, and which
+  versions still need reprocessing (live documents only), is what its own
+  verification read, in full -- never the 50-entry lists a verification
+  reports, never the backup's raw inventory, and never its manifest read a
+  second time: a backup whose holdings are not known covers nothing, and,
+  superseded, is kept. A backup is deleted by renaming it out of the backup
+  names first, so a deletion cut short never leaves a folder judged as a
+  damaged backup under its own name; what such a deletion left, and a
+  partial run abandoned for more than a day, is removed at the next run (a
+  partial run's folder that cannot be removed is said in the log). An
+  unknown backup (one that could
   not be read, or holds a settlement that contradicts itself) is never
   deleted and never counted as a failed run: it is kept, said in the log,
   and judged again at the next backup. Only a failed run -- not
@@ -743,13 +766,26 @@ backup (the `native_backup` task).
   the same recorded digest, or unresolved for the same reason, compared
   exactly as stored -- and none may be missing or added. A mismatch fails
   the restore instead of reporting
-  success. `usable` measures only the files a backup listed: it is no
+  success. A restore that fails at any step takes out what it put into its
+  empty targets -- the document tables it made, every file under the
+  storage root -- so nothing half-restored is left looking restored, and
+  the same restore can be run again into the same target. `usable` measures only the files a backup listed: it is no
   promise that a restore will pass these checks. Operator commands:
   `scripts/document_pg_backup.py` (`backup`, `verify`, `restore`, `index`).
 - **Knowledge index:** library chunks and vectors are a separate store and are
   not in either backup. After a restore the service re-publishes every
   document the store records as indexed, at the next worker start (see
   [Knowledge indexing](#knowledge-indexing)).
+
+Every multi-step operation above -- a publication and its guard, a
+settlement and its reason, the upgrade and its cursor, garbage collection,
+a backup and its verification, retention, a restore and its check, the
+migration export -- is held to four invariants with each of its file steps,
+statements, commits and processes failed in turn, on SQLite and on Postgres
+(`tests/test_document_failure_matrix.py`): no unproven parse becomes
+readable, the last good backup and the last readable parse survive,
+nothing half-written is left as if complete, and the operation run again
+succeeds.
 
 Migration bundles via `kazma migrate` carry `documents.db` + the content tree
 (see [Migration](../ops/migration.md) and
