@@ -693,6 +693,13 @@ class SpaceStorage:
           another reader, or the worker, moved it -- answers whether the
           version holds the recorded bytes now. The move is made under the
           store's lock, once.
+        * The staged file is the evidence of the record and is NOT consumed
+          here (recheck 8, R8-3): the bytes are written in place beside it.
+          A record written in the same transaction (the upgrade's, on the
+          Postgres queue) can still roll back after the move; with the stage
+          gone the next read took whatever then stood in place as an older
+          build's parse. The caller retires the stage only once the record
+          is committed (:meth:`retire_published_stages`).
         """
         from .models import ManifestDamaged, checked_manifest
 
@@ -724,21 +731,45 @@ class SpaceStorage:
                     return done()  # published by another, meanwhile
                 os.replace(temp_path, target)
                 temp_path = None
-                source.unlink(missing_ok=True)
                 _sync_directory(target.parent)
         finally:
             if temp_path is not None:
                 temp_path.unlink(missing_ok=True)
-        # The job's other attempts are drafts nobody verified. Another job's
-        # staged parse is its own (garbage collection asks its job).
-        for job, _n, leftover in self.staged_manifests(document_id=doc_id, version_id=ver_id):
+        return True
+
+    def retire_published_stages(
+        self, *, document_id: DocumentId, version_id: VersionId, job_id: str, publication: PublishedParse,
+    ) -> int:
+        """Once the record that published them is COMMITTED (recheck 8,
+        R8-3): remove *job_id*'s staged parse of the recorded attempt -- only
+        when its bytes are the recorded ones and the version's manifest holds
+        them too -- and the job's other attempts (drafts nobody verified).
+        Another job's staged parse is its own (garbage collection asks its
+        job). Nothing is removed while the version's manifest does not hold
+        the record: the stage is still what the next read publishes. Returns
+        how many were removed; one that could not be is left for garbage
+        collection, which removes the same files by the same rule."""
+        if publication.attempt is None:
+            return 0
+        doc_id, ver_id = DocumentId(document_id), VersionId(version_id)
+        if self.recorded_manifest(document_id=doc_id, version_id=ver_id, publication=publication) is None:
+            return 0
+        removed = 0
+        for job, n, path in self.staged_manifests(document_id=doc_id, version_id=ver_id):
             if job != str(job_id):
                 continue
             try:
-                leftover.unlink()
-            except OSError:
-                logger.debug("[documents.storage] a staged manifest was left for garbage collection")
-        return True
+                if n == publication.attempt and not publication.holds(path.read_bytes()):
+                    continue  # not the recorded bytes: not this record's evidence
+                with self._lock:
+                    path.unlink()
+                removed += 1
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                logger.info("[documents.storage] a published staged manifest was left for garbage collection "
+                            "(%s)", type(exc).__name__)
+        return removed
 
 
 #: How a staged manifest is named: ``<version>.<job>.<attempt>.staged.json``.

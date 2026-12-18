@@ -3744,21 +3744,53 @@ class DocumentIngestionService:
         queue's statements run on the guard's own connection, and what is
         said of a version that needs reprocessing -- which looks its source
         up in the catalog -- is said once the guard is let go, and only when
-        what it settled was kept."""
+        what it settled was kept.
+
+        The staged parse a publication moved is the evidence of its record
+        until that record is committed (recheck 8, R8-3): a record the guard
+        wrote rolls back with it, and the next read must find the stage
+        again, never only what stands in place. The stage is retired once
+        the guard has committed (``storage.retire_published_stages``) --
+        never when the guard raised, nor inside a guard still open."""
         said: list[tuple[ReadyParse, str]] = []
+        published: list[str] = []
         with self._publication_guard(tenant, document_id):
             record = self._settle_guarded(tenant, document_id, version_id, job_id=job_id,
-                                          publication=publication, said=said)
+                                          publication=publication, said=said, published=published)
+        if record is not None and published and not self._guard_open():
+            self._retire_stages(tenant, document_id, version_id, published[0], record)
         for ready, reason in said:
             self._say_needs_reprocessing(tenant, document_id, version_id, ready, reason)
         return record
 
+    def _guard_open(self) -> bool:
+        """Whether this thread is still inside a publication transaction of
+        the queue (``jobs.publication_guard_open``): what it wrote is not
+        committed yet."""
+        is_open = getattr(self.jobs, "publication_guard_open", None)
+        return bool(is_open()) if is_open is not None else False
+
+    def _retire_stages(
+        self, tenant: str, document_id: DocumentId, version_id: VersionId, job_id: str, record: PublishedParse,
+    ) -> None:
+        """The staged parses of *job_id* a committed *record* no longer needs
+        as evidence (``storage.retire_published_stages``); one that cannot be
+        removed now is garbage collection's, by the same rule."""
+        try:
+            self.storage.for_space(tenant).retire_published_stages(
+                document_id=document_id, version_id=version_id, job_id=job_id, publication=record)
+        except OSError as exc:
+            logger.info("[documents.ingestion] a published version's staged parse was left for garbage "
+                        "collection (%s) job=%s", type(exc).__name__, job_id)
+
     def _settle_guarded(
         self, tenant: str, document_id: DocumentId, version_id: VersionId, *,
         job_id: JobId | None, publication: PublishedParse | None, said: list[tuple[ReadyParse, str]],
+        published: list[str],
     ) -> PublishedParse | None:
         """:meth:`_settle_publication`'s work under the guard; what is to be
-        said of a version that needs reprocessing goes in *said*."""
+        said of a version that needs reprocessing goes in *said*, and the job
+        whose record the version holds in *published*."""
         ready = self.jobs.ready_parse(tenant_id=tenant, document_id=document_id, version_id=version_id)
         if ready is None:
             return None
@@ -3775,6 +3807,7 @@ class DocumentIngestionService:
             record = None
         if record is None:
             return None
+        published.append(str(ready.job_id))
         space = self.storage.for_space(tenant)
         if record.attempt is None or space.recorded_manifest(
                 document_id=document_id, version_id=version_id, publication=record) is not None:

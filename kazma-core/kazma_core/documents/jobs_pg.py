@@ -519,6 +519,13 @@ class PostgresDocumentJobRepository:
             yield conn
             conn.commit()
 
+    def publication_guard_open(self) -> bool:
+        """Whether this thread is inside a publication guard of this pool:
+        what was written in it commits only when the outermost guard lets
+        go (recheck 8, R8-3: a staged parse is evidence until then)."""
+        guard = getattr(_HELD, "guard", None)
+        return guard is not None and guard[0] is self._pool
+
     @staticmethod
     def _lock_publication(conn: Any, key: str) -> None:
         """Take the document's advisory publication lock in *conn*'s
