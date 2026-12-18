@@ -44,8 +44,6 @@ DEFAULT_MEMORY_CFG: dict[str, Any] = {
         "use_llm": True,
         "min_user_chars": 24,
         "every_n_turns": 1,
-        "skip_adapter_if_auto_stored": True,
-        "skip_llm_if_auto_stored": True,
         "skip_llm_in_demo": True,
     },
     # ── Memory V2 cognitive engine (bi-temporal beliefs + tiers + PPR) ──
@@ -177,8 +175,6 @@ def _read_store_overlay() -> dict[str, Any]:
             "use_llm",
             "min_user_chars",
             "every_n_turns",
-            "skip_adapter_if_auto_stored",
-            "skip_llm_if_auto_stored",
             "skip_llm_in_demo",
         ):
             val = store.get(f"memory.consolidation.{sub}")
@@ -251,7 +247,6 @@ def _coerce(cfg: dict[str, Any]) -> dict[str, Any]:
         for bk in (
             "enabled",
             "use_llm",
-            "skip_adapter_if_auto_stored",
             "skip_llm_in_demo",
         ):
             if bk in c2:

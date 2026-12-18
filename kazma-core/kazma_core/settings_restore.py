@@ -830,8 +830,9 @@ class _Planner:
         if kind == LEARNED and _present(current):
             plan.kept_learned.append(key)
             return
-        if _present(current) and any(
-            entry.key == base and any(same_value(value, old) for old in entry.old)
+        if any(
+            entry.key == base and (entry.removed or _present(current))
+            and any(same_value(value, old) for old in entry.old)
             for entry in RETIRED_DEFAULTS
         ):
             plan.kept_retired.append(key)

@@ -67,6 +67,14 @@ class RetiredDefault:
 
 RETIRED_DEFAULTS: tuple[RetiredDefault, ...] = (
     RetiredDefault(
+        key="memory.consolidation.skip_adapter_if_auto_stored", removed=True, old=(True,), since="2026-12-18",
+        why="the V2 worker uses consolidation settings and its own extraction policy",
+    ),
+    RetiredDefault(
+        key="memory.consolidation.skip_llm_if_auto_stored", removed=True, old=(True,), since="2026-12-18",
+        why="the V2 worker uses consolidation settings and its own extraction policy",
+    ),
+    RetiredDefault(
         key="mcp.servers",
         old=([
             {
