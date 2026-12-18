@@ -773,9 +773,9 @@ def test_negative_control_without_the_purge_the_crawl_stays(fixture, monkeypatch
     store = _library_store(tmp_path, monkeypatch)
     store.create_library('docs', 'Docs')
     _lifecycle_on(store, monkeypatch)
-    monkeypatch.setattr(knowledge_lifecycle, '_forget_finished_crawls', lambda store, library_id: None)
+    monkeypatch.setattr(knowledge_lifecycle, '_forget_finished_crawls', lambda store, library_id, snapshot: None)
     job = _kb_crawl('docs', 'interrupted')
-    knowledge_lifecycle.delete_library('docs')
+    assert knowledge_lifecycle.delete_library('docs')['pending'] == ['crawl_jobs']
     assert crawl_jobs.inspect_jobs(job.job_id) is not None
 
 

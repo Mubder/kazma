@@ -54,6 +54,7 @@ import os
 import re
 import xml.etree.ElementTree as ET
 from collections import deque
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -1961,15 +1962,27 @@ async def _prepare_ingest_site(library_id, seed_url, *, max_pages=None, job_id=N
     # Last of the checks (it starts a resolver child), and before the
     # journal row: a refused seed leaves no job and, its callers creating
     # the library only after this returns, no library.
-    await _admit_public_seed(seed_url)
-    continuing = after is not None
-    if resume and job_id and not continuing:
+    generation = await asyncio.to_thread(store.library_generation, library_id)
+    if resume and job_id:
         previous = await crawl_jobs.call(crawl_jobs.inspect_jobs, job_id, within=await crawl_jobs.call(crawl_jobs.jobs_here))
-        if previous is None:
-            raise AcquisitionError(FetchErrorCode.POLICY, 'Unknown crawl job.')
-        continuing = 'continued_after' in previous
+        if not generation or not previous or previous.get("generation") != generation:
+            raise AcquisitionError(FetchErrorCode.POLICY, 'This library or crawl is no longer available to continue.')
+    await _admit_public_seed(seed_url)
+
+    @contextmanager
+    def claim(library):
+        from kazma_core.stores.knowledge import KnowledgeLibraryClosing
+
+        try:
+            with store.hold_crawl_generation(library) as active:
+                if active != generation:
+                    raise AcquisitionError(FetchErrorCode.POLICY, 'This library or crawl is no longer available to continue.')
+                yield active
+        except KnowledgeLibraryClosing as exc:
+            raise AcquisitionError(FetchErrorCode.POLICY, 'This library or crawl is no longer available to continue.') from exc
+
     job = await crawl_jobs.call(crawl_jobs.start, library_id, seed_url, snapshot, job_id=job_id,
-        resume=resume, after=after, hold_generation=store.hold_crawl_generation if continuing else None,
+        resume=resume, after=after, hold_generation=claim,
         on_cancel=lambda created: created.finish('interrupted'))
     return job, policy, respect, page_cap
 
@@ -2580,12 +2593,14 @@ def _still_the_library(store: Any, library_id: str, generation: str | None) -> b
 async def _crawl_generation(checkpoint, store: Any, library_id: str, saved: dict) -> str | None:
     """The library a crawl is for (``KnowledgeStore.library_generation``):
     the one its journal names -- a Resume works for the library the crawl
-    began in, never one made again under its id since -- or the one there
-    now, recorded for a Resume."""
+    began in, never one made again under its id since. Only the original
+    claim can bind a library the caller created after admission."""
     from kazma_core.web_acquire.crawl_jobs import call
 
-    generation = saved.get("generation") or await call(store.library_generation, library_id)
-    if generation and not saved.get("generation"):
+    if saved.get("generation") or not checkpoint.awaiting_library:
+        return saved.get("generation")
+    generation = await call(store.library_generation, library_id)
+    if generation:
         await call(checkpoint.update, lambda row: row.update(generation=generation))
     return generation
 
@@ -2678,6 +2693,13 @@ async def _ingest_site_impl(
     from kazma_core.web_acquire.crawl_jobs import call
 
     saved = await call(checkpoint.read)
+    store = await call(_knowledge_store)
+    # A new library is created by the caller after seed admission. Bind
+    # that first claim before any discovery, checkpoint or progress yield.
+    generation = await _crawl_generation(checkpoint, store, library_id, saved)
+    if not await call(_still_the_library, store, library_id, generation):
+        yield ProgressUpdate(phase="error", message="the library was deleted; the crawl stopped")
+        return
     page_cap = saved['policy']['max_pages']
     delay_ms = saved['policy']['delay_ms']
     began = datetime.now(UTC)
@@ -2763,7 +2785,6 @@ async def _ingest_site_impl(
     crawl_asker = bound_asker()  # whom the crawl is for: its start's or its resume's scope
 
     index = await call(_knowledge_index)
-    store = await call(_knowledge_store)
     pages, settled = await _crawl_frontier(checkpoint, store, library_id, seed_url, scope_mode,
                                            saved, pages, page_cap)
     result.pages_discovered = len(pages)
@@ -2796,7 +2817,6 @@ async def _ingest_site_impl(
     streak = RefusalStreak(saved.get('refusal_streak'))
     refused = None  # the class of refusal that stopped the crawl, if one did
     feature_off = ""  # why the person's Knowledge stopped the crawl, if it did
-    generation = await _crawl_generation(checkpoint, store, library_id, saved)
     async with _pw_browser_scope():
         for i, url in enumerate(pages):
             if url in settled:

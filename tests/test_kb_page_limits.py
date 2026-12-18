@@ -379,6 +379,71 @@ def test_failed_journal_delete_is_owed_and_retried(site, monkeypatch):
     assert not crawl_jobs.inspect_jobs(old) and not store.removals_owed()
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+def test_failed_purge_after_reuse_keeps_only_the_replacement_crawl(site, journal, monkeypatch, legacy):
+    from types import SimpleNamespace
+
+    from kazma_core.stores import knowledge_index, knowledge_lifecycle
+
+    async def interrupt():
+        async with contextlib.aclosing(ki.ingest_site("docs", DOCS, max_pages=2, scope="domain")) as run:
+            async for update in run:
+                if update.phase == "discover" and update.discovered:
+                    return update.job_id
+        raise AssertionError("no frontier")
+
+    store = site["store"]
+    store.create_library("docs", "Original", seed_url=DOCS)
+    index = SimpleNamespace(store=store, delete_library=store.delete_library)
+    monkeypatch.setattr(knowledge_index, "get_knowledge_index", lambda: index)
+    with _client() as client:
+        old = client.portal.call(interrupt)
+        key = crawl_jobs._job_key(old)
+        row = journal.get(key)
+        assert row["generation"] == store.library_generation("docs")
+        assert len(row["pages"]) == 2 and row["remainder"] and not site["fetched"]
+        if legacy:
+            row.pop("generation")
+            journal.set(key, row, category=crawl_jobs._CATEGORY)
+
+        with monkeypatch.context() as patch:
+            def offline(*args, **kwargs):
+                raise OSError("journal unavailable")
+
+            patch.setattr(crawl_jobs, "forget_library", offline)
+            assert knowledge_lifecycle.delete_library("docs")["pending"] == ["crawl_jobs"]
+        assert old in store.removals_owed("docs")[0]["crawl_jobs"]
+
+        seed = SEED + "new/"
+        store.create_library("docs", "New", seed_url=seed)
+        site["sitemap"] = [seed + str(n) for n in range(5)]
+        fresh = _complete(client, client.post("/api/kb/ingest", json={
+            "library_id": "docs", "url": seed, "mode": "site", "scope": "site", "max_pages": 2}))
+        assert fresh["remainder"] and fresh["generation"] == store.library_generation("docs")
+        assert client.post(f"/api/kb/jobs/{old}/resume").status_code == 409
+        with monkeypatch.context() as patch:
+            # Negative control: a successful no-op cannot acknowledge the debt.
+            patch.setattr(crawl_jobs, "forget_library", lambda *args, **kwargs: 0)
+            result = knowledge_lifecycle.finish_owed_removals(index)
+            assert result["finished"] == 0 and result["owed"] and journal.get(key)
+        assert knowledge_lifecycle.finish_owed_removals(index) == {"finished": 1, "owed": []}
+        assert not journal.get(key) and not journal.get(crawl_jobs._rev_key(old))
+        assert client.post(f"/api/kb/jobs/{old}/resume").status_code == 404
+        assert crawl_jobs.inspect_jobs(fresh["job_id"]) == fresh
+        _complete(client, client.post(f"/api/kb/jobs/{fresh['job_id']}/resume?after=2"))
+        assert len(site["fetched"]) == 4 and all(url.startswith(seed) for url in site["fetched"])
+
+
+def test_a_delete_closes_the_gap_before_recording_jobs(site):
+    store = site["store"]
+    store.create_library("docs", "Original", seed_url=DOCS)
+    with _client() as client:
+        with store.closed_to_documents("docs", store.library_generation("docs")):
+            assert _post(client, 2).status_code == 409
+            assert not crawl_jobs.inspect_jobs() and not site["fetched"]
+        assert _complete(client, _post(client, 2))["generation"] == store.library_generation("docs")
+
+
 def test_repair_cannot_acknowledge_a_purge_before_the_library_is_gone(site):
     from types import SimpleNamespace
 

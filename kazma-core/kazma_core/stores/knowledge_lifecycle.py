@@ -165,6 +165,12 @@ def delete_library(library_id: str) -> dict[str, Any]:
             # delete must tell the Documents platform about is in what it
             # reads, until the rows are gone (KnowledgeStore.closed_to_documents).
             closed.enter_context(store.closed_to_documents(library_id, generation))
+            # Admission checks this closure under its generation hold.
+            # Catch a claim that won between the early check and closure.
+            snapshot: dict[str, float] = {}
+            running = active_for_library(library_id, snapshot)
+            if running:
+                raise KnowledgeLibraryBusy(library_id, running)
             documents = store.library_document_ids(library_id, generation=generation)
             held = store.library_document_ids(library_id, generation=generation, taken_out=True)
         except KnowledgeLibraryGone:
@@ -178,7 +184,7 @@ def delete_library(library_id: str) -> dict[str, Any]:
         # Owed before anything goes: a process that dies part way leaves the
         # rest to the repair pass, never to no one.
         store.owe_removal(library_id, "fetched_pages", generation)
-        store.owe_removal(library_id, "crawl_jobs", generation)
+        store.owe_removal(library_id, "crawl_jobs", generation, crawl_jobs=snapshot)
         # Rows, then vectors (owed there), only while this is still the library read.
         deleted = get_knowledge_index().delete_library(library_id, generation=generation)
     removed = clear_fetched_pages(store, library_id)
@@ -186,10 +192,8 @@ def delete_library(library_id: str) -> dict[str, Any]:
         store.removal_done(library_id, "fetched_pages", generation)
     else:  # owed again: a repair pass that ran meanwhile may have cleared it
         store.owe_removal(library_id, "fetched_pages", generation)
-    crawls = _forget_finished_crawls(store, library_id)
-    if crawls is None:
-        store.owe_removal(library_id, "crawl_jobs", generation)
-    else:
+    crawls = _forget_finished_crawls(store, library_id, snapshot)
+    if crawls is not None:
         store.removal_done(library_id, "crawl_jobs", generation)
     pending = [row["copy"] for row in store.removals_owed(library_id)]
     if pending:
@@ -246,7 +250,7 @@ def finish_owed_removals(index: Any) -> dict[str, Any]:
                 if any(item["generation"] == generation for item in store.library_closures(library_id)):
                     out["owed"].append({key: row[key] for key in ("library_id", "copy", "attempts", "error")})
                     continue
-                done = _forget_finished_crawls(store, library_id) is not None
+                done = _forget_finished_crawls(store, library_id, row.get("crawl_jobs")) is not None
                 error = "" if done else "the crawl journal could not remove them yet"
             elif copy == "vectors":
                 done = index.clear_vectors(library_id)
@@ -270,17 +274,23 @@ def finish_owed_removals(index: Any) -> dict[str, Any]:
     return out
 
 
-def _forget_finished_crawls(store: Any, library_id: str) -> int | None:
+def _forget_finished_crawls(store: Any, library_id: str, snapshot: dict[str, float] | None) -> int | None:
     """The library's finished crawls leave the journal (none can resume a
     deleted library) -- never those of a library made again under its id
     meanwhile, read as the journal changes (``crawl_jobs.forget_library``).
     None leaves a durable removal owed until the journal accepts the purge."""
     from kazma_core.config_availability import _storage_failures
-    from kazma_core.web_acquire.crawl_jobs import forget_library
+    from kazma_core.web_acquire.crawl_jobs import forget_library, library_jobs_remain
     from kazma_core.web_acquire.result import AcquisitionError
 
+    def made_now():
+        return store.library_generation(library_id)
+
     try:
-        return forget_library(library_id, made_now=lambda: store.library_generation(library_id))
+        removed = forget_library(library_id, made_now=made_now, snapshot=snapshot)
+        if library_jobs_remain(library_id, snapshot, made_now):
+            return None
+        return removed
     except (AcquisitionError, *_storage_failures()) as exc:
         logger.warning("[knowledge] library %s deleted, but its finished crawls stay in the "
                        "crawl journal: %s", library_id, type(exc).__name__)

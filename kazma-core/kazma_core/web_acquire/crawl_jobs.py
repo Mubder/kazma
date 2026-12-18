@@ -899,6 +899,8 @@ def start(library, seed, policy, *, job_id=None, resume=False, kind=None, after=
         _evict_for_room(jobs, job_id, row, now)
         if row is None:
             row = _new_row(job_id, library, seed, policy, now, asker=asker, space=space, own_keys=own_keys)
+            if hold_generation is not None and active:
+                row['generation'] = active
             jobs[job_id] = row
         elif (row.get('kind', 'site') in _KB_KINDS):
             _reopen_knowledge_row(row)
@@ -925,11 +927,15 @@ def start(library, seed, policy, *, job_id=None, resume=False, kind=None, after=
         if not started:
             with _ACTIVE_LOCK:
                 _ACTIVE.discard(token)
-    return _CrawlJob(job_id, token, row['created_at'])
+    return _CrawlJob(job_id, token, row['created_at'],
+                     awaiting_library=not resume and hold_generation is not None and not row.get('generation'))
 
 
 class _CrawlJob:
-    def __init__(self, job_id, token, created_at):
+    def __init__(self, job_id, token, created_at, *, awaiting_library):
+        # Only the original claim may bind a library created after admission.
+        # This permission never travels through a restart or resume.
+        self.awaiting_library = awaiting_library
         self.job_id, self.token = job_id, token
         self.created_at = created_at
 
@@ -1474,12 +1480,14 @@ def running_in(space_id):
     return sum(1 for row in _read()[1].values() if _a_running_crawl_of(row, space_id))
 
 
-def active_for_library(library_id):
-    """Ids of this install's running Knowledge crawls of *library_id* (a
-    library delete stops at one, KB-E02)."""
-    return [row['job_id'] for row in _read()[1].values()
-            if row['status'] == 'running' and row['library_id'] == library_id
+def active_for_library(library_id, snapshot=None):
+    """Refuse a delete during a crawl. Under the library closure also
+    capture the jobs to remove, distinguishing later reuse of a job id."""
+    rows = [row for row in _read()[1].values() if row['library_id'] == library_id
             and row.get('kind', 'site') in _KB_KINDS]
+    if snapshot is not None:
+        snapshot.update((row['job_id'], row['created_at']) for row in rows)
+    return [row['job_id'] for row in rows if row['status'] == 'running']
 
 
 def recover():
@@ -1582,7 +1590,25 @@ def forget_space(space):
     return _mutate(change)
 
 
-def forget_library(library_id, *, made_now=None):
+def _library_jobs(jobs, library_id, snapshot):
+    return {key: row for key, row in jobs.items()
+            if row['library_id'] == library_id and row.get('kind', 'site') in _KB_KINDS
+            and (snapshot is None or snapshot.get(key) == row['created_at'])}
+
+
+def library_jobs_remain(library_id, snapshot, made_now):
+    """Read back from storage after purge. An older debt without a
+    snapshot cannot vouch for an unbound job after library id reuse."""
+    if snapshot == {}:
+        return False
+    jobs = _library_jobs(_read()[1], library_id, snapshot)
+    if snapshot is not None:
+        return bool(jobs)
+    now = made_now()
+    return any(not now or row.get('generation') != now for row in jobs.values())
+
+
+def forget_library(library_id, *, made_now=None, snapshot=None):
     """A deleted Knowledge library's finished crawls leave the journal.
 
     Nothing can resume them (the resume route refuses a library that is
@@ -1590,22 +1616,17 @@ def forget_library(library_id, *, made_now=None):
     library the owner had deleted (live 2026-11-05). A running crawl is
     never removed: the delete refuses while one runs. Returns how many.
 
-    *made_now*: which library of this id exists now (its generation, None:
-    none), read here under the journal's lock. A crawl of the library made
-    again under the id since -- the generation it recorded -- stays, and
-    so does one that recorded none while a library exists: a late delete
-    took the new library's crawls (recheck 2, X1). Without it, none is
-    taken to exist."""
+    A deletion snapshot identifies even unbound legacy jobs. Without
+    one, protect unbound jobs while a library exists (monitor and older
+    removal obligations). Always protect the current generation."""
     def change(jobs):
         now = made_now() if made_now is not None else None
-        if any(row['library_id'] == library_id and row.get('kind', 'site') in _KB_KINDS
-               and row['status'] == 'running' and (now is None or row.get('generation') not in (None, now))
-               for row in jobs.values()):
+        candidates = _library_jobs(jobs, library_id, snapshot)
+        gone = [key for key, row in candidates.items()
+                if now is None or (row.get('generation') != now
+                                   and (snapshot is not None or row.get('generation')))]
+        if any(jobs[key]['status'] == 'running' for key in gone):
             raise CrawlLibraryBusy(library_id)
-        gone = [key for key, row in jobs.items()
-                if row['library_id'] == library_id and row['status'] in _TERMINAL
-                and row.get('kind', 'site') in _KB_KINDS
-                and (now is None or row.get('generation') not in (None, now))]
         for key in gone:
             del jobs[key]
         return len(gone)

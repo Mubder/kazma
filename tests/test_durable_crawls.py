@@ -183,6 +183,7 @@ async def test_public_crawl_resume_skips_completed_and_ambiguous_pages_and_reset
     class _Library:  # the Knowledge store: the library exists and has room
         def library_exists(self, library_id): return True
         def library_generation(self, library_id): return 'made-once'
+        def hold_crawl_generation(self, library_id): return contextlib.nullcontext(self.library_generation(library_id))
         @contextlib.contextmanager
         def copies(self, library_id):  # the copies lock, the library there now
             from kazma_core.stores.knowledge import CopiesHeld

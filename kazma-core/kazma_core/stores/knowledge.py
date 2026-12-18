@@ -443,6 +443,7 @@ CREATE TABLE IF NOT EXISTS knowledge_removals_due (
     copy        TEXT NOT NULL,
     generation  TEXT NOT NULL DEFAULT '',
     since       TEXT NOT NULL,
+    crawl_jobs  TEXT,
     attempts    INTEGER NOT NULL DEFAULT 0,
     error       TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (library_id, copy)
@@ -1071,6 +1072,7 @@ class KnowledgeStore:
                 ("revisit_credit", "REAL NOT NULL DEFAULT 0"),
             ),
         )
+        add_missing_columns(conn, "knowledge_removals_due", (("crawl_jobs", "TEXT"),))
         conn.execute("CREATE INDEX IF NOT EXISTS idx_kl_tenant ON knowledge_libraries(tenant_id)")
 
     @staticmethod
@@ -1377,7 +1379,7 @@ class KnowledgeStore:
 
     @contextmanager
     def hold_crawl_generation(self, library_id: str) -> Iterator[str | None]:
-        """Serialize a continuation claim with archive, deletion and recreation.
+        """Serialize a crawl claim with archive, deletion and recreation.
 
         Only a local journal claim runs inside this SQLite write reservation.
         No resolver, fetch, or callback into the library runs under the hold.
@@ -1386,7 +1388,10 @@ class KnowledgeStore:
             conn = self._get_conn()
             conn.execute("BEGIN IMMEDIATE")
             try:
-                yield self._active_generation(conn, library_id)
+                generation = self._active_generation(conn, library_id)
+                if generation:
+                    self._refuse_if_closed(conn, library_id, generation)
+                yield generation
             finally:
                 self._rollback_or_discard(conn)
 
@@ -1508,7 +1513,8 @@ class KnowledgeStore:
 
     # ── copies a delete still owes the removal of (REMOVAL_COPIES) ──────
 
-    def owe_removal(self, library_id: str, copy: str, generation: str) -> None:
+    def owe_removal(self, library_id: str, copy: str, generation: str, *,
+                    crawl_jobs: dict[str, float] | None = None) -> None:
         """Record, before anything is removed, that *copy* of the library
         made at *generation* must go. Kept until :meth:`removal_done` names
         that generation. A removal already owed for the same generation
@@ -1517,17 +1523,21 @@ class KnowledgeStore:
         is the same collection or folder -- and starts its own count."""
         if copy not in REMOVAL_COPIES:
             raise ValueError(f"unknown copy {copy!r}")
+        # The snapshot contains job ids and creation times only. A delayed
+        # delete cannot replace a newer generation's snapshot after id reuse.
+        snapshot = json.dumps(crawl_jobs) if crawl_jobs is not None else None
         with self._lock:  # autocommit: the statement is its own transaction
             # Every SET expression reads the row as it was before the update.
             self._get_conn().execute(
-                """INSERT INTO knowledge_removals_due (library_id, copy, generation, since)
-                   VALUES (?, ?, ?, ?)
+                """INSERT INTO knowledge_removals_due (library_id, copy, generation, since, crawl_jobs)
+                   SELECT ?, ?, ?, ?, ? WHERE ? IS NULL OR EXISTS (
+                       SELECT 1 FROM knowledge_libraries WHERE id = ? AND created_at = ?)
                    ON CONFLICT(library_id, copy) DO UPDATE SET
                      since = CASE WHEN generation = excluded.generation THEN since ELSE excluded.since END,
                      attempts = CASE WHEN generation = excluded.generation THEN attempts ELSE 0 END,
                      error = CASE WHEN generation = excluded.generation THEN error ELSE '' END,
-                     generation = excluded.generation""",
-                (library_id, copy, str(generation), _now_iso()),
+                     crawl_jobs = excluded.crawl_jobs, generation = excluded.generation""",
+                (library_id, copy, str(generation), _now_iso(), snapshot, snapshot, library_id, generation),
             )
 
     def removal_done(self, library_id: str, copy: str, generation: str) -> None:
@@ -1558,12 +1568,13 @@ class KnowledgeStore:
         """The removals still owed (of one library, or of all), oldest first:
         ``library_id``, ``copy``, ``generation``, ``since``, ``attempts`` and
         the last ``error``."""
-        sql = ("SELECT library_id, copy, generation, since, attempts, error FROM knowledge_removals_due"
+        sql = ("SELECT library_id, copy, generation, since, attempts, error, crawl_jobs FROM knowledge_removals_due"
                + (" WHERE library_id = ?" if library_id is not None else "") + " ORDER BY since, library_id, copy")
         with self._lock:
             rows = self._get_conn().execute(sql, (library_id,) if library_id is not None else ()).fetchall()
         return [{"library_id": str(r[0]), "copy": str(r[1]), "generation": str(r[2]), "since": str(r[3]),
-                 "attempts": int(r[4]), "error": str(r[5] or "")} for r in rows]
+                 "attempts": int(r[4]), "error": str(r[5] or ""),
+                 **({"crawl_jobs": json.loads(r[6])} if r[6] is not None else {})} for r in rows]
 
     def get_library(self, library_id: str) -> dict[str, Any] | None:
         """The library *library_id* names, or None when there is none the
