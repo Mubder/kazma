@@ -362,11 +362,15 @@ def _guard_view() -> dict[str, Any] | None:
 
 def outside_status(*, fresh: bool = False) -> dict[str, Any]:
     """What Settings -> Alerts shows: paired or not, the guard's view, the
-    observer's (``fresh`` skips the minute's cache). Blocking (files, a
+    observer's (``fresh`` skips the minute's cache). Not paired,
+    ``pairing_unreadable`` says whether a pairing file is there that cannot
+    be used (the guard refuses it too): the Dashboard names Kazma Watch
+    unread then, as Help does (:func:`held_summary`). Blocking (files, a
     signed request)."""
     pairing = _read_pairing()
     if pairing is None:
         return {"paired": False, "guard": _guard_view(), "observer": None,
+                "pairing_unreadable": _pairing_path().exists(),
                 "pair_command": "kazma observer pair"}
     return {
         "paired": True,

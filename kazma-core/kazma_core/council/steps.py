@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 
 #: A message whose seat's turn is taken. A cut one is not.
 SETTLED = ("done", "failed", "refused")
-#: The most rounds any council runs, limit or not; the cap is the real bound.
+#: The most rounds any council runs, even without a spending limit.
 ROUND_CEILING = 20
 _ROUND_KINDS = ("full", "short")
 

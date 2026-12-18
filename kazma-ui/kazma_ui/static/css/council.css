@@ -305,8 +305,8 @@
 .cn .fallt th, .cn .fallt td { border-bottom: 1px solid var(--border-subtle); padding: 7px 0; }
 .cn .fallt tbody th { width: 220px; font-weight: 400; text-align: start; }
 .cn .fallt tbody th .tile { margin-inline-end: 10px; }
-.cn .fallt td:nth-child(3) { width: 84px; text-align: end; color: var(--text-primary); }
-.cn .fallt td:nth-child(4) { width: 150px; text-align: end; color: var(--text-muted); font-size: 0.89rem; }
+.cn .fallt td:nth-last-child(2) { width: 84px; text-align: end; color: var(--text-primary); }
+.cn .fallt td:last-child { width: 150px; text-align: end; color: var(--text-muted); font-size: 0.89rem; }
 .cn .fallt thead th { font-size: 0.89rem; color: var(--text-muted); font-weight: 400; text-align: end; } .cn .fallt thead th:nth-child(2) { color: var(--text-primary); font-weight: 600; }
 .cn .fallt .track { border-inline-end: 2px solid var(--text-secondary); }
 .cn .fall { display: block; height: 14px; background: var(--accent); border-radius: 2px; min-width: 2px; } .cn .fall.none-yet { min-width: 0; }
@@ -341,11 +341,14 @@
 .cn .sec-head { display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; align-items: center; } .cn .sec-head .big-label { margin: 0; }
 .cn .makers { columns: 3 220px; column-gap: 28px; margin-top: 14px; }
 .cn .maker-g { border: 0; break-inside: avoid; margin: 0 0 14px; padding: 0; min-width: 0; } .cn .maker-g legend { font-size: 0.89rem; color: var(--text-muted); padding-bottom: 3px; }
-.cn .opt { display: grid; grid-template-columns: 17px 26px minmax(0, 1fr) auto; gap: 8px; align-items: center; min-height: 38px; border-top: 1px solid var(--border-subtle); cursor: pointer; }
+.cn .opt { display: grid; grid-template-columns: 20px 26px minmax(0, 1fr) auto; gap: 2px 8px; align-items: center; min-height: 38px; padding-block: 4px; border-top: 1px solid var(--border-subtle); cursor: pointer; }
 .cn .opt:hover { background: var(--tint-strong); } .cn .opt .tile { width: 26px; height: 28px; font-size: 0.89rem; }
 .cn .opt .nm { font-weight: 400; overflow-wrap: anywhere; } .cn .opt.is-on .nm { font-weight: 600; } .cn .opt-c { font-size: 0.89rem; color: var(--text-secondary); white-space: nowrap; }
+/* A reason (not served here, unavailable, cost unknown) is a sentence: it takes its own line under the
+   name, and the name keeps the row's width (a long reason squeezed the name to one letter a line). */
+.cn .opt.has-why .opt-n, .cn .opt-c.is-why { grid-column: 3 / -1; } .cn .opt-c.is-why { white-space: normal; line-height: 1.4; }
 .cn .opt.is-off { opacity: 0.55; cursor: not-allowed; }
-.cn .opt input[type="checkbox"], .cn .chk input { accent-color: var(--accent); width: 17px; height: 17px; flex: none; margin: 0; }
+.cn .opt input[type="checkbox"] { margin: 0; } /* the look is Kazma's checkbox: .kz-checks in kazma.css */
 .cn .nokey { font-size: 0.93rem; color: var(--text-muted); line-height: 1.6; border-top: 1px solid var(--border-subtle); padding-top: 8px; }
 .cn .opt-row { display: flex; gap: 14px; padding: 14px 0; border-top: 1px solid var(--line); } .cn .opt-row .toggle { margin-top: 2px; flex: none; }
 .cn .opt-row textarea { margin: 10px 0; } .cn .opt-row p { line-height: 1.5; }
@@ -411,7 +414,7 @@
   .cn .room { grid-template-columns: minmax(0, 1fr); }
   .cn .room-line, [dir="rtl"] .cn .room-line { height: 12px; margin: 6px 0 12px; transform: none; background: conic-gradient(from 135deg at 50% 0, var(--vs) 90deg, transparent 0) 8px 100% / 16px 8px repeat-x, conic-gradient(from 315deg at 50% 100%, var(--for) 90deg, transparent 0) 0 0 / 16px 8px repeat-x; }
   .cn .work { position: absolute; inset: 0; width: auto; border: 0; z-index: 20; } .cn .work-top { justify-content: space-between; padding: 2px 6px; } .cn .work-in { padding: 14px 14px 24px; }
-  .cn .costs { padding: 16px 14px; } .cn .fallt tbody th { width: 134px; } .cn .fallt tbody th .tile { width: 24px; height: 26px; font-size: 0.86rem; margin-inline-end: 7px; } .cn .fallt .nm { font-size: 0.93rem; font-weight: 400; } .cn .fallt td:nth-child(3) { width: 62px; } .cn .keep-sw { width: 24px; margin-inline-end: 7px; }
+  .cn .costs { padding: 16px 14px; } .cn .fallt tbody th { width: 134px; } .cn .fallt tbody th .tile { width: 24px; height: 26px; font-size: 0.86rem; margin-inline-end: 7px; } .cn .fallt .nm { font-size: 0.93rem; font-weight: 400; } .cn .fallt td:nth-last-child(2) { width: 62px; } .cn .keep-sw { width: 24px; margin-inline-end: 7px; }
   .cn .cap-way { grid-template-columns: minmax(0, 1fr); } .cn .cap-act { grid-column: 1; grid-row: auto; margin-top: 8px; flex-wrap: wrap; } .cn .cap-act .btn { flex: 1; min-height: 44px; } .cn .capped { padding: 14px; }
   .cn .result { padding: 16px 14px 32px; }
   .cn .new textarea#cn-subject { min-height: 180px; } .cn .new-side > .btn-lg { display: none; }

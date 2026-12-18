@@ -481,6 +481,14 @@ pytest tests/test_static_gates.py  # بوابات الفئات وحدها
 - **الموقع:** [kazma.ai](https://kazma.ai/ar/)
 - **التجارب والشراكات:** [admin@kazma.ai](mailto:admin@kazma.ai)
 
+## شكر
+
+أشخاص من خارج الفريق حسّنوا كاظمه:
+
+- [Ali Zulfiqar](https://github.com/codewithfourtix): صارت مراجعة نقاط الحفظ في المحرّر تُبقي
+  الأسطر التي تبدأ بـ `--` أو `++` حين تقسّم تغييرًا وتستعيد جزءًا منه
+  ([#281](https://github.com/KazmaAI/kazma/pull/281)).
+
 ## الترخيص
 
 تصدر كاظمه بموجب [رخصة MIT](LICENSE).
