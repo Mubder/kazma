@@ -6601,11 +6601,12 @@ canvas { display: block; border-radius: 4px; }
   }
 }
 
-/* Code Blocks */
+/* Code Blocks. The top band holds the language and the copy button, so no
+   line of code runs under the button (the block is LTR on every page). */
 .code-block {
   position: relative;
   padding: 12px 16px;
-  padding-top: 24px;
+  padding-top: 36px;
   background: var(--surface-sunken);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -6616,9 +6617,22 @@ canvas { display: block; border-radius: 4px; }
   margin: 8px 0;
 }
 .code-block code { font-family: var(--font-mono); }
+/* The whole text in view, no sideways scroll (owner, 2026-12-18): a long
+   line wraps where it must and keeps its newlines and indentation. Visual
+   only: a copy takes the code's own text (static/js/copy_text.js). */
+.code-block,
+.code-block code,
+.message-text pre,
+.message-text pre code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* In a message the bubble's pre padding (14px) left the button over the
+   first line's end: the band holds it there too. */
+.message-text pre.code-block { padding-top: 36px; }
 .code-lang {
   position: absolute;
-  top: 4px;
+  top: 9px;
   left: 12px;
   font-size: 0.65rem;
   color: var(--text-muted);
@@ -6627,19 +6641,24 @@ canvas { display: block; border-radius: 4px; }
 }
 .copy-btn {
   position: absolute;
-  top: 4px;
+  top: 6px;
   right: 8px;
+  box-sizing: border-box;
+  height: 24px;
+  min-width: 30px;
+  line-height: 1;
   background: var(--tint-strong);
   border: 1px solid var(--border-subtle);
   color: var(--text-muted);
   cursor: pointer;
-  padding: 2px 8px;
+  padding: 0 8px;
   border-radius: 3px;
-  font-size: 0.7rem;
+  font-size: 0.8rem;
   transition: all 0.15s;
 }
 .copy-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
 .copy-btn.copied { color: var(--success); border-color: var(--success-border); }
+.copy-btn.copy-failed { color: var(--danger); border-color: var(--danger-border); }
 .inline-code {
   padding: 1px 4px;
   background: var(--tint-strong);
@@ -9690,6 +9709,12 @@ html[data-person-colours="on"] .message-assistant > .message-content > .message-
 .shell-dialog dd small { display:block; color:var(--text-secondary); margin-block-start:4px; }
 .shell-dialog #sidebar-build { display:grid; gap:5px; margin-block-start:12px; }
 .shell-dialog.chat-detail-panel { inset-block:0; inset-inline:auto 0; height:100dvh; max-height:none; margin:0; border-radius:0; }
+/* Copy by hand (static/js/copy_text.js): the browser refused to copy, so the
+   whole text is shown selected, with what to press. */
+.shell-dialog.copy-manual { width:min(560px,calc(100vw - 24px)); }
+.copy-manual-hint { margin:12px 0; color:var(--text-secondary); font-size:.9rem; line-height:1.5; }
+.copy-manual-text { display:block; width:100%; box-sizing:border-box; min-height:6rem; max-height:50vh; resize:vertical;
+  font-family:var(--font-mono); font-size:.85rem; white-space:pre-wrap; overflow-wrap:anywhere; }
 @media(max-width:820px) {
   .app-layout .page-header.shell-header { padding-inline:4px; gap:0; }
   .shell-header .header-collapse, .shell-header .header-search-text, .shell-header .header-search-kbd { display:none; }

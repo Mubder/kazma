@@ -2367,9 +2367,18 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "نُسخ إلى الحافظة",
         "en": "Copied to clipboard",
     },
-    "common.ui.copy_failed": {
-        "ar": "فشل النسخ",
-        "en": "Failed to copy",
+    # Copying text (static/js/copy_text.js, window.kazmaCopyText): what a copy
+    # button says, and the dialog shown when the browser refuses to copy.
+    "common.copy.copied": {"en": "Copied", "ar": "تم النسخ"},
+    "common.copy.not_copied": {"en": "Not copied", "ar": "لم يُنسخ"},
+    "common.copy.failed": {"en": "Could not copy", "ar": "تعذّر النسخ"},
+    "common.copy.code": {"en": "Copy code", "ar": "نسخ الشيفرة"},
+    "common.copy.manual_title": {"en": "Copy this text", "ar": "انسخ هذا النص"},
+    "common.copy.manual_hint": {
+        "en": "This browser did not allow copying. The text is selected: press Ctrl+C (⌘C on a Mac), "
+              "or on a phone press and hold it, then choose Copy.",
+        "ar": "لم يسمح هذا المتصفح بالنسخ. النص محدّد: اضغط Ctrl+C (أو ⌘C على Mac)، "
+              "أو على الهاتف المس النص مطولًا ثم اختر «نسخ».",
     },
     "common.ui.messages_count.zero": {
         "ar": "لا رسائل",

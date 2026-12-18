@@ -386,3 +386,16 @@ def test_a_phone_keeps_the_finger_sized_buttons(harness: Harness, lang: str) -> 
             browser.close()
     assert sizes, "no message buttons on the phone"
     assert all(w >= 44 and h >= 44 for w, h in sizes), sizes
+
+
+# The code block's copy button and its wrapped text (2026-12-18), English and
+# Arabic: each path of the one copy helper, the old call's control, and no
+# sideways scroll at desktop and phone widths. Its cases are in their own
+# module, run here with this file's browser job and its harness.
+from tests.e2e._copy_browser_cases import (  # noqa: E402,F401
+    test_a_refused_clipboard_still_copies,
+    test_both_refused_shows_the_text_selected,
+    test_control_the_old_direct_call_does_not_copy,
+    test_the_code_block_copies_its_exact_text,
+    test_the_whole_code_is_in_view_without_a_sideways_scroll,
+)

@@ -166,12 +166,8 @@
             },
 
             async copy() {
-                try {
-                    await navigator.clipboard.writeText(this.sendText);
-                    if (window.showToast) window.showToast(say('chat_links.copied', 'Copied'), 'success', 2000);
-                } catch (e) {
-                    if (window.showToast) window.showToast(say('chat_links.copy_failed', 'Could not copy. Select the text instead.'), 'warning', 4000);
-                }
+                // Not copied: copy_text.js shows the text selected to copy by hand.
+                await window.kazmaCopyText(this.sendText, { copied: say('chat_links.copied', 'Copied') });
             },
 
             async unlink(link) {

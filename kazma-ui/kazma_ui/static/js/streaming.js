@@ -486,9 +486,13 @@ var KazmaStream = (function() {
     function codeBlock(lang, code) {
       var escaped = esc(code);
       var langLabel = lang ? '<span class="code-lang">' + esc(lang) + '</span>' : '';
+      // The button's name is the catalog's; its glyph is marked for a moment
+      // with the outcome (copy_text.js, data-copy-mark).
+      var copyName = esc(typeof window.kazmaT === 'function' ? window.kazmaT('common.copy.code', 'Copy code') : 'Copy code');
       return '<pre class="code-block">' + langLabel +
         '<code>' + escaped + '</code>' +
-        '<button class="copy-btn" onclick="KazmaStream.copyCode(this)" title="Copy">\u2398</button></pre>';
+        '<button type="button" class="copy-btn" data-copy-mark onclick="KazmaStream.copyCode(this)" title="' +
+        copyName + '" aria-label="' + copyName + '">\u2398</button></pre>';
     }
 
     function isTableAlignRow(line) {
@@ -913,14 +917,10 @@ var KazmaStream = (function() {
     if (!pre) return;
     var code = pre.querySelector('code');
     if (!code) return;
-    var text = code.textContent;
-    navigator.clipboard.writeText(text).then(function() {
-      btn.textContent = '\u2713';
-      btn.classList.add('copied');
-      setTimeout(function() { btn.textContent = '\u2398'; btn.classList.remove('copied'); }, 2000);
-    }).catch(function() {
-      btn.textContent = '\u2717';
-    });
+    // The code's own text: the box wraps long lines for the eye only.
+    // copy_text.js tries the clipboard, then the copy command, then shows
+    // the text selected; the button shows the outcome and comes back.
+    window.kazmaCopyText(code.textContent, { button: btn });
   }
 
   // ── Typing indicator ─────────────────────────────────

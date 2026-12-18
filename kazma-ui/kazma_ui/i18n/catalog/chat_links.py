@@ -57,10 +57,6 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     },
     "chat_links.copy": {"en": "Copy", "ar": "نسخ"},
     "chat_links.copied": {"en": "Copied", "ar": "نُسخ"},
-    "chat_links.copy_failed": {
-        "en": "Could not copy. Select the text instead.",
-        "ar": "تعذّر النسخ. حدّد النص بدلًا من ذلك.",
-    },
     "chat_links.open_bot": {"en": "Open the bot", "ar": "افتح البوت"},
     "chat_links.err_spaces_off": {
         "en": "Chat apps are linked once Spaces is on for this install.",
