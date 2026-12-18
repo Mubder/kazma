@@ -67,8 +67,9 @@ def _shared_dir() -> Path:
 
 
 def _sniff(head: bytes) -> str:
-    """The file's type from its first bytes -- never from its name: the
-    image tool names every file ``.png`` whatever its backend returned."""
+    """The file's type from its first bytes -- never from its name: a
+    file's name says what someone called it (the image tool named every
+    file ``.png`` whatever its backend returned, until 2026-12-18)."""
     for prefix, mime in _SIGNATURES:
         if head.startswith(prefix):
             return mime

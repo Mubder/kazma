@@ -254,3 +254,107 @@ class TestGenerateImageFileCreation:
         files = list(temp_image_dir.glob("*.png"))
         assert len(files) == 2
         assert files[0].name != files[1].name
+
+
+# ═══════════════════════════════════════════════════════════════════
+# What the backend made, read from its bytes (2026-12-18)
+# ═══════════════════════════════════════════════════════════════════
+#
+# Live: asked for 1024x1024, pollinations answered a 768x768 JPEG; the tool
+# said "Dimensions: 1024x1024" and saved it as ``.png``. The answer now says
+# the format and size the picture's own header holds, and the file is saved
+# under that format's extension.
+
+
+def _jpeg(width: int, height: int) -> bytes:
+    """A small JPEG's header: start, a JFIF segment, a baseline frame of
+    *width* x *height*, end. Enough for a reader of the frame header."""
+    jfif = b"\xff\xe0" + (16).to_bytes(2, "big") + b"JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
+    frame = (b"\xff\xc0" + (17).to_bytes(2, "big") + b"\x08" + height.to_bytes(2, "big")
+             + width.to_bytes(2, "big") + b"\x03\x01\x22\x00\x02\x11\x01\x03\x11\x01")
+    return b"\xff\xd8" + jfif + frame + b"\xff\xd9"
+
+
+def _png(width: int, height: int) -> bytes:
+    return (b"\x89PNG\r\n\x1a\n" + (13).to_bytes(4, "big") + b"IHDR" + width.to_bytes(4, "big")
+            + height.to_bytes(4, "big") + b"\x08\x02\x00\x00\x00" + b"\x00" * 4)
+
+
+class _StubBackend:
+    """A provider that makes what it makes, whatever it was asked for."""
+
+    name = "pollinations"
+
+    def __init__(self, picture: bytes) -> None:
+        self.picture = picture
+        self.asked: list[tuple[int, int]] = []
+
+    async def generate(self, prompt, width, height):
+        self.asked.append((width, height))
+        return self.picture
+
+
+@pytest.fixture
+def stub_backend(monkeypatch, temp_image_dir):
+    from kazma_core.tools.image_backends import router
+
+    def install(picture: bytes) -> _StubBackend:
+        backend = _StubBackend(picture)
+        monkeypatch.setattr(router, "get_backend", lambda provider: backend)
+        return backend
+
+    return install
+
+
+@pytest.mark.asyncio
+async def test_a_smaller_jpeg_is_reported_and_saved_as_what_it_is(stub_backend, temp_image_dir):
+    backend = stub_backend(_jpeg(768, 512))
+    result = await generate_image("a harbour at dusk", width=1024, height=1024)
+    assert backend.asked == [(1024, 1024)]
+    assert "Format:      JPEG" in result
+    assert "Dimensions:  768x512 (asked 1024x1024)" in result
+    assert "1024x1024\n" not in result
+    saved = list(temp_image_dir.glob("*"))
+    assert [p.suffix for p in saved] == [".jpg"], saved
+    assert saved[0].read_bytes() == _jpeg(768, 512)
+    assert str(saved[0]) in result
+
+
+@pytest.mark.asyncio
+async def test_a_png_of_the_asked_size_says_so_plainly(stub_backend, temp_image_dir):
+    stub_backend(_png(512, 256))
+    result = await generate_image("a banner", width=512, height=256)
+    assert "Format:      PNG" in result and "Dimensions:  512x256\n" in result
+    assert [p.suffix for p in temp_image_dir.glob("*")] == [".png"]
+
+
+@pytest.mark.asyncio
+async def test_bytes_that_are_no_picture_are_not_saved_as_one(stub_backend, temp_image_dir):
+    stub_backend(b"<html><body>rate limited</body></html>")
+    result = await generate_image("a harbour at dusk", width=512, height=512)
+    assert result.startswith("Error:") and "not a picture" in result
+    assert not temp_image_dir.exists() or list(temp_image_dir.glob("*")) == []
+
+
+@pytest.mark.parametrize("data, facts", [
+    (_jpeg(768, 768), ("jpeg", (768, 768))),
+    (_png(1024, 1536), ("png", (1024, 1536))),
+    (b"GIF89a" + (300).to_bytes(2, "little") + (200).to_bytes(2, "little") + b"\x00" * 8, ("gif", (300, 200))),
+    (b"RIFF\x00\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00\x00\x00\x00\x00" + (639).to_bytes(3, "little")
+     + (479).to_bytes(3, "little"), ("webp", (640, 480))),
+    (b"\x89PNG\r\n\x1a\n" + b"\x00" * 64, ("png", None)),  # a header that does not say
+    (b"\xff\xd8\xff\xe0" + b"\x00" * 64, ("jpeg", None)),
+    (b"%PDF-1.7", None),
+])
+def test_picture_facts_reads_each_format_from_its_header(data, facts):
+    from kazma_core.tools.image_gen import picture_facts
+
+    assert picture_facts(data) == facts
+
+
+def test_control_the_asked_size_is_not_the_measured_one():
+    """Negative control: the request the live bug reported is not what the
+    picture's header holds."""
+    from kazma_core.tools.image_gen import picture_facts
+
+    assert picture_facts(_jpeg(768, 768))[1] != (1024, 1024)

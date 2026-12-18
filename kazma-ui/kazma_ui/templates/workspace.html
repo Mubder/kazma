@@ -1434,6 +1434,14 @@ function workspaceApp() {
       } catch (e) { /* non-fatal */ }
     },
 
+    // The GitHub sign-in guide, opened by the browser itself: the address
+    // names the tab's space, which no header can (space_scope.js); unchanged
+    // where the page names none.
+    githubSetupUrl() {
+      const url = '/api/github/oauth/setup';
+      return typeof window.kazmaSpaceUrl === 'function' ? window.kazmaSpaceUrl(url) : url;
+    },
+
     async connectGitHub() {
       // Check OAuth App config first so we don't open a raw error tab.
       try {
@@ -1449,7 +1457,7 @@ function workspaceApp() {
             })
           : confirm(t('workspace.oauth_missing_native'));
         if (useSetup) {
-          window.location.assign('/api/github/oauth/setup');
+          window.location.assign(this.githubSetupUrl());
         } else if (this.showPatModal !== undefined) {
           this.showPatModal = true;
         }
@@ -1466,7 +1474,7 @@ function workspaceApp() {
         });
         if (data.ok) return;  // on the way to GitHub
         if (data.code === 'not_configured') {
-          window.location.assign('/api/github/oauth/setup');
+          window.location.assign(this.githubSetupUrl());
           return;
         }
         KazmaStream.toast(window.kazmaSignInProblem(data, t('workspace.toast_gh_conn_failed')), 'error', 6000);

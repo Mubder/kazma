@@ -144,6 +144,28 @@
     return number(n, { notation: 'compact', maximumFractionDigits: 1 });
   }
 
+  /* A file's size in the page's language: "1.2 MB" in English, and in
+   * Arabic the locale's own unit word after the number, "1.2 ميغابايت"
+   * (Latin digits), so the line reads right to left whole -- a Latin "MB"
+   * beside Arabic text flipped around its number. Kilo is 1024, as a file
+   * manager counts. */
+  var SIZE_UNITS = ['byte', 'kilobyte', 'megabyte', 'gigabyte', 'terabyte'];
+  var SIZE_SYMBOLS = ['B', 'KB', 'MB', 'GB', 'TB'];
+  function fileSize(bytes) {
+    var n = Math.max(0, Number(bytes) || 0);
+    var i = 0;
+    while (n >= 1024 && i < SIZE_UNITS.length - 1) { n /= 1024; i += 1; }
+    var digits = i === 0 || n >= 10 ? 0 : 1;
+    if (lang() === 'ar') {
+      try {
+        return new Intl.NumberFormat(locale(), {
+          style: 'unit', unit: SIZE_UNITS[i], unitDisplay: 'long', maximumFractionDigits: digits,
+        }).format(n);
+      } catch (e) { /* an engine without unit formatting: the symbol */ }
+    }
+    return number(n, { maximumFractionDigits: digits }) + ' ' + SIZE_SYMBOLS[i];
+  }
+
   /* CLDR plural category, the rule i18n.t_plural uses: six forms in Arabic
    * (zero, one, two, few 3-10, many 11-99, other), one/other elsewhere. */
   function pluralCategory(n) {
@@ -179,6 +201,7 @@
     relative: relative,
     number: number,
     compact: compact,
+    fileSize: fileSize,
     pluralCategory: pluralCategory,
     count: count,
   };

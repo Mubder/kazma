@@ -5,7 +5,8 @@ Provides:
   ``kazma-data/attachments/``, and return a descriptor the chat client
   attaches to the next ``/api/chat/stream`` turn.
   GET /api/chat/files/{id} — a file the agent shared into a web chat
-  (``kazma_core.chat_files``), for the owner of that chat only.
+  (``kazma_core.chat_files``), for the owner of that chat only;
+  ``?download=1`` as an attachment, ``?info=1`` its name and size.
 
 The returned descriptor mirrors the :class:`~kazma_gateway.gateway.Attachment`
 shape so the SSE handler and the gateway path both consume the same fields.
@@ -18,7 +19,7 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 
 from kazma_ui.chat_attachments import MAX_UPLOAD_BYTES, store_uploaded_attachment
 from kazma_ui.rate_limit import rate_limit
@@ -130,12 +131,16 @@ _SHARED_FILE_HEADERS = {
 
 
 @router.get("/files/{file_id}")
-async def shared_file(file_id: str) -> Response:
-    """A file the agent shared into a web chat, for that chat's owner.
+async def shared_file(file_id: str, download: bool = False, info: bool = False) -> Response:
+    """A file the agent shared into a web chat, for whoever may read that chat.
 
-    Raster images are shown in the page; anything else is a download. An id
-    that is unknown, malformed, or belongs to another tenant's chat is the
-    same 404.
+    Raster images are shown in the page; anything else is a download.
+    ``?download=1`` is the chat's Download button: any file, a picture too,
+    as an attachment under its stored name (a phone saves it; the HTML
+    ``download`` attribute alone is not honoured everywhere). ``?info=1`` is
+    what the file's card says: its name and size, as JSON. An id that is
+    unknown, malformed, or belongs to a chat the caller may not read is the
+    same 404 in every form.
     """
     from kazma_core.chat_files import load_shared
 
@@ -148,16 +153,21 @@ async def shared_file(file_id: str) -> Response:
     denied = await require_thread_owned(shared.thread_id)
     if denied is not None:
         return denied
+    if info:
+        return JSONResponse({"ok": True, "name": shared.name, "size": shared.size},
+                            headers={"Cache-Control": "no-store"})
+    inline = shared.inline and not download
     headers = dict(_SHARED_FILE_HEADERS)
-    if not shared.inline:
-        # A document is fetched when its owner asks for it and kept nowhere
-        # else: a shared computer's browser cache held it for a day. Images
-        # drawn in the chat keep the private cache (they repaint often).
+    if not inline:
+        # A document, or any file saved by its button, is fetched when the
+        # person asks for it and kept nowhere else: a shared computer's
+        # browser cache held one for a day. Images drawn in the chat keep the
+        # private cache (they repaint often).
         headers["Cache-Control"] = "no-store"
     return FileResponse(
         path,
-        media_type=shared.mime if shared.inline else "application/octet-stream",
+        media_type=shared.mime if inline else "application/octet-stream",
         filename=shared.name,
-        content_disposition_type="inline" if shared.inline else "attachment",
+        content_disposition_type="inline" if inline else "attachment",
         headers=headers,
     )
