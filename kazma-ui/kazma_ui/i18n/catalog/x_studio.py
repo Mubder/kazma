@@ -465,6 +465,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "تحقّق من الحساب وأكّد الإفصاح ونشر تعليمات الإلغاء.",
     },
     "x_studio.pause_all": {"en": "Pause all X writes", "ar": "إيقاف كل إجراءات الكتابة على إكس"},
+    # The owner's override of the release qualification (x_api.owner_override):
+    # the banner's link, and the mark on a reply it released.
+    "x_studio.override_turn_off": {"en": "Turn it off in Settings → X", "ar": "أوقفه من الإعدادات → إكس"},
+    "x_studio.owner_override": {"en": "owner override", "ar": "تجاوز المالك"},
     "x_studio.writes_paused": {"en": "All X writes paused", "ar": "كل إجراءات الكتابة على إكس متوقفة"},
     "x_studio.pause_auto": {"en": "Pause automatic replies", "ar": "إيقاف الردود التلقائية"},
     "x_studio.pause_schedule": {"en": "Pause scheduled posts", "ar": "إيقاف المنشورات المجدولة"},

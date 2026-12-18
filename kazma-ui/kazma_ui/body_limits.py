@@ -92,6 +92,9 @@ def _route_body_limits() -> dict[tuple[str, str], int]:
         ("POST", "/api/x/datasets"): 4 * 1024 * 1024,
         ("POST", "/api/x/media"): 6 * 1024 * 1024,  # 4 MiB image, base64 and description
         ("POST", "/api/x/post-metrics"): OPEN_BODY_LIMIT,
+        # The X owner override's switch: on or off, a confirmation and the
+        # version of the words it showed (x_reply_api). Small by nature.
+        ("PUT", "/api/x/reply/owner-override"): OPEN_BODY_LIMIT,
         ("POST", "/api/ide/write"): ide_file,
         ("POST", "/api/ide/apply_patch"): ide_file,
         ("POST", "/api/ide/apply_patch_set"): ide_file,

@@ -359,7 +359,8 @@ requires explicit permission on the card, complete context, every required
 check passing, live posting permission, budgets and a current evaluation report.
 Changing policies, models, relevant knowledge or pipeline code invalidates the
 report. Missing qualification retains drafts for approval rather than silently
-posting them. Installing a report never changes draft mode to auto.
+posting them, unless the administrator turned on the [owner override](#owner-override).
+Installing a report never changes draft mode to auto.
 
 ## Stance check
 
@@ -439,10 +440,53 @@ A restore or an import keeps the opt-outs recorded here since the copy was
 made. If `x_replies.db` is damaged, the import stops and names the file. You
 can move it aside and import again, but that loses the opt-outs only it held.
 
-A migration restore pauses publishing. Verify the account, explicitly resume
-new publishing in Studio, then separately review old held work. Resume never
+A migration import pauses publishing, and so does the first start after a
+whole-install restore from a backup or a Postgres point-in-time restore
+(`restored_from_backup.json`, which those restores leave in the data folder).
+Verify the account, explicitly resume new publishing in Studio, then
+separately review old held work. Resume never
 releases unknown or restored queued operations. Legacy account-unbound
 bookings remain held and must be cancelled/rebooked after review.
+
+## Owner override
+
+The administrator can let automatic replies post before the release
+qualification has its 200 human-reviewed cases. In Settings → X → All
+settings, beside Mode, turn on **Allow automatic replies without the
+qualification (my own risk)** and confirm the warning. X Agent shows a banner
+while it is on. Each reply it releases is marked "owner override" in
+Conversations and in the X audit log.
+
+It waives only the release evaluation: a missing, stale or unverifiable
+report, and the Informative miss-line proof. It never waives a drafts-only
+job, stance checking, X's written permission and the opt-out disclosure, the
+publishing controls and Pause all X writes, a subject without automatic
+permission, a check of the reply that does not pass, the caps, the kill
+switches or a person's request to stop.
+
+The override is bound to the verified X account. If you connect another
+account, or Kazma is restored (a migration, a backup or a database restore),
+the override turns off. A settings backup leaves it out, and a restore or an
+import never turns it on. Only the settings store holds it: a value written
+into `kazma.yaml` is not an override.
+
+يستطيع المسؤول أن يسمح بنشر الردود التلقائية قبل أن يكتمل تأهيل الإصدار
+بحالاته المئتين التي راجعها إنسان. في الإعدادات ← إكس ← كل الإعدادات، بجوار
+الوضع، فعّل **السماح بالردود التلقائية دون التأهيل (على مسؤوليتي)** وأكّد
+التحذير. يعرض وكيل إكس شريطًا ما دام مفعّلًا، ويُعلَّم كل ردّ يطلقه بعبارة
+«تجاوز المالك» في المحادثات وفي سجل تدقيق إكس.
+
+لا يتجاوز إلا تقييم الإصدار: تقريرًا مفقودًا أو قديمًا أو تعذّر التحقق منه،
+وإثبات سطر الإخفاق للمواضيع المعلوماتية. ولا يتجاوز أبدًا مهمةً مقتصرة على
+المسودات، ولا فحص الموقف، ولا إذن إكس الخطي والإفصاح عن طريقة الإلغاء، ولا
+ضوابط النشر و«إيقاف كل إجراءات الكتابة على إكس»، ولا موضوعًا لا يسمح بالنشر
+التلقائي، ولا فحصًا للرد لم ينجح، ولا الحدود القصوى، ولا مفاتيح الإيقاف، ولا
+طلب شخص أن يتوقف الرد عليه.
+
+يرتبط التجاوز بحساب إكس الموثَّق. إذا ربطت حسابًا آخر، أو استُعيدت كاظمه (من
+نقل أو من نسخة احتياطية أو استعادة لقاعدة البيانات)، يتوقف التجاوز. لا تحمله
+النسخة الاحتياطية للإعدادات، ولا تفعّله استعادةٌ ولا استيراد. ولا يحفظه إلا مخزن
+الإعدادات: القيمة المكتوبة في `kazma.yaml` ليست تجاوزًا.
 
 ## Commands
 
@@ -468,7 +512,8 @@ live before dispatch, independently of previously saved approval.
 ## Config keys
 
 X settings are stored under `connectors.x`, including `ai`, `ai_limits`,
-`reply.subjects`, `reply.mode` and `reply.qualification`. Daily AI/read budget
+`reply.subjects`, `reply.mode` and `reply.qualification`. The owner override
+(`reply.owner_override`) is Kazma's own record, written only by its switch. Daily AI/read budget
 usage is durable and resets by UTC day. Failed calls still consume reservations.
 The global restore pause is `system.x.restore_paused`. Runtime settings do not
 rewrite tracked `kazma.yaml`.
@@ -509,6 +554,8 @@ quotation, multiple entities, injection, source contradiction and checker outage
 At least 50 cases must be predicted auto-eligible, with precision at least 98%.
 Any critical violation, unsupported fact, wrong-target or unchecked auto outcome
 blocks release. Reports expire after 14 days and bind the current fingerprint.
+Until a report passes, only the [owner override](#owner-override) lets replies
+post unattended, at the administrator's own risk.
 
 A reviewed JSON report has `fingerprint`, `evaluated_at` (UTC epoch) and `cases`.
 Each case records `id`, `language` (`en`, `ar`, `mixed`), `labeler`,

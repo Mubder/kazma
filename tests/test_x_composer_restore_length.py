@@ -140,7 +140,7 @@ def test_failed_restore_guard_rolls_back_imported_publishing_database(tmp_path, 
         for name, content in files.items():
             archive.writestr(name, content)
 
-    def refuse_guard(swapped, report):
+    def refuse_guard(swapped, report, *, settings_whole=False):
         assert "x_scheduled.db" in swapped
         report.error("X publishing restore guard failed: settings are read-only")
         return False

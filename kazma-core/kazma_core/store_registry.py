@@ -533,6 +533,13 @@ DATA_DIR_ENTRIES: dict[str, DataDirEntry] = {
         "this install's identity", "machine",
         reason="two installs must never share one: shared-store peers and the "
                "memory mirror tell installs apart by it"),
+    "restored_from_backup.json": DataDirEntry(
+        "a restore's note to the restored install's next start: pause X until its account is tested "
+        "again, and void an owner override accepted before the restore (backup.restore_marker)", "machine",
+        reason="each universal backup writes a fresh one into its own assets and kazma restore postgres "
+               "into this data folder; the next start removes it, and a copy of a waiting one would "
+               "pause a later install for a restore that never happened there",
+        backed_up=False, config=True),
     "outage_pages.json": DataDirEntry(
         "outage pages this process still owes a recovery note "
         "(observability/outage_pages.py)", "machine",
@@ -1010,6 +1017,8 @@ SPACE_RULES: dict[str, SpaceRule] = {
     "install_id": _install("the install's identity"),
     "tool_integrity.json": _install("the machine's record of its tool integrity labels"),
     "outage_pages.json": _install("the install's own outage pages"),
+    "restored_from_backup.json": _install("a restore's note to the install's next start: when and what "
+                                          "was restored, no space's content"),
     "pg_tables_seen.json": _install("the install's own Postgres tables"),
     "space_doors.json": _install("function names and counts of the install's own code: no space's content"),
     "second_lock.json": _install("whether the install's second lock is armed, and why not: no space's content"),

@@ -571,6 +571,7 @@ NOT_A_TOOL_DOOR: dict[tuple[str | None, str], str] = {
     ("PUT", "/api/x/reply$"): "the reply bot's settings",
     ("PUT", "/api/x/reply/subjects$"): "the reply bot's settings",
     ("PUT", "/api/x/reply/qualification$"): "the reply bot's settings",
+    ("PUT", "/api/x/reply/owner-override$"): "the admin's own-risk override of the release qualification; no tool sets it",
     ("PUT", "/api/x/composer$"): "the composer's settings",
     ("POST", "/api/x/operations/{operation_id}/check$"): "checking a post's receipt: a read",
     ("POST", "/api/x/datasets$"): "drafting datasets; no tool keeps them",

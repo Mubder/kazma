@@ -1,4 +1,8 @@
-"""Unattended release requires a current, human-labeled held-out evaluation."""
+"""Unattended release requires a current, human-labeled held-out evaluation.
+
+The owner's override (``owner_override``) waives that evaluation's holds and
+nothing else: see :func:`qualification_decision`.
+"""
 
 from __future__ import annotations
 
@@ -200,18 +204,53 @@ def _informative_shadow_proven(report: Any) -> bool:
     return any(isinstance(case, dict) and str(case.get("candidate") or "").strip() in lines for case in cases)
 
 
+def qualification_decision(cfg: ReplyConfig) -> tuple[str, str]:
+    """``(hold code, waived code)``: the code of the mandatory hold ("" when
+    nothing holds), and the evaluation hold the owner's override waived (""
+    when it waived none).
+
+    The owner's override (``owner_override``, owner 2026-12-18) waives the
+    four holds a release evaluation clears -- ``evaluation_missing``,
+    ``evaluation_stale``, ``evaluation_unverifiable`` and
+    ``informative_miss_unproven`` -- and only while it holds for the X account
+    verified now. It never waives ``job_draft`` or ``stance_check_off`` here,
+    nor anything the callers decide besides this: X's permission and the
+    opt-out disclosure, the publishing controls, a subject without
+    ``allow_auto``, each reply's checks, the caps and the kill switches. No
+    setting can disable the required checks.
+    """
+    from kazma_core.x_api.owner_override import WAIVES, active_override
+
+    if cfg.job_limit != "qualified":
+        return "job_draft", ""
+    if not cfg.stance_check:
+        return "stance_check_off", ""
+    code = _evaluation_hold_code(cfg)
+    if code in WAIVES and active_override() is not None:
+        return "", code
+    return code, ""
+
+
 def qualification_hold_code(cfg: ReplyConfig) -> str:
     """Return the code of the mandatory hold, or "" when nothing holds.
 
-    No setting can disable the required checks.
+    The owner's override (``owner_override``) waives only a release
+    evaluation's holds: ``evaluation_missing``, ``evaluation_stale``,
+    ``evaluation_unverifiable`` and ``informative_miss_unproven``. It never
+    waives ``job_draft`` or ``stance_check_off`` here, nor what the callers
+    check besides: X's permission and the opt-out disclosure, the publishing
+    controls and Pause all X writes, a subject without ``allow_auto``, each
+    reply's checks, the caps and the kill switches. No setting can disable
+    the required checks.
     """
+    return qualification_decision(cfg)[0]
+
+
+def _evaluation_hold_code(cfg: ReplyConfig) -> str:
+    """The release evaluation's hold: one of ``owner_override.WAIVES``, or ""."""
     from kazma_core.config_store import get_config_store
     from kazma_core.x_api.ownership import x_config_key
 
-    if cfg.job_limit != "qualified":
-        return "job_draft"
-    if not cfg.stance_check:
-        return "stance_check_off"
     report = get_config_store().get(x_config_key("connectors.x.reply.qualification"))
     if not report:
         return "evaluation_missing"
@@ -237,27 +276,46 @@ def qualification_hold(cfg: ReplyConfig) -> str:
     return HOLD_TEXT[code] if code else ""
 
 
+def override_waiver(cfg: ReplyConfig) -> str:
+    """The evaluation hold the owner's override waives for *cfg* now, or "".
+
+    What a reply released for automatic publishing records of the override
+    (``reply.py``). Asks nothing of the evaluation while the override is off."""
+    from kazma_core.x_api.owner_override import WAIVES, active_override
+
+    if cfg.job_limit != "qualified" or not cfg.stance_check or active_override() is None:
+        return ""
+    code = _evaluation_hold_code(cfg)
+    return code if code in WAIVES else ""
+
+
 def qualification_status() -> dict[str, Any]:
-    """Public readiness data never contains credentials or private label text."""
+    """Public readiness data never contains credentials or private label text.
+
+    ``owner_override`` says whether the owner's override is on, whether it
+    holds now and what it waives (``owner_override.override_state``): it
+    never makes a report qualified."""
     from kazma_core.config_store import get_config_store
+    from kazma_core.x_api.owner_override import override_state
     from kazma_core.x_api.ownership import x_config_key
     from kazma_core.x_api.stance import get_reply_config
 
     cfg = get_reply_config()
     fingerprint = pipeline_fingerprint(cfg)
+    override = override_state()
     if cfg.job_limit != "qualified":
         return {"qualified": False, "reason": HOLD_TEXT["job_draft"], "fingerprint": fingerprint,
-                "categories": list(REQUIRED_CATEGORIES), "minimum_cases": 200}
+                "categories": list(REQUIRED_CATEGORIES), "minimum_cases": 200, "owner_override": override}
     report = get_config_store().get(x_config_key("connectors.x.reply.qualification"))
     try:
         metrics = evaluate_report(report, fingerprint)
     except (OSError, sqlite3.Error, RuntimeError):
         return {"qualified": False, "reason": "Cannot verify release conversation history.", "fingerprint": fingerprint,
-                "categories": list(REQUIRED_CATEGORIES), "minimum_cases": 200}
+                "categories": list(REQUIRED_CATEGORIES), "minimum_cases": 200, "owner_override": override}
     except (ValueError, TypeError, KeyError) as exc:
         return {"qualified": False, "reason": str(exc), "fingerprint": fingerprint,
-                "categories": list(REQUIRED_CATEGORIES), "minimum_cases": 200}
-    return {"qualified": True, "metrics": metrics, "fingerprint": fingerprint}
+                "categories": list(REQUIRED_CATEGORIES), "minimum_cases": 200, "owner_override": override}
+    return {"qualified": True, "metrics": metrics, "fingerprint": fingerprint, "owner_override": override}
 
 
 def install_report(report: dict[str, Any]) -> dict[str, Any]:

@@ -73,6 +73,17 @@ class _QualificationBody(BaseModel):
     report: dict[str, Any]
 
 
+class _OwnerOverrideBody(BaseModel):
+    """The owner override's switch. Turning it on needs ``confirm`` and the
+    version of the words its dialog showed (``owner_override.ACKNOWLEDGEMENT_VERSION``)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: StrictBool
+    confirm: StrictBool = False
+    acknowledgement: str = Field(default="", max_length=64)
+
+
 class SubjectBody(BaseModel):
     # `register` shadows a BaseModel attribute, so the field is named
     # `register_hint` and aliased back. The wire key stays `register` —
@@ -246,7 +257,8 @@ def _payload() -> dict[str, Any]:
     from kazma_core.tenant_context import tenant_scope
     from kazma_core.x_api.config import get_x_config
     from kazma_core.x_api.model_selection import X_MODEL_ROLES, model_options, validate_selection
-    from kazma_core.x_api.qualification import HOLD_TEXT, qualification_hold_code
+    from kazma_core.x_api.owner_override import override_state
+    from kazma_core.x_api.qualification import HOLD_TEXT, qualification_decision
     from kazma_core.x_api.stance import MOOD_EMOJI, MOODS, get_reply_config
 
     with tenant_scope(x_tenant_id()):
@@ -255,7 +267,8 @@ def _payload() -> dict[str, Any]:
         xcfg = get_x_config()
         ai = validate_selection(get_config_store().get(x_config_key("connectors.x.ai")))
         ai_options = model_options()
-        hold_code = qualification_hold_code(cfg)
+        hold_code, waived_code = qualification_decision(cfg)
+        owner_override = override_state()
         if not hold_code:
             from kazma_core.x_api.governance import Action, hold_reason, load_policy
 
@@ -264,6 +277,9 @@ def _payload() -> dict[str, Any]:
                 hold_code = "permission_missing"
             elif hold_reason(Action(automatic_reply=True)):
                 hold_code = "publishing_paused"
+        if hold_code:
+            # Held by something the override never waives: it is not what lets replies out.
+            waived_code = ""
     live_code, live_values = _live_status(cfg, xcfg, hold_code=hold_code)
 
     return {
@@ -278,6 +294,11 @@ def _payload() -> dict[str, Any]:
         # settings.xt.reason.<code>); the English is for API callers and logs.
         "auto_qualification_hold": HOLD_TEXT[hold_code] if hold_code else "",
         "auto_qualification_hold_code": hold_code,
+        # The owner's override (x_api.owner_override): whether it is on and
+        # holds, and the evaluation hold it waives now ("" when none). Where
+        # the page shows the hold, an override that holds reads as on.
+        "owner_override": owner_override,
+        "auto_owner_override": waived_code,
         "summoners": list(cfg.summoners),
         "trigger": cfg.trigger,
         "max_replies_per_day": cfg.max_replies_per_day,
@@ -488,6 +509,9 @@ def x_reply_conversations(request: Request = None, limit: int = 30, query: str =
                 "subject": r.subject_id,
                 "objective": (not (r.subject_id or "").strip()) and r.status != "skipped",
                 "checks": r.decision.get("checks", []),
+                # Released for automatic publishing by the owner's override,
+                # not by an evaluation: the row says "owner override".
+                "owner_override": isinstance(r.decision.get("owner_override"), dict),
                 "effective_policy": r.decision.get("effective_policy", {}),
                 "context": r.decision.get("context", {}),
                 "models": r.decision.get("models", []),
@@ -1224,3 +1248,46 @@ def x_qualification_install(body: _QualificationBody) -> JSONResponse:
         return JSONResponse({"ok": False, "error": "The report is not in the shape a qualification report has."},
                             status_code=400)
     return JSONResponse({"ok": True, "metrics": metrics})
+
+
+@protected_router.put("/owner-override", dependencies=[Depends(_csrf)])
+def x_reply_owner_override(body: _OwnerOverrideBody, request: Request) -> JSONResponse:
+    """Turn the owner's override of the release qualification on or off.
+
+    The admin's alone (``auth.require_admin``), refused before anything is
+    written. On needs ``confirm: true`` and the version of the words the
+    switch's dialog showed: replies then post with no human review of a
+    release evaluation, while each reply's own checks, the caps, the
+    publishing controls and Pause all X writes still apply
+    (``x_api.owner_override``). Off needs neither."""
+    from kazma_core.errors import refusal_message
+    from kazma_core.tenant_context import tenant_scope
+    from kazma_core.x_api.governance import unreadable_errors
+    from kazma_core.x_api.owner_override import ACKNOWLEDGEMENT_VERSION, OverrideRefused, set_override
+    from kazma_ui.auth import require_admin
+
+    refused = require_admin(request)
+    if refused is not None:
+        return refused
+    if body.enabled and (body.confirm is not True or body.acknowledgement != ACKNOWLEDGEMENT_VERSION):
+        return JSONResponse({"ok": False, "code": "confirm_required",
+                             "error": "Read and confirm the override's warning on the X settings page first."},
+                            status_code=400)
+    actor = _actor(request)
+    try:
+        with tenant_scope(x_tenant_id()):
+            set_override(enabled=body.enabled, actor=actor)
+    except OverrideRefused as exc:
+        return JSONResponse({"ok": False, "code": exc.code, "error": refusal_message(exc)}, status_code=409)
+    except unreadable_errors() as exc:  # the settings store could not be written: nothing changed
+        return _safe_error(exc)
+    logger.info("[x-reply] the X owner override was turned %s by %s", "on" if body.enabled else "off", actor)
+    try:
+        # The hold as the page shows it, decided again with the override as it is now.
+        payload = _payload()
+    except unreadable_errors():  # written; only the answer's details could not be read
+        logger.warning("[x_reply_api] the override was saved; its new hold could not be read", exc_info=True)
+        return JSONResponse({"ok": True})
+    return JSONResponse({"ok": True, **{field: payload[field] for field in (
+        "owner_override", "auto_owner_override", "auto_qualification_hold", "auto_qualification_hold_code",
+        "live_reason", "live_reason_code", "live_reason_values")}})

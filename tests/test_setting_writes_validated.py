@@ -112,6 +112,7 @@ def test_the_table_names_the_keys_the_owning_modules_define() -> None:
     from kazma_core.x_api.governance import CONTROL_KEY
     from kazma_core.x_api.jobs import JOBS_KEY
     from kazma_core.x_api.filtered_stream import FILTERED_STREAM_KEY
+    from kazma_core.x_api.owner_override import OVERRIDE_KEY as X_OWNER_OVERRIDE_KEY
     from kazma_ui.nav_menu import NAV_MENU_KEY
 
     # The scheduler's bounded settings joined 2026-10-14 (Scheduled audit
@@ -184,7 +185,10 @@ def test_the_table_names_the_keys_the_owning_modules_define() -> None:
                              FILTERED_STREAM_KEY,
                              # X Agent's publishing controls, approved sources and job
                              # authority, 2026-12-17: a shape other than the model's is refused.
-                             CONTROL_KEY, EDITORIAL_KEY, JOBS_KEY}
+                             CONTROL_KEY, EDITORIAL_KEY, JOBS_KEY,
+                             # The owner's override of the X qualification, 2026-12-18:
+                             # written only by its own switch, every generic write refused.
+                             X_OWNER_OVERRIDE_KEY}
 
 
 # ── the TUI's client: an answered refusal is not "no server" ───────────────

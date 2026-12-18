@@ -1396,6 +1396,15 @@ async def _handle_summon_claimed(
                      else await asyncio.to_thread(qualification_hold, fresh_cfg))
         if auto_hold:
             mode = MODE_DRAFT
+        else:
+            # Released by the owner's override, not by an evaluation: the row
+            # says so, and so do the publication and the audit log.
+            from kazma_core.x_api.owner_override import receipt
+            from kazma_core.x_api.qualification import override_waiver
+
+            waived = await asyncio.to_thread(override_waiver, fresh_cfg)
+            if waived:
+                decision["owner_override"] = await asyncio.to_thread(receipt, waived)
     decision["auto_hold"] = auto_hold
 
     if mode == MODE_DRAFT:
@@ -1444,6 +1453,11 @@ async def _handle_summon_claimed(
             summon_id, tweet_id=tweet_id, draft=draft, subject_id=shown_id
         )
     )
+    if decision.get("owner_override"):
+        from kazma_core.x_api.audit import log_owner_override
+
+        await asyncio.to_thread(log_owner_override, summon_id=summon_id, tweet_id=tweet_id, text=draft,
+                                receipt=decision["owner_override"])
     return SummonResult(
         True, "posted", draft=draft, subject_id=shown_id,
         tweet_id=tweet_id, url=str(payload.get("url") or ""), parent_id=parent_id,

@@ -237,7 +237,7 @@ def _postgres_import(tmp_path, data, monkeypatch, *, backup_ok=True, undo_ok=Tru
             raise pg_bridge.PgBridgeError("failed rollback")
         return 0
 
-    def refuse(swapped, report):
+    def refuse(swapped, report, *, settings_whole=False):
         assert _marker(live) == "after"
         if late_exception:
             raise OSError("unexpected I/O error")

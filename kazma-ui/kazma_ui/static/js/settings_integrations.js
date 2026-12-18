@@ -10,6 +10,10 @@
         if (vars) for (var v in vars) s = s.split("{" + v + "}").join(String(vars[v]));
         return s;
     }
+    // The version of the X owner override's warning this page shows (the
+    // catalog's settings.xt.override.confirm_*): the server accepts the
+    // override only under the words it knows (owner_override.ACKNOWLEDGEMENT_VERSION).
+    var X_OVERRIDE_ACKNOWLEDGEMENT = '2026-12-18';
     root.KazmaSettingsMixins = root.KazmaSettingsMixins || {};
     root.KazmaSettingsMixins.integrations = function () {
         return {
@@ -1662,6 +1666,88 @@
         xReplyHoldNeedsQualification() {
             return ['evaluation_missing', 'evaluation_stale', 'evaluation_unverifiable', 'informative_miss_unproven']
                 .includes(this.xReply.auto_qualification_hold_code);
+        },
+
+        // The owner's override of the release qualification (owner,
+        // 2026-12-18): the switch shows what the server holds, never what
+        // was clicked; turning it on asks first in Kazma's own dialog.
+        xOverrideOn() {
+            return !!(this.xReply.owner_override && this.xReply.owner_override.enabled);
+        },
+
+        // Saved as auto and released by the override: where the hold would
+        // show, the page says it is on.
+        xReplyAutoOverride() {
+            return this.xReplySavedMode() === 'auto' && !!this.xReply.auto_owner_override;
+        },
+
+        // Stored on, but not holding now: why, in the page's language.
+        xOverrideVoidText() {
+            const o = this.xReply.owner_override || {};
+            if (!o.enabled || o.active) return '';
+            switch (o.reason) {
+                case 'account_changed':
+                    return _k('settings.xt.override.void.account_changed', 'Off: the connected X account changed since you turned it on. Turn it on again for this account.');
+                case 'account_unverified':
+                    return _k('settings.xt.override.void.account_unverified', 'Off until the connected X account is tested again in Settings.');
+                case 'acknowledgement_changed':
+                    return _k('settings.xt.override.void.acknowledgement_changed', 'Off: the warning changed since you accepted it. Read it and turn it on again.');
+                case 'restored':
+                    return _k('settings.xt.override.void.restored', 'Off: Kazma was restored since you turned it on. Turn it on again if you still want it.');
+                default:
+                    return _k('settings.xt.override.void.invalid', 'Off: the saved override could not be read. Turn it on again if you still want it.');
+            }
+        },
+
+        async xToggleOwnerOverride() {
+            if (this.xOverrideBusy || !this.xReply.can_edit_subjects) return;
+            const enable = !this.xOverrideOn();
+            if (enable) {
+                const message = [
+                    _k('settings.xt.override.confirm_review', 'Replies will post with no human review of a release evaluation.'),
+                    _k('settings.xt.override.confirm_checks', 'Each reply’s own checks, the caps and Pause all X writes still apply.'),
+                    _k('settings.xt.override.confirm_bait', 'Anyone who can summon the account can try to bait it.'),
+                    _k('settings.xt.override.confirm_off', 'This is at your own risk. You can turn it off here at any time.'),
+                ].join('\n\n');
+                const ok = await window.kazmaConfirm({
+                    title: _k('settings.xt.override.confirm_title', 'Allow automatic replies without the qualification?'),
+                    message: message,
+                    confirmText: _k('settings.xt.override.confirm_yes', 'Turn on at my own risk'),
+                    danger: true,
+                });
+                if (!ok) return;
+            }
+            this.xOverrideBusy = true;
+            try {
+                const resp = await fetch('/api/x/reply/owner-override', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                    credentials: 'same-origin',
+                    body: JSON.stringify(enable
+                        ? { enabled: true, confirm: true, acknowledgement: X_OVERRIDE_ACKNOWLEDGEMENT }
+                        : { enabled: false }),
+                });
+                const data = await resp.json().catch(function () { return {}; });
+                if (!resp.ok || data.ok !== true) {
+                    const lines = window.kazmaErrorLines(data);
+                    showToast(lines.length ? lines.join(' · ') : _k('settings.int.save_failed_2', 'Save failed'), 'error');
+                    return;
+                }
+                // What the server holds now, and the hold it decides with it;
+                // the rest of the form (and its unsaved edits) stays as it is.
+                ['owner_override', 'auto_owner_override', 'auto_qualification_hold', 'auto_qualification_hold_code',
+                    'live_reason', 'live_reason_code', 'live_reason_values'].forEach((field) => {
+                    if (field in data) this.xReply[field] = data[field];
+                });
+                showToast(enable
+                    ? _k('settings.xt.override.turned_on', 'Automatic replies are on without the qualification.')
+                    : _k('settings.xt.override.turned_off', 'The override is off. Automatic replies need the qualification again.'),
+                    enable ? 'warning' : 'success');
+            } catch (e) {
+                showToast(_k('settings.int.save_failed_2', 'Save failed') + ': ' + e.message, 'error');
+            } finally {
+                this.xOverrideBusy = false;
+            }
         },
 
         // Is auto-reply going to do anything, and if not why: the server's
