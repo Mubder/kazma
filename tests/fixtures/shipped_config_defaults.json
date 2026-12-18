@@ -206,8 +206,6 @@
   "x_schedule_repost",
   "x_upload_media"
  ],
- "skills.auto_discover": true,
- "skills.path": "kazma-skills/manifests/",
  "storage.engine": "sqlite",
  "storage.path": "kazma-data/checkpoints.db",
  "storage.vector_dim": 384,

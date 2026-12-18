@@ -117,9 +117,6 @@ git:
     enabled: false
     name: Kazma Agent
     email: 305657551+kazma-agent[bot]@users.noreply.github.com
-skills:
-  path: kazma-skills/manifests/
-  auto_discover: true
 connectors:
   telegram:
     enabled: true
