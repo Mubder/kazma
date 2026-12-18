@@ -171,8 +171,8 @@ ROWS: dict[str, tuple[str, tuple[str, ...]]] = {
         "Kazma's own work: the journal's two spaces, the copy's taking back in its own",
         ("statements_of(target)", "work_of(target, actor)",)),
     "kazma-core/kazma_core/documents/ingestion.py::DocumentIngestionService._settle_unrecorded": (
-        "Kazma's own work: the entry the library holds",
-        ("statements_of(tenant)", "work_of(tenant)", "work_of(tenant)",)),
+        "Kazma's own work: the entry the library holds, its record read inside the document's hold",
+        ("work_of(tenant)", "work_of(tenant)",)),
     "kazma-core/kazma_core/documents/ingestion.py::DocumentIngestionService._still_in_both": (
         "a person's act: the space of theirs they move into, asked again under the lock",
         ("resolve_act_of(target, actor)",)),
