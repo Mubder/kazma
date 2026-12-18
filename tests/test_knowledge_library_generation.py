@@ -35,6 +35,7 @@ from kazma_core.stores import knowledge_ingest, knowledge_lifecycle
 from kazma_core.web_acquire import dns_worker
 
 from tests.test_knowledge_every_copy import PAGE, URL, _add_page, _client, _folder, fresh_sweep, kb  # noqa: F401
+from tests.test_knowledge_sessions_interleave import no_owner
 from tests.test_knowledge_document_admission import _document_ir, _index, at_share  # noqa: F401
 from tests.test_knowledge_meaning_search import _Client
 
@@ -379,6 +380,12 @@ def library_of_documents(at_share, monkeypatch):
 @pytest.mark.parametrize("pause", ["documents_lookup", "unindex_access_check"])
 def test_a_delete_paused_in_its_documents_handoff_never_unindexes_the_library_made_again(
         library_of_documents, monkeypatch, pause):
+    """Delete B, the library made again and a version indexed into it, run
+    inside delete A's pause -- on this thread, as another process would
+    with no lock across processes (``no_owner``): with the document's hold,
+    it waits for A's unindex (``test_knowledge_late_document_record``). The
+    generation fences hold either way."""
+    no_owner(monkeypatch)
     repository, store, adapter, document = library_of_documents
     step = {"documents_lookup": "get_document", "unindex_access_check": "has_access"}[pause]
     real = getattr(repository, step)
@@ -467,6 +474,9 @@ ORDERS = ["before_knowledge_write", "after_knowledge_write"]
 @pytest.mark.parametrize("order", ORDERS)
 def test_a_library_made_again_with_the_document_keeps_it_in_both_stores(
         library_of_documents, monkeypatch, order, again):
+    """Run inside delete A's unindex on this thread, as another process would
+    with no lock across processes (``no_owner``; with the hold it waits)."""
+    no_owner(monkeypatch)
     repository, store, adapter, document = library_of_documents
     current = _document_ir(repository, document, "Hyacinth publication", "v-read")
     assert _index(adapter, current).ok  # the version the delete reads
@@ -521,7 +531,10 @@ def test_control_a_library_made_again_without_the_document_records_it_in_neither
 def test_a_document_put_back_while_it_was_taken_out_stays_in_both_stores(
         library_of_documents, monkeypatch, again):
     """The same library throughout: the document published again between
-    the unindex's Knowledge write and its record keeps both."""
+    the unindex's Knowledge write and its record keeps both. (Between them
+    only with no lock across processes, ``no_owner``: with the document's
+    hold the publication waits for the unindex and its record.)"""
+    no_owner(monkeypatch)
     repository, store, adapter, document = library_of_documents
     current = _document_ir(repository, document, "Hyacinth publication", "v-read")
     assert _index(adapter, current).ok
