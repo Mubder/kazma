@@ -924,4 +924,4 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
 #: awaiting the owner's review. Every Arabic text here was written for Phase 1
 #: and waits for him (plan §5.2): the Guide's answers do not ship before.
 #: The owner approved every Arabic text on 18 Dec 2026 after a spot check.
-ARABIC_REVIEW: dict[str, str] = dict.fromkeys(TRANSLATIONS, "owner, 2026-12-18: approved after a spot check")
+ARABIC_REVIEW: dict[str, str] = dict.fromkeys(TRANSLATIONS, "owner 2026-12-18")
