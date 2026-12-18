@@ -1488,7 +1488,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "No",
     },
     "chat.hitl_effect_tip": {
-        "ar": "قد يكرر هذا شيئًا تم من قبل، ولا يقرر كاظمه ذلك: لا يجيب هنا إلا صاحب المهمة أو مالك المساحة.",
+        "ar": "قد يكرر هذا شيئًا تم من قبل، ولا تقرر كاظمه ذلك: لا يجيب هنا إلا صاحب المهمة أو مالك المساحة.",
         "en": "This may repeat something done before, and Kazma does not decide that: only the person whose "
               "task it is, or this space's owner, answers here.",
     },
