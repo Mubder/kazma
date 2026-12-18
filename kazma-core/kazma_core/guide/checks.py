@@ -461,13 +461,6 @@ CHECKS: dict[str, _CheckSpec] = {
 }
 
 
-#: What a source may raise when it cannot answer (a settings outage, a
-#: missing file or program, a malformed record, an extra not installed, a
-#: library's own error class): any ordinary exception -- a check never
-#: raises (the Guide re-review, R3). A cancel or an exit goes on.
-_CHECK_FAILURES: tuple[type[Exception], ...] = (Exception,)
-
-
 def _space_unbound() -> bool:
     """Spaces is enforced and this work has no space bound: a space-scoped
     check reads nothing (§70), and nothing falls back to the owner's tenant."""
@@ -476,11 +469,26 @@ def _space_unbound() -> bool:
     return spaces_enforced() and current_scope() is None
 
 
-def run_check(name: str, ctx: CheckContext | None = None) -> CheckResult:
-    """Run check *name* read-only. Never raises: a failure, a refused write
-    or an unknown name reads ``DIAGNOSIS_INCONCLUSIVE``, said in the log.
-    Blocking."""
+def _read_only(spec: _CheckSpec, name: str, ctx: CheckContext) -> CheckResult:
+    """*spec* run inside ``read_only_diagnostic``; a write it attempts is
+    refused there and the check reads inconclusive."""
     from kazma_core.diagnostic_scope import DiagnosticWriteRefused, read_only_diagnostic
+
+    try:
+        with read_only_diagnostic(f"kazma guide {name}"):
+            return spec.run(name, ctx)
+    except DiagnosticWriteRefused as exc:
+        logger.warning("[guide] the %s check tried to write (%s): read as inconclusive", name, exc.target)
+        return _inconclusive(name)
+
+
+def run_check(name: str, ctx: CheckContext | None = None) -> CheckResult:
+    """Run check *name* read-only. Never raises: a failure of what it reads
+    (a settings outage, a missing file, a malformed record, a library's own
+    error class: ``boundary.contained``, the Guide re-review, R3), a refused
+    write or an unknown name reads ``DIAGNOSIS_INCONCLUSIVE``, said in the
+    log; a cancel goes on. Blocking."""
+    from kazma_core.guide.boundary import contained
 
     ctx = ctx or CheckContext()
     spec = CHECKS.get(name)
@@ -489,15 +497,7 @@ def run_check(name: str, ctx: CheckContext | None = None) -> CheckResult:
         return _inconclusive(name)
     if spec.space_scoped and _space_unbound():
         return _not_run(name)
-    try:
-        with read_only_diagnostic(f"kazma guide {name}"):
-            found = spec.run(name, ctx)
-    except DiagnosticWriteRefused as exc:
-        logger.warning("[guide] the %s check tried to write (%s): read as inconclusive", name, exc.target)
-        return _inconclusive(name)
-    except _CHECK_FAILURES as exc:  # the result says it could not tell, the log says why
-        logger.warning("[guide] the %s check failed: %s: %s", name, type(exc).__name__, exc)
-        return _inconclusive(name)
+    found = contained(f"the {name} check", _inconclusive(name), _read_only, spec, name, ctx)
     if found.code not in (*spec.codes, "DIAGNOSIS_INCONCLUSIVE", "NOT_RUN") or found.status not in STATUSES:
         logger.warning("[guide] the %s check gave %s (%s), which it does not declare", name, found.code, found.status)
         return _inconclusive(name)

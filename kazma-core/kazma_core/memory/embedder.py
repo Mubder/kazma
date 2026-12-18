@@ -400,7 +400,10 @@ class LocalSentenceTransformerEmbedder:
         self._short_lock = threading.Lock()
         self.breaker = _EmbedderBreaker()
 
-    def _ensure_model(self) -> Any:
+    def _ensure_model(self, *, local_only: bool = False) -> Any:
+        """The model, loaded on first use. *local_only*: from this
+        computer's cache only, and a failed load is not the breaker's
+        (:meth:`load_from_disk`)."""
         if self._model is not None:
             return self._model
         # Double-checked lock: concurrent first .encode() calls (e.g. a
@@ -409,7 +412,8 @@ class LocalSentenceTransformerEmbedder:
         with self._model_lock:
             if self._model is not None:
                 return self._model
-            if not self._allow_download and not _model_in_hf_cache(self._model_name, self._revision):
+            if not local_only and not self._allow_download and not _model_in_hf_cache(self._model_name,
+                                                                                         self._revision):
                 period = self.breaker.failure("model not in the local cache, downloads disabled")
                 logger.warning(
                     "[Embedder:local] %s is not in the local HF cache and "
@@ -419,20 +423,25 @@ class LocalSentenceTransformerEmbedder:
                     self._model_name, period,
                 )
                 return None
+            local = {"local_files_only": True} if local_only else {}
             try:
                 from sentence_transformers import SentenceTransformer
 
-                self._model = SentenceTransformer(self._model_name, revision=self._revision,
+                self._model = SentenceTransformer(self._model_name, revision=self._revision, **local,
                                                   **_load_kwargs(self._model_name))
-                logger.info("[Embedder:local] Loaded %s (revision %s)", self._model_name,
-                            self._revision or "unpinned")
-            except ImportError:
-                period = self.breaker.failure("sentence-transformers not installed")
-                logger.warning("[Embedder:local] sentence-transformers not installed; next try in %.0f s",
-                               period)
+                logger.info("[Embedder:local] Loaded %s (revision %s)%s", self._model_name,
+                            self._revision or "unpinned", " from this computer" if local_only else "")
             except Exception as exc:
-                period = self.breaker.failure(f"load failed: {exc}")
-                logger.warning("[Embedder:local] load failed: %s; next try in %.0f s", exc, period)
+                if local_only:
+                    logger.warning("[Embedder:local] %s could not be loaded from this computer (%s)",
+                                   self._model_name, type(exc).__name__)
+                elif isinstance(exc, ImportError):
+                    period = self.breaker.failure("sentence-transformers not installed")
+                    logger.warning("[Embedder:local] sentence-transformers not installed; next try in %.0f s",
+                                   period)
+                else:
+                    period = self.breaker.failure(f"load failed: {exc}")
+                    logger.warning("[Embedder:local] load failed: %s; next try in %.0f s", exc, period)
             return self._model
 
     def load_from_disk(self) -> bool:
@@ -443,23 +452,7 @@ class LocalSentenceTransformerEmbedder:
         and this load is a refusal here, never a fetch (the Guide re-review,
         R2). A failed load leaves the breaker alone, so memory's own next
         encode loads as it always did (``allow_download``). Blocking."""
-        if self._model is not None:
-            return True
-        with self._model_lock:
-            if self._model is not None:
-                return True
-            try:
-                from sentence_transformers import SentenceTransformer
-
-                self._model = SentenceTransformer(self._model_name, revision=self._revision, local_files_only=True,
-                                                  **_load_kwargs(self._model_name))
-            except Exception as exc:  # noqa: BLE001 -- not on this computer, or no library to load it: not loaded
-                logger.warning("[Embedder:local] %s could not be loaded from this computer (%s)", self._model_name,
-                               type(exc).__name__)
-                return False
-            logger.info("[Embedder:local] Loaded %s (revision %s) from this computer", self._model_name,
-                        self._revision or "unpinned")
-            return True
+        return self._ensure_model(local_only=True) is not None
 
     @property
     def dim(self) -> int:
@@ -677,21 +670,20 @@ def _store_embedding_overrides() -> dict[str, Any]:
     singleton).
     """
     overrides: dict[str, Any] = {}
-    try:
-        import kazma_core.config_store as _cs_mod
+    import kazma_core.config_store as _cs_mod
 
-        store = getattr(_cs_mod, "_config_store", None)
-        if store is None:
-            return overrides
-        for key in ("provider", "model", "revision", "dim", "base_url", "api_key_env"):
-            try:
-                val = store.get(f"embedding.{key}")
-            except Exception:
-                val = None
-            if val is not None and str(val).strip() != "":
-                overrides[key] = val
-    except Exception:
-        pass
+    store = getattr(_cs_mod, "_config_store", None)
+    if store is None:
+        return overrides
+    for key in ("provider", "model", "revision", "dim", "base_url", "api_key_env"):
+        # The one handler: a store read that fails is a key not set. (An
+        # outer handler around the import and this loop caught nothing more.)
+        try:
+            val = store.get(f"embedding.{key}")
+        except Exception:
+            val = None
+        if val is not None and str(val).strip() != "":
+            overrides[key] = val
     return overrides
 
 

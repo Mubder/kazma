@@ -61,6 +61,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from kazma_core.guide.boundary import contained
 from kazma_core.guide.router import Decision, ExampleSet, decide, topic_scores
 from kazma_core.guide.topics import THRESHOLDS, examples
 from kazma_core.memory.meaning_match import bounded_question
@@ -87,15 +88,6 @@ _IN_FLIGHT = 2
 #: How long the menu waits to learn whether typed questions are understood
 #: (``guide.menu_reason``); past it the menu opens, saying it could not tell.
 READINESS_DEADLINE_S = 1.0
-
-#: What reading Kazma's state or using the memory model may raise: a
-#: settings outage, a missing file, a model library's own error -- any
-#: ordinary exception (a library's class may derive from Exception directly:
-#: it escaped a list of kinds, the Guide re-review, R3). Caught where the
-#: Guide asks: the menu answers and the log names the type only. A cancel,
-#: an interrupt and an exit are BaseException's: never caught here.
-_FAILURES: tuple[type[Exception], ...] = (Exception,)
-
 
 @dataclass(frozen=True)
 class Understood:
@@ -164,13 +156,9 @@ def model_state() -> tuple[str, str]:
     ``("", reason)``. Reads settings, the instance this process holds and,
     for a model not loaded yet, the model cache on disk; builds no
     embedder, encodes nothing and never downloads. A state that cannot be
-    read is ``unavailable``: the menu answers. Blocking."""
-    try:
-        return _model_state()
-    except _FAILURES as exc:
-        logger.warning("[guide] whether typed Help questions can be understood could not be read (%s): "
-                       "the menu answers", type(exc).__name__)
-        return "", "unavailable"
+    read is ``unavailable``: the menu answers (``boundary.contained``: any
+    ordinary exception, said by type). Blocking."""
+    return contained("reading whether typed Help questions can be understood", ("", "unavailable"), _model_state)
 
 
 def _model_state() -> tuple[str, str]:
@@ -256,6 +244,19 @@ def _encode_all(embedder: Any, texts: list[str]) -> list[list[float]]:
     return [[float(x) for x in (embedder.encode(t) or [])] for t in texts]
 
 
+def _load_and_encode(embedder: Any, texts: list[str]) -> list[list[float]] | None:
+    """*texts* encoded with *embedder*, its model loaded from this computer
+    only, or None when it may not be used now. The instance is asked again
+    first: the cache may have gone since the question was read, and a load
+    here fetches nothing (the Guide re-review, R2). Blocking."""
+    why = _instance_problem(embedder)
+    if why or not embedder.load_from_disk():
+        logger.warning("[guide] the memory model is not usable for Help now (%s): the menu answers",
+                       why or "not_downloaded")
+        return None
+    return _encode_all(embedder, texts)
+
+
 def _warm_examples(embedder: Any, identity: str, rows: Iterable[Mapping[str, str]] | None = None) -> bool:
     """Encode every example with *embedder* and keep the vectors for
     *identity*. True when they are ready. The claim on *identity* is
@@ -265,18 +266,8 @@ def _warm_examples(embedder: Any, identity: str, rows: Iterable[Mapping[str, str
     try:
         rows = list(examples() if rows is None else rows)
         texts = [r["text"] for r in rows]
-        try:
-            # Asked again at the worker's start: the cache may have gone
-            # since the question was read, and a load here fetches nothing.
-            why = _instance_problem(embedder)
-            if why or not embedder.load_from_disk():
-                logger.warning("[guide] the memory model is not usable for Help now (%s): the menu answers",
-                               why or "not_downloaded")
-                return False
-            encoded = _encode_all(embedder, texts)
-        except _FAILURES as exc:
-            logger.warning("[guide] the examples could not be encoded (%s): the Help menu answers until they are",
-                           type(exc).__name__)
+        encoded = contained("encoding the Help examples", None, _load_and_encode, embedder, texts)
+        if encoded is None:
             return False
         if len(encoded) != len(texts) or any(not v for v in encoded):
             logger.warning("[guide] the examples could not be encoded (the memory model gave no vector): the Help "
@@ -306,15 +297,11 @@ def understand(question: str, *, warm_inline: bool = False) -> tuple[Understood,
     model, why = model_state()
     if why:
         return _menu(why), None
-    try:
-        return _understood(question, model, warm_inline=warm_inline)
-    except _FAILURES as exc:
-        # Never the exception's words: a model library's message may quote
-        # the question, and an error escaping here reached the server's
-        # error log whole (the Guide review, H4).
-        logger.warning("[guide] the memory model failed on a Help question (%s): the menu answers",
-                       type(exc).__name__)
-        return _menu("embedder_failing", model), None
+    # Never the exception's words: a model library's message may quote the
+    # question, and an error escaping here reached the server's error log
+    # whole (the Guide review, H4; re-review, R3).
+    return contained("the memory model on a Help question", (_menu("embedder_failing", model), None),
+                     _understood, question, model, warm_inline=warm_inline)
 
 
 def _understood(question: str, model: str, *, warm_inline: bool) -> tuple[Understood, Any]:

@@ -489,8 +489,8 @@ def _chat_message(platform: str, direct: bool, text: str, *, thread: str = "") -
     from kazma_gateway.adapters.telegram_parse import parse_text_update
 
     if platform == "telegram":
-        message = {"from": {"id": 7}, "chat": {"type": "private" if direct else "supergroup", "id": 7 if direct else -101},
-                   "message_id": 11, "text": text}
+        chat = {"type": "private", "id": 7} if direct else {"type": "supergroup", "id": -101}
+        message = {"from": {"id": 7}, "chat": chat, "message_id": 11, "text": text}
         if thread:
             message["message_thread_id"] = int(thread)
         return parse_text_update({"message": message})
@@ -568,7 +568,8 @@ async def _through_the_adapter(platform: str, text: str) -> tuple[IncomingMessag
     from kazma_gateway.adapters.slack_parse import parse_message_event
 
     queue: asyncio.Queue = asyncio.Queue()
-    adapter = SimpleNamespace(_receive=Mock(), _queue=queue, _bot_token="", _voice_was_off=AsyncMock(return_value=False))
+    adapter = SimpleNamespace(_receive=Mock(), _queue=queue, _bot_token="",
+                              _voice_was_off=AsyncMock(return_value=False))
     if platform == "discord":
         msg = parse_message_create(dict(channel_id="11", author={"id": "7"}, content=text,
                                         attachments=[dict(content_type="audio/ogg")]))
@@ -664,7 +665,8 @@ def test_help_gets_no_tool_hints() -> None:
     on = SimpleNamespace(enabled=True)
     for text in (" /help how do I install Kazma?", "/help@KazmaBot install docker", "/HELP " + TOKEN):
         assert _tool_hints(IncomingMessage("slack", "slack:U7", text), on) == [], text
-    assert _tool_hints(IncomingMessage("slack", "slack:U7", "how do I install Kazma?"), on), "control: a turn gets hints"
+    ordinary = IncomingMessage("slack", "slack:U7", "how do I install Kazma?")
+    assert _tool_hints(ordinary, on), "control: a turn gets hints"
 
 
 @pytest.mark.parametrize("platform", ["telegram", "slack"])

@@ -405,7 +405,8 @@ def test_a_failing_source_reads_inconclusive_and_says_why(monkeypatch, caplog) -
 
     monkeypatch.setattr(op, "open_problems", broken)
     assert _run("open_problems").code == "DIAGNOSIS_INCONCLUSIVE"
-    assert "disk gone" in caplog.text
+    # Why, by its type (guide.boundary: a source's words are never logged).
+    assert "the open_problems check failed (OSError)" in caplog.text and "disk gone" not in caplog.text
 
 
 def test_a_code_the_check_does_not_declare_is_inconclusive(monkeypatch) -> None:
@@ -953,8 +954,8 @@ def test_a_test_row_of_another_type_or_a_contradiction_is_inconclusive(rows) -> 
     found = gc.connector_test_results({"success": True, "checks": rows})
     assert [r.status for r in found] == ["inconclusive"], found
     # Control: the same rows as the Test writes them.
-    assert gc.connector_test_results({"success": False, "checks": [{"ok": True}, {"ok": False, "reason": "token_refused"}]
-                                      })[0].code == "TOKEN_REFUSED"
+    written = [{"ok": True}, {"ok": False, "reason": "token_refused"}]
+    assert gc.connector_test_results({"success": False, "checks": written})[0].code == "TOKEN_REFUSED"
 
 
 @pytest.mark.parametrize("name, dep, field, value", [

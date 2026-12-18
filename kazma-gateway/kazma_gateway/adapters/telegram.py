@@ -917,7 +917,10 @@ class TelegramAdapter(SenderGate, BaseAdapter):
         if help_as_typed(message.get("text") or caption, forwarded=telegram_forward_origin(message) is not None):
             # A typed Help request: its words alone, its file or voice note
             # never read (guide_command.help_as_typed).
-            return self._parse_update(update)
+            msg = self._parse_update(update)
+            if msg is None:
+                self._note_drop("unsupported", message)
+            return msg
         if self.detect_voice_message(message):
             # The sender's "Images and voice" first (People): with it off
             # nothing is downloaded or transcribed, they are told once, and

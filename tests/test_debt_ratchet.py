@@ -96,7 +96,9 @@ BASELINE = {
     # ...whose body is only `pass` (or a docstring): the error vanishes.
     # 364 since 2026-12-09: the progress sender and the YOLO slide are gone.
     # 363 since 2026-12-10: the swarm bus's silent YOLO check is gone.
-    "silent_except": 358,
+    # 357 since 2026-12-18: the embedder's settings overrides lost a second,
+    # outer handler that caught nothing the inner one did not.
+    "silent_except": 357,
 }
 
 #: Structural debt, 2026-09-25 (see the module docstring). Same rules.
