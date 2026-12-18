@@ -10,6 +10,8 @@ Visual system lives in ``theme.py`` (design tokens + global TCSS).
 from __future__ import annotations
 
 import logging
+
+import httpx
 import sys
 from typing import Any, Optional
 
@@ -190,7 +192,7 @@ class KazmaTUI(App[None]):
             logger.exception(f"Error in on_mount: {e}")
 
         # Periodic background polling to check for pending HITL approvals (every 3.0s)
-        self.set_interval(3.0, self._check_pending_approvals)
+        self.set_interval(3.0, self._poll_approvals)
 
         # Sync left rail highlight with initial tab
         try:
@@ -541,12 +543,19 @@ class KazmaTUI(App[None]):
             and self._pending_now(item)
         )
 
-    async def _check_pending_approvals(self) -> None:
+    async def _poll_approvals(self) -> None:
+        try:
+            client = await self.terminal_client.connection()
+        except Exception as exc:
+            logger.warning("Approval connection unavailable (%s)", type(exc).__name__)
+            return
+        await self._check_pending_approvals(client)
+
+    async def _check_pending_approvals(self, client: httpx.AsyncClient) -> None:
         if self._polling or self._deciding:
             return
         self._polling = True
         try:
-            client = await self.terminal_client.connection()
             response = await client.get(f"{str(client.base_url).rstrip('/')}/api/pending-approvals", timeout=3)
             response.raise_for_status()
             rows = response.json()["pending"]
@@ -575,7 +584,7 @@ class KazmaTUI(App[None]):
                     if choice is None or not self._own_read(_item):
                         return
                     self.run_worker(self._submit_hitl_decision(
-                        _item["thread_id"], choice, gate_id=_gid,
+                        client, _item["thread_id"], choice, gate_id=_gid,
                         interrupt_id=_item["interrupt_id"], forget_receipt=_receipt,
                     ))
 
@@ -583,7 +592,7 @@ class KazmaTUI(App[None]):
                 self._shown_approvals.add(key)
                 if item.get("approval_deadline") is not None:
                     self.set_timer(max(0.01, float(item["approval_deadline"]) - time.time()),
-                                   self._check_pending_approvals)
+                                   self._poll_approvals)
                 break
         except Exception as exc:
             logger.debug("Pending approval refresh failed (%s)", type(exc).__name__)
@@ -597,7 +606,7 @@ class KazmaTUI(App[None]):
         finally:
             self._polling = False
 
-    async def _submit_hitl_decision(self, thread_id: str, approved: bool | None, *,
+    async def _submit_hitl_decision(self, client: httpx.AsyncClient, thread_id: str, approved: bool | None, *,
                                     gate_id: str = "", interrupt_id: str = "",
                                     forget_receipt: str = "") -> None:
         item = self._pending.get(gate_id)
@@ -610,7 +619,6 @@ class KazmaTUI(App[None]):
         if forget_receipt:
             body["forget_receipt"] = forget_receipt
         try:
-            client = await self.terminal_client.connection()
             response = await client.post(
                 f"{str(client.base_url).rstrip('/')}/api/approve/{quote(thread_id, safe='')}",
                 json=body, timeout=5,

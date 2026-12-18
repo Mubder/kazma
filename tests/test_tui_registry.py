@@ -43,6 +43,7 @@ async def test_live_card_only(case, monkeypatch, tmp_path):
     pending, calls = [item], []
 
     def server(req):
+        assert req.url.host == "test"
         if req.method == "GET":
             return httpx.Response(200, json={"pending": pending})
         calls.append(json.loads(req.content))
@@ -56,7 +57,7 @@ async def test_live_card_only(case, monkeypatch, tmp_path):
     async with app.run_test(size=(140, 46)) as p:
         chat = app.query_one(ChatPanel)
         chat._turn, chat._session_id = turn, sid
-        await app._check_pending_approvals()
+        await app._poll_approvals()
         await p.pause()
         assert isinstance(app.screen, HitlApprovalScreen)
         if case in ("removed", "expired"):
@@ -64,7 +65,7 @@ async def test_live_card_only(case, monkeypatch, tmp_path):
                 pending.clear()
             else:
                 item["approval_deadline"] = time.time() - 1
-            await app._check_pending_approvals()
+            await app._poll_approvals()
             await p.pause()
             assert not isinstance(app.screen, HitlApprovalScreen)
         elif case in ("danger", "other"):
