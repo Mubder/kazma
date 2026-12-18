@@ -489,6 +489,12 @@ class DocumentRepository:
         self._tenant_quota_bytes = int(tenant_quota_bytes)
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self._open_connection()
+        with self._lock:
+            self._conn.executescript(_SCHEMA)
+
+    def _open_connection(self) -> None:
+        """Open the repository's connection: autocommit, every pragma."""
         self._conn = sqlite3.connect(
             str(self._db_path),
             check_same_thread=False,
@@ -497,8 +503,35 @@ class DocumentRepository:
         self._conn.row_factory = sqlite3.Row
         apply_sqlite_pragmas(self._conn, busy_timeout=5000)
         self._conn.execute("PRAGMA foreign_keys=ON")
-        with self._lock:
-            self._conn.executescript(_SCHEMA)
+
+    def _rollback_or_reopen(self) -> None:
+        """End a transaction this repository opened and did not commit, with
+        the lock held: ``ROLLBACK``. When that cannot be confirmed -- the
+        rollback raised, or the connection still holds a transaction -- the
+        connection is closed (which ends it) and another opened in its place:
+        one left open would keep the write lock and its snapshot for every
+        later call (the seventh re-check, Part 1). Never raises: the failure
+        that got here is the one the caller says."""
+        conn = self._conn
+        try:
+            if not conn.in_transaction:
+                return
+            conn.execute("ROLLBACK")
+            if not conn.in_transaction:
+                return
+        except sqlite3.Error:
+            logger.warning("[documents.repository] a transaction could not be rolled back; its connection "
+                           "is closed and another opened", exc_info=True)
+        try:
+            conn.close()  # closing ends the transaction: SQLite rolls it back
+        except sqlite3.Error:
+            logger.warning("[documents.repository] a connection whose transaction could not be rolled back "
+                           "did not close cleanly", exc_info=True)
+        try:
+            self._open_connection()
+        except sqlite3.Error:
+            logger.warning("[documents.repository] the connection could not be opened again; the next call "
+                           "says so", exc_info=True)
 
     def close(self) -> None:
         """Close this repository's connection."""
@@ -1038,8 +1071,8 @@ class DocumentRepository:
             raise ValueError("at least one chunk is required")
         now = _now()
         with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")  # one that fails began nothing of this method's to end
             try:
-                self._conn.execute("BEGIN IMMEDIATE")
                 version_row = self._conn.execute(
                     """SELECT source_sha256 FROM document_versions
                        WHERE tenant_id = ? AND document_id = ? AND id = ?""",
@@ -1106,9 +1139,11 @@ class DocumentRepository:
                         ),
                     )
                 self._conn.execute("COMMIT")
-            except Exception:
-                self._conn.execute("ROLLBACK")
-                raise
+            finally:
+                # Anything raised -- a statement, the library's answer, the
+                # COMMIT itself -- records nothing, and leaves no transaction
+                # open on the connection.
+                self._rollback_or_reopen()
         return self.list_document_chunks(
             tenant_id=tenant,
             library_id=library,
@@ -1189,7 +1224,6 @@ class DocumentRepository:
         in one write transaction -- a reader that fails marks nothing."""
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
-            committed = False
             try:
                 rows = [str(row["id"]) for row in self._conn.execute(
                     """SELECT id FROM document_chunks
@@ -1208,11 +1242,35 @@ class DocumentRepository:
                 )
                 marked = max(cursor.rowcount, 0)
                 self._conn.execute("COMMIT")
-                committed = True
             finally:
-                if not committed and self._conn.in_transaction:
-                    self._conn.execute("ROLLBACK")
+                self._rollback_or_reopen()  # anything raised: nothing is marked
         return marked
+
+    def while_index_record_held(self, *, tenant_id: str, library_id: str, document_id: DocumentId,
+                                act: Callable[[frozenset[str]], Any]) -> Any:
+        """Call *act* with the versions this store records as searchable for
+        the document in the library, while no record or mark of it can be
+        written: inside a ``BEGIN IMMEDIATE`` transaction (SQLite's write
+        lock, which :meth:`record_indexed_version` and the unindex's mark
+        take too). Returns what *act* returns. Writes nothing: the
+        transaction ends in a rollback, also when *act* raises. The undo of
+        a publication whose record failed decides here what the library
+        holds for the document (``documents.knowledge``)."""
+        tenant = _required(tenant_id, "tenant_id")
+        library = _required(library_id, "library_id")
+        document = DocumentId(document_id)
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                recorded = frozenset(str(row[0]) for row in self._conn.execute(
+                    """SELECT DISTINCT version_id FROM document_chunks
+                       WHERE tenant_id = ? AND library_id = ? AND document_id = ?
+                         AND active = 1 AND index_status = 'indexed'""",
+                    (tenant, library, str(document)),
+                ).fetchall())
+                return act(recorded)
+            finally:
+                self._rollback_or_reopen()  # read only: nothing to keep
 
     def active_index_entries(self) -> list[tuple[str, str, str, str]]:
         """Every ``(tenant, library, document, version)`` this store records

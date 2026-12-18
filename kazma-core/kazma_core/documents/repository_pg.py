@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -1086,6 +1086,28 @@ class PostgresDocumentRepository:
                 count = cur.rowcount
             conn.commit()
         return int(count or 0)
+
+    def while_index_record_held(self, *, tenant_id: str, library_id: str, document_id: DocumentId,
+                                act: Callable[[frozenset[str]], Any]) -> Any:
+        """Postgres twin of ``DocumentRepository.while_index_record_held``:
+        *act* is called with the versions recorded as searchable for the
+        document in the library inside one transaction that holds the
+        document's record lock (:func:`_lock_document_index`, which a record
+        and an unindex's mark take first). Writes nothing."""
+        tenant = _required(tenant_id, "tenant_id")
+        library = _required(library_id, "library_id")
+        document = DocumentId(document_id)
+        # One transaction: ended at the block's end, rolled back if *act* raises.
+        with self._pool.connection() as conn, conn.transaction(), conn.cursor() as cur:
+            _lock_document_index(cur, tenant, document)
+            cur.execute(
+                """SELECT DISTINCT version_id FROM document_chunks
+                   WHERE tenant_id = %s AND library_id = %s AND document_id = %s
+                     AND active = TRUE AND index_status = 'indexed'""",
+                (tenant, library, str(document)),
+            )
+            recorded = frozenset(str(_as_dict(row)["version_id"]) for row in cur.fetchall())
+            return act(recorded)
 
     @install_statements("what is searchable in every space, listed")
     def active_index_entries(self) -> list[tuple[str, str, str, str]]:

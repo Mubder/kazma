@@ -151,6 +151,7 @@ CHECKOUTS: dict[str, tuple[str, ...]] = {
         "PostgresDocumentRepository.taken_out", "PostgresDocumentRepository.tenant_referenced_blob_bytes",
         "PostgresDocumentRepository.tenant_references_sha256", "PostgresDocumentRepository.tombstone_document",
         "PostgresDocumentRepository.tombstone_document_chunks",
+        "PostgresDocumentRepository.while_index_record_held",
     ),
     "kazma-core/kazma_core/documents/retention.py": (
         "DocumentGarbageCollector._sweep_idle_catalog",

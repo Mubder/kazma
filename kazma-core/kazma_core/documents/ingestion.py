@@ -412,17 +412,20 @@ class DocumentIngestionService:
             logger.warning("[documents.ingestion] index reconcile failed (%s)", type(exc).__name__)
             return
         drift = report.get("extra") or report.get("orphaned")
-        if report.get("reindexed") or report.get("failed") or report.get("library_missing") or drift:
+        if (report.get("reindexed") or report.get("failed") or report.get("library_missing")
+                or report.get("taken_out") or drift):
             # Searchable chunks the documents store does not record (a
             # restored knowledge store) are a WARNING and an ops alert
             # (KB-E09): this used to log nothing for them.
             logger.log(
                 logging.WARNING if report.get("failed") or drift else logging.INFO,
                 "[documents.ingestion] index reconcile: reindexed=%d failed=%d "
-                "library_missing=%d stale_version=%d unavailable=%d extra=%d orphaned=%d pruned=%d",
+                "library_missing=%d stale_version=%d unavailable=%d extra=%d orphaned=%d pruned=%d "
+                "taken_out=%d",
                 len(report["reindexed"]), len(report["failed"]), len(report["library_missing"]),
                 len(report["stale_version"]), len(report["unavailable"]),
                 len(report["extra"]), len(report["orphaned"]), len(report["pruned"]),
+                len(report["taken_out"]),
             )
         if drift:
             try:
@@ -459,7 +462,10 @@ class DocumentIngestionService:
         ran meanwhile is never undone. Nothing is invented: a library that
         does not exist here is reported (``library_missing``), and so is a
         version that is no longer the document's current one
-        (``stale_version``) or whose manifest is gone (``unavailable``).
+        (``stale_version``) or whose manifest is gone (``unavailable``). A
+        version the library holds only as an unindex left it (``taken_out``:
+        tombstones, nothing searchable -- the unindex's Documents mark
+        failed) has its mark finished instead of its text published again.
 
         The other direction is reported: ``extra`` -- a live document the
         store records as not indexed in that library -- and ``orphaned`` --
@@ -476,7 +482,7 @@ class DocumentIngestionService:
             "ok": adapter is not None, "applied": bool(apply), "checked": 0,
             "reindexed": [], "needs_reindex": [], "failed": [], "library_missing": [],
             "stale_version": [], "unavailable": [], "extra": [], "orphaned": [], "pruned": [],
-            "stopped": False,
+            "taken_out": [], "stopped": False,
         }
         if adapter is None:
             report["reason"] = "knowledge_unavailable"
@@ -545,6 +551,16 @@ class DocumentIngestionService:
                 return  # unindexed or deleted while this ran
             if adapter.store.get_library_for_tenant(library, tenant) is None:
                 report["library_missing"].append(item)
+                return
+            if adapter.store.document_taken_out(library, str(doc_id), version):
+                # The library holds this version only as an unindex left it
+                # (tombstones, nothing searchable): its Knowledge write
+                # landed and its mark of this record failed. The library's
+                # own word: the mark is finished, never the removed text
+                # published again.
+                report["taken_out"].append(item)
+                if apply:
+                    adapter.finish_unindex(tenant_id=tenant, library_id=library, document_id=doc_id)
                 return
             record = self.repository.get_document(tenant_id=tenant, document_id=doc_id)
             if record is None:

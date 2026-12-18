@@ -629,6 +629,24 @@ class KnowledgeIndex:
             self._write_vectors(library_id, [page], generation=result["generation"])
         return result
 
+    def settle_withdrawn_vectors(self, library_id: str, document_id: str, withdrawn: dict[str, Any]) -> None:
+        """The meaning vectors after ``KnowledgeStore.withdraw_document_publication``
+        (run once the caller let the Documents record go): the vectors of
+        the rows no longer searchable go where no searchable chunk stands
+        behind them, and a version put back is embedded, only while the
+        library is still the one it was put back into. Best effort, as a
+        publication's: the repair sweep finishes what this could not."""
+        if not withdrawn.get("withdrawn"):
+            return
+        self._retire_vectors(library_id, withdrawn["retired_ids"], f"a withdrawn publication of {document_id}")
+        if withdrawn.get("restored"):
+            page = {"retired_ids": [], "chunks": withdrawn["restored"]}
+            try:
+                self._write_vectors(library_id, [page], generation=withdrawn["generation"])
+            except KnowledgeLibraryGone:
+                logger.info("[KnowledgeIndex] library %s was deleted after document %s was put back; its "
+                            "vectors are not written", library_id, document_id)
+
     def unindex_document(
         self, *, tenant_id: str, library_id: str, document_id: str,
         generation: str | None = None,

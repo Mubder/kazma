@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 from kazma_core.config_store import ConfigStoreUnavailableError, get_config_store
 from kazma_core.db import availability
-from kazma_core.documents import ingestion
+from kazma_core.documents import admission, ingestion
 from kazma_core.documents.ingestion import DocumentIngestionService
 from kazma_core.documents.jobs import DocumentJobRepository
 from kazma_core.documents.knowledge import DocumentKnowledgeAdapter
@@ -581,7 +581,9 @@ def _stranded(world: Any, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     monkeypatch.setattr(admissions, "unpublished", lambda: rows)
     monkeypatch.setattr(admissions, "claim", lambda token, **_kw: True)
     monkeypatch.setattr(admissions, "fenced_recent", lambda: rows)
-    monkeypatch.setattr(ingestion, "owner_state", lambda _owner: "dead")
+    # The sweep asks admission.provably_over (0f8fc9a4a), which reads
+    # admission's own owner_state: the seam is there, not in ingestion.
+    monkeypatch.setattr(admission, "owner_state", lambda _owner: "dead")
     seen: list[Any] = []
     for name in ("_rollback_intake", "_discard_tagged"):
         monkeypatch.setattr(world.svc, name, lambda row, name=name: seen.append(

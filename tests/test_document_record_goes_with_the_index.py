@@ -256,6 +256,79 @@ def test_an_unindex_mark_waits_for_a_first_record_being_written_and_marks_it(unr
     assert _searchable(repo, tenant, document) == set()
 
 
+# ── the undo of a failed publication decides while the record is held ─────
+#
+# The seventh re-check (Part 1): an undo put back the cached version, or took
+# the document out, whatever had been recorded meanwhile. It now decides from
+# the versions recorded for the document, read while no record or mark of it
+# can be written (``while_index_record_held``), and writes nothing here.
+
+
+def _recorded_versions(repo, tenant: str, document) -> frozenset[str]:
+    return frozenset(str(c.version_id) for c in repo.list_document_chunks(
+        tenant_id=tenant, library_id="docs", document_id=document.id))
+
+
+def test_the_held_record_answers_what_is_recorded_and_writes_nothing(recorded):
+    repo, tenant, document = recorded
+    before = _searchable(repo, tenant, document)
+    versions = _recorded_versions(repo, tenant, document)
+    assert len(versions) == 1
+    assert repo.while_index_record_held(tenant_id=tenant, library_id="docs", document_id=document.id,
+                                        act=lambda held: held) == versions
+    assert repo.while_index_record_held(tenant_id=tenant, library_id="elsewhere", document_id=document.id,
+                                        act=lambda held: held) == frozenset()
+    assert _searchable(repo, tenant, document) == before
+
+
+def test_a_record_waits_while_an_undo_decides(recorded, tmp_path):
+    """A publication's record (another thread's) written while the undo
+    decides waits, and lands whole after: the undo's decision never stands
+    on a record that changed under it."""
+    repo, tenant, document = recorded
+    version, chunks = _publication(repo, tmp_path, tenant, document, "rotating keys every year")
+    landed: list[BaseException | None] = []
+
+    def publish() -> None:
+        with tests_own():
+            try:
+                _record(repo, tenant, document, version, chunks)
+            except BaseException as exc:  # noqa: BLE001 - said to the test below
+                landed.append(exc)
+            else:
+                landed.append(None)
+
+    writer = threading.Thread(target=publish, name="record-while-held")
+
+    def decide(held):
+        writer.start()
+        writer.join(timeout=0.5)
+        assert writer.is_alive(), "a record was written while the undo decided"
+        return held
+
+    before = _recorded_versions(repo, tenant, document)
+    assert repo.while_index_record_held(tenant_id=tenant, library_id="docs", document_id=document.id,
+                                        act=decide) == before
+    writer.join(timeout=30)
+    assert landed == [None]
+    assert _recorded_versions(repo, tenant, document) == {str(version.id)}
+
+
+def test_a_decision_that_fails_leaves_the_record_free(recorded):
+    repo, tenant, document = recorded
+
+    def unreadable(held):
+        raise RuntimeError("knowledge store unavailable")
+
+    with pytest.raises(RuntimeError):
+        repo.while_index_record_held(tenant_id=tenant, library_id="docs", document_id=document.id,
+                                     act=unreadable)
+    if repo.backend_name == "sqlite":  # no transaction left on the kept connection
+        assert not repo._conn.in_transaction
+    assert repo.tombstone_document_chunks(tenant_id=tenant, document_id=document.id, library_id="docs",
+                                          still_searchable=lambda ids: set()) >= 1
+
+
 # ── the class: a library's record is never marked by the library's id alone ──
 
 

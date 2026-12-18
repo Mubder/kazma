@@ -350,7 +350,17 @@ citations. In the `container` profile there is no Docling tier.
   the document's publication lock, so a concurrent unindex is never undone. A
   missing library, a superseded version or a missing manifest is reported,
   not invented. This is what brings the libraries back after a restore of the
-  document store alone.
+  document store alone. A version the library holds only as an unindex left
+  it (tombstones, nothing searchable: the unindex's mark of the record failed)
+  is reported as `taken_out` and its mark finished, never published again.
+- **A publication whose record fails is undone only where it is still the
+  library's.** The undo decides while the document's record is held, from the
+  versions the store records there: the version put back is the one recorded,
+  never one still being added; with nothing recorded the document leaves the
+  library. Knowledge acts only while the library is the one published into and
+  every searchable row carries that publication's token, so an unindex, a
+  library made again or a newer publication meanwhile is never undone. A
+  publication that wrote nothing (the version was held already) undoes nothing.
 
 ### Generation & conversion
 

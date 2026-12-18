@@ -26,6 +26,7 @@ from kazma_core.documents.models import DocumentIR
 from kazma_core.documents.worker import DocumentWorker
 
 LIBRARY = "lib-1"
+GENERATION = "2026-12-18T00:00:00+00:00"  # when the one library was made
 
 
 class _Store:
@@ -44,8 +45,10 @@ class _Store:
     def list_document_libraries(self, *, tenant_id, document_id):
         return [LIBRARY] if document_id in self.held else []
 
-    def held_chunk_ids(self, library_id, chunk_ids):
-        return {chunk for chunk in chunk_ids if chunk in self.chunks} if library_id == LIBRARY else set()
+    def held_chunk_ids(self, library_id, chunk_ids, *, generation=None):
+        if library_id != LIBRARY or generation not in (None, GENERATION):
+            return set()
+        return {chunk for chunk in chunk_ids if chunk in self.chunks}
 
 
 class _Index:
@@ -57,7 +60,7 @@ class _Index:
         self.calls.append("publish")
         self.store.held.add(document_id)
         self.store.chunks.update({chunk["id"]: document_id for chunk in chunks})
-        return {"published": True}
+        return {"published": True, "generation": GENERATION, "publication": "the-publication"}
 
     def unindex_document(self, *, tenant_id, library_id, document_id, generation=None):
         self.calls.append("unindex")

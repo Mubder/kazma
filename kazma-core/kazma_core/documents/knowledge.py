@@ -288,36 +288,12 @@ class DocumentKnowledgeAdapter:
                 # Nothing to put back: what the record was for is gone already.
                 return self._not_recorded(document, library_id, generation)
             except Exception:
-                try:
-                    if previous:
-                        previous_version = str(previous[0]["version_id"])
-                        previous_sha = str(previous[0]["source_sha256"])
-                        # Puts back what the failed publication replaced:
-                        # nothing new, so never refused at capacity.
-                        self.index.publish_document_version(
-                            tenant_id=tenant_id,
-                            library_id=library_id,
-                            document_id=str(document.document_id),
-                            version_id=previous_version,
-                            source_sha256=previous_sha,
-                            chunks=previous,
-                            admit=False,
-                        )
-                    else:
-                        self.index.unindex_document(
-                            tenant_id=tenant_id,
-                            library_id=library_id,
-                            document_id=str(document.document_id),
-                        )
-                except Exception:
-                    logger.critical(
-                        "[documents.knowledge] Publication compensation failed "
-                        "tenant=%s library=%s document=%s",
-                        tenant_id,
-                        library_id,
-                        document.document_id,
-                        exc_info=True,
-                    )
+                # Any other failure -- a statement, the library's answer,
+                # the COMMIT -- recorded nothing: the publication is undone
+                # where it is still the library's, by what the Documents
+                # store records (never blindly), then the failure is said.
+                self._withdraw(document, tenant_id=tenant_id, library_id=library_id,
+                               publication=publication, previous=previous)
                 raise
             data = DocumentIndexResult(
                 library_id=library_id,
@@ -456,13 +432,10 @@ class DocumentKnowledgeAdapter:
         # it. A publication made since the write above -- the lock is
         # reentrant, and the library may have been made again under its id
         # with the document indexed into it -- keeps its record as the
-        # library keeps its chunks (recheck 4, X1).
-        self.repository.tombstone_document_chunks(
-            tenant_id=tenant_id,
-            document_id=record.id,
-            library_id=library_id,
-            still_searchable=lambda ids: self._searchable_now(library_id, ids),
-        )
+        # library keeps its chunks (recheck 4, X1). A mark that fails leaves
+        # the record and the library's tombstones: the index reconcile
+        # finishes it (finish_unindex), never publishing the text again.
+        self._mark_unindexed(tenant_id, record.id, library_id)
         return DocumentResult(
             ok=True,
             code="document_unindexed",
@@ -470,6 +443,27 @@ class DocumentKnowledgeAdapter:
             data={"library_id": library_id, "chunk_count": count},
             document_id=record.id,
         )
+
+    def _mark_unindexed(self, tenant_id: str, document_id: Any, library_id: str) -> int:
+        """The Documents store's record of the document in the library goes
+        as its chunks went: every row except one whose chunk the library
+        holds searchable when the mark is written, asked in its transaction."""
+        return self.repository.tombstone_document_chunks(
+            tenant_id=tenant_id,
+            document_id=document_id,
+            library_id=library_id,
+            still_searchable=lambda ids: self._searchable_now(library_id, ids),
+        )
+
+    def finish_unindex(self, *, tenant_id: str, library_id: str, document_id: Any) -> int:
+        """Finish an unindex whose Knowledge write landed and whose Documents
+        mark did not (it failed): the index reconcile calls it for a version
+        the library holds only as taken out
+        (``KnowledgeStore.document_taken_out``), where it used to publish the
+        removed text again. Marks as :meth:`unindex_document` does, under the
+        document's publication lock; returns the rows marked."""
+        with self.publication_lock(tenant_id, document_id):
+            return self._mark_unindexed(tenant_id, document_id, library_id)
 
     def _searchable_now(self, library_id: str, chunk_ids: list[str], *,
                         generation: str | None = None) -> set[str]:
@@ -480,6 +474,77 @@ class DocumentKnowledgeAdapter:
             library_id, [knowledge_chunk_id(library_id, chunk) for chunk in chunk_ids],
             generation=generation)
         return {chunk for chunk in chunk_ids if knowledge_chunk_id(library_id, chunk) in held}
+
+    def _withdraw(self, document: DocumentIR, *, tenant_id: str, library_id: str,
+                  publication: dict[str, Any], previous: list[dict[str, Any]]) -> None:
+        """Undo a publication whose record failed (any failure but
+        :class:`PublicationNotHeld`): the library is left holding for the
+        document what the Documents store records, or nothing.
+
+        The undo used to put back the cached *previous* version, or take
+        the document out by its id, whatever happened meanwhile: a failed
+        verification read put an unindexed document's text back, gave a
+        library made again the old text, and erased a newer publication; a
+        failed replacement put back a version that never finished publishing
+        (the seventh re-check, Part 1). Now:
+
+        - a publication that wrote nothing (the version was held already)
+          has nothing to undo;
+        - the decision is made while the document's Documents record is
+          held (``while_index_record_held``: no record or mark of it lands
+          meanwhile), from the versions it records there: the publication's
+          own version recorded (another writer of it) stands; *previous*
+          is put back only when its version is the one recorded -- a
+          committed predecessor, never one still provisional; with nothing
+          recorded every row of the document goes, and with another version
+          recorded only this publication's rows;
+        - Knowledge acts in one transaction only while the library is the
+          one published into and every searchable row of the document is
+          this publication's (its token,
+          ``KnowledgeStore.withdraw_document_publication``): a newer
+          publication, even of the same version, is never touched.
+
+        An undo that cannot run is said (CRITICAL) and nothing is restored
+        or removed blindly: the index reconcile compares the library with
+        the Documents store at the next start."""
+        token = str(publication.get("publication") or "")
+        if not publication.get("published") or not token:
+            logger.info("[documents.knowledge] document %s: the failed publication into %s wrote nothing; "
+                        "nothing to undo", document.document_id, library_id)
+            return
+        version = str(document.version_id)
+        before = str(previous[0]["version_id"]) if previous else None
+
+        def decide(recorded: frozenset[str]) -> dict[str, Any] | None:
+            if version in recorded:
+                return None  # recorded meanwhile, by another writer of this version: it stands
+            restore = previous if before is not None and before in recorded else None
+            return self.store.withdraw_document_publication(
+                tenant_id=tenant_id, library_id=library_id, document_id=str(document.document_id),
+                generation=str(publication["generation"]), publication=token,
+                restore=restore, whole_document=not recorded)
+
+        try:
+            withdrawn = self.repository.while_index_record_held(
+                tenant_id=tenant_id, library_id=library_id, document_id=document.document_id, act=decide)
+        except Exception:
+            logger.critical(
+                "[documents.knowledge] a failed publication could not be undone tenant=%s library=%s "
+                "document=%s; nothing was put back or removed blindly, and the index reconcile compares "
+                "the library with the documents store at the next start",
+                tenant_id, library_id, document.document_id, exc_info=True,
+            )
+            return
+        if not withdrawn or not withdrawn["withdrawn"]:
+            logger.info("[documents.knowledge] document %s: the failed publication into %s is no longer what "
+                        "the library holds (recorded, replaced, taken out or the library made again); "
+                        "nothing undone", document.document_id, library_id)
+            return
+        try:
+            self.index.settle_withdrawn_vectors(library_id, str(document.document_id), withdrawn)
+        except Exception:
+            logger.warning("[documents.knowledge] the vectors of a withdrawn publication of %s stay until the "
+                           "repair sweep", document.document_id, exc_info=True)
 
     def _not_recorded(self, document: DocumentIR, library_id: str,
                       generation: str) -> DocumentResult[DocumentIndexResult]:
