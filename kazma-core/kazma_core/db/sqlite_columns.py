@@ -41,6 +41,14 @@ def _checked(name: str) -> str:
     return name
 
 
+def later_column(row: Any, name: str, default: Any = None) -> Any:
+    """*row*'s value of a column added after its table first shipped
+    (:func:`add_missing_columns`), or *default* when the row was read
+    without it (a query that does not select it). *row*: a
+    ``sqlite3.Row``, or anything with ``keys()`` and ``[name]``."""
+    return row[name] if name in row.keys() else default
+
+
 def _is_duplicate_column(exc: sqlite3.OperationalError) -> bool:
     return "duplicate column name" in str(exc).lower()
 

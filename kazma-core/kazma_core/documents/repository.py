@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from kazma_core.config_store import apply_sqlite_pragmas
-from kazma_core.db.sqlite_columns import add_missing_columns
+from kazma_core.db.sqlite_columns import add_missing_columns, later_column
 
 from .models import (
     ArtifactId,
@@ -539,8 +539,8 @@ def _chunk(row: sqlite3.Row) -> DocumentChunkRecord:
         active=bool(row["active"]),
         created_at=row["created_at"],
         updated_at=row["updated_at"],
-        publication=str(row["publication"] or "") if "publication" in row.keys() else "",
-        index_sequence=int(row["index_sequence"] or 0) if "index_sequence" in row.keys() else 0,
+        publication=str(later_column(row, "publication") or ""),
+        index_sequence=int(later_column(row, "index_sequence") or 0),
     )
 
 
