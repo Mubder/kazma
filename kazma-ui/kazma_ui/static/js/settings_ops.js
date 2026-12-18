@@ -658,7 +658,7 @@
         // Limits per space (Spaces S2-08): bytes are shown and typed in MiB.
         spaceUsage: [],
         spaceUsageLoaded: false,
-        spaceLimitNames: ['disk_bytes', 'documents_bytes', 'knowledge_bytes', 'libraries', 'crawls', 'research',
+        spaceLimitNames: ['disk_bytes', 'documents_bytes', 'knowledge_bytes', 'libraries', 'crawl_pages', 'crawls', 'research',
             'swarm', 'turns', 'scheduled', 'councils'],
         limitsForSpaces: { limits: null, set: false, shipped: null },
         spaceLimitsDraft: {},
@@ -785,6 +785,7 @@
             if (name === 'disk_bytes' && space.has_folder === false) {
                 return _t('settings.people_space_usage_install_files', "The install's own folders");
             }
+            if (name === 'crawl_pages' && limit != null) return window.KazmaFormat.number(limit);
             if (used == null || limit == null) return _t('settings.people_space_usage_unknown', 'Not counted');
             if (this._isBytes(name)) {
                 return _t('settings.people_space_usage_of', '{used} of {limit}',

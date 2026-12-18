@@ -166,6 +166,14 @@ def _crawl_task(job_id):
 
 
 @pytest.mark.asyncio
+async def test_requestless_refresh_cannot_authorize_unlimited_work(journal, library):
+    await asyncio.to_thread(library.set_crawl_page_limit, "docs", 0)
+    response = await _refresh_route()("docs")
+    assert response.status_code == 403 and _answer(response)["code"] == "admin_limit"
+    assert not await asyncio.to_thread(crawl_jobs.inspect_jobs)
+
+
+@pytest.mark.asyncio
 async def test_a_stop_before_the_crawl_first_runs_ends_it_as_stopped(journal, library):
     refresh = _refresh_route()
     started = await refresh("docs")

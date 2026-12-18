@@ -142,6 +142,10 @@ function knowledgePage() {
     // scope: "" = the library's own choice, else Kazma's default.
     form: { id: "", name: "", seed_url: "", scope: "" },
     // What a crawl would fetch, before it starts (POST /api/kb/preview).
+    pageLimit: "",
+    pageCap: 0,
+    canLiftLimit: false,
+    delayMs: 0,
     previewing: false,
     previewResult: null,
     activeJob: null,    // latest ProgressUpdate from /api/kb/jobs/{id}
@@ -196,6 +200,11 @@ function knowledgePage() {
         const r = await fetch(url);
         const data = await r.json();
         if (!data.ok) throw new Error(errorText(data, "knowledge.ui.load_failed", "failed"));
+        if (data.page_cap) {
+          this.pageCap = data.page_cap;
+          this.canLiftLimit = !!data.can_lift_limit;
+          this.delayMs = data.delay_ms;
+        }
         this.libraries = (data.libraries || []).map(withStrings);
         this.librariesLoaded = true;
       } catch (e) {
@@ -211,6 +220,15 @@ function knowledgePage() {
       const name = (this.form.name || lib_id).trim();
       const url = this.form.seed_url.trim();
 
+      const limit = this.chosenLimit();
+      if (mode === "site" && limit === 0) {
+        if (!this.canLiftLimit || !window.kazmaConfirm || !await window.kazmaConfirm({
+          title: _k("knowledge.unlimited_title", ""),
+          message: _k("knowledge.unlimited_message", ""),
+          confirmText: _k("knowledge.unlimited_confirm", ""),
+          cancelText: _k("knowledge.ui.cancel", "Cancel"),
+        })) return;
+      }
       // The library is created by its first ingest, once the page was
       // fetched or the crawl admitted (KB-S09): a refused address leaves
       // no empty library behind.
@@ -220,6 +238,7 @@ function knowledgePage() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ library_id: lib_id, name: name, url: url, mode: mode,
+                                 max_pages: mode === "site" ? limit : null,
                                  scope: mode === "site" ? (this.form.scope || null) : null }),
         });
         const data = await r.json();
@@ -476,6 +495,7 @@ function knowledgePage() {
     },
 
     resetForm() {
+      this.pageLimit = "";
       this.form = { id: "", name: "", seed_url: "", scope: "" };
       this.previewResult = null;
     },
@@ -495,7 +515,10 @@ function knowledgePage() {
         });
         const data = await r.json();
         if (!data.ok) throw new Error(errorText(data, "knowledge.preview_failed", "Preview failed"));
+        if (url !== this.form.seed_url.trim()) return;
         this.previewResult = data.preview;
+        this.pageCap = data.preview.page_cap;
+        this.delayMs = data.preview.delay_ms;
         // The scope the preview was made for is now the owner's choice.
         if (!this.form.scope) this.form.scope = this.scopeWord(data.preview.scope);
       } catch (e) {
@@ -534,6 +557,42 @@ function knowledgePage() {
     previewSample() {
       const scope = this.previewResult && this.previewResult.scopes[this.form.scope || "section"];
       return scope ? scope.sample : [];
+    },
+
+    knownPages() {
+      const scope = this.previewResult?.scopes[this.form.scope || "section"];
+      return scope?.pages || 0;
+    },
+
+    chosenLimit() {
+      if (this.pageLimit === "0") return 0;
+      if (this.pageLimit) return Math.min(Number(this.pageLimit), this.pageCap);
+      return Math.min(this.knownPages() || this.pageCap, this.pageCap) || null;
+    },
+
+    limitChoices() {
+      return [...new Set([200, 500, 1000, this.pageCap])].filter(n => n > 0 && n <= this.pageCap);
+    },
+
+    limitLabel() {
+      const n = this.knownPages();
+      return n && n <= this.pageCap
+        ? _k("knowledge.all_pages", "", { n: window.KazmaFormat.number(n) })
+        : _k("knowledge.use_maximum", "", { n: window.KazmaFormat.number(this.pageCap) });
+    },
+
+    limitWarning() {
+      const left = this.knownPages() - this.pageCap;
+      return _k("knowledge.limit_left", "", {
+        n: window.KazmaFormat.number(this.pageCap), left: window.KazmaFormat.number(Math.max(0, left)),
+      });
+    },
+
+    delayEstimate() {
+      const n = Math.min(this.knownPages(), this.chosenLimit() || this.knownPages());
+      return _k("knowledge.delay_estimate", "", {
+        n: window.KazmaFormat.number(n), seconds: window.KazmaFormat.number(Math.ceil(n * this.delayMs / 1000)),
+      });
     },
 
     previewOverCap() {

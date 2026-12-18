@@ -1021,13 +1021,16 @@ async def _kb_run_crawl(msg, store, manager, thread_id, lib_id: str, url: str, *
         return
     job_id = f"{lib_id}:{uuid.uuid4().hex}"
     try:
-        prepared = await _prepare_ingest_site(lib_id, url, max_pages=max_pages, job_id=job_id)
+        kb_store = await asyncio.to_thread(get_knowledge_store)
+        if kind == "refresh":
+            max_pages = await asyncio.to_thread(kb_store.crawl_page_limit, lib_id)
+        prepared = await _prepare_ingest_site(lib_id, url, max_pages=max_pages, job_id=job_id,
+                                              allow_unlimited=kind == "refresh" and max_pages == 0)
     except (AcquisitionError, KnowledgeStorageFull) as exc:
         await _send_model_reply(msg, store, manager, thread_id, f"⚠️ The {verb} was refused: {exc}")
         return
     try:
         await call(prepared[0].update, lambda row: row.update(kind=kind))
-        kb_store = await asyncio.to_thread(get_knowledge_store)
 
         def _ensure_library() -> None:
             # The library exists once its crawl was admitted (KB-S09).
@@ -1035,6 +1038,8 @@ async def _kb_run_crawl(msg, store, manager, thread_id, lib_id: str, url: str, *
                 kb_store.create_library(lib_id, name or lib_id, seed_url=url)
             elif kind != "refresh":
                 kb_store.update_library(lib_id, seed_url=url)
+            if kind == "site":
+                kb_store.set_crawl_page_limit(lib_id, prepared[3])
 
         await asyncio.to_thread(_ensure_library)
     except Exception as exc:

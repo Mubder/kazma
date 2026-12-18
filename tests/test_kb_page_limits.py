@@ -7,6 +7,7 @@ import pytest
 from kazma_core.stores import knowledge_ingest as ki
 from kazma_core.web_acquire import crawl_jobs
 from kazma_core.web_acquire.result import AcquisitionError, FetchResult
+from tests.test_crawl_preview import SEED as DOCS, _client, _finished, site  # noqa: F401
 from tests.test_knowledge_crawl_journal import journal  # noqa: F401
 
 SEED = "https://example.test/"
@@ -108,3 +109,65 @@ def test_only_an_admin_can_save_the_limit(journal, monkeypatch):
         assert client.put(path, json={"max_pages": True}).status_code == 422
         assert client.put(path, json={"max_pages": 700}).status_code == 200
         assert client.get(path).json()["max_pages"] == 700
+
+
+def _post(client, limit):
+    return client.post("/api/kb/ingest", json={
+        "library_id": "docs", "url": DOCS, "mode": "site", "scope": "site", "max_pages": limit})
+
+
+def _complete(client, response):
+    assert response.status_code == 200, response.text
+    return client.portal.call(_finished, response.json()["job_id"])
+
+
+def test_selected_limit_survives_refresh_and_cannot_override_install(site, journal):
+    journal.set("knowledge.max_pages", 1300, category="knowledge")
+    with _client() as client:
+        assert client.get("/api/kb/libraries").json()["page_cap"] == 1300
+        assert _complete(client, _post(client, 1200))["policy"]["max_pages"] == 1200
+        assert site["store"].crawl_page_limit("docs") == 1200
+        path = "/api/kb/libraries/docs/refresh"
+        assert _complete(client, client.post(path))["policy"]["max_pages"] == 1200
+        journal.set("knowledge.max_pages", 2, category="knowledge")
+        assert len(_complete(client, client.post(path))["pages"]) == 2
+        assert _complete(client, _post(client, 500))["policy"]["max_pages"] == 2
+        for bad in (False, -1, 2.5):
+            assert _post(client, bad).status_code == 422
+
+
+def test_admin_only_no_limit_and_refresh(site, journal, monkeypatch):
+    from kazma_ui import auth
+
+    journal.set("knowledge.max_pages", 1, category="knowledge")
+    with _client() as client:
+        monkeypatch.setattr(auth, "admin_decision", lambda request: "forbidden")
+        assert _post(client, 0).status_code == 403
+        assert not site["admitted"] and not crawl_jobs.inspect_jobs()
+        assert not client.get("/api/kb/libraries").json()["can_lift_limit"]
+        monkeypatch.setattr(auth, "admin_decision", lambda request: "ok")
+        row = _complete(client, _post(client, 0))
+        assert row["policy"]["max_pages"] == 0 and len(row["pages"]) > 1
+        assert site["store"].crawl_page_limit("docs") == 0
+        monkeypatch.setattr(auth, "admin_decision", lambda request: "forbidden")
+        assert client.post("/api/kb/libraries/docs/refresh").status_code == 403
+        assert len(crawl_jobs.inspect_jobs()) == 1
+
+
+def test_existing_libraries_inherit_the_limit(tmp_path):
+    from kazma_core.stores.knowledge import KnowledgeStore
+
+    db = str(tmp_path / "legacy.db")
+    old = KnowledgeStore(db)
+    try:
+        old.create_library("docs", "Docs")
+        old._get_conn().execute("ALTER TABLE knowledge_libraries DROP COLUMN crawl_page_limit")
+    finally:
+        old.close()
+    upgraded = KnowledgeStore(db)
+    try:
+        assert upgraded.crawl_page_limit("docs") is None
+        upgraded.set_crawl_page_limit("docs", 500)
+        assert upgraded.crawl_page_limit("docs") == 500
+    finally:
+        upgraded.close()

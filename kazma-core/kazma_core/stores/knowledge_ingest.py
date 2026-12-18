@@ -105,6 +105,19 @@ def _kb_max_pages() -> int:
     return value
 
 
+def _crawl_page_cap() -> int:
+    from kazma_core.spaces.space_limits import crawl_pages
+
+    return crawl_pages(_kb_max_pages())
+
+
+def _may_lift_page_limit() -> bool:
+    from kazma_core.spaces.identity import is_admin_account
+    from kazma_core.spaces.scope import bound_asker, spaces_enforced
+
+    return not spaces_enforced() or is_admin_account(bound_asker() or "")
+
+
 def _kb_max_depth() -> int:
     """Max BFS depth when no sitemap is found.  Sitemap-driven crawls are
     flat lists, so depth is effectively irrelevant there."""
@@ -1041,14 +1054,14 @@ async def _bfs_discover(
 
     checkpoint = crawl_jobs.current_crawl.get()
     saved = await crawl_jobs.call(checkpoint.read) if checkpoint is not None else None
-    max_pages = saved['policy']['max_pages'] if saved else await asyncio.to_thread(_kb_max_pages)
+    max_pages = saved['policy']['max_pages'] if saved else await asyncio.to_thread(_crawl_page_cap)
     max_depth = saved['policy'].get('max_depth', _kb_max_depth()) if saved else _kb_max_depth()
     seed = _canonical_page_url(seed)
     queue: deque[tuple[str, int]] = deque([(seed, 0)])
     queued = dict.fromkeys([seed])
     ordered: list[str] = []
     visited = 0
-    work_cap = max_pages * 4
+    work_cap = max_pages * 4 if max_pages else None
     limited = False
     state = saved.get('discovery') if saved else None
     if state is not None:
@@ -1067,7 +1080,7 @@ async def _bfs_discover(
     for known in sorted(queued):
         variants.count(known)
     async with _pw_browser_scope():
-        while queue and len(ordered) < max_pages and visited < work_cap:
+        while queue and (not max_pages or len(ordered) < max_pages) and (work_cap is None or visited < work_cap):
             url, depth = queue.popleft()
             visited += 1
             await persist([url, depth])  # claim before acquisition; never replay an uncertain effect
@@ -1092,7 +1105,7 @@ async def _bfs_discover(
                     continue
                 if not variants.admit(key):
                     continue
-                if len(queued) >= work_cap:
+                if work_cap is not None and len(queued) >= work_cap:
                     limited = True
                     break
                 queued[key] = None
@@ -1100,7 +1113,9 @@ async def _bfs_discover(
             await persist()
     if limited or queue:
         await _safe_progress(on_progress, "partial link discovery: page, depth or frontier limit reached; retained pages are not a deletion manifest")
-    if queue and len(ordered) >= max_pages and checkpoint is not None:
+    if queue and checkpoint is None:
+        _report_discovery(waiting=[url for url, _depth in queue])
+    if queue and max_pages and len(ordered) >= max_pages and checkpoint is not None:
         # Pages left to walk at the owner's page cap: the cap's note. The
         # walk stops at the cap, so the frontier never holds more than it and
         # the crawl's own check (more pages than the cap) cannot see it
@@ -1863,7 +1878,8 @@ def _crawl_scope_for(store, library_id: str, scope: str | None, *, resume_job_id
     return scope
 
 
-async def _prepare_ingest_site(library_id, seed_url, *, max_pages=None, job_id=None, resume=False, scope=None):
+async def _prepare_ingest_site(library_id, seed_url, *, max_pages=None, job_id=None, resume=False, scope=None,
+                               allow_unlimited=False):
     """Admit a crawl: a refused seed (not http(s), KB-S09; on a private
     network or not resolving, :func:`_admit_public_seed`) or a store at its
     quota (KB-E10) is refused here, before anything is fetched or created;
@@ -1883,13 +1899,12 @@ async def _prepare_ingest_site(library_id, seed_url, *, max_pages=None, job_id=N
     policy = acquisition_policy()
     with crawl_policy(purpose="kb") as robots:
         respect = robots.enforce()
-    cap = await asyncio.to_thread(_kb_max_pages)
-    try:
-        if isinstance(max_pages, bool):
-            raise ValueError
-        page_cap = max(1, min(cap, int(max_pages or cap)))
-    except (ValueError, TypeError, OverflowError):
-        raise AcquisitionError(FetchErrorCode.POLICY, 'max_pages must be an integer; crawl admission refused.') from None
+    cap = await asyncio.to_thread(_crawl_page_cap)
+    if max_pages is not None and (type(max_pages) is not int or max_pages < 0):
+        raise AcquisitionError(FetchErrorCode.POLICY, 'max_pages must be a nonnegative integer.')
+    if max_pages == 0 and (not allow_unlimited or not await asyncio.to_thread(_may_lift_page_limit)):
+        raise AcquisitionError(FetchErrorCode.POLICY, 'Only an admin may remove the page limit.')
+    page_cap = cap if max_pages is None else min(cap, max_pages)
     snapshot = dict(mode=policy.mode, providers=sorted(policy.providers), robots=respect,
         scope=scope, max_pages=page_cap, max_depth=_kb_max_depth(), delay_ms=_kb_delay_ms())
     # Last of the checks (it starts a resolver child), and before the
@@ -1994,14 +2009,15 @@ async def preview_site(seed_url: str, *, scope: str | None = None) -> dict[str, 
         if mode == "exact":
             urls = [_canonical_page_url(seed) or seed]
         elif mode == chosen:
-            urls = pages
+            urls = list(dict.fromkeys(pages + report.get("waiting", [])))
         elif raw is not None:
             urls = _order_urls_seed_first(seed, [url for url in raw if _in_scope(seed, url, mode)])
         else:
             urls = None
         scopes[word] = None if urls is None else {"pages": len(urls), "sample": urls[:_PREVIEW_SAMPLE]}
     source = report.get("source", "seed_only")
-    return {"seed": seed, "scope": chosen, "source": source, "scopes": scopes, "page_cap": await asyncio.to_thread(_kb_max_pages),
+    return {"seed": seed, "scope": chosen, "source": source, "scopes": scopes, "page_cap": await asyncio.to_thread(_crawl_page_cap),
+            "delay_ms": _kb_delay_ms(),
             "sitemap_limited": source == "sitemap" and bool(report.get("sitemap_limited"))}
 
 
@@ -2330,6 +2346,10 @@ async def _new_frontier(checkpoint, store, library_id: str, seed_url: str, scope
     if variants_skipped:
         await call(checkpoint.update, lambda row, n=variants_skipped: row.update(query_variants_skipped=n))
     revisits: list[str] = []
+    if not page_cap:
+        # Admin opted out of a page count. Admission, journal bytes, storage,
+        # depth and disk checks still apply to the entire discovered set.
+        page_cap = len(pages) + _REVISIT_MAX
     if refresh:
         # A refresh asks the site for the pages the library holds too, so a
         # page the site removed is seen even when it left the sitemap; only

@@ -3593,6 +3593,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.people_space_usage_unknown": {"en": "Not counted", "ar": "غير محسوب"},
     "settings.people_space_usage_install_files": {"en": "The install's own folders", "ar": "مجلدات التثبيت نفسها"},
     "settings.space_limit.disk_bytes": {"en": "Files (MiB)", "ar": "الملفات (ميبيبايت)"},
+    "settings.space_limit.crawl_pages": {"en": "Pages per Knowledge crawl", "ar": "الصفحات لكل عملية زحف للمعرفة"},
     "settings.space_limit.documents_bytes": {"en": "Documents (MiB)", "ar": "المستندات (ميبيبايت)"},
     "settings.space_limit.knowledge_bytes": {"en": "Knowledge (MiB)", "ar": "المعرفة (ميبيبايت)"},
     "settings.space_limit.libraries": {"en": "Knowledge libraries", "ar": "مكتبات المعرفة"},

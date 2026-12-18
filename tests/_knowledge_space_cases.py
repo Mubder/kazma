@@ -276,6 +276,21 @@ def _fetches(text: str) -> Iterator[None]:
 def kb_ingest(w: World) -> None:
     mine, theirs = w.pair("ingest")
     before = w.held(theirs)
+    from kazma_core.spaces import space_limits
+
+    with pytest.MonkeyPatch.context() as patch:
+        original = space_limits._limits_of
+        from dataclasses import replace
+
+        patch.setattr(space_limits, "_limits_of",
+                      lambda space: replace(original(space), crawl_pages=7 if space == w.space_of("a") else 11))
+        for who, limit in (("a", 7), ("b", 11)):
+            answer = w.call(who, "GET", "/api/kb/libraries")
+            assert answer.json()["page_cap"] == limit, answer.text
+            with w.as_(who):
+                from kazma_core.stores.knowledge_ingest import _crawl_page_cap
+
+                assert _crawl_page_cap() == limit
     page = w.matrix.plant("page").a
     with _fetches(f"text {page} on valves"):
         for named in (theirs.id, NAME):

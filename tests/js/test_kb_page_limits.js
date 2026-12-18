@@ -1,0 +1,40 @@
+// Run from the checkout with node tests/js/test_kb_page_limits.js.
+const assert = require("node:assert/strict");
+global.window = {
+  KazmaFormat: { number: String },
+  kazmaT: (key, fallback, values) => JSON.stringify({ key, ...values }),
+  showToast() {},
+};
+require("../../kazma-ui/kazma_ui/static/js/kb.js");
+
+async function run() {
+  const page = window.knowledgePage();
+  page.form = { id: "docs", seed_url: "https://example.test/", scope: "site" };
+  page.pageCap = 1000;
+  page.delayMs = 300;
+  page.previewResult = { page_cap: 1000, scopes: { site: { pages: 239 } } };
+  assert.equal(page.chosenLimit(), 239);
+  assert.equal(JSON.parse(page.delayEstimate()).seconds, "72");
+  assert.deepEqual(page.limitChoices(), [200, 500, 1000]);
+  page.previewResult.page_cap = page.pageCap = 200;
+  assert.equal(page.chosenLimit(), 200);
+  assert.equal(page.previewOverCap(), true);
+  assert.equal(JSON.parse(page.limitWarning()).left, "39");
+  assert.deepEqual(page.limitChoices(), [200]);
+
+  const sent = [];
+  global.fetch = async (url, options) => {
+    sent.push(JSON.parse(options.body));
+    return { json: async () => ({ ok: true, job_id: "abc" }) };
+  };
+  page._pollJob = () => {};
+  page.pageLimit = "0";
+  page.canLiftLimit = true;
+  window.kazmaConfirm = async () => false;
+  await page.ingest("site");
+  assert.equal(sent.length, 0);
+  window.kazmaConfirm = async () => true;
+  await page.ingest("site");
+  assert.equal(sent[0].max_pages, 0);
+}
+run().catch(error => { console.error(error); process.exitCode = 1; });

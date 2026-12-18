@@ -108,6 +108,18 @@
           <option value="page">{{ t('knowledge.scope_page') }}</option>
         </select>
       </label>
+      <label class="inline-flex items-center gap-2" x-show="pageCap" x-cloak>
+        {{ t('knowledge.page_limit') }}
+        <select id="kb-page-limit" class="form-select" style="width:auto;" x-model="pageLimit" :disabled="creating">
+          <option value="" x-text="limitLabel()"></option>
+          <template x-for="n in limitChoices()" :key="n">
+            <option :value="String(n)" x-text="KazmaFormat.number(n)"></option>
+          </template>
+          <template x-if="canLiftLimit">
+            <option value="0">{{ t('knowledge.no_limit') }}</option>
+          </template>
+        </select>
+      </label>
       <button
         class="btn btn-secondary"
         @click="preview()"
@@ -134,7 +146,8 @@
             <li><bdi x-text="url"></bdi></li>
           </template>
         </ul>
-        <div x-show="previewOverCap()" x-cloak style="margin-top:4px;">{{ t('knowledge.preview_cap') }}</div>
+        <div x-show="previewOverCap()" x-cloak style="margin-top:4px;"><span x-text="limitWarning()"></span></div>
+        <div x-show="knownPages()" x-text="delayEstimate()"></div>
         <div x-show="previewResult.sitemap_limited" x-cloak style="margin-top:4px;">{{ t('knowledge.preview_bounded') }}</div>
         <div style="margin-top:4px;color:var(--text-secondary);">{{ t('knowledge.preview_upper') }}</div>
       </div>

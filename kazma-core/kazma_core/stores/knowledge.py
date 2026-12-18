@@ -1062,6 +1062,7 @@ class KnowledgeStore:
                 # The scope the owner chose for this library's crawls, which
                 # its refreshes keep ('' = Kazma's default).
                 ("crawl_scope", "TEXT NOT NULL DEFAULT ''"),
+                ("crawl_page_limit", "INTEGER"),
                 # The bytes of its searchable chunks (_TEXT_BYTES_TRIGGERS).
                 ("text_bytes", "INTEGER NOT NULL DEFAULT 0"),
                 # The part of a held-page check its refreshes have earned and
@@ -1575,6 +1576,28 @@ class KnowledgeStore:
         with self._lock:  # autocommit: the statement is its own transaction
             self._get_conn().execute(
                 "UPDATE knowledge_libraries SET crawl_scope = ? WHERE id = ?", (scope, library_id))
+
+    def crawl_page_limit(self, library_id: str) -> int | None:
+        """NULL inherits the install limit. Zero records an admin's explicit No limit."""
+        lib = self.get_library(library_id)
+        if lib is None:
+            return None
+        library_id = lib["id"]
+        with self._lock:
+            row = self._get_conn().execute(
+                "SELECT crawl_page_limit FROM knowledge_libraries WHERE id = ?", (library_id,)
+            ).fetchone()
+            return row[0] if row is not None else None
+
+    def set_crawl_page_limit(self, library_id: str, limit: int) -> None:
+        """Keep the admitted choice for a later refresh of this library."""
+        lib = self.get_library(library_id)
+        if lib is None:
+            raise KeyError(library_id)
+        library_id = lib["id"]
+        with self._lock:
+            self._get_conn().execute(
+                "UPDATE knowledge_libraries SET crawl_page_limit = ? WHERE id = ?", (limit, library_id))
 
     def take_revisit_turns(self, library_id: str, earned: float, *, most: int) -> int:
         """How many held pages this refresh of *library_id* asks the site for

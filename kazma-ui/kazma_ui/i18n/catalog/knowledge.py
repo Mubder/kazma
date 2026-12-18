@@ -8,6 +8,46 @@ One slice of the translation catalog, extracted from the former
 from __future__ import annotations
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
+    "knowledge.err.admin_limit": {
+        "en": "Only an admin can remove the page limit.",
+        "ar": "وحده المسؤول يستطيع إلغاء حد الصفحات.",
+    },
+    "knowledge.page_limit": {
+        "en": "Page limit",
+        "ar": "حد الصفحات",
+    },
+    "knowledge.no_limit": {
+        "en": "No limit",
+        "ar": "بلا حد",
+    },
+    "knowledge.all_pages": {
+        "en": "All {n} pages",
+        "ar": "كل الصفحات ({n})",
+    },
+    "knowledge.use_maximum": {
+        "en": "Maximum ({n})",
+        "ar": "الحد الأقصى ({n})",
+    },
+    "knowledge.limit_left": {
+        "en": "The maximum is {n} pages. At that limit, {left} pages will be left.",
+        "ar": "الحد الأقصى هو {n} صفحة. عند هذا الحد ستتبقى {left} صفحة.",
+    },
+    "knowledge.delay_estimate": {
+        "en": "Estimated wait for {n} pages is {seconds} seconds, plus download and indexing time.",
+        "ar": "الانتظار المقدّر لجلب {n} صفحة هو {seconds} ثانية، يضاف إليه وقت التنزيل والفهرسة.",
+    },
+    "knowledge.unlimited_title": {
+        "en": "Remove the page limit?",
+        "ar": "هل تريد إلغاء حد الصفحات؟",
+    },
+    "knowledge.unlimited_message": {
+        "en": "Kazma will fetch all discovered pages it can. Knowledge storage limits, the minimum free disk space and crawl safety limits still apply. This choice also applies to refreshes.",
+        "ar": "ستجلب كاظمه كل ما تستطيع من الصفحات المكتشفة. تظل حدود تخزين المعرفة والحد الأدنى للمساحة الخالية على القرص وضوابط الزحف سارية. يسري هذا الاختيار أيضًا عند التحديث.",
+    },
+    "knowledge.unlimited_confirm": {
+        "en": "Crawl without a page limit",
+        "ar": "بدء الزحف بلا حد للصفحات",
+    },
     "knowledge.install_limit": {
         "en": "Maximum pages per Knowledge crawl",
         "ar": "الحد الأقصى للصفحات في كل عملية زحف للمعرفة",

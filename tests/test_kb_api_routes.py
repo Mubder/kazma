@@ -161,6 +161,14 @@ class _Store:
         self.seen("store.crawl_scope")
         return (self.libs.get(lib_id) or {}).get("crawl_scope", "")
 
+    def crawl_page_limit(self, lib_id):
+        self.seen("store.crawl_page_limit")
+        return self.libs[lib_id].get("crawl_page_limit")
+
+    def set_crawl_page_limit(self, lib_id, limit):
+        self.seen("store.set_crawl_page_limit")
+        self.libs[lib_id]["crawl_page_limit"] = limit
+
     def set_crawl_scope(self, lib_id, scope):
         self.seen("store.set_crawl_scope")
         self.libs[lib_id]["crawl_scope"] = scope
