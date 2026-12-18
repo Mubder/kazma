@@ -325,8 +325,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Delete failed",
     },
     "knowledge.ui.delete_incomplete": {
-        "ar": "حُذفت المكتبة، لكن بقيت منها نسخ لم يتمكن كاظمه من إزالتها بعد ({pending}). "
-              "سيواصل كاظمه المحاولة حتى تزول.",
+        "ar": "حُذفت المكتبة، لكن بقيت منها نسخ لم تتمكن كاظمه من إزالتها بعد ({pending}). "
+              "ستواصل كاظمه المحاولة حتى تزول.",
         "en": "The library is deleted, but Kazma could not remove some of its copies yet "
               "({pending}). Kazma keeps trying until they are gone.",
     },
