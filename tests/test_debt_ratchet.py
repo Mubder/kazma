@@ -92,7 +92,8 @@ BASELINE = {
     # 3289 since 2026-12-09: stage 6 removed the progress sender's handlers.
     # 3287 since 2026-12-10: the swarm bus asks standing_approval (one try).
     # 3277 since 2026-12-17: Telegram's unused OpenAI and Groq calls are gone.
-    "blind_except": 3277,
+    # 3275 since 2026-12-18: Git update checks report fetch and history errors.
+    "blind_except": 3275,
     # ...whose body is only `pass` (or a docstring): the error vanishes.
     # 364 since 2026-12-09: the progress sender and the YOLO slide are gone.
     # 363 since 2026-12-10: the swarm bus's silent YOLO check is gone.
