@@ -10,13 +10,22 @@ and its whole middleware stack:
   rate limit answers 429 past its count;
 * an unknown topic is 404 on ask and on check, and a Test the topic does not
   offer is refused (400);
-* Spaces enforced: a member reads the menu and every answer, never an install
-  check's result, and the check route refuses them (403); the admin's same
-  call succeeds -- the negative control;
-* the space matrix: a member's Help reads their own space's open problems,
-  never another space's, and naming another space is refused;
-* a token-shaped question gets the guard line, never echoed or logged;
+* no one but the admin runs a check -- a member, a viewer, an operator
+  token in either Spaces mode reads the explanation only, and the check
+  route refuses them (403); the admin's same call succeeds -- the negative
+  control; a viewer reads the menu and the answers;
+* the space matrix: the admin bound to a space reads that space's open
+  problems, never another's; a member's Help reads none, and naming
+  another space is refused;
+* a token-shaped question gets the guard line, never echoed or logged, and
+  a question beside a topic is refused without its value;
+* the menu answers with a reason when Kazma's state cannot be read, or not
+  in time, and the menu route counts in the same rate limit;
+* a model library's error on a question never reaches the log;
 * a Test's answer is read by its reason code, its detail shown as data.
+
+The Kazma Guide review of 2026-12-18 found the cases below its marker
+failing at 2fb0491fa.
 
 No model is loaded: typed questions are understood by a stub of
 ``guide.understand_async`` (the token test runs the real guard, which
@@ -213,20 +222,26 @@ def test_spaces_off_the_owner_reads_what_the_admin_reads(app) -> None:
         _ask(app, {"topic": "setup.finish_first_setup"}, ADMIN).json()
 
 
-def test_space_matrix_a_members_help_reads_their_own_space_only(app, member, monkeypatch) -> None:
+def test_space_matrix_help_reads_the_bound_space_only(app, member, monkeypatch) -> None:
     """The case of the space matrix for Help: its open-problems check is the
-    one that reads a space. Person A sees A's problems, never B's, and
+    one that reads a space, and it runs for the admin only (the Guide
+    review, H2). Bound to A, it reads A's problems, never B's; with no space
+    bound it reads nothing. A member's Help reads no space's problems, and
     naming B's space is refused."""
+    from kazma_core.guide import checks as gc
     from kazma_core.observability import open_problems as problems
 
-    def per_space(lang: str = "en") -> dict:
+    def per_space(lang: str = "en", **_kw) -> dict:
         bound = scope.current_scope()
         return {"problems": [{"title": f"problem of {bound.space_id if bound else 'nobody'}"}], "unreadable": []}
 
     monkeypatch.setattr(problems, "open_problems", per_space)
-    reply = _ask(app, {"question": "is anything broken"}, _member_headers(member)).json()
-    texts = " ".join(r["text"] for r in reply["results"])
+    with member.as_a():
+        texts = " ".join(map(str, gc.run_check("open_problems").slots.get("titles", [])))
     assert Matrix.SPACE_A in texts and Matrix.SPACE_B not in texts, texts
+    assert gc.run_check("open_problems").code == "NOT_RUN", "no space bound: nothing is read"
+    reply = _ask(app, {"question": "is anything broken"}, _member_headers(member)).json()
+    assert reply["topic"] == "problems.whats_wrong" and reply["results"] == []
     other = _ask(app, {"question": "is anything broken"}, _member_headers(member, Matrix.SPACE_B))
     assert other.status == 403 and Matrix.SPACE_B not in other.body.decode()
 
@@ -278,3 +293,195 @@ def test_a_test_button_runs_for_each_chat_app_running() -> None:
         ("/api/connectors/telegram/test", "POST", "connector", "telegram"),
         ("/api/connectors/slack/test", "POST", "connector", "slack")]
     assert [a for a in _runnable(reply, None)["actions"] if a["kind"] == "run_test"] == [], "no chat app running"
+
+
+# ── the Guide review (2026-12-18) ────────────────────────────────────────
+
+QUESTION = "Where is the private apricot canary?"
+TOKEN = "sk-ant-api03-" + "Q" * 40
+
+
+def _token_headers(role: str) -> dict[str, str]:
+    from kazma_core.config_store import get_config_store
+    from kazma_core.settings_manager import create_api_token_in
+
+    token = create_api_token_in(get_config_store(), "test-" + role, role)["token"]
+    return {"content-type": "application/json", "x-api-token": token}
+
+
+@pytest.mark.parametrize("topic", ["problems.whats_wrong", "safety.retry_uncertain"])
+def test_an_operator_token_reads_no_install_problem(app, monkeypatch, topic) -> None:
+    """H2: an operator token read the install's problem titles through ask
+    while the check route refused it."""
+    from tests.test_guide_checks import plant_install_problem
+
+    monkeypatch.setattr(scope, "_enforced", False)
+    plant_install_problem(monkeypatch)
+    headers = _token_headers("operator")
+    assert b"PrivateInstallPackage" in _ask(app, {"topic": topic}, ADMIN).body, "control: the admin reads it"
+    assert call(app, "POST", "/api/guide/check/" + topic, body=b"{}", headers=headers).status == 403
+    reply = _ask(app, {"topic": topic}, headers)
+    assert reply.status == 200 and b"PrivateInstallPackage" not in reply.body and reply.json()["results"] == []
+
+
+def test_a_member_reads_the_explanation_only(app, member, monkeypatch) -> None:
+    from tests.test_guide_checks import plant_install_problem
+
+    plant_install_problem(monkeypatch)
+    reply = _ask(app, {"topic": "problems.whats_wrong"}, _member_headers(member))
+    assert reply.status == 200 and b"PrivateInstallPackage" not in reply.body
+    assert reply.json()["results"] == [] and reply.json()["lines"]
+
+
+def test_an_operator_token_with_spaces_enforced_reads_no_owner_data(app, member, monkeypatch) -> None:
+    from tests.test_guide_checks import plant_install_problem
+
+    plant_install_problem(monkeypatch)
+    headers = _token_headers("operator")
+    assert scope.spaces_enforced()
+    assert call(app, "POST", "/api/guide/check/setup.finish_first_setup", body=b"{}", headers=headers).status == 403
+    reply = _ask(app, {"topic": "problems.whats_wrong"}, headers)
+    assert reply.status == 403 or (reply.status == 200 and b"PrivateInstallPackage" not in reply.body
+                                   and not reply.json()["results"]), (reply.status, reply.body[:200])
+
+
+@pytest.mark.parametrize("spaces", [False, True])
+def test_a_viewer_token_reads_help_and_runs_no_check(app, monkeypatch, spaces) -> None:
+    """M10: a viewer was refused the menu and every answer."""
+    monkeypatch.setattr(scope, "_enforced", spaces)
+    headers = _token_headers("viewer")
+    codes = [call(app, "GET", "/api/guide/topics", headers=headers).status,
+             _ask(app, {"topic": "setup.finish_first_setup"}, headers).status,
+             call(app, "POST", "/api/guide/check/setup.finish_first_setup", body=b"{}", headers=headers).status]
+    assert codes == [200, 200, 403], codes
+    assert _ask(app, {"topic": "setup.finish_first_setup"}, headers).json()["results"] == []
+
+
+def test_a_viewer_session_reads_help_and_runs_no_check(app) -> None:
+    sid = create_session(role="viewer", actor="test", username="sample")
+    headers = {"content-type": "application/json", "cookie": f"{SESSION_COOKIE}={sid}"}
+    assert call(app, "POST", "/api/guide/check/setup.finish_first_setup", body=b"{}", headers=headers).status == 403
+    assert (call(app, "GET", "/api/guide/topics", headers=headers).status,
+            _ask(app, {"topic": "setup.finish_first_setup"}, headers).status) == (200, 200)
+
+
+def test_the_viewer_rule_opens_help_alone() -> None:
+    """Control: the viewer's new door is the two Help routes, nothing beside them."""
+    from kazma_core.security.platform_rbac import role_allows
+
+    assert role_allows("viewer", "/api/guide/topics", "GET") and role_allows("viewer", "/api/guide/ask", "POST")
+    assert not role_allows("viewer", "/api/guide/check/memory.forget", "POST")
+    assert not role_allows("viewer", "/api/guide/topics", "POST") and not role_allows("viewer", "/api/chat", "POST")
+
+
+def test_the_menu_counts_in_the_guide_rate_limit(app, monkeypatch) -> None:
+    """L1: the topics route missed the shared limit."""
+    from kazma_ui import rate_limit as rl
+
+    monkeypatch.setattr(rl, "_enabled", lambda: True)
+    monkeypatch.setattr(rl, "_per_minute", lambda bucket, default: 2 if bucket == "guide" else default)
+    rl.clear()
+    try:
+        assert [call(app, "GET", "/api/guide/topics", headers=ADMIN).status for _ in range(3)] == [200, 200, 429]
+    finally:
+        rl.clear()
+
+
+def test_the_menu_opens_when_kazmas_state_cannot_be_read(app, monkeypatch) -> None:
+    """M4: an OSError reading the settings escaped the menu route."""
+    from unittest.mock import Mock
+
+    from kazma_core.guide import understanding
+    from kazma_core.memory import embedder as emb
+
+    monkeypatch.setattr(guide, "model_state", understanding.model_state)
+    monkeypatch.setattr(emb, "get_embedding_config", Mock(side_effect=OSError("settings unavailable")))
+    result = call(app, "GET", "/api/guide/topics", headers=ADMIN)
+    assert result.status == 200 and result.json()["menu"] and result.json()["reason"] == "unavailable"
+    assert result.json()["lines"][0] == guide.menu("en", "unavailable").lines[0]
+
+
+def test_a_question_beside_a_topic_is_refused_without_its_value(app, monkeypatch) -> None:
+    """L2: a topic and a token-shaped question gave the topic, past the guard."""
+    from kazma_core.guide import understanding
+
+    monkeypatch.setattr(guide, "understand_async", understanding.understand_async)
+    reply = _ask(app, {"question": TOKEN, "topic": "setup.finish_first_setup"}, ADMIN)
+    assert reply.status == 422 and TOKEN.encode() not in reply.body and b"not both" in reply.body
+    assert _ask(app, {"topic": "setup.finish_first_setup"}, ADMIN).status == 200, "control: a topic alone"
+
+
+def test_a_model_error_on_a_question_never_reaches_the_log(app, monkeypatch, caplog) -> None:
+    """H4: a TypeError quoting the question escaped to the server's error log."""
+    from tests.test_guide_understanding import released_embedder, rendered_log, warm
+
+    from kazma_core.guide import understanding
+
+    monkeypatch.setattr(guide, "understand_async", understanding.understand_async)
+    caplog.set_level(1)
+    embedder = released_embedder(monkeypatch)
+    warm(embedder)
+
+    def reject(text, **_kw):
+        raise TypeError("bad text " + text)
+
+    embedder._model = SimpleNamespace(encode=reject)
+    reply = _ask(app, {"question": QUESTION}, ADMIN)
+    assert QUESTION not in rendered_log(caplog) and "apricot" not in rendered_log(caplog)
+    assert reply.status == 200 and reply.json()["reason"] == "embedder_failing"
+
+
+def test_refused_inputs_are_never_answered_back_or_logged(app, monkeypatch, caplog) -> None:
+    from tests.test_guide_understanding import rendered_log
+
+    from kazma_core.guide import understanding
+
+    monkeypatch.setattr(guide, "understand_async", understanding.understand_async)
+    monkeypatch.setattr(understanding, "model_state", lambda: ("", "not_released"))
+    caplog.set_level(1)
+    for body, status in [({"question": QUESTION}, 200), ({"question": QUESTION + " " + TOKEN}, 200),
+                         ({"question": [QUESTION]}, 422), ({"question": QUESTION * 40}, 422),
+                         ({"question": QUESTION * 2100}, 413)]:
+        reply = _ask(app, body, ADMIN)
+        assert reply.status == status and QUESTION.encode() not in reply.body and TOKEN.encode() not in reply.body
+    for raw in [b'{"question":"' + QUESTION.encode() + b'"', b'{"question": "' + QUESTION.encode() + b'\xff"}']:
+        reply = call(app, "POST", "/api/guide/ask", body=raw, headers=ADMIN)
+        assert reply.status in (400, 422) and QUESTION.encode() not in reply.body
+    assert QUESTION not in rendered_log(caplog) and TOKEN not in rendered_log(caplog)
+
+
+def test_a_key_at_the_limit_gets_the_guard_before_anything_reads_it(app, monkeypatch, caplog) -> None:
+    from unittest.mock import Mock
+
+    from tests.test_guide_understanding import rendered_log
+
+    from kazma_core.guide import understanding
+
+    monkeypatch.setattr(guide, "understand_async", understanding.understand_async)
+    monkeypatch.setattr(understanding, "model_state", Mock(side_effect=AssertionError("past the guard")))
+    caplog.set_level(1)
+    for text in (TOKEN + " " + "x" * 930, "سؤال " + TOKEN):
+        reply = _ask(app, {"question": text}, ADMIN)
+        assert reply.status == 200 and reply.json()["reason"] == "secret" and TOKEN.encode() not in reply.body
+    reply = _ask(app, {"question": TOKEN + " " + "x" * 1000}, ADMIN)
+    assert reply.status == 422 and TOKEN.encode() not in reply.body and TOKEN not in rendered_log(caplog)
+
+
+def test_the_routes_refuse_without_echo_and_are_the_installs(app, caplog) -> None:
+    from tests.test_guide_understanding import rendered_log
+
+    from kazma_ui.guide_api import create_guide_router
+    from kazma_ui.no_echo_route import NoEchoRoute
+    from kazma_ui.route_scopes import INSTALL, scope_of
+
+    routes = create_guide_router().routes
+    assert len(routes) == 3 and all(isinstance(r, NoEchoRoute) for r in routes)
+    for r in routes:
+        assert scope_of(next(iter(r.methods)), r.path.replace("{topic_id}", "memory.forget")) == INSTALL
+    caplog.set_level(1)
+    for data in [{"test": {"kind": "unknown", "answer": {"message": QUESTION}}},
+                 {"test": {"kind": "provider", "answer": QUESTION}}]:
+        reply = call(app, "POST", "/api/guide/check/models.not_answering", body=json.dumps(data).encode(),
+                     headers=ADMIN)
+        assert reply.status == 422 and QUESTION.encode() not in reply.body
+    assert QUESTION not in rendered_log(caplog)

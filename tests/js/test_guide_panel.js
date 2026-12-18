@@ -13,6 +13,10 @@
  * - A reply's block takes its own language's direction.
  * - The template draws each reply block in its own language and direction,
  *   and the account menu opens the panel.
+ * - The question leaves the box once answered or refused, and nothing asked
+ *   stays behind a closed panel; a Test's rows name their chat app and time,
+ *   and a newer Test, a failed one or Check again replaces them (the Guide
+ *   review of 2026-12-18, L3 and M8).
  *
  * Run: node tests/js/test_guide_panel.js
  */
@@ -178,6 +182,64 @@ async function main() {
     }
   }
   admin = true;
+
+  // ── the Guide review (2026-12-18) ────────────────────────────────────
+  {
+    // L3: a refused key stayed in the store after the panel closed.
+    const s = guideStore();
+    s.menu = MENU;
+    s.open();
+    s.question = "sk-" + "Q".repeat(35);
+    jsonAnswers = [{ kind: "guard", reason: "secret", language: "en", lines: ["..."] }];
+    await s.ask();
+    ok("a refused question is answered", s.reply && s.reply.reason === "secret");
+    ok("and its words leave the box at once", s.question === "", s.question);
+    s.question = "typed, never sent";
+    s.close();
+    ok("closing the panel keeps nothing asked", s.question === "" && s.reply === null && !s.shown);
+    s.open();
+    s.question = "an answered question";
+    jsonAnswers = [ANSWER];
+    await s.ask();
+    ok("an answered question leaves the box too", s.question === "" && s.reply === ANSWER);
+    const realFetch = global.fetch;
+    global.fetch = () => Promise.resolve({ ok: false, status: 503, json: () => Promise.resolve({}) });
+    s.question = "asked again";
+    await s.ask();
+    global.fetch = realFetch;
+    ok("control: a request that failed keeps the words to ask again", s.failed && s.question === "asked again");
+  }
+  {
+    // M8: Telegram's Test passed, Slack's request failed: the old pass stood beside the failure.
+    const s = guideStore();
+    s.reply = { topic: "chat_apps.not_replying", kind: "answer", results: [] };
+    const answers = [
+      { ok: true, json: () => Promise.resolve({ success: true, checks: [{ ok: true }] }) },
+      { ok: true, json: () => Promise.resolve({ results: [{ check: "connector_test", code: "TEST_PASSED", status: "ok", text: "ok" }] }) },
+      { ok: false, status: 503, json: () => Promise.resolve({}) },
+    ];
+    const realFetch = global.fetch;
+    global.fetch = () => Promise.resolve(answers.shift());
+    const test = (name) => s.runTest({ target: "/api/connectors/" + name + "/test", method: "POST", test: "connector", name });
+    await test("telegram");
+    ok("a Test's row names its chat app and when it ran",
+       s.results()[0].status === "ok" && s.results()[0].name === "telegram" && s.results()[0].at > 0);
+    await test("slack");
+    global.fetch = realFetch;
+    ok("a failed Test is said", s.failed);
+    ok("an older success never stands beside it", !s.results().some((row) => row.status === "ok"), JSON.stringify(s.results()));
+    ok("the failed Test reads could not tell, for its own chat app",
+       s.results().length === 1 && s.results()[0].status === "inconclusive" && s.results()[0].name === "slack");
+    s.testRows = [{ status: "ok", name: "telegram", at: 1 }];
+    jsonAnswers = [{ topic: "chat_apps.not_replying", kind: "answer", results: [] }];
+    const before = s.reply;
+    await s.checkAgain();
+    ok("Check again leaves no Test row behind", s.reply !== before && s.testRows.length === 0);
+  }
+  {
+    const tpl = fs.readFileSync(path.join(ui, "templates", "components", "guide_panel.html"), "utf8");
+    ok("a Test's row shows its chat app and its time", tpl.includes('x-text="row.name"') && tpl.includes("timeOf(row.at)"));
+  }
 
   // ── the template and the entry point ────────────────────────────────
   const tpl = fs.readFileSync(path.join(ui, "templates", "components", "guide_panel.html"), "utf8");

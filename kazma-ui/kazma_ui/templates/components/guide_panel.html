@@ -55,6 +55,8 @@
                                     <li class="guide-result" :data-code="row.code">
                                         <span class="badge" :class="$store.guide.statusTone(row.status)" translate="yes"
                                               x-text="$store.guide.statusWord(row.status)"></span>
+                                        <bdi class="guide-result-of" dir="auto" x-show="!!row.name" x-text="row.name"></bdi>
+                                        <small class="guide-result-when" dir="ltr" x-show="!!row.at" x-text="$store.guide.timeOf(row.at)"></small>
                                         <span class="guide-result-text" x-text="row.text"></span>
                                         <template x-if="row.detail">
                                             <p class="guide-detail"><span translate="yes">{{ t('guide.detail_label') }}</span>

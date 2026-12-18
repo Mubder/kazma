@@ -18,6 +18,12 @@
 // A reply's words are in its own language (`reply.language`), laid out in
 // that language's direction whatever the page's; the panel's own labels
 // follow the page. A Test runs in its own route after the person's click.
+//
+// The question is kept only until it is answered: an answer, a refusal or
+// closing the panel empties the box (a refused key stayed in the store,
+// the Guide review, L3). A Test's rows name their chat app and the time
+// it ran; a newer Test, Check again or a Test that failed replaces them,
+// so an older success never stands beside a failure (the review, M8).
 // ═══════════════════════════════════════════════════════════════════
 
 const QUESTION_MAX = 1000;
@@ -72,7 +78,12 @@ export function guideStore() {
             this.failed = false;
             if (!this.menu && !this.loading) this.loadMenu();
         },
-        close() { this.shown = false; },
+        close() {
+            // Nothing asked stays behind a closed panel.
+            this.shown = false;
+            this.question = '';
+            this.showMenu();
+        },
 
         /** Why typed questions are not understood now ('' when they are). */
         reason() { return (this.menu && this.menu.reason) || ''; },
@@ -109,9 +120,12 @@ export function guideStore() {
             const question = String(this.question || '').trim().slice(0, QUESTION_MAX);
             if (!question || this.asking) return;
             await this._send({ question });
-            // A question answered is not lost by closing: the dialog guard
-            // asks only about words typed since.
-            if (!this.failed && this.reply) this._answered();
+            // Answered (or refused): the words go. A failed request keeps
+            // them, to ask again, until the panel closes.
+            if (!this.failed && this.reply) {
+                this.question = '';
+                this._answered();
+            }
         },
         _answered() {
             const panel = typeof document !== 'undefined' ? document.getElementById('guide-panel') : null;
@@ -157,7 +171,10 @@ export function guideStore() {
             try {
                 if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
                 const fresh = await postJson('/api/guide/check/' + encodeURIComponent(r.topic), {});
-                if (this.reply === r) this.reply = fresh;
+                if (this.reply === r) {
+                    this.reply = fresh;
+                    this.testRows = [];
+                }
             } catch (e) {
                 this.failed = true;
             } finally {
@@ -173,6 +190,9 @@ export function guideStore() {
             if (!adminHere()) return;
             this.testing = route;
             this.failed = false;
+            // One Test's rows at a time: the last Test's go before this one runs.
+            this.testRows = [];
+            const label = { name: String((action && action.name) || ''), at: Date.now() };
             try {
                 if (typeof kazmaInstallSettings === 'function' && !kazmaInstallSettings()) return;
                 const method = action.method === 'GET' ? 'GET' : 'POST';
@@ -186,12 +206,24 @@ export function guideStore() {
                 const answer = await resp.json();
                 const read = await postJson('/api/guide/check/' + encodeURIComponent(r.topic),
                     { test: { kind: action.test, answer: answer || {} } });
-                if (this.reply === r) this.testRows = read.results || [];
+                if (this.reply === r) this.testRows = (read.results || []).map((row) => ({ ...row, ...label }));
             } catch (e) {
                 this.failed = true;
+                // The Test said nothing Kazma could read: it could not tell.
+                if (this.reply === r) this.testRows = [this._unread(action, label)];
             } finally {
                 this.testing = '';
             }
+        },
+        _unread(action, label) {
+            const words = typeof window.kazmaT === 'function'
+                ? window.kazmaT('guide.result.DIAGNOSIS_INCONCLUSIVE', '') : '';
+            return { check: String((action && action.test) || 'test') + '_test', code: 'DIAGNOSIS_INCONCLUSIVE',
+                status: 'inconclusive', text: words, detail: '', ...label };
+        },
+        /** When a Test's row was read, in the page's clock. */
+        timeOf(at) {
+            return at ? new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
         },
 
         // ── what the template reads ─────────────────────────────────────

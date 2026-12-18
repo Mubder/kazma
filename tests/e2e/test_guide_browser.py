@@ -109,6 +109,7 @@ def _walk(page, lang: str, theme: str, asked: list[str]) -> None:
     assert reply.get_attribute("lang") == lang and reply.get_attribute("dir") == page_dir
     assert reply.get_attribute("translate") == "no"
     assert asked[-1] == QUESTIONS[lang], "the question went to the Guide as typed"
+    assert question.input_value() == "", "an answered question leaves the box (the Guide review, L3)"
     assert panel.locator(".guide-actions a[href='/memory']").count() == 1
     _shot(page, f"guide-answer-{lang}-{theme}")
 
@@ -129,7 +130,7 @@ def _walk(page, lang: str, theme: str, asked: list[str]) -> None:
     page.wait_for_function("() => !Alpine.store('guide').checking")
     assert rows.count() >= 1
     _shot(page, f"guide-topic-{lang}-{theme}")
-    # A question answered is not lost by closing: Escape closes without asking.
+    # The answered question has left the box: Escape closes without asking.
     page.keyboard.press("Escape")
     panel.wait_for(state="detached")
 

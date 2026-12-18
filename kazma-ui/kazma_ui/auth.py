@@ -1571,8 +1571,7 @@ MEMBER_INSTALL_ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/api/guide/topics"): "the Help panel's topic menu: the shipped catalog's titles in the "
     "page's language, and why typed questions are not understood now",
     ("POST", "/api/guide/ask"): "the Help panel asks a question or opens a topic: reviewed answers for "
-    "everyone; install check results only for the admin (guide.run_checks); the question is kept "
-    "nowhere",
+    "everyone; a check runs for the admin only (guide.run_checks); the question is kept nowhere",
 }
 
 @lru_cache(maxsize=1)

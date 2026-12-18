@@ -21,9 +21,10 @@
 Nothing is kept: the question is never stored or logged (``guide/understanding``),
 nor answered back in a refusal (``NoEchoRoute``), and the checks run inside
 ``read_only_diagnostic``. The topic list and ask
-routes are for every signed-in person (``auth.MEMBER_INSTALL_ROUTES`` says
-why); each call is counted under the ``guide`` rate limit. The page reaches
-them from the Help panel (``static/js/modules/guide.js``).
+routes are for every signed-in person, a viewer too
+(``platform_rbac._HELP_FOR_EVERY_ROLE``; ``auth.MEMBER_INSTALL_ROUTES`` says
+why); every call of the three is counted under the ``guide`` rate limit.
+The page reaches them from the Help panel (``static/js/modules/guide.js``).
 """
 
 from __future__ import annotations
@@ -36,7 +37,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from kazma_core.guide.understanding import QUESTION_MAX_CHARS
 from kazma_ui.no_echo_route import NoEchoRoute
@@ -65,6 +66,15 @@ class _AskBody(BaseModel):
     question: str = Field("", max_length=QUESTION_MAX_CHARS)
     # A topic picked from the menu or the choices (a catalog id).
     topic: str = Field("", max_length=100)
+
+    @model_validator(mode="after")
+    def _one_of_them(self) -> _AskBody:
+        # A question beside a topic went unread past the guard that screens
+        # a question (the Guide review, L2): one or the other. The refusal
+        # names neither value (NoEchoRoute).
+        if self.question and self.topic:
+            raise ValueError("ask a question or open a topic, not both")
+        return self
 
 
 class _TestAnswer(BaseModel):
@@ -162,7 +172,7 @@ def create_guide_router() -> APIRouter:
     # may be a pasted key (NoEchoRoute).
     router = APIRouter(prefix="/api/guide", tags=["guide"], route_class=NoEchoRoute)
 
-    @router.get("/topics")
+    @router.get("/topics", dependencies=[Depends(rate_limit("guide", GUIDE_RATE_PER_MINUTE))])
     async def guide_topics() -> dict[str, Any]:
         """The topic menu, opening with why typed questions are not
         understood now ("" when they are)."""
