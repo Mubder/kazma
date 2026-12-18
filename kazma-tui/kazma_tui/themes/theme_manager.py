@@ -45,7 +45,7 @@ $error:      #dc2626;
 $success:    #059669;
 $warning:    #d97706;
 $surface:    #f8fafc;
-$panel:      #ffffff;
+$kazma-panel:      #ffffff;
 $boost:      #f1f5f9;
 $border:     #cbd5e1;
 $border-dim: #e2e8f0;
@@ -65,7 +65,7 @@ $error:      #ff5555;
 $success:    #55ff55;
 $warning:    #ffff55;
 $surface:    #000000;
-$panel:      #121212;
+$kazma-panel:      #121212;
 $boost:      #1e1e1e;
 $border:     #ffffff;
 $border-dim: #aaaaaa;
@@ -85,7 +85,7 @@ $error:      #f92672;
 $success:    #a6e22e;
 $warning:    #e6db74;
 $surface:    #272822;
-$panel:      #1e1f1c;
+$kazma-panel:      #1e1f1c;
 $boost:      #3e3d32;
 $border:     #49483e;
 $border-dim: #3e3d32;
@@ -220,7 +220,7 @@ class ThemeManager:
 
         from textual.css.stylesheet import Stylesheet
 
-        new_stylesheet = Stylesheet()
+        new_stylesheet = Stylesheet(variables=app.get_css_variables())
         for key, source in app.stylesheet.source.items():
             if source.is_defaults:
                 new_stylesheet.add_source(

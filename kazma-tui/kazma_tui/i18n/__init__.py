@@ -9,6 +9,9 @@ from textual._context import active_app
 logger = logging.getLogger(__name__)
 
 CATALOG = {
+    "theme.help": ("Use :theme with one of {names}", "استخدم ‎:theme مع أحد الخيارات {names}"),
+    "theme.changed": ("Theme changed to {name}", "تغيّر المظهر إلى {name}"),
+    "theme.error": ("Could not apply the theme.", "تعذّر تطبيق المظهر."),
     "docs.title": ("Title", "العنوان"),
     "docs.state": ("State", "الحالة"),
     "docs.choose": ("Choose a document to preview", "اختر مستندًا لمعاينته"),

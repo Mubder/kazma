@@ -47,7 +47,9 @@ _TAB_IDS = (
 
 
 def _parse(css: str, *, label: str) -> None:
-    ss = Stylesheet()
+    from textual.app import App
+    # Textual supplies built-in widget colors including panel before app CSS.
+    ss = Stylesheet(variables=App().get_css_variables())
     ss.add_source(css, read_from=("", label))
     ss.parse()
 

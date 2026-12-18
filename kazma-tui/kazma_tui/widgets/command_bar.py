@@ -74,11 +74,10 @@ class CommandConsole(ModalScreen[None]):
         # Dispatch commands
         try:
             self._execute_command(cmd, args)
-        except Exception as e:
-            logger.exception(f"Error executing command: {command_text}")
-            self.app.push_screen(
-                from_kazma_tui_toast(f"Command error: {e}", "error")
-            )
+        except Exception as exc:
+            from kazma_tui.i18n import word
+            logger.warning("Console command failed (%s)", type(exc).__name__)
+            self.app.push_screen(from_kazma_tui_toast(word("common.error"), "error"))
 
     def _execute_command(self, cmd: str, args: str) -> None:
         """Map commands to App actions."""
@@ -95,29 +94,23 @@ class CommandConsole(ModalScreen[None]):
 
         # 2. Themes Live Switching
         if cmd == "theme":
-            if not args:
-                show_toast("Usage: :theme <kazma-dark|light|monokai|high-contrast>", "warning")
+            from kazma_tui.i18n import word
+            manager = self.app.theme_manager
+            names = manager.list_themes()
+            name = args.lower()
+            if name not in names:
+                show_toast(word("theme.help", names=", ".join(names)), "warning")
                 return
-            
-            theme_name = args.lower()
             try:
-                from kazma_tui.themes.theme_manager import ThemeManager
-                tm = ThemeManager()
-                available = tm.get_available_themes()
-                if "kazma-dark" not in available:
-                    available.append("kazma-dark")
-
-                if theme_name not in available:
-                    show_toast(f"Unknown theme. Available: {', '.join(available)}", "error")
-                    return
-
-                tm.apply_theme(self.app, theme_name)
-                show_toast(f"Theme switched to [bold]{theme_name}[/]", "success")
+                manager.apply_theme(self.app, name)
+                manager.set_theme(name)
             except Exception as exc:
-                show_toast(f"Failed to apply theme: {exc}", "error")
+                logger.warning("Theme switch failed (%s)", type(exc).__name__)
+                show_toast(word("theme.error"), "error")
+            else:
+                show_toast(word("theme.changed", name=name), "success")
             return
 
-        # 3. Tab Switching
         if cmd == "tab":
             if not args:
                 show_toast("Usage: :tab <dashboard|chat|files|traces|swarm|settings>", "warning")
