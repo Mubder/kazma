@@ -132,6 +132,8 @@ RULES: tuple[tuple[str, str, str], ...] = (
     ("*", "/api/alerts", "notices"),
     ("*", "/api/runs", "notices"),
     ("*", "/api/support", "support"),
+    ("POST", "/api/guide/ask$", "asked_guide"),
+    ("POST", "/api/guide/check/{topic_id}$", "ran_guide_check"),
     ("*", "/api/security", "security"),
 )
 

@@ -101,6 +101,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "activity.action.chat_apps": {"en": "Worked with the chat apps", "ar": "عمل على تطبيقات المحادثة"},
     "activity.action.notices": {"en": "Handled a notice or problem", "ar": "معالجة تنبيه أو مشكلة"},
     "activity.action.support": {"en": "Sent a problem report", "ar": "إرسال بلاغ مشكلة"},
+    "activity.action.asked_guide": {"en": "Asked the Kazma Guide", "ar": "سؤال دليل كاظمه"},
+    "activity.action.ran_guide_check": {"en": "Ran a Kazma Guide check", "ar": "تشغيل فحص من دليل كاظمه"},
     "activity.action.security": {"en": "Handled a security report", "ar": "معالجة بلاغ أمني"},
     "activity.action.other": {"en": "Changed something", "ar": "تغيير شيء"},
 }

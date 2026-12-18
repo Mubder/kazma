@@ -184,7 +184,10 @@ _NOT_A_COUNT = frozenset({
     "package",
     # A decimal rate ("42.3 t/s", "42.3 رمز/ث"): a unit per second, never a count.
     "rate",
-    "name", "names", "number", "origin", "path", "platform", "protocol", "provider", "root", "s",
+    "name", "names", "number", "origin", "path", "platform",
+    # A port number ("{port} ما", guide.problems.change_port.answer): never a count.
+    "port",
+    "protocol", "provider", "root", "s",
     "scanner", "shown", "size", "source", "start", "target", "tool", "user", "v", "when", "x", "y",
     # The copies still on their way, named ("the Postgres dump and the WAL archive"): never a count.
     "what",
