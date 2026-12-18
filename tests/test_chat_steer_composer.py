@@ -685,9 +685,7 @@ def test_sending_a_decision_is_not_making_one() -> None:
     rejected as a regression and the gate pinned mid-flight.
     """
     js = _js()
-    set_state = js.split("function setCardState(state, label)", 1)[1].split(
-        "function appendAssistantText", 1
-    )[0]
+    set_state = js_function_body(js, "function setCardState(state, label)")
     assert "state === 'approved' ? 'approved' : 'denied'" not in set_state
     assert "_noteGateDecided(data, state)" in set_state
     for terminal in ("'approved'", "'denied'", "'timeout'", "'error'"):
@@ -1309,9 +1307,7 @@ def test_claimed_card_parks_above_reply_and_collapses() -> None:
     assert "applyTurnEvent(ev)" in decide and "type: 'hitl'" in decide
     # All four claim paths: security approve/deny, semantic option,
     # watchdog timeout, registry reconcile.
-    set_state = js.split("function setCardState(state, label)", 1)[1].split(
-        "function appendAssistantText", 1
-    )[0]
+    set_state = js_function_body(js, "function setCardState(state, label)")
     assert "_noteGateDecided(data," in set_state
     assert "_collapseClaimedHitlCard(card);" in set_state
     assert "className" not in set_state
