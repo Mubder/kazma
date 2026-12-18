@@ -152,7 +152,15 @@ def _advisories(language: str) -> list[Problem]:
 
 
 def _observer_problems(observer: dict[str, Any]) -> list[Problem]:
-    open_ones = [i for i in observer.get("incidents_7d") or [] if isinstance(i, dict) and not i.get("ended_at")]
+    """The open incidents of an observer summary read as usable. A summary
+    whose week of incidents is not a list of objects -- none at all, a
+    string, a null among them -- says nothing about what is open: the source
+    is unread (:class:`_SourceNotRead`), never "none" (the Guide re-review,
+    R4)."""
+    incidents = observer.get("incidents_7d")
+    if not isinstance(incidents, list) or not all(isinstance(i, dict) for i in incidents):
+        raise _SourceNotRead("the observer's summary holds no readable list of incidents")
+    open_ones = [i for i in incidents if not i.get("ended_at")]
     return [Problem(_pid("observer", i.get("id") or i.get("started_at")), "observer",
                     str(i.get("title") or i.get("condition") or ""), str(i.get("detail") or ""),
                     i.get("started_at"), "/settings?tab=alerts", "critical")

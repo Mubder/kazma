@@ -309,13 +309,18 @@ def _observer_summary(pairing: dict[str, str] | None = None, *, fresh: bool = Fa
 
 def held_summary() -> dict[str, Any] | None:
     """The observer's summary as this process last read it, while it is
-    fresh (a minute); never a request. None when this install is not paired;
+    fresh (a minute); never a request. None when this install is not paired
+    (no pairing file); ``{"ok": False, "error": "pairing_unreadable"}`` when
+    a pairing file is there and cannot be used -- not "not paired" (a
+    truncated file read as no observer, the Guide re-review, R4);
     ``{"ok": False, "error": "not_read"}`` when nothing fresh is held. For a
     reader that may not reach out of the machine: the Kazma Guide's Help
     asked the observer on opening a topic (the Guide review, H5). Reads the
     pairing file."""
     pairing = _read_pairing()
     if pairing is None:
+        if _pairing_path().exists():
+            return {"ok": False, "error": "pairing_unreadable"}
         return None
     cache_key = (pairing["url"], pairing["install"])
     with _cache_lock:

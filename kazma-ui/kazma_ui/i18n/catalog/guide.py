@@ -807,6 +807,14 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "نتيجة فحص كاظمه: حين فحص آخر تثبيت أو إعداد للنظام هذا الجهاز، كان Docker مثبتًا لكن محركه لم "
               "يستجب.",
     },
+    "guide.problems.private_search.result.PRIVATE_SEARCH_NOT_IN_PLACE": {
+        "en": "Kazma's check: private search is chosen for this install, but the last install did not finish "
+              "setting it up. Docker itself answered when the last install or system setup checked. Run the "
+              "install command below again: it says what it could not do.",
+        "ar": "نتيجة فحص كاظمه: البحث الخاص مختار لهذا التثبيت، لكن آخر تثبيت لم يُكمل إعداده. أما Docker "
+              "نفسه فكان يستجيب حين فحص آخر تثبيت أو إعداد للنظام هذا الجهاز. شغّل أمر التثبيت أدناه مرة "
+              "أخرى، فهو يخبرك بما تعذّر عليه.",
+    },
     "guide.problems.private_search.result.DOCKER_READY": {
         "en": "Kazma's check: private search is part of this install, and Docker answered when the last install or "
               "system setup checked.",
@@ -965,6 +973,8 @@ _CHANGED_SINCE_REVIEW = (
     "guide.problems.private_search.result.DOCKER_NO_ACCESS",
     "guide.problems.private_search.result.DOCKER_NOT_ANSWERING",
     "guide.problems.private_search.result.DOCKER_READY",
+    # The re-review's fixes (18 Dec 2026, round 2).
+    "guide.problems.private_search.result.PRIVATE_SEARCH_NOT_IN_PLACE",
 )
 ARABIC_REVIEW: dict[str, str] = {**dict.fromkeys(TRANSLATIONS, "owner 2026-12-18"),
                                  **dict.fromkeys(_CHANGED_SINCE_REVIEW, "")}

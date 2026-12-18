@@ -519,7 +519,7 @@ def test_a_source_of_unknown_shape_is_never_ok(monkeypatch, name) -> None:
     monkeypatch.setattr(emb, "embedder_readiness", lambda: {"state": "unavailable"})
     monkeypatch.setattr(emb, "get_embedding_config", lambda: {})
     monkeypatch.setattr(emb, "get_embedding_model_name", lambda: emb.DEFAULT_MODEL)
-    monkeypatch.setattr(gc, "_install_overview", lambda: {"mode": "full"})
+    monkeypatch.setattr(gc, "_install_overview", lambda record=None: {"mode": "full"})
     assert gc.run_check(name).status == "inconclusive"
 
 
@@ -534,7 +534,7 @@ def test_a_chosen_part_with_no_recorded_outcome_is_not_in_place(monkeypatch) -> 
 
 
 def test_private_search_with_no_install_record_is_not_said_to_be_part_of_it(monkeypatch) -> None:
-    monkeypatch.setattr(gc, "_install_overview", lambda: {"mode": None})
+    monkeypatch.setattr(gc, "_install_overview", lambda record=None: {"mode": None})
     monkeypatch.setattr(postgres_service, "read_record", lambda path=None: {
         "system": {"docker": {"ok": True, "missing": []}}})
     assert gc.run_check("private_search").status == "inconclusive"
@@ -641,9 +641,12 @@ def _effect_of(event: str, args: tuple) -> str:
     if event in _CONNECTS:
         return f"connects ({event} {str(args[0])[:60] if args else ''})"
     if event == "sqlite3.connect" and args:
+        # SQLite's own writes never pass Python's open(): an open of a
+        # database for writing is the effect (the Guide re-review, N4). A
+        # Help read opens read-only (``sqlite_session.connect_read_only``).
         db = str(args[0])
-        if db not in ("", ":memory:") and "mode=ro" not in db and not os.path.exists(db):
-            return f"creates the database {db}"
+        if db not in ("", ":memory:") and "mode=ro" not in db:
+            return f"opens the database {db} for writing" if os.path.exists(db) else f"creates the database {db}"
     if event == "open" and args:
         mode, flags = (args[1] if len(args) > 1 else None), (args[2] if len(args) > 2 else 0)
         writes = (isinstance(mode, str) and any(c in mode for c in "wax+")) or (
@@ -767,3 +770,294 @@ def test_every_check_answers_inside_the_diagnostic_on_a_whole_install(monkeypatc
     found = _every_check_for_real(monkeypatch)
     assert {n: r.status for n, r in found.items() if r.status in ("not_run", "inconclusive")} == {}
     assert set(seen) == set(gc.CHECKS)
+
+
+# ── the Guide re-review (2026-12-18, G:/KazmaAudit/guide-rereview-astra) ──
+# Each case below failed at 82603adcf unless it says it is a control.
+
+
+def _install_files() -> dict[str, bytes]:
+    """Every file of this test's install (its data folder and its home), by
+    path: what a Help check must leave as it found it."""
+    from kazma_core import paths
+
+    out: dict[str, bytes] = {}
+    for root in {paths.data_dir(), paths.user_home()}:
+        for path in sorted(root.rglob("*")) if root.is_dir() else ():
+            if path.is_file():
+                try:
+                    out[str(path)] = path.read_bytes()
+                except OSError:
+                    out[str(path)] = b"<unreadable>"
+    return out
+
+
+def _changes(before: dict[str, bytes], after: dict[str, bytes]) -> list[str]:
+    """What changed between two inventories, but SQLite's own coordination
+    files beside a database that was there (a read-only open's ``-shm``,
+    and an empty ``-wal``: ``sqlite_session.connect_read_only``'s documented
+    cost, the one exception, R5)."""
+    out = []
+    for path in sorted(set(before) | set(after)):
+        if before.get(path) == after.get(path):
+            continue
+        base = path[:-4] if path.endswith(("-shm", "-wal")) else ""
+        sidecar = base in before and (path.endswith("-shm") or (path not in before and after.get(path) == b""))
+        if not sidecar:
+            out.append(("created " if path not in before else "removed " if path not in after else "changed ") + path)
+    return out
+
+
+def test_the_gate_sees_a_write_to_a_database_that_exists(monkeypatch, tmp_path, watched) -> None:
+    """N4: SQLite's own writes never pass Python's open(): a check that
+    INSERTed into an existing database passed the gate with nothing seen."""
+    import sqlite3
+
+    path = tmp_path / "data.db"
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE sample (i INTEGER)")
+    conn.commit()
+    conn.close()
+    watched.clear()
+
+    def planted(name, ctx):
+        db = sqlite3.connect(path)
+        with db:
+            db.execute("INSERT INTO sample VALUES (42)")
+        db.close()
+        return gc.CheckResult(name, "PORT_READ", "info", {"port": 1})
+
+    monkeypatch.setitem(gc.CHECKS, "server_port", gc._CheckSpec(planted, ("PORT_READ",)))
+    gc.run_check("server_port")
+    conn = sqlite3.connect(path)
+    assert conn.execute("SELECT i FROM sample").fetchall() == [(42,)], "the plant did write"
+    conn.close()
+    assert any(e.startswith("opens the database") for e in watched), watched
+    # Control: a read-only open of the same database is no effect.
+    watched.clear()
+
+    def reads(name, ctx):
+        from kazma_core.db.sqlite_session import connect_read_only
+
+        db = connect_read_only(path)
+        db.execute("SELECT i FROM sample").fetchall()
+        db.close()
+        return gc.CheckResult(name, "PORT_READ", "info", {"port": 1})
+
+    monkeypatch.setitem(gc.CHECKS, "server_port", gc._CheckSpec(reads, ("PORT_READ",)))
+    gc.run_check("server_port")
+    assert watched == []
+
+
+def test_the_installs_files_are_left_as_they_were(monkeypatch) -> None:
+    """N4's second half: every registered check, run for real, leaves the
+    install's files -- each database's committed contents and schema with
+    them -- as it found them; SQLite's coordination files beside a database
+    that was there are the one exception (R5)."""
+    from kazma_core.memory import embedder as emb
+    from kazma_core.security.vault import get_vault
+
+    monkeypatch.setattr(emb, "local_model_downloaded", lambda model=None: False)
+    get_vault()
+    # A connection the setup above left for the collector closes now, not
+    # inside a check (its close folds the vault's log into the file).
+    __import__("gc").collect()
+    before = _install_files()
+    _every_check_for_real(monkeypatch)
+    __import__("gc").collect()
+    assert _changes(before, _install_files()) == []
+    # Control: a changed database and a new file are seen; a reader's sidecars are not.
+    planted = dict(before, **{"x.db": b"1", "x.db-shm": b"s", "x.db-wal": b""})
+    assert _changes(dict(before, **{"x.db": b"0"}), planted) == ["changed x.db"]
+    assert _changes(before, dict(before, **{"y.txt": b""})) == ["created y.txt"]
+
+
+def test_a_help_read_of_an_incident_store_leaves_only_sqlites_own_sidecars(monkeypatch, tmp_path) -> None:
+    """R5 (M1): a Help read of an existing WAL incident store left
+    ``incidents.db-shm`` and an empty ``incidents.db-wal`` beside it -- the
+    read-only open's documented cost (``sqlite_session.connect_read_only``;
+    immutable is not safe on a live WAL store). Nothing else: the database's
+    bytes, its rows and its schema are unchanged."""
+    from kazma_core.observability import open_problems as op
+    from kazma_core.runs import incidents
+    from kazma_core.spaces import scope
+
+    path = tmp_path / "incidents.db"
+    db = incidents.IncidentStore(path)
+    db.live()
+    monkeypatch.setattr(incidents, "_store", db)
+    monkeypatch.setattr(op, "_SOURCES", (op._incidents,))
+    monkeypatch.setattr(op, "_seen", lambda: {})
+    monkeypatch.setattr(scope, "_enforced", False)
+    before = {str(p): p.read_bytes() for p in tmp_path.iterdir()}
+    assert gc.run_check("open_problems").code == "NONE_OPEN"
+    after = {str(p): p.read_bytes() for p in tmp_path.iterdir()}
+    assert _changes(before, after) == [], (sorted(before), sorted(after))
+    assert after[str(path)] == before[str(path)]
+
+
+@pytest.mark.parametrize("payload", [{}, {"incidents_7d": "invalid"}, {"incidents_7d": [None]},
+                                     {"condition": "up"}])
+def test_an_observer_summary_without_a_readable_incident_list_is_not_none_open(monkeypatch, paired_observer,
+                                                                                payload) -> None:
+    """R4 (H5): a fresh summary that was an empty object, a string incident
+    list or a list holding null read as NONE_OPEN, the cache primed by a
+    stand-in 200."""
+    from kazma_core.observability import outside_watch as watch
+
+    paired_observer.get.return_value = types.SimpleNamespace(status_code=200, json=lambda: payload)
+    watch._observer_summary(fresh=True)
+    assert paired_observer.get.call_count == 1
+    found = gc.run_check("open_problems")
+    assert paired_observer.get.call_count == 1, "Help sends nothing"
+    assert found.status == "inconclusive", found
+    # Control: a readable summary with no incident is none open.
+    paired_observer.get.return_value = types.SimpleNamespace(status_code=200, json=lambda: {"incidents_7d": []})
+    watch._observer_summary(fresh=True)
+    assert gc.run_check("open_problems").code == "NONE_OPEN"
+
+
+def test_a_pairing_file_that_cannot_be_read_is_not_none_open(monkeypatch, tmp_path, paired_observer) -> None:
+    """R4: a truncated pairing file read as "not paired", so NONE_OPEN; an
+    absent one is not paired (the control)."""
+    from kazma_core.observability import outside_watch as watch
+
+    pairing = tmp_path / "observer.key"
+    pairing.write_text("{", encoding="utf-8")
+    monkeypatch.setattr(watch, "_pairing_path", lambda: pairing)
+    monkeypatch.setattr(watch, "_read_pairing", _REAL_READ_PAIRING)
+    assert gc.run_check("open_problems").status == "inconclusive"
+    pairing.unlink()
+    assert gc.run_check("open_problems").code == "NONE_OPEN", "control: no pairing file is not paired"
+    assert paired_observer.get.call_count == 0
+
+
+def _real_read_pairing():
+    from kazma_core.observability import outside_watch
+
+    return outside_watch._read_pairing
+
+
+_REAL_READ_PAIRING = _real_read_pairing()
+
+
+@pytest.mark.parametrize("rows", [
+    [{"ok": True}, {"ok": 0, "reason": "token_refused"}],     # 0 is not False
+    [{"ok": 1}],                                              # nor 1 True
+    [{"ok": True, "reason": "token_refused"}],                # a passing row that names a failure
+])
+def test_a_test_row_of_another_type_or_a_contradiction_is_inconclusive(rows) -> None:
+    """R6 (M3): ``success`` true, a passing row and a numeric 0 row with
+    reason token_refused read TEST_PASSED: equality took 0 for False, the
+    failure loop did not."""
+    found = gc.connector_test_results({"success": True, "checks": rows})
+    assert [r.status for r in found] == ["inconclusive"], found
+    # Control: the same rows as the Test writes them.
+    assert gc.connector_test_results({"success": False, "checks": [{"ok": True}, {"ok": False, "reason": "token_refused"}]
+                                      })[0].code == "TOKEN_REFUSED"
+
+
+@pytest.mark.parametrize("name, dep, field, value", [
+    ("ocr", "ocr", "missing", ["ara"]),                      # found everything, and Arabic missing
+    ("private_search", "docker", "missing", ["docker"]),     # answered, and not installed
+    ("ocr", "ocr", "ok", 1),                                 # a number, not true
+    ("private_search", "docker", "ok", 1),
+    ("ocr", "ocr", "missing", "ara"),                        # not a list
+])
+def test_a_setup_record_that_contradicts_itself_is_inconclusive(record, monkeypatch, name, dep, field, value) -> None:
+    """N3 (M3): an OCR record with ok true and Arabic missing read OCR_READY,
+    a Docker one with ok true and docker missing DOCKER_READY."""
+    _machine(monkeypatch, record)
+    assert _run(name).status == "ok", "control: the record as setup writes it"
+    record["record"]["system"][dep][field] = value
+    found = _run(name)
+    assert found.status == "inconclusive", found
+
+
+def test_a_failed_private_search_part_is_never_said_to_be_ready(record, monkeypatch) -> None:
+    """N3: the install recorded private search chosen and failed, Docker
+    answered: Missing parts said PART_NOT_IN_PLACE while private search said
+    DOCKER_READY, "part of this install". Both read the one record now: the
+    part's failure is said, apart from what Docker answered."""
+    _machine(monkeypatch, record)
+    record["record"]["install"]["results"]["private_search"]["ok"] = False
+    assert _run("missing_parts").code == "PART_NOT_IN_PLACE"
+    found = _run("private_search")
+    assert (found.code, found.status) == ("PRIVATE_SEARCH_NOT_IN_PLACE", "problem"), found
+    # A chosen part with no recorded outcome is not "ready" either.
+    del record["record"]["install"]["results"]["private_search"]
+    assert _run("private_search").status == "inconclusive"
+    # Docker's own problem is said first: it is why the part failed.
+    record["record"]["install"]["results"]["private_search"] = {"ok": False}
+    _machine(monkeypatch, record, docker="missing")
+    assert _run("private_search").code == "DOCKER_MISSING"
+
+
+@pytest.mark.parametrize("ok, expected", [
+    (True, ("OCR_READY", "DOCKER_READY")),
+    (False, ("DIAGNOSIS_INCONCLUSIVE", "DIAGNOSIS_INCONCLUSIVE")),
+    (None, ("DIAGNOSIS_INCONCLUSIVE", "DOCKER_NOT_ANSWERING")),
+])
+def test_an_older_setup_record_reads_as_this_matrix(record, monkeypatch, ok, expected) -> None:
+    """The first stated limit (a control, passing at 82603adcf too): a
+    record written before ``missing`` was kept ({ok, detail, at}), with
+    Tesseract on disk and private search chosen and installed. True is
+    ready, False cannot tell which piece was missing, None is OCR's "could
+    not tell" and Docker's "engine did not answer"; no record at all is
+    inconclusive, never "not installed" (Tesseract is looked for on disk)."""
+    _machine(monkeypatch, record)
+    record["record"]["system"] = {dep: {"ok": ok, "detail": "", "at": 1} for dep in ("ocr", "docker")}
+    assert tuple(_run(n).code for n in ("ocr", "private_search")) == expected
+    del record["record"]["system"]
+    assert tuple(_run(n).code for n in ("ocr", "private_search")) == ("DIAGNOSIS_INCONCLUSIVE",) * 2
+
+
+def test_a_check_that_raises_any_ordinary_error_is_inconclusive(monkeypatch) -> None:
+    """R3's rule at the checks' boundary: a source's own exception class
+    never escapes a check; a cancel goes on (the control)."""
+    import asyncio
+
+    class SourceError(Exception):
+        pass
+
+    def fails(name, ctx):
+        raise SourceError("x")
+
+    monkeypatch.setitem(gc.CHECKS, "server_port", gc._CheckSpec(fails, ("PORT_READ",)))
+    assert gc.run_check("server_port").status == "inconclusive"
+
+    def cancelled(name, ctx):
+        raise asyncio.CancelledError()
+
+    monkeypatch.setitem(gc.CHECKS, "server_port", gc._CheckSpec(cancelled, ("PORT_READ",)))
+    with pytest.raises(asyncio.CancelledError):
+        gc.run_check("server_port")
+
+
+def test_the_open_problems_check_reads_an_empty_answer_as_inconclusive(monkeypatch) -> None:
+    """A control from the re-review: the real check, given open_problems'
+    passive keyword and an empty answer, is inconclusive."""
+    from kazma_core.observability import open_problems as op
+    from kazma_core.spaces import scope
+
+    monkeypatch.setattr(scope, "_enforced", False)
+    monkeypatch.setattr(op, "open_problems", lambda lang, passive=False: {})
+    assert gc.run_check("open_problems").status == "inconclusive"
+
+
+def test_with_no_docker_record_private_search_is_inconclusive(monkeypatch) -> None:
+    monkeypatch.setattr(postgres_service, "read_record", lambda path=None: {})
+    assert gc.run_check("private_search").status == "inconclusive"
+
+
+def test_the_dashboard_and_help_on_one_failed_observer_read(monkeypatch, paired_observer) -> None:
+    """The third stated limit, outside the Guide (a control, passing at
+    82603adcf): the Dashboard's own read makes one request and, on a 503,
+    shows nothing open and nothing unread -- tracked apart; Help makes no
+    request and says it could not tell."""
+    from kazma_core.observability import open_problems as op
+
+    result = op.open_problems()
+    assert paired_observer.get.call_count == 1 and not result["problems"] and not result["unreadable"]
+    assert gc.run_check("open_problems").status == "inconclusive"
+    assert paired_observer.get.call_count == 1

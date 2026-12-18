@@ -16,9 +16,13 @@ Every check runs inside ``read_only_diagnostic``: a write it attempts is
 refused at the store chokepoint and the check reads inconclusive, never
 OK. A check is local and passive: it sends nothing out of the machine
 (the open problems are read ``passive``: the observer's last summary,
-never a request), creates no file or database, and starts no program --
-Tesseract and Docker are judged by what the last install or system setup
-recorded (``system_deps.record_system``) and by the files on disk. The
+never a request), creates no file or database, opens a database only
+read-only, and starts no program -- Tesseract and Docker are judged by
+what the last install or system setup recorded (``system_deps.record_system``)
+and by the files on disk. The one file effect: reading an existing WAL
+store read-only (``sqlite_session.connect_read_only``) may leave SQLite's
+own ``-shm`` and an empty ``-wal`` beside it until its next writer closes;
+an immutable read would tear a live store (the Guide re-review, R5). The
 Test buttons (provider, chat app, local servers) run only after the
 person's click, in their existing routes, and
 :func:`connector_test_results`, :func:`provider_test_result` and
@@ -26,8 +30,11 @@ person's click, in their existing routes, and
 ``tests/test_guide_checks.py`` runs every check watching for a launch, a
 connection and a write (the Guide review, H5, M1, M2).
 
-An OK needs positive evidence: a field missing, of another type, or
-contradicting another reads ``DIAGNOSIS_INCONCLUSIVE`` (the review, M3).
+An OK needs positive evidence: a field missing, of another type (a number
+for a boolean), or contradicting another reads ``DIAGNOSIS_INCONCLUSIVE``
+(the review, M3; re-review, R6, N3). A check that reads the install reads
+its record once: the part chosen, the part's outcome and what setup found
+of the program it needs come from that one record (:func:`_setup_record`).
 
 Every check is the admin's (:func:`run_checks`): anyone else reads the
 topic's explanation. Spaces (§70): with Spaces enforced and no space bound,
@@ -41,7 +48,6 @@ Blocking (settings, files): call :func:`run_checks` from a thread
 from __future__ import annotations
 
 import logging
-import sqlite3
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -134,11 +140,27 @@ def _setup_status(name: str, ctx: CheckContext) -> CheckResult:
     return _inconclusive(name)
 
 
-def _install_overview() -> dict[str, Any]:
-    from kazma_core.install_components import current_os, install_overview
+def _is_tri(value: Any) -> bool:
+    """True, False or None -- the very values, never 1, 0 or "false"."""
+    return value is True or value is False or value is None
+
+
+def _setup_record() -> Mapping[str, Any]:
+    """What ``kazma setup install`` and ``kazma setup system`` recorded
+    (``postgres_service.read_record``): the parts chosen, each one's
+    outcome, and what setup found of each program. Read once per check, so
+    its selection, outcome and program evidence are one record's (the Guide
+    re-review, N3). Reads the record file."""
     from kazma_core.postgres_service import read_record
 
-    return install_overview(read_record(), current_os())
+    record = read_record()
+    return record if isinstance(record, Mapping) else {}
+
+
+def _install_overview(record: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    from kazma_core.install_components import current_os, install_overview
+
+    return install_overview(dict(_setup_record() if record is None else record), current_os())
 
 
 def _install_mode(name: str, ctx: CheckContext) -> CheckResult:
@@ -278,26 +300,44 @@ def _database(name: str, ctx: CheckContext) -> CheckResult:
     return _inconclusive(name)
 
 
-def _part_chosen(part: str) -> bool | None:
-    """Whether the recorded install chose *part* (None: no record)."""
-    overview = _install_overview()
+def _part(record: Mapping[str, Any], part: str) -> tuple[bool | None, bool | None]:
+    """``(chosen, outcome)`` of *part* in *record*: whether the recorded
+    install chose it (None: no install record), and whether its last run
+    put it in place (None: nothing recorded, or not a boolean)."""
+    overview = _install_overview(record)
     if overview.get("mode") is None:
-        return None
-    return next((p.get("chosen") for p in overview.get("parts") or [] if p.get("id") == part), None)
+        return None, None
+    row = next((p for p in overview.get("parts") or [] if p.get("id") == part), None)
+    if row is None:
+        return None, None
+    outcome = row.get("ok")
+    return row.get("chosen"), (outcome if outcome is True or outcome is False else None)
 
 
-def _system_record(dep: str) -> Mapping[str, Any] | None:
-    """What the last install or ``kazma setup system`` found of *dep*
-    (``system_deps.record_system``: ``ok`` True, False or None, ``missing``),
-    or None when it recorded nothing usable. A recorded result, so a check
-    starts no program (the Guide review, M2). Reads the record file."""
-    from kazma_core.postgres_service import read_record
+def _system_record(record: Mapping[str, Any], dep: str) -> Mapping[str, Any] | None:
+    """What the last install or ``kazma setup system`` found of *dep* in
+    *record* (``system_deps.record_system``: ``ok`` True, False or None,
+    ``missing`` the typed list), or None when it recorded nothing usable: no
+    row, ``ok`` of another type (1 or 0), a ``missing`` that is not a list
+    of names, or one that contradicts ``ok`` (found everything, or could not
+    tell, and something missing: the Guide re-review, N3). A recorded
+    result, so a check starts no program (the Guide review, M2).
 
-    record = read_record()
-    system = record.get("system") if isinstance(record, Mapping) else None
+    A row written before ``missing`` was kept (``{ok, detail, at}``) reads:
+    True as found, False as "could not tell which piece" (inconclusive),
+    None as could not tell (OCR) or an engine that did not answer (Docker);
+    no row at all is inconclusive, never "not installed"
+    (``tests/test_guide_checks.py``, the older-record matrix)."""
+    system = record.get("system")
     row = system.get(dep) if isinstance(system, Mapping) else None
-    if not isinstance(row, Mapping) or "ok" not in row or row["ok"] not in (True, False, None):
+    if not isinstance(row, Mapping) or "ok" not in row or not _is_tri(row["ok"]):
         return None
+    if "missing" in row:
+        missing = row["missing"]
+        if not isinstance(missing, list) or not all(isinstance(m, str) for m in missing):
+            return None
+        if missing and row["ok"] is not False:
+            return None
     return row
 
 
@@ -311,11 +351,12 @@ def _ocr(name: str, ctx: CheckContext) -> CheckResult:
 
     # Whether Tesseract is on this computer is a look on disk (the PATH and
     # its installer's folder); its languages, what the last setup found.
+    record = _setup_record()
     if host_programs.find("tesseract") is None:
-        if _part_chosen("ocr") is False:
+        if _part(record, "ocr")[0] is False:
             return _result(name, "OCR_NOT_SELECTED", "problem")
         return _result(name, "OCR_NOT_INSTALLED", "problem")
-    found = _system_record("ocr")
+    found = _system_record(record, "ocr")
     if found is None or found["ok"] is None:
         return _inconclusive(name)
     if found["ok"] is True:
@@ -331,23 +372,30 @@ def _ocr(name: str, ctx: CheckContext) -> CheckResult:
 def _private_search(name: str, ctx: CheckContext) -> CheckResult:
     from kazma_core.system_deps import DOCKER_GROUP
 
-    chosen = _part_chosen("private_search")
+    record = _setup_record()
+    chosen, outcome = _part(record, "private_search")
     if chosen is None:
         return _inconclusive(name)  # no install record: whether it is part of this install is not known
     if chosen is False:
         return _result(name, "PRIVATE_SEARCH_NOT_SELECTED", "problem")
-    found = _system_record("docker")
+    found = _system_record(record, "docker")
     if found is None:
         return _inconclusive(name)
-    if found["ok"] is True:
-        return _result(name, "DOCKER_READY", "ok")
     if found["ok"] is None:
         return _result(name, "DOCKER_NOT_ANSWERING", "problem")
-    missing = _missing_of(found) or []
-    if DOCKER_GROUP in missing:
-        return _result(name, "DOCKER_NO_ACCESS", "problem")
-    if "docker" in missing:
-        return _result(name, "DOCKER_MISSING", "problem")
+    if found["ok"] is False:
+        missing = _missing_of(found) or []
+        if DOCKER_GROUP in missing:
+            return _result(name, "DOCKER_NO_ACCESS", "problem")
+        if "docker" in missing:
+            return _result(name, "DOCKER_MISSING", "problem")
+        return _inconclusive(name)
+    # Docker answered: the part itself decides, as the install recorded it.
+    # A failed part was "ready" beside Missing parts' "not in place" (N3).
+    if outcome is False:
+        return _result(name, "PRIVATE_SEARCH_NOT_IN_PLACE", "problem")
+    if outcome is True:
+        return _result(name, "DOCKER_READY", "ok")
     return _inconclusive(name)
 
 
@@ -404,8 +452,9 @@ CHECKS: dict[str, _CheckSpec] = {
     "database": _CheckSpec(_database, ("DATABASE_OK", "POSTGRES_UNAVAILABLE")),
     "ocr": _CheckSpec(_ocr, ("OCR_READY", "OCR_NOT_SELECTED", "OCR_NOT_INSTALLED", "OCR_ARABIC_MISSING",
                             "OCR_ENGLISH_MISSING")),
-    "private_search": _CheckSpec(_private_search, ("PRIVATE_SEARCH_NOT_SELECTED", "DOCKER_READY",
-                                                  "DOCKER_NOT_ANSWERING", "DOCKER_NO_ACCESS", "DOCKER_MISSING")),
+    "private_search": _CheckSpec(_private_search, ("PRIVATE_SEARCH_NOT_SELECTED", "PRIVATE_SEARCH_NOT_IN_PLACE",
+                                                  "DOCKER_READY", "DOCKER_NOT_ANSWERING", "DOCKER_NO_ACCESS",
+                                                  "DOCKER_MISSING")),
     "updates": _CheckSpec(_updates, ("REQUIREMENTS_UNMET", "NONE_UNMET")),
     "server_port": _CheckSpec(_server_port, ("PORT_READ",)),
     "model_fallback": _CheckSpec(_model_fallback, ("FALLBACK_IN_EFFECT", "NO_FALLBACK")),
@@ -413,9 +462,10 @@ CHECKS: dict[str, _CheckSpec] = {
 
 
 #: What a source may raise when it cannot answer (a settings outage, a
-#: missing file or program, a malformed record, an extra not installed).
-_CHECK_FAILURES = (OSError, RuntimeError, ValueError, LookupError, TypeError, AttributeError, ImportError,
-                   ArithmeticError, sqlite3.Error)
+#: missing file or program, a malformed record, an extra not installed, a
+#: library's own error class): any ordinary exception -- a check never
+#: raises (the Guide re-review, R3). A cancel or an exit goes on.
+_CHECK_FAILURES: tuple[type[Exception], ...] = (Exception,)
 
 
 def _space_unbound() -> bool:
@@ -478,8 +528,11 @@ def _test_rows(result: Any) -> list[Mapping[str, Any]] | None:
     if not isinstance(result, Mapping):
         return None
     rows = result.get("checks")
-    if not isinstance(rows, list) or not all(isinstance(r, Mapping) and "ok" in r and r["ok"] in (True, False, None)
-                                             for r in rows):
+    # The very values True, False, None: a 0 equals False but is not it, and
+    # read as a pass beside a failure's reason (the Guide re-review, R6). A
+    # passing row naming why it failed contradicts itself.
+    if not isinstance(rows, list) or not all(isinstance(r, Mapping) and "ok" in r and _is_tri(r["ok"])
+                                             and not (r["ok"] is True and r.get("reason")) for r in rows):
         return None
     success = result.get("success")
     if "success" in result and (not isinstance(success, bool) or success != all(r["ok"] is not False for r in rows)):
