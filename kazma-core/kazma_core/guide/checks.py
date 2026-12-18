@@ -157,14 +157,57 @@ def _setup_record() -> Mapping[str, Any]:
     return record if isinstance(record, Mapping) else {}
 
 
+def _names(value: Any) -> bool:
+    """A list of part ids, as the install writes them: a JSON list of strings."""
+    return isinstance(value, list) and all(isinstance(v, str) for v in value)
+
+
+def _install_problem(record: Mapping[str, Any]) -> str:
+    """What makes *record*'s install section unusable, or "": ``components``
+    and ``without`` the lists of part ids ``kazma setup install`` writes, no
+    part both chosen and left out, ``results`` an object of objects. A
+    part left out while still chosen, and an object of parts for the list,
+    read as chosen and ready (the Guide re-review 2, N3 and M3). No install
+    section, or one of no known mode, is no record (not a problem). Pure."""
+    from kazma_core.install_components import MODES
+
+    install = record.get("install")
+    if install is None:
+        return ""
+    if not isinstance(install, Mapping):
+        return "the install record is not an object"
+    if install.get("mode") not in MODES:
+        return ""
+    components, without = install.get("components"), install.get("without", [])
+    if not _names(components) or not _names(without):
+        return "the chosen or left-out parts are not lists of part ids"
+    if set(components) & set(without):
+        return "a part is both chosen and left out"
+    results = install.get("results", {})
+    if not isinstance(results, Mapping) or not all(isinstance(r, Mapping) for r in results.values()):
+        return "the parts' outcomes are not objects"
+    return ""
+
+
 def _install_overview(record: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """``install_components.install_overview`` of the setup record, or
+    ``{"mode": None, "unusable": why}`` when its install section cannot be
+    read as written (:func:`_install_problem`): the checks then say they
+    could not tell, never "no record" or "ready"."""
     from kazma_core.install_components import current_os, install_overview
 
-    return install_overview(dict(_setup_record() if record is None else record), current_os())
+    record = _setup_record() if record is None else record
+    why = _install_problem(record)
+    if why:
+        logger.warning("[guide] the install record cannot be read: %s", why)
+        return {"mode": None, "unusable": why}
+    return install_overview(dict(record), current_os())
 
 
 def _install_mode(name: str, ctx: CheckContext) -> CheckResult:
     overview = _install_overview()
+    if overview.get("unusable"):
+        return _inconclusive(name)
     if overview.get("mode") is None:
         return _result(name, "NO_INSTALL_RECORD", "info")
     return _result(name, "INSTALL_RECORDED", "info", mode=Word(f"guide.mode.{overview['mode']}"),
@@ -173,6 +216,8 @@ def _install_mode(name: str, ctx: CheckContext) -> CheckResult:
 
 def _missing_parts(name: str, ctx: CheckContext) -> CheckResult:
     overview = _install_overview()
+    if overview.get("unusable"):
+        return _inconclusive(name)
     if overview.get("mode") is None:
         return _result(name, "NO_INSTALL_RECORD", "info")
     parts = overview.get("parts")
@@ -191,6 +236,8 @@ def _missing_parts(name: str, ctx: CheckContext) -> CheckResult:
 
 def _document_parts(name: str, ctx: CheckContext) -> CheckResult:
     overview = _install_overview()
+    if overview.get("unusable"):
+        return _inconclusive(name)
     if overview.get("mode") is None:
         return _result(name, "NO_INSTALL_RECORD", "info")
     reading = ("documents", "ocr", "neural_ocr", "office", "docling", "document_container")
@@ -302,8 +349,9 @@ def _database(name: str, ctx: CheckContext) -> CheckResult:
 
 def _part(record: Mapping[str, Any], part: str) -> tuple[bool | None, bool | None]:
     """``(chosen, outcome)`` of *part* in *record*: whether the recorded
-    install chose it (None: no install record), and whether its last run
-    put it in place (None: nothing recorded, or not a boolean)."""
+    install chose it (None: no install record, or one that cannot be read),
+    and whether its last run put it in place (None: nothing recorded, or not
+    a boolean)."""
     overview = _install_overview(record)
     if overview.get("mode") is None:
         return None, None

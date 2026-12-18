@@ -635,6 +635,16 @@ _CONNECTS = frozenset({"socket.connect", "socket.getaddrinfo", "socket.gethostby
 _WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC
 
 
+def _read_only_uri(db: str) -> bool:
+    """Whether *db* is the read-only form ``connect_read_only`` opens: a
+    ``file:`` URI whose query has ``mode=ro``. Pure."""
+    from urllib.parse import parse_qs, urlsplit
+
+    if not db.startswith("file:"):
+        return False
+    return parse_qs(urlsplit(db).query).get("mode") == ["ro"]
+
+
 def _effect_of(event: str, args: tuple) -> str:
     """What *event* does that a Help check may not: "" for a read."""
     if event in _LAUNCHES:
@@ -644,9 +654,11 @@ def _effect_of(event: str, args: tuple) -> str:
     if event == "sqlite3.connect" and args:
         # SQLite's own writes never pass Python's open(): an open of a
         # database for writing is the effect (the Guide re-review, N4). A
-        # Help read opens read-only (``sqlite_session.connect_read_only``).
+        # Help read opens read-only (``sqlite_session.connect_read_only``):
+        # a file: URI whose query says mode=ro -- never a path that merely
+        # holds the words (re-review 2, N4: "mode=ro.db" was written).
         db = str(args[0])
-        if db not in ("", ":memory:") and "mode=ro" not in db:
+        if db not in ("", ":memory:") and not _read_only_uri(db):
             return f"opens the database {db} for writing" if os.path.exists(db) else f"creates the database {db}"
     if event == "open" and args:
         mode, flags = (args[1] if len(args) > 1 else None), (args[2] if len(args) > 2 else 0)
@@ -793,19 +805,29 @@ def _install_files() -> dict[str, bytes]:
     return out
 
 
+def _wal_database(content: bytes | None) -> bool:
+    """Whether *content* is an SQLite database in WAL mode (its header's
+    write and read versions are 2). Pure."""
+    return bool(content) and content[:16] == b"SQLite format 3\x00" and content[18:20] == b"\x02\x02"
+
+
 def _changes(before: dict[str, bytes], after: dict[str, bytes]) -> list[str]:
-    """What changed between two inventories, but SQLite's own coordination
-    files beside a database that was there (a read-only open's ``-shm``,
-    and an empty ``-wal``: ``sqlite_session.connect_read_only``'s documented
-    cost, the one exception, R5)."""
+    """What changed between two inventories -- a file created, changed or
+    removed -- but SQLite's own coordination files a read-only open leaves
+    beside a WAL database that was there (``-shm``, and an empty new
+    ``-wal``: ``sqlite_session.connect_read_only``'s documented cost, the one
+    exception, R5). A removal is always a change, and so is a ``-shm`` or
+    ``-wal`` beside a file that is not such a database (re-review 2, D4: a
+    planted check deleted ``notes-shm`` beside ``notes`` unseen)."""
     out = []
     for path in sorted(set(before) | set(after)):
         if before.get(path) == after.get(path):
             continue
         base = path[:-4] if path.endswith(("-shm", "-wal")) else ""
-        sidecar = base in before and (path.endswith("-shm") or (path not in before and after.get(path) == b""))
-        if not sidecar:
-            out.append(("created " if path not in before else "removed " if path not in after else "changed ") + path)
+        if path in after and base in before and _wal_database(before[base]):
+            if path.endswith("-shm") or (path not in before and after[path] == b""):
+                continue
+        out.append(("created " if path not in before else "removed " if path not in after else "changed ") + path)
     return out
 
 
@@ -830,10 +852,13 @@ def test_the_gate_sees_a_write_to_a_database_that_exists(monkeypatch, tmp_path, 
 
     monkeypatch.setitem(gc.CHECKS, "server_port", gc._CheckSpec(planted, ("PORT_READ",)))
     gc.run_check("server_port")
-    conn = sqlite3.connect(path)
+    seen = list(watched)  # before the check below opens the database itself
+    from kazma_core.db.sqlite_session import connect_read_only
+
+    conn = connect_read_only(path)
     assert conn.execute("SELECT i FROM sample").fetchall() == [(42,)], "the plant did write"
     conn.close()
-    assert any(e.startswith("opens the database") for e in watched), watched
+    assert any(e.startswith("opens the database") for e in seen), seen
     # Control: a read-only open of the same database is no effect.
     watched.clear()
 
@@ -868,9 +893,34 @@ def test_the_installs_files_are_left_as_they_were(monkeypatch) -> None:
     __import__("gc").collect()
     assert _changes(before, _install_files()) == []
     # Control: a changed database and a new file are seen; a reader's sidecars are not.
-    planted = dict(before, **{"x.db": b"1", "x.db-shm": b"s", "x.db-wal": b""})
-    assert _changes(dict(before, **{"x.db": b"0"}), planted) == ["changed x.db"]
+    wal = _WAL_HEADER + b"0"
+    planted = dict(before, **{"x.db": _WAL_HEADER + b"1", "x.db-shm": b"s", "x.db-wal": b""})
+    assert _changes(dict(before, **{"x.db": wal}), planted) == ["changed x.db"]
+    assert _changes(dict(before, **{"x.db": wal}), dict(before, **{"x.db": wal, "x.db-shm": b"s",
+                                                                    "x.db-wal": b""})) == []
     assert _changes(before, dict(before, **{"y.txt": b""})) == ["created y.txt"]
+
+
+#: The first 20 bytes of an SQLite database in WAL mode (write and read version 2).
+_WAL_HEADER = b"SQLite format 3\x00\x10\x00\x02\x02"
+
+
+@pytest.mark.parametrize("before, after, seen", [
+    ({"notes": b"plain", "notes-shm": b"x"}, {"notes": b"plain"}, ["removed notes-shm"]),
+    ({"notes": b"plain"}, {"notes": b"plain", "notes-shm": b"x"}, ["created notes-shm"]),
+    ({"notes": b"plain"}, {"notes": b"plain", "notes-wal": b""}, ["created notes-wal"]),
+    ({"x.db": _WAL_HEADER, "x.db-shm": b"s"}, {"x.db": _WAL_HEADER}, ["removed x.db-shm"]),
+    ({"x.db": _WAL_HEADER}, {"x.db": _WAL_HEADER, "x.db-wal": b"frames"}, ["created x.db-wal"]),
+    ({"x.db": b"SQLite format 3\x00\x10\x00\x01\x01"}, {"x.db": b"SQLite format 3\x00\x10\x00\x01\x01",
+                                                          "x.db-shm": b"s"}, ["created x.db-shm"]),
+], ids=["removed-sidecar-name", "ordinary-base-shm", "ordinary-base-wal", "removed-real-shm", "nonempty-wal",
+        "rollback-journal-db"])
+def test_the_inventory_sees_what_is_not_a_readers_sidecar(before, after, seen) -> None:
+    """D4: the exception exempted every ``-shm`` change beside any file that
+    was there -- a removal and a plain file's name too -- and an empty
+    ``-wal`` beside anything. Each row failed at a9db56ac4 but
+    ``nonempty-wal`` (a control of the same rule there)."""
+    assert _changes(before, after) == seen
 
 
 def test_a_help_read_of_an_incident_store_leaves_only_sqlites_own_sidecars(monkeypatch, tmp_path) -> None:
@@ -1062,3 +1112,144 @@ def test_the_dashboard_and_help_on_one_failed_observer_read(monkeypatch, paired_
     assert paired_observer.get.call_count == 1 and not result["problems"] and not result["unreadable"]
     assert gc.run_check("open_problems").status == "inconclusive"
     assert paired_observer.get.call_count == 1
+
+
+# ── the Guide re-review 2 (2026-12-18, G:/KazmaAudit/guide-rereview2-astra) ──
+# Each case below failed at a9db56ac4 unless it says it is a control.
+
+
+def _prime(client, incidents) -> None:
+    """The observer's summary this process holds, read once through the stand-in."""
+    from kazma_core.observability import outside_watch as watch
+
+    client.get.return_value = types.SimpleNamespace(status_code=200, json=lambda: {"incidents_7d": incidents})
+    watch._observer_summary(fresh=True)
+    assert client.get.call_count == 1
+
+
+@pytest.mark.parametrize("ended_at", ["unknown", True, "", [], {"at": 1}])
+def test_an_incident_whose_end_cannot_be_read_is_not_a_clear_observer(paired_observer, ended_at) -> None:
+    """H5 (R4): an incident whose end time was the word "unknown" read as
+    ended, and Help said nothing was open without another request. The
+    observer writes a nullable integer (``deploy/observer``)."""
+    from kazma_core.observability import open_problems as op
+
+    _prime(paired_observer, [{"started_at": 100, "ended_at": ended_at, "title": "Network down"}])
+    found = gc.run_check("open_problems")
+    assert paired_observer.get.call_count == 1, "Help sends nothing"
+    assert found.status == "inconclusive", found
+    assert op.open_problems()["unreadable"] == ["observer"], "the Dashboard names it unread too"
+    # Controls: an end time ends it; none keeps it open.
+    for end, code in ((200, "NONE_OPEN"), (200.5, "NONE_OPEN"), (None, "OPEN_PROBLEMS")):
+        paired_observer.get.reset_mock()
+        _prime(paired_observer, [{"started_at": 100, "ended_at": end, "title": "Network down"}])
+        assert gc.run_check("open_problems").code == code, end
+
+
+def test_one_bad_observer_entry_never_hides_a_valid_open_incident(monkeypatch, paired_observer) -> None:
+    """D2: an open "Network down" beside a null entry: the Dashboard listed
+    no problem at all (the whole summary dropped as unread). It keeps the
+    readable incident and names the observer unread; Help, which reads
+    strictly, makes no request and says it could not tell."""
+    from kazma_core.observability import open_problems as op
+
+    _prime(paired_observer, [{"started_at": 100, "ended_at": None, "title": "Network down"}, None,
+                             {"started_at": 50, "ended_at": "unknown", "title": "Disk full"}])
+    shown = op.open_problems()
+    titles = [p["title"] for p in shown["problems"] if p["severity"] == "critical"]
+    assert titles == ["Network down"] and shown["unreadable"] == ["observer"], shown
+    help_result = gc.run_check("open_problems")
+    assert help_result.status == "inconclusive" and paired_observer.get.call_count == 1, help_result
+    # Control: the same incident alone is listed and nothing is unread.
+    paired_observer.get.reset_mock()
+    _prime(paired_observer, [{"started_at": 100, "ended_at": None, "title": "Network down"}])
+    clean = op.open_problems()
+    assert [p["title"] for p in clean["problems"]] == ["Network down"] and clean["unreadable"] == []
+    assert gc.run_check("open_problems").code == "OPEN_PROBLEMS"
+
+
+@pytest.mark.parametrize("change", ["overlap", "map", "without-a-map", "results-a-list", "result-a-word",
+                                    "not-an-object"])
+def test_an_install_selection_that_cannot_be_read_is_inconclusive(record, monkeypatch, change) -> None:
+    """N3 and M3: private search left out (``without``) while still chosen,
+    or the chosen parts written as an object mapping private_search to
+    false, still read DOCKER_READY: the overview turned any collection into
+    a set and an object's keys into chosen parts. The install writes lists
+    of part ids (``kazma setup install``); anything else is not read. The
+    first three failed at a9db56ac4; the last three are controls (an
+    exception there said inconclusive by chance)."""
+    _machine(monkeypatch, record)
+    assert gc.run_check("private_search").code == "DOCKER_READY", "control: the record as written"
+    assert gc.run_check("missing_parts").code == "ALL_IN_PLACE"
+    install = record["record"]["install"]
+    if change == "overlap":
+        install["without"] = ["private_search"]
+    elif change == "map":
+        install["components"] = {"private_search": False}
+    elif change == "without-a-map":
+        install["without"] = {"ocr": True}
+    elif change == "results-a-list":
+        install["results"] = [{"ok": True}]
+    elif change == "result-a-word":
+        install["results"]["private_search"] = "ok"
+    else:
+        record["record"]["install"] = ["express"]
+    for name in ("private_search", "missing_parts", "install_mode", "document_parts"):
+        found = gc.run_check(name)
+        assert found.status == "inconclusive", (name, found)
+
+
+def test_a_writable_open_of_a_database_named_like_a_uri_is_seen(tmp_path, watched) -> None:
+    """N4: a database named ``mode=ro.db`` opened as a plain path was
+    committed to (42 read back) with nothing seen: the gate exempted any
+    name holding "mode=ro". Only the read-only URI form is a read."""
+    import sqlite3
+
+    path = tmp_path / "mode=ro.db"
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE t (i INTEGER)")
+    conn.close()
+    watched.clear()
+    conn = sqlite3.connect(path)
+    with conn:
+        conn.execute("INSERT INTO t VALUES (42)")
+    conn.close()
+    seen = list(watched)
+    assert any(e.startswith("opens the database") for e in seen), seen
+    # Control: the shared reader's URI of the same file is a read.
+    watched.clear()
+    from kazma_core.db.sqlite_session import connect_read_only
+
+    conn = connect_read_only(path)
+    assert conn.execute("SELECT i FROM t").fetchall() == [(42,)]
+    conn.close()
+    assert watched == []
+    assert _read_only_uri("file:///x.db?mode=ro") and not _read_only_uri("file:///x.db?mode=rw")
+    assert not _read_only_uri("C:/tmp/mode=ro.db") and not _read_only_uri("file:///mode=ro.db")
+
+
+def test_the_inventory_sees_a_check_remove_a_file(monkeypatch, tmp_path, watched) -> None:
+    """D4: a planted check deleted ``notes-shm`` beside an ordinary
+    ``notes`` in the install: both snapshots saw it go, and the audit and
+    the inventory said nothing (any ``-shm`` beside a file that was there
+    was exempt)."""
+    from kazma_core import paths
+
+    monkeypatch.setattr(paths, "data_dir", lambda: tmp_path)
+    monkeypatch.setattr(paths, "user_home", lambda: tmp_path)
+    base, victim = tmp_path / "notes", tmp_path / "notes-shm"
+    base.write_bytes(b"ordinary file")
+    victim.write_bytes(b"unrelated")
+    before = _install_files()
+    assert str(victim) in before
+
+    def planted(name, ctx):
+        victim.unlink()
+        return gc.CheckResult(name, "PORT_READ", "info", {"port": 1})
+
+    monkeypatch.setitem(gc.CHECKS, "server_port", gc._CheckSpec(planted, ("PORT_READ",)))
+    watched.clear()
+    assert gc.run_check("server_port").code == "PORT_READ"
+    after = _install_files()
+    assert str(victim) not in after and base.read_bytes() == b"ordinary file"
+    assert _changes(before, after) == [f"removed {victim}"]

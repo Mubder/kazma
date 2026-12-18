@@ -151,20 +151,42 @@ def _advisories(language: str) -> list[Problem]:
     return out
 
 
+def _observer_time(value: Any) -> bool:
+    """Whether *value* is a time the observer writes (its incidents'
+    ``started_at``/``ended_at`` are integer seconds, ``deploy/observer``):
+    a finite number, never a boolean or a word. Pure."""
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and value == value and value not in (float("inf"), float("-inf")))
+
+
+def _readable_incident(incident: Any) -> bool:
+    """Whether *incident* says whether it is open: an object whose
+    ``ended_at`` is null (open) or a time (ended). "unknown" read as ended,
+    and Help said nothing was open (the Guide re-review, H5). Pure."""
+    return isinstance(incident, dict) and (incident.get("ended_at") is None or _observer_time(incident["ended_at"]))
+
+
 def _observer_problems(observer: dict[str, Any]) -> list[Problem]:
-    """The open incidents of an observer summary read as usable. A summary
-    whose week of incidents is not a list of objects -- none at all, a
-    string, a null among them -- says nothing about what is open: the source
-    is unread (:class:`_SourceNotRead`), never "none" (the Guide re-review,
-    R4)."""
+    """The open incidents of an observer summary. A summary whose week of
+    incidents is not a list says nothing about what is open: the source is
+    unread (:class:`_SourceNotRead`), never "none" (the Guide re-review,
+    R4). An entry that cannot say whether it is open (a null, an end time
+    that is a word) makes the source unread too, and the readable open
+    incidents beside it are still the list's: one bad entry hid a critical
+    incident from the Dashboard (re-review 2, D2), and Help, which reads the
+    source as unread, says it could not tell."""
     incidents = observer.get("incidents_7d")
-    if not isinstance(incidents, list) or not all(isinstance(i, dict) for i in incidents):
+    if not isinstance(incidents, list):
         raise _SourceNotRead("the observer's summary holds no readable list of incidents")
-    open_ones = [i for i in incidents if not i.get("ended_at")]
-    return [Problem(_pid("observer", i.get("id") or i.get("started_at")), "observer",
-                    str(i.get("title") or i.get("condition") or ""), str(i.get("detail") or ""),
-                    i.get("started_at"), "/settings?tab=alerts", "critical")
-            for i in open_ones]
+    readable = [i for i in incidents if _readable_incident(i)]
+    found = [Problem(_pid("observer", i.get("id") or i.get("started_at")), "observer",
+                     str(i.get("title") or i.get("condition") or ""), str(i.get("detail") or ""),
+                     i.get("started_at"), "/settings?tab=alerts", "critical")
+             for i in readable if i.get("ended_at") is None]
+    if len(readable) != len(incidents):
+        raise _SourceNotRead(f"{len(incidents) - len(readable)} of the observer's incidents cannot be read",
+                             readable=found)
+    return found
 
 
 def _observer(language: str) -> list[Problem]:
@@ -177,14 +199,22 @@ def _observer(language: str) -> list[Problem]:
 
 
 class _SourceNotRead(RuntimeError):
-    """A passive read of a source has nothing it may use (:func:`open_problems`
-    with ``passive``): the source is named unread, never "none"."""
+    """A source has nothing it may use, or only part of it (*readable*: the
+    problems it could read): :func:`open_problems` names the source unread,
+    never "none", and lists what it could read."""
+
+    def __init__(self, message: str, *, readable: list[Problem] | None = None) -> None:
+        super().__init__(message)
+        self.readable = list(readable or ())
 
 
 def _observer_held(language: str) -> list[Problem]:
     """:func:`_observer` from what this process last read of the observer:
     never a request. A paired observer with no fresh, readable summary held
-    is not read (a 503 read as "nothing open", the Guide review, H5)."""
+    is not read (a 503 read as "nothing open", the Guide review, H5). Help's
+    read is strict: a summary with an entry it cannot read lists nothing of
+    it, and Help says it could not tell (the ordinary read keeps the
+    readable ones, re-review 2, D2)."""
     from kazma_core.observability.outside_watch import held_summary
 
     observer = held_summary()
@@ -192,7 +222,10 @@ def _observer_held(language: str) -> list[Problem]:
         return []
     if observer.get("ok") is not True:
         raise _SourceNotRead(f"the observer's last summary is {observer.get('error') or 'not usable'}")
-    return _observer_problems(observer)
+    try:
+        return _observer_problems(observer)
+    except _SourceNotRead as exc:
+        raise _SourceNotRead(str(exc)) from None
 
 
 def _integrity(language: str) -> list[Problem]:
@@ -341,6 +374,11 @@ def open_problems(language: str = "en", *, now: float | None = None, include_hid
         read = _PASSIVE.get(source, source) if passive else source
         try:
             found.extend(read(language))
+        except _SourceNotRead as exc:
+            # Unread, and what it could read is still listed (re-review 2, D2).
+            found.extend(exc.readable)
+            unreadable.append(source.__name__.lstrip("_"))
+            logger.warning("[problems] %s could not be read: %s", source.__name__, exc)
         except (OSError, RuntimeError, ValueError, KeyError, TypeError, ImportError, sqlite3.Error) as exc:
             unreadable.append(source.__name__.lstrip("_"))
             logger.warning("[problems] %s could not be read: %s", source.__name__, exc)
