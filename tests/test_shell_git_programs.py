@@ -165,7 +165,8 @@ def test_the_card_names_what_the_repository_runs(monkeypatch, configured_repo, n
 def test_a_plain_repository_adds_no_note(monkeypatch, isolated_git, no_yolo):
     repo = _repo(isolated_git, "plain-card")
     cards = asyncio.run(_card_for(monkeypatch, "git status", repo))
-    assert len(cards) == 1 and cards[0]["card_notes"] == []
+    # Only why it asked (shell_exec is on the approval list): no git note.
+    assert len(cards) == 1 and cards[0]["card_notes"] == [{"code": "set_to_ask"}]
 
 
 def test_the_chat_app_card_shows_the_note_in_both_languages():

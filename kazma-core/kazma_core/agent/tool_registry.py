@@ -877,13 +877,24 @@ class LocalToolRegistry:
                 # After outside-sourced memory every call with an effect asks,
                 # YOLO and grants included (the memory poisoning fix).
                 _tainted = registry_memory_taint(tool_name, arguments)
+                # Why the floor gates it, said on the card (safety.card_notes);
+                # a middleware that cannot say why answers whether.
+                from kazma_core.safety.card_notes import REASON_CODES
+
+                _floor_why = ""
+                if safety.enabled:
+                    _reason_of = getattr(safety, "danger_reason", None)
+                    _floor_why = (_reason_of(tool_name) if callable(_reason_of)
+                                  else ("danger" if safety.is_danger_tool(tool_name) else ""))
                 # Pre-filter: non-danger tools skip the bus entirely.
-                if safety.enabled and (_fetch_host or _tainted or safety.is_danger_tool(tool_name)):
+                if safety.enabled and (_fetch_host or _tainted or _floor_why):
                     _notes: list[dict[str, Any]] = []
                     if _fetch_host:
                         _notes.append({"code": "outside_fetch", "host": _fetch_host})
                     if _tainted:
                         _notes.append({"code": "outside_memory"})
+                    if _floor_why in REASON_CODES:
+                        _notes.append({"code": _floor_why})
                     _git_note = await git_card_note(tool_name, arguments)
                     if _git_note:
                         _notes.append(_git_note)

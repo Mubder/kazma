@@ -322,13 +322,14 @@ def test_the_swarm_bus_says_it_in_the_same_line(grant, by, caplog):
 
 #: The functions that read a standing approval to let a call run unasked.
 _READERS = {"is_yolo_active", "has_task_grant", "has_tool_grant", "yolo_holds",
-            "standing_approval", "approval_need"}
+            "standing_approval", "approval_need", "approval_need_reason"}
 
 #: Functions that read one and are not where a call skips its card, with why.
 DECLARED = {
     "safety/hitl.py:get_hitl_config": "turns the graph's gate off under YOLO; "
     "the call goes to the bus or the MCP gate, which say it",
-    "safety/hitl.py:approval_need": "returns the standing approval; the chat graph says it",
+    "safety/hitl.py:approval_need_reason": "returns the standing approval; the chat graph says it",
+    "safety/hitl.py:approval_need": "a predicate over approval_need_reason",
     "safety/hitl.py:requires_approval": "a predicate over approval_need",
     "safety/hitl.py:standing_approval": "the answer itself",
     "safety/hitl.py:yolo_holds": "the answer for a YOLO window (approvers read now)",

@@ -681,6 +681,32 @@ def _tc_is_git_write(tc: "PendingToolCall") -> bool:
         return False
 
 
+def _reasons(tc: PendingToolCall, *, repeat: Any = None, unread: bool = False, fetch_host: str = "",
+             tainted: bool = False, floor: str = "") -> list[dict[str, Any]]:
+    """Why *tc* asks a card, each the note its card says it with
+    (``safety.card_notes.REASON_CODES``), in the order the card says them:
+    it may repeat an earlier action outside (*repeat*, the receipts'
+    ``Repeat``), or whether it does could not be read (*unread*); it fetches
+    a host nobody named after outside text (*fetch_host*); the turn's memory
+    quotes outside text (*tainted*); it is a git write; the approval floor
+    asks (*floor*: ``hitl.approval_need_reason``'s code). ``[]``: no reason.
+    Each is the decision's own answer, never a second copy of its rule."""
+    out: list[dict[str, Any]] = []
+    if repeat is not None:
+        out.append(repeat.note())
+    if unread:
+        out.append({"code": "repeat_unread"})
+    if fetch_host:
+        out.append({"code": "outside_fetch", "host": fetch_host, "tool": str(tc.get("name") or "")})
+    if tainted:
+        out.append({"code": "outside_memory"})
+    if _tc_is_git_write(tc):
+        out.append({"code": "git_write"})
+    if floor:
+        out.append({"code": floor})
+    return out
+
+
 #: How many times a forget by text's card is shown again when the memory
 #: changed between the card and its approval.
 _FORGET_ASKS_AGAIN = 3
@@ -973,7 +999,7 @@ async def tool_worker_node(
 
     from langgraph.types import interrupt
 
-    from kazma_core.safety.hitl import approval_need
+    from kazma_core.safety.hitl import approval_need_reason
     from kazma_core.spaces.daily_limits import hold_to_own_keys
 
     # A turn let in past its person's daily limit on their own key: a tool's
@@ -1273,6 +1299,19 @@ async def tool_worker_node(
         # ── HITL: separate safe and danger tools ──────────────────────
         safe_tools: list[PendingToolCall] = []
         danger_tools: list[PendingToolCall] = []
+        # Why each call the card holds asks, by call id: the card says it
+        # (safety.card_notes.REASON_CODES; the owner, 2026-12-18: a card that
+        # said only "generate_image · Approve" read as random). A call joins
+        # the card only through _ask, with its reasons
+        # (tests/test_approval_card_says_why.py holds every place to it).
+        _why: dict[str, list[dict[str, Any]]] = {}
+
+        def _ask(tc: PendingToolCall, reasons: list[dict[str, Any]]) -> None:
+            if not reasons:
+                # Never a call run unasked for it: carded all the same, and said.
+                logger.error("[ToolWorker] %s is carded with no reason to show", tc.get("name"))
+            danger_tools.append(tc)
+            _why[str(tc.get("id") or "")] = list(reasons)
 
         # The graph is the HITL authority for the calls it classifies here:
         # each runs with ``_graph_hitl_gate_ctx`` bound to that one call
@@ -1403,31 +1442,31 @@ async def tool_worker_node(
         # What this step's calls were written after: a task a call starts
         # (a sub-agent, a swarm task, a scheduled task) carries it.
         _turn_seen = _seen.copy()
-        _outside_hosts: dict[str, str] = {}
         if _hitl_active:
             from kazma_core.safety.hitl import standing_approval
 
-            def _split() -> list[tuple[bool, str | None, str, str | None]]:
+            def _split() -> list[tuple[str, str | None, str, str | None]]:
                 out = []
                 for tc in pending:
-                    card, unasked_by = approval_need(tc["name"], hitl_config)
-                    host = "" if card else fetch_needs_card(
-                        tc["name"], tc.get("arguments") or {}, _seen, _user_text)
-                    host_by = standing_approval(get_current_thread_id(), tc["name"]) if host else None
-                    out.append((card, unasked_by, host, host_by))
+                    floor, unasked_by = approval_need_reason(tc["name"], hitl_config)
+                    # Named on a card the floor shows too (each reason is
+                    # said); a standing approval skips only a fetch's own card.
+                    host = fetch_needs_card(tc["name"], tc.get("arguments") or {}, _seen, _user_text)
+                    host_by = standing_approval(get_current_thread_id(), tc["name"]) if host and not floor else None
+                    out.append((floor, unasked_by, host, host_by))
                 return out
 
             # The approval floor and the tool grants are settings reads (audit 2026-10-26 AUD-111).
             _needs_card = await asyncio.to_thread(_split)
-            for tc, (_card, _unasked_by, _host, _host_by) in zip(pending, _needs_card):
-                if (str(tc.get("id") or "") in _on_card or str(tc.get("id") or "") in _repeat
-                        or str(tc.get("id") or "") in _unread):
-                    danger_tools.append(tc)
-                elif _card or _tc_is_git_write(tc) or str(tc.get("id") or "") in _tainted:
-                    danger_tools.append(tc)
-                elif _host and not _host_by:
-                    danger_tools.append(tc)
-                    _outside_hosts[str(tc.get("id") or "")] = _host
+            for tc, (_floor_why, _unasked_by, _host, _host_by) in zip(pending, _needs_card):
+                _cid = str(tc.get("id") or "")
+                _now = _reasons(tc, repeat=_repeat.get(_cid), unread=_cid in _unread,
+                                fetch_host=_host if (_floor_why or not _host_by) else "",
+                                tainted=_cid in _tainted, floor=_floor_why)
+                if _now:
+                    _ask(tc, _now)
+                elif _cid in _on_card:
+                    _ask(tc, [{"code": "answered_card"}])
                 else:
                     safe_tools.append(tc)
                     # A call a standing approval let skip its card says so
@@ -1440,9 +1479,17 @@ async def tool_worker_node(
                             _by,
                         )
         else:
+            from kazma_core.safety.hitl import ALWAYS_HITL_TOOLS as _ALWAYS_NOW
+
             for tc in pending:
-                if _always_asks(tc) or str(tc.get("id") or "") in _on_card:
-                    danger_tools.append(tc)
+                # What asks with no gate on (_always_asks), each said.
+                _cid = str(tc.get("id") or "")
+                _now = _reasons(tc, repeat=_repeat.get(_cid), unread=_cid in _unread, tainted=_cid in _tainted,
+                                floor="always_ask" if tc["name"] in _ALWAYS_NOW else "")
+                if _now:
+                    _ask(tc, _now)
+                elif _cid in _on_card:
+                    _ask(tc, [{"code": "answered_card"}])
                 else:
                     safe_tools.append(tc)
         if _named is not None:
@@ -1806,8 +1853,6 @@ async def tool_worker_node(
         if danger_tools and not (_hitl_active or _yolo_window or _answer is not None):
             # A repeat card is shown whatever the gate says (it can pause:
             # _repeat is empty where it cannot).
-            _asked_anyway = [tc for tc in danger_tools
-                             if str(tc.get("id") or "") in _repeat or str(tc.get("id") or "") in _unread]
             for tc in danger_tools:
                 if str(tc.get("id") or "") in _repeat or str(tc.get("id") or "") in _unread:
                     continue
@@ -1826,7 +1871,8 @@ async def tool_worker_node(
                     duration_ms=0.0,
                     outcome="hard",
                 ))
-            danger_tools = _asked_anyway
+            danger_tools = [tc for tc in danger_tools
+                            if str(tc.get("id") or "") in _repeat or str(tc.get("id") or "") in _unread]
 
         if danger_tools:
             from kazma_core.safety.github_follow import approval_text
@@ -2000,28 +2046,24 @@ async def tool_worker_node(
             except Exception:
                 _jail = ""
             # Notes every surface words in the card's language
-            # (safety.card_notes): why a fetch asks, and what a repository
-            # makes a shell_exec git command run.
-            from kazma_core.safety.card_notes import card_language
+            # (safety.card_notes): first why it asked, each reason the
+            # decision gave its calls (_ask) -- a repeat's says when, which
+            # tool and where, never what the earlier call returned (the card
+            # is kept 90 days; a forget of that turn leaves no copy of its
+            # words here) -- then what a repository makes a shell_exec git
+            # command run and what a forget by text forgets.
+            from kazma_core.safety.card_notes import card_language, reason_notes
             from kazma_core.safety.git_repo_programs import git_card_note
 
-            _card_notes: list[dict[str, Any]] = []
+            _unexplained = [str(tc.get("name") or "") for tc in danger_tools if not _why.get(str(tc.get("id") or ""))]
+            if _unexplained:
+                logger.error("[ToolWorker] the card holds calls with no reason to show: %s", _unexplained)
+            _card_notes: list[dict[str, Any]] = reason_notes(
+                [(str(tc.get("name") or ""), _why.get(str(tc.get("id") or ""), [])) for tc in danger_tools])
             # Each forget by text's fingerprint, by call: what its card shows
             # (forget_by_text.fingerprint). "" when no card could show it.
             _forget_fps: dict[str, str] = {}
             for _tc in danger_tools:
-                _host = _outside_hosts.get(str(_tc.get("id") or ""))
-                if _host:
-                    _card_notes.append({"code": "outside_fetch", "host": _host, "tool": _tc["name"]})
-                _earlier = _repeat.get(str(_tc.get("id") or ""))
-                if _earlier is not None:
-                    # When, which tool, where -- never what the earlier call
-                    # returned (the card is kept 90 days; a forget of that
-                    # turn leaves no copy of its words here).
-                    _card_notes.append(_earlier.note())
-                if str(_tc.get("id") or "") in _tainted and not any(
-                        n.get("code") == "outside_memory" for n in _card_notes):
-                    _card_notes.append({"code": "outside_memory"})
                 _git_note = await git_card_note(str(_tc.get("name") or ""), _tc.get("arguments") or {})
                 if _git_note:
                     _card_notes.append(_git_note)

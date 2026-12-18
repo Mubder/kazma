@@ -780,14 +780,22 @@ def _asks_every_time(lang: str) -> str:
     return say_key("gateway.hitl.asks_every_time", lang)
 
 
-def _card_note_lines(payload: dict[str, Any]) -> list[str]:
-    """The card's notes, worded: why a fetch asks, what a repository makes
-    git run -- in the language of the message the card answers
-    (``safety.card_notes``)."""
+def _card_note_lines(payload: dict[str, Any], *, public: bool = False) -> list[str]:
+    """The card's notes, worded: first why it asked, then what a repository
+    makes git run and what a forget forgets -- in the language of the
+    message the card answers (``safety.card_notes``). A public action's card
+    (*public*) says itself that it asks every time."""
     from kazma_core.safety.card_notes import note_lines
 
     lang = str(payload.get("card_lang") or "")
-    return [f"⚠️ {line}" for line in note_lines(payload.get("card_notes"), lang)]
+    return [f"⚠️ {line}" for line in note_lines(payload.get("card_notes"), lang, public=public)]
+
+
+def _says_it_always_asks(payload: dict[str, Any]) -> bool:
+    """Whether the card's own reasons say its tool asks every time (the
+    ``always_ask`` note, ``gateway.hitl.asks_every_time``'s words): the line
+    is then not said twice. A card with no reasons (an older one) says it."""
+    return any(isinstance(n, dict) and n.get("code") == "always_ask" for n in payload.get("card_notes") or ())
 
 
 def _call_lines(tool: Any, args_str: str, lang: str) -> str:
@@ -902,7 +910,8 @@ def _approval_prompt(
         args_str = _format_args_for_approval(tool, redact_arguments(tool, args), lang=lang)
     tools = payload.get("tools") or []
     _public, _labels, _clip = _public_card(tool, tools, lang)
-    _note_lines = _card_note_lines(payload)
+    _note_lines = _card_note_lines(payload, public=bool(_public))
+    _always_said = _says_it_always_asks(payload)
     _forget_refused = _forget_card_refusal(payload, lang)
     proposal_lines = _proposal_lines(payload, tools, lang, _clip)
     if isinstance(tools, list) and len(tools) > 1:
@@ -936,7 +945,7 @@ def _approval_prompt(
                 lines.extend([*heads, f"{last} {tstr}"])
         lines.extend(_note_lines)
         lines.extend(proposal_lines)
-        if not _labels["task"] and not _public:
+        if not _labels["task"] and not _public and not _always_said:
             lines.extend(["", _asks_every_time(lang)])
         lines.extend(["", *_decision_lines(request_id, approve=chat_approve, why=why_multi, lang=lang)])
         text_multi = "\n".join(lines)
@@ -972,7 +981,7 @@ def _approval_prompt(
                     and not _command_cut)
     _why = _forget_refused or (say_key("gateway.hitl.command_cut", lang) if _command_cut else "")
     text = _single_tool_card_text(
-        tool, args_str, proposal_lines, request_id, _public, always=not _labels["task"],
+        tool, args_str, proposal_lines, request_id, _public, always=not _labels["task"] and not _always_said,
         notes=_note_lines, approve=chat_approve, why=_why, lang=lang,
     )
     from kazma_gateway.adapters.markup import approval_markup

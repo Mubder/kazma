@@ -215,15 +215,23 @@ class SafetyMiddleware:
         grants are applied in :meth:`check`, not here: this is classification,
         not a skip. A classification that cannot be read gates (fail closed).
         """
-        if tool_name in self._danger_tools:
-            return True
-        try:
-            from kazma_core.safety.hitl import approval_floor, get_hitl_config
+        return bool(self.danger_reason(tool_name))
 
-            return approval_floor(tool_name, get_hitl_config({}))
+    def danger_reason(self, tool_name: str) -> str:
+        """:meth:`is_danger_tool` with why: the code of the bus card's note
+        that says why it asks (``hitl.FLOOR_REASONS``, ``safety.card_notes``;
+        this middleware's own list is the Settings list it mirrors), "" when
+        the tool is not gated. A classification that cannot be read gates as
+        a tool with no tier does."""
+        try:
+            from kazma_core.safety.hitl import ALWAYS_HITL_TOOLS, approval_floor_reason, get_hitl_config
+
+            if tool_name in self._danger_tools:
+                return "always_ask" if tool_name in ALWAYS_HITL_TOOLS else "set_to_ask"
+            return approval_floor_reason(tool_name, get_hitl_config({}))
         except Exception:
             logger.warning("[Safety] cannot classify %s: gating it", tool_name, exc_info=True)
-            return True
+            return "unclassified"
 
     def is_sensitive_read(self, tool_name: str) -> bool:
         """Check if a tool is a sensitive read (allowed but logged)."""

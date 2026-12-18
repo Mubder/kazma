@@ -159,6 +159,73 @@
     }).join('');
   }
 
+  // A note's value (a host, a tool, a time, a place) is content: shown as it
+  // is, in its own direction, inside the catalog's sentence.
+  function noteValue(value, dir, code) {
+    var inner = escapeHtml(String(value == null ? '' : value));
+    return '<bdi dir="' + dir + '" translate="no">' + (code ? '<code>' + inner + '</code>' : inner) + '</bdi>';
+  }
+
+  function fillNote(key, values) {
+    var marks = {};
+    var i = 0;
+    var vars = {};
+    Object.keys(values).forEach(function (name) {
+      var mark = String.fromCharCode(1 + i++);
+      marks[mark] = values[name];
+      vars[name] = mark;
+    });
+    var text = t(key, '');
+    if (!text || text === key) return '';
+    Object.keys(vars).forEach(function (name) { text = text.split('{' + name + '}').join(vars[name]); });
+    var html = escapeHtml(text);
+    Object.keys(marks).forEach(function (mark) {
+      html = html.split(mark).join(marks[mark]);
+    });
+    return html;
+  }
+
+  // Why the card asked and what it warns of (kazma_core safety/card_notes.py),
+  // in the page's language from the catalog (chat.hitl_note_<code>, which
+  // the chat card says too): of several calls, which one a reason is about.
+  // A forget's forms are answered in the chat (the card says so below); a
+  // public action's card says itself that it asks every time.
+  function cardNotesHtml(item, isPublic) {
+    var notes = Array.isArray(item.card_notes) ? item.card_notes : [];
+    return notes.map(function (n) {
+      if (!n || typeof n !== 'object' || !n.code) return '';
+      var code = String(n.code);
+      if (code === 'forget_mentions_forms' || code === 'forget_mentions_none') return '';
+      if (isPublic && code === 'always_ask') return '';
+      var html;
+      if (code === 'outside_fetch') {
+        html = fillNote('chat.hitl_note_outside_fetch', { host: noteValue(n.host, 'ltr') });
+      } else if (code === 'already_done' || code === 'repeat_unknown') {
+        var place = String(n.destination || '').trim();
+        var where = place ? fillNote('chat.hitl_note_note_where', { destination: noteValue(place, 'auto') }) : '';
+        html = fillNote('chat.hitl_note_' + code, {
+          when: noteValue(n.when, 'ltr'), tool: noteValue(n.tool, 'ltr', true), where: where });
+      } else if (code === 'git_programs') {
+        html = fillNote('chat.hitl_note_git_programs',
+          { items: noteValue((Array.isArray(n.items) ? n.items : []).map(String).join('; '), 'ltr') });
+      } else if (code === 'note_where' || code === 'reason_of') {
+        return '';
+      } else {
+        html = fillNote('chat.hitl_note_' + code, {});
+      }
+      if (!html) return '';
+      var of = Array.isArray(n.of) ? n.of : [];
+      if (of.length) {
+        var sep = (window.KAZMA_LANG === 'ar') ? '، ' : ', ';
+        html = fillNote('chat.hitl_note_reason_of', {
+          reason: html,
+          tools: of.map(function (tool) { return noteValue(tool, 'ltr', true); }).join(sep),
+        }) || html;
+      }
+      return '<p class="hitl-approval-message hitl-reason" dir="auto">' + html + '</p>';
+    }).join('');
+  }
+
   // The chat of a decision went away before it was carried out
   // (/api/approve's 409 `chat_gone`, chat_runs_end.begin_drive): nothing
   // ran. The panel said nothing and the card went away with the next
@@ -308,9 +375,12 @@
         '  </div>' +
         (messageLines ? '<div class="hitl-approval-message">' + messageLines + '</div>' : '') +
         '  <div class="hitl-approval-args">' + argsHtml + '</div>' +
-        (yoloOk || forgetCard ? '' :
+        cardNotesHtml(item, !!publicTitle) +
+        // What a one-time card takes (why it asked is its notes above):
+        // keyed on the card's one-time mark, never on YOLO being off.
+        (item.always_ask !== true || forgetCard ? '' :
         '  <div class="hitl-approval-message" dir="auto" style="font-size:0.75rem;">' +
-        escapeHtml(t('dashboard.hitl_always_note', 'This tool always requires approval — YOLO cannot skip it.')) +
+        escapeHtml(t('dashboard.hitl_always_note', 'This card takes a one-time approval only — YOLO cannot skip it.')) +
         '</div>') +
         (forgetCard
           ? '  <div class="hitl-approval-message hitl-forget-in-chat" dir="auto">' +

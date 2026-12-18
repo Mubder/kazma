@@ -127,6 +127,21 @@ names what the repository's own configuration makes git start: hook files
 runs with `-c core.fsmonitor=false`. Nothing else is switched off, so LFS and
 your own hooks keep working; the card is the gate (`safety/git_repo_programs.py`).
 
+**Every card says why it asked.** Each reason the tool worker cards a call
+for has a short line in English and Arabic (`safety/card_notes.py`,
+`REASON_CODES`): this chat recalled a memory that quotes outside text; an
+address nobody named after outside text (with its host); a possible repeat of
+an earlier outside action, or one whose record could not be read; a tool that
+always asks; a git command that changes the repository; a tool on the list of
+tools that require approval, a risky tier, a tool with no tier, or an MCP
+tool off its allowlist or in a shared space (`hitl.approval_floor_reason`).
+The reason is set where the decision is made: a call joins the card only
+through `graph_tool_worker._ask`, with its reasons, and
+`tests/test_approval_card_says_why.py` fails on any other path. The chat
+card, the Dashboard's approvals panel, the chat apps' messages and the
+terminal UI show it. A reason is its code and at most a host, never a
+memory's words.
+
 Web paints from `_serverGates` / TurnDocument (`chat.js`). `close_turn` keeps the turn **open** while a pending row exists. Absence of a row is an unregistered pending gate (backfill), never an inferred Approved stamp.
 
 The registry keeps no credential. A row holds the call's arguments as an

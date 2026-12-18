@@ -12,11 +12,20 @@ from textual.widgets import Button, Static
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["HitlApprovalScreen"]
+__all__ = ["HitlApprovalScreen", "card_notes_for", "card_reasons_for"]
+
+
+def card_reasons_for(item: dict[str, Any]) -> list[str]:
+    """Why a pending card asked, worded in its language: its reasons
+    (``safety.card_notes.REASON_CODES``), which the modal shows first."""
+    from kazma_core.safety.card_notes import note_lines
+
+    return note_lines(item.get("card_notes"), str(item.get("card_lang") or ""), reasons=True)
 
 
 def card_notes_for(item: dict[str, Any]) -> tuple[list[str], str]:
-    """A pending card's notes worded in its language (``safety.card_notes``),
+    """A pending card's other notes worded in its language
+    (``safety.card_notes``; its reasons are :func:`card_reasons_for`'s),
     and, when the modal shows a forget by text's every chosen form, the
     receipt the pending list issued where it delivered them
     (``kazma_ui.forget_receipt``): "" otherwise -- the server refuses an
@@ -26,7 +35,7 @@ def card_notes_for(item: dict[str, Any]) -> tuple[list[str], str]:
     lang = str(item.get("card_lang") or "")
     notes = item.get("card_notes")
     receipt = str(item.get("forget_receipt") or "") if forget_card_fits(notes, lang) else ""
-    return note_lines(notes, lang), receipt
+    return note_lines(notes, lang, reasons=False), receipt
 
 
 class HitlApprovalScreen(ModalScreen[bool]):
@@ -110,6 +119,11 @@ class HitlApprovalScreen(ModalScreen[bool]):
         color: $text-muted;
     }
 
+    .hitl-reason {
+        color: $warning;
+        margin-bottom: 1;
+    }
+
     .hitl-actions {
         align: center middle;
         height: auto;
@@ -129,6 +143,7 @@ class HitlApprovalScreen(ModalScreen[bool]):
         arguments: dict[str, Any],
         message: str = "",
         notes: list[str] | None = None,
+        reasons: list[str] | None = None,
     ) -> None:
         super().__init__()
         self.thread_id = thread_id
@@ -138,6 +153,9 @@ class HitlApprovalScreen(ModalScreen[bool]):
         #: The card's notes, worded (``safety.card_notes``): a forget by
         #: text's every form, as every surface shows them.
         self.notes = list(notes or [])
+        #: Why the card asked, worded (:func:`card_reasons_for`): shown
+        #: above the arguments, each line in its own language.
+        self.reasons = list(reasons or [])
 
     def compose(self) -> ComposeResult:
         import json
@@ -161,6 +179,9 @@ class HitlApprovalScreen(ModalScreen[bool]):
                 with Horizontal(classes="hitl-meta-row"):
                     yield Static("Risk Rating:", classes="hitl-meta-label")
                     yield Static("[bold $error]CRITICAL DANGER[/bold $error]", classes="hitl-meta-value")
+
+            for reason in self.reasons:
+                yield Static(reason, classes="hitl-reason", markup=False)
 
             yield Static("Target Arguments:", classes="hitl-args-title")
             with Vertical(classes="hitl-args-scroll"):
