@@ -8,7 +8,7 @@
 - Use `documents/backup_pg.py` repeatable-read snapshot for references and `pg_dump --snapshot`. Keep transaction open through dump, pin references and checksum copies (`tests/test_document_pg_backup_restore.py`).
 - Recheck `.backup-pins` before each GC deletion (`tests/test_document_backup_pins.py`).
 - Restore into empty database and storage root. Verify every table count, expire source leases and flag unfinished intakes for startup rollback (`tests/test_document_pg_backup_restore.py`).
-- Restore claims both targets first and undoes only its journalled tables and files; sweeps remove only marked folders; copies verify written bytes (`tests/test_document_failure_matrix.py`).
+- Restore claims targets; undo removes only files matching recorded digest and identity and tables by commit-recorded OIDs; sweeps trust one unchanged mark; copies verify writes (`tests/test_document_restore_undoes_only_its_own.py`, `tests/test_document_failure_matrix.py`).
 - Report `reindex_required`. Run `DocumentIngestionService.reconcile_index` once per worker startup. Republish missing indexed versions from manifests as owner through `index_document_ir` (`tests/test_document_reindex_after_restore.py`).
 - Recheck under `DocumentKnowledgeAdapter.publication_lock` shared with index and unindex. Report missing libraries, superseded versions and unavailable manifests (`tests/test_document_reindex_after_restore.py`).
 - Report unrecorded chunks. Remove only with `scripts/document_pg_backup.py index --apply --prune`. Exercise scaled restores through `tests/test_document_pg_restore_drill_scale.py`.
