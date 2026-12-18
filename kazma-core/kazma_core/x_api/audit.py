@@ -40,6 +40,7 @@ __all__ = [
     "XAuditLog",
     "enrich_row",
     "get_x_audit",
+    "log_owner_override",
     "log_x_event",
     "query_x_audit",
     "purge_x_audit",
@@ -149,6 +150,12 @@ def enrich_row(row: dict[str, Any]) -> dict[str, Any]:
         if action == "policy_hold":
             out["policy_code"] = resp.get("policy_code", "")
             out["stage"] = resp.get("stage", "")
+        # A reply the owner's override released (log_owner_override).
+        out["owner_override"] = action == "owner_override"
+        if action == "owner_override":
+            if not text and isinstance(resp.get("text"), str):
+                out["text"] = resp["text"]
+            out["waived"] = str(resp.get("waived") or "")
         out["post_url"] = f"https://x.com/i/web/status/{tweet_id}" if tweet_id else ""
         if tweet_id:
             out["tweet_id"] = tweet_id
@@ -339,6 +346,18 @@ def log_x_event(
         )
     except Exception as exc:  # noqa: BLE001
         logger.warning("[x-audit] failed to record %s: %s", action, exc)
+
+
+def log_owner_override(*, summon_id: str, tweet_id: str, text: str, receipt: dict[str, Any]) -> None:
+    """One row for a reply the owner's override released without a release
+    evaluation (``owner_override``): the reply, the hold waived, who accepted
+    the override and when. Best-effort like every audit row: the reply
+    store's row keeps the same receipt (``decision.owner_override``)."""
+    log_x_event(action="owner_override", status="success", tweet_id=tweet_id or None,
+                response_body={"summon_id": summon_id, "text": text,
+                               "waived": str(receipt.get("waived") or ""),
+                               "accepted_by": str(receipt.get("accepted_by") or ""),
+                               "accepted_at": receipt.get("accepted_at") or 0})
 
 
 def log_policy_hold(code: str, stage: str, operation_id: str) -> None:

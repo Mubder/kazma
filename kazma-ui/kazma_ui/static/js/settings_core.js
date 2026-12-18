@@ -633,6 +633,9 @@
         xReply: {
             reply_style: { language: 'source', dialect: '', slang: 'none', length: 'standard', allow_uncensored_language: false, profanity: 'none' },
             auto_qualification_hold: '', auto_qualification_hold_code: '',
+            // The owner's override of the release qualification (x_api.owner_override).
+            owner_override: { enabled: false, active: false, reason: 'off', account_ready: false, accepted_by: '', accepted_at: 0 },
+            auto_owner_override: '',
             ai: { selection: 'global', provider: '', model: '' }, ai_options: [], ai_roles: [],
             enabled: false, mode: 'off', summoners: [], trigger: '',
             max_replies_per_day: 5, max_replies_per_target_per_day: 1,
@@ -670,6 +673,8 @@
         xReplyLoading: false,
         xReplyLoaded: false,
         xReplySaving: false,
+        // The owner override's switch is being written.
+        xOverrideBusy: false,
         xReplyProblems: [],
         // The last save's advisories (a missing reference file...): kept on the page.
         xReplyWarnings: [],

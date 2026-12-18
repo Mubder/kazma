@@ -5192,10 +5192,33 @@
                             <span x-text="xReplyHoldText()"></span>
                             <a href="/x?tab=datasets" x-show="xReplyHoldNeedsQualification()" x-cloak>{{ t('settings.xt.qualification_link') }}</a>
                         </p>
+                        {# Saved as auto and released by the owner's override: on, not held. #}
+                        <p id="xr-auto-override" class="notice tone-warning" style="margin-top:6px;" x-show="xReplyAutoOverride()" x-cloak>
+                            <strong>{{ t('settings.xt.override.banner') }}</strong>
+                        </p>
                         <p style="font-size:0.78rem;color:var(--text-tertiary);margin-top:4px;"
                            x-show="xReply.mode === 'auto'" x-cloak>
                             {{ t('settings.xt.auto_warning') }}
                         </p>
+                        {# The owner's override of the release qualification (x_api.owner_override):
+                           the switch shows what the server holds; turning it on asks first. #}
+                        <div id="xr-owner-override" x-show="!xSetupStep" x-cloak style="margin-top:12px;">
+                            <label class="toggle-row">
+                                <span class="toggle">
+                                    <input type="checkbox" id="xr-owner-override-switch"
+                                           :checked="xOverrideOn()"
+                                           :disabled="xOverrideBusy || !xReply.can_edit_subjects || (!xOverrideOn() && !xReply.owner_override?.account_ready)"
+                                           aria-describedby="xr-owner-override-hint"
+                                           @click.prevent="xToggleOwnerOverride()">
+                                    <span class="toggle-slider"></span>
+                                </span>
+                                <span>{{ t('settings.xt.override.label') }}</span>
+                            </label>
+                            <p id="xr-owner-override-hint" class="form-hint">{{ t('settings.xt.override.hint') }}</p>
+                            <p class="form-hint" x-show="!xReply.can_edit_subjects" x-cloak>{{ t('settings.xt.override.admin_only') }}</p>
+                            <p class="form-hint" x-show="xReply.can_edit_subjects && !xOverrideOn() && !xReply.owner_override?.account_ready" x-cloak>{{ t('settings.xt.override.needs_account') }}</p>
+                            <p class="notice tone-warning" x-show="!!xOverrideVoidText()" x-cloak x-text="xOverrideVoidText()"></p>
+                        </div>
                     </div>
                     <div class="form-group">
                         <label for="xr-policy">{{ t('settings.xt.who') }}</label>

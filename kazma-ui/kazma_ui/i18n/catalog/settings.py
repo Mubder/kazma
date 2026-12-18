@@ -115,6 +115,28 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.xt.hold.permission_missing": {"en": "Confirm written X approval and the opt-out disclosure in Publishing controls.", "ar": "أكّد موافقة إكس الخطية والإفصاح عن طريقة الإلغاء في ضوابط النشر."},
     "settings.xt.hold.publishing_paused": {"en": "Publishing controls are holding automatic replies.", "ar": "عُلّقت الردود التلقائية وفقًا لضوابط النشر."},
     "settings.xt.hold.informative_miss_unproven": {"en": "Informative auto needs a shadow case whose reply is the fixed miss line. Draft held for approval.", "ar": "النشر التلقائي للمعلومات يحتاج حالة تقييم ردها السطر الثابت. حُجزت المسودة للموافقة."},
+    # The owner's override of the release qualification, beside Mode
+    # (settings_integrations.js xToggleOwnerOverride, x_api.owner_override).
+    # The confirm_* words are versioned: change them, change
+    # owner_override.ACKNOWLEDGEMENT_VERSION and the page's copy of it.
+    "settings.xt.override.label": {"en": "Allow automatic replies without the qualification (my own risk)", "ar": "السماح بالردود التلقائية دون التأهيل (على مسؤوليتي)"},
+    "settings.xt.override.hint": {"en": "It waives only the release evaluation. Job limits, stance checking, X permission, the publishing controls, subject permissions, each reply’s checks and the caps still apply.", "ar": "لا يتجاوز إلا تقييم الإصدار. تبقى سارية حدود المهمة وفحص الموقف وإذن إكس وضوابط النشر وصلاحيات المواضيع وفحوص كل ردّ والحدود القصوى."},
+    "settings.xt.override.admin_only": {"en": "Only the administrator can change this.", "ar": "لا يغيّر هذا إلا المسؤول."},
+    "settings.xt.override.needs_account": {"en": "Test the connected X account first: the override is bound to the verified account.", "ar": "اختبر حساب إكس المتصل أولًا: يرتبط التجاوز بالحساب الموثَّق."},
+    "settings.xt.override.banner": {"en": "Automatic replies are on without the qualification", "ar": "الردود التلقائية مفعّلة دون التأهيل"},
+    "settings.xt.override.confirm_title": {"en": "Allow automatic replies without the qualification?", "ar": "السماح بالردود التلقائية دون التأهيل؟"},
+    "settings.xt.override.confirm_review": {"en": "Replies will post with no human review of a release evaluation.", "ar": "ستُنشر الردود دون أن يراجع إنسان تقييمًا للإصدار."},
+    "settings.xt.override.confirm_checks": {"en": "Each reply’s own checks, the caps and Pause all X writes still apply.", "ar": "تبقى سارية فحوص كل ردّ والحدود القصوى و«إيقاف كل إجراءات الكتابة على إكس»."},
+    "settings.xt.override.confirm_bait": {"en": "Anyone who can summon the account can try to bait it.", "ar": "كل من يستطيع استدعاء الحساب يستطيع أن يحاول استدراجه."},
+    "settings.xt.override.confirm_off": {"en": "This is at your own risk. You can turn it off here at any time.", "ar": "هذا على مسؤوليتك. يمكنك إيقافه من هنا في أي وقت."},
+    "settings.xt.override.confirm_yes": {"en": "Turn on at my own risk", "ar": "تفعيل على مسؤوليتي"},
+    "settings.xt.override.turned_on": {"en": "Automatic replies are on without the qualification.", "ar": "الردود التلقائية مفعّلة دون التأهيل."},
+    "settings.xt.override.turned_off": {"en": "The override is off. Automatic replies need the qualification again.", "ar": "أُوقف التجاوز. تحتاج الردود التلقائية إلى التأهيل من جديد."},
+    "settings.xt.override.void.account_changed": {"en": "Off: the connected X account changed since you turned it on. Turn it on again for this account.", "ar": "متوقف: تغيّر حساب إكس المتصل منذ تفعيله. فعّله من جديد لهذا الحساب."},
+    "settings.xt.override.void.account_unverified": {"en": "Off until the connected X account is tested again in Settings.", "ar": "متوقف حتى يُختبر حساب إكس المتصل من جديد في الإعدادات."},
+    "settings.xt.override.void.acknowledgement_changed": {"en": "Off: the warning changed since you accepted it. Read it and turn it on again.", "ar": "متوقف: تغيّر التحذير منذ قبولك له. اقرأه وفعّله من جديد."},
+    "settings.xt.override.void.restored": {"en": "Off: Kazma was restored since you turned it on. Turn it on again if you still want it.", "ar": "متوقف: استُعيدت كاظمه منذ تفعيله. فعّله من جديد إن كنت لا تزال تريده."},
+    "settings.xt.override.void.invalid": {"en": "Off: the saved override could not be read. Turn it on again if you still want it.", "ar": "متوقف: تعذّرت قراءة التجاوز المحفوظ. فعّله من جديد إن كنت لا تزال تريده."},
     "settings.xt.mode_name.draft": {"en": "draft", "ar": "المسودة"},
     "settings.xt.mode_name.auto": {"en": "auto", "ar": "النشر التلقائي"},
     "settings.xt.reason.connector_not_ready": {"en": "The X connector is not posting-ready — save and test the credentials above.", "ar": "موصل X غير جاهز للنشر — احفظ بيانات الاعتماد أعلاه واختبرها."},

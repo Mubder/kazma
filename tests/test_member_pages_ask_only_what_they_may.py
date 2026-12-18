@@ -121,6 +121,7 @@ HANDLER_ADMIN_ONLY: tuple[str, ...] = (
     "/api/swarm/tasks/{task_id}/reject",
     "/api/swarm/tasks/{task_id}/retry",
     "/api/swarm/templates/{name}",
+    "/api/x/reply/owner-override",
     "/api/x/reply/subjects",
 )
 

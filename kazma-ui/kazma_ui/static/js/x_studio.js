@@ -125,7 +125,7 @@ function xStudioPage() {
 
     get auditRows() {
       if (!this.auditWritesOnly) return this.audit;
-      const writes = ['post', 'reply', 'delete', 'policy_hold'];
+      const writes = ['post', 'reply', 'delete', 'policy_hold', 'owner_override'];
       return (this.audit || []).filter(function (e) {
         return writes.indexOf((e && e.action) || '') !== -1;
       });
@@ -1570,6 +1570,9 @@ function xStudioPage() {
       }
       if (entry.action === 'policy_hold') {
         bits.push(this.t('x_studio.policy_hold'));
+      } else if (entry.owner_override) {
+        // A reply the owner's override released without a release evaluation.
+        bits.push(this.t('x_studio.owner_override'));
       } else if (entry.status && entry.status !== 'success') {
         bits.push(String(entry.status).toUpperCase());
       }
