@@ -1857,6 +1857,14 @@ class KazmaAppBuilder:
         except ImportError as e:
             logger.warning("[Spaces] Failed to mount the chat move API: %s", e)
             self._init_errors.append({"subsystem": "chat_move_api", "error": str(e)})
+        # ── The settle card a move or fork refusal offers (review 7, R7-2) ──
+        try:
+            from kazma_ui.settle_card_api import create_settle_card_router
+
+            self.app.include_router(create_settle_card_router())
+        except ImportError as e:
+            logger.warning("[Chat] Failed to mount the settle card API: %s", e)
+            self._init_errors.append({"subsystem": "settle_card_api", "error": str(e)})
         # ── The Files panel: a space's own files, and moving one's own (S2-12) ──
         try:
             from kazma_ui.space_files_api import create_space_files_router

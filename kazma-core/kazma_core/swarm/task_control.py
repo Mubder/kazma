@@ -27,12 +27,19 @@ RETRY_EXCLUDED_FIELDS: dict[str, str] = {
     "run_id": "the original run's",
 }
 
-#: Metadata that records how the original run went, not what to run.
+#: Metadata that records how the original run went, not what to run. Also
+#: ``effect_scope``, the chat dispatch the original's outside calls were keyed
+#: by (``effect_journal.delegation_scope``): a Retry is the person's own new
+#: run, asked for on this page (an unknown outcome acknowledged first), so its
+#: worker keys its calls by its own run. Kept, the original's sends held every
+#: retried one as "may repeat" on a card no worker can show, and the retried
+#: job could never send (the review-6 finding L7).
 _RUN_METADATA = frozenset({
     "execution_outcome", "interrupted_by", "invoked_tools", "orphan_results",
     "step_journal", "recovery_count", "recovery_error", "result_status",
     "effects_uncertain", "hitl_checkpoint", "paused_blackboard", "checkpoint",
     "paused_step", "admission_denied", "duplicate_admission", "retry_acknowledged_unknown",
+    "effect_scope",
 })
 
 

@@ -44,6 +44,8 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "activity.action.pinned_chat": {"en": "Pinned a chat", "ar": "تثبيت محادثة"},
     "activity.action.unpinned_chat": {"en": "Unpinned a chat", "ar": "إلغاء تثبيت محادثة"},
     "activity.action.moved_chat": {"en": "Moved a chat to another space", "ar": "نقل محادثة إلى مساحة أخرى"},
+    "activity.action.settled_outcome": {"en": "Settled whether something a chat sent went out",
+                                        "ar": "حسم ما إذا كان شيء أرسلته محادثة قد تم"},
     "activity.action.chat_memory": {"en": "Turned memory on or off for a chat", "ar": "تشغيل الذاكرة أو إيقافها لمحادثة"},
     "activity.action.cleared_history": {"en": "Cleared chat history", "ar": "مسح سجل المحادثات"},
     "activity.action.chat_steps": {"en": "Restored, compared or forked saved chat steps", "ar": "استعادة خطوات محادثة محفوظة أو مقارنتها أو تفريعها"},

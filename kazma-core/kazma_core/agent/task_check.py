@@ -222,8 +222,12 @@ def _gone_meanwhile(ledger: TaskLedger) -> dict[str, Any]:
     return {"next_node": NodeName.RESPOND, "task_check_nudge": False}
 
 
-def _call_named(name: str, tool_results: dict[str, dict[str, Any]], used: set[str]) -> str:
-    """The earliest successful call of tool *name* this turn that no step used.
+def _call_named(
+    name: str, tool_results: dict[str, dict[str, Any]], used: set[str],
+    fits: Any = None,
+) -> str:
+    """The earliest successful call of tool *name* this turn that no step used
+    (and that *fits* the step, when given: ``step_proof.refusal``).
 
     Models name the tool, not the provider's call id: deepseek-flash closed
     its steps with ``call_id="web_search"``, every claim was "not found" and
@@ -245,6 +249,8 @@ def _call_named(name: str, tool_results: dict[str, dict[str, Any]], used: set[st
         if isinstance(tr, dict) and str(tr.get("name") or "").lower() == want
         and cid not in used and _is_successful_tool_result(tr)
     ]
+    fitting = [f for f in found if fits is None or fits(f[1])]
+    found = fitting or found
     return min(found)[1] if found else ""
 
 
@@ -327,8 +333,16 @@ def _verify_pending_claims(
         if not cid:
             refusals.append(f"Step {step.id} refused: missing tool call_id.")
             continue
+
+        def _proves(call_id: str, _step: LedgerStep = step) -> str:
+            """Why the call cannot prove the step, "" when it can (``step_proof``)."""
+            from kazma_core.agent.step_proof import call_arguments, refusal
+
+            name = str((tool_results.get(call_id) or {}).get("name") or "")
+            return refusal(_step, name, call_arguments(state.get("messages"), call_id))
+
         if cid not in tool_results:
-            cid = _call_named(cid, tool_results, used_call_ids) or cid
+            cid = _call_named(cid, tool_results, used_call_ids, fits=lambda c: not _proves(c)) or cid
         if cid in used_call_ids:
             refusals.append(f"Step {step.id} refused: call_id '{cid}' was already used by another step.")
             continue
@@ -342,6 +356,10 @@ def _verify_pending_claims(
         tr_iter = tr.get("iteration")
         if tr_iter is None:
             refusals.append(f"Step {step.id} refused: call_id '{cid}' is missing iteration metadata.")
+            continue
+        why = _proves(cid)
+        if why:
+            refusals.append(f"Step {step.id} refused: call_id '{cid}': {why}")
             continue
         # The evidence is a call of THIS turn (the turn's tool results start
         # empty), used once. When it ran does not matter: a model that searched
@@ -410,10 +428,8 @@ def _block_declined_steps(ledger: TaskLedger, state: dict[str, Any]) -> bool:
         step = next((s for s in ledger.steps if s.status == "running"), None)
         if step is None or step.kind == "synthesis" or int(step.opened_at_iter or 0) > iteration:
             continue
-        step.status = "blocked"
-        step.blocked_reason = f"the person declined {tool}"
+        ledger.settle_step(step, f"the person declined {tool}")
         step.evidence = {"declined_call": cid, "tool": tool}
-        step.pending_claim = {}
         accounted.add(cid)
         blocked = True
         nxt = next((s for s in ledger.steps if s.status == "pending"), None)
@@ -540,8 +556,7 @@ def apply_read_only_answer(ledger: TaskLedger, user_text: str, *, caller: str | 
         ledger.constraints["asked"] = True
         for step in ledger.steps:
             if step.kind in ("write", "external") and step.status in ("pending", "running"):
-                step.status = "blocked"
-                step.blocked_reason = "read-only lock kept by user"
+                ledger.settle_step(step, "read-only lock kept by user")
         ledger.waiting_on = {}
         ledger.task_state = "running"
         ledger.spend["running_since"] = time.time()
@@ -734,10 +749,11 @@ async def _check_live_task(
     ):
         exit_cause = _resolve_exit_cause(state, ignore_settings_cap=True)
 
-    # Verify any pending completion claims.
-    any_accepted, refusal_notes = _verify_pending_claims(ledger, state)
+    # Verify any pending completion claims. Off the loop: a command's proof
+    # may read the workspace's repository config (step_proof).
+    any_accepted, refusal_notes = await asyncio.to_thread(_verify_pending_claims, ledger, state)
     if exit_cause == "model_done":
-        _accepted, _notes = _close_summary_with_answer(ledger, state, assistant_text)
+        _accepted, _notes = await asyncio.to_thread(_close_summary_with_answer, ledger, state, assistant_text)
         any_accepted = any_accepted or _accepted
         refusal_notes = [*refusal_notes, *_notes]
     for _note in refusal_notes:

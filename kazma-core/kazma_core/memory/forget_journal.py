@@ -48,6 +48,7 @@ __all__ = [
     "chat_forget_pending",
     "entries_of",
     "entry_keys",
+    "forgotten_since",
     "health",
     "keys_detail",
     "keep_out_before",
@@ -757,6 +758,22 @@ def chat_forget_pending(tenant_id: str, keys: list[str]) -> bool:
         return any(e.kind == "chat" and e.tenant_id == tenant_id and e.session_key in keys for e in pending(conn))
     finally:
         conn.close()
+
+
+def forgotten_since(thread_id: str, *, since: float, turn_uid: str = "") -> bool:
+    """Whether the chat of *thread_id* was forgotten at or after *since* --
+    a ``chat`` entry naming the thread among its keys -- or its turn
+    *turn_uid* was (a ``turn`` entry): a turn a restart cut whose chat or
+    turn was forgotten since is closed, never continued, so Continue cannot
+    replay a send whose receipt the forget took (``kazma_ui.turn_resume``;
+    the review-6 finding L1). Raises when the journal cannot be read.
+    Blocking."""
+    for e in _entries(kinds=("chat", "turn"), since=float(since)):
+        if e.kind == "turn" and not (turn_uid and e.turn_uid == turn_uid):
+            continue
+        if thread_id in recorded_keys(e) or thread_id in entry_keys(e):
+            return True
+    return False
 
 
 def recent_chat_forgets(*, within_s: float = 86400.0) -> list[Entry]:

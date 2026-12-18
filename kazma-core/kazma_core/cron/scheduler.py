@@ -393,6 +393,7 @@ def _fire_turn_state(
     prompt: str,
     outside: dict[str, Any] | None = None,
     created_at: str,
+    due: datetime | None = None,
 ) -> dict[str, Any]:
     """The graph state of one fire.
 
@@ -400,6 +401,10 @@ def _fire_turn_state(
     saved in an earlier chat turn carries that turn's stamp. With no stamp
     here, every stamped draft was refused as "written in this turn" — the
     daily job listed saved drafts and could not post them (2026-12-07).
+
+    ``scheduled_occurrence`` is the occurrence it serves (*due*), the same on
+    every attempt of it: a send one attempt made is not made again by the
+    retry (``effect_journal.Fence``), and the next occurrence sends anew.
     """
     # The engine's own clock gives it (tests/test_cron_clock.py: the engine
     # reads no clock but its own, so a fake clock drives a fire).
@@ -407,6 +412,9 @@ def _fire_turn_state(
     state: dict[str, Any] = {
         "thread_id": f"cron-{job_id}",
         "created_at": stamp,
+        # With no due time known, each fire is its own occurrence: never one
+        # shared by every fire of the job.
+        "scheduled_occurrence": f"{job_id}@{due.isoformat() if due is not None else 'fire:' + stamp}",
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": prompt},
@@ -1344,6 +1352,7 @@ class CronScheduler:
                 prompt=job.prompt,
                 outside=_outside_text_state(job.outside_text),
                 created_at=self._clock.now().isoformat(),
+                due=due,
             )
             from kazma_core.agent.turn import run_agent_turn
 

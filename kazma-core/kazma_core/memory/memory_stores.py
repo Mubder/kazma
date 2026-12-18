@@ -443,6 +443,29 @@ EXTERNAL_STORES: tuple[MemoryStore, ...] = (
         retention="hitl_gates.db: 90 days after the decision; a checkpoint as its chat's",
     ),
     MemoryStore(
+        "repeat cards (hitl_gates.db payload, the checkpoint's interrupt)", "external", "retention", "names_only",
+        forget="a card that asks before an outside action might repeat an earlier one holds when that one "
+               "ran, its tool and where it went (the call's destination fields) and the receipt ids it "
+               "names -- never what that call returned (effect_journal.Repeat.note, the run-4 review). "
+               "The chat store and the turn journal keep its note as a reference (its code; "
+               "card_notes.cards_for_storage)",
+        export="", excluded="approval records, not memory",
+        retention="hitl_gates.db: 90 days after the decision; a checkpoint as its chat's",
+    ),
+    MemoryStore(
+        "tool receipts (tool_effects.db)", "external", "forget", "turn_text",
+        forget="effect_journal.forget_turn_receipts / forget_thread_receipts: forgetting a turn removes its "
+               "receipts (each holds what its call returned, when and where it went) and the answers "
+               "given about them; forgetting a chat on any path (the Forget button, /memory off confirm, "
+               "the forget journal's replay after a restore) and deleting it remove all of the chat's. An "
+               "unknown outcome no card answered -- started, or reported unknown by its tool -- stays as a "
+               "tombstone with no words (tool, times, space, thread: effect_journal._tombstone): the same "
+               "tool still asks first",
+        export="", excluded="what Kazma's actions returned, kept to never repeat one unasked",
+        retention="receipts 90 days (effect_journal.COMPLETED_RETENTION_DAYS); an unanswered unknown "
+                  "outcome after it as a tombstone",
+    ),
+    MemoryStore(
         "task ledgers (task_ledgers.db)", "external", "forget", "turn_text",
         forget="task_ledger.scrub_ledger_for_forget: forgetting a turn, mentions (whatever memory holds: "
                "a record is read even when no memory holds the words), or a chat, or rewinding/aborting, "
@@ -501,6 +524,8 @@ def _external_space_rules() -> dict[str, Any]:
             today="apart"),
         "forget-by-text approval cards (hitl_gates.db payload, the checkpoint's interrupt)":
             ("hitl_gates.db", "checkpoints.db"),
+        "repeat cards (hitl_gates.db payload, the checkpoint's interrupt)": ("hitl_gates.db", "checkpoints.db"),
+        "tool receipts (tool_effects.db)": ("tool_effects.db",),
         "task ledgers (task_ledgers.db)": ("task_ledgers.db",),
         "chat store and checkpoints": ("chat_sessions.db", "checkpoints.db"),
         "councils (council.db)": ("council.db",),
@@ -524,8 +549,9 @@ ERASURE_HORIZON: tuple[tuple[str, str], ...] = (
      "(memory_state.db.pre_entity_key, memory_state.db.pre_relabel, memory_state.db.pre_reopen); "
      "never carried by a migration", "until the operator removes them"),
     ("space SQLite freed in the memory databases and their write-ahead logs", "until SQLite reuses it"),
-    ("approval records (hitl_gates.db): a decided card's tool arguments, which can quote a memory, and "
-     "a forget by text's forms (never an example of them)", "90 days after the decision"),
+    ("approval records (hitl_gates.db): a decided card's tool arguments, which can quote a memory, "
+     "a forget by text's forms (never an example of them), and a repeat card's time, tool and "
+     "destination (never what the earlier call returned)", "90 days after the decision"),
     ("a chat app's approval card of a forget by text (Telegram, Discord, Slack, WhatsApp): the forms of "
      "the words the memory holds and their counts, never an example", "as the chat app keeps the message"),
     ("Kazma's Postgres dumps (backups/pg), which hold the memory mirror's tables when memory has a "

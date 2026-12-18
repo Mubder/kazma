@@ -1452,6 +1452,46 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "طلبت إعادة إضافة المنشورات أو جدولتها؛ هذا يحذف منشورات منشورة.",
         "en": "You asked to re-add or schedule posts; this deletes published ones.",
     },
+    "chat.hitl_note_already_done": {
+        "en": "Already done at {when}: {tool}{where}. Do this one too?",
+        "ar": "تم هذا من قبل في {when}: {tool}{where}. هل تنفّذ هذا أيضًا؟",
+    },
+    "chat.hitl_note_repeat_unknown": {
+        "en": "Tried at {when}: {tool}{where}, and whether it happened is unknown. Send it again, say it went "
+              "out, or skip it.",
+        "ar": "جرت محاولة في {when}: {tool}{where}، ولا يُعرف إن تمت. أرسله مرة أخرى، أو قل إنه تم إرساله، أو تخطَّه.",
+    },
+    "chat.hitl_note_note_where": {
+        "en": " to {destination}",
+        "ar": " إلى {destination}",
+    },
+    # The answers of a repeat card (effect_journal.CARD_ANSWERS), its buttons
+    # on the chat page and in the chat apps.
+    "chat.hitl_effect_again": {
+        "ar": "أرسله مرة أخرى",
+        "en": "Send it again",
+    },
+    "chat.hitl_effect_too": {
+        "ar": "نفّذ هذا أيضًا",
+        "en": "Do this one too",
+    },
+    "chat.hitl_effect_went_out": {
+        "ar": "تم إرساله",
+        "en": "It went out",
+    },
+    "chat.hitl_effect_skip": {
+        "ar": "تخطَّ",
+        "en": "Skip",
+    },
+    "chat.hitl_effect_no": {
+        "ar": "لا",
+        "en": "No",
+    },
+    "chat.hitl_effect_tip": {
+        "ar": "قد يكرر هذا شيئًا تم من قبل، ولا يقرر كاظمه ذلك: لا يجيب هنا إلا صاحب المهمة أو مالك المساحة.",
+        "en": "This may repeat something done before, and Kazma does not decide that: only the person whose "
+              "task it is, or this space's owner, answers here.",
+    },
     "chat.hitl_note_forget_mentions_forms": {
         "ar": "نسيان كل ما يذكر “{text}”. ما سينساه نهائيًا: {total}. كل صيغ الكلمات في الذاكرة (✓ تُنسى، ○ تبقى):",
         "en": "Forget everything that mentions “{text}”. What it forgets for good: {total}. Every form of the words in memory (✓ forgotten, ○ kept):",
@@ -2094,6 +2134,74 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "chat.move_err_approval_unknown": {
         "ar": 'تعذّر التحقق مما إذا كانت المحادثة تنتظر موافقة. حاول مرة أخرى بعد قليل.',
         "en": 'Kazma could not check whether this chat waits for an approval. Try again in a moment.',
+    },
+    # A chat holding an outside action whose outcome is unknown and that no
+    # card settled is not moved: the card's guard lives on this chat
+    # (effect_journal.unanswered_unknown; the review-6 finding L6). The
+    # refusal says which answers settle it (review 7, R7-2b) and offers the
+    # settle card (chat.settle_*).
+    "chat.move_err_effect_unknown": {
+        "ar": "شيء أرسلته هذه المحادثة خارج كاظمه ربما تم وربما لم يتم، ولم يحسمه أحد بعد "
+              "(أو تعذّرت قراءة ذلك الآن). احسمه في بطاقته: «تم إرساله» أو «تخطَّ» يحسمه، وكذلك "
+              "«أرسله مرة أخرى» في بطاقته حين يُطلب مرة أخرى في هذه المحادثة. ثم انقل المحادثة.",
+        "en": "Something this chat sent outside Kazma may or may not have happened, and nobody has settled it yet "
+              "(or that could not be read just now). Settle it on its card: “It went out” or “Skip” settles it, "
+              "and so does “Send it again” on its card when it is asked for again in this chat. Then move the "
+              "chat.",
+    },
+    # The settle card a move or fork refusal offers (effect_journal.settle_card;
+    # kazma_ui/settle_card_api.py, static/js/modules/settle_card.js).
+    "chat.settle_title": {
+        "ar": "هل تم إرساله؟",
+        "en": "Did it go out?",
+    },
+    "chat.settle_body": {
+        "ar": "لا تعرف كاظمه إن تم ما يلي. تحقّق من كل واحد حيث أُرسل، ثم اختر: «تم إرساله» (يُعدّ منجزًا)، "
+              "أو «تخطَّ» (رأيته وقررت؛ وتسأل كاظمه قبل أن تشغّل تلك الأداة مرة أخرى). أي الإجابتين تسمح "
+              "بنقل المحادثة أو التفريع منها.",
+        "en": "Kazma does not know whether these happened. Check each where it was sent, then choose: “It went "
+              "out” (it stands as done), or “Skip” (you have seen it and decided; Kazma still asks before that "
+              "tool runs again). Either answer lets the chat be moved or forked.",
+    },
+    "chat.settle_item": {
+        "ar": "{tool} في {when}",
+        "en": "{tool} at {when}",
+    },
+    "chat.settle_only": {
+        "ar": "لا يحسم هذا إلا: {names}.",
+        "en": "Only these can settle it: {names}.",
+    },
+    "chat.settle_only_unnamed": {
+        "ar": "لا يحسم هذا إلا من طلبه أو مالك هذه المساحة.",
+        "en": "Only the person who asked for it, or an owner of this space, can settle it.",
+    },
+    "chat.settle_done": {
+        "ar": "حُسم. يمكنك الآن نقل المحادثة أو التفريع منها.",
+        "en": "Settled. The chat can be moved or forked now.",
+    },
+    "chat.settle_none": {
+        "ar": "لم يبق شيء ينتظر الحسم. حاول مرة أخرى.",
+        "en": "Nothing is left to settle. Try again.",
+    },
+    "chat.settle_err_not_yours": {
+        "ar": "لم يُحسم: لا يحسمه إلا من طلبه أو مالك هذه المساحة.",
+        "en": "Not settled: only the person who asked for it, or an owner of this space, can settle it.",
+    },
+    "chat.settle_err_unread": {
+        "ar": "لم يُحسم: تعذّرت قراءته الآن. حاول مرة أخرى بعد قليل.",
+        "en": "Not settled: it could not be read just now. Try again in a moment.",
+    },
+    # A chat app's /fork refused the same way: the settle card is on the chat
+    # page and the Time Travel page (the gateway's /fork, review 7).
+    "chat.fork_app_effect_unknown": {
+        "ar": "⏸️ شيء أرسلته هذه المحادثة خارج كاظمه ربما تم وربما لم يتم، ولم يحسمه أحد بعد "
+              "(أو تعذّرت قراءة ذلك الآن)، فلم يُنشأ فرع. احسمه في صفحة المحادثة أو صفحة السفر عبر الزمن: "
+              "«تم إرساله» أو «تخطَّ» يحسمه، وكذلك «أرسله مرة أخرى» في بطاقته حين يُطلب مرة أخرى هنا. "
+              "ثم أنشئ الفرع.",
+        "en": "⏸️ Something this chat sent outside Kazma may or may not have happened, and nobody has settled it "
+              "yet (or that could not be read just now), so nothing was forked. Settle it on the chat page or the "
+              "Time Travel page: “It went out” or “Skip” settles it, and so does “Send it again” on its card "
+              "when it is asked for again here. Then fork.",
     },
     "chat.move_take_out_ok": {
         "ar": 'انقلها',

@@ -333,7 +333,7 @@ def test_save_is_the_fenced_writer():
     from kazma_core.agent import task_ledger as tl
 
     text = Path(tl.__file__).read_text(encoding="utf-8")
-    body = text[text.index("    def save(self, ledger: TaskLedger)"):]
+    body = text[text.index("    def save(self, ledger: TaskLedger"):]
     body = body[: body.index("    def scrub_thread(")]
     assert "BEGIN IMMEDIATE" in body and "_moved_since_read" in body
     old = "    def save(self, ledger):\n        conn.execute('INSERT OR REPLACE INTO task_ledgers ...')\n"

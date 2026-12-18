@@ -102,6 +102,25 @@ def _utc_now_iso() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def _effect_state_for(task_id: str, context: str | SwarmDispatchContext) -> dict[str, Any]:
+    """The state a worker's dispatch *task_id* runs its tools' receipts
+    under (``effect_journal.execute_effect``): its own thread and turn. A job
+    a chat's dispatch started keys its calls by that dispatch
+    (``metadata["effect_scope"]``, ``effect_journal.delegation_scope``): a run
+    of it again after a restart cut it reads what the first run sent as the
+    same work, and asks (the run-5 review)."""
+    from kazma_core.agent.effect_journal import EFFECT_JOB_KEY, EFFECT_SCOPE_KEY
+    from kazma_core.spaces.scope import require_space_id
+
+    state: dict[str, Any] = {"thread_id": task_id, "tenant_id": require_space_id(), "created_at": task_id}
+    scope = str((context.metadata or {}).get("effect_scope") or "") if isinstance(
+        context, SwarmDispatchContext) else ""
+    if scope:
+        job = str(getattr(context, "task_id", "") or "") or task_id
+        state.update({"thread_id": f"swarm-dispatch-{scope}", EFFECT_SCOPE_KEY: scope, EFFECT_JOB_KEY: job})
+    return state
+
+
 def _note_progress(context: str | SwarmDispatchContext, what: str) -> None:
     """Stamp the dispatching task's progress for the run supervisor.
 
@@ -394,12 +413,8 @@ class InProcessWorker(SwarmWorker):
                      if await asyncio.to_thread(is_unrestricted) else _TRUNCATOR)
         task_id = f"swarm-{self.name}-{uuid.uuid4().hex}"
         from kazma_core.agent.effect_journal import EffectUncertain, execute_effect
-        from kazma_core.spaces.scope import require_space_id
 
-        effect_state = {
-            "thread_id": task_id, "tenant_id": require_space_id(),
-            "created_at": task_id,
-        }
+        effect_state = _effect_state_for(task_id, context)
         logger.info("[InProcessWorker:%s] dispatching %s (model=%s)", self.name, task_id, self.model or "default")
 
         # This dispatch reads as a reader of its own: its "[ALREADY READ THIS

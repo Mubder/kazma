@@ -92,6 +92,7 @@ MEMORY_DIRECT = "kazma-ui/kazma_ui/routes_direct/memory.py"
 RESEARCH = "kazma-ui/kazma_ui/research_panel/routes.py"
 SIGN_IN = "kazma-ui/kazma_ui/sign_in_api.py"
 MOVE = "kazma-ui/kazma_ui/chat_move.py"
+SETTLE = "kazma-ui/kazma_ui/settle_card_api.py"
 
 POLICY: dict[tuple[str, str, str], tuple[str, str]] = {
     ("POST", "/api/chat/sessions", SSE): (
@@ -172,6 +173,10 @@ POLICY: dict[tuple[str, str, str], tuple[str, str]] = {
         "holds it (_move reads it there first); another space's id is answered "
         "not_found, 404, and nothing moves",
     ),
+    # The settle card a move or fork refusal offers (review 7, R7-2): the
+    # caller's own chat; another space's thread answers 404.
+    ("GET", "/api/chat/threads/{thread_id}/unknown-outcomes", SETTLE): ("owner", ""),
+    ("POST", "/api/chat/threads/{thread_id}/unknown-outcomes", SETTLE): ("owner", ""),
     # Research sessions: research_session.session_here / session_to_change.
     ("GET", "/api/research/sessions/{session_id}", RESEARCH): ("research", ""),
     ("GET", "/api/research/sessions/{session_id}/stream", RESEARCH): ("research", ""),

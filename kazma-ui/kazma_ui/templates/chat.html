@@ -440,6 +440,7 @@ function setupWall() {
     move_err_kept_both: {{ t('chat.move_err_kept_both') | tojson }},
     move_err_chat_app: {{ t('chat.move_err_chat_app') | tojson }},
     move_err_approval_unknown: {{ t('chat.move_err_approval_unknown') | tojson }},
+    move_err_effect_unknown: {{ t('chat.move_err_effect_unknown') | tojson }},
     move_take_out_ok: {{ t('chat.move_take_out_ok') | tojson }},
     move_share_ok: {{ t('chat.move_share_ok') | tojson }},
     move_taken_out: {{ t('chat.move_taken_out') | tojson }},
@@ -618,6 +619,15 @@ function setupWall() {
     hitl_note_outside_fetch: {{ t('chat.hitl_note_outside_fetch') | tojson }},
     hitl_note_outside_memory: {{ t('chat.hitl_note_outside_memory') | tojson }},
     hitl_note_readd_deletes: {{ t('chat.hitl_note_readd_deletes') | tojson }},
+    hitl_note_already_done: {{ t('chat.hitl_note_already_done') | tojson }},
+    hitl_note_repeat_unknown: {{ t('chat.hitl_note_repeat_unknown') | tojson }},
+    hitl_note_note_where: {{ t('chat.hitl_note_note_where') | tojson }},
+    hitl_effect_again: {{ t('chat.hitl_effect_again') | tojson }},
+    hitl_effect_too: {{ t('chat.hitl_effect_too') | tojson }},
+    hitl_effect_went_out: {{ t('chat.hitl_effect_went_out') | tojson }},
+    hitl_effect_skip: {{ t('chat.hitl_effect_skip') | tojson }},
+    hitl_effect_no: {{ t('chat.hitl_effect_no') | tojson }},
+    hitl_effect_tip: {{ t('chat.hitl_effect_tip') | tojson }},
     hitl_note_git_programs: {{ t('chat.hitl_note_git_programs') | tojson }},
     hitl_note_forget_mentions_forms: {{ t('chat.hitl_note_forget_mentions_forms') | tojson }},
     hitl_note_forget_mentions_none: {{ t('chat.hitl_note_forget_mentions_none') | tojson }},
@@ -693,6 +703,7 @@ function setupWall() {
   };
 </script>
 <script src="/static/js/modules/delivery_cursor.js?v={{ js_version() }}"></script>
+<script src="/static/js/modules/settle_card.js?v={{ js_version() }}"></script>
 <script src="/static/js/modules/turn_document.js?v={{ js_version() }}"></script>
 <script src="/static/js/modules/turn_view.js?v={{ js_version() }}"></script>
 <script src="/static/js/modules/turn_preferences.js?v={{ js_version() }}"></script>

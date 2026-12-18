@@ -42,6 +42,7 @@ RULES: tuple[tuple[str, str, str], ...] = (
     ("POST", "/api/chat/sessions/{session_id}/pin$", "pinned_chat"),
     ("POST", "/api/chat/sessions/{session_id}/unpin$", "unpinned_chat"),
     ("POST", "/api/chat/sessions/{session_id}/move$", "moved_chat"),
+    ("POST", "/api/chat/threads/{thread_id}/unknown-outcomes$", "settled_outcome"),
     ("PUT", "/api/memory/v2/chats/{chat_id}/memory$", "chat_memory"),
     ("*", "/api/sessions", "cleared_history"),
     ("*", "/api/replay", "chat_steps"),

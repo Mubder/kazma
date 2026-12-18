@@ -269,6 +269,17 @@ class SupervisorState(TypedDict, total=False):
     created_at: str
     """ISO-8601 UTC timestamp of state creation."""
 
+    scheduled_occurrence: str
+    """A scheduled fire's occurrence (its job and due time), the same on every
+    attempt of it: an outside call one attempt made is not repeated by the
+    next (``effect_journal.Fence``). Absent outside a scheduled fire."""
+
+    outside_seen: dict[str, Any]
+    """The outside calls whose results this turn's state holds, by receipt:
+    ``{"turn": created_at, "ids": [...]}`` (``effect_journal.SEEN_KEY``). A
+    later call of the turn to the same place is the model's own; one the
+    state lost (a restart) asks the person. Never cut to a window."""
+
     # ── Circuit Breaker ─────────────────────────────────────────────
     consecutive_tool_failures: int
     """Counter for consecutive empty/failed results from tools."""

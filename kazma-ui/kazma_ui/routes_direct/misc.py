@@ -41,6 +41,29 @@ def _came_through(request: Request) -> dict[str, str] | None:
     return {"email": masked_email(pass_.email), "code": pass_.code} if pass_.on else None
 
 
+def _repeat_answer(payload: dict[str, Any], body: dict[str, Any], approved: bool,
+                   scope: str) -> tuple[dict[str, Any] | None, bool]:
+    """A repeat card's answer (``effect_journal.repeat_of``): ``(the resume's
+    extra, refused)``. Approve once is "again"; an answer the surface names
+    must be one the card offers and agree with Approve or Deny, and no grant
+    answers it. The extra names who pressed -- the server's identity, never
+    the body's -- and the answer. ``(None, False)`` for any other card (an
+    ``effect_answer`` sent to one means nothing)."""
+    effect = payload.get("effect_card") if isinstance(payload, dict) else None
+    if not isinstance(effect, dict):
+        return None, False
+    said = str(body.get("effect_answer") or "").strip()
+    offered = [str(a) for a in (effect.get("answers") or [])]
+    if scope in ("tool", "yolo") or (said and (said not in offered or (said == "again") != approved)):
+        return None, True
+    from kazma_core.spaces.scope import bound_asker
+
+    extra: dict[str, Any] = {"answered_by": bound_asker() or ""}
+    if said:
+        extra["effect_answer"] = said
+    return extra, False
+
+
 def _body_interrupt_id(body: dict[str, Any] | None) -> str:
     """Prefer interrupt_id, then gate_id (dashboard/TUI send both)."""
     if not isinstance(body, dict):
@@ -1162,6 +1185,21 @@ def register_misc_routes(self: Any) -> None:
                     status_code=409,
                 )
 
+            # A repeat card (effect_journal.repeat_of) takes its own answers,
+            # once; its answer is recorded as said by who pressed (_repeat_answer).
+            _effect_extra, _effect_refused = _repeat_answer(_live_payload, body, approved, scope)
+            if _effect_refused:
+                logger.warning("[HITL] a repeat card answered with %r (scope %s) on thread=%s refused; "
+                               "nothing decided", body.get("effect_answer"), scope, thread_id[:12])
+                return _JSONResponse(
+                    await asyncio.to_thread(_attach_hitl_view,
+                        {"ok": False, "status": "refused", "thread_id": thread_id, "running": False,
+                         "reason": "not_this_cards_answer", "hitl_state": "pending",
+                         "error": "This card takes its own answers, once. Nothing was decided."},
+                        thread_id, _body_interrupt_id(body), state_hint="pending"),
+                    status_code=409,
+                )
+
             # An always-ask tool (X writes) takes a one-time approval only. A
             # "allow for this chat" (or YOLO) answer approved THIS call and
             # stored a grant that can never apply: live 2026-10-16 a click on
@@ -1330,6 +1368,7 @@ def register_misc_routes(self: Any) -> None:
                 approved_ids=body.get("approved_ids") if isinstance(body.get("approved_ids"), list) else None,
                 interrupt_id=_live_iid,
                 shown_forget=_shown_forget,
+                extra=_effect_extra,
             )
             if resume_cmd is None:
                 # No gate-less fallback: a resume that names no interrupt is

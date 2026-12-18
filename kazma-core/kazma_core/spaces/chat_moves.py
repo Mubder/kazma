@@ -135,6 +135,9 @@ MOVED_BY_THEIR_CODE: dict[tuple[str, str], str] = {
         "the web searches the chat made leave a shared space with it, unless another chat made them too "
         "(tools.research_session.forget_chat_searches, through remove_what_it_left); a deep research "
         "report stays: files of the space, read by its members (N32)",
+    ("tool_effects.db", "tool_effects"):
+        "the receipts of what the old thread's actions did end with it (effect_journal.forget_thread_receipts, "
+        "through kazma_ui.chat_move); an unknown outcome no card answered stays there with no words",
 }
 #: What stays with the space it was made in, with why.
 STAYS: dict[tuple[str, str], str] = {

@@ -156,11 +156,82 @@ Before `email_send` runs, the effect journal writes a receipt for this exact
 call. After it runs, the result is recorded before the graph moves on. If Kazma
 restarted between those two moments, the next attempt would find a started,
 unfinished receipt. It would not send a second email: the turn stops and says
-the outcome is unknown. Text that comes back from outside (a web page, an
-email you received, a document) is fenced as data before the model reads it.
+the outcome is unknown.
+
+When a call that reaches outside might repeat an earlier one, Kazma never
+decides: a card asks, bound to that earlier receipt, with approvals off and
+under YOLO too. The card asks in two cases only:
+
+- **The earlier outcome is unknown.** A send cut by a restart, one that timed
+  out, or one whose tool said it may have gone. Every later call of the same
+  tool in that chat that reaches outside asks, wherever it goes and however it
+  is worded, until you answer Send it again (settled once that call ran) or
+  It went out. Skip answers that one call: you have seen it and decided, so
+  the chat may be moved or forked again, and the next call of the tool still
+  asks. A command that only ran on this machine, such as a test run that
+  timed out, asks nothing of a later `git push`. Forgetting that turn, or 90
+  days passing, removes its words but not the question.
+- **The earlier one was done, and this call can replay the same work.** That
+  means the same turn (also after a restart resumed it), the same step of a long
+  task, a swarm job started again after a restart cut it, or a scheduled job's
+  retry of the same date (held there, with nobody to ask). Within that work, a
+  call to the same person, chat, page or remote asks: Do this one too or No.
+  An address added to cc or one recipient dropped is the same person, and a
+  tool's default (Telegram, the `origin` remote) counts as written. The same
+  place written another way is one place: `telegram:42` or `42` on Telegram, a
+  remote by its name and by its address (read from the repository's own
+  config; when that cannot be read, the same text still meets), a push's
+  branch as written and as it resolves (`git push` or `git push origin HEAD`
+  with `main` checked out is a push of `main`, read from the repository's
+  `HEAD` file), and a command by what it reaches: the remote and branch of
+  its `git push`, the pages it posts to and the addresses it names. Only a
+  command that names none of those is compared by its whole text.
+
+In a chat or group several people write in, once Spaces is enforced, each
+person's calls are asked about their own earlier sends only, and only that
+person or the space's owner answers about them.
+
+A new message that continues no long task asks nothing about earlier sends:
+five emails to Bob in five ordinary messages go without a card, and the model
+sees what it sent before in the chat. The card says when the earlier one ran
+and which tool, and where it went when that is where this one goes, never what
+it returned. Only its own answer, from the person whose task it is or the
+space's owner, lets the call run. A chat app's "approve for task" is not an
+answer, "always" in `kazma ask` or ACP is not one either (the card asks again),
+and nothing written in the chat is read as one. Send it again settles an
+unknown outcome once that call ran; said for a call that was then held and
+never ran, it settles nothing and lets no other call through. If the chat is
+forgotten while the card waits, a No or Skip is kept for that call alone,
+with no word of what was forgotten, and Do this one too runs it: there is
+nothing left to repeat. If the receipts or the long task's plan cannot be
+read while the card is made, answered or the call is about to run, the call
+is never run on a plain Approve: the card is shown again once they can be
+read. A turn a restart cut off whose chat (or the turn) you forgot is closed,
+never continued, also a long task's; a forget that lands while Continue
+starts it is caught before any of its calls can send again.
+
+A chat whose unknown outcome nobody has settled is not moved to another space
+or forked in Time Travel, since the question stays with the chat. The
+refusal, on the chat page and on the Time Travel page, opens its settle card:
+each such action by tool and time, answered It went out or Skip on exactly
+those actions. The person whose send it was answers it, or the space's owner
+(the only one once that person has left the space); another member sees who
+may. Settled, the move or fork is asked again. From a chat app, `/fork` says
+to settle it on either page. A swarm job's Retry is your own new run: its sends are its
+own, never held as repeats of the first run's. Two sends the model made in one
+turn, with the first's result in front of it, both go, and a file write or a
+test run is always done again, so its result is the one on disk now. Text that
+comes back from outside (a web page, an email you received, a document) is
+fenced as data before the model reads it.
 
 **Where:** `kazma_core/agent/effect_journal.py`,
-`kazma_core/agent/tool_registry.py`, `kazma_core/safety/prompt_fence.py`.
+`kazma_core/agent/graph_tool_worker.py`, `kazma_core/safety/side_effects.py`
+(where each tool's calls go), `kazma_core/agent/outside_request.py` (the same
+place written another way), `kazma_ui/turn_resume.py` (a cut turn after a
+forget), `kazma_ui/settle_card_api.py` and
+`kazma_ui/static/js/modules/settle_card.js` (the settle card),
+`kazma_core/agent/tool_registry.py`,
+`kazma_core/safety/prompt_fence.py`.
 
 ## 7. The answer
 

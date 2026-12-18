@@ -278,6 +278,12 @@ MOVE_RULES: dict[tuple[str, str], MoveRule] = {
     ("hitl_gates.db", "hitl_gates"): _out("the old install's approval cards; a card a moved chat was "
                                           "waiting on arrives expired"),
     ("hitl_gates.db", "hitl_watchers"): _out("the old install's processes"),
+    # The receipts of what the old install's actions did (effect_journal):
+    # an action is asked about where it ran, and a chat cut half way through
+    # a turn is never continued here.
+    ("tool_effects.db", "tool_effects"): _out("the old install's receipts of what its actions did"),
+    ("tool_effects.db", "tool_effect_answers"): _out("answers to the old install's repeat cards, about "
+                                                     "receipts that stay there"),
     ("run_incidents.db", "run_incidents"): _out("the old install's incidents: about work that ran there"),
     ("documents.db", "document_audit_events"): _out("a ledger: the old install's record of what was done"),
     ("documents.db", "document_intake_reservations"): _out("the old install's uploads in flight"),

@@ -21,6 +21,7 @@ import re
 import threading
 import time
 import urllib.parse
+import uuid
 import weakref
 from dataclasses import dataclass, field
 from typing import Any
@@ -52,6 +53,14 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
+
+
+def _new_call_id() -> str:
+    """An id for a tool call the provider sent with none: unique to it, never
+    ``call_<index>`` -- that repeated every iteration of a turn, and two calls
+    of one turn under one id read as one (a send's receipt was taken for a
+    read's; the run-4 review)."""
+    return f"call_{uuid.uuid4().hex}"
 
 #: The reasoning efforts ``chat(reasoning=...)`` passes to an endpoint that
 #: takes them (DeepSeek's own API: ``reasoning_effort``, its default "high").
@@ -2150,7 +2159,7 @@ class LLMProvider:
                     "content": content,
                     "tool_calls": [
                         {
-                            "id": slot.get("id") or f"call_{idx}",
+                            "id": slot.get("id") or _new_call_id(),
                             "type": "function",
                             "function": {
                                 "name": slot.get("name") or "",
@@ -2602,7 +2611,7 @@ class LLMProvider:
 
             tool_calls.append(
                 ToolCall(
-                    id=tc.get("id", ""),
+                    id=str(tc.get("id") or "") or _new_call_id(),
                     name=func.get("name", ""),
                     arguments=args,
                 )
