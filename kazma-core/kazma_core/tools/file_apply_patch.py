@@ -96,7 +96,7 @@ def _hunk_to_pair(hunk_lines: list[str]) -> tuple[str, str]:
         elif raw.startswith(" "):
             old_lines.append(raw[1:])
             new_lines.append(raw[1:])
-        elif raw.startswith("@@") or raw.startswith("---") or raw.startswith("+++"):
+        elif raw.startswith("@@"):
             continue
         else:
             old_lines.append(raw)
@@ -119,8 +119,7 @@ def _iter_hunks(patch: str) -> list[tuple[str, str]]:
             current = []
             in_hunk = True
             continue
-        if line.startswith("---") or line.startswith("+++"):
-            continue
+        # Header-like payloads (++counter, --option) are ordinary hunk lines.
         if in_hunk:
             if line.startswith("diff ") or line.startswith("index "):
                 if current:
