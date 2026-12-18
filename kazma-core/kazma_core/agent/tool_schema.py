@@ -324,6 +324,7 @@ def json_schema_response_format(
 ) -> dict[str, Any]:
     """Build an OpenAI ``response_format`` body for structured JSON.
 
+    Public helper for integrations that explicitly request a structured reply.
     Pass the result to ``LLMProvider.chat(..., response_format=...)``.
     Do **not** attach this to every supervisor turn — tool calls and free
     text must stay allowed.
