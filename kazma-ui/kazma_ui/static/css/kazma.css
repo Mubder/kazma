@@ -8077,7 +8077,9 @@ html.kazma-soft-nav #main-content {
   color: var(--text-secondary);
   cursor: pointer;
 }
-.x-controls input[type="checkbox"]:not(.toggle input) {
+/* Kazma's checkbox: a tick on the accent, shared by every container marked
+   .kz-checks (and the X pages' .x-controls). */
+:is(.x-controls, .kz-checks) input[type="checkbox"]:not(.toggle input) {
   appearance: none;
   display: inline-grid;
   place-content: center;
@@ -8092,7 +8094,7 @@ html.kazma-soft-nav #main-content {
   accent-color: var(--accent);
   cursor: pointer;
 }
-.x-controls input[type="checkbox"]:not(.toggle input)::before {
+:is(.x-controls, .kz-checks) input[type="checkbox"]:not(.toggle input)::before {
   content: '';
   width: 9px;
   height: 5px;
@@ -8102,17 +8104,17 @@ html.kazma-soft-nav #main-content {
   opacity: 0;
 }
 /* A tick is geometric, so its direction stays the same in Arabic. */
-[dir="rtl"] .x-controls input[type="checkbox"]:not(.toggle input)::before {
+[dir="rtl"] :is(.x-controls, .kz-checks) input[type="checkbox"]:not(.toggle input)::before {
   border-inline-start: 0;
   border-right: 0;
   border-left: 2px solid var(--on-accent);
 }
-.x-controls input[type="checkbox"]:not(.toggle input):checked {
+:is(.x-controls, .kz-checks) input[type="checkbox"]:not(.toggle input):checked {
   background: var(--accent);
   border-color: var(--accent);
 }
-.x-controls input[type="checkbox"]:not(.toggle input):checked::before { opacity: 1; }
-.x-controls input[type="checkbox"]:not(.toggle input):focus-visible,
+:is(.x-controls, .kz-checks) input[type="checkbox"]:not(.toggle input):checked::before { opacity: 1; }
+:is(.x-controls, .kz-checks) input[type="checkbox"]:not(.toggle input):focus-visible,
 .x-controls input[type="file"]:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
@@ -8121,7 +8123,7 @@ html.kazma-soft-nav #main-content {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
-.x-controls input[type="checkbox"]:not(.toggle input):disabled {
+:is(.x-controls, .kz-checks) input[type="checkbox"]:not(.toggle input):disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
@@ -8172,8 +8174,8 @@ html.kazma-soft-nav #main-content {
   .xs-filters { grid-template-columns: minmax(0, 1fr); }
 }
 @media (forced-colors: active) {
-  .x-controls input[type="checkbox"]:not(.toggle input) { appearance: auto; }
-  .x-controls input[type="checkbox"]:not(.toggle input)::before { content: none; }
+  :is(.x-controls, .kz-checks) input[type="checkbox"]:not(.toggle input) { appearance: auto; }
+  :is(.x-controls, .kz-checks) input[type="checkbox"]:not(.toggle input)::before { content: none; }
 }
 @media (max-width: 640px) {
   .turn-approvals-head { font-size: 0.76rem; padding: 4px 8px; }

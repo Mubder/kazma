@@ -17,7 +17,7 @@
    The script draws every part of it into the root below: the saved list,
    New council, and one council running or finished. #}
 {% block content %}
-<div class="cn" id="council-root" data-view="list" aria-live="off">
+<div class="cn kz-checks" id="council-root" data-view="list" aria-live="off">
   <p class="notice" role="status">{{ t('council.loading') }}</p>
 </div>
 <script src="/static/js/council.js?v={{ js_version() }}"></script>

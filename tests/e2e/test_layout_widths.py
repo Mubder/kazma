@@ -112,6 +112,7 @@ from tests.e2e._council_browser_cases import (  # noqa: E402,F401
     test_a_cap_pause_with_a_turn_in_flight_says_so_and_the_list_reads_as_the_store_counts,
     test_a_final_view_and_a_question_waiting_say_so_as_the_store_keeps_them,
     test_a_first_load_of_the_council_page_reads_its_words_and_its_list,
+    test_a_reason_beside_a_model_never_squeezes_its_name,
     test_nine_seats_fit_a_phone_with_no_sideways_scroll,
     test_the_closing_shows_each_final_view_and_claims_no_agreement,
     test_two_seats_on_a_computer_show_and_stop,
