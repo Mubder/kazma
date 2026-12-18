@@ -144,7 +144,7 @@ def test_understanding_asks_the_gate_with_the_running_model(monkeypatch) -> None
 
     asked = []
     monkeypatch.setattr(emb, "get_embedding_config", lambda: {"provider": "local", "model": LIGHT_MODEL})
-    monkeypatch.setattr(emb, "get_embedder_status", lambda: {"config": {}, "active": None})
+    monkeypatch.setattr(emb, "held_embedder", lambda: None)  # no embedder built yet
     monkeypatch.setattr(emb, "get_embedding_model_name", lambda: LIGHT_MODEL)
     monkeypatch.setattr(release, "suggestions_on", lambda model, revision="": asked.append(model) or False)
     assert understanding.model_state() == ("", "not_released")

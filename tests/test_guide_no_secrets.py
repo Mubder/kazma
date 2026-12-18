@@ -61,7 +61,7 @@ def watched(monkeypatch):
 
     monkeypatch.setattr(emb, "get_embedder", get_embedder)
     monkeypatch.setattr(emb, "get_embedding_config", lambda: {"provider": "local", "model": emb.DEFAULT_MODEL})
-    monkeypatch.setattr(emb, "get_embedder_status", lambda: {"config": {}, "active": None})
+    monkeypatch.setattr(emb, "held_embedder", lambda: None)  # no embedder built yet
     monkeypatch.setattr(emb, "get_embedding_model_name", lambda: emb.DEFAULT_MODEL)
     monkeypatch.setattr(emb, "embedder_readiness", lambda: {"state": "loaded"})
     monkeypatch.setattr("kazma_core.guide.release.suggestions_on", lambda model, revision="": True)
