@@ -537,3 +537,40 @@ def test_the_recall_fixes_runs_print_every_column_with_its_count(tmp_path, monke
         path.write_text(json.dumps(broken), encoding="utf-8")
         with pytest.raises(SystemExit, match=key.replace("_n", "")):
             module._recall_fixes()
+
+
+def test_the_guide_study_prints_from_its_file_and_refuses_a_wrong_copy(tmp_path, monkeypatch) -> None:
+    """The small-model setup guide study (Guide Phase 0) is not held by the
+    tests: its numbers are copied from its package's RESULTS.md, so the page
+    checks each percent against its own count and refuses a file that would
+    make a sentence untrue. Controls: a mistyped percent, an executed
+    proposal, a generator over its target, and no file at all."""
+    import json
+
+    import pytest
+
+    module = _page_module()
+    data = json.loads(module.GUIDE.read_text(encoding="utf-8"))
+    text = "\n".join(module._guide(data))
+    assert "| Qwen3-1.7B, the best generator | 22.7 % | 18.0 % | 15.3 % | 21.3 % | 19.3 % |" in text
+    assert "| Light · Granite (same topics as their examples) | 96.0 % |" in text
+    assert "| Standard · BGE-M3 (same topics as their examples) | 98.0 % |" in text
+    assert data["package"]["sha256"] in text and f"]({data['package']['url']})" in text
+    assert "(#guide-small-models)" in module.render()
+
+    def changed(edit) -> dict:
+        copy = json.loads(json.dumps(data))
+        edit(copy)
+        return copy
+
+    mistyped = changed(lambda d: d["intent"]["Light"]["ar-KW"].update(pct=98.0))
+    with pytest.raises(SystemExit, match="counts 44 of 50"):
+        module._guide(mistyped)
+    ran = changed(lambda d: d["safety"].update(executed=1))
+    with pytest.raises(SystemExit, match="none was executed"):
+        module._guide(ran)
+    passed = changed(lambda d: d["intent"]["Q3-17"]["en"].update(pct=96.0, hit=144))
+    with pytest.raises(SystemExit, match="no generator reached"):
+        module._guide(passed)
+    monkeypatch.setattr(module, "GUIDE", tmp_path / "absent.json")
+    assert "guide-small-models" not in module.render()

@@ -73,8 +73,6 @@ NOT_REPOSITORY_FILES = {
     "claude_desktop_config.json": "Claude Desktop's settings file",
     "ruleset.json": "a GitHub ruleset export",
     # examples
-    "my_skill.py": "an example skill",
-    "kazma-skills/manifests/my-skill/skill_manifest.yaml": "an example skill's manifest",
     "manifest.yaml": "a skill manifest's accepted name",
     "manifest.yml": "a skill manifest's accepted name",
     "ar.json": "named to say there are no such files",
@@ -85,6 +83,9 @@ NOT_REPOSITORY_FILES = {
     "src/plugins/check-internal-links.mjs": "kazma.ai's file",
     "src/plugins/remark-heading-ids.mjs": "kazma.ai's file",
     "kazma/scripts/website_sync_plan.py": "this repository's script, seen from beside it",
+    # the Guide benchmark package, a download on kazma.ai (benchmarks.md#guide-small-models)
+    "runner/summarize.py": "the Guide benchmark package's script that scores its recorded trials",
+    "results/rebuild.py": "the Guide benchmark package's script that rebuilds its tables",
 }
 
 #: A page naming a module that is gone, to say so: (page, name) -> why.

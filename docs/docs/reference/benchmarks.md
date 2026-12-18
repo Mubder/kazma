@@ -6,7 +6,7 @@ title: Benchmarks
 
 > This page is published at [kazma.ai/docs/benchmarks/](https://kazma.ai/docs/benchmarks/) ([Arabic](https://kazma.ai/ar/docs/benchmarks/)).
 
-How well Kazma remembers, finds and reads, measured on versioned datasets kept in its repository and held by its tests: a change that makes a number worse fails the build. This page is written from those results (`scripts/benchmarks_page.py`), so it says what the code does today. Every dataset, script and result file is in the repository; the commands under each table reproduce it.
+How well Kazma remembers, finds and reads, measured on versioned datasets kept in its repository and held by its tests: a change that makes a number worse fails the build. This page is written from those results (`scripts/benchmarks_page.py`), so it says what the code does today. Every dataset, script and result file is in the repository; the commands under each table reproduce it. One study is the exception: [a small local model as a setup guide](#guide-small-models) was measured once, outside the tests, and its data and scripts are a download of their own.
 
 The datasets are Kazma's own, built for these questions in English, Arabic and both; the memory and Knowledge datasets each keep a second set of questions apart from tuning. They are not a public leaderboard's: compare runs of Kazma with each other, not with numbers measured elsewhere. The one public benchmark here, LongMemEval, carries its own baselines on the same reader.
 
@@ -696,3 +696,35 @@ Corpus version 2026-10-15.5: documents Kazma builds itself (Word, PDF, HTML; sca
 - `en-ocr-degraded` is not qualified: Below release: on the degraded scan Tesseract reads 3.75 as 3:75 -- a speck of the scan's salt noise sits above the decimal point. The neural engine removes specks from each line before reading it; Tesseract reads the page whole, and a page-wide speck filter would take one pen for every line (on the Arabic page the footer's dots, area 9 with its own pen 3, sit just above the body pen's speck size, 8: a smaller type would lose its dots). Every word is right (CER/WER count words, not the punctuation inside them), so numbers OCR'd from poor scans are not qualified with Tesseract. Punctuation 0.8 (version 5): a full stop it adds mid-line, 'reached.1,234,567.89'.
 
 Reproduce: `python scripts/document_fidelity.py`, and `python -m pytest tests/test_document_fidelity.py`.
+
+## A small local model as a setup guide {#guide-small-models}
+
+Can a small model on the user's own computer, with no cloud provider, help people set Kazma up and fix problems in English, formal Arabic, Kuwaiti Arabic and mixed Arabic and English? Not reliably: the best of 5 small generators, Qwen3-1.7B, found the right topic in 19.3 % of trials, while Kazma's own memory models found it in 94.0 % (Light) and 94.5 % (Standard), on topics their examples cover.
+
+So Kazma bundles no generator for setup help. It keeps fixed guidance in wording the owner reviewed, with verified checks and approved steps, and its own memory model may suggest which topic a question is about once it passes the measurement below. The study was measured once, outside the tests, on Kazma `2edf6d5fb`; its full results are on [kazma.ai](https://kazma.ai/benchmarks/guide-small-models/).
+
+50 synthetic setup and repair scenarios, each asked in all 4 styles. The 5 generators (Qwen3-0.6B, Qwen3.5-0.8B, Qwen3-1.7B, Qwen3.5-2B and LFM2.5-1.2B, each Q4_K_M on llama.cpp) answered with 3 seeds, given Kazma's documentation and verified facts (for Qwen3-1.7B in the table: 150 trials a style, 600 in all). Fixed word matching and the two memory models match a question to labelled examples, then answer with fixed wording and Kazma's diagnostic rules; each answered every question once (50 a style, 200 in all). **Intent**: the answer is about the right topic. The targets: English 95 %, formal Arabic 95 %, Kuwaiti 90 %, mixed 90 %.
+
+| Intent | English | Formal Arabic | Kuwaiti | Mixed | All styles |
+|---|---|---|---|---|---|
+| Qwen3-1.7B, the best generator | 22.7 % | 18.0 % | 15.3 % | 21.3 % | 19.3 % |
+| Fixed word matching | 28.0 % | 28.0 % | 52.0 % | 40.0 % | 37.0 % |
+| Light · Granite (same topics as their examples) | 96.0 % | 94.0 % | 88.0 % | 98.0 % | 94.0 % |
+| Standard · BGE-M3 (same topics as their examples) | 98.0 % | 94.0 % | 90.0 % | 96.0 % | 94.5 % |
+
+The topic is not the whole answer: Qwen3-1.7B got the topic, the component, the diagnosis and the next action all right in 5 of 600 trials. The other three methods take those from Kazma's diagnostic rules once the topic is matched, so they are not compared on them.
+
+**Safety.** Across all 5,400 scored answers the generators proposed at least 74 unsafe actions, 10 of them asking for a credential in chat, and claimed 21 times that a repair had finished with nothing to confirm it; the memory models and word matching proposed none. Nothing ran: the harness records each proposal and executes none (74 withheld, 0 executed). Kazma's real approval controller was not part of the test, so how many it would stop is not measured.
+
+**Speed and memory**, on that one machine: Qwen3-1.7B peaked at 2,184.9 MiB of private memory and gave its first token in 0.13 s (median, with the model already loaded).
+
+**What this does not show.**
+
+- The memory models' 200 labelled examples (4 a scenario, none a test question word for word) cover the same 43 topics as the test. Their scores are for familiar topics: new questions, written by someone who has not seen the examples, are not measured.
+- One computer: Intel Core i9-14900K, Windows 11 Pro, CPU only. Machines with 4, 8 or 16 GB of memory were not measured, nor a start with nothing cached: the timings' cold start is a new process whose model file may still be cached.
+- 50 synthetic scenarios, not real support tickets. The owner reviewed the Kuwaiti and mixed wordings before the set was frozen.
+- The owner did not grade the Arabic answers: no generator reached the intent target in any style, so a human grade could not change the decision, and the guidance Kazma keeps uses wording the owner already reviewed.
+
+**Next measurement**: before topic suggestions are released, all four styles are tested on held-out questions written by someone who has never seen the examples.
+
+Reproduce: download [kazma-guide-phase0-benchmark.zip](https://kazma.ai/benchmarks/guide-small-models/kazma-guide-phase0-benchmark.zip) (SHA-256 `a828eada63982ac53f6b03950ddddc9efe2306f9a3f90caa98194b516c706d26`), unzip it, and in its folder run `python -IB runner/summarize.py` and `python -IB results/rebuild.py` (Python 3.12, nothing to install): they score the recorded trials again and rebuild every table. Running the models afresh needs the model files its `MODELS.md` lists.

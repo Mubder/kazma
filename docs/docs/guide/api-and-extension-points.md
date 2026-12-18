@@ -266,7 +266,7 @@ function handleEvent(type, data) {
 import httpx
 
 resp = httpx.post(
-    "http://127.0.0.1:8000/api/approve/<thread_id>",
+    "http://127.0.0.1:9090/api/approve/<thread_id>",
     headers={"X-Kazma-Secret": KAZMA_SECRET},   # required if KAZMA_SECRET is set
     json={"action": "approve", "reason": "looks safe"},
 )
@@ -345,7 +345,7 @@ Subclass `BaseAdapter` (`kazma-gateway/kazma_gateway/gateway.py:239`), implement
 
 ### 4.4 Add a skill
 
-See [Skills, MCP & Tools → Adding a custom skill](skills-mcp-and-tools#34-adding-a-custom-skill-minimal-example). Sign it with `kazma hub sign`.
+See [Skills, MCP & Tools → Adding a custom skill](skills-mcp-and-tools#34-adding-a-custom-skill-minimal-example): a folder under `kazma-skills/kazma_skills/native/`, loaded at start by `NativeSkillLoader`. For instructions without code, install an Agent Skill, which is signed with this install's key.
 
 ### 4.5 Add an MCP server
 
@@ -361,7 +361,7 @@ Or via the API:
 
 ```python
 import httpx
-httpx.post("http://127.0.0.1:8000/api/swarm/workers", json={
+httpx.post("http://127.0.0.1:9090/api/swarm/workers", json={
     "name": "researcher",
     "model": "deepseek-flash",
     "provider": "deepseek",

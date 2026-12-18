@@ -122,8 +122,10 @@ COMPONENTS: tuple[Component, ...] = (
         express=True, extras=("ocr",), system=("vcruntime",), needs=("ocr",), size="about 300 MB", admin=True),
     Component(
         "office", "Office documents (LibreOffice)",
-        "Word, Excel and PowerPoint files are read and converted; Arabic PDFs drawn well",
-        "Office files cannot be read or converted",
+        "old .doc, .xls and .ppt files are read, Office files become PDFs at high fidelity, and Arabic "
+        "PDFs are drawn well (Linux installs LibreOffice Writer: Word files only)",
+        "old .doc, .xls and .ppt files cannot be read, Office files become PDFs as plain text or not at "
+        "all, and Arabic PDFs are drawn by a weaker engine (.docx, .xlsx and .pptx are still read)",
         express=True, system=("office",), size="about 350 MB", admin=True),
     Component(
         "malware_scan", "Malware scan (ClamAV, refreshed daily)",
@@ -181,8 +183,10 @@ COMPONENTS: tuple[Component, ...] = (
         extras=("sandbox",)),
     Component(
         "durable_swarm", "Temporal (durable swarm steps)",
-        "swarm steps that survive a crash (with a Temporal server)",
-        "swarm runs are not resumed through Temporal",
+        "each swarm run has a durable identity and history in Temporal, whose heartbeat names a run "
+        "whose process died (with a Temporal server; a crashed run is held, never run again)",
+        "swarm runs have no Temporal history (a crashed run is still held at the next start, "
+        "never run again)",
         extras=("durable",)),
     Component(
         "graph_neo4j", "Neo4j memory graph",

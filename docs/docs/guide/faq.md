@@ -74,7 +74,7 @@ Official X API only — [X publisher](x-publisher). Create a Read + Write app at
 
 ### How do I make the agent research the web?
 
-There is **no** `/research` slash command. Ask in **chat** (e.g. “Research X and cite sources”) or use **`/swarm research …`** for multi-worker dispatch. The agent uses `web_search`, `read_url` / `read_url_to_file`, optional `crawl_site`, and `digest_research_file`. See [Web research](web-research).
+Ask in **chat** (e.g. “Research X and cite sources”), or send **`/research deep <topic>`** (`/research <topic>` too): Kazma turns it into a chat message asking for a deep research report, so the same agent runs it with its tools and approvals, through `run_research_pipeline` or `start_deep_research`. `/research` alone answers with its usage. The **Research** page (`/research`) starts a deep run without chat, and **`/swarm research …`** dispatches to the swarm. The agent uses `web_search`, `read_url` / `read_url_to_file`, optional `crawl_site`, and `digest_research_file`. See [Web research](web-research).
 
 ### Why is a long page truncated?
 

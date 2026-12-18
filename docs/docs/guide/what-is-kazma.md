@@ -148,10 +148,13 @@ stops Kazma, installs the update and starts it again
 - **A hosted service.** There is no Kazma cloud and no account with us; you
   run it.
 - **A platform for many separate customers.** It is built for one trusted
-  operator. Several users on one install is Partial
+  operator. [Spaces](spaces.md) is opt-in and separates members, but the
+  machine's operator can still read their data. Without Spaces, everyone let in
+  acts with the operator's authority
   ([Who Kazma is for](https://github.com/KazmaAI/kazma/blob/main/docs/THREAT_MODEL.md#who-kazma-is-for-one-operator-per-install-and-the-people-they-let-in)).
-- **A sandbox for what you approve.** An approved shell command has your
-  machine's power, unless you opt in to Docker or E2B.
+- **A sandbox for what you approve.** Approved shell commands run on the host.
+  Python uses Docker when it is there and can fall back to the host unless a
+  container is required. E2B is optional.
 - **A proven cure for prompt injection.** Outside text is fenced as untrusted
   data, and the effect is measured and published
   ([the numbers](https://github.com/KazmaAI/kazma/blob/main/docs/INJECTION.md)).
