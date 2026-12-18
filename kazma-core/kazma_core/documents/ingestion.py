@@ -44,8 +44,8 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterable, Mapping
-from contextlib import AbstractContextManager
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -65,6 +65,7 @@ from .errors import DocumentParseError, infrastructure_errors, storage_full
 from .jobs import (
     RECORDED,
     UNRECORDED,
+    UNRESOLVED,
     DocumentJobRecord,
     DocumentJobRepository,
     IntakeFencedError,
@@ -75,6 +76,7 @@ from .jobs import (
     reserved_key,
     retried_job,
     retry_key,
+    unresolved_reason_text,
 )
 from .jobs_pg import (
     document_storage_readiness,
@@ -107,6 +109,7 @@ from .storage import (
     BlobTooLargeError,
     ContentAddressedStorage,
     StorageQuotaExceeded,
+    StorageUncertain,
     bounded_stream_digest,
 )
 from .worker import (
@@ -138,6 +141,11 @@ __all__ = [
 
 #: How many ready jobs an older build made the upgrade records per pass.
 _LEGACY_RECORD_BATCH = 500
+#: Why a version an older build made ready is not settled NOW: a place its
+#: parse can be could not be listed or read completely (recheck 6, B3). Never
+#: stored and never evidence: the version stays unsettled, every file is kept,
+#: and it is tried again at the next read and the next start.
+_STORAGE_UNCERTAIN = "storage_unreadable"
 
 
 # Deterministic namespace so an idempotency key maps to stable opaque IDs.
@@ -3656,6 +3664,18 @@ class DocumentIngestionService:
         serialized under it (recheck 5, A3), as the Knowledge index's are."""
         return DocumentKnowledgeAdapter.publication_lock(tenant, document_id)
 
+    @contextmanager
+    def _publication_guard(self, tenant: str, document_id: Any) -> Iterator[None]:
+        """The document's publication lock in this process
+        (:meth:`_publication_lock`), then the queue's across processes
+        (``jobs.publication_guard``: a lock in the Postgres database, recheck
+        6 A3), always in that order. Everything that re-reads a version's
+        record and moves its manifest holds both."""
+        guard = getattr(self.jobs, "publication_guard", None)
+        with self._publication_lock(tenant, document_id), (
+                guard(tenant_id=tenant, document_id=document_id) if guard is not None else nullcontext()):
+            yield
+
     def _published_manifest(
         self, tenant: str, document_id: DocumentId, version_id: VersionId,
     ) -> dict[str, Any] | None:
@@ -3715,9 +3735,12 @@ class DocumentIngestionService:
         *publication* (the worker's): publish only while that job is still
         the authoritative one with that record. A job an older build made
         ready is recorded here only with positive evidence
-        (:meth:`_record_legacy`); a partial or malformed record is never
-        published (the version needs reprocessing)."""
-        with self._publication_lock(tenant, document_id):
+        (:meth:`_record_legacy`); a partial or malformed record, or a reason
+        stored instead, is never published (the version needs
+        reprocessing). The re-read and the move hold the document's lock in
+        this process AND the queue's across processes
+        (:meth:`_publication_guard`; recheck 6, A3)."""
+        with self._publication_guard(tenant, document_id):
             ready = self.jobs.ready_parse(tenant_id=tenant, document_id=document_id, version_id=version_id)
             if ready is None:
                 return None
@@ -3730,7 +3753,8 @@ class DocumentIngestionService:
             elif ready.state == RECORDED:
                 record = ready.publication
             else:
-                self._say_needs_reprocessing(tenant, document_id, version_id, ready, f"{ready.state}_record")
+                self._say_needs_reprocessing(tenant, document_id, version_id, ready,
+                                             ready.reason if ready.state == UNRESOLVED else f"{ready.state}_record")
                 record = None
             if record is None:
                 return None
@@ -3763,19 +3787,28 @@ class DocumentIngestionService:
 
         Both must be whole and the version's own (``models.checked_manifest``).
         Nothing is inferred from what survives: several ready jobs, a staged
-        attempt missing or not the job's, both places disagreeing, or no
-        parse at all is ambiguous."""
+        attempt missing or not the job's, two places or both kinds
+        disagreeing, or no parse at all is ambiguous.
+
+        Every lookup is complete or it is no evidence at all (recheck 6, B3):
+        each place the parse can be is listed and read completely
+        (``storage.in_place_manifests``, ``staged_manifests(strict=True)``);
+        one that could not be -- refused, failing part way, a file gone
+        between its listing and its read -- answers
+        :data:`_STORAGE_UNCERTAIN`, never "nothing there"."""
         if ready.ready_jobs != 1:
             return "several_ready_jobs"
         space = self.storage.for_space(tenant)
         try:
-            in_place: bytes | None = space.locate_manifest(document_id=document_id,
-                                                           version_id=version_id).read_bytes()
-        except FileNotFoundError:
-            in_place = None
-        own = [(n, path) for job, n, path in space.staged_manifests(document_id=document_id, version_id=version_id)
-               if job == str(ready.job_id)]
-        at_attempt = {path.read_bytes() for n, path in own if ready.attempt is not None and n == ready.attempt}
+            places = space.in_place_manifests(document_id=document_id, version_id=version_id)
+            own = [(n, path) for job, n, path in space.staged_manifests(
+                document_id=document_id, version_id=version_id, strict=True) if job == str(ready.job_id)]
+            at_attempt = {_read_listed(path) for n, path in own if ready.attempt is not None and n == ready.attempt}
+        except StorageUncertain:
+            return _STORAGE_UNCERTAIN
+        if len({data for _path, data in places}) > 1:
+            return "in_place_differs"
+        in_place: bytes | None = places[0][1] if places else None
         if len(at_attempt) > 1:
             return "staged_attempt_differs"
         if at_attempt:
@@ -3804,11 +3837,16 @@ class DocumentIngestionService:
         positive evidence (:meth:`_legacy_evidence`); the move is the
         caller's, after it reads the record again. None when there is no
         such evidence: nothing is published, every file is kept, and the
-        version needs reprocessing (:meth:`reprocessing_needed`)."""
+        version needs reprocessing (:meth:`reprocessing_needed`) -- settled
+        so, with why, in its job's row (:meth:`_settle_unresolved`). None
+        too when the evidence could not be read completely: then nothing is
+        decided or stored, and it is tried again (recheck 6, B3)."""
         evidence = self._legacy_evidence(tenant, document_id, version_id, ready)
-        if isinstance(evidence, str):
-            self._say_needs_reprocessing(tenant, document_id, version_id, ready, evidence)
+        if evidence == _STORAGE_UNCERTAIN:
+            self._say_unsettled_now(tenant, document_id, version_id, ready)
             return None
+        if isinstance(evidence, str):
+            return self._settle_unresolved(tenant, document_id, version_id, ready, evidence)
         record, _data = evidence
         if not self.jobs.record_publication(tenant_id=tenant, job_id=ready.job_id, publication=record):
             # Recorded meanwhile (another process): its record, when it is still the authoritative one.
@@ -3820,6 +3858,41 @@ class DocumentIngestionService:
         logger.info("[documents.ingestion] recorded the published parse of a version an older build "
                     "made ready job=%s", ready.job_id)
         return record
+
+    def _settle_unresolved(
+        self, tenant: str, document_id: DocumentId, version_id: VersionId, ready: ReadyParse, reason: str,
+    ) -> PublishedParse | None:
+        """Store in the job's row, once, that the version can never be
+        published and why (``jobs.mark_unresolved``; recheck 6, B2): every
+        backup carries the row, so a restored store keeps the version
+        unresolved -- the staged parses that made it ambiguous are not in a
+        backup -- until it is processed again. Then say it. None, unless
+        another process recorded the job meanwhile (its record, then)."""
+        mark = getattr(self.jobs, "mark_unresolved", None)
+        if mark is not None and not mark(tenant_id=tenant, job_id=ready.job_id, reason=reason):
+            again = self.jobs.ready_parse(tenant_id=tenant, document_id=document_id, version_id=version_id)
+            if again is not None and str(again.job_id) == str(ready.job_id) and again.state == RECORDED:
+                return again.publication
+        self._say_needs_reprocessing(tenant, document_id, version_id, ready, reason)
+        return None
+
+    def _say_unsettled_now(
+        self, tenant: str, document_id: DocumentId, version_id: VersionId, ready: ReadyParse,
+    ) -> None:
+        """Say once per process that a version an older build made ready
+        could not be settled now: a place its parse can be could not be
+        listed or read completely (recheck 6, B3)."""
+        key = (tenant, str(version_id), _STORAGE_UNCERTAIN)
+        if key in self._said_reprocessing:
+            return
+        if len(self._said_reprocessing) >= 10_000:
+            self._said_reprocessing.clear()
+        self._said_reprocessing.add(key)
+        logger.warning(
+            "[documents.ingestion] a place where a ready version's parse can be could not be listed or read "
+            "completely; nothing is decided from it: the version is not published, all its files are kept, and "
+            "it is tried again at the next read and the next start document=%s version=%s job=%s",
+            document_id, version_id, ready.job_id)
 
     def _say_needs_reprocessing(
         self, tenant: str, document_id: DocumentId, version_id: VersionId, ready: ReadyParse, reason: str,
@@ -3869,9 +3942,13 @@ class DocumentIngestionService:
         again = self.jobs.ready_parse(tenant_id=tenant, document_id=document_id, version_id=version_id)
         if again is None or again.state == RECORDED:
             return None
-        reason = (f"{again.state}_record" if again.state != UNRECORDED else
-                  (evidence if isinstance(evidence := self._legacy_evidence(tenant, document_id, version_id, again),
-                                          str) else "unrecorded"))
+        if again.state == UNRESOLVED:
+            reason = again.reason  # stored, as the row says it (recheck 6, B2)
+        elif again.state != UNRECORDED:
+            reason = f"{again.state}_record"
+        else:
+            evidence = self._legacy_evidence(tenant, document_id, version_id, again)
+            reason = evidence if isinstance(evidence, str) else "unrecorded"
         return {"job_id": str(again.job_id), "reason": reason,
                 "source_stored": self._source_stored(tenant, version_id)}
 
@@ -3883,37 +3960,59 @@ class DocumentIngestionService:
         (``jobs.unsettled_ready_jobs``): a row that cannot be read or settled
         is counted, said and passed over -- never holding back the ones
         after it (recheck 4 and 5, Z5). One with positive evidence is
-        recorded (and published); one without needs reprocessing, with all
-        its files kept, and is said. Blocking; returns how many were
-        recorded."""
-        recorded = left = 0
-        after: tuple[str, str] | None = None
+        recorded (and published); one without is settled as needing
+        reprocessing, why stored in its row, with all its files kept, and is
+        said; one whose files could not be read completely is left as it was
+        and tried again at the next start (recheck 6, B2 and B3).
+
+        Every page must start after the one before: a page whose last key
+        came back already ends the pass with a logged diagnostic (recheck 6,
+        B4) -- the start never waits on a pass that does not advance.
+        Blocking; returns how many were recorded."""
+        recorded = left = unresolved = 0
+        after: tuple[Any, Any] | None = None
+        seen: set[tuple[Any, Any]] = set()
         while True:
             page = self.jobs.unsettled_ready_jobs(limit=_LEGACY_RECORD_BATCH, after=after)
             left += page.undecodable
             for job in page.jobs:
+                state = job.publication_state
                 try:
                     with statements_of(job.tenant_id):
-                        done = (job.publication_state == UNRECORDED and self._settle_publication(
+                        done = (state == UNRECORDED and self._settle_publication(
                             job.tenant_id, job.document_id, job.version_id) is not None)
-                        if job.publication_state != UNRECORDED:
+                        if state != UNRECORDED:
+                            reason = (unresolved_reason_text(job.unresolved_reason) if state == UNRESOLVED
+                                      else f"{state}_record")
                             self._say_needs_reprocessing(
                                 job.tenant_id, job.document_id, job.version_id,
-                                ReadyParse(job_id=job.id, publication=None, state=job.publication_state),
-                                f"{job.publication_state}_record")
+                                ReadyParse(job_id=job.id, publication=None, state=state, reason=reason), reason)
                 except _row_errors() as exc:
                     done = False
                     logger.warning("[documents.ingestion] the published parse of a ready version was not "
                                    "settled (%s) job=%s", type(exc).__name__, job.id)
                 recorded += 1 if done else 0
-                left += 0 if done else 1
+                unresolved += 1 if not done and state == UNRESOLVED else 0
+                left += 1 if not done and state != UNRESOLVED else 0
             if not page.full or page.last is None:
                 break
+            if page.last == after or page.last in seen:
+                logger.error("[documents.ingestion] the upgrade's pass over ready jobs did not advance: a page "
+                             "ended at a key it had read already (%d page(s) read); the pass ends here, and the "
+                             "jobs after it are tried again at the next start", len(seen) + 1)
+                left += 1
+                break
+            seen.add(page.last)
             after = page.last
+        if unresolved:
+            logger.warning("[documents.ingestion] %d version(s) an older build made ready are settled as needing "
+                           "reprocessing (why is stored in each job); none is published and all their files are "
+                           "kept until Retry on the Documents page processes it again", unresolved)
         if left:
             logger.warning("[documents.ingestion] %d version(s) an older build made ready could not be recorded; "
                            "none is published, all their files are kept, and each needs reprocessing (Retry on "
-                           "the Documents page); tried again at the next start", left)
+                           "the Documents page), or is tried again at the next start when its files could not be "
+                           "read", left)
         return recorded
 
     def _transition(
@@ -4103,6 +4202,16 @@ class _Pass:
         logger.warning("[documents.ingestion] %s: the pass stopped after %d in a row failed (%s); tried again "
                        "at the next pass or start", self._name, self._in_a_row, type(exc).__name__)
         return True
+
+
+def _read_listed(path: Path) -> bytes:
+    """The bytes of a file a complete listing just named; one that cannot be
+    read now -- gone since, refused -- makes the evidence uncertain
+    (``StorageUncertain``; recheck 6, B3), never absent."""
+    try:
+        return path.read_bytes()
+    except OSError as exc:
+        raise StorageUncertain(f"a listed manifest could not be read ({type(exc).__name__})") from exc
 
 
 def _fails_every_row(exc: BaseException) -> bool:

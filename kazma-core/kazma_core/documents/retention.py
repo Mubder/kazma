@@ -617,6 +617,10 @@ class DocumentGarbageCollector:
           without becoming ready (cancelled, failed, rejected) or does not
           exist can never be shown (recheck 2, X9; recheck 3).
 
+        The VERSION is asked first (recheck 6, Z2): while it is not settled,
+        every staged parse in its folder is kept -- one of a job that is not
+        there, or not the version's, too -- before any job is looked up.
+
         With no queue to ask, or one that cannot answer, an unpublished parse
         is kept (the safe side)."""
         from .jobs import RECORDED, TERMINAL_STATES
@@ -629,6 +633,16 @@ class DocumentGarbageCollector:
         tenants = owners.get((doc_id, version_id)) or folder.tenants
         if not tenants:
             return not published  # whose version it is is unknown
+        try:
+            for tenant in tenants:
+                current = self._jobs.ready_parse(tenant_id=tenant, document_id=doc_id, version_id=version_id)
+                if current is not None and current.state != RECORDED:
+                    return True  # the version is not settled: all its files are kept
+        except ValueError:
+            pass  # not a version's name: its job decides, below
+        except store_errors() as exc:  # kept, and said in the report
+            self._staged_error(report, exc)
+            return True
         job = None
         try:
             identifier = JobId(job_id)

@@ -36,6 +36,7 @@ import json
 import logging
 import os
 import re
+import stat
 import tempfile
 import threading
 from collections.abc import Iterable, Iterator, Mapping
@@ -55,6 +56,7 @@ __all__ = [
     "SPACES_DIR",
     "SPACE_FILES_JOURNAL",
     "SpaceStorage",
+    "StorageUncertain",
     "StoredBlob",
     "blob_digest",
     "blob_rel",
@@ -201,6 +203,13 @@ def first_present(root: Path, rels: tuple[str, ...]) -> str:
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _KINDS = frozenset({"quarantine", "originals", "artifacts"})
 _COPY_CHUNK_SIZE = 1024 * 1024
+
+
+class StorageUncertain(OSError):
+    """A lookup that could not be completed: a folder that could not be
+    listed, or listed only in part, or a file that could not be read. Neither
+    presence nor absence is known -- never evidence of either (recheck 6,
+    B3). Raised only by the lookups that say so (``strict``)."""
 
 
 class BlobTooLargeError(ValueError):
@@ -546,27 +555,58 @@ class SpaceStorage:
         return _manifest_object(target)
 
     def staged_manifests(
-        self, *, document_id: DocumentId, version_id: VersionId,
+        self, *, document_id: DocumentId, version_id: VersionId, strict: bool = False,
     ) -> list[tuple[str, int, Path]]:
         """``(job id, attempt, path)`` of every staged manifest of a version,
         in each place its manifest can be: the folder's own files only, never
-        one a link or a junction leads to (``real_paths.own_files``)."""
+        one a link or a junction leads to (``real_paths.own_files``).
+
+        *strict* (what a decision on evidence asks, recheck 6 B3): every
+        place is listed COMPLETELY or :class:`StorageUncertain` is raised --
+        a folder that is not there is listed (nothing in it); one whose state
+        cannot be read, that cannot be listed, or whose listing fails part
+        way is not. Without *strict* such a place is passed over (reads that
+        retry anyway)."""
         from kazma_core.workspace.real_paths import own_files
 
         prefix = f"{VersionId(version_id)}."
         found: list[tuple[str, int, Path]] = []
         for rel in manifest_rels(self.tenant_id, str(DocumentId(document_id)), str(VersionId(version_id))):
             folder = (self.install.root / rel).parent
-            if not folder.is_dir():
+            if strict:
+                if not _folder_present(folder):
+                    continue
+            elif not folder.is_dir():
                 continue
             try:
                 entries = list(own_files(folder, keep=lambda path: path.name.startswith(prefix)))
-            except OSError:
+            except OSError as exc:
+                if strict:
+                    raise StorageUncertain(f"a manifest folder could not be listed ({type(exc).__name__})") from exc
                 continue
             for path in entries:
                 parsed = parse_staged_manifest_name(path.name)
                 if parsed is not None:
                     found.append((parsed[1], parsed[2], path))
+        return found
+
+    def in_place_manifests(
+        self, *, document_id: DocumentId, version_id: VersionId,
+    ) -> list[tuple[Path, bytes]]:
+        """``(path, bytes)`` of the version's own manifest in EVERY place it
+        can be (:func:`manifest_rels`), each read completely -- the evidence
+        rule's lookup (recheck 6, B3). A place with no file there holds none;
+        one that cannot be read (refused, not a file, failing part way)
+        raises :class:`StorageUncertain`: it is never taken as absent."""
+        found: list[tuple[Path, bytes]] = []
+        for rel in manifest_rels(self.tenant_id, str(DocumentId(document_id)), str(VersionId(version_id))):
+            path = self.install.root / rel
+            try:
+                found.append((path, path.read_bytes()))
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            except OSError as exc:
+                raise StorageUncertain(f"a manifest could not be read ({type(exc).__name__})") from exc
         return found
 
     def _staged_for(
@@ -706,6 +746,22 @@ _STAGED_SUFFIX = ".staged.json"
 #: A staged parse that failed its check at publication: never published,
 #: swept by garbage collection after its grace period like any leftover.
 _SET_ASIDE_SUFFIX = ".damaged.json"
+
+
+def _folder_present(folder: Path) -> bool:
+    """Whether *folder* is there to be listed: False only when it is
+    positively absent (nothing at its path, or a part of its path is a
+    file); a folder whose state cannot be read raises
+    :class:`StorageUncertain` (``Path.is_dir`` answers False for both)."""
+    try:
+        info = os.stat(folder)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as exc:
+        raise StorageUncertain(f"a manifest folder could not be read ({type(exc).__name__})") from exc
+    if not stat.S_ISDIR(info.st_mode):
+        raise StorageUncertain("a manifest folder's place holds something that is not a folder")
+    return True
 
 
 def _set_aside(staged: Path) -> None:

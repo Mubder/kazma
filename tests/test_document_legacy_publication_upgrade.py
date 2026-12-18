@@ -205,11 +205,13 @@ def test_one_unrecordable_legacy_row_never_holds_back_the_rest(svc, monkeypatch,
     assert [job.id for job in left] == [first_job.id]
     assert any("1 version(s) an older build made ready could not be recorded" in r.getMessage()
                for r in caplog.records)
-    # The next start tries it again.
+    # Settled as needing reprocessing, why stored in its row (recheck 6, B2):
+    # a good copy put back later is never inferred to be the published parse.
+    assert svc.jobs.get(tenant_id=TENANT, job_id=first_job.id).unresolved_reason.startswith("damaged_")
     place.write_bytes(good)
-    assert svc.record_legacy_publications() == 1
-    assert svc.jobs.unsettled_ready_jobs().jobs == []
-    for record, _job in made:
+    assert svc.record_legacy_publications() == 0
+    assert _answer(svc, first_record) == "not_ready"
+    for record, _job in made[1:]:
         assert "April 2027" in _answer(svc, record)
 
 
@@ -314,7 +316,7 @@ def test_the_triggers_name_every_column_of_the_job_table(svc, tmp_path):
     with svc.jobs._lock:
         assert _unnamed(svc.jobs._conn) == set()
         assert _trigger_columns(svc.jobs._conn, "document_jobs_published_once") == {
-            "published_attempt", "manifest_sha256"}
+            "published_attempt", "manifest_sha256", "unresolved_reason"}
     # Negative control: a column added to the table and not to the trigger
     # is found (on a copy of the database).
     copy = sqlite3.connect(tmp_path / "copy.db")
