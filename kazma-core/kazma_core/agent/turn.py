@@ -4,7 +4,7 @@ Web SSE, the gateway, and the TUI must not each invent a chat loop.
 ``run_agent_turn`` is the ainvoke + HITL-peek + final-text extract used
 by in-process mouths (gateway today; SSE streams on the same graph).
 The TUI, running in another process, is a mouth of the *same* server
-via ``stream_chat_turn`` → ``POST /api/chat/stream``.
+via ``kazma_tui.turn`` → ``POST /api/chat/stream``.
 """
 
 from __future__ import annotations

@@ -168,7 +168,7 @@ async def load_season_messages_async(session_id: str, thread_id: str = "") -> li
     shared = current()
     pool = shared or TerminalClient()
     try:
-        return await fetch_season_messages_http_async(session_id, client=await pool.connection())
+        return await fetch_season_messages_http_async(session_id, client=await pool.http_client())
     finally:
         if shared is None:
             await pool.close()

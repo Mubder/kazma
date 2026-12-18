@@ -92,13 +92,16 @@ BASELINE = {
     # 3289 since 2026-12-09: stage 6 removed the progress sender's handlers.
     # 3287 since 2026-12-10: the swarm bus asks standing_approval (one try).
     # 3277 since 2026-12-17: Telegram's unused OpenAI and Groq calls are gone.
-    "blind_except": 3277,
+    # 3240 since 2026-12-18: the terminal app's correctness round (#286) and
+    # the removal of the turn client nothing called.
+    "blind_except": 3240,
     # ...whose body is only `pass` (or a docstring): the error vanishes.
     # 364 since 2026-12-09: the progress sender and the YOLO slide are gone.
     # 363 since 2026-12-10: the swarm bus's silent YOLO check is gone.
     # 357 since 2026-12-18: the embedder's settings overrides lost a second,
     # outer handler that caught nothing the inner one did not.
-    "silent_except": 357,
+    # 351 since 2026-12-18: the terminal app's correctness round (#286).
+    "silent_except": 351,
 }
 
 #: Structural debt, 2026-09-25 (see the module docstring). Same rules.
@@ -154,14 +157,17 @@ STRUCTURAL_BASELINE = {
     # move of the shared cosine helpers left one more name with a caller.
     # 484 since 2026-12-18: the Guide's Help (lane B) adds none, and its web
     # routes and /help give guide.menu_reason its callers.
-    "module_local_public_symbols": 484,
+    # 482 since 2026-12-18: the terminal app's correctness round (#286) and
+    # the removal of the turn client nothing called.
+    "module_local_public_symbols": 482,
     "patched_value_imports": 71,
     "sleep_then_assert": 50,
     "bare_module_attr_assignments": 0,
     "shared_temp_names": 0,
     "async_inline_db_calls": 8,
     "async_tools_never_await": 1,
-    "functions_over_complexity_50": 33,
+    # 32 since 2026-12-18: the terminal app's correctness round (#286).
+    "functions_over_complexity_50": 32,
 }
 
 

@@ -30,7 +30,8 @@ class TerminalClient:
         self.http: httpx.AsyncClient | None = None
         self._lock = asyncio.Lock()
 
-    async def connection(self) -> httpx.AsyncClient:
+    async def http_client(self) -> httpx.AsyncClient:
+        """The terminal's one HTTP client, its server chosen on first use."""
         async with self._lock:
             if self.http is None:
                 bases = await asyncio.to_thread(local_api.candidate_api_bases)
@@ -58,7 +59,7 @@ class TerminalClient:
         if not path.startswith("/api/"):
             raise ValueError("Expected an API path")
         try:
-            client = await self.connection()
+            client = await self.http_client()
             req = client.build_request(method, path, json=payload, timeout=timeout,
                                        headers={"Accept": "application/json"})
             response = await client.send(req)

@@ -353,12 +353,8 @@ class MemoryTab(VerticalScroll):
             event.stop()
 
     def _run_graph_search(self) -> None:
-        try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            asyncio.run(MemoryTab._search(self))
-        else:
-            self.run_worker(self._search(), group="search", exclusive=True)
+        # Called from the panel's handlers, on the app's loop: the search is its worker.
+        self.run_worker(self._search(), group="search", exclusive=True)
 
     async def _search(self) -> None:
         """Run a V2 recall search and fill results table.

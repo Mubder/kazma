@@ -1,10 +1,9 @@
-"""Audit A remaining: per-turn model pin, turn_client body, compaction filter."""
+"""Audit A remaining: per-turn model pin, compaction filter."""
 
 from __future__ import annotations
 
 import pytest
 
-from kazma_core.agent.turn_client import stream_chat_turn
 from kazma_core.compaction import CompactionEngine
 from kazma_core.runtime.turn_model import (
     current_turn_model,
@@ -57,14 +56,6 @@ def test_pin_turn_model_does_not_mutate_active_profile(config_store):
         reset_turn_model(tok)
     after = registry.get_client()
     assert after.config.model == "gpt-4o"
-
-
-def test_stream_chat_turn_sends_model_and_workspace():
-    import inspect
-
-    src = inspect.getsource(stream_chat_turn)
-    assert 'body["model"]' in src
-    assert 'body["workspace_id"]' in src
 
 
 def test_compaction_drops_dan_mode_memory():

@@ -658,13 +658,15 @@ class _Widget:
 
 
 def _tui_search(question: str) -> str:
+    """The panel's search worker, run to its end (the panel runs it on the app's loop)."""
+    import asyncio
     from types import SimpleNamespace
 
     from kazma_tui.memory_panel import MemoryTab
 
     widgets = {"#mem-graph-search": _Widget(question), "#mem-graph-results": _Widget(),
                "#mem-graph-msg": _Widget()}
-    MemoryTab._run_graph_search(SimpleNamespace(query_one=lambda sel, _cls=None: widgets[sel]))
+    asyncio.run(MemoryTab._search(SimpleNamespace(query_one=lambda sel, _cls=None: widgets[sel])))
     return widgets["#mem-graph-msg"].text
 
 

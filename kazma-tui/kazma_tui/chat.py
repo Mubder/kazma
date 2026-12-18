@@ -6,13 +6,14 @@ import asyncio
 import logging
 from datetime import datetime
 from typing import Any
+from urllib.parse import quote
 
 from textual.app import ComposeResult
 from textual.containers import Vertical
 from textual.widgets import Input, ListItem, ListView, ProgressBar, RichLog, Static
 
 from kazma_core.errors import redact_secrets
-from kazma_tui.client import request
+from kazma_tui.client import Unavailable, request
 from kazma_tui.i18n import handoff, word
 from kazma_tui.turn import Turn
 
@@ -794,15 +795,19 @@ class ChatPanel(Vertical):
     async def _cmd_replay(self, text: str) -> None:
         args = text.strip().split()[1:]
         if not args:
-            self.write("system", word("session.step") + "\n/replay list · /replay show <id> · /replay <id>")
+            self.write("system", word("session.step")
+                       + "\n/replay list · /replay show <id> · /replay <id> · /replay clear")
             return
         sub = args[0].lower()
-        if sub == "clear" or len(args) != (2 if sub == "show" else 1):
+        if len(args) != (2 if sub == "show" else 1):
             self.write("system", handoff("session.web"))
             return
         thread = self._replay_thread_id()
         if not thread:
             self.write("system", word("session.none"))
+            return
+        if sub == "clear":
+            await self._clear_replay_steps(thread)
             return
 
         def describe(row: dict, step: str) -> str:
@@ -840,6 +845,18 @@ class ChatPanel(Vertical):
         except Exception as exc:
             logger.warning("Replay unavailable (%s)", type(exc).__name__)
             self.write("error", handoff("session.web"))
+
+    async def _clear_replay_steps(self, thread: str) -> None:
+        """Delete this chat's saved steps; Time Travel on the web has no Delete.
+        An unconfirmed answer is said, never retried."""
+        try:
+            data = await self._api("DELETE", f"/api/replay/threads/{quote(thread, safe='')}")
+        except Unavailable:
+            data = None  # the client logged why; whether anything was deleted is unknown
+        if not isinstance(data, dict) or data.get("ok") is not True:
+            self.write("error", word("replay.clear_unconfirmed"))
+            return
+        self.write("system", word("replay.cleared", count=int(data.get("cleared") or 0)))
 
     async def _cmd_fork(self, text: str) -> None:
         parts = text.strip().split()

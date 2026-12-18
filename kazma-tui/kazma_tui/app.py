@@ -43,7 +43,7 @@ from kazma_tui.widgets.toast import Toast
 from kazma_tui.widgets.tutorial import TutorialScreen
 from kazma_tui.widgets.hitl_modal import HitlApprovalScreen, card_notes_for
 from kazma_tui.i18n import handoff, word
-from kazma_core.safety.hitl import get_tool_tier
+from kazma_core.safety import hitl
 from urllib.parse import quote
 import time
 
@@ -539,13 +539,13 @@ class KazmaTUI(App[None]):
             and isinstance(item.get("arguments"), dict)
             and item.get("mechanism") == "graph" and item.get("kind") == "security"
             and not any(item.get(k) for k in ("items", "tools", "effect_card", "always_ask", "asker", "card_notes"))
-            and get_tool_tier(item.get("tool_name", "")) == "read"
+            and hitl.get_tool_tier(item.get("tool_name", "")) == "read"
             and self._pending_now(item)
         )
 
     async def _poll_approvals(self) -> None:
         try:
-            client = await self.terminal_client.connection()
+            client = await self.terminal_client.http_client()
         except Exception as exc:
             logger.warning("Approval connection unavailable (%s)", type(exc).__name__)
             return

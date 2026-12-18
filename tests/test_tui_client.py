@@ -35,7 +35,7 @@ async def test_only_discovery_moves_between_servers(monkeypatch, offline):
         await turn.run(pool, text="once", model="", workspace_id="", paint=lambda: None)
         assert turn.state == "recover"
         assert calls == [("first", "GET"), (target, "POST"), (target, "GET")]
-        assert await pool.connection() is http
+        assert await pool.http_client() is http
     finally:
         await pool.close()
     assert http.is_closed

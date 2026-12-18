@@ -163,6 +163,8 @@ CATALOG = {
     "session.fork": ("Forked step {step} → {id}", "تفرّعت الخطوة {step} ← {id}"),
     "session.step": ("Choose a saved step from /replay list.", "اختر خطوة محفوظة من /replay list."),
     "session.web": ("Check Time Travel on the web (/replay).", "راجع سجلّ الخطوات على الويب (/replay)."),
+    "replay.cleared": ("Deleted this chat's saved steps · {count}", "حُذفت الخطوات المحفوظة لهذه المحادثة · {count}"),
+    "replay.clear_unconfirmed": ("Could not confirm the saved steps were deleted. Check /replay list.", "تعذّر تأكيد حذف الخطوات المحفوظة. راجع /replay list."),
     "swarm.usage": ("/swarm status · /swarm list · /swarm <task>", "/swarm status · /swarm list · /swarm <مهمة>"),
     "swarm.config": ("View swarm configuration on the web (/swarm).", "اعرض إعدادات السرب على الويب (/swarm)."),
     "swarm.dispatch": ("Sending task to the swarm…", "جارٍ إرسال المهمة إلى السرب…"),

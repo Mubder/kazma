@@ -113,7 +113,7 @@ class Turn:
         if workspace_id:
             body["workspace_id"] = workspace_id
         path = f"/api/chat/sessions/{quote(self.session, safe='')}"
-        http = await client.connection()
+        http = await client.http_client()
         for attempt in range(2):
             try:
                 await self._read(http, body, paint)
