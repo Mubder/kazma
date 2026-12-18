@@ -1,4 +1,6 @@
 """Help: the Kazma Guide's panel in a browser, in English and Arabic (Phase 1).
+Run from ``tests/e2e/test_header_menus_on_top.py`` (Help opens from the
+account menu, a header menu), which the browser CI job names.
 
 The real app under uvicorn (``unified_turn_server``), reached by the
 sidebar: the account menu's Help opens the panel; a question typed in the
