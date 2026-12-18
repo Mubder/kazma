@@ -682,6 +682,11 @@ def _restore_settings(staging: Path, bundle: Any, report: ImportReport,
         return
     from kazma_core.config_store import get_config_store
 
+    from kazma_core.settings_validation import validate_import_rows
+
+    def refused(key: str) -> None:
+        report.error(f"Settings import refused {key!r}. The previous value was kept.")
+
     rows_path = staging / _SETTINGS_ROWS
     try:
         if rows_path.exists():
@@ -690,7 +695,7 @@ def _restore_settings(staging: Path, bundle: Any, report: ImportReport,
             rows = json.loads(rows_path.read_text(encoding="utf-8"))
             items = [(str(r["key"]), r["value"], str(r.get("category") or "general"))
                      for r in rows if isinstance(r, dict) and _carried_in_migration(str(r.get("key", "")))]
-            n = get_config_store().batch_set(items)
+            n = get_config_store().batch_set(validate_import_rows(items, refused))
             left = len(rows) - len(items)
             log(f"  restored {n} settings row(s); {left} row(s) of runtime state and sessions stayed behind")
             return
@@ -704,7 +709,7 @@ def _restore_settings(staging: Path, bundle: Any, report: ImportReport,
             except yaml.YAMLError as exc:
                 raise ValueError(f"config.yaml is not readable YAML: {exc}") from exc
             items = _carried_leaves(data)
-            n = get_config_store().batch_set(items)
+            n = get_config_store().batch_set(validate_import_rows(items, refused))
             log(f"  imported {n} config keys")
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
         # An error, not a warning: the target would run without the source's

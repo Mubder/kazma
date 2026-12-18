@@ -20,7 +20,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-__all__ = ["SettingRejected", "base_key", "validate_setting"]
+__all__ = ["SettingRejected", "base_key", "validate_import_rows", "validate_setting"]
 
 
 class SettingRejected(ValueError):
@@ -769,6 +769,23 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
     }
 
 
+def validate_import_rows(items: list[tuple[str, Any, str]], refused: Callable[[str], object]):
+    """Apply the Settings rules before the single import write. Retain
+    migration rows of other classes intact and never report their values."""
+    from kazma_core.settings_restore import SETTING, classify
+
+    accepted = []
+    for key, value, category in items:
+        if classify(key) == SETTING:
+            try:
+                value, _ = validate_setting(key, value)
+            except SettingRejected:
+                refused(key)
+                continue
+        accepted.append((key, value, category))
+    return accepted
+
+
 def validate_setting(key: str, value: Any) -> tuple[Any, str | None]:
     """``(value to store, category to store it under or None)``.
 
@@ -803,6 +820,8 @@ def validate_setting(key: str, value: Any) -> tuple[Any, str | None]:
         if name in ("security", "security.execution") and isinstance(value, dict):
             return {child: validate_setting(name + "." + child, item)[0]
                     for child, item in value.items()}, "security"
+        if name == "knowledge" and isinstance(value, dict) and "max_pages" in value:
+            return {**value, "max_pages": _knowledge_pages(value["max_pages"])}, "knowledge"
         if name == "memory" and isinstance(value, dict) and "tenant_mode" in value:
             return {**value, "tenant_mode": _tenant_mode(value["tenant_mode"])}, "memory"
         if name == "documents.ocr" and isinstance(value, dict) and "engine" in value:

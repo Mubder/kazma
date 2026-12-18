@@ -386,7 +386,7 @@ def create_kb_router() -> APIRouter:
 
     @router.get("/libraries")
     def list_libraries(request: Request) -> Any:
-        from kazma_core.stores.knowledge_ingest import _crawl_page_cap, _kb_delay_ms, _may_lift_page_limit
+        from kazma_core.stores.knowledge_ingest import _kb_delay_ms, _may_lift_page_limit, displayed_page_limit
         from kazma_ui.auth import admin_decision
 
         try:
@@ -394,7 +394,7 @@ def create_kb_router() -> APIRouter:
             index = _index()
             for lib in libs:
                 lib["meaning_search"] = _meaning_search(index, lib["id"])
-            return {"ok": True, "libraries": libs, "page_cap": _crawl_page_cap(), "delay_ms": _kb_delay_ms(),
+            return {"ok": True, "libraries": libs, "page_cap": displayed_page_limit(), "delay_ms": _kb_delay_ms(),
                     "can_lift_limit": admin_decision(request) == "ok" and _may_lift_page_limit()}
         except Exception as exc:
             logger.exception("[kb_api] list_libraries failed")

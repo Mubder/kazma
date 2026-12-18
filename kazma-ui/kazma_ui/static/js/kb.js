@@ -145,6 +145,7 @@ function knowledgePage() {
     // What a crawl would fetch, before it starts (POST /api/kb/preview).
     pageLimit: "",
     pageCap: 0,
+    invalidPageLimit: false,
     canLiftLimit: false,
     delayMs: 0,
     previewing: false,
@@ -201,7 +202,8 @@ function knowledgePage() {
         const r = await fetch(url);
         const data = await r.json();
         if (!data.ok) throw new Error(errorText(data, "knowledge.ui.load_failed", "failed"));
-        if (data.page_cap) {
+        if ("page_cap" in data) {
+          this.invalidPageLimit = data.page_cap === null;
           this.pageCap = data.page_cap;
           this.canLiftLimit = !!data.can_lift_limit;
           this.delayMs = data.delay_ms;

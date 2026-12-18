@@ -274,6 +274,7 @@
                         explain_recall: !!this.memoryExplainRecall,
                     }),
                 });
+                if (pagesOnly) this.invalidKnowledgeLimit = false;
                 showToast(_k('settings.agentjs.memory_knowledge_settings_saved', 'Memory / Knowledge settings saved'), 'success');
             } catch (e) {
                 showToast(_k('settings.agentjs.save_failed_2', 'Save failed'), 'error');

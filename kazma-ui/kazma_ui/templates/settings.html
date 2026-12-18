@@ -1722,6 +1722,7 @@
             <div style="display:flex;flex-direction:column;align-items:flex-start;gap:12px;width:100%;">
                 {% if install_settings_here() %}
                 <form @submit.prevent="saveMemoryKbMerge(true)" class="flex items-center gap-2 flex-wrap">
+                    <span role="status" x-show="invalidKnowledgeLimit" x-cloak>{{ t('knowledge.invalid_limit') }}</span>
                     <label for="knowledge-max-pages">{{ t('knowledge.install_limit') }}</label>
                     <input id="knowledge-max-pages" type="number" class="form-input" style="width:8rem;"
                         min="1" step="1" :max="knowledgePageCeiling" required x-model.number="knowledgeMaxPages">

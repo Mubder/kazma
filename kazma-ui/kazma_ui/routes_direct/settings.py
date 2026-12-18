@@ -32,7 +32,7 @@ def register_settings_routes(self: Any) -> None:
         from kazma_core.memory.config import read_memory_cfg
 
         v2 = (read_memory_cfg() or {}).get("v2") or {}
-        from kazma_core.stores.knowledge_ingest import KB_PAGE_CEILING, _kb_max_pages
+        from kazma_core.stores.knowledge_ingest import KB_PAGE_CEILING, displayed_page_limit
 
         # Knowledge smart search lives under knowledge.* (ConfigStore)
         smart = False
@@ -44,7 +44,7 @@ def register_settings_routes(self: Any) -> None:
             "merge_knowledge_into_chat": bool(v2.get("merge_knowledge_into_chat", True)),
             "explain_recall": bool(v2.get("explain_recall", True)),
             "smart_search": smart,
-            "max_pages": _kb_max_pages(),
+            "max_pages": displayed_page_limit(install=True),
             "page_ceiling": KB_PAGE_CEILING,
         }
     @self.app.put("/api/settings/memory/merge-kb")

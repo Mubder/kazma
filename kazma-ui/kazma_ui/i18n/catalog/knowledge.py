@@ -8,6 +8,10 @@ One slice of the translation catalog, extracted from the former
 from __future__ import annotations
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
+    "knowledge.invalid_limit": {
+        "en": "The saved page limit is invalid. An admin can set a new limit in Knowledge settings.",
+        "ar": "حدّ الصفحات المحفوظ غير صالح. يمكن للمسؤول تعيين حدّ جديد في إعدادات المعرفة.",
+    },
     "knowledge.ui.copy_crawl_jobs": {
         "en": "its saved crawls",
         "ar": "عمليات الزحف المحفوظة للمكتبة",

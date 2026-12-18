@@ -479,3 +479,66 @@ def test_archive_during_continuation_leaves_work_for_unarchive(site, monkeypatch
         assert store.archive_library("docs", False)
         resumed = _complete(client, client.post(path, params={"after": 2} if at == "seed" else {}))
         assert resumed["fetched"] == len(set(site["fetched"])) == 4
+
+
+@pytest.mark.parametrize("source", ["yaml", "memory", "bundle", "legacy"])
+@pytest.mark.parametrize("key,bad,good", [
+    ("knowledge.max_pages", 0, 241), ("knowledge.max_pages", 10001, 900),
+    ("agent.max_iterations", 101, 17),
+])
+def test_imports_apply_the_settings_rules(source, key, bad, good, journal, tmp_path, caplog):
+    import json
+    from types import SimpleNamespace
+
+    import yaml
+    from kazma_core.config_store import _InMemoryStore
+    from kazma_core.migration import importer
+
+    store = _InMemoryStore(writable=True) if source == "memory" else journal
+    store.set(key, 11)
+    errors = []
+
+    def load(value):
+        group, name = key.split(".")
+        data = yaml.safe_dump({group: {name: value}, "agent.language": "ar"})
+        if source in {"yaml", "memory"}:
+            return store.import_yaml(data)
+        if source == "legacy":
+            (tmp_path / "config.yaml").write_text(data, encoding="utf-8")
+        else:
+            path = tmp_path / importer._SETTINGS_ROWS
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(json.dumps([{"key": key, "value": value}, {"key": "agent.language", "value": "ar"}]))
+        importer._restore_settings(tmp_path, SimpleNamespace(has_file=lambda *_: False),
+                                   SimpleNamespace(error=errors.append), lambda *_: None)
+
+    load(bad)
+    assert store.get(key) == 11 and store.get("agent.language") == "ar"
+    assert key in (caplog.text if source in {"yaml", "memory"} else str(errors))
+    errors.clear()
+    load(good)
+    assert store.get(key) == good and not errors
+
+
+def test_damaged_limit_is_repairable_but_does_not_authorize_a_crawl(site, journal, monkeypatch):
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from kazma_ui import auth
+    from kazma_ui.routes_direct.settings import register_settings_routes
+
+    app = FastAPI()
+    register_settings_routes(SimpleNamespace(app=app))
+    monkeypatch.setattr(auth, "admin_decision", lambda request: "ok")
+    path = "/api/settings/memory/merge-kb"
+    # Control for the old importer, which wrote an unchecked row directly.
+    journal.batch_set([("knowledge.max_pages", 0, "knowledge")])
+    with _client() as client, TestClient(app) as settings:
+        listing = client.get("/api/kb/libraries")
+        assert listing.status_code == 200 and listing.json()["page_cap"] is None
+        assert _post(client, 1).status_code == 409 and not site["admitted"]
+        assert settings.get(path).json()["max_pages"] is None
+        assert settings.put(path, json={"max_pages": 7}).status_code == 200
+        assert client.get("/api/kb/libraries").json()["page_cap"] == 7
+        assert _complete(client, _post(client, 7))["fetched"] == 7

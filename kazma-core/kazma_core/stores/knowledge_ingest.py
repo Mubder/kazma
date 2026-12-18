@@ -105,6 +105,16 @@ def _kb_max_pages() -> int:
     return value
 
 
+def displayed_page_limit(*, install: bool = False) -> int | None:
+    """An invalid saved value needs repair. Never use this for admission."""
+    try:
+        return _kb_max_pages() if install else _crawl_page_cap()
+    except AcquisitionError as exc:
+        if exc.code != FetchErrorCode.POLICY:
+            raise
+        return None
+
+
 def _crawl_page_cap() -> int:
     from kazma_core.spaces.space_limits import crawl_pages
 
