@@ -664,38 +664,34 @@ class DocumentIngestionService:
             found: DocumentId | None = DocumentId(document)
         except ValueError:
             found = None
-        with statements_of(tenant):
-            record = (
-                self.repository.get_document(tenant_id=tenant, document_id=found, include_deleted=True)
-                if found is not None else None
-            )
-        kind = "extra" if record is not None and record.deleted_at is None else "orphaned"
-        report[kind].append(item)
-        # A document this store records as DELETED is unindexed whatever
-        # ``prune`` says (Knowledge audit KB-E09): the tombstone is the
-        # store's own word, not an inference. A restored older
-        # knowledge store otherwise made deleted documents searchable
-        # again, with no log line. So is one this store took out of the
-        # library after the publication the library holds (its order:
-        # ``withdrawn``). One the store does not know at all stays a
-        # report until ``prune``.
-        deleted = record is not None and record.deleted_at is not None
-        if not apply:
-            return
         if found is None:  # no Documents record can name it: the library's alone
-            if not prune:
-                return
             with work_of(tenant), adapter.publication_lock(tenant, document):
-                adapter.index.unindex_document(tenant_id=tenant, library_id=library, document_id=document)
+                held = adapter.store.document_state(tenant_id=tenant, library_id=library, document_id=document)
+                if item["version_id"] not in held.versions:
+                    return
+                report["orphaned"].append(item)
+                if not (apply and prune):
+                    return
+                adapter.index.unindex_document(tenant_id=tenant, library_id=library, document_id=document,
+                                               generation=held.generation)
             report["pruned"].append(item)
             return
         with work_of(tenant), adapter.holding(tenant, found):
             if library in self.repository.list_indexed_libraries(tenant_id=tenant, document_id=found):
                 return  # indexed meanwhile
             held = adapter.store.document_state(tenant_id=tenant, library_id=library, document_id=document)
+            if item["version_id"] not in held.versions:
+                return  # removed or replaced since the scan
+            # A tombstone is an explicit removal even without prune. An
+            # unknown document stays report-only unless prune was requested.
+            record = self.repository.get_document(tenant_id=tenant, document_id=found, include_deleted=True)
+            deleted = record is not None and record.deleted_at is not None
+            report["extra" if record is not None and not deleted else "orphaned"].append(item)
+            if not apply:
+                return
             withdrawn = self.repository.withdrawn_index_sequence(
                 tenant_id=tenant, library_id=library, document_id=found)
-            later = bool(held.searchable) and _withdrawn_later(withdrawn, held)
+            later = _withdrawn_later(withdrawn, held)
             if not (prune or deleted or later):
                 return
             # Completing a recorded withdrawal preserves its place, even
@@ -704,7 +700,7 @@ class DocumentIngestionService:
                 tenant_id=tenant, document_id=found, floor=held.top)
             taken: list[str] = []
             adapter.index.unindex_document(tenant_id=tenant, library_id=library, document_id=document,
-                                           sequence=sequence, later=taken)
+                                           generation=held.generation, sequence=sequence, later=taken)
             adapter.when_free(lambda: adapter.index.retire_vectors(library, taken, f"unindexed document {document}"),
                               cleanup=True)
         report["withdrawn" if later and not (prune or deleted) else "pruned"].append(item)

@@ -1077,3 +1077,48 @@ def test_no_adapter_while_held(world, monkeypatch, unlocked):
             assert seen == [("docs",)] and removed == "document_unindex_failed" and _recorded(a, w)
             assert _delete_document(b, w, adapter=True) == "document_deleted"
             assert not _recorded(a, w) and not a.index.search_document_sync("Feedwater", **w.scope)
+
+
+@pytest.mark.parametrize("mode", ["no_adapter", "delete", "index", "before", "control_stale"])
+def test_sweep_classifies_inside_the_hold(world, monkeypatch, mode):
+    w = world
+    _first_document(w)
+    with closing(h._Session(w, "prepare")) as first:
+        before = _documents_then(w)
+        assert h._publish(first, w, w.target) == "indexed"
+    _documents_restored(w, before)
+    with closing(h._Session(w, "sweep")) as a, closing(h._Session(w, "peer")) as b:
+        assert not _recorded(a, w) and a.index.search_document_sync("Feedwater", **w.scope)
+        peer = _Peer(b, w, lambda: h._publish(b, w, w.target) if mode == "index"
+                     else _delete_document(b, w, adapter=mode == "delete"))
+        hold = a.adapter.holding
+        if mode == "control_stale":
+            stale = a.repository.get_document(tenant_id=w.tenant, document_id=w.target.document_id, include_deleted=True)
+            monkeypatch.setattr(a.repository, "get_document", lambda **kw: stale)
+
+        def run_peer():
+            peer.start()
+            assert peer.join() == ("indexed" if mode == "index" else "document_deleted")
+
+        def before_hold(tenant, document):
+            if str(document) == w.doc:
+                run_peer()
+            return hold(tenant, document)
+
+        if mode == "before":
+            run_peer()
+        else:
+            monkeypatch.setattr(a.adapter, "holding", before_hold)
+        report = a.documents.reconcile_index(tenant_id=w.tenant, prune=mode == "index")
+        assert not report["failed"]
+        hits = len(a.index.search_document_sync("Feedwater", **w.scope))
+        if mode == "control_stale":
+            assert hits == 1 and len(report["extra"]) == 1
+            return
+        assert hits == int(mode == "index")
+        assert not report["extra"]
+        if mode in {"before", "no_adapter"}:
+            assert len(report["orphaned"]) == len(report["pruned"]) == 1
+        else:
+            assert not report["orphaned"] and not report["pruned"]
+        assert not _reconcile(a, w)["pruned"]
