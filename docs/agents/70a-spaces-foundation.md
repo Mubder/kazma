@@ -127,6 +127,7 @@
 - When unenforced, accept unchanged ambient tenants and require membership for other named spaces. With enforced anonymous access, refuse other spaces (`tests/test_web_request_space.py`).
 - Require explicit spaces on API and socket requests. Render unnamed page GETs for the first membership. Test page load followed by named requests (`tests/test_web_request_space.py`).
 - Only when enforced, name each tab’s space via `X-Kazma-Space` or query. Reload remembered spaces only for matching accounts and listed memberships (`tests/js/test_space_scope.js`).
+- Name the space in every address the browser loads itself, through `kazmaSpaceUrl` or `data-space-named` (`tests/test_space_named_addresses.py`).
 - Discard other accounts’ remembered spaces and clear on sign-out. Read account and membership metadata from the rendered page (`tests/e2e/test_remembered_space_browser.py`).
 - Scope browser location data by account and space via `kazmaSpace.storageKey` or chat ID. Declare each new key (`tests/test_browser_storage_keys.py`).
 - Use `refusal_page.answers_with_page` for every middleware refusal. Require both page path and browser navigation. Keep API refusals JSON (`tests/test_refused_page_navigation.py`).
