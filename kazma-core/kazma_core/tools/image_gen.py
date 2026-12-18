@@ -10,7 +10,9 @@ A backend whose service is gone (``router.RETIRED_BACKENDS``: Stability AI
 since 2026-12-10) is said, never called.
 
 ``provider="auto"`` picks the first credentialed backend, else pollinations.
-Images are saved to kazma-data/images/ and the file path is returned.
+Images are saved to kazma-data/images/ under the extension of the format the
+backend really sent, and the answer gives the format and size read from the
+picture's own bytes (``picture_facts``) with the file path.
 
 Usage:
     from kazma_core.tools.image_gen import generate_image
@@ -28,7 +30,8 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["DEFAULT_HEIGHT", "DEFAULT_WIDTH", "IMAGE_DIR", "MAX_HEIGHT", "MAX_PROMPT_CHARS", "MAX_WIDTH", "MIN_DIMENSION", "generate_image"]
+__all__ = ["DEFAULT_HEIGHT", "DEFAULT_WIDTH", "IMAGE_DIR", "MAX_HEIGHT", "MAX_PROMPT_CHARS", "MAX_WIDTH", "MIN_DIMENSION", "generate_image",
+           "picture_facts"]
 
 # ── Constants ──────────────────────────────────────────────────────────
 
@@ -70,6 +73,73 @@ def _validate_dimensions(width: int, height: int) -> str | None:
         return f"Error: Width exceeds maximum of {MAX_WIDTH}, got {width}"
     if height > MAX_HEIGHT:
         return f"Error: Height exceeds maximum of {MAX_HEIGHT}, got {height}"
+    return None
+
+
+#: Each picture format the tool saves: its name and its file extension.
+_FORMATS = {"png": ("PNG", "png"), "jpeg": ("JPEG", "jpg"), "gif": ("GIF", "gif"), "webp": ("WebP", "webp")}
+
+#: JPEG's start-of-frame markers: the frame header holds the size.
+_JPEG_FRAMES = frozenset(range(0xC0, 0xD0)) - {0xC4, 0xC8, 0xCC}
+
+
+def _jpeg_size(data: bytes) -> tuple[int, int] | None:
+    """Width and height from a JPEG's frame header, walking its segments
+    (each step moves forward: linear in the bytes)."""
+    i = 2
+    while i + 9 <= len(data):
+        if data[i] != 0xFF:
+            return None
+        marker = data[i + 1]
+        if marker == 0xFF:  # fill byte
+            i += 1
+            continue
+        if marker == 0x01 or 0xD0 <= marker <= 0xD8:  # markers with no length
+            i += 2
+            continue
+        if marker in (0xD9, 0xDA):  # end of image, start of scan: no frame
+            return None
+        if marker in _JPEG_FRAMES:
+            height = int.from_bytes(data[i + 5:i + 7], "big")
+            width = int.from_bytes(data[i + 7:i + 9], "big")
+            return (width, height) if width and height else None
+        i += 2 + int.from_bytes(data[i + 2:i + 4], "big")
+    return None
+
+
+def _webp_size(data: bytes) -> tuple[int, int] | None:
+    chunk = data[12:16]
+    if chunk == b"VP8X" and len(data) >= 30:
+        return int.from_bytes(data[24:27], "little") + 1, int.from_bytes(data[27:30], "little") + 1
+    if chunk == b"VP8L" and len(data) >= 25 and data[20] == 0x2F:
+        bits = int.from_bytes(data[21:25], "little")
+        return (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
+    if chunk == b"VP8 " and len(data) >= 30 and data[23:26] == b"\x9d\x01\x2a":
+        return int.from_bytes(data[26:28], "little") & 0x3FFF, int.from_bytes(data[28:30], "little") & 0x3FFF
+    return None
+
+
+def picture_facts(data: bytes) -> tuple[str, tuple[int, int] | None] | None:
+    """The format of the picture in *data* (a key of ``_FORMATS``) and its
+    width and height, read from the picture's own header -- None for the
+    size when the header does not say, and None in all for bytes that are
+    not a PNG, JPEG, GIF or WebP picture.
+
+    What the backend was asked for is not what it made: on live pollinations
+    answered a 1024x1024 request with a 768x768 JPEG, and the tool said
+    "Dimensions: 1024x1024" and saved it as ``.png`` (2026-12-18)."""
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        if data[12:16] == b"IHDR" and len(data) >= 24:
+            size = int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+            return "png", size if all(size) else None
+        return "png", None
+    if data[:3] == b"\xff\xd8\xff":
+        return "jpeg", _jpeg_size(data)
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        size = int.from_bytes(data[6:8], "little"), int.from_bytes(data[8:10], "little")
+        return "gif", size if len(data) >= 10 and all(size) else None
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp", _webp_size(data)
     return None
 
 
@@ -174,10 +244,17 @@ async def generate_image(
     if not image_bytes:
         return "Error: Image backend returned no image data."
 
+    # ── What the backend made, from its own bytes ───────────────────
+    facts = picture_facts(image_bytes)
+    if facts is None:
+        return ("Error: The image backend's answer is not a picture (PNG, JPEG, GIF or WebP); "
+                "nothing was saved.")
+    picture_format, measured = facts
+    format_name, ext = _FORMATS[picture_format]
+
     # ── Save to disk ────────────────────────────────────────────────
     timestamp = int(time.time())
     slug = _slugify(prompt)
-    ext = "png"
     filename = f"{timestamp}_{slug}.{ext}"
     from kazma_core.spaces.files import space_folder
 
@@ -192,14 +269,23 @@ async def generate_image(
         return f"Error: Could not save image to {filepath} — {exc}"
 
     size_kb = len(image_bytes) / 1024
-    # A backend that makes only some sizes says which one it made.
-    made = getattr(type(backend), "size_for", None)
-    made_w, made_h = made(width, height) if callable(made) else (width, height)
+    if measured is not None:
+        made_w, made_h = measured
+        dimensions = f"{made_w}x{made_h}"
+        if (made_w, made_h) != (width, height):
+            dimensions += f" (asked {width}x{height})"
+    else:
+        # A header that does not say: what the backend says it makes (one
+        # that makes only some sizes says which), marked as not measured.
+        made = getattr(type(backend), "size_for", None)
+        made_w, made_h = made(width, height) if callable(made) else (width, height)
+        dimensions = f"{made_w}x{made_h} (not read from the file)"
     result = (
         f"Image generated successfully.\n"
         f"  Description: {desc}\n"
         f"  Provider:    {chosen}\n"
-        f"  Dimensions:  {made_w}x{made_h}\n"
+        f"  Format:      {format_name}\n"
+        f"  Dimensions:  {dimensions}\n"
         f"  Size:        {size_kb:.1f} KB\n"
         f"  Saved to:    {filepath}"
     )

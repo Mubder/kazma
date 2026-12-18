@@ -491,4 +491,54 @@ function fakeMenu() {
     scope.spaceLabel({ id: "x-1", name: "", personal: false }, "My Space") === "x-1");
 }
 
+// ── An address the browser requests by itself names the space (2026-12-18)
+// A chat picture drawn as a bare <img> carried no header: a person in two
+// spaces had it refused (400 space_required) and saw an empty box. The one
+// helper, window.kazmaSpaceUrl, names the space; a template's fixed link
+// carries data-space-named and is named when the page is there.
+{
+  function linkDoc(links) {
+    return {
+      querySelectorAll: (sel) => (sel === "[data-space-named]" ? links : []),
+    };
+  }
+  function link(attrs) {
+    return {
+      attrs: Object.assign({}, attrs),
+      getAttribute(name) { return name in this.attrs ? this.attrs[name] : null; },
+      setAttribute(name, value) { this.attrs[name] = value; },
+    };
+  }
+  const { win } = makeTab("family");
+  assert("kazmaSpaceUrl names the tab's space",
+    win.kazmaSpaceUrl("/api/chat/files/f1") === "/api/chat/files/f1?space=family");
+  assert("kazmaSpaceUrl keeps a download's own query",
+    win.kazmaSpaceUrl("/api/chat/files/f1?download=1") === "/api/chat/files/f1?download=1&space=family");
+  assert("kazmaSpaceUrl leaves another site alone",
+    win.kazmaSpaceUrl("https://elsewhere.example/x") === "https://elsewhere.example/x");
+  const exportLink = link({ href: "/api/memory/v2/export", "data-space-named": "" });
+  const img = link({ src: "/api/chat/files/f2", "data-space-named": "" });
+  const named = win.kazmaSpace.nameLinks(linkDoc([exportLink, img]));
+  assert("a template's fixed link is named", exportLink.attrs.href === "/api/memory/v2/export?space=family", exportLink.attrs);
+  assert("a template's fixed image is named", img.attrs.src === "/api/chat/files/f2?space=family", img.attrs);
+  assert("and named once", named === 2 && win.kazmaSpace.nameLinks(linkDoc([exportLink, img])) === 0);
+  // Negative control: a link with no mark is not this helper's to change.
+  assert("the helper names only what it is given", scope.nameLinks(linkDoc([]), "family", ORIGIN) === 0);
+
+  const off = makeTab("default", ORIGIN + "/chat", {}, false);
+  assert("not enforced: kazmaSpaceUrl gives the address back",
+    off.win.kazmaSpaceUrl("/api/chat/files/f1") === "/api/chat/files/f1");
+  const kept = link({ href: "/api/memory/v2/export", "data-space-named": "" });
+  assert("not enforced: a fixed link is unchanged",
+    off.win.kazmaSpace.nameLinks(linkDoc([kept])) === 0 && kept.attrs.href === "/api/memory/v2/export");
+
+  // A tab that reloads for its remembered space has no kazmaSpace yet: the
+  // helper is still there and changes nothing.
+  const store = { "kazma.space": entry("owner", "family") };
+  const reloading = makeTab("default", ORIGIN + "/memory", store);
+  assert("a reloading page has the helper", typeof reloading.win.kazmaSpaceUrl === "function"
+    && reloading.win.kazmaSpace === undefined
+    && reloading.win.kazmaSpaceUrl("/api/x") === "/api/x");
+}
+
 process.exit(fail ? 1 : 0);

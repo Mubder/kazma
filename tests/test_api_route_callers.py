@@ -78,10 +78,6 @@ NOT_CALLED_BY_A_PAGE: dict[str, str] = {
     "/api/x/oauth2/callback": "X's OAuth 2.0 redirect (Sign in with X) lands here",
     "/api/github/oauth/callback": "GitHub's OAuth redirect lands here",
     "/api/auth/oidc/callback": "the OIDC identity provider's sign-in redirect lands here",
-    "/api/chat/files/{file_id}": (
-        "linked from chat replies: send_file and generate_image write this URL "
-        "into the Markdown they hand the model (AGENTS §16 B2)"
-    ),
     "/api/metrics": "a Prometheus scrape target (text format)",
     # ── the published Document API ──────────────────────────────────────
     "/api/documents/import": _DOCS_API,

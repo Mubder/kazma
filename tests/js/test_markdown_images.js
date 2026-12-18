@@ -104,6 +104,75 @@ assert(
   oldImageRule("![x](//evil.example/a.png)").indexOf('<img src="//evil.example/a.png"') >= 0,
 );
 
+// ── This server's images and files name the tab's space (2026-12-18) ────
+// Live: a person in two spaces asked the web chat for a picture; the reply's
+// <img> named no space (an image carries no header), the server refused it
+// 400 space_required, and the picture was an empty box. The address names
+// the space through the page's one helper, window.kazmaSpaceUrl.
+const FILE = "/api/chat/files/att_18fc2298f18b43deacaab7e6edd39c31";
+const DOC = "/api/chat/files/att_" + "a".repeat(32);
+global.kazmaSpaceUrl = (url) => url + (url.indexOf("?") < 0 ? "?" : "&") + "space=team";
+
+const pic = mdRender("![sunset](" + FILE + ")");
+assert("a chat picture's image names the space",
+  pic.indexOf('<img src="' + FILE + '?space=team" alt="sunset" loading="lazy" class="md-img">') >= 0, pic);
+assert("the picture opens full size in a new tab, at the same named address",
+  /<a class="md-img-open" href="\/api\/chat\/files\/att_[0-9a-f]{32}\?space=team" target="_blank" rel="noopener" aria-label="[^"]+"><img /.test(pic), pic);
+assert("the picture has a Download button that names the space and asks for an attachment",
+  pic.indexOf('class="btn btn-icon btn-sm md-file-download" href="' + FILE + '?download=1&amp;space=team" download') >= 0, pic);
+assert("the Download button has a name", /md-file-download"[^>]*aria-label="Download sunset"[^>]*title="Download"/.test(pic), pic);
+
+const card = mdRender("[report.pdf](" + DOC + ")");
+assert("a shared document is a card that names its file",
+  card.indexOf('data-chat-file="att_' + "a".repeat(32) + '"') >= 0 &&
+    card.indexOf('<bdi class="md-file-name" translate="no" dir="auto">report.pdf</bdi>') >= 0, card);
+assert("the card says the file's type", card.indexOf('data-chat-file-detail>PDF</span>') >= 0, card);
+assert("the card's Download names the space",
+  card.indexOf('href="' + DOC + '?download=1&amp;space=team" download') >= 0, card);
+const clip = mdRender("[clip.mp4](" + DOC + ")");
+assert("a shared video is a card with Download (the route serves it as an attachment)",
+  clip.indexOf("<video") < 0 && clip.indexOf("data-chat-file-detail>MP4</span>") >= 0 &&
+    clip.indexOf("md-file-download") >= 0, clip);
+
+const siteImage = mdRender("![logo](/static/img/kazma-icon.png)");
+assert("another of this server's images opens full size but has no Download",
+  siteImage.indexOf("md-img-open") >= 0 && siteImage.indexOf("md-file-download") < 0, siteImage);
+const pageLink = mdRender("[go](/api/research/papers/file?path=a.md)");
+assert("a same-site link the browser follows names the space",
+  pageLink.indexOf('<a href="/api/research/papers/file?path=a.md&amp;space=team">go</a>') >= 0, pageLink);
+assert("an off-site image is still a link, never told the space",
+  mdRender("![x](https://evil.example/a.png)").indexOf("space=") < 0);
+
+// The words come from the catalog, in the page's language.
+global.kazmaT = (key, fallback, vars) => {
+  const ar = { "chat.file_download": "تنزيل", "chat.file_download_named": "تنزيل {name}",
+    "chat.file_open_full": "فتح الصورة بحجمها الكامل في علامة تبويب جديدة" }[key];
+  let text = ar || fallback;
+  for (const k in vars || {}) text = text.split("{" + k + "}").join(String(vars[k]));
+  return text;
+};
+const arPic = mdRender("![غروب](" + FILE + ")");
+assert("Arabic: the Download button's name", arPic.indexOf('aria-label="تنزيل غروب"') >= 0 && arPic.indexOf('title="تنزيل"') >= 0, arPic);
+assert("Arabic: the full-size link's name", arPic.indexOf('aria-label="فتح الصورة بحجمها الكامل في علامة تبويب جديدة"') >= 0, arPic);
+delete global.kazmaT;
+
+// Spaces off, or no space script: the address is exactly as before.
+delete global.kazmaSpaceUrl;
+const plain = mdRender("![sunset](" + FILE + ")");
+assert("with no space helper the image's address is unchanged",
+  plain.indexOf('<img src="' + FILE + '" alt="sunset"') >= 0 && plain.indexOf("space=") < 0, plain);
+assert("with no space helper the Download is the bare attachment address",
+  plain.indexOf('href="' + FILE + '?download=1" download') >= 0, plain);
+
+// Negative control: the image rule of the live bug drew the bare address
+// whatever the page's space, which a person in two spaces is refused.
+global.kazmaSpaceUrl = (url) => url + "?space=team";
+assert(
+  "negative control: the old rule's image named no space",
+  oldImageRule("![sunset](" + FILE + ")").indexOf('<img src="' + FILE + '" ') >= 0,
+);
+delete global.kazmaSpaceUrl;
+
 if (fail) {
   console.error(fail + " failure(s)");
   process.exit(1);

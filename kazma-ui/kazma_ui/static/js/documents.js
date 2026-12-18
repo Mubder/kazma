@@ -585,8 +585,12 @@ function documentsPage() {
       return ms.some((m) => m.readiness === "ready");
     },
 
+    // A download link the browser follows itself: the address names the
+    // tab's space, which no header can (space_scope.js); unchanged where the
+    // page names none.
     artifactUrl(artifactId) {
-      return `/api/documents/artifacts/${artifactId}/download`;
+      const url = `/api/documents/artifacts/${encodeURIComponent(artifactId)}/download`;
+      return typeof window.kazmaSpaceUrl === "function" ? window.kazmaSpaceUrl(url) : url;
     },
 
     _artifactToast(label, data) {

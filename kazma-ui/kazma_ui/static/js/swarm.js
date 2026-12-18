@@ -1677,7 +1677,9 @@
     if (typeFilter) url += '&type=' + encodeURIComponent(typeFilter);
     if (statusFilter) url += '&status=' + encodeURIComponent(statusFilter);
     if (searchQuery) url += '&q=' + encodeURIComponent(searchQuery);
-    window.location.href = url;
+    // The browser follows this address itself: it names the tab's space,
+    // which no header can (space_scope.js); unchanged where none is named.
+    window.location.href = typeof window.kazmaSpaceUrl === 'function' ? window.kazmaSpaceUrl(url) : url;
   }
 
   function historyPrev() {

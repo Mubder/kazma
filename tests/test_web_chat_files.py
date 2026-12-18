@@ -261,6 +261,53 @@ def test_another_chats_file_is_not_found(tmp_path, client):
     assert client.get(f"/api/chat/files/{fid}").status_code == 404
 
 
+# ── the Download button and the file card (2026-12-18) ───────────────────
+
+
+@pytest.mark.parametrize("name, data", [("cube.png", PNG), ("التقرير السنوي.pdf", b"%PDF-1.7\n" + b"0" * 40),
+                                        ("clip.mp4", b"\x00\x00\x00\x18ftypmp42" + b"0" * 40)])
+def test_download_is_an_attachment_under_its_stored_name(tmp_path, client, name, data):
+    fid = _share(tmp_path, name, data, "mine")
+    r = client.get(f"/api/chat/files/{fid}?download=1")
+    assert r.status_code == 200 and r.content == data
+    disposition = r.headers["content-disposition"]
+    assert disposition.startswith("attachment")
+    # The stored name, an Arabic one included (RFC 5987's filename*).
+    from urllib.parse import quote
+
+    assert (f'filename="{name}"' in disposition) or (f"filename*=utf-8''{quote(name)}" in disposition), disposition
+    assert r.headers["content-type"] == "application/octet-stream"
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert "sandbox" in r.headers["content-security-policy"]
+    # Saved, never kept in the browser's cache.
+    assert r.headers["cache-control"] == "no-store"
+
+
+def test_a_picture_still_shows_in_the_page_without_download(tmp_path, client):
+    fid = _share(tmp_path, "cube.png", PNG, "mine")
+    shown = client.get(f"/api/chat/files/{fid}")
+    assert shown.headers["content-disposition"].startswith("inline") and shown.headers["content-type"] == "image/png"
+    assert client.get(f"/api/chat/files/{fid}?download=0").headers["content-disposition"].startswith("inline")
+
+
+def test_the_card_reads_the_files_name_and_size(tmp_path, client):
+    fid = _share(tmp_path, "report.pdf", b"%PDF-1.7\n" + b"0" * 91, "mine")
+    r = client.get(f"/api/chat/files/{fid}?info=1")
+    assert r.status_code == 200 and r.json() == {"ok": True, "name": "report.pdf", "size": 100}
+    assert r.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.parametrize("query", ["?download=1", "?info=1", "?download=1&info=1"])
+def test_another_chats_file_is_not_found_in_any_form(tmp_path, client, query):
+    """The control: the Download button and the card ask the same ownership
+    check as the picture; a file of a chat the caller may not read is the
+    same 404 as one that is not there."""
+    fid = _share(tmp_path, "secret.pdf", b"%PDF-1.7\n", "someone-elses")
+    r = client.get(f"/api/chat/files/{fid}{query}")
+    assert r.status_code == 404 and b"PDF" not in r.content
+    assert client.get(f"/api/chat/files/att_{'0' * 32}{query}").status_code == 404
+
+
 def test_an_unknown_or_malformed_id_is_not_found(client):
     assert client.get("/api/chat/files/att_" + "0" * 32).status_code == 404
     assert client.get("/api/chat/files/..%2F..%2Fvault.db").status_code == 404

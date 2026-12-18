@@ -483,6 +483,116 @@ var KazmaStream = (function() {
       return u.charAt(0) === '/' && u.charAt(1) !== '/' && u.charAt(1) !== '\\';
     }
 
+    // An address the browser loads by itself -- this picture, a link opened
+    // in a new tab, a download -- carries no X-Kazma-Space header, so it
+    // names the space in its query (space_scope.js, kazmaSpaceUrl). Drawn
+    // as a bare <img>, a chat picture was refused (400 space_required) for
+    // a person in two spaces and showed as an empty box (live, 2026-12-18).
+    // Unchanged where the page names no space (Spaces off, no space script).
+    function spaceNamed(url) {
+      var w = typeof window !== 'undefined' ? window : null;
+      return w && typeof w.kazmaSpaceUrl === 'function' ? w.kazmaSpaceUrl(url) : url;
+    }
+
+    // The catalog's words (window.kazmaT, base.html), in both languages.
+    function word(key, fallback, vars) {
+      var w = typeof window !== 'undefined' ? window : null;
+      if (w && typeof w.kazmaT === 'function') return w.kazmaT(key, fallback, vars);
+      var text = fallback;
+      if (vars) for (var k in vars) text = text.split('{' + k + '}').join(String(vars[k]));
+      return text;
+    }
+
+    function icon(name, glyph) {
+      var w = typeof window !== 'undefined' ? window : null;
+      if (w && w.KazmaIcons && typeof w.KazmaIcons.span === 'function') return w.KazmaIcons.span(name);
+      return '<span aria-hidden="true">' + glyph + '</span>';
+    }
+
+    // Text the first pass escaped, as text again (it is escaped once more
+    // where it is written): no tag, and no stashed code span's token, which
+    // would come back as markup inside an attribute.
+    function unesc(html) {
+      return String(html).replace(/<[^>]*>/g, '').replace(/\x00[^\x00]*\x00/g, '')
+        .replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+    }
+
+    // ── A file Kazma shared into this chat (kazma_core.chat_files) ──
+    // Served by GET /api/chat/files/<id> to whoever may read the chat. Every
+    // one gets a Download button: ?download=1 answers it as an attachment
+    // under its stored name, on a phone as on a desktop. A picture shows in
+    // the chat and opens full size in a new tab; anything else -- a
+    // document, a video, a sound -- is a card with its name, type and size.
+    var CHAT_FILE = /^\/api\/chat\/files\/(att_[0-9a-f]{32})$/;
+    function chatFileId(url) {
+      var m = CHAT_FILE.exec(String(url));
+      return m ? m[1] : '';
+    }
+
+    function downloadButton(url, name) {
+      var href = spaceNamed(url + '?download=1');
+      return '<a class="btn btn-icon btn-sm md-file-download" href="' + esc(href) + '" download' +
+        ' aria-label="' + esc(word('chat.file_download_named', 'Download {name}', { name: name })) + '"' +
+        ' title="' + esc(word('chat.file_download', 'Download')) + '">' + icon('download', '⤓') + '</a>';
+    }
+
+    // What the card says under the name: the type from the name, and the
+    // size once the server has said it.
+    var fileFacts = {};
+    var factsAsked = {};
+    function fileType(name) {
+      var m = /\.([A-Za-z0-9]{1,5})$/.exec(String(name || ''));
+      return m ? m[1].toUpperCase() : word('chat.file_kind_file', 'File');
+    }
+    function fileDetail(name, facts) {
+      var type = fileType((facts && facts.name) || name);
+      if (!facts || typeof facts.size !== 'number') return type;
+      var fmt = typeof window !== 'undefined' ? window.KazmaFormat : null;
+      var size = fmt && typeof fmt.fileSize === 'function' ? fmt.fileSize(facts.size) : facts.size + ' B';
+      return type + ' · ' + size;
+    }
+    // Asked once per file, through the page's fetch (it names the space);
+    // a card drawn later reads the answer when it is drawn.
+    function askFileFacts(id, name) {
+      var w = typeof window !== 'undefined' ? window : null;
+      var doc = typeof document !== 'undefined' ? document : null;
+      if (factsAsked[id] || !w || typeof w.fetch !== 'function' || !doc || !doc.querySelectorAll) return;
+      factsAsked[id] = true;
+      w.fetch('/api/chat/files/' + id + '?info=1', { headers: { Accept: 'application/json' } })
+        .then(function (resp) { return resp && resp.ok ? resp.json() : null; })
+        .then(function (facts) {
+          if (!facts || !facts.ok) return;  // not this person's, or gone: the card keeps its name
+          fileFacts[id] = facts;
+          var shown = doc.querySelectorAll('[data-chat-file="' + id + '"] [data-chat-file-detail]');
+          for (var i = 0; i < shown.length; i++) shown[i].textContent = fileDetail(name, facts);
+        })
+        .catch(function () { factsAsked[id] = false; });  // the next drawing asks again
+    }
+
+    function fileCard(id, url, nameHtml) {
+      var name = unesc(nameHtml);
+      askFileFacts(id, name);
+      return '<span class="md-file-card" data-chat-file="' + id + '">' +
+        '<span class="md-file-icon">' + icon('file', '▤') + '</span>' +
+        '<span class="md-file-meta"><bdi class="md-file-name" translate="no" dir="auto">' + nameHtml + '</bdi>' +
+        '<span class="md-file-detail" data-chat-file-detail>' + esc(fileDetail(name, fileFacts[id])) + '</span></span>' +
+        downloadButton(url, name) + '</span>';
+    }
+
+    // A picture of this server's: shown, opened full size in a new tab on a
+    // click (the same space-named address), and downloaded by its button
+    // when it is a chat's file.
+    function pictureHtml(url, altHtml) {
+      var shown = spaceNamed(url);
+      var alt = unesc(altHtml);
+      var picture = '<img src="' + esc(shown) + '" alt="' + esc(alt) + '" loading="lazy" class="md-img">';
+      var open = '<a class="md-img-open" href="' + esc(shown) + '" target="_blank" rel="noopener"' +
+        ' aria-label="' + esc(word('chat.file_open_full', 'Open the picture full size in a new tab')) + '">' +
+        picture + '</a>';
+      return '<span class="md-media">' + open + (chatFileId(url) ? downloadButton(url, alt) : '') + '</span>';
+    }
+
     function codeBlock(lang, code) {
       var escaped = esc(code);
       var langLabel = lang ? '<span class="code-lang">' + esc(lang) + '</span>' : '';
@@ -760,7 +870,7 @@ var KazmaStream = (function() {
           var decodedUrl = url.replace(/&amp;/g, '&');
           if (!oneToken(decodedUrl)) return esc(alt || '');
           if (isSameOriginPath(decodedUrl)) {
-            return stash('<img src="' + esc(decodedUrl) + '" alt="' + esc(alt) + '" loading="lazy" class="md-img">');
+            return stash(pictureHtml(decodedUrl, alt));
           }
           if (/^https?:\/\//i.test(decodedUrl)) {
             // The link text carries the full URL in `title`; when there is no
@@ -788,7 +898,10 @@ var KazmaStream = (function() {
               text + stash('</a>');
           }
           if (isSameOriginPath(decodedUrl) && /^\/[A-Za-z0-9_./?#&=%-]+$/.test(decodedUrl)) {
-            return stash('<a href="' + esc(decodedUrl) + '">') + text + stash('</a>');
+            var sharedId = chatFileId(decodedUrl);
+            if (sharedId) return stash(fileCard(sharedId, decodedUrl, text));
+            // Followed by the browser itself: it names the space too.
+            return stash('<a href="' + esc(spaceNamed(decodedUrl)) + '">') + text + stash('</a>');
           }
           return stash('<span class="dead-link" title="Blocked URL">') + text + stash('</span>');
         });

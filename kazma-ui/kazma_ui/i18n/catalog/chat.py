@@ -2256,4 +2256,22 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": 'في هذه المحادثة {n} سؤال لك.',
         "en": 'This chat holds {n} questions of yours.',
     },
+    # A file Kazma shared into a web chat (streaming.js, kazma_core.chat_files):
+    # its Download button, the picture's full-size link, a card's type.
+    "chat.file_download": {
+        "ar": "تنزيل",
+        "en": "Download",
+    },
+    "chat.file_download_named": {
+        "ar": "تنزيل {name}",
+        "en": "Download {name}",
+    },
+    "chat.file_open_full": {
+        "ar": "فتح الصورة بحجمها الكامل في علامة تبويب جديدة",
+        "en": "Open the picture full size in a new tab",
+    },
+    "chat.file_kind_file": {
+        "ar": "ملف",
+        "en": "File",
+    },
 }

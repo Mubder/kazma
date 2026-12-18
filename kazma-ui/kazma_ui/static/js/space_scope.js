@@ -7,6 +7,13 @@
  * cannot carry a header (an event stream, a socket, a download link). The
  * server checks each time that the signed-in person is a member.
  *
+ * An address the browser requests by itself -- an image, a link opened in a
+ * new tab or downloaded, window.open, a location change -- goes through
+ * `window.kazmaSpaceUrl(url)`, or, fixed in a template, carries
+ * `data-space-named`. A chat picture drawn as a bare <img> was refused for a
+ * person in two spaces and showed as an empty box (live, 2026-12-18;
+ * tests/test_space_named_addresses.py holds every such address to it).
+ *
  * The space is the tab's, never the session's: two tabs in two spaces send
  * two different names and cannot mix. A tab remembers its space in
  * sessionStorage (per tab), so a reload or a link with no `space` value
@@ -135,6 +142,31 @@
         } catch (e) {
             return url;
         }
+    }
+
+    /**
+     * Name the space on the addresses a page drew with a fixed `href` or
+     * `src` (a template's download link) and marked `data-space-named`:
+     * the browser follows such an address itself, with no header, and a
+     * person in two spaces had it refused (400 space_required). Returns how
+     * many it changed. Nothing changes while the page names no space.
+     */
+    function nameLinks(root, id, origin) {
+        if (!validId(id) || !root || typeof root.querySelectorAll !== 'function') return 0;
+        var changed = 0;
+        var found = root.querySelectorAll('[data-space-named]');
+        for (var i = 0; i < found.length; i++) {
+            ['href', 'src'].forEach(function (attr) {
+                var value = found[i].getAttribute(attr);
+                if (!value) return;
+                var named = withSpace(value, id, origin);
+                if (named !== value) {
+                    found[i].setAttribute(attr, named);
+                    changed += 1;
+                }
+            });
+        }
+        return changed;
     }
 
     /** fetch() that names the space on every request to this server. */
@@ -285,6 +317,16 @@
     }
 
     function install(win) {
+        // The one helper for an address the browser requests by itself -- an
+        // <img>, an <a> opened in a new tab or downloaded, window.open, a
+        // location change: none can carry the header, so the address names
+        // the space (`withSpace`). Defined first, so it is there even when
+        // this page reloads for the tab's space below; with no kazmaSpace it
+        // gives the address back unchanged (tests/test_space_named_addresses.py).
+        win.kazmaSpaceUrl = function (url) {
+            var named = win.kazmaSpace;
+            return named && typeof named.url === 'function' ? named.url(url) : url;
+        };
         function invalidateSessions() {
             if (win.dispatchEvent) win.dispatchEvent(new Event('kazma:space-leave'));
         }
@@ -365,6 +407,10 @@
             },
             /** `url` with this tab's space, for a link or a download. */
             url: function (url) { return withSpace(url, getId(), origin); },
+            /** Name the space on *root*'s `data-space-named` addresses
+             * (`nameLinks`); the page shell does it on load and after each
+             * soft navigation. */
+            nameLinks: function (root) { return nameLinks(root || win.document, getId(), origin); },
             /** The browser-storage key for *base* in this account and space
              * (see `storageKey`): what a page keeps about where the person is. */
             storageKey: function (base) { return storageKey(base, account, state.id, enforced); },
@@ -403,6 +449,16 @@
                 win.location.assign(next.toString());
             },
         };
+
+        // A template's fixed links: named once the page is there, and again
+        // after soft navigation swapped the page in (modules/nav.js).
+        function nameThePage() { win.kazmaSpace.nameLinks(win.document); }
+        if (doc.readyState === 'loading' && doc.addEventListener) {
+            doc.addEventListener('DOMContentLoaded', nameThePage);
+        } else {
+            nameThePage();
+        }
+        if (typeof win.addEventListener === 'function') win.addEventListener('kazma:shell-enter', nameThePage);
     }
 
     var api = {
@@ -415,6 +471,7 @@
         storageKey: storageKey,
         sameOrigin: sameOrigin,
         withSpace: withSpace,
+        nameLinks: nameLinks,
         wrapFetch: wrapFetch,
         wrapUrlConstructor: wrapUrlConstructor,
         spaceLabel: spaceLabel,

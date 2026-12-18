@@ -476,7 +476,7 @@
           output.style.whiteSpace = 'pre-wrap';
           if (data.report_url && data.report_url.indexOf('/api/research/papers/file?path=') === 0) {
             var link = document.createElement('a');
-            link.href = data.report_url;
+            link.href = spaceUrl(data.report_url);
             link.textContent = i18n('research.open_md', 'Open report');
             output.appendChild(document.createElement('br')); output.appendChild(link);
           }
@@ -689,11 +689,12 @@
           if (data.error) { toast(i18n('research.export_failed_error', 'Export failed: {error}', { error: data.error }), 'error'); return; }
           toast(i18n('research.exported', 'Exported: {name}', { name: data.filename || fmt }), 'success');
           if (data.download_url) {
-            window.open(data.download_url, '_blank', 'noopener');
+            window.open(spaceUrl(data.download_url), '_blank', 'noopener');
           } else if (data.filename) {
             // The route takes a name inside the documents folder, never an
             // absolute path (2026-11-10 audit).
-            window.open('/api/research/download?path=' + encodeURIComponent(data.filename), '_blank', 'noopener');
+            window.open(spaceUrl('/api/research/download?path=' + encodeURIComponent(data.filename)),
+              '_blank', 'noopener');
           }
         })
         .catch(function () { toast(i18n('research.ui.export_request_failed', 'Export request failed'), 'error'); });
@@ -933,8 +934,7 @@
         actions.style.display = 'flex';
         var html = s.status === 'interrupted' ? '<button class="btn btn-primary btn-sm" data-act="resume" data-task-id="' + esc(s.id) + '">' + esc(i18n('research.ui.resume')) + '</button>' : '';
         if (s.report_path) {
-          html += '<a class="btn btn-primary btn-sm" href="/api/research/papers/file?path=' +
-            encodeURIComponent(s.report_path) + '" target="_blank">' +
+          html += '<a class="btn btn-primary btn-sm" href="' + esc(paperFileUrl(s.report_path)) + '" target="_blank">' +
             esc(i18n('research_view_report', 'View report')) + '</a>';
           html += '<button class="btn btn-secondary btn-sm" data-act="view-detail" data-task-id="' +
             esc('session:' + (s.id || liveSessionId || '')) + '">' + esc(i18n('research_open_md', 'Open')) + '</button>';
@@ -1097,8 +1097,15 @@
   var listIncomplete = false;
   var archivedIncomplete = false;
 
+  // An address the browser opens itself (a link, a new tab, a download)
+  // names the tab's space, which no header can (space_scope.js); unchanged
+  // where the page names none.
+  function spaceUrl(url) {
+    return typeof window.kazmaSpaceUrl === 'function' ? window.kazmaSpaceUrl(url) : url;
+  }
+
   function paperFileUrl(path) {
-    return '/api/research/papers/file?path=' + encodeURIComponent(path);
+    return spaceUrl('/api/research/papers/file?path=' + encodeURIComponent(path));
   }
 
   // A finished paper's detail line: what it is, its sources, its PDF, and
@@ -1193,10 +1200,10 @@
         ? '<a class="btn btn-secondary btn-sm" style="flex-shrink:0;margin-inline-start:4px;padding:2px 8px;font-size:0.75rem;" href="' + esc(paperFileUrl(t.final.pdf_path)) + '" onclick="event.stopPropagation();" target="_blank" title="' + esc(i18n('research.ui.open_pdf', 'Open the paper (PDF)')) + '">PDF</a>'
         : '') +
         (t.report_path
-        ? '<a class="btn btn-secondary btn-sm" style="flex-shrink:0;margin-inline-start:4px;padding:2px 8px;font-size:0.75rem;" href="/api/research/papers/file?path=' + encodeURIComponent(t.report_path) + '" onclick="event.stopPropagation();" target="_blank" title="' + esc(i18n('research.open_md', 'Open report')) + '">MD</a>'
+        ? '<a class="btn btn-secondary btn-sm" style="flex-shrink:0;margin-inline-start:4px;padding:2px 8px;font-size:0.75rem;" href="' + esc(paperFileUrl(t.report_path)) + '" onclick="event.stopPropagation();" target="_blank" title="' + esc(i18n('research.open_md', 'Open report')) + '">MD</a>'
         : '') +
         (t.docx_path
-          ? '<a class="btn btn-secondary btn-sm" style="flex-shrink:0;margin-inline-start:4px;padding:2px 8px;font-size:0.75rem;" href="/api/research/papers/file?path=' + encodeURIComponent(t.docx_path) + '" onclick="event.stopPropagation();" target="_blank" title="DOCX">DOCX</a>'
+          ? '<a class="btn btn-secondary btn-sm" style="flex-shrink:0;margin-inline-start:4px;padding:2px 8px;font-size:0.75rem;" href="' + esc(paperFileUrl(t.docx_path)) + '" onclick="event.stopPropagation();" target="_blank" title="DOCX">DOCX</a>'
           : '');
     } else if (isSession) {
       actions = '';

@@ -185,3 +185,12 @@ def test_control_a_page_that_names_no_space_is_refused_not_guessed():
         finally:
             browser.close()
             scope.set_enforced(False)
+
+
+# A shared chat picture and every shared file, for a person in two spaces
+# (2026-12-18): an address the browser requests by itself names the tab's
+# space. Its cases are in their own module, run here with this file's
+# browser job.
+from tests.e2e._space_named_media_browser_cases import (  # noqa: E402,F401
+    test_a_shared_picture_loads_and_every_shared_file_downloads_for_a_person_in_two_spaces,
+)
