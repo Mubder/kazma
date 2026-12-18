@@ -1229,9 +1229,13 @@ def _installed_at(root: Path, backends: tuple[str, str]) -> Iterator[None]:
 
 
 def _new_database(admin_dsn: str, prefix: str, *, template: str = "") -> str:
+    import secrets
+
     import psycopg
 
-    name = f"{prefix}_{uuid.uuid4().hex[:10]}"
+    # Never from uuid4: a cell's ids are made in order (points.same_ids),
+    # and a database's name is the whole server's.
+    name = f"{prefix}_{secrets.token_hex(5)}"
     with psycopg.connect(admin_dsn, autocommit=True) as admin:
         admin.execute(f'CREATE DATABASE "{name}"' + (f' TEMPLATE "{template}"' if template else ""))
     return f"{admin_dsn.rpartition('/')[0]}/{name}"
@@ -1367,10 +1371,30 @@ def _expected(op_name: str, backend: str, group: str) -> frozenset[str]:
 # ── the tests ─────────────────────────────────────────────────────────────
 
 
+def _one_parser_registry(monkeypatch: Any) -> None:
+    """Every service a matrix builds -- the store's, and the one each check
+    reads a restored store or an imported bundle through -- shares one
+    parser registry: building one probes every system binary (LibreOffice
+    among them) and took seconds a cell. Nothing a matrix fails is in it."""
+    from kazma_core.documents import service
+
+    made: list[Any] = []
+    real = service.get_parser_registry
+
+    def one() -> Any:
+        if not made:
+            made.append(real())
+        return made[0]
+
+    monkeypatch.setattr(service, "get_parser_registry", one)
+    one()
+
+
 def _sqlite_env(monkeypatch: Any) -> None:
     monkeypatch.setenv("KAZMA_DOCUMENTS_METADATA_BACKEND", "sqlite")
     monkeypatch.setenv("KAZMA_DOCUMENTS_JOBS_BACKEND", "sqlite")
     monkeypatch.setattr("kazma_core.observability.ops_alerts.alert", _record_alert)
+    _one_parser_registry(monkeypatch)
 
 
 _SQLITE_CELLS = [(op, group) for op in OPERATIONS if op not in POSTGRES_ONLY for group in GROUPS]
@@ -1393,6 +1417,7 @@ def _child(op_name: str, dsn: str, base: str, admin_dsn: str, queue: Any, contro
         _arm_if_asked(dsn)
         patch = pytest.MonkeyPatch()
         patch.setattr("kazma_core.observability.ops_alerts.alert", _record_alert)
+        _one_parser_registry(patch)
         root = Path(base) / "shared-store"
         patch.setattr("kazma_core.documents.config.get_document_storage_root", lambda: root)
         try:
@@ -1509,6 +1534,7 @@ def _crash_child(op_name: str, backend: str, base: str, admin_dsn: str, dsn: str
             root_store = Path(base) / "shared-store"
             patch.setattr("kazma_core.documents.config.get_document_storage_root", lambda: root_store)
         patch.setattr("kazma_core.observability.ops_alerts.alert", _record_alert)
+        _one_parser_registry(patch)
         stores = Stores(backend, Path(base))
         cls = OPERATIONS[op_name]
         op = cls(stores, admin_dsn=admin_dsn) if issubclass(cls, Restore) else cls(stores)
