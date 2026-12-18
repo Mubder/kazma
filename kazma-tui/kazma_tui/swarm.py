@@ -5,6 +5,10 @@ from __future__ import annotations
 import logging
 from datetime import datetime, UTC
 
+from rich.text import Text
+from kazma_core.errors import redact_secrets
+from kazma_tui.i18n import word
+from kazma_tui.client import request
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import DataTable, RichLog, Static, TabbedContent, TabPane, Tree
@@ -32,13 +36,10 @@ def _live_json(path: str, timeout: float = 2.0) -> dict:
 
 async def _live_json_async(path: str, timeout: float = 2.0) -> dict:
     """Async GET JSON from the running Kazma server (TUI is a mouth)."""
-    from kazma_core.runtime.local_api import request_json_async
-
-    try:
-        data = await request_json_async("GET", path, timeout=timeout)
-        return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
+    data = await request("GET", path, timeout=timeout)
+    if not isinstance(data, dict):
+        raise ValueError("Invalid swarm response")
+    return data
 
 
 def _parse_iso(ts: str | None) -> datetime | None:
@@ -183,10 +184,10 @@ class ActiveTasksLog(RichLog):
     """
 
     def __init__(self, **kwargs) -> None:
-        super().__init__(markup=True, **kwargs)
+        super().__init__(markup=False, **kwargs)
 
     async def on_mount(self) -> None:
-        self.write("[bold #22d3ee]Active Tasks[/]")
+        self.write(word("swarm.active"))
         await self._refresh()
 
     async def _refresh(self) -> None:
@@ -194,16 +195,15 @@ class ActiveTasksLog(RichLog):
             data = await _live_json_async("/api/swarm/tasks/active")
             active = data.get("tasks") or []
             if not active:
-                self.write("[dim]No active tasks on server[/]")
+                self.write(word("swarm.none"))
                 return
             for t in active:
                 tid = str(t.get("id") or t.get("task_id") or "")
                 prompt = str(t.get("prompt") or "")
-                self.write(
-                    f"[$primary]●[/] {tid[:12]} [{t.get('status')}] {prompt[:60]}"
-                )
+                self.write(Text(redact_secrets(f"● {tid[:12]} [{t.get('status')}] {prompt[:60]}")))
         except Exception as exc:
-            logger.debug("Active tasks refresh failed: %s", exc)
+            logger.warning("Active task refresh failed (%s)", type(exc).__name__)
+            self.write(word("swarm.unavailable"))
 
     async def on_show(self) -> None:
         self.clear()
@@ -348,7 +348,7 @@ class SwarmPanel(VerticalScroll):
                 yield Static("Worker capability hierarchy", classes="section-label")
                 yield WorkerTree()
             with TabPane("Log", id="log"):
-                yield Static("Live SwarmMessageBus stream", classes="section-label")
+                yield Static(word("swarm.local"), classes="section-label")
                 yield LogStream(id="swarm-log-stream")
 
     def on_mount(self) -> None:
@@ -379,9 +379,14 @@ class SwarmPanel(VerticalScroll):
                 except Exception:
                     pass
 
-            get_message_bus().subscribe(_on_bus_event)
+            self._unsubscribe = get_message_bus().subscribe(_on_bus_event)
         except Exception:
             logger.debug("[swarm-panel] bus subscribe failed", exc_info=True)
+
+    def on_unmount(self) -> None:
+        unsubscribe = getattr(self, "_unsubscribe", None)
+        if unsubscribe:
+            unsubscribe()
 
     def on_show(self) -> None:
         self.app.call_later(self._refresh_metrics)

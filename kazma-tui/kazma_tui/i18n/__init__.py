@@ -9,6 +9,11 @@ from textual._context import active_app
 logger = logging.getLogger(__name__)
 
 CATALOG = {
+    "swarm.active": ("Active tasks", "المهام الجارية"),
+    "swarm.none": ("No active tasks", "لا توجد مهام جارية"),
+    "swarm.local": ("Local events only. See server activity at /swarm.", "الأحداث المحلية فقط. نشاط الخادم في /swarm."),
+    "swarm.report": ("Report · {status} ({ms} ms)", "تقرير · {status} ({ms} مللي ثانية)"),
+    "swarm.unavailable": ("Swarm unavailable. Check /swarm.", "السرب غير متاح. راجع /swarm."),
     "turn.recover": ("Check the reply or continue in web Chat (/chat).", "تحقّق من الرد أو تابع في محادثة الويب (/chat)."),
     "turn.wait": ("Waiting for a decision in web Chat (/chat).", "بانتظار قرار في محادثة الويب (/chat)."),
     "turn.draft": ("Draft", "مسودة"),
