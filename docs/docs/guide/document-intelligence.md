@@ -671,8 +671,12 @@ backup (the `native_backup` task).
   damaged on disk fails the backup by name, and the older backups that hold
   the good copy are kept. Every copy (a backup, a migration bundle, a
   restore, an import) is written under a temporary name and renamed into
-  place only when it is whole, so a copy cut short never stands at a file's
-  name, and a restore or an import never puts a damaged copy in place. A
+  place only when it is whole -- every write's count checked, and the
+  finished copy holding exactly the bytes read -- so a copy cut short never
+  stands at a file's name, and a restore, an import or a migration export
+  never puts a damaged copy in place. A migration export whose catalog
+  snapshot fails fails (a bundle without its catalog is refused), and an
+  import refuses a bundle folder it cannot list. A
   copy takes the original's times, never its permission bits: a read-only
   file in the store never blocks a backup or an export. A ready version's
   manifest must also be the bytes its ready job recorded: a different whole parse in its place fails the
@@ -724,10 +728,18 @@ backup (the `native_backup` task).
   reports, never the backup's raw inventory, and never its manifest read a
   second time: a backup whose holdings are not known covers nothing, and,
   superseded, is kept. A backup is deleted by renaming it out of the backup
-  names first, so a deletion cut short never leaves a folder judged as a
-  damaged backup under its own name; what such a deletion left, and a
-  partial run abandoned for more than a day, is removed at the next run (a
-  partial run's folder that cannot be removed is said in the log). An
+  names first (nothing is written into it before, which would make it the
+  newest by its time), so a deletion cut short never leaves a folder judged
+  as a damaged backup under its own name. What earlier runs left is removed
+  at the next run only when Kazma provably made it: a pruned folder whose
+  removal was cut short, by its deletion record or its own manifest naming
+  it (both removed last), and a run's partial folder by the name the
+  writers make and the writer's mark (host, process and start) naming a run
+  that is no longer going (a run on another host, or one that cannot be
+  asked, is left). Any other
+  hidden folder beside the backups -- an operator's own recovery copy,
+  another tool's -- is left, said in the log (a partial run's folder that
+  cannot be removed is said too). An
   unknown backup (one that could
   not be read, or holds a settlement that contradicts itself) is never
   deleted and never counted as a failed run: it is kept, said in the log,
@@ -766,10 +778,24 @@ backup (the `native_backup` task).
   the same recorded digest, or unresolved for the same reason, compared
   exactly as stored -- and none may be missing or added. A mismatch fails
   the restore instead of reporting
-  success. A restore that fails at any step takes out what it put into its
-  empty targets -- the document tables it made, every file under the
-  storage root -- so nothing half-restored is left looking restored, and
-  the same restore can be run again into the same target. `usable` measures only the files a backup listed: it is no
+  success. A restore holds both targets from before it looks at them until
+  it is done or undone -- the database by an advisory lock on a session of
+  its own, the storage root by an operating-system lock on a file beside it
+  (`.<root>.restore-lock`) -- so a second restore of either is refused with
+  nothing changed, and a lock ends with the process holding it. A storage
+  root that cannot be read is refused, never taken for absent. The files go
+  into a folder of the restore's own inside the root and are published last,
+  only while the root holds nothing else; the database restore drops
+  nothing (an object already there fails it, and it changes nothing). What
+  the restore makes is written, as it makes it, to a journal beside the root
+  (`.<root>.restore-journal.json`). A restore that fails takes out exactly
+  that -- the tables it created, by name and identity, and the files it
+  wrote -- and keeps, and says, anything it cannot prove it made (a table
+  another writer made meanwhile, a file someone else put in the root); its
+  error says what the undo did, the database and the files each on their
+  own, and it says the target was taken out only when both were. A restore
+  that died is undone by the next restore of the same root, from its
+  journal; one whose undo kept something is recovered by hand. `usable` measures only the files a backup listed: it is no
   promise that a restore will pass these checks. Operator commands:
   `scripts/document_pg_backup.py` (`backup`, `verify`, `restore`, `index`).
 - **Knowledge index:** library chunks and vectors are a separate store and are
@@ -779,13 +805,27 @@ backup (the `native_backup` task).
 
 Every multi-step operation above -- a publication and its guard, a
 settlement and its reason, the upgrade and its cursor, garbage collection,
-a backup and its verification, retention, a restore and its check, the
-migration export -- is held to four invariants with each of its file steps,
-statements, commits and processes failed in turn, on SQLite and on Postgres
+a backup and its verification, retention, a restore (into an absent, an
+empty and an occupied root, and replacing tables) and its check, the
+migration export -- is held to four invariants on SQLite and on Postgres
 (`tests/test_document_failure_matrix.py`): no unproven parse becomes
 readable, the last good backup and the last readable parse survive,
 nothing half-written is left as if complete, and the operation run again
-succeeds.
+succeeds. What it fails, measured, not claimed: every file call, stream
+read, write, flush and close, folder listing part way, statement, commit,
+rollback, SQLite online backup, Postgres sign-in and pool checkout, real
+loss of a Postgres connection, and process (not started, ending nonzero,
+timed out, cut short) the operation reaches on a run with no failure --
+every occurrence of a repeated step up to six, past that a sample that
+includes the middle ones -- and every step first reached only after a
+failure (an undo, the recovery of the next run). Every planned failure
+must happen; a test fails if one does not. One run per operation is killed
+at a step that changes something and run again as a new start. What it
+cannot reach: a failure inside the database server or a tool beyond what
+their client sees, a cut between two instructions of one call, another
+operation interleaving at an arbitrary point (the restore's own cases
+cover the ones that matter), and steps a run with no failure never takes
+on paths the matrix does not lead to.
 
 Migration bundles via `kazma migrate` carry `documents.db` + the content tree
 (see [Migration](../ops/migration.md) and
