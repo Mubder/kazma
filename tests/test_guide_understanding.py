@@ -619,3 +619,159 @@ async def test_the_menu_stops_waiting_and_the_read_goes_on_off_the_loop(monkeypa
     finally:
         gate.set()
         assert await asyncio.to_thread(done.wait, 2)
+
+
+# ── the Guide re-review 2 (2026-12-18, G:/KazmaAudit/guide-rereview2-astra) ──
+# Each case below failed at a9db56ac4 unless it says it is a control.
+
+
+def _paused_reload(monkeypatch):
+    """Released suggestions, the examples' vectors ready, and the embedder
+    built again after a save (``reset_embedder``): the same identity, so
+    the vectors stay ready, and its model not in memory, so the next
+    question loads it -- through a stand-in library that waits for
+    *release*. Counts entries into the model lock."""
+    import sys
+    from types import SimpleNamespace
+
+    old = released_embedder(monkeypatch)
+    old._model = object()
+    warm(old)
+    emb.reset_embedder()
+    fresh = emb.LocalSentenceTransformerEmbedder()
+    monkeypatch.setattr(emb, "_embedder", fresh)
+    monkeypatch.setattr(emb, "local_model_downloaded", lambda *a: True)
+    monkeypatch.setattr(und, "_in_flight", threading.BoundedSemaphore(2))
+    assert und.model_state() == (emb.DEFAULT_MODEL, "")
+    world = SimpleNamespace(started=threading.Event(), release=threading.Event(), two=threading.Event(), entries=[])
+
+    def library(*args, **kwargs):
+        world.started.set()
+        if not world.release.wait(5):
+            raise TimeoutError
+        return SimpleNamespace(encode=lambda *a, **k: [1.0, 0.0])
+
+    monkeypatch.setitem(sys.modules, "sentence_transformers", SimpleNamespace(SentenceTransformer=library))
+    lock = threading.Lock()
+
+    class CountedLock:
+        def __enter__(self):
+            world.entries.append(1)
+            if len(world.entries) == 2:
+                world.two.set()
+            lock.acquire()
+
+        def __exit__(self, *exc):
+            lock.release()
+
+    fresh._model_lock = CountedLock()
+    return world
+
+
+def test_a_reload_takes_a_slot_before_it_waits_on_the_model(monkeypatch) -> None:
+    """D1: after the embedder was built again, the question path loaded the
+    model before asking for one of the two slots. Two questions waited in
+    the load and a third entered the model lock too, blocked past 500 ms,
+    instead of being told "busy" at once."""
+    from concurrent.futures import ThreadPoolExecutor
+    from concurrent.futures import TimeoutError as FutureTimeout
+
+    world = _paused_reload(monkeypatch)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        def ask(i):
+            return pool.submit(und._understood, f"question {i}", emb.DEFAULT_MODEL, warm_inline=False)
+
+        try:
+            first = ask(1)
+            assert world.started.wait(3)
+            second = ask(2)
+            assert world.two.wait(3)
+            third = ask(3)
+            try:
+                answer = third.result(timeout=0.5)[0].decision.reason
+            except FutureTimeout:
+                answer = "blocked"
+        finally:
+            world.release.set()
+        first.result()
+        second.result()
+    assert (answer, len(world.entries)) == ("busy", 2)
+    # Control: the two admitted questions, and the next one with a slot
+    # free again, reach the router (the stand-in's vector is not sure).
+    later = und._understood("question 4", emb.DEFAULT_MODEL, warm_inline=False)[0]
+    assert {first.result()[0].decision.reason, second.result()[0].decision.reason, later.decision.reason} == {"not_sure"}
+
+
+def test_the_examples_warm_up_takes_a_slot_too(monkeypatch) -> None:
+    """D1's third load: the warm-up loads the model too. With both slots
+    held it loads nothing, says so, and gives the claim back."""
+    from unittest.mock import Mock
+
+    held = released_embedder(monkeypatch)
+    monkeypatch.setattr(emb, "local_model_downloaded", lambda *a: True)
+    factory = Mock(return_value=Mock(encode=lambda texts, **k: [[1.0, 0.0] for _ in texts]))
+    _standin_library(monkeypatch, factory)
+    monkeypatch.setattr(und, "_in_flight", threading.BoundedSemaphore(2))
+    taken = [und._in_flight.acquire(blocking=False) for _ in range(2)]
+    key = _identity(held)
+    assert all(taken) and und._VECTORS.claim(key)
+    try:
+        assert und._warm_examples(held, key) is False and not factory.called
+    finally:
+        for _ in taken:
+            und._in_flight.release()
+    assert und._VECTORS.claim(key), "the next question starts it again"
+    assert und._warm_examples(held, key) is True and factory.call_count == 1, "control: a free slot loads"
+
+
+_LOADS = frozenset({"load_from_disk", "encode", "encode_batch", "_encode_all"})
+
+
+def loads_outside_the_admitted_loader(source: str) -> list[int]:
+    """Lines of *source* that load the memory model or encode with it other
+    than inside ``_admitted`` -- its body, a callable given to it, or
+    ``_encode_all`` (which only such a callable calls)."""
+    import ast
+
+    tree = ast.parse(source)
+    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+
+    def inside(node: ast.AST) -> bool:
+        while node in parents:
+            parent = parents[node]
+            if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef)) and parent.name == "_admitted":
+                return True
+            if (isinstance(parent, ast.Call) and getattr(parent.func, "id", "") == "_admitted"
+                    and node in parent.args[1:]):
+                return True
+            if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef)) and parent.name == "_encode_all":
+                return True
+            node = parent
+        return False
+
+    found = []
+    for node in ast.walk(tree):
+        named = (node.attr if isinstance(node, ast.Attribute) else node.id if isinstance(node, ast.Name)
+                 else node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else "")
+        if named in _LOADS and not (isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)):
+            if isinstance(parents.get(node), ast.FunctionDef) and parents[node].name == named:
+                continue
+            if not inside(node):
+                found.append(node.lineno)
+    return found
+
+
+def test_every_load_and_encode_goes_through_the_admitted_loader() -> None:
+    """The class gate of D1: in the Guide's understanding, the model is
+    loaded and used only through ``_admitted`` (a slot first)."""
+    from pathlib import Path
+
+    source = Path(und.__file__).read_text(encoding="utf-8")
+    assert loads_outside_the_admitted_loader(source) == []
+    assert "def _admitted" in source
+    # Negative controls: the shape a9db56ac4 had, and a warm-up loading alone.
+    planted = ("def _understood(e, q):\n    if not e.load_from_disk():\n        return None\n"
+               "    with slot():\n        return e.encode(q)\n")
+    assert loads_outside_the_admitted_loader(planted) == [2, 5]
+    assert loads_outside_the_admitted_loader("def warm(e, t):\n    return _encode_all(e, t)\n") == [2]
+    assert loads_outside_the_admitted_loader("def ok(e, q):\n    return _admitted(e, lambda m: m.encode(q))\n") == []

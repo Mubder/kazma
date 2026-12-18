@@ -36,10 +36,15 @@ encoding runs in the background (``spawn_background``) and the Guide never
 waits on it.
 
 The model is loaded from this computer only (``load_from_disk``: the
-library told never to fetch, under the model lock), by the background
-worker that encodes the examples, which asks the instance again first: a
-cache that went away after the question was read is a refusal, never a
-download (the Guide re-review, R2). Memory's own loads are unchanged.
+library told never to fetch, under the model lock), and only through
+:func:`_admitted`, the one admitted loader: a slot of the two first, then
+the instance asked again, the load and the encode, the slot given back on
+every return. A first load, a reload after the embedder was built again
+and the examples' warm-up all take it: a load before the slot let a third
+question wait on the model lock past the limit of two (the Guide re-review
+2, D1). A cache that went away after the question was read is a refusal,
+never a download (the Guide re-review, R2). Memory's own loads are
+unchanged.
 
 A Help question is not a memory: it is never stored, never sent to recall
 and never logged. The log carries the topic id, the decision and the
@@ -57,9 +62,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeVar
 
 from kazma_core.guide.boundary import contained
 from kazma_core.guide.router import Decision, ExampleSet, decide, topic_scores
@@ -78,6 +83,8 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
+
+_T = TypeVar("_T")
 
 #: The longest question the Guide reads (a longer one is refused).
 QUESTION_MAX_CHARS = 1000
@@ -237,6 +244,29 @@ _VECTORS = _ExampleVectors()
 _in_flight = threading.BoundedSemaphore(_IN_FLIGHT)
 
 
+def _admitted(embedder: Any, encode: Callable[[Any], _T]) -> tuple[str, _T | None]:
+    """``("", encode(embedder))`` with *embedder*'s model in memory, or
+    ``(reason, None)``: the one admitted loader. Every load the Guide makes
+    -- the first, a reload after the embedder was built again, the
+    examples' warm-up -- and every encode take a slot of
+    :data:`_IN_FLIGHT` first, without waiting (``busy`` when none is free:
+    nothing waits on the model lock past the limit, the Guide re-review 2,
+    D1). Then the instance is asked again (the cache may have gone since
+    the question was read, R2) and the model is loaded from this computer
+    only; the slot goes back on every return, an exception's included.
+    ``tests/test_guide_understanding.py`` holds every load and encode of
+    this module to it. Blocking."""
+    if not _in_flight.acquire(blocking=False):
+        return "busy", None
+    try:
+        why = _instance_problem(embedder)
+        if why or not embedder.load_from_disk():
+            return why or "not_downloaded", None
+        return "", encode(embedder)
+    finally:
+        _in_flight.release()
+
+
 def _encode_all(embedder: Any, texts: list[str]) -> list[list[float]]:
     batch = getattr(embedder, "encode_batch", None)
     if callable(batch):
@@ -245,16 +275,18 @@ def _encode_all(embedder: Any, texts: list[str]) -> list[list[float]]:
 
 
 def _load_and_encode(embedder: Any, texts: list[str]) -> list[list[float]] | None:
-    """*texts* encoded with *embedder*, its model loaded from this computer
-    only, or None when it may not be used now. The instance is asked again
-    first: the cache may have gone since the question was read, and a load
-    here fetches nothing (the Guide re-review, R2). Blocking."""
-    why = _instance_problem(embedder)
-    if why or not embedder.load_from_disk():
-        logger.warning("[guide] the memory model is not usable for Help now (%s): the menu answers",
-                       why or "not_downloaded")
+    """*texts* encoded with *embedder* through :func:`_admitted`, or None
+    when it may not be used now: two questions hold the slots (the next
+    question starts the warm-up again), or the model is not usable.
+    Blocking."""
+    why, encoded = _admitted(embedder, lambda loaded: _encode_all(loaded, texts))
+    if why == "busy":
+        logger.info("[guide] the examples wait: two Help questions are being encoded")
         return None
-    return _encode_all(embedder, texts)
+    if why:
+        logger.warning("[guide] the memory model is not usable for Help now (%s): the menu answers", why)
+        return None
+    return encoded
 
 
 def _warm_examples(embedder: Any, identity: str, rows: Iterable[Mapping[str, str]] | None = None) -> bool:
@@ -322,14 +354,10 @@ def _understood(question: str, model: str, *, warm_inline: bool) -> tuple[Unders
         if not (_VECTORS.claim(identity) and _warm_examples(embedder, identity)):
             return _menu("warming", model), None
         vectors = _VECTORS.get(identity) or ExampleSet({})
-    if not embedder.load_from_disk():
-        return _menu("not_downloaded", model), None
-    if not _in_flight.acquire(blocking=False):
-        return _menu("busy", model), None
-    try:
-        vec = [float(x) for x in (embedder.encode(bounded_question(question)) or [])]
-    finally:
-        _in_flight.release()
+    why, vec = _admitted(embedder, lambda loaded: [float(x) for x in (loaded.encode(bounded_question(question))
+                                                                       or [])])
+    if why:
+        return _menu(why, model), None
     if not vec:
         logger.warning("[guide] a Help question could not be encoded: the memory model gave no vector")
         return _menu("embedder_failing", model), None
