@@ -69,7 +69,7 @@ When you give Kazma a seed URL (e.g. `https://developers.facebook.com/docs/whats
 5. **Publish.** A page is published in **one transaction**: its old chunks and keyword-index rows go and its new ones arrive together, so a search sees the old page or the new one, never a mix. A page that cannot be written is counted as failed and the crawl ends **partial**, never "completed".
 6. **Embed.** After the page is committed, its chunks are embedded (local `BAAI/bge-m3` by default, or any OpenAI-compatible `/embeddings`) into the library's own vector collection. A chunk the vector store missed is embedded by the maintenance pass.
 
-Discovery + fetch caps: `KAZMA_KB_MAX_PAGES` (default 200, hard cap 1000), `KAZMA_KB_MAX_DEPTH` (default 10), `KAZMA_KB_DELAY_MS` (default 300), `KAZMA_KB_SCOPE_MODE` (`tree` | `prefix` | `domain` | `exact`, default **`tree`**).
+A crawl defaults to **1,000 pages**. Admins can change the [page limit](#page-limit-and-continuation) in Settings. The other defaults are a link depth of 10 (`KAZMA_KB_MAX_DEPTH`), a 300 ms wait (`KAZMA_KB_DELAY_MS`) and `tree` scope (`KAZMA_KB_SCOPE_MODE`).
 
 ### Re-index and refresh
 
@@ -305,6 +305,20 @@ robots.txt is read as RFC 9309 says: a 4xx answer means no rules apply, and a re
 
 **Preview** runs the crawl's own discovery (sitemaps, llms.txt, then following links) without storing anything, and says how many pages **This section**, **Whole site** and **Just this page** hold, where the list came from, and a few of each. Following links counts only the scope it walks; the others say "known once crawled". The scope you choose is the library's: its refreshes keep it, and a resumed crawl keeps the scope it started with. **Just this page** follows the page's own redirects within its site. A version segment of the address (the `3` in `docs.python.org/3/tutorial/`) is not a section.
 
+### Page limit and continuation
+
+In **Add a library**, choose a scope and select **Preview**. If the known pages fit, **All N pages** is selected by default. You can choose 200, 500, 1,000 or the current maximum, up to what your space allows. A preview above the maximum shows the number left after one batch. The time estimate covers the delay between requests. Downloads, rendering and indexing add time.
+
+For example, a whole-site preview of 239 pages offers **All 239 pages**. With a limit of 200, the first batch leaves 39. Kazma starts with the seed, then favors the same section and language. An unprefixed seed favors unprefixed paths, while `/ar/` favors Arabic. Pages within a group keep their discovery order. Actual storage depends on the site's replies, duplicate text and the available space.
+
+**Fetch the next N pages** on the run card uses the saved list or pending links. The **Partial results** alert opens that card. Each batch adds to the same run and skips settled pages. The link count can grow as the walk discovers more pages. A retained run can continue while its original library is active and its policy still matches. A deleted, recreated or archived library cannot continue the old run.
+
+**Refresh** checks for changes from the seed again using the library's saved limit. **Resume** picks up an interrupted run with its original limit. Older libraries inherit the current maximum until you choose a limit.
+
+Admins can set **Maximum pages per Knowledge crawl** under **Settings → Memory → Knowledge + chat memory** from 1 to 10,000. The saved `knowledge.max_pages` takes precedence over `KAZMA_KB_MAX_PAGES`. With Spaces enabled, **Settings → People** also sets **Pages per Knowledge crawl** for a space. The lower maximum applies to members. Admins can confirm **No limit** for a library. That removes the page count only. Storage, free disk space, the 4 MiB job budget, scope, robots, depth and discovery safety rules still apply.
+
+For API callers, `POST /api/kb/ingest` accepts an integer `max_pages` for site mode. A positive value is capped at admission. Zero requests admin-only **No limit**. A capped job with a saved remainder returns `pages_left`, `next_pages` and `after` from `GET /api/kb/jobs/{job_id}`. Send that exact offset to `POST /api/kb/jobs/{job_id}/resume?after=200` for a run whose first batch covered 200 pages. An old offset is refused. Omit the query for an interrupted run.
+
 ### Measured: the recorded corpus and the daily check
 
 Twenty real sites were crawled once and every response they gave was recorded (`tests/fixtures/crawl_corpus/`). The tests replay them through the whole crawl -- admission, robots.txt with its stored claims, the sitemap and page parsers, retries, chunking, publication and the journal -- with the settings store's vault on, as production has it, and hold each page's outcome to `tests/fixtures/crawl_corpus/expected.json`. Of their 57 pages, every one is stored or kept out by a stated rule; the target is 99% (`crawl_jobs.PAGE_TARGET`). The Dashboard's **Knowledge crawls** card shows the same share over your retained crawls, with the reasons pages were not stored, and `/metrics` carries it (`kazma_kb_crawl_pages`, `kazma_kb_crawl_page_reasons`, `kazma_kb_crawl_page_handled_ratio`).
@@ -376,6 +390,6 @@ Indexed retrieval needs the `rag` extra (`pip install -e ".[rag]"` → `chromadb
 - **Linux Chromium needs delegated cgroup v2 controls.** The driver and browser share an aggregate memory/CPU/task budget. Missing memory, pids, CPU or group-kill controls cause a visible unavailable error; configure service delegation or `KAZMA_BROWSER_CGROUP_ROOT`. See [web research](./web-research) for limits, watchdog cleanup and remaining qualification.
 - A small fraction of heavily-obfuscated SPA doc sites can resist all of the above. Pages that fail are reported in the job so you can add them manually.
 - Local embeddings (`BAAI/bge-m3`) are free but slower on CPU; remote (e.g. NVIDIA NIM `nvidia/llama-3.2-nv-embedqa-1b-v1`) is faster/better but costs money. See `memory.embedding:` in `kazma.yaml` or the **Settings → Embedder** page.
-- Crawl is bounded by `KAZMA_KB_MAX_PAGES` (hard cap 1000) to prevent runaway.
+- Crawl admission checks the install and space limits. The journal, Knowledge storage quota and free disk minimum also apply to admin crawls.
 - **Library IDs are slugged automatically** to keep them collection-safe (`"Meta WhatsApp Docs"` → `meta_whatsapp_docs`, at most 48 characters).
 - **Not measured yet:** throughput, search latency and repair cost at 100,000 chunks and more are open work (`docs/plans/KNOWLEDGE_INDUSTRIAL_HARDENING_GOAL.md`, KB-Q01); meaning search's recall and time in one library are measured to 200,000 chunks (see [Meaning search at scale](#meaning-search-at-scale)). Retrieval quality is measured on a small benchmark: see [Retrieval quality](#retrieval-quality).
