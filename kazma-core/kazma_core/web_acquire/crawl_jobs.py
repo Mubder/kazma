@@ -780,7 +780,7 @@ def _save_tail(row, urls):
         row.update(page_capped=True, pages_left=len(urls) + len(queue), remainder=_pack_list([urls, queue, known]))
 
 
-def start(library, seed, policy, *, job_id=None, resume=False, kind=None, after=None):
+def start(library, seed, policy, *, job_id=None, resume=False, kind=None, after=None, hold_generation=None):
     from kazma_core.web_acquire.policy import acquisition_policy
     policy = dict(policy, browser_network=acquisition_policy().browser_network)
     if not isinstance(seed, str) or len(seed) > 8192 or not isinstance(library, str) or len(library) > 200:
@@ -804,6 +804,8 @@ def start(library, seed, policy, *, job_id=None, resume=False, kind=None, after=
         _recover(jobs)
         row = jobs.get(job_id)
         if resume:
+            if hold_generation is not None and (not active or row is None or row.get('generation') != active):
+                raise AcquisitionError(FetchErrorCode.POLICY, 'This library or crawl is no longer available to continue.')
             if after is not None and row is not None:
                 _advance(row, after)
             elif row is None or row['status'] != 'interrupted':
@@ -891,7 +893,13 @@ def start(library, seed, policy, *, job_id=None, resume=False, kind=None, after=
         _ACTIVE.add(token)
     started = False
     try:
-        row = _mutate(change)
+        if hold_generation is None:
+            row = _mutate(change)
+        else:
+            # Same lock order as forget_library. Hold the original active
+            # generation through the queue CAS, including revision retries.
+            with _REGISTRY_LOCK, hold_generation(library) as active:
+                row = _mutate(change)
         started = True
     finally:
         if not started:

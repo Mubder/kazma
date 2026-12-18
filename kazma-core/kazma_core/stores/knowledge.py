@@ -1374,6 +1374,32 @@ class KnowledgeStore:
             ).fetchone()
         return row is not None
 
+    @contextmanager
+    def hold_crawl_generation(self, library_id: str) -> Iterator[str | None]:
+        """Serialize a continuation claim with archive, deletion and recreation.
+
+        Only a local journal claim runs inside this SQLite write reservation.
+        No resolver, fetch, or callback into the library runs under the hold.
+        """
+        with self._lock:
+            conn = self._get_conn()
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                yield self._active_generation(conn, library_id)
+            finally:
+                self._rollback_or_discard(conn)
+
+    @staticmethod
+    def _active_generation(conn: sqlite3.Connection, library_id: str) -> str | None:
+        row = conn.execute(
+            "SELECT created_at FROM knowledge_libraries WHERE id = ? AND archived = 0", (library_id,)
+        ).fetchone()
+        return str(row[0]) if row else None
+
+    def active_crawl_generation(self, library_id: str) -> str | None:
+        with self._lock:
+            return self._active_generation(self._get_conn(), library_id)
+
     def library_generation(self, library_id: str) -> str | None:
         """Which library of this id exists now, whatever its tenant: when it
         was made (its ``created_at``), or None when there is none. A library

@@ -441,3 +441,41 @@ def test_a_redirect_only_batch_consumes_its_identifier(site, monkeypatch):
         third = _complete(client, client.post(path, params={"after": new}))
         assert walked == [DOCS, alias, later]
         assert crawl_jobs.next_pages(third)["after"] > new
+
+
+@pytest.mark.parametrize("at", ["seed", "discovery", "fetch"])
+def test_archive_during_continuation_leaves_work_for_unarchive(site, monkeypatch, at):
+    import asyncio
+
+    store = site["store"]
+    with _client() as client:
+        first = _complete(client, _post(client, 2))
+        path = f"/api/kb/jobs/{first['job_id']}/resume"
+        original = crawl_jobs._CrawlJob.progress
+
+        def progress(job, update):
+            original(job, update)
+            if update.phase == ("discover" if at == "discovery" else "fetch"):
+                assert store.archive_library("docs")
+
+        async def archive(seed):
+            assert await asyncio.to_thread(store.archive_library, "docs")
+
+        with monkeypatch.context() as patch:
+            if at == "seed":
+                patch.setattr(ki, "_admit_public_seed", archive)
+            else:
+                patch.setattr(crawl_jobs._CrawlJob, "progress", progress)
+            response = client.post(path, params={"after": 2})
+            if at == "seed":
+                assert response.status_code == 409
+                assert crawl_jobs.inspect_jobs(first["job_id"]) == first
+            else:
+                paused = _complete(client, response)
+                assert paused["status"] == "interrupted"
+                assert all(p["status"] == "pending" for p in paused["pages"][2:])
+                assert client.post(path).status_code == 409
+            assert len(site["fetched"]) == 2
+        assert store.archive_library("docs", False)
+        resumed = _complete(client, client.post(path, params={"after": 2} if at == "seed" else {}))
+        assert resumed["fetched"] == len(set(site["fetched"])) == 4

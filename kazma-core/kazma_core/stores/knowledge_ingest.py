@@ -1113,6 +1113,14 @@ async def _bfs_discover(
             visited += 1
             await persist([url, depth])  # claim before acquisition; never replay an uncertain effect
             await _safe_progress(on_progress, f"link-walk depth {depth}: {url[:80]}")
+            try:
+                await _check_continuation(saved)
+            except _ContinuationPaused:
+                # No acquisition was dispatched. Restore the saved claim.
+                tiers[rank(url)].appendleft((url, depth))
+                visited -= 1
+                await persist()
+                raise
             result = await _web_fetch_text(url, purpose="kb_discovery", scope_check=checker)
             if not result.ok:
                 await persist()
@@ -1940,8 +1948,15 @@ async def _prepare_ingest_site(library_id, seed_url, *, max_pages=None, job_id=N
     # journal row: a refused seed leaves no job and, its callers creating
     # the library only after this returns, no library.
     await _admit_public_seed(seed_url)
+    continuing = after is not None
+    if resume and job_id and not continuing:
+        previous = await crawl_jobs.call(crawl_jobs.inspect_jobs, job_id, within=await crawl_jobs.call(crawl_jobs.jobs_here))
+        if previous is None:
+            raise AcquisitionError(FetchErrorCode.POLICY, 'Unknown crawl job.')
+        continuing = 'continued_after' in previous
     job = await crawl_jobs.call(crawl_jobs.start, library_id, seed_url, snapshot, job_id=job_id,
-        resume=resume, after=after, on_cancel=lambda created: created.finish('interrupted'))
+        resume=resume, after=after, hold_generation=store.hold_crawl_generation if continuing else None,
+        on_cancel=lambda created: created.finish('interrupted'))
     return job, policy, respect, page_cap
 
 
@@ -2258,7 +2273,20 @@ class _RetryBudget:
         self.left = max(0, _PAGE_RETRY_BUDGET - self.used)
 
 
-async def _fetch_with_retries(url: str, checker: Any, job_policy: Any, budget: _RetryBudget):
+class _ContinuationPaused(Exception):
+    """The library is no longer the active generation this batch belongs to."""
+
+
+async def _check_continuation(saved):
+    if saved and 'continued_after' in saved:
+        def active():
+            return _knowledge_store().active_crawl_generation(saved['library_id'])
+
+        if not saved.get('generation') or await asyncio.to_thread(active) != saved['generation']:
+            raise _ContinuationPaused
+
+
+async def _fetch_with_retries(url: str, checker: Any, job_policy: Any, budget: _RetryBudget, *, saved=None):
     """Fetch one crawl page, trying a hiccup again inside the crawl.
 
     A dropped connection, a server's "try later", a DNS answer that came back
@@ -2269,6 +2297,7 @@ async def _fetch_with_retries(url: str, checker: Any, job_policy: Any, budget: _
     """
     attempt = 0
     while True:
+        await _check_continuation(saved)
         with crawl_policy(job=job_policy):
             text, status, reason = await _extract_page(url, scope_check=checker)
         fetch = _PAGE_FETCH.get()
@@ -2338,6 +2367,8 @@ async def ingest_site(
             try:
                 with policy_scope(policy), crawl_policy(respect=respect):
                     update = await anext(iterator)
+            except _ContinuationPaused:
+                update = ProgressUpdate(phase="interrupted", interrupted_by="library_inactive")
             except StopAsyncIteration:
                 break
             finally:
@@ -2652,6 +2683,7 @@ async def _ingest_site_impl(
     fetch_scope = "domain" if scope_mode == "exact" else scope_mode
     checker = lambda target: _in_scope(seed_url, target, fetch_scope)
     async def discover_or_resume():
+        await _check_continuation(saved)
         if saved['discovered']:
             return [page['url'] for page in saved['pages']]
         return await kb_discover_pages(seed_url, mode=scope_mode, on_progress=_on_discovery_progress)
@@ -2676,6 +2708,8 @@ async def _ingest_site_impl(
             msg = progress_q.get_nowait()
             yield ProgressUpdate(phase="discover", started_at=started, message=f"discovery: {msg}")
         pages = await disco_task
+    except _ContinuationPaused:
+        raise
     except Exception as exc:
         disco_task.cancel()
         yield ProgressUpdate(phase="error", message=f"discovery failed: {exc}", started_at=started)
@@ -2744,6 +2778,7 @@ async def _ingest_site_impl(
             # A deleted library stops its crawl before the next fetch: no
             # more egress, allowance or writes for it (KB-E02); nor for one
             # made again under its id since.
+            await _check_continuation(saved)
             if not await call(_still_the_library, store, library_id, generation):
                 stopped = "the library was deleted; the crawl stopped"
                 break
@@ -2766,7 +2801,7 @@ async def _ingest_site_impl(
                 started_at=started,
             )
             try:
-                async for event, text, status, reason in _fetch_with_retries(url, checker, job_policy, budget):
+                async for event, text, status, reason in _fetch_with_retries(url, checker, job_policy, budget, saved=saved):
                     if event == "retry":
                         # Spent before the wait: a stop during it keeps it spent.
                         await call(checkpoint.update, lambda row, used=budget.used: row.update(retries_used=used))
@@ -2863,6 +2898,12 @@ async def _ingest_site_impl(
                 result.pages_fetched += 1
                 await call(checkpoint.end_page, url, new=new, skipped=unchanged_chunks, unchanged=unchanged,
                            digest=digest or _text_digest(text), stored_as=identity, streak=streak.counts)
+            except _ContinuationPaused:
+                def release(row):
+                    page = next(p for p in row['pages'] if p['url'] == url)
+                    page.update(status="pending", receipt=None)
+                await call(checkpoint.update, release)
+                raise
             except KnowledgeLibraryGone:
                 failed += 1
                 result.failed_urls.append(url)
