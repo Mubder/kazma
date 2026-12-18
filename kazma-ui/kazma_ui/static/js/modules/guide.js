@@ -22,7 +22,10 @@
 // The question is kept only until it is answered: an answer empties the
 // box of the words it answered (a draft typed since stays, the Guide
 // re-review, N6), a refused key and closing the panel empty it (a refused
-// key stayed in the store, the review, L3). A Test's rows name their chat
+// key stayed in the store, the review, L3). A refused key leaves the box
+// even when a newer reply is the one shown, and a draft that holds none of
+// it -- typed in its place -- stays, as does a panel closed and opened
+// again meanwhile (re-review 2, D3 and N6). A Test's rows name their chat
 // app and the time it ran. Check again and a Test share one generation:
 // the newer one's result -- its rows, its failure -- is what shows; an
 // older one's success or failure that arrives late is dropped, and Check
@@ -33,6 +36,18 @@
 // ═══════════════════════════════════════════════════════════════════
 
 const QUESTION_MAX = 1000;
+/** A run of this many characters of a refused question, still in the box, is the refused key. */
+const KEPT_SPAN = 8;
+
+/** Whether *text* still holds part of *sent*: any KEPT_SPAN characters of
+ *  it in a row (all of it, when shorter). */
+function holdsPartOf(text, sent) {
+    const span = Math.min(KEPT_SPAN, sent.length);
+    for (let i = 0; i + span <= sent.length; i++) {
+        if (span && String(text || '').includes(sent.slice(i, i + span))) return true;
+    }
+    return false;
+}
 
 /** True when the viewer may use the admin's routes (the page's answer). */
 function adminHere() {
@@ -78,9 +93,12 @@ export function guideStore() {
         _epoch: 0,
         _results: 0,
         _rereading: false,
+        // Each opening and closing: a late reply never touches another opening's box.
+        _opening: 0,
 
         open() {
             // Each opening starts at the menu, with an empty question.
+            this._opening++;
             this.showMenu();
             this.question = '';
             this.shown = true;
@@ -93,6 +111,7 @@ export function guideStore() {
         },
         close() {
             // Nothing asked stays behind a closed panel.
+            this._opening++;
             this.shown = false;
             this.question = '';
             this.showMenu();
@@ -146,15 +165,22 @@ export function guideStore() {
             const typed = String(this.question || '');
             const question = typed.trim().slice(0, QUESTION_MAX);
             if (!question || this.asking) return;
-            const shown = await this._send({ question });
-            // Answered: the words it answered go, a draft typed since stays.
-            // A refused key goes whatever was added to it. A failed request
-            // keeps the words, to ask again, until the panel closes.
-            if (shown && this.reply) {
-                const refusedKey = this.reply.kind === 'guard' && this.reply.reason === 'secret';
-                if (refusedKey || this.question === typed) this.question = '';
-                this._answered();
+            const opening = this._opening;
+            const sent = await this._send({ question });
+            // The panel was closed (and perhaps opened again) meanwhile: its box is not this question's.
+            if (opening !== this._opening) return;
+            const reply = sent.reply;
+            if (reply && reply.kind === 'guard' && reply.reason === 'secret') {
+                // A refused key goes whatever was added to it, and also when
+                // a newer reply (a topic opened meanwhile) is the one shown;
+                // a draft typed in its place, holding none of it, stays.
+                if (holdsPartOf(this.question, question)) this.question = '';
+            } else if (sent.shown && this.question === typed) {
+                // Answered: the words it answered go, a draft typed since stays.
+                this.question = '';
             }
+            // A failed request keeps the words, to ask again, until the panel closes.
+            if (sent.shown && reply) this._answered();
         },
         _answered() {
             const panel = typeof document !== 'undefined' ? document.getElementById('guide-panel') : null;
@@ -164,22 +190,23 @@ export function guideStore() {
             if (!id) return;
             await this._send({ topic: String(id) });
         },
-        /** Post *body* and show its reply; whether it was shown (a newer
-         *  request's reply wins, and a failure shows nothing). */
+        /** Post *body* and show its reply: `{ shown, reply }` -- the reply
+         *  that came (null when the request failed), and whether it is the
+         *  one shown (a newer request's reply wins, a failure shows nothing). */
         async _send(body) {
             const epoch = ++this._epoch;
             this.asking = true;
             this.failed = false;
             try {
                 const reply = await postJson('/api/guide/ask', body);
-                if (epoch !== this._epoch) return false;
+                if (epoch !== this._epoch) return { shown: false, reply };
                 this.reply = reply;
                 this._results++;
                 this.testRows = [];
-                return true;
+                return { shown: true, reply };
             } catch (e) {
                 if (epoch === this._epoch) this.failed = true;
-                return false;
+                return { shown: false, reply: null };
             } finally {
                 if (epoch === this._epoch) this.asking = false;
             }
@@ -268,9 +295,10 @@ export function guideStore() {
             return { check: String((action && action.test) || 'test') + '_test', code: 'DIAGNOSIS_INCONCLUSIVE',
                 status: 'inconclusive', text: words, detail: '', ...label };
         },
-        /** When a Test's row was read, in the page's clock. */
+        /** When a Test's row was read, in the page's clock and language (window.KazmaFormat). */
         timeOf(at) {
-            return at ? new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+            const format = window.KazmaFormat;
+            return at && format && typeof format.time === 'function' ? format.time(at) : '';
         },
 
         // ── what the template reads ─────────────────────────────────────

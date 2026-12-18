@@ -22,6 +22,9 @@
  *   success or failure -- never replaces a newer one or reaches another
  *   topic; a menu that said typed questions are not understood is read
  *   again on each opening (N5, N6, N7).
+ * - The re-review (round 3): a refused key leaves the box even when a topic
+ *   opened meanwhile is the reply shown, and a draft typed in its place --
+ *   or a panel opened again -- keeps its words (D3, N6).
  *
  * Run: node tests/js/test_guide_panel.js
  */
@@ -356,6 +359,46 @@ async function main() {
     t.open();
     await new Promise((r) => setTimeout(r, 0));
     ok("a failed read again keeps the menu", t.menu.reason === "memory_off" && !t.failed);
+  }
+
+  // ── the Guide re-review 2 (2026-12-18): each failed at a9db56ac4 but the controls ──
+  {
+    // D3, N6 (panel_delta.cjs): a submitted key, a topic opened or a draft typed meanwhile, then the refusal.
+    const SECRET = "sk-" + "Q".repeat(35);
+    const DRAFT = "How do I change the model?";
+    const scenario = async ({ replace = "", pick = false, reopen = false } = {}) => {
+      const s = guideStore();
+      s.menu = { kind: "menu", reason: "", menu: [{ topics: [{ id: "memory.forget" }] }] };
+      s.open();
+      const hold = deferred();
+      const realFetch = global.fetch;
+      global.fetch = () => hold.promise;
+      s.question = SECRET;
+      const asking = s.ask();
+      if (replace) s.question = replace;
+      if (pick) {
+        global.fetch = () => Promise.resolve(okAnswer({ kind: "answer", topic: "memory.forget", results: [] }));
+        await s.openTopic("memory.forget");
+      }
+      if (reopen) { s.close(); s.open(); s.question = DRAFT; }
+      hold.resolve(okAnswer({ kind: "guard", reason: "secret", language: "en", lines: ["..."] }));
+      await asking;
+      global.fetch = realFetch;
+      return s;
+    };
+    let s = await scenario();
+    ok("control: a refused key leaves the box", s.question === "" && s.reply.reason === "secret", s.question);
+    s = await scenario({ pick: true });
+    ok("a refusal overtaken by a topic still takes the key out of the box",
+       s.question === "" && s.reply.topic === "memory.forget", JSON.stringify({ q: s.question, reply: s.reply }));
+    s = await scenario({ replace: DRAFT });
+    ok("a draft typed in the key's place stays", s.question === DRAFT, s.question);
+    s = await scenario({ replace: SECRET + " and more" });
+    ok("control: the key with words added still goes", s.question === "", s.question);
+    s = await scenario({ replace: SECRET.slice(0, 20) });
+    ok("part of the key still goes", s.question === "", s.question);
+    s = await scenario({ reopen: true });
+    ok("a panel opened again meanwhile keeps its own draft", s.question === DRAFT && s.reply === null, s.question);
   }
 
   // ── the template and the entry point ────────────────────────────────
