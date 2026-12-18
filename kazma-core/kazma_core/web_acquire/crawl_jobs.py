@@ -37,6 +37,8 @@ when the settings store is a Postgres database several installs share.
 """
 from __future__ import annotations
 
+import base64
+import zlib
 import copy
 import asyncio
 import hashlib
@@ -83,7 +85,7 @@ _LEASE_S = 300.0
 _FENCE = 1 << 20
 #: Knowledge Library crawl kinds (one at a time per library).
 _KB_KINDS = frozenset({'site', 'refresh'})
-#: The most pages one crawl's frontier holds.
+#: The original research frontier bound. Knowledge is budgeted in bytes.
 FRONTIER_MAX = 1000
 current_crawl = ContextVar('current_acquisition_crawl', default=None)
 _TERMINAL = {'completed', 'partial', 'failed', 'interrupted'}
@@ -197,6 +199,73 @@ def _encoded(row) -> int:
     return len(json.dumps(row, ensure_ascii=True))
 
 
+def _pack_list(items):
+    # Only typed lists of URLs / queue nodes, or pages already checked for
+    # credential fields. Bound BOTH stored bytes and bytes after inflation.
+    raw = json.dumps(items, ensure_ascii=True).encode('ascii')
+    return [len(raw), base64.b64encode(zlib.compress(raw, 1)).decode('ascii')]
+
+
+def _unpack_list(block):
+    try:
+        length, encoded = block
+        if type(length) is not int or not 0 < length <= _MAX_JOB_BYTES:
+            raise ValueError
+        reader = zlib.decompressobj()
+        raw = reader.decompress(base64.b64decode(encoded, validate=True), length + 1)
+        if len(raw) != length or not reader.eof or reader.unused_data:
+            raise ValueError
+        items = json.loads(raw)
+        if not isinstance(items, list):
+            raise ValueError
+        return items
+    except (TypeError, ValueError, zlib.error, RecursionError) as exc:
+        raise _storage_error() from exc
+
+
+def _expand(row):
+    '''Restore the logical job for readers, recovery and registry changes.'''
+    if not isinstance(row, dict):
+        return row
+    if 'page_blocks' in row:
+        blocks = row.pop('page_blocks')
+        if not isinstance(blocks, list) or len(blocks) != 2 or not isinstance(row.get('pages'), list):
+            raise _storage_error()
+        row['pages'] = _unpack_list(blocks[0]) + row['pages'] + _unpack_list(blocks[1])
+    if 'walk_lists' in row:
+        lists = _unpack_list(row.pop('walk_lists'))
+        if len(lists) != 4 or not isinstance(row.get('discovery'), dict):
+            raise _storage_error()
+        row['discovery'].update(zip(('known', 'queue', 'ordered', 'extra'), lists, strict=True))
+    return row
+
+
+def _window(row, url):
+    '''Keep the current pages and last receipt visible on the hot write path.
+
+    Crawl work is sequential. Rotate only when the next claim is outside
+    this window. Every CAS still fences the entire frontier and its lease.
+    '''
+    pages = row['pages']
+    if any(page['url'] == url for page in pages):
+        if 'page_blocks' in row or len(pages) <= 128:
+            return
+    else:
+        _expand(row)
+        if not _valid_row(row):
+            raise _storage_error()
+        pages = row['pages']
+    index = next(n for n, page in enumerate(pages) if page['url'] == url)
+    lo, hi = max(0, index - 1), index + 64
+    # Skip packing for out-of-order claims that would hide the last receipt.
+    cold = pages[:lo] + pages[hi:]
+    if any(p.get('receipt') or p['status'] == 'running' for p in cold):
+        return
+    refuse_vaulted([(_job_key(row['job_id']), {'pages': cold}, _CATEGORY)])
+    row['page_blocks'] = [_pack_list(pages[:lo]), _pack_list(pages[hi:])]
+    row['pages'] = pages[lo:hi]
+
+
 def _read_all(store):
     """Every job row (all installs) with its revision, the admission
     revision, and the old single-value registry when it is still there."""
@@ -218,7 +287,7 @@ def _read_all(store):
         elif isinstance(value, dict) and value.get('evicted'):
             continue  # removed: its keys are deleted after the commit
         else:
-            if not _valid_row(value):
+            if not _valid_row(_expand(value)):
                 raise _storage_error()
             rows[key] = value
     jobs = {row['job_id']: (row, revs.get(key, 0)) for key, row in rows.items()}
@@ -305,12 +374,13 @@ def _valid_row(row):
     if row['owner'] is not None and not isinstance(row['owner'], (list, dict)):
         return False
     pages = row['pages']
-    if (not isinstance(pages, list) or len(pages) > 1000 or not isinstance(row['policy'], dict)
+    if (not isinstance(pages, list) or len(pages) > (_MAX_JOB_BYTES // 32 if row.get('kind', 'site') in _KB_KINDS else FRONTIER_MAX) or not isinstance(row['policy'], dict)
             or not isinstance(row['progress'], dict) or not isinstance(row['claim'], str) or len(row['claim']) != 32):
         return False
     if any(type(row[key]) is not int or row[key] < 0 for key in ('fetched', 'failed', 'ingested', 'skipped', 'pages_unchanged')):
         return False
-    if row.get('discovery') is not None and not _valid_discovery(row['discovery']):
+    if ('walk_lists' not in row and row.get('discovery') is not None
+            and not _valid_discovery(row['discovery'])):
         return False
     if not _valid_optional_fields(row):
         return False
@@ -377,14 +447,14 @@ def _valid_discovery(state):
     if type(state.get('limited')) is not bool:
         return False
     if state['stage'] == 'bfs' and (not {'queue', 'known', 'ordered', 'extra', 'ambiguous', 'inflight', 'visited'} <= state.keys()
-            or type(state['visited']) is not int or not 0 <= state['visited'] <= 4000):
+            or type(state['visited']) is not int or not 0 <= state['visited'] <= _MAX_JOB_BYTES // 8):
         return False
     for key in ('known', 'ordered', 'extra', 'ambiguous'):
         values = state.get(key, [])
-        if not isinstance(values, list) or len(values) > 4000 or any(not isinstance(url, str) or len(url) > 8192 for url in values):
+        if not isinstance(values, list) or len(values) > _MAX_JOB_BYTES // 8 or any(not isinstance(url, str) or len(url) > 8192 for url in values):
             return False
     queue = state.get('queue', [])
-    if not isinstance(queue, list) or len(queue) > 4000:
+    if not isinstance(queue, list) or len(queue) > _MAX_JOB_BYTES // 8:
         return False
     nodes = queue + ([state['inflight']] if state.get('inflight') is not None else [])
     return all(isinstance(node, list) and len(node) == 2 and isinstance(node[0], str) and len(node[0]) <= 8192
@@ -407,6 +477,10 @@ def _settle_discovery_unknown(row):
 
 def _check_job_bytes(row) -> int:
     size = _encoded(row)
+    for block in row.get('page_blocks', []) + ([row['walk_lists']] if 'walk_lists' in row else []):
+        if not isinstance(block, list) or len(block) != 2 or type(block[0]) is not int or block[0] < 0:
+            raise _storage_error()
+        size += block[0]
     if size > _MAX_JOB_BYTES:
         raise AcquisitionError(FetchErrorCode.LIMIT, f'Durable crawl job reached its {_MAX_JOB_BYTES // 1024**2}MiB budget; no further work was dispatched.')
     return size
@@ -473,18 +547,20 @@ def _forget_job_keys(store, job_id):
     store.delete(_job_key(job_id))
 
 
-def _read_job(store, job_id):
+def _read_job(store, job_id, *, hot=False):
     snap = store.snapshot(_job_key(job_id))
     row = snap.get(_job_key(job_id))
     revision = snap.get(_rev_key(job_id), 0)
     if isinstance(row, dict) and row.get('evicted'):
         row = None
+    if not hot:
+        _expand(row)
     if row is not None and (not _valid_row(row) or type(revision) is not int):
         raise _storage_error()
     return row, revision
 
 
-def _mutate_job(job_id, change):
+def _mutate_job(job_id, change, *, hot=False):
     """Change ONE job under its own revision: bytes written stay those of
     this job, whatever the other jobs hold (KB-E04)."""
     lock = _job_lock(job_id)
@@ -494,7 +570,7 @@ def _mutate_job(job_id, change):
         for attempt in range(8):
             if attempt:
                 _retry_pause(attempt)
-            row, revision = _read_job(store, job_id)
+            row, revision = _read_job(store, job_id, hot=hot)
             answer = change(row)
             if row is None:
                 return copy.deepcopy(answer)
@@ -763,7 +839,7 @@ class _CrawlJob:
             raise AcquisitionError(FetchErrorCode.POLICY, 'Crawl ownership changed; further work was refused.')
         return row
 
-    def update(self, change):
+    def update(self, change, *, hot=False):
         def apply(row):
             if row is None or row['claim'] != self.token or row['status'] != 'running':
                 raise AcquisitionError(FetchErrorCode.POLICY, 'Crawl ownership ended; further work was refused.')
@@ -773,17 +849,20 @@ class _CrawlJob:
             if isinstance(row.get('owner'), dict):
                 row['owner']['lease_until'] = now + _LEASE_S  # every write renews the lease
             return answer
-        return _mutate_job(self.job_id, apply)
+        return _mutate_job(self.job_id, apply, hot=hot)
 
     def frontier(self, urls):
         urls = list(dict.fromkeys(urls))
-        if len(urls) > FRONTIER_MAX or any(not isinstance(url, str) or len(url) > 8192 for url in urls):
-            raise AcquisitionError(FetchErrorCode.LIMIT, f'Durable crawl frontier exceeds {FRONTIER_MAX} URLs or its URL budget.')
-        # Bounded at admission (KB-E04): the frontier with a full receipt per
-        # page must fit the job's budget, or nothing is fetched.
-        if sum(len(url) for url in urls) + len(urls) * _PAGE_BUDGET_BYTES > _MAX_JOB_BYTES - 64 * 1024:
-            raise AcquisitionError(FetchErrorCode.LIMIT, 'Durable crawl frontier exceeds the job budget; crawl fewer pages.')
+        if any(not isinstance(url, str) or len(url) > 8192 for url in urls):
+            raise AcquisitionError(FetchErrorCode.LIMIT, 'Durable crawl frontier exceeds its URL budget.')
         def change(row):
+            kb = row.get('kind', 'site') in _KB_KINDS
+            # Knowledge retains only the latest receipt. Reserve room for
+            # outcomes and refuse oversized frontiers before the first claim.
+            allowance = 256 if kb else _PAGE_BUDGET_BYTES
+            if ((not kb and len(urls) > FRONTIER_MAX)
+                    or _encoded(urls) + len(urls) * allowance > _MAX_JOB_BYTES - 64 * 1024):
+                raise AcquisitionError(FetchErrorCode.LIMIT, 'Durable crawl frontier exceeds the job budget; crawl fewer pages.')
             if row['discovered']:
                 raise AcquisitionError(FetchErrorCode.POLICY, 'Persisted crawl frontier is immutable.')
             row.update(pages=[{'url': url, 'status': 'pending', 'receipt': None} for url in urls], discovered=True)
@@ -804,17 +883,25 @@ class _CrawlJob:
         def change(row):
             if row['discovered']:
                 raise AcquisitionError(FetchErrorCode.POLICY, 'Completed discovery cannot be replaced.')
-            row['discovery'] = copy.deepcopy(state)
-        self.update(change)
+            row.pop('walk_lists', None)
+            if state['stage'] == 'bfs' and len(state['known']) > 128:
+                rest = dict(state)
+                row['walk_lists'] = _pack_list([rest.pop(k) for k in ('known', 'queue', 'ordered', 'extra')])
+                row['discovery'] = rest
+            else:
+                row['discovery'] = copy.deepcopy(state)
+        self.update(change, hot=True)
 
     def begin_page(self, url):
         def change(row):
+            if row.get('kind', 'site') in _KB_KINDS:
+                _window(row, url)
             page = next(page for page in row['pages'] if page['url'] == url)
             if page['status'] != 'pending':
                 return False
             page['status'] = 'running'
             return True
-        return self.update(change)
+        return self.update(change, hot=True)
 
     def receipt(self, result, *, url=None):
         data = result.evidence()
@@ -842,7 +929,7 @@ class _CrawlJob:
                     for other in row['pages']:
                         if other is not page and other.get('receipt') is not None:
                             other['receipt'] = None
-        self.update(change)
+        self.update(change, hot=True)
 
     def end_page(self, url, *, error='', new=0, skipped=0, unchanged=False, excluded=False, reason='',
                  removed=False, digest='', stored_as='', streak=None):
@@ -887,13 +974,13 @@ class _CrawlJob:
             row['ingested'] += new
             row['skipped'] += skipped
             row['pages_unchanged'] += int(unchanged)
-        self.update(change)
+        self.update(change, hot=True)
 
     def progress(self, update):
         data = asdict(update)
         data['errors'] = data['errors'][-5:]
         data['message'] = data['message'][:2000]
-        self.update(lambda row: row.update(progress=data))
+        self.update(lambda row: row.update(progress=data), hot=True)
 
     def finish(self, status, *, interrupted_by=None, failure=''):
         """End the job with *status*.
@@ -982,7 +1069,7 @@ def _process_is_ending():
     return is_shutting_down()
 
 
-#: Pages a report lists, newest last: a crawl holds at most 1,000.
+#: Pages a report lists, newest last.
 _REPORT_PAGES = 1000
 
 

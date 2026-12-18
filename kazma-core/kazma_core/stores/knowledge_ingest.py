@@ -1035,7 +1035,7 @@ async def _bfs_discover(
     max_depth = saved['policy'].get('max_depth', _kb_max_depth()) if saved else _kb_max_depth()
     seed = _canonical_page_url(seed)
     queue: deque[tuple[str, int]] = deque([(seed, 0)])
-    queued = {seed}
+    queued = dict.fromkeys([seed])
     ordered: list[str] = []
     visited = 0
     work_cap = max_pages * 4
@@ -1043,12 +1043,12 @@ async def _bfs_discover(
     state = saved.get('discovery') if saved else None
     if state is not None:
         queue = deque((url, depth) for url, depth in state['queue'])
-        queued, ordered = set(state['known']), list(state['ordered'])
+        queued, ordered = dict.fromkeys(state['known']), list(state['ordered'])
         visited, limited = state['visited'], state['limited']
     async def persist(inflight=None):
         if checkpoint is not None:
             await crawl_jobs.call(checkpoint.discovery, dict(stage='bfs', queue=[list(node) for node in queue],
-                known=sorted(queued), ordered=ordered, extra=(state or {}).get('extra', []),
+                known=list(queued), ordered=ordered, extra=(state or {}).get('extra', []),
                 ambiguous=(state or {}).get('ambiguous', []), inflight=inflight, visited=visited, limited=limited))
     checker = lambda target: _in_scope(seed, target, scope_mode)
     # A page's query-string addresses are walked a few at a time at most: a
@@ -1085,7 +1085,7 @@ async def _bfs_discover(
                 if len(queued) >= work_cap:
                     limited = True
                     break
-                queued.add(key)
+                queued[key] = None
                 queue.append((key, depth + 1))
             await persist()
     if limited or queue:
