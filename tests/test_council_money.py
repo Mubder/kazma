@@ -34,6 +34,7 @@ HTTP transport: no provider is called.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -365,6 +366,19 @@ _NEVER_CONNECTED = [httpx.ConnectError("[WinError 10061] connection refused"),
                     httpx.ConnectTimeout("connect timed out"), httpx.PoolTimeout("no free connection")]
 
 
+def _after_the_opening_waits() -> tuple[asyncio.Event, Callable[[str], Awaitable[None]]]:
+    """A ``before`` for ``real_client``: every call after the opening waits
+    for the event, so the instant stand-ins never run the council past its
+    opening before the test has read it (``paused_after_opening``)."""
+    stopped = asyncio.Event()
+
+    async def before(kind: str) -> None:
+        if kind != "opening":
+            await stopped.wait()
+
+    return stopped, before
+
+
 def _first_post_fails(monkeypatch, first: BaseException) -> tuple[dict, list]:
     world = make_world(monkeypatch, 2)
     http_log: list = []
@@ -372,10 +386,11 @@ def _first_post_fails(monkeypatch, first: BaseException) -> tuple[dict, list]:
     def answer(call_no, cap, kind, round_no):
         return default_answer("m", kind, round_no), "stop", {"prompt_tokens": 400, "completion_tokens": 300}
 
+    stopped, before = _after_the_opening_waits()
     # A direct client (no gateway): each model's first post fails.
     monkeypatch.setattr(world, "get_client_by_provider",
                         lambda provider, model=None: real_client(provider, str(model), http_log, answer=answer,
-                                                                 first_post=first))
+                                                                 first_post=first, before=before))
 
     async def go():
         cid = await engine.start(subject=SUBJECT, seats=seats_of(world, 2), max_rounds=3, cap_usd=2.0)
@@ -385,6 +400,7 @@ def _first_post_fails(monkeypatch, first: BaseException) -> tuple[dict, list]:
                 break
             await asyncio.sleep(0.01)
         await engine.stop(cid)
+        stopped.set()
         return await wait_for(cid, ("paused",))
 
     return _run(go()), http_log
@@ -424,9 +440,10 @@ def test_a_gateway_send_that_never_connected_goes_direct_once_and_is_counted_onc
     monkeypatch.setattr(gateway, "resolve_generic_egress",
                         lambda base, key: ("http://127.0.0.1:4000/v1", "demo-gateway-key", True))
     monkeypatch.setattr(gateway, "get_litellm_gateway", lambda: SimpleNamespace(fallback_direct=True))
+    stopped, before = _after_the_opening_waits()
     monkeypatch.setattr(world, "get_client_by_provider",
                         lambda provider, model=None: real_client(provider, str(model), http_log, answer=answer,
-                                                                 first_post=first))
+                                                                 first_post=first, before=before))
 
     async def go():
         cid = await engine.start(subject=SUBJECT, seats=seats_of(world, 2), max_rounds=3, cap_usd=2.0)
@@ -436,6 +453,7 @@ def test_a_gateway_send_that_never_connected_goes_direct_once_and_is_counted_onc
                 break
             await asyncio.sleep(0.01)
         await engine.stop(cid)
+        stopped.set()
         return await wait_for(cid, ("paused",))
 
     state = _run(go())

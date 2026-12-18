@@ -172,15 +172,20 @@ def seats_of(world: World, n: int | None = None) -> list[dict[str, str]]:
 
 
 async def wait_for(council_id: str, statuses: tuple[str, ...], *, timeout: float = 20.0) -> dict[str, Any]:
-    """Wait until the council is in one of *statuses* and its driver let go."""
+    """Wait until the council is in one of *statuses* and its driver let go.
+
+    Only rows read after the driver was seen gone count: rows read while it
+    ran can be from before its last write, however late the read returns
+    (a slow runner; ``tests/test_council_slow_reads.py``)."""
     from kazma_core.council import engine, store
     from kazma_core.spaces.scope import require_scope
 
     s = require_scope()
     end = time.monotonic() + timeout
     while time.monotonic() < end:
+        let_go = not engine.running(council_id)
         state = await asyncio.to_thread(store.load_state, s.space_id, s.asker, council_id)
-        if state is not None and state["council"]["status"] in statuses and not engine.running(council_id):
+        if let_go and state is not None and state["council"]["status"] in statuses:
             return state
         await asyncio.sleep(0.02)
     state = await asyncio.to_thread(store.load_state, s.space_id, s.asker, council_id)

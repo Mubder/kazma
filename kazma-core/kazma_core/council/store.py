@@ -372,6 +372,21 @@ def _ours(token: str) -> bool:
         return bool(token) and token in _held
 
 
+def _alive_now() -> frozenset[str]:
+    """The tokens live drivers hold now: a read takes them before its rows
+    (:func:`_dead`)."""
+    with _held_lock:
+        return frozenset(_held)
+
+
+def _dead(token: str, alive_at_read: frozenset[str]) -> bool:
+    """*token* is a dead driver's, as a read judges it: held neither when the
+    read began (*alive_at_read*) nor now. A driver that ends while its rows
+    are read left them as it ended, never as a dead driver's: its last
+    write was read, or rings for the next read (``council.live``)."""
+    return bool(token) and token not in alive_at_read and not _ours(token)
+
+
 def _bump(conn: sqlite3.Connection, council_id: str) -> int:
     """Raise the council's ``rev`` and return it; the caller stamps the rows
     it writes in the same transaction with it."""
@@ -429,14 +444,15 @@ def _let_go_of(held: float, released: float) -> float:
     return 0.0 if left < USD_EPSILON else round(left, 12)
 
 
-def _as_read(state: dict[str, Any]) -> dict[str, Any]:
+def _as_read(state: dict[str, Any], alive_at_read: frozenset[str]) -> dict[str, Any]:
     """A council whose driver died with its process, as the page and the
     supervisor read it: paused by the restart, its writing turn cut and
     counted at its worst case, exactly as the next write will count it
-    (:func:`settle_orphans`, :func:`_count`). Writes nothing."""
+    (:func:`settle_orphans`, :func:`_count`). Writes nothing. A driver that
+    ended while the rows were read is no dead one (:func:`_dead`)."""
     council = state["council"]
     token = str(council.get("driver") or "")
-    if token and not _ours(token):
+    if _dead(token, alive_at_read):
         council["orphaned"] = True
         if council["status"] in LIVE:
             council["status"] = "paused"
@@ -475,6 +491,7 @@ def load_state(tenant: str, asker: str, council_id: str, *, after: int = 0) -> d
     """The council with its seats, points and positions, and its messages
     with ``rev`` above *after* (all of them for 0); None for a council that
     is not this person's in this space, exactly as for an unknown one."""
+    alive = _alive_now()
     with _connection() as conn:
         council = conn.execute(
             f"SELECT *, {_CLOSE_USED_USD} AS close_used_usd, {_CLOSE_USED_TOKENS} AS close_used_tokens "  # nosec B608 - fixed subqueries
@@ -492,7 +509,7 @@ def load_state(tenant: str, asker: str, council_id: str, *, after: int = 0) -> d
             "positions": _rows(conn, "SELECT * FROM council_positions WHERE council_id = ? ORDER BY id",
                                (council_id,)),
         }
-    state = _as_read(state)
+    state = _as_read(state, alive)
     c = state["council"]
     # What is still kept back for the closing (SHARE_LEFT_*), as read.
     c["share_left_usd"] = max(0.0, float(c["close_reserve_usd"]) - float(c.pop("close_used_usd") or 0.0))
@@ -503,6 +520,7 @@ def load_state(tenant: str, asker: str, council_id: str, *, after: int = 0) -> d
 def list_councils(tenant: str, asker: str) -> list[dict[str, Any]]:
     """This person's councils in this space, newest first, with their seats'
     letters and names (no messages)."""
+    alive = _alive_now()
     with _connection() as conn:
         councils = _rows(conn, "SELECT id, title, subject, language, status, pause_reason, stop_reason, "
                                "round, cap_usd, spent_usd, spent_tokens, reserved_usd, reserved_tokens, unpriced, "
@@ -526,7 +544,7 @@ def list_councils(tenant: str, asker: str) -> list[dict[str, Any]]:
     for c in councils:
         token = str(c.pop("driver", "") or "")
         held_usd, held_tokens = float(c.pop("reserved_usd") or 0.0), int(c.pop("reserved_tokens") or 0)
-        if token and not _ours(token):
+        if _dead(token, alive):
             # Read as the next write settles it (:func:`_as_read`): what its
             # dead driver held is counted at its worst case.
             if c["status"] in LIVE:
@@ -1169,6 +1187,7 @@ def runs_for_supervision(now: float, window_s: float) -> list[dict[str, Any]]:
     path = _db_path()
     if not os.path.exists(path):
         return []
+    alive = _alive_now()
     conn = connect_read_only(path, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     try:
@@ -1187,6 +1206,6 @@ def runs_for_supervision(now: float, window_s: float) -> list[dict[str, Any]]:
     for r in rows:
         row = dict(r)
         token = str(row.get("driver") or "")
-        row["orphaned"] = bool(token) and not _ours(token)
+        row["orphaned"] = _dead(token, alive)
         out.append(row)
     return out

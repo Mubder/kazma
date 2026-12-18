@@ -214,13 +214,15 @@ class _Held:
     #: (not only an admin or ``kazma doctor`` asking whether they can be read).
     needed: bool = False
     reading: threading.Event | None = None
-    #: The thread reading them, kept so it can be waited for (:func:`drain`).
-    thread: threading.Thread | None = None
 
 
 _lock = threading.Lock()
 _held: dict[str, _Held] = {}
 _waiting = threading.BoundedSemaphore(_MAX_WAITING)
+#: Every read still running, kept apart from what is known of its team: a
+#: team forgotten while it is read (:func:`_forget_keys`) still has its read
+#: waited for (:func:`drain`).
+_reads: set[threading.Thread] = set()
 
 
 def _forget_keys(*, but: str = "") -> None:
@@ -308,6 +310,7 @@ def _read(cfg: AccessConfig) -> None:
         with _lock:
             held = _held.setdefault(cfg.team, _Held())
             waiting, held.reading = held.reading, None
+            _reads.discard(threading.current_thread())
         if waiting is not None:
             waiting.set()
 
@@ -327,10 +330,12 @@ def _begin_read(cfg: AccessConfig, held: _Held) -> None:
     time. :data:`_lock` is held."""
     held.tried_at = time.monotonic()
     held.reading = threading.Event()
+    thread = threading.Thread(target=_read, args=(cfg,), name="kazma-access-keys", daemon=True)
+    _reads.add(thread)
     try:
-        held.thread = threading.Thread(target=_read, args=(cfg,), name="kazma-access-keys", daemon=True)
-        held.thread.start()
+        thread.start()
     except RuntimeError:  # no thread to be had: as a read that failed
+        _reads.discard(thread)
         logger.warning("[access] Cloudflare's keys could not be read: no thread", exc_info=True)
         held.problem, held.reading = "no thread", None
 
@@ -379,7 +384,7 @@ def drain(timeout: float = _FETCH_TIMEOUT_S + 2.0) -> bool:
     """Wait for every read in progress to end: True when none is left. For a
     stop, and for tests whose stand-in of Cloudflare goes away after them."""
     with _lock:
-        threads = [held.thread for held in _held.values() if held.thread is not None]
+        threads = list(_reads)
     end = time.monotonic() + timeout
     for thread in threads:
         thread.join(max(0.0, end - time.monotonic()))
