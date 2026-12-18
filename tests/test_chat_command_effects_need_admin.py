@@ -99,6 +99,9 @@ READS = frozenset({
     "_command_claimed",
     # The words of an admin-only refusal: how one becomes able to (S3-08).
     "_admin_hint",
+    # The line a search adds when part of it could not run: reads the
+    # result's own ``partial`` flag, writes nothing.
+    "_kb_partial_note",
 })
 
 #: Branches that act and are open to any allowed sender, with why.
