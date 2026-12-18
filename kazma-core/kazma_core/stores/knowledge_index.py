@@ -609,6 +609,7 @@ class KnowledgeIndex:
         chunks: list[dict[str, Any]],
         admit: bool = True,
         sequence: int = 0,
+        minimum_sequence: int = 0,
         generation: str | None = None,
         vectors: bool = True,
         space_share: Any = ...,
@@ -629,6 +630,7 @@ class KnowledgeIndex:
             chunks=chunks,
             admit=admit,
             sequence=sequence,
+            minimum_sequence=minimum_sequence,
             generation=generation,
             space_share=space_share,
         )

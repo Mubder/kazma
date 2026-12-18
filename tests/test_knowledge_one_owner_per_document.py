@@ -754,3 +754,43 @@ def test_a_library_deleted_before_the_vectors_is_not_found(world, monkeypatch, r
     finally:
         a.close()
         b.close()
+
+
+@pytest.mark.parametrize("rewind", [False, True])
+def test_latest_add_survives_two_knowledge_restores(world, monkeypatch, rewind):
+    """K1 and then K2 beside D3. The second restore exposes a silent rewind."""
+    w = world
+    one, two = w.run / "add.db", w.run / "remove.db"
+    with closing(h._Session(w, "history")) as s:
+        _backup(s.store._get_conn(), one)
+        assert _unindex(s, w) == "unindexed"
+        _backup(s.store._get_conn(), two)
+        assert h._publish(s, w, w.target) == "indexed"
+        [(latest, order)] = _recorded(s, w)
+        assert order == 3
+
+    for copy in (one, two):
+        w.knowledge = copy
+        with closing(h._Session(w, "restore")) as s:
+            if rewind:
+                publish = s.store.publish_document_version
+
+                def old_shortcut(_publish=publish, **kw):
+                    kw.pop("minimum_sequence", None)
+                    return _publish(**kw)
+
+                monkeypatch.setattr(s.store, "publish_document_version", old_shortcut)
+            report = _reconcile(s, w)
+            assert not _work(_reconcile(s, w))
+            if rewind and copy == two:
+                assert _work(report) == {"taken_out": 1}
+                assert not _recorded(s, w) and not _hits(s, w)
+                continue
+            [(token, sequence)] = _recorded(s, w)
+            held = s.store.document_state(**w.scope)
+            assert held.publications == {token} and held.sequences == {sequence}
+            assert _hits(s, w) == 1
+            if rewind:
+                assert sequence == 1
+            else:
+                assert (token, sequence) == (latest, order) or sequence > order

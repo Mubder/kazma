@@ -465,6 +465,12 @@ class DocumentKnowledgeAdapter:
         )
         sequence = self.repository.next_index_sequence(tenant_id=tenant_id, document_id=document.document_id,
                                                        floor=held.top)
+        # A restored library may hold identical text from before a later
+        # add or removal. Only reuse a publication at least as recent as
+        # this library's record, including when explicitly adding it back.
+        recorded = self.repository.list_document_chunks(
+            tenant_id=tenant_id, library_id=library_id, document_id=document.document_id, include_inactive=True,
+        )
         publication = self.index.publish_document_version(
             tenant_id=tenant_id,
             library_id=library_id,
@@ -473,6 +479,7 @@ class DocumentKnowledgeAdapter:
             source_sha256=version.source_sha256,
             chunks=payload,
             sequence=sequence,
+            minimum_sequence=max((row.index_sequence for row in recorded), default=0),
             generation=held.generation,
             vectors=False,
             space_share=share,

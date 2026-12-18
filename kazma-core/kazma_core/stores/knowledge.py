@@ -2447,6 +2447,7 @@ class KnowledgeStore:
         chunks: list[dict[str, Any]],
         admit: bool = True,
         sequence: int = 0,
+        minimum_sequence: int = 0,
         generation: str | None = None,
         space_share: int | None | EllipsisType = ...,
     ) -> dict[str, Any]:
@@ -2477,7 +2478,8 @@ class KnowledgeStore:
         Documents store gives it out, under the document's hold), written on
         every row with the latest withdrawal the library knew of
         (``withdrawn_sequence``); returned as ``sequence`` -- for a replay,
-        the order of the publication held. *generation*, when given, is the
+        the order of the publication held. Identical text below the Documents
+        record's *minimum_sequence* needs a fresh publication too. *generation*, when given, is the
         library the caller decided for: one deleted or made again since is
         refused inside the transaction (:class:`KnowledgeLibraryGone`,
         nothing written). *space_share*, when given, is the space's limit
@@ -2522,7 +2524,7 @@ class KnowledgeStore:
                 ).fetchall()
                 present = [(row["id"], row["content_hash"]) for row in existing]
                 held = {(str(row["publication"] or ""), int(row["index_sequence"] or 0)) for row in existing}
-                if present == wanted and len(held) == 1:
+                if present == wanted and len(held) == 1 and next(iter(held))[1] >= minimum_sequence:
                     # A replay: the version held under one publication. Rows of
                     # several (no record could name them all) are written anew.
                     conn.execute("COMMIT")
