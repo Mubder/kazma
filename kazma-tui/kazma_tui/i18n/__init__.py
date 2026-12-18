@@ -9,6 +9,14 @@ from textual._context import active_app
 logger = logging.getLogger(__name__)
 
 CATALOG = {
+    "mem.beliefs": ("Facts", "الحقائق"),
+    "mem.episodes": ("Episodes", "الأحداث"),
+    "mem.queue": ("Queue", "قائمة الانتظار"),
+    "mem.entities": ("Entities", "الكيانات"),
+    "config.warnings": ("Startup warnings · {n}", "تحذيرات بدء التشغيل · {n}"),
+    "config.unknown": ("Server details unavailable.", "تفاصيل الخادم غير متاحة."),
+    "export.result": ("Exported {count} messages · {path}.md · {path}.json", "عدد الرسائل المُصدّرة · {count} · {path}.md · {path}.json"),
+    "export.failure": ("Could not confirm both private export files.", "تعذّر تأكيد حفظ ملفَّي التصدير بخصوصية."),
     "session.named": ("Create a named chat on the web (/chat).", "أنشئ محادثة باسم على الويب (/chat)."),
     "session.detail": ("{id} · turn {turn}, step {step} · {time} · {model} · Messages · {n}", "{id} · الدور {turn}، الخطوة {step} · {time} · {model} · عدد الرسائل · {n}"),
     "session.restored": ("Restored season to step {step} (turn {turn}). Messages loaded · {count}. File changes, commands and sends still stand.", "استُعيدت المحادثة إلى الخطوة {step} (الدور {turn}). عدد الرسائل المحمّلة · {count}. تبقى آثار تعديل الملفات وتنفيذ الأوامر والإرسال."),
@@ -97,7 +105,6 @@ CATALOG = {
     "opt.memory.v2.ppr_alpha": ("PPR alpha (restart)", "معامل إعادة البدء PPR"),
     "opt.memory.v2.entity_vector_merge_threshold": ("Entity merge threshold", "عتبة دمج الكيانات"),
     "settings.web": ("Manage administration and approvals on the web (/settings).", "أدِر إعدادات النظام والموافقات على الويب (/settings)."),
-    "settings.saved": ("Setting saved.", "حُفظ الإعداد."),
     "settings.refused": ("Save not confirmed. Restored the previous display.", "لم يتأكد الحفظ. أُعيد عرض القيمة السابقة."),
     "settings.loaded": ("Server settings · r to refresh", "إعدادات الخادم · r للتحديث"),
     "settings.unavailable": ("Settings unavailable.", "الإعدادات غير متاحة."),
@@ -132,7 +139,6 @@ CATALOG = {
     "session.web": ("Check Time Travel on the web (/replay).", "راجع سجلّ الخطوات على الويب (/replay)."),
     "swarm.usage": ("/swarm status · /swarm list · /swarm <task>", "/swarm status · /swarm list · /swarm <مهمة>"),
     "swarm.config": ("View swarm configuration on the web (/swarm).", "اعرض إعدادات السرب على الويب (/swarm)."),
-    "swarm.workers": ("Workers · {count}", "العاملون · {count}"),
     "swarm.dispatch": ("Sending task to the swarm…", "جارٍ إرسال المهمة إلى السرب…"),
     "swarm.sent": ("Task submitted. Follow progress at /swarm.", "أُرسلت المهمة. تابع التقدّم في /swarm."),
     "gate.web": ("Review this request in web Chat (/chat).", "راجع هذا الطلب في محادثة الويب (/chat)."),

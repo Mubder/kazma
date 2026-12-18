@@ -11,7 +11,6 @@ from textual.app import ComposeResult
 from textual.containers import Vertical
 from textual.widgets import Input, ListItem, ListView, ProgressBar, RichLog, Static
 
-from kazma_core.english_count import count_noun
 from kazma_core.errors import redact_secrets
 from kazma_tui.client import request
 from kazma_tui.i18n import handoff, word
@@ -171,7 +170,7 @@ class ChatPanel(Vertical):
         yield ListView(id="autocomplete")
 
     # ── Slash command autocomplete ─────────────────────────────────
-    def on_input_changed(self, event: Input.Changed) -> None:
+    async def on_input_changed(self, event: Input.Changed) -> None:
         """Show autocomplete suggestions when the user types /."""
         if event.input.id != "chat-input":
             return
@@ -192,7 +191,9 @@ class ChatPanel(Vertical):
         if cmd in ("/model", "/models") and len(parts) >= 2 and parts[1].lower() == "set":
             partial = parts[2] if len(parts) > 2 else ""
             if not self._model_cache:
-                self._refresh_model_cache()
+                await asyncio.to_thread(self._refresh_model_cache)
+                if event.input.value != val:
+                    return
             matches = [
                 (m, self._model_marks.get(m, ""))
                 for m in self._model_cache
@@ -634,62 +635,34 @@ class ChatPanel(Vertical):
     async def _cmd_memory(self) -> None:
         try:
             health = await self._api("GET", "/api/memory/v2/health")
-            status = health.get("status", "?")
-            lines = [f"Memory Status: {status} (live /api/memory/v2/health)", ""]
-            beliefs = health.get("beliefs") or {}
-            if beliefs:
-                lines.append(
-                    "  Beliefs: "
-                    f"active={beliefs.get('active', 0)} "
-                    f"superseded={beliefs.get('superseded', 0)} "
-                    f"archived={beliefs.get('archived', 0)}"
-                )
-            episodes = health.get("episodes") or {}
-            if episodes:
-                lines.append(
-                    "  Episodes: "
-                    + " ".join(f"{k}={v}" for k, v in episodes.items())
-                )
-            queue = health.get("queue") or {}
-            if queue:
-                lines.append(
-                    "  Queue: "
-                    f"pending={queue.get('pending', 0)} "
-                    f"processing={queue.get('processing', 0)} "
-                    f"failed={queue.get('failed', 0)}"
-                )
-            lines.append(f"  Entities: {health.get('entities', 0)}")
+            lines = [word("nav.memory") + " · " + str(health.get("status", "?"))]
+            for key in ("beliefs", "episodes", "queue"):
+                if values := health.get(key):
+                    counts = " · ".join(f"{name}={n}" for name, n in values.items() if isinstance(n, int))
+                    lines.append(word("mem." + key) + " · " + counts)
+            lines.append(word("mem.entities") + " · " + str(health.get("entities", 0)))
             self.write("system", "\n".join(lines))
-        except Exception as e:
-            self.write("error", f"Memory health unavailable: {e}")
+        except Exception:
+            self.write("error", word("mem.failed"))
 
     async def _cmd_status(self) -> None:
         try:
             status = await self._api("GET", "/api/status")
-            active: dict[str, Any] = {}
-            try:
-                active = await self._api("GET", "/api/provider/active")
-            except Exception:
-                active = {}
-            swarm: dict[str, Any] = {}
-            try:
-                swarm = await self._api("GET", "/api/swarm/status")
-            except Exception:
-                swarm = {}
+            active = await self._api("GET", "/api/provider/active")
+            swarm = await self._api("GET", "/api/swarm/status")
             lines = [
-                "Server Status (live)",
-                f"  Health:   {status.get('status', '?')}",
-                f"  Provider: {active.get('provider') or 'none'}",
-                f"  Model:    {self._session_model or active.get('model') or 'none'}"
-                + (" (this season)" if self._session_model else " (server default)"),
-                f"  Workers:  {swarm.get('count', 0)}",
+                word("swarm.status_col") + " · " + str(status.get("status", "—")),
+                word("settings.provider") + " · " + (active.get("provider") or "—"),
+                word("config.model", name=active.get("model") or "—"),
+                word("swarm.workers") + " · " + str(swarm.get("count", "—")),
             ]
-            errs = status.get("init_errors") or []
-            if errs:
-                lines.append(f"  Init:     {len(errs)} subsystem warning(s)")
+            if self._session_model:
+                lines.append(word("cmd.pin", model=self._session_model))
+            if issues := status.get("init_errors"):
+                lines.append(word("config.warnings", n=len(issues)))
             self.write("system", "\n".join(lines))
-        except Exception as e:
-            self.write("error", f"Status unavailable: {e}")
+        except Exception:
+            self.write("error", word("config.unknown"))
 
     async def _cmd_cost(self) -> None:
         if not self._session_id:
@@ -899,58 +872,35 @@ class ChatPanel(Vertical):
             self.write("error", handoff("session.web"))
 
     async def _cmd_export(self) -> None:
-        if not self._session_id:
-            self.write("system", "No season yet — send a message or /session first.")
+        sid = self._session_id
+        if not sid:
+            self.write("system", word("session.none"))
             return
         try:
-            from datetime import datetime
-            import json
+            rows, tokens, cost = await self._session_message_payload()
+            folder = await asyncio.to_thread(self._export_files, sid, rows, tokens, cost)
+            self.write("system", word("export.result", count=len(rows), path=folder))
+        except Exception as exc:
+            logger.warning("Chat export failed (%s)", type(exc).__name__)
+            self.write("error", word("export.failure"))
 
-            msgs, tokens, cost = await self._session_message_payload()
-            # Same reason as the /config export above.
-            from kazma_core.paths import exports_dir
-            export_dir = exports_dir()
-            ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-            sid = self._session_id
+    @staticmethod
+    def _export_files(sid: str, rows: list[dict], tokens: int, cost: float) -> str:
+        import json
+        from kazma_core.paths import exports_dir
+        from kazma_core.security.file_access import write_private
 
-            md_path = export_dir / f"chat_{ts}.md"
-            lines = [
-                "# Kazma Chat Export",
-                f"Date: {datetime.now().isoformat()}",
-                f"Season: {sid}",
-                f"Tokens: {tokens}",
-                f"Cost: ${cost:.4f}",
-                "",
-            ]
-            for msg in msgs:
-                role = str(msg.get("role") or "unknown").upper()
-                content = str(msg.get("content") or "")
-                lines.append(f"## {role}")
-                lines.append("")
-                lines.append(content)
-                lines.append("")
-            md_path.write_text("\n".join(lines), encoding="utf-8")
-
-            json_path = export_dir / f"chat_{ts}.json"
-            json_path.write_text(
-                json.dumps(
-                    {
-                        "session_id": sid,
-                        "total_tokens": tokens,
-                        "total_cost": cost,
-                        "messages": msgs,
-                    },
-                    indent=2,
-                    ensure_ascii=False,
-                ),
-                encoding="utf-8",
-            )
-            self.write(
-                "system",
-                f"Exported {count_noun(len(msgs), 'live-server message')} to:\n  {md_path}\n  {json_path}",
-            )
-        except Exception as e:
-            self.write("error", f"Export failed: {e}")
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        prefix = exports_dir() / f"chat_{stamp}"
+        lines = ["# " + word("nav.chat") + " · " + sid, word("usage.cost", amount=f"{cost:.4f}"),
+                 word("usage.billed", tokens=tokens, count=len(rows))]
+        for row in rows:
+            lines.extend(("", "## " + str(row.get("role") or "—"), "", str(row.get("content") or "")))
+        payload = {"session_id": sid, "total_tokens": tokens, "total_cost": cost, "messages": rows}
+        for ext, content in ((".md", "\n".join(lines)), (".json", json.dumps(payload, indent=2, ensure_ascii=False))):
+            if not write_private(prefix.with_suffix(ext), content):
+                raise OSError("Could not confirm export permissions")
+        return str(prefix)
 
     async def _handle_swarm_command(self, text: str) -> None:
         from kazma_core.agent.slash_turns import is_control_slash
@@ -964,7 +914,7 @@ class ChatPanel(Vertical):
                 try:
                     data = await self._api("GET", "/api/swarm/status")
                     workers = data["workers"]
-                    lines = [word("swarm.workers", count=len(workers))]
+                    lines = [word("swarm.workers") + " · " + str(len(workers))]
                     for worker in workers:
                         lines.append(" · ".join(str(worker.get(k) or "—") for k in ("name", "role", "model", "status")))
                     self.write("system", "\n".join(lines))
