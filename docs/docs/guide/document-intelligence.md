@@ -476,28 +476,45 @@ Side paths: `retry_wait` (transient / lease recovery), `cancelled`, `dead_letter
   newest ready job recorded; an older ready job of the same version is never
   published. Every move of a version's manifest into place -- the worker's
   after the ready transition, a first read finishing a cut-short
-  publication, the upgrade -- is made one at a time under the document's
-  publication lock, after the record is read again, so an older job's parse
-  never replaces a newer one's.
+  publication, the upgrade -- is made one at a time, after the record is
+  read again, under the document's publication lock in its process and, with
+  the job queue on Postgres, a transaction-scoped advisory lock in the
+  database too, so an older job's parse never replaces a newer one's, also
+  when another process (a replica on the same database and file store)
+  publishes the version meanwhile. A publication that waits more than 30
+  seconds for that lock gives up and is left to the next read.
 - **After an upgrade.** A version an older Kazma made ready (its newest ready
   job has no record) is recorded when the workers start, or at its first
   read, only when there is positive evidence of the parse that made it
   ready: the old layout's parse in place, with nothing staged by the job
   beside it; or exactly one parse the job staged at its own attempt, with
   nothing different in place. Either must be whole and the version's own.
-  Nothing is guessed from what is left: when the version has several ready
-  jobs, the job's verified attempt is missing, the two places disagree, the
-  record is half-written by an older Kazma (an attempt with no digest) or
-  malformed, or there is no parse at all, the version is never published.
-  All its files are kept (garbage collection keeps every staged parse of a
-  version in that state), the log says why, and the Documents page shows it
-  as **needs reprocessing**. **Retry** on its job rebuilds it from the stored
-  original, and the rebuilt parse is the one published; when the original is
-  not stored, the page and Retry say so and the document must be uploaded
-  again. The upgrade goes through these versions a page at a time by the
-  rows' own keys: a row it cannot read or settle is passed over and counted
-  in a warning, never holding back the rest, and is tried again at the next
-  start.
+  Every place the parse can be is listed and read completely, or nothing is
+  decided: a folder that cannot be listed (refused, or failing part way), a
+  manifest that cannot be read, or a file gone between its listing and its
+  read is never taken as "nothing there" -- the version stays unsettled,
+  keeps every file, is said in the log, and is tried again at the next read
+  and the next start. Nothing is guessed from what is left: when the version
+  has several ready jobs, the job's verified attempt is missing, two places
+  disagree, the record is half-written by an older Kazma (an attempt with no
+  digest) or malformed, or there is no parse at all, the version is never
+  published. Such a version is **settled once as needing reprocessing**: why
+  is stored in its ready job's row (`document_jobs.unresolved_reason`, set
+  instead of a record and never beside one), so a backup carries it and a
+  store restored from that backup -- which holds none of the staged parses
+  that made it ambiguous -- keeps it unresolved. All its files are kept
+  (garbage collection asks the version first and keeps every staged parse of
+  a version that is not settled, one of a job that is not there too), the
+  log says why, and the Documents page shows it as **needs reprocessing**.
+  **Retry** on its job rebuilds it from the stored original, and the rebuilt
+  parse is the one published; when the original is not stored, the page and
+  Retry say so and the document must be uploaded again. A good copy put back
+  by hand later is never taken in its place. The upgrade goes through these
+  versions a page at a time by the rows' own keys, bound exactly as stored (a
+  key stored as binary stays binary): a row it cannot read or settle is
+  passed over and counted in a warning, never holding back the rest; a page
+  that ends where an earlier one did ends the pass with a logged error, so
+  the start never waits on a pass that does not advance.
 - **Retry** with exponential backoff (configurable). Only a retry spends an
   attempt: a job its validation moved forward is always parsed.
 - **Dead-letter** after max attempts (`documents.workers.max_attempts`, default
@@ -641,11 +658,18 @@ backup (the `native_backup` task).
   is missing, the binding does not hold, or the snapshot contradicts it (a
   queue said to be in the snapshot that is not there). A backup verifies only
   when every ready version it requires has its recorded digest: one with a
-  ready version an older Kazma made and the upgrade has not recorded yet
+  ready version an older Kazma made and the upgrade has not settled yet
   (`unrecorded_publication`, with the versions listed) cannot prove it is
-  complete and is not verified -- nor, while a document needs reprocessing,
-  can any backup of the store. A backup an older Kazma wrote without the
-  inventory does not verify either. Verification judges two things apart:
+  complete and is not verified. A version settled as needing reprocessing is
+  carried as such (`unresolved:<reason>` in `ready_versions`, the reason in
+  its job's row in the snapshot), requires no file, and is listed under
+  `unresolved`; it does not stop the backup verifying. The SQLite backup's own
+  copy of the queue gives a ready job it finds with no record and no reason
+  the reason `unrecorded_at_backup` before the copy is hashed, so a store
+  opened from that copy keeps the version unresolved instead of inferring its
+  parse from what was copied; such a backup still counts as unrecorded and is
+  not verified. A backup an older Kazma wrote without the inventory does not
+  verify either. Verification judges two things apart:
   whether the backup is **usable** (every file it recorded is there and
   intact by its own checksum, its snapshot among them) and whether it is
   **proven complete** (usable, and its inventory with every ready version's
@@ -657,7 +681,7 @@ backup (the `native_backup` task).
   it is not the newest usable one. So the newest usable backup is kept until
   a newer one verifies, a damaged copy never pushes out an intact one, and a
   backup that is usable but cannot prove it is complete (an older format,
-  or a document that needs reprocessing) is kept until then. An unknown
+  or a ready document not settled yet) is kept until then. An unknown
   backup is never deleted and never counted as a failed run: it is kept, said
   in the log, and judged again at the next backup. Only a failed run -- not
   usable, and its own run recorded that it failed -- is also capped: at most
@@ -682,16 +706,20 @@ backup (the `native_backup` task).
   catches an inventory edited or emptied without a matching dump, not one
   rewritten whole. `restore` refuses a backup that does not verify. With
   `--accept-unproven-inventory` it takes only a backup whose every file
-  verifies and that is either genuinely an older Kazma's (`older_format`:
-  none of the inventory fields) or whose inventory is whole and bound but
-  names a ready version with no record (a store holding a document that
-  needs reprocessing); a current backup with any inventory field missing or
-  inconsistent is always refused. After every restore, each restored ready
-  version is checked against the files put back (its recorded parse in
-  place or at its recorded attempt; one with no record, a parse of its
-  own): a mismatch fails the restore instead of reporting success. Operator
-  commands: `scripts/document_pg_backup.py` (`backup`, `verify`, `restore`,
-  `index`).
+  verifies and that is genuinely an older Kazma's (`older_format`: none of
+  the inventory fields, and no other problem); a current backup with any
+  problem -- a ready version with no record among them -- is always refused.
+  A version settled as needing reprocessing needs no opt-in: its job's row is
+  in the dump, and it is restored still needing reprocessing. After every
+  restore, each restored ready version is checked against the files put back
+  (its recorded parse in place or at its recorded attempt; one with no
+  record, a parse of its own; one settled as unresolved, none) and, for a
+  current backup, against its inventory: each must stand as it did there --
+  the same recorded digest, or unresolved for the same reason -- and none
+  may be missing or added. A mismatch fails the restore instead of reporting
+  success. `usable` measures only the files a backup listed: it is no
+  promise that a restore will pass these checks. Operator commands:
+  `scripts/document_pg_backup.py` (`backup`, `verify`, `restore`, `index`).
 - **Knowledge index:** library chunks and vectors are a separate store and are
   not in either backup. After a restore the service re-publishes every
   document the store records as indexed, at the next worker start (see
