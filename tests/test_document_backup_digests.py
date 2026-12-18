@@ -197,6 +197,8 @@ class _Cursor:
             return self._refs["manifests"]
         if "v.id AS ver" in sql:
             return self._refs["manifests"]
+        if "SELECT table_name FROM information_schema.tables" in sql:
+            return []  # the document tables a failed restore made: none in a stand-in
         raise AssertionError(sql)
 
 
