@@ -19,11 +19,8 @@ __all__ = ["TutorialScreen"]
 class TutorialScreen(ModalScreen[bool]):
     """Interactive tutorial for first-time Kazma TUI users.
 
-    Features:
-        - Step-by-step guided tour
-        - Widget highlighting
-        - Keyboard shortcut demonstrations
-        - Skip/Complete options
+    Email / voice / image tools are available in web Chat, not extra TUI tabs.
+    The Swarm step explains this boundary in the selected language.
     """
 
     STEPS = [
@@ -127,8 +124,10 @@ class TutorialScreen(ModalScreen[bool]):
         self.query_one("#step-indicator", Static).update(
             word("tour.step", n=self.current_step + 1, total=len(self.STEPS)))
         self.query_one("#tutorial-progress", ProgressBar).update(progress=self.current_step + 1)
-        self.query_one("#tutorial-message", Label).update(
-            word(title) + "\n\n" + word(message, copy=copy.title()))
+        content = word(title) + "\n\n" + word(message, copy=copy.title())
+        if message == "tour.swarm":
+            content += "\n" + word("tour.tools")
+        self.query_one("#tutorial-message", Label).update(content)
         last = self.current_step == len(self.STEPS) - 1
         for key, shown in (("next", not last), ("back", self.current_step > 0),
                            ("skip", not last), ("finish", last)):

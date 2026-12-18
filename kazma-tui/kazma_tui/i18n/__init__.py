@@ -9,6 +9,7 @@ from textual._context import active_app
 logger = logging.getLogger(__name__)
 
 CATALOG = {
+    "tour.tools": ("Email / voice / image tools are in web Chat (/chat), not extra TUI tabs.", "أدوات البريد والصوت والصور متاحة في محادثة الويب (/chat) من دون علامات تبويب إضافية في الطرفية."),
     "swarm.connected_workers": ("Workers online", "العمّال المتصلون"),
     "swarm.tree_view": ("Worker tree", "شجرة العمّال"),
     "swarm.recent_tasks": ("Recent tasks", "المهام الأخيرة"),
