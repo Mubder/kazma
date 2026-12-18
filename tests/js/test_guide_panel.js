@@ -25,6 +25,9 @@
  * - The re-review (round 3): a refused key leaves the box even when a topic
  *   opened meanwhile is the reply shown, and a draft typed in its place --
  *   or a panel opened again -- keeps its words (D3, N6).
+ * - The re-review (round 4): a draft that opens with the refused question's
+ *   words ("How do I", "كيف يمكنني") stays; the key, whole or in part, and
+ *   the question left in the box still go (F3, N6).
  *
  * Run: node tests/js/test_guide_panel.js
  */
@@ -399,6 +402,60 @@ async function main() {
     ok("part of the key still goes", s.question === "", s.question);
     s = await scenario({ reopen: true });
     ok("a panel opened again meanwhile keeps its own draft", s.question === DRAFT && s.reply === null, s.question);
+  }
+
+  // ── the Guide re-review 3 (2026-12-18): each failed at c3a1bfaa5 but the controls ──
+  {
+    // F3 and N6 (panel_six.cjs): a refused question with words before its key,
+    // replaced whole by a draft that opens with the same words.
+    const SECRET = "sk-" + "Q".repeat(35);
+    const refuse = async (sent, replace, pick) => {
+      const s = guideStore();
+      s.menu = { kind: "menu", reason: "", menu: [{ topics: [{ id: "memory.forget" }] }] };
+      s.open();
+      const hold = deferred();
+      const realFetch = global.fetch;
+      global.fetch = () => hold.promise;
+      s.question = sent;
+      const asking = s.ask();
+      if (replace !== null) s.question = replace;
+      if (pick) {
+        global.fetch = () => Promise.resolve(okAnswer({ kind: "answer", topic: "memory.forget", results: [] }));
+        await s.openTopic("memory.forget");
+      }
+      hold.resolve(okAnswer({ kind: "guard", reason: "secret", language: "en", lines: ["..."] }));
+      await asking;
+      global.fetch = realFetch;
+      const shown = pick ? s.reply.topic === "memory.forget" : s.reply.reason === "secret";
+      return shown ? s.question : "(the wrong reply is shown)";
+    };
+    const pairs = [
+      ["en", "How do I replace this key? ", "How do I turn on reminders?"],
+      ["ar", "كيف يمكنني تغيير المفتاح؟ ", "كيف يمكنني تشغيل التذكيرات؟"],
+      ["en, a hyphenated word", "Is the built-in vault safe for ", "Is the built-in search on?"],
+    ];
+    for (const [lang, words, draft] of pairs) {
+      for (const pick of [false, true]) {
+        const how = lang + (pick ? ", a topic opened meanwhile" : "");
+        let q = await refuse(words + SECRET, draft, pick);
+        ok("a draft sharing words with the refused question stays (" + how + ")", q === draft, q);
+        q = await refuse(words + SECRET, null, pick);
+        ok("control: the refused question left in the box goes (" + how + ")", q === "", q);
+        q = await refuse(words + SECRET, draft + " " + SECRET.slice(5, 25), pick);
+        ok("control: a draft holding part of the key goes (" + how + ")", q === "", q);
+        q = await refuse(words + SECRET, words + SECRET + " more", pick);
+        ok("control: the refused question with words added goes (" + how + ")", q === "", q);
+      }
+    }
+    // Keys of other shapes: a short one with digits, a credential of letters alone.
+    for (const key of ["sk-ab12cd34", "Bearer " + "abcdefghij".repeat(3), "ghp_" + "Ab1".repeat(12)]) {
+      const sent = "How do I replace " + key;
+      let q = await refuse(sent, "How do I replace a model?", false);
+      ok("a draft sharing words with a refused " + key.slice(0, 4) + " key stays", q === "How do I replace a model?", q);
+      const part = key.slice(-10);
+      q = await refuse(sent, "my key is " + part, false);
+      ok("control: part of a refused " + key.slice(0, 4) + " key goes", q === "", q);
+    }
   }
 
   // ── the template and the entry point ────────────────────────────────

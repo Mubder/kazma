@@ -25,8 +25,9 @@
 // key stayed in the store, the review, L3). A refused key leaves the box
 // even when a newer reply is the one shown, and a draft that holds none of
 // it -- typed in its place -- stays, as does a panel closed and opened
-// again meanwhile (re-review 2, D3 and N6). A Test's rows name their chat
-// app and the time it ran. Check again and a Test share one generation:
+// again meanwhile (re-review 2, D3 and N6); words the draft shares with
+// the refused question are no key (re-review 3, F3). A Test's rows name
+// their chat app and the time it ran. Check again and a Test share one generation:
 // the newer one's result -- its rows, its failure -- is what shows; an
 // older one's success or failure that arrives late is dropped, and Check
 // again drops the earlier Test's rows when it starts, so an older success
@@ -36,17 +37,51 @@
 // ═══════════════════════════════════════════════════════════════════
 
 const QUESTION_MAX = 1000;
-/** A run of this many characters of a refused question, still in the box, is the refused key. */
+/** A run of this many characters of a refused key, still in the box, is the key. */
 const KEPT_SPAN = 8;
+/** The characters every key shape is written with besides letters and digits (token_shapes.py). */
+const KEY_MARKS = '_-./=+:~';
 
-/** Whether *text* still holds part of *sent*: any KEPT_SPAN characters of
- *  it in a row (all of it, when shorter). */
-function holdsPartOf(text, sent) {
-    const span = Math.min(KEPT_SPAN, sent.length);
-    for (let i = 0; i + span <= sent.length; i++) {
-        if (span && String(text || '').includes(sent.slice(i, i + span))) return true;
+/** Whether *ch* is a letter or a digit, in any script. */
+function wordChar(ch) {
+    return /[\p{L}\p{N}]/u.test(ch);
+}
+
+/** The runs of a refused question that may be its key: no space in them,
+ *  stripped of the punctuation around them, and no word -- KEPT_SPAN or more
+ *  with a digit, 16 or more with a mark keys are written with, or 24 or
+ *  more of anything. Ordinary words ("reminders", "built-in", "المفتاح؟")
+ *  are not: words shared with a later draft ("How do I", "كيف يمكنني") are
+ *  no evidence of a key (the Guide re-review 3, F3). */
+function keyRuns(sent) {
+    const runs = [];
+    for (const word of String(sent || '').split(/\s+/)) {
+        let start = 0;
+        let end = word.length;
+        while (start < end && !wordChar(word[start])) start++;
+        while (end > start && !wordChar(word[end - 1])) end--;
+        const run = word.slice(start, end);
+        const marked = [...run].some((ch) => KEY_MARKS.includes(ch));
+        if ((run.length >= KEPT_SPAN && /\d/.test(run)) || (run.length >= 16 && marked) || run.length >= 24) {
+            runs.push(run);
+        }
     }
-    return false;
+    return runs;
+}
+
+/** Whether *text* still holds the refused question *sent*: all of it (with
+ *  words added or not), or any KEPT_SPAN characters in a row of one of its
+ *  key runs (part of the key). */
+function holdsRefused(text, sent) {
+    const box = String(text || '');
+    if (!box || !sent) return false;
+    if (box.includes(sent)) return true;
+    return keyRuns(sent).some((run) => {
+        for (let i = 0; i + KEPT_SPAN <= run.length; i++) {
+            if (box.includes(run.slice(i, i + KEPT_SPAN))) return true;
+        }
+        return false;
+    });
 }
 
 /** True when the viewer may use the admin's routes (the page's answer). */
@@ -173,8 +208,9 @@ export function guideStore() {
             if (reply && reply.kind === 'guard' && reply.reason === 'secret') {
                 // A refused key goes whatever was added to it, and also when
                 // a newer reply (a topic opened meanwhile) is the one shown;
-                // a draft typed in its place, holding none of it, stays.
-                if (holdsPartOf(this.question, question)) this.question = '';
+                // a draft typed in its place, holding none of it, stays --
+                // whatever words it shares with the refused question.
+                if (holdsRefused(this.question, question)) this.question = '';
             } else if (sent.shown && this.question === typed) {
                 // Answered: the words it answered go, a draft typed since stays.
                 this.question = '';
