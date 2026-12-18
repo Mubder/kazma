@@ -528,6 +528,19 @@ class KazmaTUI(App[None]):
         except (ValueError, TypeError):
             return False
 
+    @staticmethod
+    def _only_floor_reasons(notes: object) -> bool:
+        """Whether a card's notes say no more than why the approval floor
+        asked (``hitl.FLOOR_REASONS``, every card carries one since the
+        cards say why): any other note -- outside text, a repeat, a forget,
+        git programs, an always-asked tool -- is the web page's to show."""
+        if not notes:
+            return True
+        plain = set(hitl.FLOOR_REASONS) - {"always_ask"}
+        return isinstance(notes, list) and all(
+            isinstance(note, dict) and set(note) == {"code"} and note.get("code") in plain for note in notes
+        )
+
     def _own_read(self, item: dict) -> bool:
         """Only the named simple read that paused this terminal's live turn."""
         chat = next(iter(self.screen_stack[0].query(ChatPanel)), None)
@@ -538,7 +551,8 @@ class KazmaTUI(App[None]):
             and turn.gate == item.get("interrupt_id") == self._gate_key(item)
             and isinstance(item.get("arguments"), dict)
             and item.get("mechanism") == "graph" and item.get("kind") == "security"
-            and not any(item.get(k) for k in ("items", "tools", "effect_card", "always_ask", "asker", "card_notes"))
+            and not any(item.get(k) for k in ("items", "tools", "effect_card", "always_ask", "asker"))
+            and self._only_floor_reasons(item.get("card_notes"))
             and hitl.get_tool_tier(item.get("tool_name", "")) == "read"
             and self._pending_now(item)
         )
