@@ -110,7 +110,9 @@ def failures_for(key: Key, *, in_transaction: bool = False) -> tuple[str, ...]:
             out.append("connection_lost")
         return tuple(out)
     if family == "commit" and what == "postgres commit":
-        return ("rolled_back", "uncertain", "connection_lost")
+        # A commit with no transaction open never reaches the server: a loss
+        # there is never delivered (recheck 10, R10-Q1), so none is planned.
+        return ("rolled_back", "uncertain", "connection_lost") if in_transaction else ("rolled_back", "uncertain")
     return FAILURES[family]
 
 
@@ -178,8 +180,10 @@ class Plan:
     seen: dict[str, Counter] = field(default_factory=lambda: {"run": Counter(), "retry": Counter()})
     #: Steps first seen in a phase after one of its faults fired (the error path).
     after: dict[str, Counter] = field(default_factory=lambda: {"run": Counter(), "retry": Counter()})
-    #: Steps seen at least once inside a Postgres transaction.
+    #: Steps seen at least once inside a Postgres transaction, and at which
+    #: of their occurrences, by phase (a connection loss is planned there only).
     in_transaction: set[Key] = field(default_factory=set)
+    in_tx_at: dict[str, dict[Key, set[int]]] = field(default_factory=lambda: {"run": {}, "retry": {}})
     #: Every step of the run phase in order, with its occurrence.
     events: list[tuple[Key, int]] = field(default_factory=list)
     #: The process ends at the fault (a restart sequence's crash).
@@ -284,6 +288,7 @@ def _step(family: str, what: str, *, path: Any = None, pathless: bool = False, i
             plan.events.append((key, seen[key]))
         if in_transaction:
             plan.in_transaction.add(key)
+            plan.in_tx_at[phase].setdefault(key, set()).add(seen[key])
         if any(f.fired and f.phase == phase for f in plan.faults):
             plan.after[phase][key] += 1
         for fault in plan.faults:
@@ -762,7 +767,10 @@ def _psycopg_hooks() -> list[tuple[Any, str, Any]]:
         return result
 
     def commit(self: Any) -> None:
-        failure = _step("commit", "postgres commit", pathless=True) if _PLAN else ""
+        failure = ""
+        if _PLAN:
+            failure = _step("commit", "postgres commit", pathless=True,
+                            in_transaction=self.info.transaction_status in busy)
         if failure == "rolled_back":
             real_rollback(self)
             raise psycopg.errors.SerializationFailure("injected: could not serialize; rolled back at commit")
@@ -989,6 +997,20 @@ def _cell_run(op: Operation, base: Path, root: str, n: int, faults: list[Fault])
     return plan, outcome, "" if error is None else type(error).__name__, problems
 
 
+def _planned(key: Key, count: int, in_tx: set[int]) -> list[tuple[int, str]]:
+    """``(occurrence, failure)`` of every fault one step is given: a
+    connection loss only at occurrences inside a transaction (sampled among
+    them), every other failure at the sampled occurrences of all."""
+    out: list[tuple[int, str]] = []
+    inside = sorted(in_tx)
+    for failure in failures_for(key, in_transaction=bool(inside)):
+        if failure == "connection_lost":
+            out += [(inside[n - 1], failure) for n in occurrences(len(inside))]
+        else:
+            out += [(nth, failure) for nth in occurrences(count)]
+    return out
+
+
 def _matrix_rows(
     op: Operation, base: Path, *, backend: str, limit: int, only: Callable[[Key], bool] | None,
     first_only: Callable[[Key], bool] | None = None,
@@ -1016,8 +1038,7 @@ def _matrix_rows(
     first: list[Fault] = [
         Fault("run", key, nth, failure)
         for key, count in sorted(dry.seen["run"].items()) if wanted(key) and (first_only is None or first_only(key))
-        for nth in occurrences(count)
-        for failure in failures_for(key, in_transaction=key in dry.in_transaction)
+        for nth, failure in _planned(key, count, dry.in_tx_at["run"].get(key, set()))
     ]
     n = 0
     #: A step first seen on an error path -> the fault that led there, and how often it ran.
@@ -1042,21 +1063,20 @@ def _matrix_rows(
             source = plan.after["run"] if phase == "run" else plan.seen["retry"]
             for key, count in source.items():
                 if key not in known and key not in found and wanted(key) and not remade_by_the_pool(key):
-                    found[key] = (fault, count, key in plan.in_transaction)
+                    found[key] = (fault, count, plan.in_tx_at[phase].get(key, set()))
     for phase, found, kind in (("run", undo, "after_error"), ("retry", recovery, "recovery")):
         for key, (cause, count, in_tx) in sorted(found.items()):
-            for nth in occurrences(count):
-                for failure in failures_for(key, in_transaction=in_tx):
-                    n += 1
-                    if over_limit(n):
-                        return rows
-                    lead = Fault(cause.phase, cause.key, cause.occurrence, cause.failure)
-                    second = Fault(phase, key, nth, failure)
-                    plan, _outcome, error, problems = _cell(op, base, root, n, [lead, second])
-                    rows.append(Row(op.name, backend, f"{lead.label()} [{lead.failure}], then {second.label()}",
-                                    failure, plan.fired, error, problems, kind=kind,
-                                    families=[lead.key[0], key[0]], reached=plan.reached,
-                                    undelivered=_undelivered(plan)))
+            for nth, failure in _planned(key, count, in_tx):
+                n += 1
+                if over_limit(n):
+                    return rows
+                lead = Fault(cause.phase, cause.key, cause.occurrence, cause.failure)
+                second = Fault(phase, key, nth, failure)
+                plan, _outcome, error, problems = _cell(op, base, root, n, [lead, second])
+                rows.append(Row(op.name, backend, f"{lead.label()} [{lead.failure}], then {second.label()}",
+                                failure, plan.fired, error, problems, kind=kind,
+                                families=[lead.key[0], key[0]], reached=plan.reached,
+                                undelivered=_undelivered(plan)))
     return rows
 
 
