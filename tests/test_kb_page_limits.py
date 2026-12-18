@@ -195,7 +195,10 @@ def test_continue_uses_the_saved_tail_once(site):
 
 
 @pytest.mark.parametrize("change", ["archived", "deleted", "recreated"])
-def test_gone_library_refuses_before_continuation(site, change):
+def test_gone_library_refuses_before_continuation(site, change, monkeypatch):
+    from kazma_ui import kb_api
+
+    monkeypatch.setattr(kb_api._ContinuationRefused, "__str__", lambda self: "private diagnostic")
     with _client() as client:
         job_id = _complete(client, _post(client, 2))["job_id"]
         store = site["store"]
@@ -208,6 +211,9 @@ def test_gone_library_refuses_before_continuation(site, change):
         before = crawl_jobs.inspect_jobs(job_id)
         refused = client.post(f"/api/kb/jobs/{job_id}/resume?after=2")
         assert refused.status_code in (404, 409)
+        if change == "archived":
+            assert refused.status_code == 409 and refused.json()["code"] == "resume_refused"
+            assert refused.json()["error"] == "This library or crawl is no longer available to continue."
         assert crawl_jobs.inspect_jobs(job_id) == before
         assert len(site["admitted"]) == 1 and len(site["fetched"]) == 2
 

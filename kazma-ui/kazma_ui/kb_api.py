@@ -61,6 +61,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from kazma_core.agent.tool_refusal import RefusedBeforeEffect
 from kazma_core.errors import refusal_message, safe_error, validation_error
 from kazma_core.playwright_loop import finish_owned
 from kazma_core.web_acquire.result import AcquisitionError, FetchErrorCode
@@ -98,6 +99,14 @@ _ACQUISITION_STATUS: dict[str, tuple[int, int]] = {
     FetchErrorCode.SECURITY.value: (422, logging.INFO),
     FetchErrorCode.SCOPE.value: (422, logging.INFO),
 }
+
+
+class _ContinuationRefused(RefusedBeforeEffect):
+    """Keep the refusal's public sentence separate from exception text."""
+
+    def __init__(self, message: str):
+        super().__init__(message)
+        self.message = message
 
 
 class _KbRoute(APIRoute):
@@ -773,7 +782,6 @@ def create_kb_router() -> APIRouter:
         return {'ok': True, 'job': durable}
 
     def _admit_continuation(row, after):
-        from kazma_core.agent.tool_refusal import RefusedBeforeEffect
         from kazma_core.spaces.features import tool_door_refusal
         from kazma_core.web_acquire.crawl_jobs import next_pages
 
@@ -782,15 +790,14 @@ def create_kb_router() -> APIRouter:
         if (not library or library.get("archived") or not row.get("generation")
                 or store.library_generation(row['library_id']) != row['generation']
                 or next_pages(row).get("after") != after):
-            raise RefusedBeforeEffect("This library or crawl is no longer available to continue.")
+            raise _ContinuationRefused("This library or crawl is no longer available to continue.")
         refused = tool_door_refusal("knowledge_ingest_site")
         if refused:
-            raise RefusedBeforeEffect(refused)
+            raise _ContinuationRefused(refused)
 
     @router.post('/jobs/{job_id}/resume')
     async def resume_job(job_id: str, request: Request = None, after: int | None = None) -> Any:
         """The one resume path (KB-S13: ``/ingest`` no longer takes a job id)."""
-        from kazma_core.agent.tool_refusal import RefusedBeforeEffect
         from kazma_core.web_acquire.crawl_jobs import call, inspect_jobs, jobs_here, recover
 
         try:
@@ -811,8 +818,8 @@ def create_kb_router() -> APIRouter:
         if after is not None:
             try:
                 await asyncio.to_thread(_admit_continuation, row, after)
-            except RefusedBeforeEffect as exc:
-                return _fail("resume_refused", str(exc), 409)
+            except _ContinuationRefused as exc:
+                return _fail("resume_refused", refusal_message(exc), 409)
         elif not await asyncio.to_thread(lambda: _store().get_library(row['library_id'])):
             return _fail("not_found", 'The crawl library no longer exists.', 404)
         from kazma_core.spaces.daily_limits import own_keys_scope
