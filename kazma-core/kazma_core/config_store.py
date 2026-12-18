@@ -52,7 +52,7 @@ from kazma_core.security.url_credentials import (
     url_has_credentials,
     url_password_is_masked,
 )
-from kazma_core.settings_validation import SettingRejected, base_key, validate_import_rows
+from kazma_core.settings_validation import SettingRejected, base_key, import_leaves, validate_import_rows
 from kazma_core.spaces.row_work import install_statements
 
 __all__ = ["CONFIG_STORE_MIGRATIONS", "ChangeListener", "ConfigStore", "ConfigStoreProtocol", "ForeignVaultPointer", "MigrationRunner", "SettingsSnapshot", "apply_sqlite_pragmas", "apply_sqlite_pragmas_async", "carrying_stored_pointers", "get_config_store", "get_kazma_secret", "get_or_create_disclosure_key", "get_validated_config", "is_masked_secret_placeholder", "is_own_vault_pointer", "is_sensitive_config_key", "is_vault_ref", "reset_config_store", "run_config_store_migrations", "set_config_store"]
@@ -1426,18 +1426,7 @@ class _InMemoryStore(_ChangeNotices):
     
     @_ANY_KEY_IF_WRITTEN
     def import_yaml(self, yaml_str: str) -> int:
-        data = yaml.safe_load(yaml_str)
-        if not isinstance(data, dict):
-            return 0
-        items = []
-        def _flatten(d: dict, prefix: str = "") -> None:
-            for k, v in d.items():
-                full_key = f"{prefix}.{k}" if prefix else k
-                if isinstance(v, dict):
-                    _flatten(v, full_key)
-                else:
-                    items.append((full_key, v, "general"))
-        _flatten(data)
+        items = [(key, value, "general") for key, value, _ in import_leaves(yaml.safe_load(yaml_str))]
         return self.batch_set(validate_import_rows(items, _import_refused))
     
     @_ANY_KEY_IF_WRITTEN
@@ -3428,22 +3417,7 @@ class ConfigStore(_ChangeNotices):
         The import is **atomic** — all keys are written in a single
         transaction via ``batch_set()``. A crash mid-import rolls back.
         """
-        data = yaml.safe_load(yaml_str)
-        if not isinstance(data, dict):
-            return 0
-
-        items: list[tuple[str, Any, str]] = []
-
-        def _flatten(d: dict, prefix: str = "") -> None:
-            for k, v in d.items():
-                full_key = f"{prefix}.{k}" if prefix else k
-                if isinstance(v, dict):
-                    _flatten(v, full_key)
-                else:
-                    cat = prefix.split(".")[0] if prefix else "general"
-                    items.append((full_key, v, cat))
-
-        _flatten(data)
+        items = import_leaves(yaml.safe_load(yaml_str))
         return self.batch_set(validate_import_rows(items, _import_refused))
 
     @_ANY_KEY_IF_WRITTEN

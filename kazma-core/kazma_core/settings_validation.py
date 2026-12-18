@@ -20,7 +20,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-__all__ = ["SettingRejected", "base_key", "validate_import_rows", "validate_setting"]
+__all__ = ["SettingRejected", "base_key", "import_leaves", "validate_import_rows", "validate_setting"]
 
 
 class SettingRejected(ValueError):
@@ -769,14 +769,71 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
     }
 
 
+def _import_leaf_keys() -> set[str]:
+    """Settings whose values cannot be reconstructed from child rows.
+    A new validation rule is a leaf unless it validates a mapping."""
+    from kazma_core.runs.runbooks import validate_runbooks
+    from kazma_core.safety.deployment_policy import (
+        CONTAINER_REQUIRED_KEY, DOCUMENT_WORKER_ISOLATION_KEY, WORKSPACE_ROOTS_KEY,
+    )
+
+    mappings = {_x_entitlements, _x_capabilities, _x_governance, _x_editorial, _x_jobs,
+                _model_details, _nav_menus, validate_runbooks}
+    rules = _rules()
+    leaves = {name for name, (check, _) in rules.items() if check not in mappings}
+    leaves.update((CONTAINER_REQUIRED_KEY, DOCUMENT_WORKER_ISOLATION_KEY, WORKSPACE_ROOTS_KEY))
+    leaves.update(name for name, value in shipped_values().items()
+                  if name not in rules and isinstance(value, (str, int, float)))
+    return leaves
+
+
+def import_leaves(data: Any) -> list[tuple[str, Any, str]]:
+    """Flatten YAML sections, stopping at declared values even for an
+    empty mapping. A dotted key supplied directly is checked at write time."""
+    leaves = _import_leaf_keys()
+    items = []
+
+    def flatten(section, prefix):
+        for key, value in section.items():
+            full = f"{prefix}.{key}" if prefix else str(key)
+            if isinstance(value, dict) and base_key(full) not in leaves:
+                flatten(value, full)
+            else:
+                items.append((full, value, prefix.split(".")[0] if prefix else "general"))
+
+    if isinstance(data, dict):
+        flatten(data, "")
+    return items
+
+
+def _invalid_mapping(key: str, value: Any, leaves: set[str], longest: int) -> str | None:
+    """Report the declared setting, retaining any tenant prefix.
+    Bound the search by our keys even for deeply dotted input."""
+    name = base_key(key)
+    if isinstance(value, dict) and name in leaves:
+        return key
+    prefix = name[:longest + 1]
+    while "." in prefix:
+        prefix = prefix.rpartition(".")[0]
+        if prefix in leaves:
+            return key.removesuffix(name) + prefix
+    return None
+
+
 def validate_import_rows(items: list[tuple[str, Any, str]], refused: Callable[[str], object]):
     """Apply the Settings rules before the single import write. Retain
     migration rows of other classes intact and never report their values."""
     from kazma_core.settings_restore import SETTING, classify
 
     accepted = []
+    leaves = _import_leaf_keys()
+    longest = max(map(len, leaves), default=0)
     for key, value, category in items:
         if classify(key) == SETTING:
+            parent = _invalid_mapping(key, value, leaves, longest)
+            if parent is not None:
+                refused(parent)
+                continue
             try:
                 value, _ = validate_setting(key, value)
             except SettingRejected:
