@@ -592,3 +592,30 @@ def test_memorys_own_load_still_downloads(monkeypatch) -> None:
     _standin_library(monkeypatch, factory)
     assert loader.encode("a memory") == [0.1, 0.2]
     assert "local_files_only" not in factory.call_args.kwargs
+
+
+async def test_the_menu_stops_waiting_and_the_read_goes_on_off_the_loop(monkeypatch) -> None:
+    """The second stated limit (a control, passing at 82603adcf too): the
+    menu waits about a second for the readiness read, then opens saying it
+    could not tell; the read itself goes on in a worker thread, never on
+    the loop, and ends on its own."""
+    from kazma_core import guide
+
+    gate, done = threading.Event(), threading.Event()
+    workers: list[int] = []
+
+    def slow():
+        workers.append(threading.get_ident())
+        gate.wait(4)
+        done.set()
+        return "", "memory_off"
+
+    monkeypatch.setattr(guide, "model_state", slow)
+    start = time.monotonic()
+    try:
+        assert await guide.menu_reason() == "unavailable"
+        assert 0.9 < time.monotonic() - start < 1.6
+        assert workers and threading.get_ident() not in workers and not done.is_set()
+    finally:
+        gate.set()
+        assert await asyncio.to_thread(done.wait, 2)
