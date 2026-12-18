@@ -6,10 +6,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+
+from kazma_tui.i18n import word
 from typing import Any
 
 from rich.markup import escape
+from rich.text import Text
+from kazma_core.errors import redact_secrets
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widget import Widget
@@ -18,6 +23,10 @@ from textual.widgets import Button, DataTable, Input, Static
 __all__ = ["MemoryHealthPanel", "MemoryTab"]
 
 logger = logging.getLogger(__name__)
+
+def _chip(name: str) -> str:
+    return name if name.startswith("L") else word("mem." + name)
+
 
 _CHIP_MAP = (
     ("mem-enabled", "memory_enabled", "enabled"),
@@ -120,24 +129,27 @@ class MemoryHealthPanel(Widget):
         super().__init__(**kwargs)
 
     def compose(self) -> ComposeResult:
-        yield Static("  MEMORY  ·  live health  ·  M for full tab", classes="mem-title")
-        yield Static("[dim]probing…[/]", id="mem-status-line", classes="mem-status-line")
+        yield Static(word("mem.health"), classes="mem-title")
+        yield Static("…", id="mem-status-line", classes="mem-status-line")
         with Horizontal(classes="mem-chips", id="mem-chips-row"):
             for chip_id, _cid, label in _CHIP_MAP:
-                yield Static(f"○ {label}", id=chip_id, classes="mem-chip")
+                yield Static(f"○ {_chip(label)}", id=chip_id, classes="mem-chip")
 
     def on_mount(self) -> None:
         self._refresh()
         self.set_interval(self.REFRESH_INTERVAL, self._refresh)
 
     def _refresh(self) -> None:
+        self.run_worker(self.refresh_data(), group="health", exclusive=True)
+
+    async def refresh_data(self) -> None:
         try:
-            data = _probe_health()
+            data = await asyncio.to_thread(_probe_health)
         except Exception as exc:
-            logger.debug("memory health probe failed: %s", exc)
+            logger.debug("memory health probe failed (%s)", type(exc).__name__)
             try:
                 self.query_one("#mem-status-line", Static).update(
-                    f"[bold $error]UNAVAILABLE[/]  [dim]{exc}[/]"
+                    word("mem.failed")
                 )
             except Exception:
                 pass
@@ -157,9 +169,9 @@ class MemoryHealthPanel(Widget):
         }.get(status, "$text-muted")
         line = f"[bold {color}]{status}[/]"
         if summary:
-            line += f"  [dim]{summary}[/]"
+            line += f"  [dim]{escape(redact_secrets(summary))}[/]"
         if headline and headline not in summary:
-            line += f"\n[dim]{headline[:120]}[/]"
+            line += f"\n[dim]{escape(redact_secrets(headline)[:120])}[/]"
         try:
             self.query_one("#mem-status-line", Static).update(line)
         except Exception:
@@ -180,7 +192,7 @@ class MemoryHealthPanel(Widget):
                 w.set_classes(f"mem-chip {cls}")
                 detail = str(c.get("detail") or "")[:80]
                 w.tooltip = detail or None
-                w.update(f"{mark} {label}")
+                w.update(f"{mark} {_chip(label)}")
             except Exception:
                 pass
 
@@ -282,46 +294,46 @@ class MemoryTab(VerticalScroll):
 
     def compose(self) -> ComposeResult:
         yield Static(
-            "  MEMORY  ·  stack health · memory search · components",
+            word("nav.memory"),
             classes="mem-banner",
         )
         with Vertical(classes="mem-section"):
-            yield Static("STATUS", classes="mem-section-title")
-            yield Static("[dim]probing…[/]", id="mem-tab-status")
+            yield Static(word("swarm.status_col"), classes="mem-section-title")
+            yield Static("…", id="mem-tab-status")
             with Horizontal(classes="mem-chips", id="mem-tab-chips"):
                 for chip_id, _cid, label in _CHIP_MAP:
                     yield Static(
-                        f"○ {label}",
+                        f"○ {_chip(label)}",
                         id=f"tab-{chip_id}",
                         classes="mem-chip",
                     )
         with Vertical(classes="mem-section"):
-            yield Static("MEMORY SEARCH", classes="mem-section-title")
+            yield Static(word("mem.search"), classes="mem-section-title")
             yield Static("[dim]—[/]", id="mem-graph-stats")
             with Horizontal(classes="mem-graph-actions"):
                 yield Input(
-                    placeholder="Search memory (belief / episode)…",
+                    placeholder=word("mem.search"),
                     id="mem-graph-search",
                 )
-                yield Button("Search", id="mem-graph-search-btn", variant="primary")
+                yield Button(word("common.search"), id="mem-graph-search-btn", variant="primary")
             yield DataTable(id="mem-graph-results")
             yield Static(
-                "[dim]Search V2 recall (beliefs + episodes)[/]",
+                word("ui.memory_help"),
                 id="mem-graph-msg",
             )
         with Vertical(classes="mem-section"):
-            yield Static("COMPONENTS", classes="mem-section-title")
+            yield Static(word("mem.components"), classes="mem-section-title")
             table = DataTable(id="mem-components-table")
             yield table
 
     def on_mount(self) -> None:
         table = self.query_one("#mem-components-table", DataTable)
         table.cursor_type = "row"
-        table.add_columns("Component", "Status", "Detail")
+        table.add_columns(word("mem.components"), word("swarm.status_col"), word("trace.detail"))
 
         results = self.query_one("#mem-graph-results", DataTable)
         results.cursor_type = "row"
-        results.add_columns("Type", "Label", "Score", "Content")
+        results.add_columns(word("swarm.type"), word("trace.label"), word("mem.score"), word("mem.content"))
 
         self._refresh()
         self.set_interval(self.REFRESH_INTERVAL, self._refresh)
@@ -341,6 +353,10 @@ class MemoryTab(VerticalScroll):
             event.stop()
 
     def _run_graph_search(self) -> None:
+        # Called from the panel's handlers, on the app's loop: the search is its worker.
+        self.run_worker(self._search(), group="search", exclusive=True)
+
+    async def _search(self) -> None:
         """Run a V2 recall search and fill results table.
 
         ``search_with_status`` (kazma_core.memory.recall) returns dicts with keys
@@ -360,7 +376,7 @@ class MemoryTab(VerticalScroll):
         if not q:
             try:
                 self.query_one("#mem-graph-msg", Static).update(
-                    "[dim]Enter a search query and press Search or Enter.[/]"
+                    word("ui.memory_help")
                 )
             except Exception:
                 pass
@@ -371,12 +387,12 @@ class MemoryTab(VerticalScroll):
 
             # The machine's own search: the space bound, the owner's when
             # nothing is (Spaces S1-20).
-            hits, degraded = search_with_status(q, limit=20, tenant_id=require_space_id())
+            hits, degraded = await asyncio.to_thread(lambda: search_with_status(q, limit=20, tenant_id=require_space_id()))
         except Exception as exc:
-            logger.debug("graph search failed: %s", exc)
+            logger.debug("graph search failed (%s)", type(exc).__name__)
             try:
                 self.query_one("#mem-graph-msg", Static).update(
-                    f"[bold $error]Search failed[/]  [dim]{exc}[/]"
+                    word("mem.search_failed")
                 )
             except Exception:
                 pass
@@ -384,11 +400,11 @@ class MemoryTab(VerticalScroll):
 
         # A search that was not whole (no meaning search, or none at all)
         # is said: its empty list is not "no hits" (part F, audit F9).
-        incomplete = f"  [bold $warning]Search incomplete ({escape(str(degraded))})[/]" if degraded else ""
+        incomplete = " · " + word("mem.incomplete") if degraded else ""
         if not hits:
             try:
                 self.query_one("#mem-graph-msg", Static).update(
-                    f"[dim]No hits for[/] [bold]{escape(q[:40])}[/]{incomplete}"
+                    word("mem.no_hits") + incomplete
                 )
             except Exception:
                 pass
@@ -403,43 +419,42 @@ class MemoryTab(VerticalScroll):
             score = h.get("score")
             score_s = f"{float(score):.2f}" if score is not None else "—"
             content = str(h.get("content") or "")[:64]
-            table.add_row(etype, label, score_s, content)
+            table.add_row(Text(etype), Text(label), score_s, Text(redact_secrets(content)))
         try:
             self.query_one("#mem-graph-msg", Static).update(
-                f"[bold $success]{len(hits)}[/] hit(s) for [bold]{escape(q[:40])}[/]{incomplete}"
+                word("mem.results", n=len(hits)) + incomplete
             )
         except Exception:
             pass
 
-    def _refresh_graph_stats(self) -> None:
+    async def _refresh_graph_stats(self) -> None:
         try:
             from kazma_core.memory.v2_health import build_v2_health
 
-            st = build_v2_health()
+            st = await asyncio.to_thread(build_v2_health)
             beliefs = st.get("beliefs") or {}
             active = beliefs.get("active", 0)
             superseded = beliefs.get("superseded", 0)
-            gline = (
-                f"beliefs active [bold]{active}[/]  ·  "
-                f"superseded [bold]{superseded}[/]  ·  "
-                f"[dim]{str(st.get('status') or 'OFF')}[/]"
-            )
+            gline = word("mem.totals", active=active, previous=superseded) + " · " + escape(str(st.get("status") or "—"))
             self.query_one("#mem-graph-stats", Static).update(gline)
-        except Exception as exc:
+        except Exception:
             try:
                 self.query_one("#mem-graph-stats", Static).update(
-                    f"[dim]graph unavailable: {exc}[/]"
+                    word("mem.failed")
                 )
             except Exception:
                 pass
 
     def _refresh(self) -> None:
+        self.run_worker(self.refresh_data(), group="health", exclusive=True)
+
+    async def refresh_data(self) -> None:
         try:
-            data = _probe_health()
-        except Exception as exc:
+            data = await asyncio.to_thread(_probe_health)
+        except Exception:
             try:
                 self.query_one("#mem-tab-status", Static).update(
-                    f"[bold $error]UNAVAILABLE[/]  [dim]{exc}[/]"
+                    word("mem.failed")
                 )
             except Exception:
                 pass
@@ -456,9 +471,9 @@ class MemoryTab(VerticalScroll):
         }.get(status, "$text-muted")
         line = f"[bold {color}]{status}[/]"
         if summary:
-            line += f"  [dim]{summary}[/]"
+            line += f"  [dim]{escape(redact_secrets(summary))}[/]"
         if headline:
-            line += f"\n[dim]{headline[:160]}[/]"
+            line += f"\n[dim]{escape(redact_secrets(headline)[:160])}[/]"
         try:
             self.query_one("#mem-tab-status", Static).update(line)
         except Exception:
@@ -476,11 +491,11 @@ class MemoryTab(VerticalScroll):
                 w = self.query_one(f"#tab-{chip_id}", Static)
                 w.set_classes(f"mem-chip {_status_class(st, bool(c.get('ok')))}")
                 w.tooltip = str(c.get("detail") or "")[:100] or None
-                w.update(f"{_status_mark(st)} {label}")
+                w.update(f"{_status_mark(st)} {_chip(label)}")
             except Exception:
                 pass
 
-        self._refresh_graph_stats()
+        await self._refresh_graph_stats()
 
         try:
             table = self.query_one("#mem-components-table", DataTable)
@@ -491,6 +506,6 @@ class MemoryTab(VerticalScroll):
                 name = str(c.get("name") or c.get("id") or "?")[:28]
                 st = str(c.get("status") or "?").upper()[:8]
                 detail = str(c.get("detail") or "")[:72]
-                table.add_row(name, st, detail)
+                table.add_row(Text(name), Text(st), Text(redact_secrets(detail)))
         except Exception:
             pass

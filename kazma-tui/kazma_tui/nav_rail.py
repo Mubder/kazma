@@ -15,34 +15,17 @@ from textual.widgets import Button, Static
 __all__ = ["NavRail", "NavSelected", "NAV_ITEMS", "TAB_LABELS"]
 
 # (tab_id, full label, key hint)
-NAV_ITEMS: tuple[tuple[str, str, str], ...] = (
-    ("dashboard", "Dashboard", "1"),
-    ("memory", "Memory", "2"),
-    ("chat", "Chat", "3"),
-    ("files", "Files", "4"),
-    ("traces", "Traces", "5"),
-    ("swarm", "Swarm", "6"),
-    ("settings", "Settings", "7"),
-    ("documents", "Documents", "8"),
-)
+from kazma_tui.i18n import word
 
-# Each tab's label per language, for the tabs and the rail alike. A page the
-# web UI also has takes the web's word (nav.<tab> in kazma_ui's catalog): the
-# TUI's Arabic Dashboard label differed from the web's until 2026-10-01
-# (tests/test_tui_labels.py). Arabic stays escaped: TUI sources are ASCII.
-TAB_LABELS: dict[str, dict[str, str]] = {
-    "en": {tab_id: label for tab_id, label, _key in NAV_ITEMS},
-    "ar": {
-        "dashboard": "\u0644\u0648\u062d\u0629 \u0627\u0644\u062a\u062d\u0643\u0645",
-        "memory": "\u0627\u0644\u0630\u0627\u0643\u0631\u0629",
-        "chat": "\u0627\u0644\u0645\u062d\u0627\u062f\u062b\u0629",
-        "files": "\u0627\u0644\u0645\u0644\u0641\u0627\u062a",
-        "traces": "\u0627\u0644\u062a\u062a\u0628\u0639\u0627\u062a",
-        "swarm": "\u0627\u0644\u0633\u0631\u0628",
-        "settings": "\u0627\u0644\u0625\u0639\u062f\u0627\u062f\u0627\u062a",
-        "documents": "\u0627\u0644\u0645\u0633\u062a\u0646\u062f\u0627\u062a",
-    },
+_TAB_KEYS = {
+    "dashboard": "nav.dashboard", "memory": "nav.memory", "chat": "nav.chat",
+    "files": "files.title", "traces": "ui.traces", "swarm": "ui.swarm",
+    "settings": "nav.settings", "documents": "nav.documents",
 }
+TAB_LABELS = {lang: {key: word(label, lang=lang) for key, label in _TAB_KEYS.items()}
+              for lang in ("en", "ar")}
+NAV_ITEMS = tuple((key, label, str(i)) for i, (key, label) in enumerate(TAB_LABELS["en"].items(), 1))
+
 
 _WIDTH_EXPANDED = 20
 _WIDTH_COLLAPSED = 5
@@ -197,10 +180,10 @@ class NavRail(Widget):
             toggle = self.query_one("#nav-collapse", Button)
             if self.collapsed:
                 toggle.label = " » "
-                toggle.tooltip = "Expand nav ([)"
+                toggle.tooltip = word("ui.expand")
             else:
                 toggle.label = " « "
-                toggle.tooltip = "Collapse nav ([)"
+                toggle.tooltip = word("ui.collapse")
         except Exception:
             pass
 

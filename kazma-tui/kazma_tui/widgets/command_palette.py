@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from textual.app import ComposeResult
 from textual.containers import Container
 from textual.screen import ModalScreen
-from textual.widgets import Input, ListItem, ListView, Static, TabbedContent, RichLog
+from textual.widgets import Input, ListItem, ListView, Static
 from textual.binding import Binding
 
-from kazma_core.english_count import count_noun
+from kazma_tui.i18n import word
 
 logger = logging.getLogger(__name__)
 
@@ -107,23 +108,23 @@ class CommandPalette(ModalScreen[str | None]):
     # Categorized commands with icons
     COMMANDS = {
         "Navigation": [
-            ("tab:chat", "Switch to Chat tab", None),
-            ("tab:files", "Switch to Files tab", None),
-            ("tab:swarm", "Switch to Swarm tab", None),
-            ("tab:settings", "Switch to Settings", None),
-            ("next-tab", "Next tab", "Ctrl+N"),
-            ("prev-tab", "Previous tab", "Ctrl+B"),
+            ("tab:chat", "nav.chat", None),
+            ("tab:files", "files.title", None),
+            ("tab:swarm", "swarm.title", None),
+            ("tab:settings", "nav.settings", None),
+            ("next-tab", "ui.next", "Ctrl+N"),
+            ("prev-tab", "ui.prev", "Ctrl+B"),
         ],
         "Chat": [
-            ("/clear", "Clear chat history", None),
-            ("/help", "Show help", None),
-            ("/model", "List models", None),
-            ("copy-selection", "Copy selection", "Ctrl+Shift+C"),
+            ("/clear", "cmd.clear", None),
+            ("/help", "cmd.help", None),
+            ("/model", "ui.models", None),
+            ("copy-selection", "ui.copy", "Ctrl+Shift+C"),
         ],
         "System": [
-            ("toggle-language", "Switch language (English / Arabic)", "Ctrl+L"),
-            ("quit", "Exit Kazma", "Ctrl+Q"),
-            ("refresh", "Refresh", None),
+            ("toggle-language", "ui.language", "Ctrl+L"),
+            ("quit", "cmd.quit", "Ctrl+Q"),
+            ("refresh", "common.refresh", None),
         ],
     }
 
@@ -207,13 +208,14 @@ class CommandPalette(ModalScreen[str | None]):
         self._all_commands = []
         for category, cmds in self.COMMANDS.items():
             for cmd_id, desc, shortcut in cmds:
+                desc = word(desc)
                 searchable_text = f"{category} {cmd_id} {desc}"
                 self._all_commands.append((cmd_id, desc, shortcut, searchable_text))
 
     def compose(self) -> ComposeResult:
         with Container():
-            yield Static("🔍 Command Palette", classes="palette-header")
-            yield Input(placeholder="Type to search commands...", id="palette-search")
+            yield Static(word("ui.palette"), classes="palette-header")
+            yield Input(placeholder=word("ui.find"), id="palette-search")
             yield Static("", id="search-info", classes="search-info")
             items: list[ListItem] = []
             for cmd_id, desc, shortcut, _ in self._all_commands:
@@ -226,7 +228,7 @@ class CommandPalette(ModalScreen[str | None]):
         content = f"  {cmd_id:<20} {desc}"
         if shortcut:
             content += f"  [{shortcut:>10}]"
-        item = ListItem(Static(content))
+        item = ListItem(Static(content, markup=False))
         item._cmd_id = cmd_id
         item._cmd_desc = desc
         return item
@@ -270,9 +272,9 @@ class CommandPalette(ModalScreen[str | None]):
             info = self.query_one("#search-info", Static)
             if query:
                 total = len(self._all_commands)
-                info.update(f"{count_noun(count or 0, 'match', 'matches')} of {total} • ESC to close")
+                info.update(word("ui.matches", count=count or 0, total=total))
             else:
-                info.update(f"{count_noun(len(self._all_commands), 'command')} • Type to filter")
+                info.update(word("ui.commands", count=len(self._all_commands)))
         except Exception as exc:
             logger.debug("Search info update failed: %s", exc)
 
@@ -306,64 +308,35 @@ class CommandPalette(ModalScreen[str | None]):
 
     def _execute_command(self, cmd_id: str) -> None:
         """Route and execute the selected command."""
-        # Tab switches
-        if cmd_id.startswith("tab:"):
-            tab_map = {
-                "tab:chat": "chat",
-                "tab:files": "files",
-                "tab:swarm": "swarm",
-                "tab:settings": "settings",
-            }
-            self._switch_tab(tab_map.get(cmd_id, "chat"))
-            self._safe_dismiss(cmd_id)
-            return
-        
-        # Navigation commands
-        if cmd_id == "next-tab":
-            try:
-                self.app.action_next_tab()
-            except Exception as exc:
-                logger.debug("Next tab action failed: %s", exc)
-            self._safe_dismiss(cmd_id)
-            return
-        
-        if cmd_id == "prev-tab":
-            try:
-                self.app.action_prev_tab()
-            except Exception as exc:
-                logger.debug("Prev tab action failed: %s", exc)
-            self._safe_dismiss(cmd_id)
-            return
-        
-        # Built-in actions
-        action_map = {
-            "/clear": "clear_chat",
-            "/help": "show_help",
-            "/model": "list_models",
-            "quit": "quit",
-            "copy-selection": "copy_clipboard",
-            "refresh": "refresh_all",
-            "toggle-language": "toggle_language",
-        }
-        
-        if cmd_id in action_map:
-            action_name = action_map[cmd_id]
-            try:
-                action_method = getattr(self.app, f"action_{action_name}", None)
-                if action_method:
-                    action_method()
-            except Exception as exc:
-                logger.debug("Command action failed: %s", exc)
-            self._safe_dismiss(cmd_id)
-            return
-        
-        # Pass command to chat panel
-        if cmd_id.startswith("/"):
-            self._route_to_chat(cmd_id)
-            self._safe_dismiss(cmd_id)
-            return
-        
+        app = self.app
         self._safe_dismiss(cmd_id)
+        if cmd_id.startswith("tab:"):
+            app.call_later(app.action_goto_tab, cmd_id.partition(":")[2])
+        elif cmd_id == "/model":
+            app.call_later(self._list_models, app)
+        elif cmd_id == "/help":
+            from kazma_tui.chat import ChatPanel
+
+            app.call_later(app.screen_stack[0].query_one(ChatPanel)._handle_command, cmd_id)
+        else:
+            actions = {"next-tab": "next_tab", "prev-tab": "prev_tab", "/clear": "clear_chat",
+                       "quit": "quit", "copy-selection": "copy_clipboard", "refresh": "refresh_all",
+                       "toggle-language": "toggle_language"}
+            if cmd_id in actions:
+                app.call_later(getattr(app, "action_" + actions[cmd_id]))
+
+    @staticmethod
+    async def _list_models(app) -> None:
+        from kazma_core.settings.model_registry import get_model_list_text
+        from kazma_tui.chat import ChatPanel
+
+        try:
+            listing = await asyncio.to_thread(lambda: get_model_list_text("tui", app.theme_manager.language))
+            app.screen_stack[0].query_one(ChatPanel).write("system", listing)
+            app.action_goto_tab("chat")
+        except Exception as exc:
+            logger.warning("Could not list models (%s)", type(exc).__name__)
+            app.notify(word("settings.unavailable"), severity="error")
 
     def _safe_dismiss(self, result=None) -> None:
         """Dismiss without returning AwaitComplete (crash fix for Textual 8.x).
@@ -376,37 +349,6 @@ class CommandPalette(ModalScreen[str | None]):
             self.dismiss(result)
         except Exception as exc:
             logger.debug("Palette dismiss failed: %s", exc)
-
-    def _switch_tab(self, tab_id: str) -> None:
-        """Switch to specified tab."""
-        try:
-            tabs = self.app.query_one(TabbedContent)
-            tabs.active = tab_id
-        except Exception as exc:
-            logger.debug("Tab switch failed: %s", exc)
-
-    def _route_to_chat(self, cmd: str) -> None:
-        """Send slash command to chat panel."""
-        try:
-            from kazma_tui.chat import ChatPanel
-            chat = self.app.query_one(ChatPanel)
-            
-            if cmd == "/clear":
-                try:
-                    self.app.query_one("#chat-log", RichLog).clear()
-                except Exception as exc:
-                    logger.debug("Chat log clear failed: %s", exc)
-            elif cmd == "/help":
-                chat.write("system", "Commands: /clear, /help, /model, /export")
-            elif cmd == "/model":
-                try:
-                    from kazma_core.settings.model_registry import get_model_list_text
-                    chat.write("system", get_model_list_text(
-                        "tui", getattr(getattr(self.app, "theme_manager", None), "language", "en")))
-                except Exception:
-                    chat.write("error", "Model registry unavailable")
-        except Exception as exc:
-            logger.debug("Route to chat failed: %s", exc)
 
     def key_escape(self) -> None:
         """Dismiss on escape."""

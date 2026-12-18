@@ -6,6 +6,9 @@ SwarmMessageBus and displays worker log lines as they arrive.
 
 from __future__ import annotations
 
+from kazma_tui.i18n import word
+from kazma_core.errors import redact_secrets
+
 import logging
 
 from textual.app import ComposeResult
@@ -51,7 +54,7 @@ class LogStream(RichLog):
         super().__init__(name=name, id=id, max_lines=max_lines, highlight=True, markup=True)
 
     def on_mount(self) -> None:
-        self.write("🐝 SwarmMessageBus log stream started.\n")
+        self.write(word("swarm.local"))
 
     def add_entry(
         self,
@@ -67,9 +70,9 @@ class LogStream(RichLog):
         # Escape dynamic segments to prevent Rich markup injection
         from rich.text import Text
 
-        safe_worker = Text.escape(worker_name)
-        safe_content = Text.escape(content)
-        self.write(f"[{color}]{icon} {ts}[{safe_worker}][/{color}] {safe_content}")
+        line = Text(f"{icon} {ts}[{redact_secrets(worker_name)}] ", style=color)
+        line.append(redact_secrets(content))
+        self.write(line)
 
     def handle_bus_event(self, event_type: str, data: dict) -> None:
         """Callback for SwarmMessageBus.subscribe()."""
@@ -83,7 +86,7 @@ class LogStream(RichLog):
         elif event_type == "report":
             self.add_entry(
                 worker_name=data.get("worker_name", "?"),
-                content=f"Report: {data.get('status', 'unknown')} ({data.get('duration_ms', 0):.0f}ms)",
+                content=word("swarm.report", status=data.get("status", "?"), ms=f"{data.get('duration_ms', 0):.0f}"),
                 level="success" if data.get("status") == "success" else "warn",
                 timestamp="",
             )

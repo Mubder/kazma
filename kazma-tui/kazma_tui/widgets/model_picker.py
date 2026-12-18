@@ -9,7 +9,8 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, ListItem, ListView, Static
 from textual.binding import Binding
 
-from kazma_core.english_count import count_noun
+import asyncio
+from kazma_tui.i18n import word
 
 __all__ = ["ModelPicker"]
 
@@ -105,13 +106,13 @@ class ModelPicker(ModalScreen[str | None]):
 
     def compose(self) -> ComposeResult:
         with Container():
-            yield Static("Select Model", classes="picker-header")
-            yield Input(placeholder="Type to filter...", id="model-search")
+            yield Static(word("ui.model_pick"), classes="picker-header")
+            yield Input(placeholder=word("ui.model_filter"), id="model-search")
             yield Static("", classes="search-info")
             yield ListView(id="model-list")
 
-    def on_mount(self) -> None:
-        self._load_models()
+    async def on_mount(self) -> None:
+        await asyncio.to_thread(self._load_models)
         self._filter("")
         self.query_one(Input).focus()
 
@@ -196,7 +197,7 @@ class ModelPicker(ModalScreen[str | None]):
         # Update search info
         model_count = sum(1 for t, _, _ in self._filtered if t == "model")
         info = self.query_one(".search-info", Static)
-        info.update(count_noun(model_count, "model"))
+        info.update(word("ui.model_count", count=model_count))
 
     def on_input_changed(self, event: Input.Changed) -> None:
         self._filter(event.value)

@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
+from rich.markup import escape
+from kazma_tui.i18n import word
 from textual.reactive import reactive
 from textual.widgets import Static
 
 __all__ = ["KazmaHeader"]
 
-_FALLBACK_TEXT = "no model"
-
+logger = logging.getLogger(__name__)
+_FALLBACK_TEXT = word("server.nomodel", lang="en")
 
 class KazmaHeader(Static):
     """Top chrome: brand · connection · provider/model.
@@ -52,24 +56,24 @@ class KazmaHeader(Static):
             return (
                 f"[bold $primary]◆ KAZMA[/]  "
                 f"[dim]│[/]  "
-                f"[$success]●[/] [dim]ready[/]  "
-                f"[dim]│[/]  "
-                f"[dim]{provider}[/][dim]/[/][$text]{model}[/]"
+                f"[dim]{escape(provider)}[/][dim]/[/][$text]{escape(model)}[/]"
             )
-        except Exception:
+        except Exception as exc:
+            logger.debug("Model information unavailable (%s)", type(exc).__name__)
             return (
                 f"[bold $primary]◆ KAZMA[/]  "
                 f"[dim]│[/]  "
-                f"[$warning]○[/] [dim]{_FALLBACK_TEXT}[/]"
+                f"[$warning]○[/] [dim]{word('server.nomodel')}[/]"
             )
 
     def on_mount(self) -> None:
-        """Initialize header with provider/model info."""
-        self.update(self._build_header_text())
+        self.refresh_model()
 
     def refresh_model(self) -> None:
-        """Re-read active model (call after provider switch)."""
-        self.update(self._build_header_text())
+        self.run_worker(self._update_profile(), group="profile", exclusive=True)
+
+    async def _update_profile(self) -> None:
+        self.update(await asyncio.to_thread(self._build_header_text))
 
 
 def _get_model_registry():

@@ -9,7 +9,10 @@ Visual system lives in ``theme.py`` (design tokens + global TCSS).
 
 from __future__ import annotations
 
+import asyncio
 import logging
+
+import httpx
 import sys
 from typing import Any, Optional
 
@@ -20,6 +23,7 @@ from textual.css.query import NoMatches
 from textual.widgets import Footer, RichLog, TabbedContent, TabPane
 
 from kazma_tui.chat import ChatPanel
+from kazma_tui.client import TerminalClient
 from kazma_tui.dashboard import MetricsDashboard
 from kazma_tui.documents import DocumentsPanel
 from kazma_tui.files import FilesPanel
@@ -38,7 +42,10 @@ from kazma_tui.widgets.status_bar import KazmaStatusBar
 from kazma_tui.widgets.toast import Toast
 from kazma_tui.widgets.tutorial import TutorialScreen
 from kazma_tui.widgets.hitl_modal import HitlApprovalScreen, card_notes_for, card_reasons_for
-from kazma_core.http_tls import shared_ssl_context
+from kazma_tui.i18n import handoff, word
+from kazma_core.safety import hitl
+from urllib.parse import quote
+import time
 
 __all__ = ["KazmaTUI", "main"]
 
@@ -92,15 +99,18 @@ class KazmaTUI(App[None]):
         super().__init__(**kwargs)
         from kazma_tui.themes.theme_manager import ThemeManager
         self.theme_manager = ThemeManager()
+        self.terminal_client = TerminalClient()
         self._focus_manager: Optional[FocusManager] = None
         self._high_contrast: Optional[HighContrastMode] = None
         self._status_bar: Optional[KazmaStatusBar] = None
         self._shown_approvals: set[str] = set()
-        # Shared HTTP client for the 3s HITL poll (a fresh client per poll
-        # leaked a connection pool every 3 seconds).
-        self._hitl_http: Any = None
-        # When True, user manually toggled the nav rail — skip auto collapse.
+        self._pending: dict[str, dict] = {}
+        self._polling = False
+        self._deciding = False
         self._nav_user_set: bool = False
+
+    async def on_unmount(self) -> None:
+        await self.terminal_client.close()
 
     def compose(self) -> ComposeResult:
         yield KazmaHeader(id="kazma-header")
@@ -108,47 +118,46 @@ class KazmaTUI(App[None]):
             yield NavRail(id="nav-rail")
             with Vertical(id="main-column"):
                 with TabbedContent(initial="dashboard", id="main-tabs"):
-                    with TabPane("Dashboard", id="dashboard"):
+                    with TabPane(TAB_LABELS[self.theme_manager.language]["dashboard"], id="dashboard"):
                         yield MetricsDashboard()
-                    with TabPane("Memory", id="memory"):
+                    with TabPane(TAB_LABELS[self.theme_manager.language]["memory"], id="memory"):
                         yield MemoryTab()
-                    with TabPane("Chat", id="chat"):
+                    with TabPane(TAB_LABELS[self.theme_manager.language]["chat"], id="chat"):
                         yield ChatPanel()
-                    with TabPane("Files", id="files"):
+                    with TabPane(TAB_LABELS[self.theme_manager.language]["files"], id="files"):
                         yield FilesPanel()
-                    with TabPane("Traces", id="traces"):
+                    with TabPane(TAB_LABELS[self.theme_manager.language]["traces"], id="traces"):
                         yield TracesPanel()
-                    with TabPane("Swarm", id="swarm"):
+                    with TabPane(TAB_LABELS[self.theme_manager.language]["swarm"], id="swarm"):
                         yield SwarmPanel()
-                    with TabPane("Settings", id="settings"):
+                    with TabPane(TAB_LABELS[self.theme_manager.language]["settings"], id="settings"):
                         yield SettingsPanel()
-                    with TabPane("Documents", id="documents"):
+                    with TabPane(TAB_LABELS[self.theme_manager.language]["documents"], id="documents"):
                         yield DocumentsPanel()
         yield KazmaStatusBar(id="status-bar")
         yield Footer()
 
-    def on_mount(self) -> None:
+    async def on_mount(self) -> None:
         """Initialize app state, core singletons, and show welcome notification."""
         # Apply the saved theme and language preference on startup
         try:
             self.theme_manager.apply_theme(self)
             self.update_localization()
         except Exception as e:
-            logger.exception(f"Error applying initial theme/localization: {e}")
+            logger.warning("Could not apply initial language (%s)", type(e).__name__)
 
         # ── Core initialization (ModelRegistry + SwarmEngine) ──────────
         # When the TUI is launched standalone (python -m kazma_tui), the
         # ModelRegistry and SwarmEngine singletons have not been created.
         # We initialize them here so chat, header, and swarm panel all work.
-        self._initialize_core()
+        self._status_bar = self.query_one("#status-bar", KazmaStatusBar)
+        profile = await asyncio.to_thread(self._initialize_core)
+        if profile:
+            self._status_bar.set_model_info(profile.get("provider", "?"), profile.get("model", "?"))
+            self.query_one(KazmaHeader).refresh_model()
+        self.run_worker(self._server_status(), group="status")
+        self.set_interval(15, self._server_status)
 
-        # Initialize status bar reference
-        try:
-            self._status_bar = self.query_one("#status-bar", KazmaStatusBar)
-        except Exception as e:
-            logger.debug(f"Status bar not found: {e}")
-
-        # Initialize focus manager
         self._focus_manager = FocusManager(
             [
                 "chat-input",
@@ -166,24 +175,14 @@ class KazmaTUI(App[None]):
 
         # Check if first run - show tutorial
         try:
-            from pathlib import Path
-
-            try:
-                from kazma_core.paths import preferences_path
-
-                prefs_file = preferences_path()
-            except Exception:
-                prefs_file = Path.cwd() / ".kazma" / "preferences.json"
-
-            if not prefs_file.exists():
-                # First run - show tutorial
+            if not await asyncio.to_thread(self.theme_manager.CONFIG_FILE.exists):
                 self.push_screen(TutorialScreen())
             # No tutorial for returning users - silent start
         except Exception as e:
-            logger.exception(f"Error in on_mount: {e}")
+            logger.warning("Tutorial unavailable (%s)", type(e).__name__)
 
         # Periodic background polling to check for pending HITL approvals (every 3.0s)
-        self.set_interval(3.0, self._check_pending_approvals)
+        self.set_interval(3.0, self._poll_approvals)
 
         # Sync left rail highlight with initial tab
         try:
@@ -219,7 +218,20 @@ class KazmaTUI(App[None]):
         except Exception:
             pass
 
-    def _initialize_core(self) -> None:
+    async def _server_status(self) -> None:
+        if not self._status_bar:
+            return
+        try:
+            state = await self.terminal_client.json("GET", "/api/status", timeout=3)
+            if state.get("status") not in ("ok", "degraded"):
+                raise ValueError("Missing status")
+            self._status_bar.set_status("online")
+            self._status_bar.set_operation(word("server.online" if state["status"] == "ok" else "server.degraded"))
+        except Exception:
+            self._status_bar.set_status("offline")
+            self._status_bar.set_operation(word("server.offline"))
+
+    def _initialize_core(self) -> dict | None:
         """Initialize ConfigStore + ModelRegistry if not already done.
 
         Swarm lives on the server. The TUI reads it over HTTP.
@@ -239,7 +251,7 @@ class KazmaTUI(App[None]):
                 pass
             logger.info("[TUI] ConfigStore ready (singleton)")
         except Exception as e:
-            logger.warning("[TUI] ConfigStore init failed: %s", e)
+            logger.warning("Settings unavailable (%s)", type(e).__name__)
 
         # ── ModelRegistry ───────────────────────────────────────────
         try:
@@ -253,7 +265,7 @@ class KazmaTUI(App[None]):
                 initialize_model_registry(get_config_store())
                 logger.info("[TUI] ModelRegistry initialized")
         except Exception as e:
-            logger.warning("[TUI] ModelRegistry init failed: %s", e)
+            logger.warning("Model registry unavailable (%s)", type(e).__name__)
 
         # SwarmEngine is the *server's* brain. The TUI is only a mouth —
         # the Swarm tab and /swarm inspectors read GET /api/swarm/*.
@@ -267,21 +279,19 @@ class KazmaTUI(App[None]):
         try:
             from kazma_core.model_registry import get_model_registry
             registry = get_model_registry()
-            profile = registry.get_active_profile()
-            provider = profile.get("provider", "?")
-            model = profile.get("model", "?")
-            self._status_bar.set_model_info(provider, model)
-        except Exception:
-            pass  # status bar stays at defaults if registry unavailable
+            return registry.get_active_profile()
+        except Exception as exc:
+            logger.warning("No active profile (%s)", type(exc).__name__)
+            return None
 
     def action_copy_clipboard(self) -> None:
         """Copy selected text or last KAZMA response to the system clipboard."""
         try:
             chat = self.query_one(ChatPanel)
             if chat.copy_to_clipboard():
-                self.push_screen(Toast("Copied to clipboard", "success", duration=1.5))
+                self.push_screen(Toast(word("ui.copied"), "success", duration=1.5))
             else:
-                self.push_screen(Toast("Nothing to copy", "warning", duration=1.5))
+                self.push_screen(Toast(word("ui.nocopy"), "warning", duration=1.5))
         except Exception as exc:
             logger.debug("Copy to clipboard failed: %s", exc)
 
@@ -304,12 +314,11 @@ class KazmaTUI(App[None]):
             def on_confirm(confirmed: bool) -> None:
                 if confirmed:
                     chat.query_one(RichLog).clear()
-                    self.push_screen(Toast("Chat cleared", "success", duration=1.5))
+                    self.push_screen(Toast(word("ui.cleared"), "success", duration=1.5))
 
             dialog = ConfirmDialog(
-                "Are you sure you want to clear the chat history?",
-                title="Clear Chat",
-                confirm_text="Clear",
+                word("ui.clear"), title=word("nav.chat"), confirm_text=word("cmd.clear"),
+                cancel_text=word("common.cancel"),
             )
             self.push_screen(dialog, on_confirm)
         except Exception as e:
@@ -320,6 +329,9 @@ class KazmaTUI(App[None]):
         self.action_help_screen()
 
     def action_list_models(self) -> None:
+        self.run_worker(self._show_models())
+
+    async def _show_models(self) -> None:
         """List available models."""
         try:
             from kazma_tui.chat import ChatPanel
@@ -327,26 +339,32 @@ class KazmaTUI(App[None]):
             chat = self.query_one(ChatPanel)
             from kazma_core.settings.model_registry import get_model_list_text
 
-            chat.write("system", get_model_list_text("tui", self.theme_manager.language))
-            self.push_screen(Toast("Model list displayed", "info", duration=2.0))
-        except Exception as e:
-            self.push_screen(Toast(f"Error listing models: {e}", "error", duration=3.0))
+            listing = await asyncio.to_thread(lambda: get_model_list_text("tui", self.theme_manager.language))
+            chat.write("system", listing)
+            self.push_screen(Toast(word("ui.model_list"), "info", duration=2.0))
+        except Exception:
+            self.notify(handoff("settings.admin_web"), severity="error")
 
     def action_refresh_all(self) -> None:
-        """Refresh all panels."""
-        self.push_screen(Toast("Refreshing...", "info", duration=1.0))
-        # Trigger refresh in active panel
-        try:
-            tabs = self.query_one("#main-tabs", TabbedContent)
-            current = tabs.active
-            if current == "swarm":
-                from kazma_tui.swarm import SwarmPanel
+        """Reload data panels without replacing the active chat or editor."""
+        self.run_worker(self._refresh_panels(), group="refresh", exclusive=True)
 
-                swarm = self.query_one(SwarmPanel)
-                if hasattr(swarm, "refresh_data"):
-                    swarm.refresh_data()
-        except Exception as exc:
-            logger.debug("Refresh all panels failed: %s", exc)
+    async def _refresh_panels(self) -> None:
+        main = self.screen_stack[0]
+        main.query_one(KazmaHeader).refresh_model()
+        docs = main.query_one(DocumentsPanel)
+        docs.run_worker(docs._load(), exclusive=True)
+        results = await asyncio.gather(
+            self._server_status(),
+            main.query_one(MetricsDashboard)._do_refresh(),
+            main.query_one(MemoryTab).refresh_data(),
+            main.query_one(TracesPanel)._refresh_data(),
+            main.query_one(SwarmPanel).refresh_data(),
+            main.query_one(SettingsPanel).refresh_data(),
+            return_exceptions=True,
+        )
+        if any(isinstance(result, BaseException) for result in results):
+            self.notify(word("refresh.failure"), severity="warning")
 
     def action_focus_input(self) -> None:
         try:
@@ -441,17 +459,10 @@ class KazmaTUI(App[None]):
         try:
             tabs = self.query_one("#main-tabs", TabbedContent)
             current = tabs.active
-            help_messages = {
-                "dashboard": "Dashboard: metrics + compact memory health. Keys 1–8 / left rail.",
-                "memory": "Memory: full stack health, L2 graph stats, component table. Press r via settings to save flags.",
-                "chat": "Chat: Type message, Enter send, / for commands, Ctrl+P palette",
-                "files": "Files: Browse workspace, e = open editor",
-                "traces": "Traces: Filter audit trail, select row for details",
-                "swarm": "Swarm: Workers, active tasks, history, topology + live sparklines",
-                "settings": "Settings: Feature toggles (memory, consolidator, HITL), themes",
-                "documents": "Documents: library list + processing state + preview (refresh to reload)",
-            }
-            msg = help_messages.get(current, "Press Ctrl+P for command palette")
+            help_keys = {"dashboard": "tour.nav", "files": "tour.files", "memory": "ui.memory_help",
+                         "traces": "ui.traces_help", "chat": "turn.banner", "swarm": "tour.swarm",
+                         "settings": "tour.settings", "documents": "docs.choose"}
+            msg = word(help_keys.get(current, "tour.end"))
             self.push_screen(Toast(msg, "info", duration=3.0))
         except Exception as exc:
             logger.debug("Help screen failed: %s", exc)
@@ -478,12 +489,10 @@ class KazmaTUI(App[None]):
             return
         try:
             enabled = self._high_contrast.toggle()
-        except Exception as exc:
-            logger.exception("Failed to toggle high contrast mode")
-            self.push_screen(Toast(f"High contrast toggle failed: {exc}", "error"))
+        except Exception:
+            self.notify(word("theme.error"), severity="error")
             return
-        mode = "enabled" if enabled else "disabled"
-        self.push_screen(Toast(f"High contrast mode {mode}", "info", duration=2.0))
+        self.notify(word("ui.contrast" if enabled else "ui.standard"))
 
     def action_toggle_language(self) -> None:
         """Switch the interface between English and Arabic; the choice is saved.
@@ -499,148 +508,143 @@ class KazmaTUI(App[None]):
         except ValueError:
             logger.warning("[tui] could not re-apply the theme for %s", lang, exc_info=True)
         self.update_localization()
-        name = "Arabic" if lang == "ar" else "English"
-        self.push_screen(Toast(f"Language: {name}", "info", duration=2.0))
+        self.push_screen(Toast(word("ui.changed", lang=lang), "info", duration=2.0))
 
     def action_record_activity(self) -> None:
         """Record user activity (no-op — adaptive refresh removed)."""
         pass
 
-    async def _check_pending_approvals(self) -> None:
-        """Background checker for pending HITL approval tasks."""
-        import httpx
+    @staticmethod
+    def _gate_key(item: dict) -> str:
+        return str(item.get("gate_id") or item.get("interrupt_id") or "").strip()
+
+    @staticmethod
+    def _pending_now(item: dict) -> bool:
+        deadline = item.get("approval_deadline")
         try:
-            headers = {}
-            from kazma_core.runtime.local_api import auth_headers, candidate_api_bases
+            return item.get("state", "pending") == "pending" and (
+                deadline is None or float(deadline) > time.time()
+            )
+        except (ValueError, TypeError):
+            return False
 
-            headers = dict(auth_headers())
-            if self._hitl_http is None:
-                self._hitl_http = httpx.AsyncClient(timeout=2.0, verify=shared_ssl_context())
-            response = None
-            for _base in candidate_api_bases():
-                try:
-                    response = await self._hitl_http.get(
-                        f"{_base}/api/pending-approvals", headers=headers
-                    )
-                    if response.status_code < 500:
-                        break
-                except Exception:
-                    response = None
-            if response is None:
-                return
-            if response.status_code == 200:
-                data = response.json()
-                pending_list = data.get("pending", [])
+    def _own_read(self, item: dict) -> bool:
+        """Only the named simple read that paused this terminal's live turn."""
+        chat = next(iter(self.screen_stack[0].query(ChatPanel)), None)
+        turn = getattr(chat, "_turn", None)
+        return bool(
+            turn and turn.state == "wait" and turn.gate and turn.thread
+            and turn.session == chat._session_id and turn.thread == item.get("thread_id")
+            and turn.gate == item.get("interrupt_id") == self._gate_key(item)
+            and isinstance(item.get("arguments"), dict)
+            and item.get("mechanism") == "graph" and item.get("kind") == "security"
+            and not any(item.get(k) for k in ("items", "tools", "effect_card", "always_ask", "asker", "card_notes"))
+            and hitl.get_tool_tier(item.get("tool_name", "")) == "read"
+            and self._pending_now(item)
+        )
 
-                def _gate_key(it: dict) -> str:
-                    return str(
-                        (it or {}).get("gate_id")
-                        or (it or {}).get("interrupt_id")
-                        or (it or {}).get("thread_id")
-                        or ""
-                    )
-
-                # Reconcile: gates no longer pending were resolved elsewhere.
-                # Key by gate, not thread — a sequential second pause on the
-                # same thread must still surface (HITL_VIEW_MODEL D).
-                _live = {_gate_key(i) for i in pending_list if _gate_key(i)}
-                self._shown_approvals &= _live
-
-                for item in pending_list:
-                    thread_id = item.get("thread_id")
-                    gate_key = _gate_key(item)
-                    if gate_key and gate_key not in self._shown_approvals:
-                        # Don't stack multiple modals — skip if one is already open
-                        if isinstance(self.screen, HitlApprovalScreen):
-                            break
-                        self._shown_approvals.add(gate_key)
-                        tool_name = item.get("tool_name", "unknown")
-                        arguments = item.get("arguments", {})
-                        message = item.get("message", "")
-                        interrupt_id = str(item.get("interrupt_id") or item.get("gate_id") or "")
-                        gate_id = str(item.get("gate_id") or interrupt_id)
-                        notes, shown = card_notes_for(item)
-                        reasons = card_reasons_for(item)
-
-                        def handle_dismiss(
-                            approved: bool | None,
-                            _tid: str = str(thread_id or ""),
-                            _gid: str = gate_id,
-                            _iid: str = interrupt_id,
-                            _shown: str = shown,
-                        ) -> None:
-                            self.run_worker(
-                                self._submit_hitl_decision(
-                                    _tid, approved, gate_id=_gid, interrupt_id=_iid, forget_receipt=_shown
-                                )
-                            )
-
-                        screen = HitlApprovalScreen(
-                            thread_id=str(thread_id or ""),
-                            tool_name=tool_name,
-                            arguments=arguments or {},
-                            message=message,
-                            notes=notes,
-                            reasons=reasons,
-                        )
-                        self.push_screen(screen, handle_dismiss)
-                        break  # Show one modal at a time
+    async def _poll_approvals(self) -> None:
+        try:
+            client = await self.terminal_client.http_client()
         except Exception as exc:
-            logger.debug("Failed to check pending approvals: %s", exc)
+            logger.warning("Approval connection unavailable (%s)", type(exc).__name__)
+            return
+        await self._check_pending_approvals(client)
 
-    async def _submit_hitl_decision(
-        self,
-        thread_id: str,
-        approved: bool | None,
-        *,
-        gate_id: str = "",
-        interrupt_id: str = "",
-        forget_receipt: str = "",
-    ) -> None:
-        """Post the user's HITL decision back to the FastAPI backend, with the
-        receipt of a forget by text whose forms the card showed
-        (``card_notes_for``)."""
-        import httpx
-        from kazma_tui.widgets.toast import Toast
+    async def _check_pending_approvals(self, client: httpx.AsyncClient) -> None:
+        if self._polling or self._deciding:
+            return
+        self._polling = True
+        try:
+            response = await client.get(f"{str(client.base_url).rstrip('/')}/api/pending-approvals", timeout=3)
+            response.raise_for_status()
+            rows = response.json()["pending"]
+            previous = self._pending
+            self._pending = {self._gate_key(row): row for row in rows if self._pending_now(row)}
+            self._shown_approvals.intersection_update(
+                key for key, row in self._pending.items() if previous.get(key) == row
+            )
+            for modal in self.screen_stack:
+                if isinstance(modal, HitlApprovalScreen):
+                    key = modal.gate_key
+                    item = self._pending.get(key)
+                    if item != previous.get(key) or not item or self._own_read(item) != modal.actionable:
+                        self._shown_approvals.discard(key)
+                        modal.expire()
+                    return
+            for key, item in self._pending.items():
+                if key in self._shown_approvals:
+                    continue
+                notes, shown = card_notes_for(item)
+                screen = HitlApprovalScreen(
+                    str(item.get("thread_id") or ""), str(item.get("tool_name") or ""),
+                    item.get("arguments") or {}, item.get("message") or "", notes,
+                    reasons=card_reasons_for(item),
+                    gate_key=key, actionable=self._own_read(item),
+                )
 
-        decision = "approve" if approved else "deny"
-        body: dict = {"action": decision}
-        if interrupt_id:
-            body["interrupt_id"] = interrupt_id
-        if gate_id:
-            body["gate_id"] = gate_id
+                def decide(choice: bool | None, _gid=key, _item=item, _receipt=shown) -> None:
+                    if choice is None:
+                        if self._pending.get(_gid) == _item and self._pending_now(_item):
+                            self.notify(handoff("gate.web"))
+                        return
+                    if self._pending.get(_gid) != _item or not self._own_read(_item):
+                        self.notify(word("gate.expired"), severity="warning")
+                        return
+                    self.run_worker(self._submit_hitl_decision(
+                        client, _item["thread_id"], choice, gate_id=_gid,
+                        interrupt_id=_item["interrupt_id"], forget_receipt=_receipt,
+                    ))
+
+                await self.push_screen(screen, decide)
+                self._shown_approvals.add(key)
+                if item.get("approval_deadline") is not None:
+                    self.set_timer(max(0.01, float(item["approval_deadline"]) - time.time()),
+                                   self._poll_approvals)
+                break
+        except Exception as exc:
+            logger.debug("Pending approval refresh failed (%s)", type(exc).__name__)
+            if self._pending:
+                self.notify(handoff("gate.web"), severity="warning")
+            self._pending.clear()
+            self._shown_approvals.clear()
+            for modal in self.screen_stack:
+                if isinstance(modal, HitlApprovalScreen):
+                    modal.expire()
+        finally:
+            self._polling = False
+
+    async def _submit_hitl_decision(self, client: httpx.AsyncClient, thread_id: str, approved: bool | None, *,
+                                    gate_id: str = "", interrupt_id: str = "",
+                                    forget_receipt: str = "") -> None:
+        item = self._pending.get(gate_id)
+        if (self._deciding or approved is None or not item or not self._own_read(item)
+                or thread_id != item.get("thread_id") or interrupt_id != item.get("interrupt_id")):
+            return
+        self._deciding = True
+        body = {"action": "approve" if approved else "deny", "interrupt_id": interrupt_id}
+        body["gate_id"] = gate_id
         if forget_receipt:
             body["forget_receipt"] = forget_receipt
         try:
-            from kazma_core.runtime.local_api import auth_headers, candidate_api_bases
-
-            headers = dict(auth_headers())
-            response = None
-            async with httpx.AsyncClient(timeout=5.0, verify=shared_ssl_context()) as client:
-                for _base in candidate_api_bases():
-                    try:
-                        response = await client.post(
-                            f"{_base}/api/approve/{thread_id}",
-                            json=body,
-                            headers=headers,
-                        )
-                        if response.status_code < 500:
-                            break
-                    except Exception:
-                        response = None
-            if response is None:
-                raise RuntimeError("Kazma server not reachable")
-            if response.status_code in (200, 202):
-                self.push_screen(Toast(f"HITL task {decision}d successfully", "success"))
-            else:
-                self.push_screen(Toast(f"Error submitting decision: {response.text}", "error"))
+            response = await client.post(
+                f"{str(client.base_url).rstrip('/')}/api/approve/{quote(thread_id, safe='')}",
+                json=body, timeout=5,
+            )
+            response.raise_for_status()
+            result = response.json()
+            if (result.get("ok") is not True or result.get("approved") is not approved
+                    or result.get("thread_id", thread_id) != thread_id
+                    or result.get("interrupt_id", interrupt_id) != interrupt_id):
+                raise ValueError("Decision not confirmed")
+            self.notify(word("chat.approved" if approved else "chat.denied"))
         except Exception as exc:
-            logger.exception("Failed to submit HITL decision")
-            self.push_screen(Toast(f"Failed to submit decision: {exc}", "error"))
+            logger.warning("Approval not confirmed (%s)", type(exc).__name__)
+            self.notify(word("gate.failed") + " " + handoff("gate.web"), severity="warning")
         finally:
-            key = gate_id or interrupt_id or thread_id
-            if key in self._shown_approvals:
-                self._shown_approvals.remove(key)
+            self._deciding = False
+            self._pending.pop(gate_id, None)
+            self._shown_approvals.discard(gate_id)
 
     def update_localization(self) -> None:
         """Apply the preferred language: right-to-left styling and the labels.
@@ -654,6 +658,53 @@ class KazmaTUI(App[None]):
 
         # 1. Right-to-left styling on the main screen
         main.set_class(lang == "ar", "rtl-mode")
+        from dataclasses import replace
+        from rich.text import Text
+        from textual.widgets import DataTable
+
+        footer = {"quit": "cmd.quit", "command_palette": "ui.palette", "copy_clipboard": "ui.copy",
+                  "focus_input": "ui.focus", "next_tab": "ui.next", "prev_tab": "ui.prev",
+                  "toggle_nav": "ui.nav"}
+        for bindings in self._bindings.key_to_bindings.values():
+            for index, binding in enumerate(bindings):
+                if binding.action in footer:
+                    bindings[index] = replace(binding, description=word(footer[binding.action], lang=lang))
+        self.refresh_bindings()
+
+        for selector, key in ((".metrics-title", "nav.dashboard"), (".mem-title", "mem.health"),
+                              (".mem-banner", "nav.memory"), (".swarm-banner", "ui.swarm"),
+                              ("TracesPanel .section-label", "trace.title"), ("#settings-title", "nav.settings")):
+            for label in main.query(selector):
+                label.update(word(key, lang=lang))
+        for selector, key in (("#trace-search", "trace.filter"), ("#mem-graph-search", "mem.search")):
+            for field in main.query(selector):
+                field.placeholder = word(key, lang=lang)
+        for button in main.query("#mem-graph-search-btn"):
+            button.label = word("common.search", lang=lang)
+        for selector, keys in (
+            (".mem-section-title", ("swarm.status_col", "mem.search", "mem.components")),
+            (".swarm-metric-label", ("swarm.connected_workers", "swarm.active", "swarm.recent_tasks")),
+            ("SwarmPanel .section-label", ("swarm.tab_worker_registry", "swarm.tab_active_tasks",
+                                           "swarm.tab_task_history", "swarm.tree_view", "swarm.local")),
+        ):
+            for label, key in zip(main.query(selector), keys):
+                label.update(word(key, lang=lang))
+        for group in main.query("SwarmPanel TabbedContent"):
+            for tab, key in (("workers", "swarm.workers"), ("active", "swarm.tab_active_tasks"),
+                             ("history", "swarm.tab_task_history"), ("tree", "swarm.tree_view"), ("log", "swarm.logs")):
+                group.get_tab(tab).label = word(key, lang=lang)
+        columns = ("common.name", "swarm.role", "swarm.type", "swarm.status_col", "swarm.duration",
+                   "swarm.workers", "swarm.task_id", "chat.model", "docs.title", "docs.state",
+                   "mem.components", "mem.score", "mem.content", "trace.label", "trace.time", "trace.detail")
+        localized = {word(k, lang=old): word(k, lang=lang) for old in ("en", "ar") for k in columns}
+        for table in main.query(DataTable):
+            for idx, column in enumerate(table.ordered_columns):
+                if column.label.plain in localized:
+                    column.label = Text(localized[column.label.plain])
+                    column.width = max(column.width, column.label.cell_len)
+                    table.refresh_column(idx)
+            table.refresh(layout=True)
+
 
         # 2. Translate the tab labels, and the rail's, from one table. The tab
         # lookup was ``tabs.tabs.get_tab`` -- no such attribute -- and a blind
@@ -683,6 +734,19 @@ class KazmaTUI(App[None]):
 
         from kazma_tui.acquisition_status import AcquisitionStatus
 
+        for panel in main.query(ChatPanel):
+            panel.query_one("#chat-input").placeholder = word("turn.input", lang=lang)
+            panel.query_one("#chat-banner").update(word("turn.banner", lang=lang))
+            panel._model_cache.clear()
+        for settings in main.query(SettingsPanel):
+            if settings._settings_source == "server" and not settings._loading:
+                settings._display()
+        for documents in main.query(DocumentsPanel):
+            documents.query_one("#docs-refresh").label = word("common.refresh", lang=lang)
+            documents.query_one(".docs-banner").update(word("nav.documents", lang=lang))
+        for files in main.query(FilesPanel):
+            files.query_one("#open-editor").label = word("files.open", lang=lang)
+            files.query_one(".files-banner").update(word("files.title", lang=lang))
         for panel in main.query(AcquisitionStatus):
             panel.set_language(lang)
 

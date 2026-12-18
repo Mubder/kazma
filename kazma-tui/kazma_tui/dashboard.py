@@ -15,6 +15,10 @@ Missing or unavailable metrics are shown as "N/A".
 from __future__ import annotations
 
 import logging
+import asyncio
+
+from kazma_tui.i18n import word
+from kazma_tui.client import request
 import time
 from typing import Any
 
@@ -226,31 +230,31 @@ class MetricsDashboard(Widget):
     # ── Textual lifecycle ───────────────────────────────────────────
 
     def compose(self) -> ComposeResult:
-        """Compose the dashboard: memory health + metric cards."""
+        """This TUI · CPU/Mem and VRAM refer to local hardware."""
         from textual.containers import Horizontal, Vertical
 
         from kazma_tui.memory_panel import MemoryHealthPanel
 
-        yield Static("  OPS DASHBOARD  ·  metrics + memory", classes="metrics-title")
+        yield Static(word("nav.dashboard"), classes="metrics-title")
         yield MemoryHealthPanel(id="memory-health-panel")
         with Vertical(classes="metrics-grid"):
             with Horizontal(classes="metric-row"):
                 yield MetricCard(
-                    label="Throughput (RPM)",
+                    label=word("metric.rpm"),
                     value=self._format_rpm(None),
                     status="normal",
                     show_sparkline=True,
                     card_id="metric-rpm",
                 )
                 yield MetricCard(
-                    label="Latency (ms)",
+                    label=word("metric.latency"),
                     value=self._format_latency(None),
                     status="normal",
                     show_sparkline=True,
                     card_id="metric-latency",
                 )
                 yield MetricCard(
-                    label="This TUI · CPU/Mem",
+                    label=word("metric.health"),
                     value=self._format_health(None, None, None),
                     status="normal",
                     show_sparkline=True,
@@ -258,21 +262,21 @@ class MetricsDashboard(Widget):
                 )
             with Horizontal(classes="metric-row"):
                 yield MetricCard(
-                    label="This TUI · VRAM",
+                    label=word("metric.vram"),
                     value=self._format_vram(None, None),
                     status="normal",
                     show_sparkline=True,
                     card_id="metric-vram",
                 )
                 yield MetricCard(
-                    label="Error Rate (%)",
+                    label=word("metric.error"),
                     value=self._format_error_rate(None),
                     status="normal",
                     show_sparkline=True,
                     card_id="metric-errors",
                 )
                 yield MetricCard(
-                    label="Active Agents",
+                    label=word("metric.agents"),
                     value=self._format_agents([]),
                     status="normal",
                     show_sparkline=False,
@@ -280,31 +284,31 @@ class MetricsDashboard(Widget):
                 )
             with Horizontal(classes="metric-row"):
                 yield MetricCard(
-                    label="Uptime",
+                    label=word("metric.uptime"),
                     value=self._format_uptime(0),
                     status="normal",
                     show_sparkline=False,
                     card_id="metric-uptime",
                 )
                 yield MetricCard(
-                    label="Provider Health",
+                    label=word("metric.provider"),
                     value=self._format_provider_health(None),
                     status="normal",
                     show_sparkline=False,
                     card_id="metric-provider",
                 )
                 yield MetricCard(
-                    label="Token Usage Today",
+                    label=word("metric.tokens"),
                     value=self._format_token_usage(None),
                     status="normal",
                     show_sparkline=False,
                     card_id="metric-tokens-today",
                 )
 
-    async def on_mount(self) -> None:
+    def on_mount(self) -> None:
         """Run one refresh immediately, then schedule periodic refresh."""
-        await self._do_refresh()
-        self.set_interval(self.REFRESH_INTERVAL, self._do_refresh)
+        self._refresh_now()
+        self.set_interval(self.REFRESH_INTERVAL, self._refresh_now)
 
     def _refresh_now(self) -> None:
         """Synchronous helper kept for backward compatibility.
@@ -313,7 +317,7 @@ class MetricsDashboard(Widget):
         refresh logic lives in :meth:`_do_refresh` (async).
         """
         try:
-            self.app.call_later(self._do_refresh)
+            self.run_worker(self._do_refresh(), group="metrics", exclusive=True)
         except Exception:
             logger.exception("Dashboard refresh failed")
 
@@ -349,13 +353,13 @@ class MetricsDashboard(Widget):
         # ── RPM (sync) ──────────────────────────────────────────────
         rpm_val: int | None = None
         try:
-            store = self._get_trace_store()
+            store = await asyncio.to_thread(self._get_trace_store)
         except Exception:
             logger.debug("TraceStore init failed", exc_info=True)
             store = None
         if store is not None:
             try:
-                entries = store.recent(limit=200)
+                entries = await asyncio.to_thread(store.recent, limit=200)
                 rpm_val = self._calculate_rpm(entries)
             except Exception:
                 logger.debug("TraceStore unavailable", exc_info=True)
@@ -364,24 +368,22 @@ class MetricsDashboard(Widget):
         latency_val: float | None = None
         error_val: float | None = None
         try:
-            collector = self._get_metrics_collector()
+            collector = await asyncio.to_thread(self._get_metrics_collector)
         except Exception:
             logger.debug("MetricsCollector init failed", exc_info=True)
             collector = None
         if collector is not None:
             try:
-                all_metrics = collector.get_all_metrics()
-                latency_val = self._calculate_avg_latency(all_metrics)
-                error_val = self._calculate_error_rate(all_metrics)
+                all_metrics = await asyncio.to_thread(collector.get_all_metrics)
+                latency_val = 1000 * self._calculate_avg_latency(all_metrics) if all_metrics else None
+                error_val = self._calculate_error_rate(all_metrics) if all_metrics else None
             except Exception:
                 logger.debug("MetricsCollector unavailable", exc_info=True)
 
         # ── Active Agents (live server first; this TUI process is fallback) ──
         agent_names: list[str] = []
         try:
-            from kazma_core.runtime.local_api import request_json_async
-
-            data = await request_json_async("GET", "/api/swarm/status")
+            data = await request("GET", "/api/swarm/status")
             agent_names = sorted(
                 str(w.get("name"))
                 for w in (data.get("workers") or [])
@@ -405,7 +407,7 @@ class MetricsDashboard(Widget):
         try:
             rpm_card = self.query_one("#metric-rpm", MetricCard)
             rpm_card.update_card(
-                label="Throughput (RPM)",
+                label=word("metric.rpm"),
                 value=self._format_rpm(rpm_val),
                 status="normal",
                 spark_val=float(rpm_val) if rpm_val is not None else 0.0,
@@ -414,7 +416,7 @@ class MetricsDashboard(Widget):
             latency_card = self.query_one("#metric-latency", MetricCard)
             latency_status = self._determine_latency_status(latency_val)
             latency_card.update_card(
-                label="Latency (ms)",
+                label=word("metric.latency"),
                 value=self._format_latency(latency_val),
                 status=latency_status,
                 spark_val=latency_val if latency_val is not None else 0.0,
@@ -422,7 +424,7 @@ class MetricsDashboard(Widget):
 
             health_card = self.query_one("#metric-health", MetricCard)
             health_card.update_card(
-                label="This TUI · CPU/Mem",
+                label=word("metric.health"),
                 value=self._format_health(cpu_value, ram_used, ram_total),
                 status="normal",
                 spark_val=cpu_value if cpu_value is not None else 0.0,
@@ -431,7 +433,7 @@ class MetricsDashboard(Widget):
             vram_card = self.query_one("#metric-vram", MetricCard)
             vram_status = self._determine_vram_status(vram_used, vram_total)
             vram_card.update_card(
-                label="This TUI · VRAM",
+                label=word("metric.vram"),
                 value=self._format_vram(vram_used, vram_total),
                 status=vram_status,
                 spark_val=vram_used if vram_used is not None else 0.0,
@@ -440,7 +442,7 @@ class MetricsDashboard(Widget):
             error_card = self.query_one("#metric-errors", MetricCard)
             error_status = self._determine_error_status(error_val)
             error_card.update_card(
-                label="Error Rate (%)",
+                label=word("metric.error"),
                 value=self._format_error_rate(error_val),
                 status=error_status,
                 spark_val=error_val if error_val is not None else 0.0,
@@ -448,7 +450,7 @@ class MetricsDashboard(Widget):
 
             agents_card = self.query_one("#metric-agents", MetricCard)
             agents_card.update_card(
-                label="Active Agents",
+                label=word("metric.agents"),
                 value=self._format_agents(agent_names),
                 status="normal",
             )
@@ -457,7 +459,7 @@ class MetricsDashboard(Widget):
             import time as _time
             uptime_card = self.query_one("#metric-uptime", MetricCard)
             uptime_card.update_card(
-                label="Uptime",
+                label=word("metric.uptime"),
                 value=self._format_uptime(_time.time() - self._start_time),
                 status="normal",
             )
@@ -467,13 +469,13 @@ class MetricsDashboard(Widget):
             try:
                 from kazma_core.model_registry import get_model_registry
                 registry = get_model_registry()
-                profile = registry.get_active_profile()
+                profile = await asyncio.to_thread(registry.get_active_profile)
                 provider_status = profile.get("provider", "?")
             except Exception:
                 provider_status = None
             provider_card = self.query_one("#metric-provider", MetricCard)
             provider_card.update_card(
-                label="Provider Health",
+                label=word("metric.provider"),
                 value=self._format_provider_health(provider_status),
                 status="normal" if provider_status else "warning",
             )
@@ -482,13 +484,13 @@ class MetricsDashboard(Widget):
             tokens_today: int | None = None
             if store is not None:
                 try:
-                    stats = store.stats()
+                    stats = await asyncio.to_thread(store.stats)
                     tokens_today = stats.get("total_tokens", 0)
                 except Exception:
                     pass
             tokens_card = self.query_one("#metric-tokens-today", MetricCard)
             tokens_card.update_card(
-                label="Token Usage Today",
+                label=word("metric.tokens"),
                 value=self._format_token_usage(tokens_today),
                 status="normal",
             )
@@ -631,14 +633,14 @@ class MetricsDashboard(Widget):
     def _format_provider_health(provider: str | None) -> str:
         """Format provider health status."""
         if not provider:
-            return "No provider"
-        return f"Connected: {provider}"
+            return "—"
+        return provider
 
     @staticmethod
     def _format_token_usage(tokens: int | None) -> str:
         """Format token count with thousand separators."""
-        if tokens is None or tokens == 0:
-            return "0"
+        if tokens is None:
+            return "—"
         return f"{tokens:,}"
 
     # ── Status determination helpers ────────────────────────────────

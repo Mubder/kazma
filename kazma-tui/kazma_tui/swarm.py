@@ -5,6 +5,10 @@ from __future__ import annotations
 import logging
 from datetime import datetime, UTC
 
+from rich.text import Text
+from kazma_core.errors import redact_secrets
+from kazma_tui.i18n import word
+from kazma_tui.client import request
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import DataTable, RichLog, Static, TabbedContent, TabPane, Tree
@@ -32,13 +36,10 @@ def _live_json(path: str, timeout: float = 2.0) -> dict:
 
 async def _live_json_async(path: str, timeout: float = 2.0) -> dict:
     """Async GET JSON from the running Kazma server (TUI is a mouth)."""
-    from kazma_core.runtime.local_api import request_json_async
-
-    try:
-        data = await request_json_async("GET", path, timeout=timeout)
-        return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
+    data = await request("GET", path, timeout=timeout)
+    if not isinstance(data, dict):
+        raise ValueError("Invalid swarm response")
+    return data
 
 
 def _parse_iso(ts: str | None) -> datetime | None:
@@ -81,7 +82,7 @@ class WorkerTable(DataTable):
 
     async def on_mount(self) -> None:
         self.cursor_type = "row"
-        self.add_columns("Name", "Role", "Status", "Model")
+        self.add_columns(word("common.name"), word("swarm.role"), word("swarm.status_col"), word("chat.model"))
         await self._refresh()
 
     async def _refresh(self) -> None:
@@ -90,20 +91,20 @@ class WorkerTable(DataTable):
             data = await _live_json_async("/api/swarm/status")
             workers = data.get("workers") or []
             if not workers:
-                self.add_row("(no workers on server)", "", "", "")
+                self.add_row(word("swarm.no_workers"), "", "", "")
                 return
             for w in workers:
                 st = str(w.get("status") or "")
                 online = st in {"online", "busy", "running"} or bool(w.get("_running"))
-                mark = "● online" if online else (st or "○ offline")
+                mark = ("● " if online else "○ ") + st
                 self.add_row(
-                    str(w.get("name") or "?"),
-                    str(w.get("role") or ""),
-                    mark,
-                    str(w.get("model") or "?"),
+                    Text(redact_secrets(str(w.get("name") or "?"))),
+                    Text(redact_secrets(str(w.get("role") or ""))),
+                    Text(redact_secrets(mark)),
+                    Text(redact_secrets(str(w.get("model") or "?"))),
                 )
         except Exception:
-            self.add_row("(server unreachable)", "", "", "")
+            self.add_row(word("swarm.unavailable"), "", "", "")
 
     async def on_show(self) -> None:
         await self._refresh()
@@ -123,7 +124,7 @@ class SwarmTasksTable(DataTable):
 
     async def on_mount(self) -> None:
         self.cursor_type = "row"
-        self.add_columns("Task ID", "Type", "Status", "Workers", "Duration")
+        self.add_columns(word("swarm.task_id"), word("swarm.type"), word("swarm.status_col"), word("swarm.workers"), word("swarm.duration"))
         await self._refresh()
 
     async def _refresh(self) -> None:
@@ -139,14 +140,15 @@ class SwarmTasksTable(DataTable):
                 dur = t.get("duration_seconds")
                 dur_s = f"{float(dur):.1f}s" if dur is not None else "—"
                 self.add_row(
-                    tid[:16],
-                    str(t.get("type") or ""),
-                    str(t.get("status") or ""),
-                    ", ".join(str(w) for w in workers[:3]),
-                    dur_s,
+                    Text(redact_secrets(tid[:16])),
+                    Text(redact_secrets(str(t.get("type") or ""))),
+                    Text(redact_secrets(str(t.get("status") or ""))),
+                    Text(redact_secrets(", ".join(str(w) for w in workers[:3]))),
+                    Text(redact_secrets(dur_s)),
                 )
         except Exception as exc:
-            logger.debug("Task history refresh failed: %s", exc)
+            logger.warning("Task history refresh failed (%s)", type(exc).__name__)
+            self.add_row(word("swarm.unavailable"), "", "", "", "")
 
     @staticmethod
     def _task_duration(t: object) -> str:
@@ -183,10 +185,10 @@ class ActiveTasksLog(RichLog):
     """
 
     def __init__(self, **kwargs) -> None:
-        super().__init__(markup=True, **kwargs)
+        super().__init__(markup=False, **kwargs)
 
     async def on_mount(self) -> None:
-        self.write("[bold #22d3ee]Active Tasks[/]")
+        self.write(word("swarm.active"))
         await self._refresh()
 
     async def _refresh(self) -> None:
@@ -194,16 +196,15 @@ class ActiveTasksLog(RichLog):
             data = await _live_json_async("/api/swarm/tasks/active")
             active = data.get("tasks") or []
             if not active:
-                self.write("[dim]No active tasks on server[/]")
+                self.write(word("swarm.no_active"))
                 return
             for t in active:
                 tid = str(t.get("id") or t.get("task_id") or "")
                 prompt = str(t.get("prompt") or "")
-                self.write(
-                    f"[$primary]●[/] {tid[:12]} [{t.get('status')}] {prompt[:60]}"
-                )
+                self.write(Text(redact_secrets(f"● {tid[:12]} [{t.get('status')}] {prompt[:60]}")))
         except Exception as exc:
-            logger.debug("Active tasks refresh failed: %s", exc)
+            logger.warning("Active task refresh failed (%s)", type(exc).__name__)
+            self.write(word("swarm.unavailable"))
 
     async def on_show(self) -> None:
         self.clear()
@@ -214,7 +215,7 @@ class WorkerTree(Tree):
     """Tree showing worker hierarchy with capabilities."""
 
     def __init__(self) -> None:
-        super().__init__("Workers")
+        super().__init__(word("swarm.workers"))
 
     DEFAULT_CSS = """
     WorkerTree {
@@ -232,24 +233,23 @@ class WorkerTree(Tree):
             data = await _live_json_async("/api/swarm/status")
             workers = data.get("workers") or []
             if not workers:
-                root.add_leaf("(no workers on server)")
+                root.add_leaf(word("swarm.no_workers"))
                 return
             for w in workers:
                 name = str(w.get("name") or "?")
-                node = root.add(name, expand=True)
-                node.add_leaf(f"Role: {w.get('role') or ''}")
-                node.add_leaf(f"Model: {w.get('model') or '?'}")
-                node.add_leaf(f"Status: {w.get('status') or '?'}")
+                node = root.add(Text(redact_secrets(name)), expand=True)
+                for key, field in (("swarm.role", "role"), ("chat.model", "model"), ("swarm.status_col", "status")):
+                    node.add_leaf(Text(word(key) + " · " + redact_secrets(str(w.get(field) or "—"))))
                 caps = w.get("capabilities") or {}
                 expertise = []
                 if isinstance(caps, dict):
                     expertise = caps.get("expertise") or []
                 if expertise:
-                    exp_node = node.add("Expertise", expand=True)
+                    exp_node = node.add(word("swarm.expertise_tags"), expand=True)
                     for e in expertise:
-                        exp_node.add_leaf(str(e))
+                        exp_node.add_leaf(Text(redact_secrets(str(e))))
         except Exception:
-            root.add_leaf("(server unreachable)")
+            root.add_leaf(word("swarm.unavailable"))
 
     async def on_show(self) -> None:
         self.clear()
@@ -320,35 +320,35 @@ class SwarmPanel(VerticalScroll):
     REFRESH_INTERVAL = 2.0
 
     def compose(self) -> ComposeResult:
-        yield Static("  SWARM  ·  workers · tasks · topology", classes="swarm-banner")
+        yield Static(word("ui.swarm"), classes="swarm-banner")
         with Horizontal(classes="swarm-metrics", id="swarm-metrics"):
             with Vertical(classes="swarm-metric-col"):
-                yield Static("Workers online", classes="swarm-metric-label")
+                yield Static(word("swarm.connected_workers"), classes="swarm-metric-label")
                 yield Static("—", id="swarm-workers-val", classes="swarm-metric-value")
                 yield Sparkline(max_points=24, id="swarm-workers-spark")
             with Vertical(classes="swarm-metric-col"):
-                yield Static("Active tasks", classes="swarm-metric-label")
+                yield Static(word("swarm.active"), classes="swarm-metric-label")
                 yield Static("—", id="swarm-active-val", classes="swarm-metric-value")
                 yield Sparkline(max_points=24, id="swarm-active-spark")
             with Vertical(classes="swarm-metric-col"):
-                yield Static("Recent tasks", classes="swarm-metric-label")
+                yield Static(word("swarm.recent_tasks"), classes="swarm-metric-label")
                 yield Static("—", id="swarm-recent-val", classes="swarm-metric-value")
                 yield Sparkline(max_points=24, id="swarm-recent-spark")
         with TabbedContent(initial="workers"):
-            with TabPane("Workers", id="workers"):
-                yield Static("Registered workers", classes="section-label")
+            with TabPane(word("swarm.workers"), id="workers"):
+                yield Static(word("swarm.tab_worker_registry"), classes="section-label")
                 yield WorkerTable()
-            with TabPane("Active", id="active"):
-                yield Static("In-flight tasks", classes="section-label")
+            with TabPane(word("swarm.tab_active_tasks"), id="active"):
+                yield Static(word("swarm.tab_active_tasks"), classes="section-label")
                 yield ActiveTasksLog()
-            with TabPane("History", id="history"):
-                yield Static("Recent task history", classes="section-label")
+            with TabPane(word("swarm.tab_task_history"), id="history"):
+                yield Static(word("swarm.tab_task_history"), classes="section-label")
                 yield SwarmTasksTable()
-            with TabPane("Tree", id="tree"):
-                yield Static("Worker capability hierarchy", classes="section-label")
+            with TabPane(word("swarm.tree_view"), id="tree"):
+                yield Static(word("swarm.tree_view"), classes="section-label")
                 yield WorkerTree()
-            with TabPane("Log", id="log"):
-                yield Static("Live SwarmMessageBus stream", classes="section-label")
+            with TabPane(word("swarm.logs"), id="log"):
+                yield Static(word("swarm.local"), classes="section-label")
                 yield LogStream(id="swarm-log-stream")
 
     def on_mount(self) -> None:
@@ -362,7 +362,7 @@ class SwarmPanel(VerticalScroll):
         The widget existed but was never mounted anywhere — the advertised
         "live swarm log stream" did not exist. The closure checks is_mounted
         so a replaced panel drops events instead of writing to a dead
-        widget (the bus has no unsubscribe — see the audit hygiene note).
+        widget. The subscription is released on unmount.
         """
         try:
             from kazma_core.swarm.bus import get_message_bus
@@ -376,15 +376,27 @@ class SwarmPanel(VerticalScroll):
                 try:
                     if self.is_mounted:
                         widget.handle_bus_event(event_type, data)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.warning("Swarm event unavailable (%s)", type(exc).__name__)
 
-            get_message_bus().subscribe(_on_bus_event)
+            self._unsubscribe = get_message_bus().subscribe(_on_bus_event)
         except Exception:
             logger.debug("[swarm-panel] bus subscribe failed", exc_info=True)
 
+    def on_unmount(self) -> None:
+        unsubscribe = getattr(self, "_unsubscribe", None)
+        if unsubscribe:
+            unsubscribe()
+
     def on_show(self) -> None:
         self.app.call_later(self._refresh_metrics)
+
+    async def refresh_data(self) -> None:
+        await self._refresh_metrics()
+        await self.query_one(WorkerTable)._refresh()
+        await self.query_one(SwarmTasksTable)._refresh()
+        await self.query_one(ActiveTasksLog).on_show()
+        await self.query_one(WorkerTree).on_show()
 
     async def _refresh_metrics(self) -> None:
         workers_online = 0
