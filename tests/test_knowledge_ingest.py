@@ -253,15 +253,26 @@ def test_canonical_page_url_preserves_slash_and_markdown_resource_identity():
     assert any(u.endswith("/access-tokens.md") for u in ordered)
 
 
-def test_canonical_identity_preserves_matrix_query_order_escapes_and_empty_query():
-    from urllib.parse import urldefrag, urljoin
+def test_canonical_identity_preserves_matrix_query_order_escapes_and_empty_query(monkeypatch):
+    from urllib.parse import urljoin
     from kazma_core.stores.knowledge_ingest import _normalize_url as kb_normalize
     from kazma_core.tools.web_research import _normalize_url as research_normalize
     from kazma_core.web_acquire.links import extract_document_links, resolve_document_url
 
     base = 'https://docs.example/tree/start?previous=1'
     expected = 'https://docs.example/tree/start?'
-    assert urldefrag(urljoin(base, '?'))[0] != expected  # original join drops the explicit marker
+
+    # Some Python versions now preserve '?'. Inject the older join that
+    # inherited the base query, then exercise the native join below too.
+    def old_join(url, href):
+        return urljoin(url, href.removeprefix('?'))
+
+    with monkeypatch.context() as patch:
+        patch.setattr('kazma_core.web_acquire.links.urljoin', old_join)
+        assert old_join(base, '?') == base != expected
+        assert resolve_document_url(base, '?#section') == expected
+        assert kb_normalize(base, '?') == research_normalize(base, '?') == expected
+
     assert resolve_document_url(base, '?#section') == expected
     assert kb_normalize(base, '?') == research_normalize(base, '?') == expected
     links, complete = extract_document_links('<a href="?#section">empty query</a><a href="/tree/start">no query</a>', base)
