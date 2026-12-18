@@ -351,7 +351,8 @@ def test_an_address_that_cannot_be_parsed_is_only_itself():
     from kazma_core.tools.research_citations import page_identity
 
     broken = "https://example.org／chapter/1"  # its host would hold a separator
-    assert page_identity(broken) == page_identity(broken)
+    first, again = page_identity(broken), page_identity(broken)
+    assert first == again  # the same unparsed text is one identity, however often it is read
     assert page_identity(broken) != page_identity("https://example.org/chapter/1")
     assert page_identity("https://example.org:99999/a") != page_identity("https://example.org/a")
 

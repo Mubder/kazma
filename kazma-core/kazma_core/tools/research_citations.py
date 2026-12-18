@@ -76,7 +76,7 @@ _UNPARSED = "\x00unparsed\x00"
 #: A source file a passage may cite instead of a link.
 _SOURCE_FILE = re.compile(r"(?<![\w-])(?:digest-)?(src-\d+)\.md\b")
 #: Where a section ends: the next second-level heading or a rule.
-_SECTION_END = re.compile(r"^(?:##\s|---\s*$)", re.M)
+_SECTION_END = re.compile(r"^(?:##\s|(?:---\s*$))", re.M)
 #: A passage with fewer content words than this is not judged by its words.
 _JUDGED_TERMS = 4
 #: The share of a passage's content words its page's material must hold.
