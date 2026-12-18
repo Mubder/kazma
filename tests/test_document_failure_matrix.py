@@ -1008,10 +1008,11 @@ class Restore(_ServiceOp):
             outcome = self.run(case)  # refused again, changing nothing
             with points.checking():
                 return self._refused(case, outcome, None)
+        found: list[str] = []
         if not case.restored:  # a restore that succeeded is not run into its own target again
-            self.run(case)
+            found += self._run_again(case)
         with points.checking():
-            found = self.after_failure(case, None, None) + self._complete(case)
+            found += self.after_failure(case, None, None) + self._complete(case)
             if self.stores.backend == "sqlite":
                 from kazma_core.documents.config import DocumentConfig
                 from kazma_core.documents.ingestion import DocumentIngestionService
@@ -1028,6 +1029,47 @@ class Restore(_ServiceOp):
                         found.append("the restored store reads a version that needs reprocessing")
                 finally:
                     svc.close()
+        return found
+
+    def _run_again(self, case: Any) -> list[str]:
+        """The restore again. One refusal is a declared outcome, not a
+        failure (recheck 10, R10-2): a dead or failed run's restore committed
+        and its tables' identities were never read, so no restore may take
+        them for its own. That refusal must keep those tables as they are
+        and say each one; the operator's step it names (dropping them) is
+        taken, and the restore run again must then succeed."""
+        if not case.dsn:
+            self.run(case)
+            return []
+        with points.checking():
+            before = _document_tables(case.dsn)
+        try:
+            self.run(case)
+            return []
+        except RuntimeError as exc:
+            if "identities were never recorded" not in str(exc):
+                raise
+            refusal = str(exc)
+        found: list[str] = []
+        with points.checking():
+            after = _document_tables(case.dsn)
+            if after != before:
+                found.append(f"the refusal changed the document tables ({before} -> {after})")
+            unproven = sorted(name for name, oid in after.items() if getattr(case, "older", {}).get(name) != oid)
+            if not unproven or any(name not in refusal for name in unproven):
+                found.append(f"the refusal did not name every table it kept ({unproven}): {refusal}")
+            if "by hand" not in refusal:
+                found.append(f"the refusal did not say the step that recovers: {refusal}")
+            from kazma_core.documents import backup_pg
+
+            if not backup_pg._root_journal(case.target).exists():
+                found.append("the refusal removed the journal that records the unfinished restore")
+            import psycopg
+            from psycopg import sql
+
+            with psycopg.connect(case.dsn, autocommit=True) as conn:  # the operator's step
+                conn.execute(sql.SQL("DROP TABLE {}").format(sql.SQL(", ").join(map(sql.Identifier, unproven))))
+        self.run(case)
         return found
 
     def close(self, case: Any) -> None:

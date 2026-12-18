@@ -836,7 +836,10 @@ be delivered (a connection loss only once the session is seen gone); a
 test fails if one does not. One run per operation is killed at a step that
 changes something stored -- a write, never the close of a file only read --
 after another such step ran, which is checked, and run again as a new
-start. What it
+start. Where an unfinished restore's tables were committed but their
+identities never read, the run again is refused, they are kept and named,
+and the matrix takes the step that refusal names (dropping them) before
+the restore must succeed. What it
 cannot reach: a failure inside the database server or a tool beyond what
 their client sees, a cut between two instructions of one call, another
 operation interleaving at an arbitrary point (the restore's own cases
