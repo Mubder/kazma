@@ -75,7 +75,7 @@ def create_settle_card_router() -> APIRouter:
         try:
             card = await asyncio.to_thread(_card, thread_id)
         except (*store_errors(), LookupError):
-            logger.warning("[settle] the unknown outcomes of %s could not be read", thread_id[:12], exc_info=True)
+            logger.warning("[settle] a chat's unknown outcomes could not be read", exc_info=True)
             return _unread()
         return JSONResponse({"ok": True, **card})
 

@@ -1140,7 +1140,8 @@ def test_a_request_is_read_whole_however_deep():
     # Controls: what does not change a request still does not.
     assert request_key("email_send", {"to": "علي <ALI@example.org>، sara@example.org", "body": "x"}) == request_key(
         "email_send", {"to": ["sara@example.org", "ali@example.org"], "body": "x"})
-    assert request_key(name, _notion_page("Same")) == request_key(name, _notion_page("Same"))
+    first, again = request_key(name, _notion_page("Same")), request_key(name, _notion_page("Same"))
+    assert first == again  # the same page is one request, however often it is built
 
 
 async def test_a_second_page_under_the_same_parent_is_asked_never_dropped(plan):
