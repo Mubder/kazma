@@ -10,12 +10,13 @@ the move or the fork is asked again and goes through. The negative control
 is Cancel: nothing is settled and the chat stays where it was.
 
 The routes, the chat store, the receipts and the thread records are the real
-app's, on the harness (never the live install).
+app's, on the harness (never the live install). Run from
+``tests/e2e/test_time_travel_page.py`` (the fork's page), which the browser
+CI job names; the Time Travel helpers are read when the fork case runs, so
+that file can import these cases without a cycle.
 """
 
 from __future__ import annotations
-
-import os
 
 import pytest
 
@@ -30,7 +31,6 @@ from tests.e2e._unified_turn_harness import (  # noqa: E402
 )
 from tests.e2e.test_chat_moves_browser import _chat, _open_menu, _plain  # noqa: E402
 from tests.e2e.test_people_page_browser import _modal_action, _soft_nav, _t  # noqa: E402
-from tests.e2e.test_time_travel_page import _EchoScript, _arrive_at_time_travel, _open_thread  # noqa: E402
 
 pytestmark = [pytest.mark.e2e, pytest.mark.slow]
 
@@ -64,13 +64,19 @@ def _settle_card(pg, lang: str) -> str:
 
 
 @pytest.mark.parametrize("lang", ["en", "ar"])
-def test_a_move_refused_for_an_unknown_outcome_settles_on_its_card_and_moves(lang):
+def test_a_move_refused_for_an_unknown_outcome_settles_on_its_card_and_moves(lang, monkeypatch):
     from kazma_core.spaces import people, scope, threads
     from kazma_core.spaces.scope import OWNER_ACCOUNT_ID, OWNER_SPACE_ID
+    from kazma_ui import rate_limit
     from playwright.sync_api import sync_playwright
 
+    # Three moves a language, at the route's six a minute: the browser files
+    # of a CI shard share this process and its address, so the windows this
+    # test fills are emptied when it ends, and the secret that turns the
+    # limits on is put back.
+    rate_limit.clear()
     with unified_turn_server(Script(steps=[], final="ok")) as h, sync_playwright() as p:
-        os.environ["KAZMA_SECRET"] = "settle-card-test-secret-" + "x" * 24
+        monkeypatch.setenv("KAZMA_SECRET", "settle-card-test-secret-" + "x" * 24)
         scope.set_enforced(True)
         family = people.create_shared_space("Family", by=OWNER_ACCOUNT_ID)["id"]
         session_id, thread_id = _chat(OWNER_SPACE_ID, OWNER_ACCOUNT_ID)
@@ -121,10 +127,13 @@ def test_a_move_refused_for_an_unknown_outcome_settles_on_its_card_and_moves(lan
         finally:
             browser.close()
             scope.set_enforced(False)
+            rate_limit.clear()
 
 
 def test_a_fork_refused_for_an_unknown_outcome_settles_on_its_card_and_forks():
     from playwright.sync_api import sync_playwright
+
+    from tests.e2e.test_time_travel_page import _EchoScript, _arrive_at_time_travel, _open_thread
 
     with unified_turn_server(_EchoScript(steps=[])) as h, sync_playwright() as p:
         run = drive_turn(h, "a question to fork", [], session_id=new_session_id())
