@@ -150,6 +150,8 @@ UNCARDED_EFFECTS: dict[str, str] = {
 
 # ── explicit profiles (effect, semantic_tier, act, required_slots) ──────────
 # security_tier is derived from CANONICAL/TOOL_TIERS for parity (see below).
+# Historical records can still name code_exec, run_tests or git_push_pull.
+# Keep their effects aligned with TOOL_TIERS even though dispatch retired them.
 _PROF: dict[str, tuple[EffectKind, SemanticTier, str | None, tuple[str, ...]]] = {
     # schedule / remind (the CoPilot act)
     "schedule_task": (EffectKind.SCHEDULE, SemanticTier.HIGH, "remind",
