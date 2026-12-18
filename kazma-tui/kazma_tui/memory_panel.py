@@ -6,7 +6,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+
+from kazma_tui.i18n import word
 from typing import Any
 
 from rich.markup import escape
@@ -131,13 +134,16 @@ class MemoryHealthPanel(Widget):
         self.set_interval(self.REFRESH_INTERVAL, self._refresh)
 
     def _refresh(self) -> None:
+        self.run_worker(self.refresh_data(), group="health", exclusive=True)
+
+    async def refresh_data(self) -> None:
         try:
-            data = _probe_health()
+            data = await asyncio.to_thread(_probe_health)
         except Exception as exc:
-            logger.debug("memory health probe failed: %s", exc)
+            logger.debug("memory health probe failed (%s)", type(exc).__name__)
             try:
                 self.query_one("#mem-status-line", Static).update(
-                    f"[bold $error]UNAVAILABLE[/]  [dim]{exc}[/]"
+                    word("mem.failed")
                 )
             except Exception:
                 pass
@@ -341,6 +347,9 @@ class MemoryTab(VerticalScroll):
             event.stop()
 
     def _run_graph_search(self) -> None:
+        self.run_worker(self._search(), group="search", exclusive=True)
+
+    async def _search(self) -> None:
         """Run a V2 recall search and fill results table.
 
         ``search_with_status`` (kazma_core.memory.recall) returns dicts with keys
@@ -371,12 +380,12 @@ class MemoryTab(VerticalScroll):
 
             # The machine's own search: the space bound, the owner's when
             # nothing is (Spaces S1-20).
-            hits, degraded = search_with_status(q, limit=20, tenant_id=require_space_id())
+            hits, degraded = await asyncio.to_thread(lambda: search_with_status(q, limit=20, tenant_id=require_space_id()))
         except Exception as exc:
-            logger.debug("graph search failed: %s", exc)
+            logger.debug("graph search failed (%s)", type(exc).__name__)
             try:
                 self.query_one("#mem-graph-msg", Static).update(
-                    f"[bold $error]Search failed[/]  [dim]{exc}[/]"
+                    word("mem.search_failed")
                 )
             except Exception:
                 pass
@@ -411,11 +420,11 @@ class MemoryTab(VerticalScroll):
         except Exception:
             pass
 
-    def _refresh_graph_stats(self) -> None:
+    async def _refresh_graph_stats(self) -> None:
         try:
             from kazma_core.memory.v2_health import build_v2_health
 
-            st = build_v2_health()
+            st = await asyncio.to_thread(build_v2_health)
             beliefs = st.get("beliefs") or {}
             active = beliefs.get("active", 0)
             superseded = beliefs.get("superseded", 0)
@@ -425,21 +434,24 @@ class MemoryTab(VerticalScroll):
                 f"[dim]{str(st.get('status') or 'OFF')}[/]"
             )
             self.query_one("#mem-graph-stats", Static).update(gline)
-        except Exception as exc:
+        except Exception:
             try:
                 self.query_one("#mem-graph-stats", Static).update(
-                    f"[dim]graph unavailable: {exc}[/]"
+                    word("mem.failed")
                 )
             except Exception:
                 pass
 
     def _refresh(self) -> None:
+        self.run_worker(self.refresh_data(), group="health", exclusive=True)
+
+    async def refresh_data(self) -> None:
         try:
-            data = _probe_health()
-        except Exception as exc:
+            data = await asyncio.to_thread(_probe_health)
+        except Exception:
             try:
                 self.query_one("#mem-tab-status", Static).update(
-                    f"[bold $error]UNAVAILABLE[/]  [dim]{exc}[/]"
+                    word("mem.failed")
                 )
             except Exception:
                 pass
@@ -480,7 +492,7 @@ class MemoryTab(VerticalScroll):
             except Exception:
                 pass
 
-        self._refresh_graph_stats()
+        await self._refresh_graph_stats()
 
         try:
             table = self.query_one("#mem-components-table", DataTable)

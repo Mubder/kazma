@@ -9,6 +9,9 @@ from textual._context import active_app
 logger = logging.getLogger(__name__)
 
 CATALOG = {
+    "refresh.failure": ("Some panels could not reload.", "تعذّر تحديث بعض اللوحات."),
+    "mem.failed": ("Memory unavailable", "الذاكرة غير متاحة"),
+    "mem.search_failed": ("Search failed", "تعذّر البحث"),
     "usage.context": ("Configured window · {size} tokens\nCurrent occupancy unavailable.", "حجم السياق المحدّد · {size} رمزًا\nالاستخدام الحالي غير متاح."),
     "usage.billed": ("Billed tokens · {tokens} · Messages · {count}", "الرموز المحتسبة · {tokens} · عدد الرسائل · {count}"),
     "usage.cost": ("Total cost · ${amount}", "التكلفة الإجمالية · ${amount}"),

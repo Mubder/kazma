@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -136,13 +137,13 @@ class TracesPanel(Vertical):
 
     async def _refresh_data(self) -> None:
         """Pull latest traces from TraceStore and update table."""
-        store = self._get_trace_store()
+        store = await asyncio.to_thread(self._get_trace_store)
         if store is None:
             return
 
         try:
             # Stats update
-            stats = store.stats()
+            stats = await asyncio.to_thread(store.stats)
             stats_widget = self.query_one("#trace-stats", Static)
             stats_widget.update(
                 f"[dim]Traces:[/] {stats.get('total_traces', 0)}  ·  "
@@ -151,7 +152,7 @@ class TracesPanel(Vertical):
             )
 
             # Retrieve entries
-            self._all_entries = store.recent(limit=300)
+            self._all_entries = await asyncio.to_thread(store.recent, limit=300)
             self._apply_filter()
         except Exception as e:
             logger.debug(f"Traces refresh failed: {e}", exc_info=True)

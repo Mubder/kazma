@@ -362,7 +362,7 @@ class SwarmPanel(VerticalScroll):
         The widget existed but was never mounted anywhere — the advertised
         "live swarm log stream" did not exist. The closure checks is_mounted
         so a replaced panel drops events instead of writing to a dead
-        widget (the bus has no unsubscribe — see the audit hygiene note).
+        widget. The subscription is released on unmount.
         """
         try:
             from kazma_core.swarm.bus import get_message_bus
@@ -390,6 +390,13 @@ class SwarmPanel(VerticalScroll):
 
     def on_show(self) -> None:
         self.app.call_later(self._refresh_metrics)
+
+    async def refresh_data(self) -> None:
+        await self._refresh_metrics()
+        await self.query_one(WorkerTable)._refresh()
+        await self.query_one(SwarmTasksTable)._refresh()
+        await self.query_one(ActiveTasksLog).on_show()
+        await self.query_one(WorkerTree).on_show()
 
     async def _refresh_metrics(self) -> None:
         workers_online = 0

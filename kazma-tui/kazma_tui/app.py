@@ -343,20 +343,25 @@ class KazmaTUI(App[None]):
             self.push_screen(Toast(f"Error listing models: {e}", "error", duration=3.0))
 
     def action_refresh_all(self) -> None:
-        """Refresh all panels."""
-        self.push_screen(Toast("Refreshing...", "info", duration=1.0))
-        # Trigger refresh in active panel
-        try:
-            tabs = self.query_one("#main-tabs", TabbedContent)
-            current = tabs.active
-            if current == "swarm":
-                from kazma_tui.swarm import SwarmPanel
+        """Reload data panels without replacing the active chat or editor."""
+        self.run_worker(self._refresh_panels(), group="refresh", exclusive=True)
 
-                swarm = self.query_one(SwarmPanel)
-                if hasattr(swarm, "refresh_data"):
-                    swarm.refresh_data()
-        except Exception as exc:
-            logger.debug("Refresh all panels failed: %s", exc)
+    async def _refresh_panels(self) -> None:
+        main = self.screen_stack[0]
+        main.query_one(KazmaHeader).refresh_model()
+        docs = main.query_one(DocumentsPanel)
+        docs.run_worker(docs._load(), exclusive=True)
+        results = await asyncio.gather(
+            self._server_status(),
+            main.query_one(MetricsDashboard)._do_refresh(),
+            main.query_one(MemoryTab).refresh_data(),
+            main.query_one(TracesPanel)._refresh_data(),
+            main.query_one(SwarmPanel).refresh_data(),
+            main.query_one(SettingsPanel).refresh_data(),
+            return_exceptions=True,
+        )
+        if any(isinstance(result, BaseException) for result in results):
+            self.notify(word("refresh.failure"), severity="warning")
 
     def action_focus_input(self) -> None:
         try:
