@@ -218,6 +218,30 @@ def test_gone_library_refuses_before_continuation(site, change, monkeypatch):
         assert len(site["admitted"]) == 1 and len(site["fetched"]) == 2
 
 
+@pytest.mark.real_features
+def test_continuation_checks_the_current_person_and_space(site, journal, monkeypatch):
+    from kazma_core.spaces import people, scope
+    from tests import _space_matrix
+
+    monkeypatch.setattr(_space_matrix, "get_config_store", lambda: journal)
+    monkeypatch.setattr(scope, "_enforced", True)
+    with _space_matrix.Matrix() as matrix:
+        with matrix.as_a(), _client() as client:
+            row = _complete(client, _post(client, 2))
+            path = f"/api/kb/jobs/{row['job_id']}/resume?after=2"
+        with matrix.as_b(), _client() as client:
+            assert client.post(path).status_code == 404
+        people.set_tools(matrix.account_a, ["knowledge_ingest_site"], by=scope.OWNER_ACCOUNT_ID)
+        with matrix.as_a(), _client() as client:
+            assert _post(client, 2).status_code == 403
+            refused = client.post(path)
+            assert refused.status_code == 409 and refused.json()["code"] == "resume_refused"
+            assert len(site["admitted"]) == 1 and len(site["fetched"]) == 2
+        people.set_tools(matrix.account_a, [], by=scope.OWNER_ACCOUNT_ID)
+        with matrix.as_a(), _client() as client:
+            assert len(_complete(client, client.post(path))["pages"]) == 4
+
+
 def test_link_walk_continues_without_revisiting_the_seed(site, monkeypatch):
     site["sitemap"].clear()
     walked = []
