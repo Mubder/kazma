@@ -107,6 +107,10 @@ def _route_body_limits() -> dict[tuple[str, str], int]:
         ("PUT", "/api/nav-menu"): NAV_MENU_BYTES,
         # A profile photo (spaces.photos, UI note 7): 5 MB and its form.
         ("POST", "/api/account/photo"): PHOTO_BYTES + upload_limits.MULTIPART_ALLOWANCE,
+           # Help (kazma_ui.guide_api): a question of at most 1,000 characters, a
+        # topic id, or what a Test button answered. Small by nature.
+        ("POST", "/api/guide/ask"): OPEN_BODY_LIMIT,
+        ("POST", "/api/guide/check/{topic_id}"): OPEN_BODY_LIMIT,
     })
     return limits
 

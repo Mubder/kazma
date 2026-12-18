@@ -212,15 +212,32 @@ async def paused_after_opening(world: World, n: int = 2, *, subject: str = "", *
     person and let go by its driver."""
     from kazma_core.council import engine
 
-    cid = await engine.start(subject=subject or "Should a small clinic move its booking to a cloud service?",
-                             seats=seats_of(world, n), max_rounds=6, **kw)
-    for _ in range(500):
-        st = await state_of(cid)
-        done = [m for m in st["messages"] if m["kind"] == "opening" and m["state"] == "done"]
-        if len(done) == n and all(m["state"] != "writing" for m in st["messages"]):
-            break
-        await asyncio.sleep(0.01)
-    await engine.stop(cid)
+    # Every turn after the opening waits until the stop is asked for: on a
+    # slow runner the instant stand-ins otherwise finished the whole council
+    # ("done") before this read the openings (CI, PR 279).
+    stop_asked = asyncio.Event()
+    prior = world.before_answer
+
+    async def hold_after_opening(client: Any, kind: str, round_no: int) -> None:
+        if prior is not None:
+            await prior(client, kind, round_no)
+        if kind != "opening":
+            await stop_asked.wait()
+
+    world.before_answer = hold_after_opening
+    try:
+        cid = await engine.start(subject=subject or "Should a small clinic move its booking to a cloud service?",
+                                 seats=seats_of(world, n), max_rounds=6, **kw)
+        for _ in range(500):
+            st = await state_of(cid)
+            done = [m for m in st["messages"] if m["kind"] == "opening" and m["state"] == "done"]
+            if len(done) == n and all(m["state"] != "writing" for m in st["messages"]):
+                break
+            await asyncio.sleep(0.01)
+        await engine.stop(cid)
+    finally:
+        stop_asked.set()
+        world.before_answer = prior
     await wait_for(cid, ("paused",))
     return cid
 

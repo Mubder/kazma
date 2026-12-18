@@ -72,7 +72,7 @@ async def diagnose(
         add("token", False, (
             "No Phone number ID saved. Copy it from your Meta app: WhatsApp → API Setup → "
             "Phone number ID, paste it here and Save."
-        ))
+        ), "not_configured")
     else:
         own = client is None
         api = client or WhatsAppClient(token, phone_number_id, api_version=api_version or DEFAULT_API_VERSION)
@@ -86,10 +86,11 @@ async def diagnose(
                 + (f", quality rating {quality}." if quality else ".")
             ))
         except WhatsAppError as exc:
-            add("token", False, f"Meta refused: {exc}. Check the access token and the Phone number ID, then Save.")
+            add("token", False, f"Meta refused: {exc}. Check the access token and the Phone number ID, then Save.",
+                "token_refused")
         except (httpx.HTTPError, OSError, ValueError) as exc:
             logger.debug("[whatsapp.test] phone number lookup failed", exc_info=True)
-            add("token", False, f"Kazma could not reach Meta ({type(exc).__name__}).")
+            add("token", False, f"Kazma could not reach Meta ({type(exc).__name__}).", "unreachable")
         finally:
             if own:
                 await api.aclose()
@@ -100,7 +101,7 @@ async def diagnose(
         add("app_secret", False, (
             "No app secret saved, so Kazma answers no webhook call (it cannot tell Meta's calls from "
             "anyone else's). Copy it from your Meta app: App settings → Basic → App secret, paste it here and Save."
-        ))
+        ), "not_configured")
 
     address = _webhook_address(public_url)
     events = (live or {}).get("events") or {}
@@ -109,12 +110,12 @@ async def diagnose(
             "Meta must reach Kazma over the internet, and Kazma does not know its public address: set "
             "KAZMA_PUBLIC_URL (for example your Cloudflare Tunnel's address) and restart. The webhook is "
             f"that address followed by {_WEBHOOK_PATH}."
-        ))
+        ), "no_public_address")
     elif not verify_token:
         add("webhook", False, (
             f"No verify token saved. Make one (any long random text), save it here, then {_META_SETUP}: "
             f"callback URL {address}, the same verify token, Verify and save."
-        ))
+        ), "not_configured")
     elif live and live.get("messages"):
         # A delivered message carried Meta's signature: Meta itself.
         add("webhook", True, f"Meta delivered messages to {address} since Kazma started.")
@@ -134,7 +135,7 @@ async def diagnose(
 
     last = (live or {}).get("last_person") or {}
     if last.get("id"):
-        ok, detail = judge_message(
+        ok, detail, reason = judge_message(
             message_id=last.get("id"),
             author_id=last.get("author_id"),
             who=f"+{last.get('author_id')}",
@@ -147,7 +148,7 @@ async def diagnose(
             never_hint=_NEVER,
             reasons=WHATSAPP_REASONS,
         )
-        add("latest", ok, detail)
+        add("latest", ok, detail, reason)
     else:
         add("latest", None, (
             "No message has reached Kazma's webhook since it started. Send the business number a "

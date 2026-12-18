@@ -109,7 +109,7 @@ def _judge(
     allowed: list[str],
     *,
     place: str = "The latest message a person wrote there",
-) -> tuple[bool | None, str]:
+) -> tuple[bool | None, str, str]:
     author = msg.get("author") or {}
     return judge_message(
         message_id=msg.get("id"),
@@ -131,17 +131,17 @@ async def _judge_direct_messages(
     me: Any,
     live: dict[str, Any] | None,
     allowed: list[str],
-) -> tuple[bool | None, str, str | None]:
-    """Whether *user_id*'s newest direct message to the bot reached Kazma, and
-    a link that opens that very conversation in Discord (there is exactly one
-    between a user and a bot)."""
+) -> tuple[bool | None, str, str, str | None]:
+    """Whether *user_id*'s newest direct message to the bot reached Kazma
+    (``ok, detail, reason``), and a link that opens that very conversation in
+    Discord (there is exactly one between a user and a bot)."""
     bot = _bot_label(me)
     status, dm = await _call(client, "POST", "/users/@me/channels", json={"recipient_id": user_id})
     if status != 200 or not isinstance(dm, dict) or not dm.get("id"):
-        return None, f"Could not open the direct messages with user {user_id} (Discord answered {status}).", None
+        return None, f"Could not open the direct messages with user {user_id} (Discord answered {status}).", "", None
     status, history = await _get(client, f"/channels/{dm['id']}/messages", limit=_HISTORY)
     if status != 200:
-        return None, f"Could not read the direct messages with user {user_id} (Discord answered {status}).", None
+        return None, f"Could not read the direct messages with user {user_id} (Discord answered {status}).", "", None
     link = f"{_DISCORD_APP}/channels/@me/{dm['id']}"
     person = _newest_person(history)
     if person is None:
@@ -150,9 +150,10 @@ async def _judge_direct_messages(
             "If you wrote to a bot in your direct messages and got no answer, it was another "
             "bot account with a similar name. Open this bot's conversation with the link and "
             "write there."
-        ), link
-    ok, detail = _judge(person, live, allowed, place=f"The latest direct message user {user_id} wrote to the bot")
-    return ok, detail, link
+        ), "", link
+    ok, detail, reason = _judge(person, live, allowed,
+                                place=f"The latest direct message user {user_id} wrote to the bot")
+    return ok, detail, reason, link
 
 
 async def diagnose(
@@ -188,11 +189,12 @@ async def diagnose(
             add("token", False, (
                 "Discord refused the bot token (401). Copy it again from the Developer "
                 "Portal (your app → Bot → Reset Token), paste it here and Save."
-            ))
+            ), "token_refused")
         elif status == 0:
-            add("token", False, f"Could not reach Discord ({me}). Check this computer's internet connection.")
+            add("token", False, f"Could not reach Discord ({me}). Check this computer's internet connection.",
+                "unreachable")
         else:
-            add("token", False, f"Discord answered {status} to the sign-in check.")
+            add("token", False, f"Discord answered {status} to the sign-in check.", "platform_error")
 
         if checks.ok("token"):
             status, app = await _get(client, "/applications/@me")
@@ -205,7 +207,7 @@ async def diagnose(
                         "answer there (direct messages still work). Developer Portal → your app → "
                         "Bot → Privileged Gateway Intents → MESSAGE CONTENT INTENT, save it there, "
                         "then Save here."
-                    ))
+                    ), "message_text_off")
             else:
                 add("message_text", None, f"Could not read the app's settings (Discord answered {status}).")
 
@@ -225,7 +227,7 @@ async def diagnose(
                     add("servers", False, (
                         f"Guild ID {', '.join(missing)} is not a server the bot is in, and Kazma "
                         "answers server messages from the Guild ID only. Fix or clear it and Save."
-                    ))
+                    ), "server_unknown")
             else:
                 add("servers", None, f"Could not list the bot's servers (Discord answered {status}).")
 
@@ -260,9 +262,9 @@ async def diagnose(
                     add("channel", False, (
                         f"The bot cannot see channel {channel_id} (Missing Access): add the bot to "
                         "that channel's server, or give its role View Channel there."
-                    ))
+                    ), "channel_hidden")
                 elif status == 404:
-                    add("channel", False, f"Discord has no channel {channel_id}: check Channel ID.")
+                    add("channel", False, f"Discord has no channel {channel_id}: check Channel ID.", "channel_unknown")
                 else:
                     add("channel", None, f"Could not look at channel {channel_id} (Discord answered {status}).")
             else:

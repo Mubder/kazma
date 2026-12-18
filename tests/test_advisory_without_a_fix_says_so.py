@@ -154,6 +154,28 @@ def test_the_problem_report_lists_it_with_its_state(stored):
     _says_no_fix(line)
 
 
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_the_guides_open_problems_check_says_so(stored, monkeypatch, lang):
+    """The Kazma Guide's check lists open problems by title, worded as the
+    Dashboard words them (``problems_api.word_problem``)."""
+    from kazma_core.guide import answers, checks
+    from kazma_core.guide.topics import topic
+    from kazma_core.observability import open_problems
+
+    monkeypatch.setattr(open_problems, "_SOURCES", (open_problems._advisories,))
+    found = checks.run_check("open_problems", checks.CheckContext(language=lang))
+    assert found.code == "OPEN_PROBLEMS", found
+    whats_wrong = topic("problems.whats_wrong")
+    line = answers.result_text(whats_wrong, found, lang)
+    _says_no_fix(line, lang=lang)
+    assert "PYSEC-2026-0001" in line and VERSION in line and "chromadb, langsmith" in line
+    # Control: the title alone, as the Guide listed it before, says nothing of the fix.
+    bare = checks.CheckResult("open_problems", "OPEN_PROBLEMS", "problem",
+                              {"count": 1, "titles": [f"{PKG}: PYSEC-2026-0001"]})
+    with pytest.raises(AssertionError):
+        _says_no_fix(answers.result_text(whats_wrong, bare, lang), lang=lang)
+
+
 def test_a_fixed_version_is_worded_as_one(monkeypatch):
     from kazma_ui.advisory_words import advisory_words
 
@@ -211,6 +233,7 @@ CHECKED = {
     "kazma-core/kazma_core/observability/open_problems.py": "test_open_problems_and_the_dashboard_say_so",
     "kazma-ui/kazma_ui/advisory_words.py": "test_settings_packages_lists_it_and_says_so",
     "kazma-core/kazma_core/support/problem_report.py": "test_the_problem_report_lists_it_with_its_state",
+    "kazma-core/kazma_core/guide/checks.py": "test_the_guides_open_problems_check_says_so",
 }
 #: What reads an advisory: the stored list, a fixed version, the report's
 #: upgrade note, or the open problems (their importers; a definition is not
@@ -220,7 +243,7 @@ _READS = re.compile(r"(?<!def )\bopen_advisories\(|\.fixed_version\b|(?<!def )\b
 #: Files that read open problems for something other than their words.
 _NOT_WORDING = {
     "kazma-core/kazma_core/observability/open_problems.py",  # defines it; checked above
-    "kazma-ui/kazma_ui/problems_api.py",  # words them: _word_advisory, checked above
+    "kazma-ui/kazma_ui/problems_api.py",  # words them: word_problem's _word_advisory, checked above
 }
 
 

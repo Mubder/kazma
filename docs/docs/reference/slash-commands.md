@@ -602,11 +602,14 @@ for everyone: admin-only (see [Permissions](#permissions)). The rest: none.
 
 ### `/help`
 
-Lists all available commands grouped by category.
+Lists all available commands grouped by category, then points to the Kazma Guide. The Guide answers in a chat app too, in the person's language: `/help <question>` answers a question with the Guide's reviewed text, `/help topics` lists the Guide's topics by number, and `/help <number>` opens one. A gateway admin also sees what Kazma's own checks found; anyone else reads the answer and who can act. The question is never stored or sent to a model. On the web, Help is in the account menu.
 
 **Usage:**
 ```
 /help
+/help <question>
+/help topics
+/help <number>
 ```
 
 **Response:**
@@ -687,6 +690,8 @@ Lists all available commands grouped by category.
 • `/report <what happened>` — Report a problem: shows what would be sent, then `/report send` (admin)
 
 For anything else, just ask the agent directly!
+
+📘 Kazma Guide: `/help <your question>` answers it, `/help topics` lists the topics, and `/help <number>` opens one.
 ```
 
 **Required permissions:** None.

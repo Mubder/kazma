@@ -363,6 +363,10 @@ ENV_FREE_ENTRY_POINTS: dict[str, str] = {
         "scores swarm semantic routing from recorded vectors (or the configured "
         "embedder); reads no install's secrets or databases"
     ),
+    "scripts/guide_bench.py": (
+        "scores the Kazma Guide's routing from recorded vectors, or records them with the "
+        "pinned model loaded offline; reads no install's secrets, settings or databases"
+    ),
     "scripts/memory_soak.py": (
         "soaks the memory lifecycle on private temporary stores; an install's "
         ".env would point thousands of writes at its databases"
