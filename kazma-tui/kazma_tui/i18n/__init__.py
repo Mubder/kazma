@@ -9,6 +9,16 @@ from textual._context import active_app
 logger = logging.getLogger(__name__)
 
 CATALOG = {
+    "session.new": ("Started a new chat. The old chat is unchanged.", "بدأت محادثة جديدة. لم تتغيّر المحادثة السابقة."),
+    "session.none": ("No chat selected.", "لم تُحدّد محادثة."),
+    "session.list": ("Choose a chat with /session and its ID.", "اختر محادثة باستخدام /session ومعرّفها."),
+    "session.match": ("Choose one chat from /sessions.", "اختر محادثة واحدة من /sessions."),
+    "session.loaded": ("Loaded {title} · {count} messages", "فُتحت المحادثة {title} · عدد الرسائل {count}"),
+    "session.tail": ("Showing the last {shown} of {total} messages.", "آخر {shown} من أصل {total} رسالة."),
+    "session.unsaved": ("Fork {id} was not saved to the chat list.", "لم يُحفظ الفرع {id} في قائمة المحادثات."),
+    "session.fork": ("Forked step {step} → {id}", "تفرّعت الخطوة {step} ← {id}"),
+    "session.step": ("Choose a saved step from /replay list.", "اختر خطوة محفوظة من /replay list."),
+    "session.web": ("Check Time Travel on the web (/replay).", "راجع سجلّ الخطوات على الويب (/replay)."),
     "swarm.usage": ("/swarm status · /swarm list · /swarm <task>", "/swarm status · /swarm list · /swarm <مهمة>"),
     "swarm.config": ("View swarm configuration on the web (/swarm).", "اعرض إعدادات السرب على الويب (/swarm)."),
     "swarm.workers": ("Workers · {count}", "العاملون · {count}"),

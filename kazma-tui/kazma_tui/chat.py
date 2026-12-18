@@ -36,6 +36,17 @@ ROLE_HEX: dict[str, str] = {
 _MAX_HISTORY_TURNS = 30
 
 
+def _adopt(panel: ChatPanel, session: str, thread: str, rows: list[dict]) -> None:
+    """Publish a session and its projection together, after successful loading."""
+    panel._session_id = session
+    panel._thread_id = thread or session
+    panel._messages = rows
+    panel._last_response = panel._session_model = panel._workspace_id = ""
+    panel._model_cache = []
+    panel._model_marks = {}
+    panel._turn = None
+
+
 class ChatPanel(Vertical):
     """Chat: RichLog + ProgressBar + Input. Supports token-by-token streaming."""
 
@@ -485,7 +496,7 @@ class ChatPanel(Vertical):
         elif cmd == "/context":
             self.app.call_later(self._cmd_context)
         elif cmd == "/reset":
-            self.write("system", "Conversation context reset.")
+            self._new_session()
         elif cmd in ("/sessions", "/seasons", "/session", "/season", "/switch"):
             self.app.call_later(self._cmd_sessions, text)
         elif cmd == "/personality":
@@ -503,77 +514,45 @@ class ChatPanel(Vertical):
         else:
             self.write("system", f"Unknown: {cmd}")
 
-    async def _cmd_sessions(self, text: str) -> None:
-        """List or switch onto a season shared with Web and the gateways."""
-        try:
-            from kazma_core.sessions.directory import (
-                create_named_session,
-                format_session_list,
-                list_directory,
-                resolve_session,
-            )
-        except Exception as e:
-            self.write("error", f"Session directory unavailable: {e}")
-            return
-        parts = text.split(None, 1)
-        rest = parts[1].strip() if len(parts) > 1 else ""
-        cmd = parts[0].lower()
-        if cmd in ("/sessions", "/seasons") or not rest or rest.lower() in {"list", "ls"}:
-            here = f"this TUI mouth: {self._session_id[-8:]}" if self._session_id else "no season yet"
-            # The sessions directory reads the chat list: off the TUI's loop (audit 2026-10-26 AUD-111).
-            entries = await asyncio.to_thread(list_directory)
-            self.write("system", format_session_list(entries) + f"\n({here})")
-            return
-        bits = rest.split(None, 1)
-        if bits[0].lower() in {"new", "start"}:
-            import uuid
+    def _new_session(self) -> None:
+        from uuid import uuid4
 
-            title = bits[1].strip() if len(bits) > 1 else ""
-            sid = ""
-            if title:
-                try:
-                    entry = await asyncio.to_thread(
-                        create_named_session, platform="web", sender_id="tui", title=title
-                    )
-                    sid = entry.session_id
-                except Exception:
-                    logger.debug("TUI named season create failed", exc_info=True)
-            self._session_id = sid or str(uuid.uuid4())
-            self._thread_id = self._session_id
-            self._messages = []
-            self._reset_chat_log()
-            label = title or f"#{self._session_id[-8:]}"
-            self.write("system", f"New TUI season {label} — same brain as Web.")
+        sid = str(uuid4())
+        _adopt(self, sid, sid, [])
+        self._reset_chat_log()
+        self.write("system", word("session.new"))
+
+    async def _cmd_sessions(self, text: str) -> None:
+        command, _, query = text.partition(" ")
+        query = query.strip()
+        if query.lower() in {"new", "start"}:
+            self._new_session()
             return
-        hit = await asyncio.to_thread(
-            resolve_session, rest, current_thread_id=self._session_id or None
-        )
-        if hit is None:
-            self.write("system", f"No season matches {rest!r}. Try /sessions.")
+        if query.lower().startswith(("new ", "start ")):
+            self.write("system", handoff("turn.recover"))
             return
-        self._session_id = hit.session_id or hit.thread_id
-        self._thread_id = hit.thread_id or self._session_id
         try:
-            n = await self._load_season_messages(hit.session_id, thread_id=hit.thread_id)
+            rows = await self._api("GET", "/api/chat/sessions")
+            if command.lower() in {"/sessions", "/seasons"} or query.lower() in {"", "list", "ls"}:
+                lines = [word("session.list")]
+                for index, row in enumerate(rows, 1):
+                    lines.append(f"{index} · #{row['session_id'][-8:]} · {row.get('title') or '—'}")
+                self.write("system", "\n".join(lines))
+                return
+            matches = [r for i, r in enumerate(rows, 1) if query == str(i)
+                       or query.lstrip("#") in (r["session_id"], r["session_id"][-8:])
+                       or query.casefold() == str(r.get("title") or "").casefold()]
+            if len(matches) != 1:
+                self.write("system", word("session.match"))
+                return
+            row = matches[0]
+            sid = row["session_id"]
+            count = await self._load_season_messages(sid, thread_id=row.get("thread_id") or sid)
             self._replay_season_log()
+            self.write("system", word("session.loaded", title=row.get("title") or sid, count=count))
         except Exception as exc:
-            logger.exception("TUI season load failed for %s", hit.session_id)
-            self.write("error", f"Could not load season #{hit.short_id}: {exc}")
-            return
-        hint = (
-            f"Loaded #{hit.short_id}  {hit.title}  ({count_noun(n, 'message')}). "
-            "Next messages continue this season on the same supervisor."
-        )
-        if n == 0:
-            hint += (
-                " History was empty here — send a message to continue, "
-                "or check KAZMA_SECRET if this season has turns on Web."
-            )
-        try:
-            self.show_progress(False)
-        except Exception:
-            pass
-        self.write("system", hint)
+            logger.warning("Session unavailable (%s)", type(exc).__name__)
+            self.write("error", handoff("turn.recover"))
 
     def _reset_chat_log(self) -> None:
         try:
@@ -588,10 +567,12 @@ class ChatPanel(Vertical):
         tail = self._messages[-40:]
         skipped = max(0, len(self._messages) - len(tail))
         if skipped:
-            self.write("system", f"Showing last {len(tail)} of {count_noun(len(self._messages), 'message')}.")
+            self.write("system", word("session.tail", shown=len(tail), total=len(self._messages)))
         for m in tail:
             role = str(m.get("role") or "assistant")
             content = str(m.get("content") or "")
+            if m.get("lifecycle") == "open" or m.get("open") or m.get("pending") or m.get("interrupted"):
+                content = word("turn.partial") + " · " + content + "\n" + handoff("turn.recover")
             if not content.strip():
                 continue
             if len(content) > 4000:
@@ -610,7 +591,8 @@ class ChatPanel(Vertical):
     ) -> int:
         from kazma_tui.season_load import load_season_messages_async
 
-        self._messages = await load_season_messages_async(session_id, thread_id)
+        rows = await load_season_messages_async(session_id, thread_id)
+        _adopt(self, session_id, thread_id, rows)
         return len(self._messages)
 
     async def _api(self, method: str, path: str, payload: Any | None = None) -> Any:
@@ -1137,45 +1119,32 @@ class ChatPanel(Vertical):
 
     async def _cmd_fork(self, text: str) -> None:
         parts = text.strip().split()
-        if len(parts) < 2:
-            self.write(
-                "system",
-                "Usage: /fork <step> — branch this season from a saved step "
-                "into a new thread (original stays put). /replay list shows each step's id.",
-            )
-            return
         thread_id = self._replay_thread_id()
-        if not thread_id:
-            self.write("system", "No season yet — send a message or /session first.")
+        if len(parts) != 2 or not thread_id:
+            self.write("system", word("session.step"))
             return
         try:
             snapshot_id = await self._replay_step_id(thread_id, parts[1])
             if not snapshot_id:
-                self.write("system", f"No step '{parts[1]}' in this season. /replay list shows each step's id.")
+                self.write("system", word("session.step"))
                 return
-            data = await self._api(
-                "POST",
-                "/api/replay/fork",
-                {"thread_id": thread_id, "snapshot_id": snapshot_id},
-            )
-            new_tid = str((data or {}).get("new_thread_id") or "")
-            if not new_tid:
-                self.write("error", f"Fork refused: {(data or {}).get('detail') or (data or {}).get('error')}")
+            data = await self._api("POST", "/api/replay/fork",
+                                   {"thread_id": thread_id, "snapshot_id": snapshot_id})
+            new_tid = data.get("new_thread_id")
+            if not new_tid or data.get("ok") is False:
+                self.write("error", handoff("session.web"))
                 return
-            self._session_id = new_tid
-            self._thread_id = new_tid
-            try:
-                n = await self._load_season_messages(new_tid, thread_id=new_tid)
-                self._replay_season_log()
-            except Exception:
-                n = int((data or {}).get("message_count") or 0)
-            self.write(
-                "system",
-                f"Forked step {snapshot_id[:8]} → #{new_tid[-8:]} ({count_noun(n, 'message')}). "
-                "This mouth is now on the new season.",
-            )
-        except Exception as e:
-            self.write("error", f"Fork failed: {e}")
+            if data.get("chat_saved") is not True:
+                self.write("error", word("session.unsaved", id=new_tid) + " " + handoff("session.web"))
+                return
+            sid = data.get("session_id") or new_tid
+            await self._load_season_messages(sid, thread_id=new_tid)
+            _adopt(self, sid, new_tid, self._messages)
+            self._replay_season_log()
+            self.write("system", word("session.fork", step=snapshot_id[:8], id=new_tid))
+        except Exception as exc:
+            logger.warning("Fork unavailable (%s)", type(exc).__name__)
+            self.write("error", handoff("session.web"))
 
     async def _cmd_export(self) -> None:
         if not self._session_id:
