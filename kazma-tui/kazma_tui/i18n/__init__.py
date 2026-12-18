@@ -1,0 +1,39 @@
+"""Terminal additions to the web catalog, keyed by purpose."""
+from __future__ import annotations
+
+import logging
+
+from kazma_ui.i18n import t
+from textual._context import active_app
+
+logger = logging.getLogger(__name__)
+
+CATALOG = {
+    "turn.recover": ("Check the reply or continue in web Chat (/chat).", "تحقّق من الرد أو تابع في محادثة الويب (/chat)."),
+    "turn.wait": ("Waiting for a decision in web Chat (/chat).", "بانتظار قرار في محادثة الويب (/chat)."),
+    "turn.draft": ("Draft", "مسودة"),
+    "turn.partial": ("Incomplete reply", "رد غير مكتمل"),
+    "turn.failed": ("The turn failed.", "تعذّر إكمال الرد."),
+    "turn.empty": ("No answer was returned.", "لم يصل رد."),
+    "turn.input": ("Message · Enter to send · / for commands", "رسالة · Enter للإرسال · / للأوامر"),
+    "turn.banner": ("Chat · / for commands · Ctrl+P for the palette", "المحادثة · / للأوامر · Ctrl+P لقائمة الأوامر"),
+    "turn.busy": ("Wait for the current reply or use /stop.", "انتظر الرد الحالي أو استخدم /stop."),
+    "turn.user": ("You", "أنت"),
+    "turn.system": ("System", "النظام"),
+}
+
+
+def language() -> str:
+    app = active_app.get(None)
+    return getattr(getattr(app, "theme_manager", None), "language", "en")
+
+
+def word(key: str, *, lang: str = "", **values: object) -> str:
+    code = lang or language()
+    if key in CATALOG:
+        return CATALOG[key][code == "ar"].format(**values)
+    return t(key, lang=code, **values)
+
+
+def handoff(key: str) -> str:
+    return "  ·  ".join(word(key, lang=lang) for lang in ("en", "ar"))

@@ -20,6 +20,7 @@ from textual.css.query import NoMatches
 from textual.widgets import Footer, RichLog, TabbedContent, TabPane
 
 from kazma_tui.chat import ChatPanel
+from kazma_tui.client import TerminalClient
 from kazma_tui.dashboard import MetricsDashboard
 from kazma_tui.documents import DocumentsPanel
 from kazma_tui.files import FilesPanel
@@ -92,6 +93,7 @@ class KazmaTUI(App[None]):
         super().__init__(**kwargs)
         from kazma_tui.themes.theme_manager import ThemeManager
         self.theme_manager = ThemeManager()
+        self.terminal_client = TerminalClient()
         self._focus_manager: Optional[FocusManager] = None
         self._high_contrast: Optional[HighContrastMode] = None
         self._status_bar: Optional[KazmaStatusBar] = None
@@ -101,6 +103,9 @@ class KazmaTUI(App[None]):
         self._hitl_http: Any = None
         # When True, user manually toggled the nav rail — skip auto collapse.
         self._nav_user_set: bool = False
+
+    async def on_unmount(self) -> None:
+        await self.terminal_client.close()
 
     def compose(self) -> ComposeResult:
         yield KazmaHeader(id="kazma-header")

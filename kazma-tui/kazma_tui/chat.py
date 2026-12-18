@@ -12,7 +12,10 @@ from textual.containers import Vertical
 from textual.widgets import Input, ListItem, ListView, ProgressBar, RichLog, Static
 
 from kazma_core.english_count import count_noun
-from kazma_core.server_port import server_port
+from kazma_core.errors import redact_secrets
+from kazma_tui.client import request
+from kazma_tui.i18n import handoff, word
+from kazma_tui.turn import Turn
 
 __all__ = ["ChatPanel", "ROLE_HEX"]
 
@@ -80,6 +83,7 @@ class ChatPanel(Vertical):
         scrollbar-color: $border $panel;
         scrollbar-color-hover: $primary 50%;
     }
+    #chat-draft { height: auto; max-height: 6; }
     ChatPanel > ProgressBar {
         height: 1;
         margin: 0 1;
@@ -146,14 +150,15 @@ class ChatPanel(Vertical):
 
     def compose(self) -> ComposeResult:
         yield Static(
-            "  CHAT  ·  / for commands  ·  Ctrl+P palette",
+            word("turn.banner"), id="chat-banner",
             classes="chat-banner",
         )
         yield RichLog(id="chat-log", highlight=True, markup=True, wrap=True, auto_scroll=True, max_lines=500)
         bar = ProgressBar(id="chat-progress", total=100, show_eta=False)
         bar.display = False
         yield bar
-        yield Input(placeholder="Message  ·  / for commands  ·  Ctrl+P palette", id="chat-input")
+        yield Static("", id="chat-draft", markup=False)
+        yield Input(placeholder=word("turn.input"), id="chat-input")
         yield ListView(id="autocomplete")
 
     # ── Slash command autocomplete ─────────────────────────────────
@@ -321,7 +326,9 @@ class ChatPanel(Vertical):
         c = ROLE_HEX.get(role, "#8b949e")
         # Escape Rich markup in user/LLM text to prevent injection
         from rich.text import Text
-        log.write(Text.from_markup(f"[dim]{stamp}[/] [{c}]▌ {role.upper()}[/] ") + Text(text))
+        label = {"user": "turn.user", "system": "turn.system", "error": "common.error"}.get(role)
+        shown = word(label) if label else ("Kazma" if role == "assistant" else role)
+        log.write(Text(stamp + " ", style="dim") + Text("▌ " + shown + " ", style=c) + Text(redact_secrets(text)))
 
     def add_message(self, role: str, text: str) -> None:
         """Alias for write() - adds a message to the chat log."""
@@ -352,63 +359,44 @@ class ChatPanel(Vertical):
     # ── Streaming ──────────────────────────────────────────────────
 
     async def write_stream(self, prompt: str) -> None:
-        """Send prompt through the live Kazma supervisor (same as Web)."""
-        from rich.text import Text
+        from uuid import uuid4
 
-        log = self.query_one("#chat-log", RichLog)
-        ts = datetime.now().strftime("%H:%M")
-        log.write(f"[dim]{ts}[/] [#c084fc]▌ KAZMA[/] ")
+        self._session_id = self._session_id or str(uuid4())
+        self._thread_id = self._thread_id or self._session_id
+        turn = Turn(self._session_id)
+        self._turn = turn
+        self._messages.append({"role": "user", "content": prompt})
+        preview = self.query_one("#chat-draft", Static)
         self.show_progress(True)
 
-        try:
-            if not self._session_id:
-                import uuid
-
-                self._session_id = str(uuid.uuid4())
-                self._thread_id = self._session_id
-            self._messages.append({"role": "user", "content": prompt})
-
-            from kazma_core.agent.turn_client import stream_chat_turn
-
-            def _on_event(ev: Any) -> None:
-                if ev.kind == "tool_call" and ev.tool:
-                    log.write(Text(f"[tool] {ev.tool}", style="dim"))
-                elif ev.kind == "error" and ev.text:
-                    log.write(Text(ev.text, style="red"))
-
-            if not self._workspace_id:
-                try:
-                    self._workspace_id = await self._ensure_workspace_id()
-                except Exception:
-                    self._workspace_id = ""
-            content = await stream_chat_turn(
-                text=prompt,
-                session_id=self._session_id,
-                on_event=_on_event,
-                model=self._session_model,
-                workspace_id=self._workspace_id,
-            )
-            if content:
-                self._last_response = content
-                self._messages.append({"role": "assistant", "content": content})
-                log.write(Text(content))
+        def paint() -> None:
+            if turn.state == "wait":
+                preview.update(handoff("turn.wait"))
             else:
-                log.write(
-                    "[dim](empty response — the server sent no assistant text. "
-                    "If this keeps happening, the TUI is not reaching "
-                    f"127.0.0.1:{server_port()}; check KAZMA_PORT / KAZMA_SECRET.)[/]"
-                )
-        except Exception as e:
-            log.write(f"\n[#ef4444]Error: {e}[/]")
-        finally:
-            self.show_progress(False)
-            self._busy = False
-            try:
-                self.query_one("#chat-input", Input).disabled = False
-            except Exception as exc:
-                logger.debug("Re-enable input failed: %s", exc)
+                preview.update(word("turn.draft") + " · " + redact_secrets(turn.draft)[-600:])
 
-    # ── Input handling ─────────────────────────────────────────────
+        try:
+            await turn.run(self.app.terminal_client, text=prompt, model=self._session_model,
+                           workspace_id=await self._ensure_workspace_id(), paint=paint)
+            self._thread_id = turn.thread or self._thread_id
+            if turn.state == "closed":
+                self._last_response = redact_secrets(turn.answer)
+                self._messages.append({"role": "assistant", "content": self._last_response,
+                                       "turn_id": turn.turn_id, "lifecycle": "closed"})
+                self.write("assistant", self._last_response)
+            else:
+                if turn.draft:
+                    self.write("system", word("turn.partial") + " · " + turn.draft)
+                self.write("system", handoff("turn.wait" if turn.state == "wait" else "turn.recover"))
+                if turn.state in ("failed", "empty"):
+                    self.write("error", word("turn." + turn.state))
+        except Exception as exc:
+            logger.warning("Terminal turn unavailable (%s)", type(exc).__name__)
+            self.write("error", handoff("turn.recover"))
+        finally:
+            self._busy = False
+            preview.update("")
+            self.show_progress(False)
 
     def _on_model_picked(self, model_name: str | None) -> None:
         """Callback when a model is selected from the picker."""
@@ -430,6 +418,7 @@ class ChatPanel(Vertical):
             return
         # Block input while a response is being generated
         if self._busy:
+            self.write("system", word("turn.busy"))
             return
         event.input.clear()
         try:
@@ -445,8 +434,7 @@ class ChatPanel(Vertical):
         else:
             self.write("user", text)
             self._busy = True
-            event.input.disabled = True
-            self.app.call_later(self._generate_response, text)
+            self.run_worker(self._generate_response(text), group="turn")
 
     @staticmethod
     def _is_swarm_mention(text: str) -> bool:
@@ -626,9 +614,7 @@ class ChatPanel(Vertical):
         return len(self._messages)
 
     async def _api(self, method: str, path: str, payload: Any | None = None) -> Any:
-        from kazma_core.runtime.local_api import request_json_async
-
-        return await request_json_async(method, path, payload=payload)
+        return await request(method, path, payload)
 
     async def _ensure_workspace_id(self) -> str:
         if self._workspace_id:
