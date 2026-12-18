@@ -713,7 +713,7 @@ class ChatPanel(Vertical):
     async def _cmd_personality(self, text: str = "/personality") -> None:
         parts = text.lower().split()[1:]
         if parts not in ([], ["current"], ["list"]):
-            self.write("system", handoff("settings.web"))
+            self.write("system", handoff("settings.admin_web"))
             return
         try:
             agent = await self._api("GET", "/api/settings/agent")
@@ -725,7 +725,7 @@ class ChatPanel(Vertical):
                     lines.append(self._format_personality_row(profile))
             self.write("system", "\n".join(lines))
         except Exception:
-            self.write("error", handoff("settings.web"))
+            self.write("error", handoff("settings.admin_web"))
 
     async def _cmd_config(self, text: str = "/config") -> None:
         args = text.lower().split()[1:] or ["show"]
@@ -772,9 +772,9 @@ class ChatPanel(Vertical):
                 lines.append(word("nav.tools" if items else "settings.no_tools"))
                 for item in items:
                     lines.append(state(item.get("enabled")) + " · " + item["name"])
-            self.write("system", "\n".join(lines) or handoff("settings.web"))
+            self.write("system", "\n".join(lines) or handoff("settings.admin_web"))
         except Exception:
-            self.write("error", word("settings.unavailable") + " " + handoff("settings.web"))
+            self.write("error", word("settings.unavailable") + " " + handoff("settings.admin_web"))
 
     async def _replay_steps(self, thread_id: str) -> list[dict]:
         """This season's saved steps from the live server, oldest first."""

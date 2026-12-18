@@ -144,7 +144,7 @@ class KazmaTUI(App[None]):
             self.theme_manager.apply_theme(self)
             self.update_localization()
         except Exception as e:
-            logger.exception(f"Error applying initial theme/localization: {e}")
+            logger.warning("Could not apply initial language (%s)", type(e).__name__)
 
         # ── Core initialization (ModelRegistry + SwarmEngine) ──────────
         # When the TUI is launched standalone (python -m kazma_tui), the
@@ -179,7 +179,7 @@ class KazmaTUI(App[None]):
                 self.push_screen(TutorialScreen())
             # No tutorial for returning users - silent start
         except Exception as e:
-            logger.exception(f"Error in on_mount: {e}")
+            logger.warning("Tutorial unavailable (%s)", type(e).__name__)
 
         # Periodic background polling to check for pending HITL approvals (every 3.0s)
         self.set_interval(3.0, self._poll_approvals)
@@ -343,7 +343,7 @@ class KazmaTUI(App[None]):
             chat.write("system", listing)
             self.push_screen(Toast(word("ui.model_list"), "info", duration=2.0))
         except Exception:
-            self.notify(handoff("settings.web"), severity="error")
+            self.notify(handoff("settings.admin_web"), severity="error")
 
     def action_refresh_all(self) -> None:
         """Reload data panels without replacing the active chat or editor."""
@@ -647,6 +647,53 @@ class KazmaTUI(App[None]):
 
         # 1. Right-to-left styling on the main screen
         main.set_class(lang == "ar", "rtl-mode")
+        from dataclasses import replace
+        from rich.text import Text
+        from textual.widgets import DataTable
+
+        footer = {"quit": "cmd.quit", "command_palette": "ui.palette", "copy_clipboard": "ui.copy",
+                  "focus_input": "ui.focus", "next_tab": "ui.next", "prev_tab": "ui.prev",
+                  "toggle_nav": "ui.nav"}
+        for bindings in self._bindings.key_to_bindings.values():
+            for index, binding in enumerate(bindings):
+                if binding.action in footer:
+                    bindings[index] = replace(binding, description=word(footer[binding.action], lang=lang))
+        self.refresh_bindings()
+
+        for selector, key in ((".metrics-title", "nav.dashboard"), (".mem-title", "mem.health"),
+                              (".mem-banner", "nav.memory"), (".swarm-banner", "ui.swarm"),
+                              ("TracesPanel .section-label", "trace.title"), ("#settings-title", "nav.settings")):
+            for label in main.query(selector):
+                label.update(word(key, lang=lang))
+        for selector, key in (("#trace-search", "trace.filter"), ("#mem-graph-search", "mem.search")):
+            for field in main.query(selector):
+                field.placeholder = word(key, lang=lang)
+        for button in main.query("#mem-graph-search-btn"):
+            button.label = word("common.search", lang=lang)
+        for selector, keys in (
+            (".mem-section-title", ("swarm.status_col", "mem.search", "mem.components")),
+            (".swarm-metric-label", ("swarm.connected_workers", "swarm.active", "swarm.recent_tasks")),
+            ("SwarmPanel .section-label", ("swarm.tab_worker_registry", "swarm.tab_active_tasks",
+                                           "swarm.tab_task_history", "swarm.tree_view", "swarm.local")),
+        ):
+            for label, key in zip(main.query(selector), keys):
+                label.update(word(key, lang=lang))
+        for group in main.query("SwarmPanel TabbedContent"):
+            for tab, key in (("workers", "swarm.workers"), ("active", "swarm.tab_active_tasks"),
+                             ("history", "swarm.tab_task_history"), ("tree", "swarm.tree_view"), ("log", "swarm.logs")):
+                group.get_tab(tab).label = word(key, lang=lang)
+        columns = ("common.name", "swarm.role", "swarm.type", "swarm.status_col", "swarm.duration",
+                   "swarm.workers", "swarm.task_id", "chat.model", "docs.title", "docs.state",
+                   "mem.components", "mem.score", "mem.content", "trace.label", "trace.time", "trace.detail")
+        localized = {word(k, lang=old): word(k, lang=lang) for old in ("en", "ar") for k in columns}
+        for table in main.query(DataTable):
+            for idx, column in enumerate(table.ordered_columns):
+                if column.label.plain in localized:
+                    column.label = Text(localized[column.label.plain])
+                    column.width = max(column.width, column.label.cell_len)
+                    table.refresh_column(idx)
+            table.refresh(layout=True)
+
 
         # 2. Translate the tab labels, and the rail's, from one table. The tab
         # lookup was ``tabs.tabs.get_tab`` -- no such attribute -- and a blind

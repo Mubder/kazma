@@ -148,7 +148,7 @@ class SettingsPanel(VerticalScroll):
     def compose(self) -> ComposeResult:
         yield Static(word("nav.settings"), classes="section-label", id="settings-title")
         yield AcquisitionStatus()
-        yield Static(handoff("settings.web"), markup=False, classes="settings-hint")
+        yield Static(handoff("settings.admin_web"), markup=False, classes="settings-hint")
         yield Static("…", id="settings-state", markup=False)
         yield SelectionList(id="settings-toggles", disabled=True)
         with Container(classes="settings-section"):
@@ -202,11 +202,11 @@ class SettingsPanel(VerticalScroll):
             logger.warning("Settings unavailable (%s)", type(exc).__name__)
             self._settings_source = "unavailable"
             self._loading = False
-            state.update(word("settings.unavailable") + " " + handoff("settings.web"))
+            state.update(word("settings.unavailable") + " " + handoff("settings.admin_web"))
 
     async def _save(self, key: str, value: Any) -> bool:
         if self._settings_source != "server" or key == _HITL_KEY:
-            self.notify(handoff("settings.web"), severity="warning")
+            self.notify(handoff("settings.admin_web"), severity="warning")
             return False
         self._lock_controls(True)
         try:
@@ -220,7 +220,7 @@ class SettingsPanel(VerticalScroll):
             return True
         except Exception as exc:
             logger.warning("Settings not confirmed (%s)", type(exc).__name__)
-            self.notify(word("settings.refused") + " " + handoff("settings.web"), severity="error")
+            self.notify(word("settings.refused") + " " + handoff("settings.admin_web"), severity="error")
             return False
         finally:
             self._lock_controls(False)

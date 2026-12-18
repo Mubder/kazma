@@ -18,7 +18,7 @@ async def test_administration_stays_on_the_web():
     panel._api = AsyncMock(return_value={"status": "error"})
     for command in ("tools toggle file_write", "model x", "personality x", "export", "memory off extra"):
         await panel._cmd_config("/config " + command)
-        panel.write.assert_called_with("system", handoff("settings.web"))
+        panel.write.assert_called_with("system", handoff("settings.admin_web"))
     panel._api.assert_not_awaited()
     await panel._cmd_config("/config memory off")
     panel._api.assert_awaited_once_with("PUT", "/api/settings/single",
