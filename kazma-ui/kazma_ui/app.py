@@ -1779,6 +1779,11 @@ class KazmaAppBuilder:
 
         self.app.include_router(create_support_router())
 
+        # ── Help: the Kazma Guide (the account menu's Help, the panel) ──
+        from kazma_ui.guide_api import create_guide_router
+
+        self.app.include_router(create_guide_router())
+
         # ── Kazma as an app: the web app manifest (REMAINING 4.1) ──
         from kazma_ui.web_app import create_web_app_router
 

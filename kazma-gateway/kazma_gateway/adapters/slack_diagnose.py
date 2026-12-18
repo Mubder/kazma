@@ -115,7 +115,7 @@ def _reached(msg: dict[str, Any], channel: str, live: dict[str, Any] | None) -> 
     return False
 
 
-def _judge(msg: dict[str, Any], channel: str, live, allowed, *, place: str) -> tuple[bool | None, str]:
+def _judge(msg: dict[str, Any], channel: str, live, allowed, *, place: str) -> tuple[bool | None, str, str]:
     try:
         stamp = when(float(msg.get("ts") or 0) or None)
     except (TypeError, ValueError):
@@ -135,8 +135,8 @@ def _judge(msg: dict[str, Any], channel: str, live, allowed, *, place: str) -> t
 
 
 def _with_connection_count(
-    ok: bool | None, said: str, live: dict[str, Any] | None, reached: list[bool | None]
-) -> tuple[bool | None, str]:
+    ok: bool | None, said: str, reason: str, live: dict[str, Any] | None, reached: list[bool | None]
+) -> tuple[bool | None, str, str]:
     """The listening check, with what Slack's open-connection count means.
 
     Slack hands each event to ONE of the app's connections, but the count
@@ -148,7 +148,7 @@ def _with_connection_count(
     """
     shared = (live or {}).get("slack_open_connections")
     if not (ok and live is not None and isinstance(shared, int) and shared > 1):
-        return ok, said
+        return ok, said, reason
     seen = show(when(live.get("slack_open_connections_at")))
     if False in reached:
         return None, (
@@ -156,7 +156,7 @@ def _with_connection_count(
             "for this app, and a message checked above never reached Kazma: Slack hands each "
             "message to one connection, so another program connected to this app is taking some "
             "of Kazma's messages. Stop it, or give it its own Slack app."
-        )
+        ), ""
     if True in reached:
         return ok, (
             f"{said} When Kazma connected ({seen}) Slack counted {count_noun(shared, 'open connection')} for "
@@ -164,14 +164,14 @@ def _with_connection_count(
             "a connection that ended without closing, which Slack counts until it notices (that "
             "can take hours). If a message ever fails to reach Kazma, another program connected "
             "to this app is taking it."
-        )
+        ), ""
     return None, (
         f"{said} When Kazma connected ({seen}) Slack counted {count_noun(shared, 'open connection')} for "
         "this app, and it hands each message to one of them. Send the bot a few messages and "
         "Test again: if one never reaches Kazma, another program connected to this app is "
         "taking it (stop it, or give it its own Slack app); if all arrive, the extra one is a "
         "connection that ended without closing, which Slack counts until it notices."
-    )
+    ), ""
 
 
 async def diagnose(
@@ -203,7 +203,9 @@ async def diagnose(
             team_id = str(me.get("team_id") or "")
             add("token", True, f"Signed in to {me.get('team')} as {bot_name} (bot user {me.get('user_id')}).")
         else:
-            add("token", False, f"Slack refused the bot token ({me.get('error')}). {_TOKEN_FIX}")
+            # No headers: no answer at all (``_call``), not a refusal.
+            add("token", False, f"Slack refused the bot token ({me.get('error')}). {_TOKEN_FIX}",
+                "token_refused" if headers is not None else "unreachable")
 
         if checks.ok("token"):
             if app_token:
@@ -214,13 +216,13 @@ async def diagnose(
                     add("app_token", False, (
                         "The App Token field holds another kind of token: it must be an app-level "
                         "token (xapp-…) with connections:write, from Basic Information → App-Level Tokens."
-                    ))
+                    ), "app_token_wrong_kind")
                 else:
                     add("app_token", False, (
                         f"Slack refused the app-level token ({body.get('error')}). Generate one under "
                         "Basic Information → App-Level Tokens with connections:write, turn Socket Mode "
                         "on, paste it here and Save."
-                    ))
+                    ), "app_token_refused")
             else:
                 add("app_token", None, (
                     "No app-level token: Kazma polls channels every few seconds instead of Socket "
@@ -236,7 +238,7 @@ async def diagnose(
                     add("scopes", False, (
                         "The bot token lacks " + "; ".join(f"{s} (to {_SCOPES[s]})" for s in missing)
                         + ". Add them under OAuth & Permissions → Bot Token Scopes, then reinstall the app."
-                    ))
+                    ), "scopes_missing")
                 else:
                     add("scopes", True, "The bot token may " + ", ".join(_SCOPES.values()) + ".")
             else:
@@ -253,7 +255,7 @@ async def diagnose(
                         add("channel", False, (
                             f"The delivery channel is {name}, but the bot is not in it: type "
                             f"/invite @{bot_name or 'your-bot'} in that channel."
-                        ))
+                        ), "not_in_chat")
                     ok, hist, _ = await _call(client, "conversations.history", token, channel=channel_id, limit=_HISTORY)
                     if ok:
                         person = _newest_person(hist.get("messages"))
@@ -272,7 +274,7 @@ async def diagnose(
                     add("channel", False, (
                         f"Slack answered {body.get('error')} for channel {channel_id}: check Channel ID "
                         "(open the channel → its name → the ID at the bottom), and that the bot is in it."
-                    ))
+                    ), "channel_unknown")
             else:
                 add("channel", None, "No delivery channel is set, so alerts and reports have nowhere to go on Slack.")
 
@@ -291,7 +293,7 @@ async def diagnose(
                     add("direct_message", None, (
                         f"Could not read the direct messages with user {user_id} ({hist.get('error')}; "
                         "the bot token needs im:history)."
-                    ), link)
+                    ), link=link)
                     continue
                 person = next((m for m in hist.get("messages") or []
                                if m.get("user") == user_id and is_new_message(m)), None)
@@ -299,13 +301,13 @@ async def diagnose(
                     add("direct_message", None, (
                         f"User {user_id} has written nothing to this bot in direct messages. "
                         "Open the conversation with the link to write there."
-                    ), link)
+                    ), link=link)
                 else:
                     reached.append(_reached(person, dm, live))
                     add("direct_message", *_judge(
                         person, dm, live, allowed,
                         place=f"The latest direct message user {user_id} wrote to the bot",
-                    ), link)
+                    ), link=link)
 
     add("allowed", *allowlist_check(
         allowed, owner_ids=list(owner_ids or ()), open_to_everyone=open_to_everyone, live=live,
@@ -314,9 +316,9 @@ async def diagnose(
                  "profile → ⋮ → Copy member ID"),
     ))
 
-    ok, said = listening(live, "Slack", not_running=(
+    ok, said, reason = listening(live, "Slack", not_running=(
         "Kazma's Slack connection is not running: turn Slack on above and Save, or check the tokens."
     ))
-    add("listening", *_with_connection_count(ok, said, live, reached))
+    add("listening", *_with_connection_count(ok, said, reason, live, reached))
     add("commands", *command_registration(live, "Slack"))
     return checks.result(bot_name)

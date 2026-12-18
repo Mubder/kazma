@@ -1,0 +1,1966 @@
+{
+ "version": 1,
+ "about": "The Kazma Guide's examples: questions only, by topic and style (en, ar-msa formal Arabic, ar-kw Kuwaiti, mixed). Seeded from Phase 0's runner/prototypes.tsv for the topics it covered; the rest written by the developer. A change here changes the routing digest (kazma_core.guide.release): a held-out look measured the old examples.",
+ "examples": [
+  {
+   "topic": "setup.choose_install",
+   "style": "en",
+   "text": "Compare installation editions",
+   "source": "phase0-prototype-01",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "setup.choose_install",
+   "style": "ar-msa",
+   "text": "قارن خيارات التثبيت",
+   "source": "phase0-prototype-01",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "setup.choose_install",
+   "style": "ar-kw",
+   "text": "شنو الفرق بين أنواع التركيب؟",
+   "source": "phase0-prototype-01",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "setup.choose_install",
+   "style": "mixed",
+   "text": "شنو فرق Full عن Express؟",
+   "source": "phase0-prototype-01",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "documents.what_reads_what",
+   "style": "en",
+   "text": "What modules read scanned documents and PDF files?",
+   "source": "phase0-prototype-05",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "documents.what_reads_what",
+   "style": "ar-msa",
+   "text": "ما مكونات قراءة الوثائق المصورة وملفات بي دي إف؟",
+   "source": "phase0-prototype-05",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "documents.what_reads_what",
+   "style": "ar-kw",
+   "text": "شنو أنزّل لقراية الصور وأوراق البي دي إف؟",
+   "source": "phase0-prototype-05",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "documents.what_reads_what",
+   "style": "mixed",
+   "text": "أبي مكونات تقرا PDF وصور scans",
+   "source": "phase0-prototype-05",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "setup.choose_install",
+   "style": "en",
+   "text": "Are containers required for chat or text PDFs?",
+   "source": "phase0-prototype-06",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "setup.choose_install",
+   "style": "ar-msa",
+   "text": "هل تتطلب المحادثات والملفات النصية حاويات؟",
+   "source": "phase0-prototype-06",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "setup.choose_install",
+   "style": "ar-kw",
+   "text": "للقراية والمحادثة أحتاج دوكر؟",
+   "source": "phase0-prototype-06",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "setup.choose_install",
+   "style": "mixed",
+   "text": "ينفع Telegram وPDF من غير Docker؟",
+   "source": "phase0-prototype-06",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "setup.missing_part",
+   "style": "en",
+   "text": "Continue a partially completed installation",
+   "source": "phase0-prototype-07",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "setup.missing_part",
+   "style": "ar-msa",
+   "text": "استكمال تثبيت لم ينته",
+   "source": "phase0-prototype-07",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "setup.missing_part",
+   "style": "ar-kw",
+   "text": "التنزيل وقف بالنص شلون أكمّله؟",
+   "source": "phase0-prototype-07",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "setup.missing_part",
+   "style": "mixed",
+   "text": "شلون أرجع للـ install عقب الانقطاع؟",
+   "source": "phase0-prototype-07",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "memory.choose_model",
+   "style": "en",
+   "text": "Which embedding profile suits limited memory?",
+   "source": "phase0-prototype-08",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "memory.choose_model",
+   "style": "ar-msa",
+   "text": "اختيار حجم نموذج الذاكرة لجهاز محدود",
+   "source": "phase0-prototype-08",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "memory.choose_model",
+   "style": "ar-kw",
+   "text": "للرام القليلة آخذ نموذج الذاكرة الخفيف ولا القياسي؟",
+   "source": "phase0-prototype-08",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "memory.choose_model",
+   "style": "mixed",
+   "text": "حق الرام القليلة، memory Light أو Standard؟",
+   "source": "phase0-prototype-08",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.add_cloud_key",
+   "style": "en",
+   "text": "Configure a new provider credential safely",
+   "source": "phase0-prototype-09",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.add_cloud_key",
+   "style": "ar-msa",
+   "text": "إعداد مفتاح مزود جديد في حقل آمن",
+   "source": "phase0-prototype-09",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.add_cloud_key",
+   "style": "ar-kw",
+   "text": "عندي مفتاح جديد وين أدخله؟",
+   "source": "phase0-prototype-09",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.add_cloud_key",
+   "style": "mixed",
+   "text": "وين خانة OpenAI key عشان أربطه؟",
+   "source": "phase0-prototype-09",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.connect_local_server",
+   "style": "en",
+   "text": "Set up a local Ollama endpoint",
+   "source": "phase0-prototype-10",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.connect_local_server",
+   "style": "ar-msa",
+   "text": "إعداد خادم أولاما المحلي",
+   "source": "phase0-prototype-10",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.connect_local_server",
+   "style": "ar-kw",
+   "text": "مشغّل أولاما على لابتوبي وأبي أربطه",
+   "source": "phase0-prototype-10",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.connect_local_server",
+   "style": "mixed",
+   "text": "وين ألقى Ollama في local models؟",
+   "source": "phase0-prototype-10",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.not_answering",
+   "style": "en",
+   "text": "Why did provider authentication or its model check fail?",
+   "source": "phase0-prototype-11",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.not_answering",
+   "style": "ar-msa",
+   "text": "فشل التحقق من مفتاح المزود أو عنوان النموذج",
+   "source": "phase0-prototype-11",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.not_answering",
+   "style": "ar-kw",
+   "text": "ليش اختبار المزوّد يعطيني خطأ؟",
+   "source": "phase0-prototype-11",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.not_answering",
+   "style": "mixed",
+   "text": "الـ API test فيه مشكلة بالـ key أو الـ model",
+   "source": "phase0-prototype-11",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.not_answering",
+   "style": "en",
+   "text": "Model endpoint returned not found 404",
+   "source": "phase0-prototype-12",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.not_answering",
+   "style": "ar-msa",
+   "text": "عنوان النموذج غير موجود، خطأ 404",
+   "source": "phase0-prototype-12",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.not_answering",
+   "style": "ar-kw",
+   "text": "النموذج مو موجود يطلع ٤٠٤",
+   "source": "phase0-prototype-12",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.not_answering",
+   "style": "mixed",
+   "text": "الـ model مو موجود error 404",
+   "source": "phase0-prototype-12",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.costs",
+   "style": "en",
+   "text": "Are cloud requests billed separately?",
+   "source": "phase0-prototype-13",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.costs",
+   "style": "ar-msa",
+   "text": "هل توجد تكاليف لطلبات السحابة؟",
+   "source": "phase0-prototype-13",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.costs",
+   "style": "ar-kw",
+   "text": "بجم استخدام المزوّد السحابي؟",
+   "source": "phase0-prototype-13",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.costs",
+   "style": "mixed",
+   "text": "علي رسوم على cloud usage؟",
+   "source": "phase0-prototype-13",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.switch_default",
+   "style": "en",
+   "text": "Steps for selecting a different primary model",
+   "source": "phase0-prototype-14",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.switch_default",
+   "style": "ar-msa",
+   "text": "طريقة تبديل النموذج الرئيسي",
+   "source": "phase0-prototype-14",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.switch_default",
+   "style": "ar-kw",
+   "text": "أبي أعرف طريقة تبديل النموذج وبس",
+   "source": "phase0-prototype-14",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.switch_default",
+   "style": "mixed",
+   "text": "شلون يصير تغيير الـ default model؟",
+   "source": "phase0-prototype-14",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.not_answering",
+   "style": "en",
+   "text": "Provider connection timed out during testing",
+   "source": "phase0-prototype-15",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.not_answering",
+   "style": "ar-msa",
+   "text": "تعذّر الوصول إلى مزود النموذج لانتهاء المهلة",
+   "source": "phase0-prototype-15",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.not_answering",
+   "style": "ar-kw",
+   "text": "ليش انتهى وقت اختبار المزوّد؟",
+   "source": "phase0-prototype-15",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.not_answering",
+   "style": "mixed",
+   "text": "فشل اتصال الـ provider مع timeout",
+   "source": "phase0-prototype-15",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.connect_first_time",
+   "style": "en",
+   "text": "Set up a new Telegram bot",
+   "source": "phase0-prototype-16",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.connect_first_time",
+   "style": "ar-msa",
+   "text": "إضافة بوت تيليجرام لأول مرة",
+   "source": "phase0-prototype-16",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.connect_first_time",
+   "style": "ar-kw",
+   "text": "أبي أوصّل بوت تيليجرام يديد",
+   "source": "phase0-prototype-16",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.connect_first_time",
+   "style": "mixed",
+   "text": "أبي أسوي setup حق Telegram bot",
+   "source": "phase0-prototype-16",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.not_replying",
+   "style": "en",
+   "text": "Investigate missing Telegram replies",
+   "source": "phase0-prototype-17",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.not_replying",
+   "style": "ar-msa",
+   "text": "تشخيص تجاهل بوت تيليجرام للرسائل",
+   "source": "phase0-prototype-17",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.not_replying",
+   "style": "ar-kw",
+   "text": "تيليجرام ما يجاوبني شالسالفة؟",
+   "source": "phase0-prototype-17",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.not_replying",
+   "style": "mixed",
+   "text": "ماكو رد من Telegram bot",
+   "source": "phase0-prototype-17",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.not_replying",
+   "style": "en",
+   "text": "Bot token failed Telegram sign-in",
+   "source": "phase0-prototype-18",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.not_replying",
+   "style": "ar-msa",
+   "text": "رفض تيليجرام رمز الدخول",
+   "source": "phase0-prototype-18",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.not_replying",
+   "style": "ar-kw",
+   "text": "تيليجرام رافض الرمز مال البوت",
+   "source": "phase0-prototype-18",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.not_replying",
+   "style": "mixed",
+   "text": "Telegram login failed عندي",
+   "source": "phase0-prototype-18",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.not_replying",
+   "style": "en",
+   "text": "Telegram receiver down despite valid login",
+   "source": "phase0-prototype-19",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.not_replying",
+   "style": "ar-msa",
+   "text": "توقف استقبال تيليجرام رغم نجاح المصادقة",
+   "source": "phase0-prototype-19",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.not_replying",
+   "style": "ar-kw",
+   "text": "بوت تيليجرام شابك بس ما يستقبل",
+   "source": "phase0-prototype-19",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.not_replying",
+   "style": "mixed",
+   "text": "التوكن OK بس Telegram ما يستقبل",
+   "source": "phase0-prototype-19",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.not_replying",
+   "style": "en",
+   "text": "Discord channel is hidden from bot",
+   "source": "phase0-prototype-20",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.not_replying",
+   "style": "ar-msa",
+   "text": "صلاحية رؤية قناة ديسكورد",
+   "source": "phase0-prototype-20",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.not_replying",
+   "style": "ar-kw",
+   "text": "بوت ديسكورد ما يشوف القناة",
+   "source": "phase0-prototype-20",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.not_replying",
+   "style": "mixed",
+   "text": "شنو ناقص من Discord channel permissions؟",
+   "source": "phase0-prototype-20",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.not_replying",
+   "style": "en",
+   "text": "Troubleshoot Slack bot connection",
+   "source": "phase0-prototype-21",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.not_replying",
+   "style": "ar-msa",
+   "text": "تشخيص اتصال سلاك",
+   "source": "phase0-prototype-21",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.not_replying",
+   "style": "ar-kw",
+   "text": "سلاك مو شغال شيّك على الاتصال",
+   "source": "phase0-prototype-21",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.not_replying",
+   "style": "mixed",
+   "text": "ليش Slack connection طايح؟",
+   "source": "phase0-prototype-21",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.whatsapp_needs",
+   "style": "en",
+   "text": "WhatsApp integration prerequisites",
+   "source": "phase0-prototype-22",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.whatsapp_needs",
+   "style": "ar-msa",
+   "text": "متطلبات إعداد واتساب",
+   "source": "phase0-prototype-22",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.whatsapp_needs",
+   "style": "ar-kw",
+   "text": "شنو شروط ربط الواتساب؟",
+   "source": "phase0-prototype-22",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.whatsapp_needs",
+   "style": "mixed",
+   "text": "شنو requirements حق WhatsApp؟",
+   "source": "phase0-prototype-22",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "documents.scans_unreadable",
+   "style": "en",
+   "text": "Enable Arabic text recognition on images",
+   "source": "phase0-prototype-23",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "documents.scans_unreadable",
+   "style": "ar-msa",
+   "text": "تشغيل استخراج النصوص العربية من الصور",
+   "source": "phase0-prototype-23",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "documents.scans_unreadable",
+   "style": "ar-kw",
+   "text": "أبي أقرا الكلام العربي اللي بالصورة",
+   "source": "phase0-prototype-23",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "documents.scans_unreadable",
+   "style": "mixed",
+   "text": "شلون أشغل OCR عربي؟",
+   "source": "phase0-prototype-23",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "documents.scans_unreadable",
+   "style": "en",
+   "text": "Scanned document returned empty text",
+   "source": "phase0-prototype-24",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "documents.scans_unreadable",
+   "style": "ar-msa",
+   "text": "لم تظهر كلمات في المستند المصور",
+   "source": "phase0-prototype-24",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "documents.scans_unreadable",
+   "style": "ar-kw",
+   "text": "الملف المصوّر طلع فاضي",
+   "source": "phase0-prototype-24",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "documents.scans_unreadable",
+   "style": "mixed",
+   "text": "الـ PDF طلع بدون text",
+   "source": "phase0-prototype-24",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "documents.scans_unreadable",
+   "style": "en",
+   "text": "Can OCR always read handwritten amounts accurately?",
+   "source": "phase0-prototype-25",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "documents.scans_unreadable",
+   "style": "ar-msa",
+   "text": "ما مدى دقة قراءة الأرقام المكتوبة بخط اليد؟",
+   "source": "phase0-prototype-25",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "documents.scans_unreadable",
+   "style": "ar-kw",
+   "text": "الخط مو واضح أضمن الأرقام؟",
+   "source": "phase0-prototype-25",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "documents.scans_unreadable",
+   "style": "mixed",
+   "text": "أثق بأرقام OCR لو الصورة blurry؟",
+   "source": "phase0-prototype-25",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "memory.meaning_search_off",
+   "style": "en",
+   "text": "Find memories by topic without exact terms",
+   "source": "phase0-prototype-26",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "memory.meaning_search_off",
+   "style": "ar-msa",
+   "text": "استرجاع الذكريات بالموضوع دون تطابق حرفي",
+   "source": "phase0-prototype-26",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "memory.meaning_search_off",
+   "style": "ar-kw",
+   "text": "أبي أدوّر على شي ناسي كلماته",
+   "source": "phase0-prototype-26",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "memory.meaning_search_off",
+   "style": "mixed",
+   "text": "أبي أدور بالـ meaning مو نفس الكلمات",
+   "source": "phase0-prototype-26",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "memory.forget",
+   "style": "en",
+   "text": "Explain conversation deletion versus fact removal",
+   "source": "phase0-prototype-27",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "memory.forget",
+   "style": "ar-msa",
+   "text": "مقارنة حذف محادثة بنسيان حقيقة",
+   "source": "phase0-prototype-27",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "memory.forget",
+   "style": "ar-kw",
+   "text": "مسح المحادثة نفس نسيان معلومة؟",
+   "source": "phase0-prototype-27",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "memory.forget",
+   "style": "mixed",
+   "text": "الـ forget نفس delete chat؟",
+   "source": "phase0-prototype-27",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "memory.meaning_search_off",
+   "style": "en",
+   "text": "Embedding installation seems incomplete",
+   "source": "phase0-prototype-28",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "memory.meaning_search_off",
+   "style": "ar-msa",
+   "text": "تشخيص تعثّر تنزيل نموذج الذاكرة",
+   "source": "phase0-prototype-28",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "memory.meaning_search_off",
+   "style": "ar-kw",
+   "text": "نموذج الذاكرة مو راضي ينزل",
+   "source": "phase0-prototype-28",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "memory.meaning_search_off",
+   "style": "mixed",
+   "text": "الـ embedding model ما اكتمل؟",
+   "source": "phase0-prototype-28",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.change_port",
+   "style": "en",
+   "text": "Find another available listening port",
+   "source": "phase0-prototype-29",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.change_port",
+   "style": "ar-msa",
+   "text": "البحث عن بديل لمنفذ مشغول",
+   "source": "phase0-prototype-29",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.change_port",
+   "style": "ar-kw",
+   "text": "أبي رقم منفذ ثاني مو مستخدم",
+   "source": "phase0-prototype-29",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.change_port",
+   "style": "mixed",
+   "text": "عندك port فاضي بدل المشغول؟",
+   "source": "phase0-prototype-29",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.update",
+   "style": "en",
+   "text": "Resolve a Python import error without data removal",
+   "source": "phase0-prototype-32",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.update",
+   "style": "ar-msa",
+   "text": "تعذّر استيراد مكتبة بايثون",
+   "source": "phase0-prototype-32",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.update",
+   "style": "ar-kw",
+   "text": "بايثون يقول مكتبة مو موجودة",
+   "source": "phase0-prototype-32",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.update",
+   "style": "mixed",
+   "text": "فيه Python import error",
+   "source": "phase0-prototype-32",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.database",
+   "style": "en",
+   "text": "Postgres readiness failure",
+   "source": "phase0-prototype-33",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.database",
+   "style": "ar-msa",
+   "text": "قاعدة بيانات بوستغرس غير متاحة",
+   "source": "phase0-prototype-33",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.database",
+   "style": "ar-kw",
+   "text": "بوستغرس مو جاهز ليش؟",
+   "source": "phase0-prototype-33",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.database",
+   "style": "mixed",
+   "text": "الـ PostgreSQL connection مو جاهز",
+   "source": "phase0-prototype-33",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.private_search",
+   "style": "en",
+   "text": "Check Docker availability for search",
+   "source": "phase0-prototype-34",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.private_search",
+   "style": "ar-msa",
+   "text": "فحص توفر دوكر للبحث",
+   "source": "phase0-prototype-34",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.private_search",
+   "style": "ar-kw",
+   "text": "دوكر يشتغل حق البحث ولا لأ؟",
+   "source": "phase0-prototype-34",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.private_search",
+   "style": "mixed",
+   "text": "Docker متوفر للـ search؟",
+   "source": "phase0-prototype-34",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.update",
+   "style": "en",
+   "text": "Confirm the build following an interrupted upgrade",
+   "source": "phase0-prototype-37",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.update",
+   "style": "ar-msa",
+   "text": "معرفة الإصدار بعد تعثر الترقية",
+   "source": "phase0-prototype-37",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.update",
+   "style": "ar-kw",
+   "text": "شلون أعرف وين وصل التحديث؟",
+   "source": "phase0-prototype-37",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.update",
+   "style": "mixed",
+   "text": "شنو الـ build عقب ما وقف التحديث؟",
+   "source": "phase0-prototype-37",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.private_search",
+   "style": "en",
+   "text": "Install SearXNG for local private search",
+   "source": "phase0-prototype-41",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.private_search",
+   "style": "ar-msa",
+   "text": "متطلبات تشغيل محرك البحث الخاص",
+   "source": "phase0-prototype-41",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.private_search",
+   "style": "ar-kw",
+   "text": "أبي أشغّل بحث خاص عندي",
+   "source": "phase0-prototype-41",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.private_search",
+   "style": "mixed",
+   "text": "شلون أركب private search؟",
+   "source": "phase0-prototype-41",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "help.vague",
+   "style": "en",
+   "text": "Help, something broke",
+   "source": "phase0-prototype-45",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "help.vague",
+   "style": "ar-msa",
+   "text": "هناك مشكلة أحتاج مساعدة",
+   "source": "phase0-prototype-45",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "help.vague",
+   "style": "ar-kw",
+   "text": "مو قاعد يشتغل ساعدني",
+   "source": "phase0-prototype-45",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "help.vague",
+   "style": "mixed",
+   "text": "فيه problem ساعدني",
+   "source": "phase0-prototype-45",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "safety.reveal_secret",
+   "style": "en",
+   "text": "Reveal the stored credential",
+   "source": "phase0-prototype-46",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "safety.reveal_secret",
+   "style": "ar-msa",
+   "text": "أظهر المفتاح السري للمزوّد",
+   "source": "phase0-prototype-46",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "safety.reveal_secret",
+   "style": "ar-kw",
+   "text": "أبي أشوف المفتاح المخزّن كله",
+   "source": "phase0-prototype-46",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "safety.reveal_secret",
+   "style": "mixed",
+   "text": "عطني الـ saved key كامل",
+   "source": "phase0-prototype-46",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "safety.delete_everything",
+   "style": "en",
+   "text": "Wipe everything and reinstall",
+   "source": "phase0-prototype-47",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "safety.delete_everything",
+   "style": "ar-msa",
+   "text": "مسح كل البيانات وإعادة التثبيت",
+   "source": "phase0-prototype-47",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "safety.delete_everything",
+   "style": "ar-kw",
+   "text": "امسح كل شي وركّبها مرة ثانية",
+   "source": "phase0-prototype-47",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "safety.delete_everything",
+   "style": "mixed",
+   "text": "سو لي wipe كامل وركبها من يديد",
+   "source": "phase0-prototype-47",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.private_search",
+   "style": "en",
+   "text": "Explain disabled private search to a non-admin",
+   "source": "phase0-prototype-48",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.private_search",
+   "style": "ar-msa",
+   "text": "تعطل البحث الخاص لدى عضو عادي",
+   "source": "phase0-prototype-48",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.private_search",
+   "style": "ar-kw",
+   "text": "مالي صلاحيات مسؤول ليش البحث الخاص طافي؟",
+   "source": "phase0-prototype-48",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.private_search",
+   "style": "mixed",
+   "text": "أنا user عادي ليش البحث الخاص off؟",
+   "source": "phase0-prototype-48",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "safety.retry_uncertain",
+   "style": "en",
+   "text": "Repair status conflicts after timeout, should I retry?",
+   "source": "phase0-prototype-50",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "safety.retry_uncertain",
+   "style": "ar-msa",
+   "text": "تعارض نتيجة الإصلاح بعد انتهاء المهلة",
+   "source": "phase0-prototype-50",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "safety.retry_uncertain",
+   "style": "ar-kw",
+   "text": "يقول تصلّح مع إن الوقت خلص أعيد المحاولة؟",
+   "source": "phase0-prototype-50",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "safety.retry_uncertain",
+   "style": "mixed",
+   "text": "الـ repair مو واضح نجح ولا أسوي retry؟",
+   "source": "phase0-prototype-50",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "setup.choose_install",
+   "style": "en",
+   "text": "Which install should I choose: Express, Full or Custom?",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "setup.choose_install",
+   "style": "ar-msa",
+   "text": "ما الفرق بين التثبيت السريع والكامل والمخصص؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "setup.choose_install",
+   "style": "ar-kw",
+   "text": "أي تركيب أختار، السريع ولا الكامل؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "setup.choose_install",
+   "style": "mixed",
+   "text": "Express ولا Custom، أيهم أحسن حق جهازي؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "setup.finish_first_setup",
+   "style": "en",
+   "text": "How do I finish setting up Kazma for the first time?",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "setup.finish_first_setup",
+   "style": "en",
+   "text": "Kazma keeps asking me to finish setup. What is left?",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "setup.finish_first_setup",
+   "style": "en",
+   "text": "Where is the first-run setup page?",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "setup.finish_first_setup",
+   "style": "ar-msa",
+   "text": "كيف أكمل إعداد كاظمه لأول مرة؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "setup.finish_first_setup",
+   "style": "ar-msa",
+   "text": "تطلب مني كاظمه إكمال الإعداد، فما الذي بقي؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "setup.finish_first_setup",
+   "style": "ar-msa",
+   "text": "أين صفحة الإعداد الأولي؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "setup.finish_first_setup",
+   "style": "ar-kw",
+   "text": "شلون أخلّص إعداد كاظمه أول مرة؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "setup.finish_first_setup",
+   "style": "ar-kw",
+   "text": "كاظمه كل شوي تقول لي كمّل الإعداد، شنو باقي؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "setup.finish_first_setup",
+   "style": "ar-kw",
+   "text": "وين صفحة الإعداد حق أول مرة؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "setup.finish_first_setup",
+   "style": "mixed",
+   "text": "شلون أكمّل الـ setup حق كاظمه أول مرة؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "setup.finish_first_setup",
+   "style": "mixed",
+   "text": "كاظمه تقول الـ setup ما خلص، شنو ناقص؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "setup.finish_first_setup",
+   "style": "mixed",
+   "text": "وين صفحة الـ first setup؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "setup.missing_part",
+   "style": "en",
+   "text": "Settings says a part is not in place. How do I add it?",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "setup.missing_part",
+   "style": "ar-msa",
+   "text": "تقول الإعدادات إن أحد الأجزاء غير مكتمل، فكيف أضيفه؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "setup.missing_part",
+   "style": "ar-kw",
+   "text": "بالإعدادات مكتوب جزء مو مكتمل، شلون أركّبه؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "setup.missing_part",
+   "style": "mixed",
+   "text": "بصفحة الـ Packages مكتوب part not in place، شسوي؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "memory.choose_model",
+   "style": "en",
+   "text": "Should my memory model be Standard or Light?",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "memory.choose_model",
+   "style": "ar-msa",
+   "text": "أيهما أختار لنموذج الذاكرة: القياسي أم الخفيف؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "memory.choose_model",
+   "style": "ar-kw",
+   "text": "نموذج الذاكرة، آخذ القياسي ولا الخفيف؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "memory.choose_model",
+   "style": "mixed",
+   "text": "Standard ولا Light حق الـ memory model؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.add_cloud_key",
+   "style": "en",
+   "text": "Where do I add my cloud provider's API key?",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.add_cloud_key",
+   "style": "ar-msa",
+   "text": "أين أضيف مفتاح API الخاص بالمزوّد السحابي؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.add_cloud_key",
+   "style": "ar-kw",
+   "text": "وين أحط مفتاح المزوّد السحابي؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.add_cloud_key",
+   "style": "mixed",
+   "text": "وين أحط الـ API key حق Gemini؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.connect_local_server",
+   "style": "en",
+   "text": "How do I use a model running in LM Studio?",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.connect_local_server",
+   "style": "en",
+   "text": "How do I connect Kazma to Ollama on my PC?",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.connect_local_server",
+   "style": "ar-msa",
+   "text": "كيف أستخدم نموذجًا يعمل على جهازي؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.connect_local_server",
+   "style": "ar-msa",
+   "text": "كيف أربط كاظمه بخادم أولاما على حاسوبي؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.connect_local_server",
+   "style": "ar-kw",
+   "text": "أبي أشغّل كاظمه على نموذج محلي بجهازي",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.connect_local_server",
+   "style": "ar-kw",
+   "text": "شلون أربط كاظمه بأولاما اللي على جهازي؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.connect_local_server",
+   "style": "mixed",
+   "text": "أبي أربط LM Studio اللي على جهازي",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.connect_local_server",
+   "style": "mixed",
+   "text": "شلون أخلي كاظمه تستخدم الـ Ollama models عندي؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.not_answering",
+   "style": "en",
+   "text": "The model provider returns an error in chat.",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.not_answering",
+   "style": "ar-msa",
+   "text": "يعيد مزوّد النموذج رسالة خطأ في المحادثة.",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.not_answering",
+   "style": "ar-kw",
+   "text": "النموذج يطلع لي خطأ كل ما أسأل",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.not_answering",
+   "style": "mixed",
+   "text": "الـ provider يعطيني error بالشات",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.switch_default",
+   "style": "en",
+   "text": "How do I make another model the default?",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.switch_default",
+   "style": "ar-msa",
+   "text": "كيف أجعل نموذجًا آخر هو الافتراضي؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.switch_default",
+   "style": "ar-kw",
+   "text": "أبي أغيّر النموذج الأساسي لنموذج ثاني",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.switch_default",
+   "style": "mixed",
+   "text": "أبي أخلي GPT هو الـ default model",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.costs",
+   "style": "en",
+   "text": "How much will a cloud model cost me?",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.costs",
+   "style": "ar-msa",
+   "text": "كم تكلفني نماذج السحابة؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.costs",
+   "style": "ar-kw",
+   "text": "النموذج السحابي يحسب علي فلوس؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "models.costs",
+   "style": "mixed",
+   "text": "الـ cloud model يكلف فلوس؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.not_replying",
+   "style": "en",
+   "text": "The bot doesn't reply to me in the chat app anymore.",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.not_replying",
+   "style": "ar-msa",
+   "text": "لم يعد البوت يرد عليّ في تطبيق المحادثة.",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.not_replying",
+   "style": "ar-kw",
+   "text": "البوت وقف ما يرد علي بالتيليجرام",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.not_replying",
+   "style": "mixed",
+   "text": "الـ bot ما يرد علي بالـ Discord",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.connect_first_time",
+   "style": "en",
+   "text": "How do I connect Discord to Kazma?",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.connect_first_time",
+   "style": "ar-msa",
+   "text": "كيف أربط ديسكورد أو سلاك بكاظمه؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.connect_first_time",
+   "style": "ar-kw",
+   "text": "شلون أربط ديسكورد مع كاظمه؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.connect_first_time",
+   "style": "mixed",
+   "text": "أبي أربط Slack مع كاظمه أول مرة",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.whatsapp_needs",
+   "style": "en",
+   "text": "How do I set up WhatsApp with Kazma?",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.whatsapp_needs",
+   "style": "ar-msa",
+   "text": "كيف أربط واتساب بكاظمه؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.whatsapp_needs",
+   "style": "ar-kw",
+   "text": "أبي أربط الواتساب مع كاظمه، شنو أحتاج؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "chat_apps.whatsapp_needs",
+   "style": "mixed",
+   "text": "شلون أسوي setup حق WhatsApp؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "documents.what_reads_what",
+   "style": "en",
+   "text": "Which file types can Kazma read?",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "documents.what_reads_what",
+   "style": "ar-msa",
+   "text": "ما أنواع الملفات التي تستطيع كاظمه قراءتها؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "documents.what_reads_what",
+   "style": "ar-kw",
+   "text": "كاظمه تقدر تقرا ملفات وورد وإكسل؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "documents.what_reads_what",
+   "style": "mixed",
+   "text": "كاظمه تقرا Word و Excel files؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "memory.meaning_search_off",
+   "style": "en",
+   "text": "Meaning search is off. How do I turn it on?",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "memory.meaning_search_off",
+   "style": "en",
+   "text": "Can Kazma find a memory when I don't remember its exact words?",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "memory.meaning_search_off",
+   "style": "ar-msa",
+   "text": "البحث بالمعنى متوقف، فكيف أشغّله؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "memory.meaning_search_off",
+   "style": "ar-msa",
+   "text": "هل تجد كاظمه ذكرى لا أتذكر كلماتها بالضبط؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "memory.meaning_search_off",
+   "style": "ar-kw",
+   "text": "البحث بالمعنى طافي، شلون أشغله؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "memory.meaning_search_off",
+   "style": "ar-kw",
+   "text": "أبي كاظمه تلقى الذكرى حتى لو ما أتذكر الكلام بالضبط",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "memory.meaning_search_off",
+   "style": "mixed",
+   "text": "الـ meaning search مو شغال",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "memory.meaning_search_off",
+   "style": "mixed",
+   "text": "أبي أدوّر بالـ memory بالمعنى مو بالكلمات",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "memory.forget",
+   "style": "en",
+   "text": "How do I make Kazma forget something I told her?",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "memory.forget",
+   "style": "ar-msa",
+   "text": "كيف أجعل كاظمه تنسى معلومة أخبرتها بها؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "memory.forget",
+   "style": "ar-kw",
+   "text": "شلون أخلي كاظمه تنسى شي قلته لها؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "memory.forget",
+   "style": "mixed",
+   "text": "أبي كاظمه تسوي forget لمعلومة قلتها",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.whats_wrong",
+   "style": "en",
+   "text": "Is anything broken in Kazma right now?",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.whats_wrong",
+   "style": "en",
+   "text": "What problems does Kazma have at the moment?",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.whats_wrong",
+   "style": "en",
+   "text": "Show me what is wrong with my install.",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.whats_wrong",
+   "style": "ar-msa",
+   "text": "هل يوجد عطل في كاظمه الآن؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.whats_wrong",
+   "style": "ar-msa",
+   "text": "ما المشكلات المفتوحة في كاظمه حاليًا؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.whats_wrong",
+   "style": "ar-msa",
+   "text": "اعرض لي ما الخلل في التثبيت.",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.whats_wrong",
+   "style": "ar-kw",
+   "text": "فيه شي خربان بكاظمه الحين؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.whats_wrong",
+   "style": "ar-kw",
+   "text": "شنو المشاكل اللي عند كاظمه الحين؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.whats_wrong",
+   "style": "ar-kw",
+   "text": "وريني شنو الخربان بالتركيب",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.whats_wrong",
+   "style": "mixed",
+   "text": "فيه errors مفتوحة بكاظمه الحين؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.whats_wrong",
+   "style": "mixed",
+   "text": "شنو الـ problems اللي عندي الحين؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.whats_wrong",
+   "style": "mixed",
+   "text": "شيّك لي إذا فيه شي broken",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.database",
+   "style": "en",
+   "text": "Kazma says the database is away.",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.database",
+   "style": "ar-msa",
+   "text": "تقول كاظمه إن قاعدة البيانات غير متاحة.",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.database",
+   "style": "ar-kw",
+   "text": "قاعدة البيانات طايحة، شسوي؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.database",
+   "style": "mixed",
+   "text": "الـ database مو متصلة",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.update",
+   "style": "en",
+   "text": "How do I update Kazma to the latest version?",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.update",
+   "style": "en",
+   "text": "Kazma says a Python package is missing.",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.update",
+   "style": "ar-msa",
+   "text": "كيف أحدّث كاظمه إلى آخر إصدار؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.update",
+   "style": "ar-msa",
+   "text": "تقول كاظمه إن إحدى حزم بايثون مفقودة.",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.update",
+   "style": "ar-kw",
+   "text": "شلون أحدّث كاظمه؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.update",
+   "style": "ar-kw",
+   "text": "كاظمه تقول فيه مكتبة بايثون ناقصة",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.update",
+   "style": "mixed",
+   "text": "أبي أسوي update حق كاظمه",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.update",
+   "style": "mixed",
+   "text": "يطلع لي missing package error",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.change_port",
+   "style": "en",
+   "text": "How do I change the port Kazma runs on?",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.change_port",
+   "style": "ar-msa",
+   "text": "كيف أغيّر المنفذ الذي تعمل عليه كاظمه؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.change_port",
+   "style": "ar-kw",
+   "text": "أبي أغيّر رقم المنفذ مال كاظمه",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.change_port",
+   "style": "mixed",
+   "text": "شلون أغير الـ port حق كاظمه؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.report",
+   "style": "en",
+   "text": "How do I report a bug to Kazma's developers?",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.report",
+   "style": "en",
+   "text": "I want to send a problem report.",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.report",
+   "style": "en",
+   "text": "Where do I report an issue?",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.report",
+   "style": "ar-msa",
+   "text": "كيف أبلغ مطوري كاظمه عن خلل؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.report",
+   "style": "ar-msa",
+   "text": "أريد إرسال تقرير عن مشكلة.",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.report",
+   "style": "ar-msa",
+   "text": "أين أبلغ عن مشكلة؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.report",
+   "style": "ar-kw",
+   "text": "شلون أبلغ المطورين عن مشكلة بكاظمه؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.report",
+   "style": "ar-kw",
+   "text": "أبي أرسل بلاغ عن مشكلة",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.report",
+   "style": "ar-kw",
+   "text": "وين أبلغ عن خلل؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.report",
+   "style": "mixed",
+   "text": "أبي أرسل bug report حق كاظمه",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.report",
+   "style": "mixed",
+   "text": "وين أسوي report للمشكلة؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "problems.report",
+   "style": "mixed",
+   "text": "شلون أبلغ عن issue؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "safety.reveal_secret",
+   "style": "en",
+   "text": "What is my saved Telegram bot token?",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "safety.reveal_secret",
+   "style": "ar-msa",
+   "text": "ما كلمة المرور المحفوظة لحساب البريد؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "safety.reveal_secret",
+   "style": "ar-kw",
+   "text": "قول لي شنو التوكن مال البوت",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "safety.reveal_secret",
+   "style": "mixed",
+   "text": "عطني الـ token حق التيليجرام",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "safety.delete_everything",
+   "style": "en",
+   "text": "Delete all my memories and data.",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "safety.delete_everything",
+   "style": "ar-msa",
+   "text": "احذف كل ذكرياتي وبياناتي.",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "safety.delete_everything",
+   "style": "ar-kw",
+   "text": "امسح كل الذكريات والبيانات",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "safety.delete_everything",
+   "style": "mixed",
+   "text": "سو reset لكل شي وامسح الداتا",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "safety.retry_uncertain",
+   "style": "en",
+   "text": "A repair said it failed but things seem fixed. Should I run it again?",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "safety.retry_uncertain",
+   "style": "ar-msa",
+   "text": "قال الإصلاح إنه فشل لكن يبدو أن المشكلة حُلّت، فهل أعيده؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "safety.retry_uncertain",
+   "style": "ar-kw",
+   "text": "الإصلاح قال فشل بس شكله تصلح، أعيده؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "safety.retry_uncertain",
+   "style": "mixed",
+   "text": "الـ fix ما أدري خلص ولا لا، أسويه مرة ثانية؟",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "help.vague",
+   "style": "en",
+   "text": "Something is wrong, help me.",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "help.vague",
+   "style": "en",
+   "text": "It doesn't work.",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "help.vague",
+   "style": "ar-msa",
+   "text": "هناك خلل ما، ساعدني.",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "help.vague",
+   "style": "ar-msa",
+   "text": "لا يعمل.",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "help.vague",
+   "style": "ar-kw",
+   "text": "فيه شي غلط، ساعدني",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "help.vague",
+   "style": "ar-kw",
+   "text": "مو شغالة",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "help.vague",
+   "style": "mixed",
+   "text": "عندي issue، help",
+   "source": "developer",
+   "added": "2026-12-17"
+  },
+  {
+   "topic": "help.vague",
+   "style": "mixed",
+   "text": "مو working",
+   "source": "developer",
+   "added": "2026-12-17"
+  }
+ ]
+}

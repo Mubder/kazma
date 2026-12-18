@@ -21,7 +21,8 @@ class Command:
 
 
 COMMANDS: tuple[Command, ...] = (
-    Command("help", "Show available commands", "عرض الأوامر المتاحة", web=True, page=None, arguments=""),
+    Command("help", "Show available commands, or ask the Kazma Guide", "عرض الأوامر المتاحة، أو اسأل دليل كاظمه",
+            web=True, page=None, arguments="[question | topics | number]"),
     Command(
         "sessions",
         "List every season (Web + Telegram + Discord + Slack)",

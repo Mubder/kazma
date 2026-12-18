@@ -30,6 +30,7 @@ import re
 from typing import Any
 
 from kazma_gateway.gateway import TURN_OF_KEY, Attachment, IncomingMessage, OutboundMessage
+from kazma_gateway.receive_log import logged_text
 
 logger = logging.getLogger(__name__)
 
@@ -348,10 +349,10 @@ async def transcribe_audio(
         )
         if text:
             logger.info(
-                "[voice] STT ok provider=%s lang=%s: %.100s",
+                "[voice] STT ok provider=%s lang=%s: %s",
                 provider,
                 language,
-                text,
+                logged_text(text),
             )
             record_voice_stt(provider, "ok", time.monotonic() - _t0)
             record_voice_utterance("gateway", "ok")

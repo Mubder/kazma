@@ -1,0 +1,12 @@
+{
+ "model": "BAAI/bge-m3",
+ "revision": "5617a9f61b028005a4858fdac845db406aefb181",
+ "source": "Hugging Face cache (offline)",
+ "texts": 596,
+ "recorded": "2026-12-17",
+ "commit": "bb64e98b73be",
+ "one_question_ms": {
+  "p50": 86.4,
+  "p95": 119.3
+ }
+}

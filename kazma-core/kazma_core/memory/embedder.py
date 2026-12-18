@@ -400,7 +400,10 @@ class LocalSentenceTransformerEmbedder:
         self._short_lock = threading.Lock()
         self.breaker = _EmbedderBreaker()
 
-    def _ensure_model(self) -> Any:
+    def _ensure_model(self, *, local_only: bool = False) -> Any:
+        """The model, loaded on first use. *local_only*: from this
+        computer's cache only, and a failed load is not the breaker's
+        (:meth:`load_from_disk`)."""
         if self._model is not None:
             return self._model
         # Double-checked lock: concurrent first .encode() calls (e.g. a
@@ -409,7 +412,8 @@ class LocalSentenceTransformerEmbedder:
         with self._model_lock:
             if self._model is not None:
                 return self._model
-            if not self._allow_download and not _model_in_hf_cache(self._model_name, self._revision):
+            if not local_only and not self._allow_download and not _model_in_hf_cache(self._model_name,
+                                                                                         self._revision):
                 period = self.breaker.failure("model not in the local cache, downloads disabled")
                 logger.warning(
                     "[Embedder:local] %s is not in the local HF cache and "
@@ -419,21 +423,36 @@ class LocalSentenceTransformerEmbedder:
                     self._model_name, period,
                 )
                 return None
+            local = {"local_files_only": True} if local_only else {}
             try:
                 from sentence_transformers import SentenceTransformer
 
-                self._model = SentenceTransformer(self._model_name, revision=self._revision,
+                self._model = SentenceTransformer(self._model_name, revision=self._revision, **local,
                                                   **_load_kwargs(self._model_name))
-                logger.info("[Embedder:local] Loaded %s (revision %s)", self._model_name,
-                            self._revision or "unpinned")
-            except ImportError:
-                period = self.breaker.failure("sentence-transformers not installed")
-                logger.warning("[Embedder:local] sentence-transformers not installed; next try in %.0f s",
-                               period)
+                logger.info("[Embedder:local] Loaded %s (revision %s)%s", self._model_name,
+                            self._revision or "unpinned", " from this computer" if local_only else "")
             except Exception as exc:
-                period = self.breaker.failure(f"load failed: {exc}")
-                logger.warning("[Embedder:local] load failed: %s; next try in %.0f s", exc, period)
+                if local_only:
+                    logger.warning("[Embedder:local] %s could not be loaded from this computer (%s)",
+                                   self._model_name, type(exc).__name__)
+                elif isinstance(exc, ImportError):
+                    period = self.breaker.failure("sentence-transformers not installed")
+                    logger.warning("[Embedder:local] sentence-transformers not installed; next try in %.0f s",
+                                   period)
+                else:
+                    period = self.breaker.failure(f"load failed: {exc}")
+                    logger.warning("[Embedder:local] load failed: %s; next try in %.0f s", exc, period)
             return self._model
+
+    def load_from_disk(self) -> bool:
+        """Load the model from this computer's model cache only -- never a
+        download -- under the model lock every load takes, and say whether
+        it is in memory now. For a reader that may not reach the network
+        (the Kazma Guide's Help): a cache that went away between its check
+        and this load is a refusal here, never a fetch (the Guide re-review,
+        R2). A failed load leaves the breaker alone, so memory's own next
+        encode loads as it always did (``allow_download``). Blocking."""
+        return self._ensure_model(local_only=True) is not None
 
     @property
     def dim(self) -> int:
@@ -443,6 +462,17 @@ class LocalSentenceTransformerEmbedder:
     def model_name(self) -> str:
         """The model this embedder loads (its vectors are this model's)."""
         return self._model_name
+
+    @property
+    def revision(self) -> str | None:
+        """The revision it loads (Kazma's pin of a model it ships, unless
+        another was configured)."""
+        return self._revision
+
+    @property
+    def loaded(self) -> bool:
+        """Whether its model is in memory (else its first encode loads it)."""
+        return self._model is not None
 
     def encode(self, text: str) -> list[float]:
         short = len(text) <= _SHORT_TEXT_CHARS
@@ -460,8 +490,11 @@ class LocalSentenceTransformerEmbedder:
         try:
             emb = model.encode(text, convert_to_numpy=False)
         except (RuntimeError, ValueError, OSError, MemoryError) as exc:
-            period = self.breaker.failure(f"encode failed: {exc}")
-            logger.warning("[Embedder:local] encode failed: %s; next try in %.0f s", exc, period)
+            # Its type only: a library's message may quote the text it was
+            # given -- a memory, a Help question (the Guide review, H4) --
+            # and the breaker's last error is shown and logged again.
+            period = self.breaker.failure(f"encode failed: {type(exc).__name__}")
+            logger.warning("[Embedder:local] encode failed: %s; next try in %.0f s", type(exc).__name__, period)
             return []
         self.breaker.success()
         if isinstance(emb, list):
@@ -637,21 +670,20 @@ def _store_embedding_overrides() -> dict[str, Any]:
     singleton).
     """
     overrides: dict[str, Any] = {}
-    try:
-        import kazma_core.config_store as _cs_mod
+    import kazma_core.config_store as _cs_mod
 
-        store = getattr(_cs_mod, "_config_store", None)
-        if store is None:
-            return overrides
-        for key in ("provider", "model", "revision", "dim", "base_url", "api_key_env"):
-            try:
-                val = store.get(f"embedding.{key}")
-            except Exception:
-                val = None
-            if val is not None and str(val).strip() != "":
-                overrides[key] = val
-    except Exception:
-        pass
+    store = getattr(_cs_mod, "_config_store", None)
+    if store is None:
+        return overrides
+    for key in ("provider", "model", "revision", "dim", "base_url", "api_key_env"):
+        # The one handler: a store read that fails is a key not set. (An
+        # outer handler around the import and this loop caught nothing more.)
+        try:
+            val = store.get(f"embedding.{key}")
+        except Exception:
+            val = None
+        if val is not None and str(val).strip() != "":
+            overrides[key] = val
     return overrides
 
 

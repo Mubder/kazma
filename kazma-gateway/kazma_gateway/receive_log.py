@@ -19,7 +19,25 @@ from collections import Counter
 from datetime import datetime, timezone
 from typing import Any
 
-__all__ = ["COMMON_REASONS", "ReceiveLog", "iso"]
+__all__ = ["COMMON_REASONS", "LOGGED_CHARS", "ReceiveLog", "iso", "logged_text"]
+
+#: How much of a message a person sent a log line may show.
+LOGGED_CHARS = 80
+
+
+def logged_text(text: Any) -> str:
+    """What a log line may show of a message a person sent: its first
+    :data:`LOGGED_CHARS` characters, but never the words of a ``/help``
+    request -- a Kazma Guide question is never logged (§73), so its line
+    shows the command alone (``guide_command.is_help``). Every adapter's
+    "Enqueued" line and the voice transcript's go through this
+    (``tests/test_gateway_guide_help.py`` holds the gateway to it). Pure."""
+    from kazma_gateway.guide_command import is_help
+
+    words = str(text or "")
+    if is_help(words):
+        return "/help [its words are not logged]"
+    return words[:LOGGED_CHARS]
 
 #: Reasons every adapter shares, in words the Test and the log show.
 COMMON_REASONS: dict[str, str] = {

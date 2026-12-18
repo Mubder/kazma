@@ -671,8 +671,6 @@ DECLARED: dict[tuple[str, str, str], str] = {
      "gateway.GatewayManager.send"): _CHAT_REPLY,
     ("kazma-gateway/kazma_gateway/agent_handler/commands.py", "_try_model_command",
      "gateway.GatewayManager.send"): _CHAT_REPLY,
-    ("kazma-gateway/kazma_gateway/agent_handler/commands.py", "_send_model_reply",
-     "gateway.GatewayManager.send"): _CHAT_REPLY,
     ("kazma-gateway/kazma_gateway/agent_handler/commands.py", "_try_swarm_command",
      "agent_handler.swarm_dispatch._send_swarm_reply"): _SWARM_NOTICE,
     ("kazma-gateway/kazma_gateway/agent_handler/commands.py", "_handle_swarm_config_command",

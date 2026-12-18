@@ -6,7 +6,7 @@
 - Give each adapter a `ReceiveLog` recording event types, connection, last problem and message fate by ID. Declare adapter-specific reasons alongside `COMMON_REASONS` (`kazma_gateway/receive_log.py`).
 - Log setting problems as throttled warnings, bots at DEBUG and other drops at INFO via `ReceiveLog.log_drop`. Log accepted messages at INFO (`tests/test_telegram_slack_receive_and_test.py`).
 - Expose `diagnostics()` through `providers._live_adapter_diagnostics`. Build each diagnosis via `connector_test` Checks, `judge_message` and `listening`.
-- Render all checks through `connector_checks` and `connectorCheckTitle`. Validate platform links through `connectorLinkOk`, allowing only Discord and Slack domains (`tests/test_discord_receive_and_test.py`).
+- Render all checks through `connector_checks` and `connectorCheckTitle`. Validate platform links through `connectorLinkOk`, allowing only Discord and Slack domains (`tests/test_discord_receive_and_test.py`). A failed row names its reason from `connector_test.REASONS` (`tests/test_connector_reasons.py`).
 - Test Telegram token, webhook/polling, queued updates, group privacy, delivery chat, group routing, last received human message, allowed users and connection (`tests/test_telegram_slack_receive_and_test.py`).
 - Test Slack bot/app tokens, scopes, delivery membership, latest channel message and allowed users' DMs, allowlist and connection (`tests/test_telegram_slack_receive_and_test.py`).
 
