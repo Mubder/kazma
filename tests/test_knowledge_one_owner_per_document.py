@@ -794,3 +794,40 @@ def test_latest_add_survives_two_knowledge_restores(world, monkeypatch, rewind):
                 assert sequence == 1
             else:
                 assert (token, sequence) == (latest, order) or sequence > order
+
+
+@pytest.mark.parametrize("redate", [False, True])
+def test_sweep_does_not_redate_removal(world, monkeypatch, redate):
+    w = world
+    one = w.run / "one.db"
+    with closing(h._Session(w, "history")) as s:
+        _backup(s.store._get_conn(), one)
+        assert _unindex(s, w) == "unindexed"
+        two = _documents_then(w)
+        assert h._publish(s, w, w.target) == "indexed"
+        three = _documents_then(w)
+        assert (two[1], three[1]) == (2, 3)
+
+    w.knowledge = one
+    _documents_restored(w, two)
+    with closing(h._Session(w, "finish")) as s:
+        if redate:
+            remove = s.index.unindex_document
+
+            def new_decision(**kw):
+                kw["sequence"] = s.repository.next_index_sequence(tenant_id=w.tenant, document_id=w.target.document_id)
+                return remove(**kw)
+
+            monkeypatch.setattr(s.index, "unindex_document", new_decision)
+        assert _work(_reconcile(s, w)) == {"withdrawn": 1} and not _hits(s, w)
+        assert s.repository.withdrawn_index_sequence(**w.scope) == 2
+        assert s.store.document_state(**w.scope).withdrawn == (3 if redate else 2)
+        assert _documents_then(w)[1] == (3 if redate else 2)
+
+    _documents_restored(w, three)
+    with closing(h._Session(w, "later")) as s:
+        first, second = _work(_reconcile(s, w)), _work(_reconcile(s, w))
+        if redate:
+            assert first == second == {"conflict": 1} and not _hits(s, w)
+        else:
+            assert first == {"reindexed": 1} and not second and _hits(s, w) == 1

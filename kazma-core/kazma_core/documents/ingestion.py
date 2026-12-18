@@ -693,12 +693,15 @@ class DocumentIngestionService:
             if library in self.repository.list_indexed_libraries(tenant_id=tenant, document_id=found):
                 return  # indexed meanwhile
             held = adapter.store.document_state(tenant_id=tenant, library_id=library, document_id=document)
-            later = kind == "extra" and bool(held.searchable) and _withdrawn_later(
-                self.repository.withdrawn_index_sequence(tenant_id=tenant, library_id=library, document_id=found),
-                held)
+            withdrawn = self.repository.withdrawn_index_sequence(
+                tenant_id=tenant, library_id=library, document_id=found)
+            later = bool(held.searchable) and _withdrawn_later(withdrawn, held)
             if not (prune or deleted or later):
                 return
-            sequence = self.repository.next_index_sequence(tenant_id=tenant, document_id=found, floor=held.top)
+            # Completing a recorded withdrawal preserves its place, even
+            # when prune would also have taken this text out.
+            sequence = withdrawn if later else self.repository.next_index_sequence(
+                tenant_id=tenant, document_id=found, floor=held.top)
             taken: list[str] = []
             adapter.index.unindex_document(tenant_id=tenant, library_id=library, document_id=document,
                                            sequence=sequence, later=taken)
