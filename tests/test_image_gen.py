@@ -347,14 +347,14 @@ async def test_bytes_that_are_no_picture_are_not_saved_as_one(stub_backend, temp
     (b"%PDF-1.7", None),
 ])
 def test_picture_facts_reads_each_format_from_its_header(data, facts):
-    from kazma_core.tools.image_gen import picture_facts
+    from kazma_core.tools.image_gen import _picture_facts
 
-    assert picture_facts(data) == facts
+    assert _picture_facts(data) == facts
 
 
 def test_control_the_asked_size_is_not_the_measured_one():
     """Negative control: the request the live bug reported is not what the
     picture's header holds."""
-    from kazma_core.tools.image_gen import picture_facts
+    from kazma_core.tools.image_gen import _picture_facts
 
-    assert picture_facts(_jpeg(768, 768))[1] != (1024, 1024)
+    assert _picture_facts(_jpeg(768, 768))[1] != (1024, 1024)

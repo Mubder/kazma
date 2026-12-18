@@ -25,7 +25,7 @@ from kazma_core.agent.tool_refusal import RefusedBeforeEffect
 from kazma_core.safety import hitl
 from kazma_core.safety.hitl import (
     ALWAYS_HITL_TOOLS,
-    approval_need,
+    approval_need_reason,
     reset_current_thread_id,
     set_current_thread_id,
 )
@@ -102,9 +102,9 @@ def test_each_asks_under_a_standing_approval(tool, kind, by, monkeypatch):
         enable_yolo(TID, actor="web:admin:test")
     else:
         grant_task(TID, actor="web:admin:test")
-    assert approval_need(tool, HITL_ON) == (True, None)
+    assert approval_need_reason(tool, HITL_ON) == ("always_ask", None)
     monkeypatch.setattr(hitl, "ALWAYS_HITL_TOOLS", OLD_LIST)  # control
-    assert approval_need(tool, HITL_ON) == (False, by)
+    assert approval_need_reason(tool, HITL_ON) == ("", by)
 
 
 @pytest.mark.parametrize("tool", VAULT_TOOLS)

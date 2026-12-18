@@ -36,7 +36,6 @@ __all__ = [
     "get_tool_tier",
     "approval_floor",
     "approval_floor_reason",
-    "approval_need",
     "approval_need_reason",
     "requires_approval",
     "standing_approval",
@@ -696,24 +695,18 @@ def requires_approval(tool_name: str, hitl_config: dict[str, Any]) -> bool:
     Returns:
         True if the tool requires approval.
     """
-    return approval_need(tool_name, hitl_config)[0]
+    return bool(approval_need_reason(tool_name, hitl_config)[0])
 
 
-def approval_need(tool_name: str, hitl_config: dict[str, Any]) -> tuple[bool, str | None]:
-    """``(asks a card, the standing approval that lets it run unasked)``.
+def approval_need_reason(tool_name: str, hitl_config: dict[str, Any]) -> tuple[str, str | None]:
+    """``(the code of the card's note that says why the call asks, "" for no
+    card; the standing approval that lets it run unasked)``. The one
+    decision, which the chat graph's card words (:data:`FLOOR_REASONS`,
+    ``safety.card_notes``).
 
     The second is set only for a call its card WOULD have asked about, so a
     read tool under YOLO is not "ran without asking" (``safety.unasked``).
     """
-    why, by = approval_need_reason(tool_name, hitl_config)
-    return bool(why), by
-
-
-def approval_need_reason(tool_name: str, hitl_config: dict[str, Any]) -> tuple[str, str | None]:
-    """:func:`approval_need` with why: ``(the code of the card's note that
-    says why the call asks, "" for no card; the standing approval that lets
-    it run unasked)``. The one decision, which the chat graph's card words
-    (:data:`FLOOR_REASONS`, ``safety.card_notes``)."""
     if tool_name in ALWAYS_HITL_TOOLS:
         return "always_ask", None
 
@@ -733,7 +726,7 @@ def standing_approval(thread_id: str | None, tool_name: str) -> str | None:
     """The standing approval covering *tool_name* on *thread_id*: YOLO, a
     task grant or a tool grant (``safety.unasked.BY_*``), else None.
 
-    The one answer for every gate: the chat graph (:func:`approval_need`),
+    The one answer for every gate: the chat graph (:func:`approval_need_reason`),
     the MCP gate and -- through the same three checks -- the swarm bus. A
     settings read: async callers use ``asyncio.to_thread``.
     """

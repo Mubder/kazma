@@ -12,7 +12,7 @@ since 2026-12-10) is said, never called.
 ``provider="auto"`` picks the first credentialed backend, else pollinations.
 Images are saved to kazma-data/images/ under the extension of the format the
 backend really sent, and the answer gives the format and size read from the
-picture's own bytes (``picture_facts``) with the file path.
+picture's own bytes (``_picture_facts``) with the file path.
 
 Usage:
     from kazma_core.tools.image_gen import generate_image
@@ -30,8 +30,7 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["DEFAULT_HEIGHT", "DEFAULT_WIDTH", "IMAGE_DIR", "MAX_HEIGHT", "MAX_PROMPT_CHARS", "MAX_WIDTH", "MIN_DIMENSION", "generate_image",
-           "picture_facts"]
+__all__ = ["DEFAULT_HEIGHT", "DEFAULT_WIDTH", "IMAGE_DIR", "MAX_HEIGHT", "MAX_PROMPT_CHARS", "MAX_WIDTH", "MIN_DIMENSION", "generate_image"]
 
 # ── Constants ──────────────────────────────────────────────────────────
 
@@ -119,7 +118,7 @@ def _webp_size(data: bytes) -> tuple[int, int] | None:
     return None
 
 
-def picture_facts(data: bytes) -> tuple[str, tuple[int, int] | None] | None:
+def _picture_facts(data: bytes) -> tuple[str, tuple[int, int] | None] | None:
     """The format of the picture in *data* (a key of ``_FORMATS``) and its
     width and height, read from the picture's own header -- None for the
     size when the header does not say, and None in all for bytes that are
@@ -245,7 +244,7 @@ async def generate_image(
         return "Error: Image backend returned no image data."
 
     # ── What the backend made, from its own bytes ───────────────────
-    facts = picture_facts(image_bytes)
+    facts = _picture_facts(image_bytes)
     if facts is None:
         return ("Error: The image backend's answer is not a picture (PNG, JPEG, GIF or WebP); "
                 "nothing was saved.")

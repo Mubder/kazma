@@ -58,7 +58,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 __all__ = ["NOTE_TEXT", "REASON_CODES", "card_fields", "card_language", "forget_card_fits", "forget_fingerprints",
-           "forget_not_shown", "forget_note_fingerprints", "forget_shown", "is_forget_note", "is_reason",
+           "forget_not_shown", "forget_note_fingerprints", "forget_shown", "is_forget_note",
            "note_lines", "reason_notes"]
 
 #: code -> {"en": ..., "ar": ...}. ``{host}`` / ``{items}`` are filled from the note.
@@ -226,7 +226,7 @@ _TOOLS_SEPARATOR = {"en": ", ", "ar": "، "}
 _PARTS_OF_NOTES = frozenset({"note_where", "reason_of"})
 
 
-def is_reason(note: Any) -> bool:
+def _is_reason(note: Any) -> bool:
     """Whether *note* says why its card asked (:data:`REASON_CODES`)."""
     return isinstance(note, dict) and note.get("code") in REASON_CODES
 
@@ -242,7 +242,7 @@ def reason_notes(calls: list[tuple[str, list[dict[str, Any]]]]) -> list[dict[str
     held: dict[tuple[str, str], list[int]] = {}
     for at, (_tool, reasons) in enumerate(calls):
         for reason in reasons:
-            if not is_reason(reason):
+            if not _is_reason(reason):
                 continue
             code = str(reason["code"])
             if code in _REASONS_PER_CALL:
@@ -417,7 +417,7 @@ def _note_reference(note: Any) -> dict[str, Any]:
     # The tools a reason of several calls names: the card keeps their names
     # anyway (its ``tools``), and a reason with no value is drawn from its
     # reference alone (the chat page's _hitlCardNoteHtml).
-    if is_reason(note) and isinstance(note.get("of"), list):
+    if _is_reason(note) and isinstance(note.get("of"), list):
         ref["of"] = [str(tool) for tool in note["of"]]
     return ref
 
@@ -654,14 +654,14 @@ def _note_text(note: dict[str, Any], lang: str) -> str:
 
 def note_lines(notes: Any, lang: str = "", *, reasons: bool | None = None, public: bool = False) -> list[str]:
     """Every note of a card's ``card_notes``, worded, in order. *reasons*:
-    True for only the notes that say why it asked (:func:`is_reason`), False
+    True for only the notes that say why it asked (:func:`_is_reason`), False
     for only the others. *public*: the card is a public action's, whose own
     words say it asks every time, so ``always_ask`` is not said again."""
     if not isinstance(notes, list):
         return []
     out = []
     for note in notes:
-        if not isinstance(note, dict) or (reasons is not None and is_reason(note) is not reasons):
+        if not isinstance(note, dict) or (reasons is not None and _is_reason(note) is not reasons):
             continue
         if public and note.get("code") == "always_ask":
             continue

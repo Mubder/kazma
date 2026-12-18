@@ -45,7 +45,7 @@ from typing import Any
 import pytest
 
 from kazma_core.safety import outside_text_fetch as otf
-from kazma_core.safety.card_notes import NOTE_TEXT, REASON_CODES, is_reason, note_lines, reason_notes
+from kazma_core.safety.card_notes import NOTE_TEXT, REASON_CODES, _is_reason, note_lines, reason_notes
 from kazma_core.safety.prompt_fence import fence_untrusted
 from tests.test_outside_text_fetch import (  # noqa: F401 - gate_on is a fixture
     ATTACKER,
@@ -152,7 +152,7 @@ def _run(plan: list[tuple[str, dict]], text: str = "Do it.", *, outside: bool = 
 
 def reasons(card: dict) -> set[str]:
     """The reason codes a card's payload carries."""
-    return {str(n["code"]) for n in card.get("card_notes") or () if is_reason(n)}
+    return {str(n["code"]) for n in card.get("card_notes") or () if _is_reason(n)}
 
 
 # ── each reason, as the decision gives it ───────────────────────────────────
@@ -236,7 +236,7 @@ def test_a_chat_app_card_says_its_reason_in_both_languages_and_no_other(worker, 
     card = _card_for(case, monkeypatch)
     for lang in ("en", "ar"):
         text = _build_approval_prompt({**card, "card_lang": lang}, THREAD, platform="telegram")["text"]
-        for line in note_lines([n for n in card["card_notes"] if is_reason(n)], lang):
+        for line in note_lines([n for n in card["card_notes"] if _is_reason(n)], lang):
             assert line in text, (case, lang, line, text)
         others = REASON_CODES - CASES[case][3] - {"already_done", "repeat_unknown"}
         for code in others:

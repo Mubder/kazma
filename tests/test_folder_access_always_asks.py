@@ -17,7 +17,7 @@ import pytest
 from kazma_core.safety import hitl
 from kazma_core.safety.hitl import (
     ALWAYS_HITL_TOOLS,
-    approval_need,
+    approval_need_reason,
     reset_current_thread_id,
     set_current_thread_id,
 )
@@ -69,8 +69,8 @@ def _standing(kind: str) -> None:
 @pytest.mark.parametrize(("kind", "by"), [("yolo", BY_YOLO), ("task", BY_TASK_GRANT)])
 def test_it_asks_under_each_standing_approval(kind, by):
     _standing(kind)
-    assert approval_need(TOOL, HITL_ON) == (True, None)
-    assert approval_need("file_write", HITL_ON) == (False, by)  # the approval is on
+    assert approval_need_reason(TOOL, HITL_ON) == ("always_ask", None)
+    assert approval_need_reason("file_write", HITL_ON) == ("", by)  # the approval is on
 
 
 @pytest.mark.parametrize(("kind", "by"), [("yolo", BY_YOLO), ("task", BY_TASK_GRANT)])
@@ -78,14 +78,14 @@ def test_with_the_old_list_it_ran_unasked(kind, by, monkeypatch):
     """Negative control: the 2026-10-26 shape."""
     _old_list(monkeypatch)
     _standing(kind)
-    assert approval_need(TOOL, HITL_ON) == (False, by)
+    assert approval_need_reason(TOOL, HITL_ON) == ("", by)
 
 
 def test_its_card_takes_a_one_time_approval_only(monkeypatch):
     assert one_time_only([{"name": "file_write"}, {"name": TOOL}]) == [TOOL]
     refused = grant_tool(TID, TOOL, actor="web:admin:test")
     assert refused["active"] is False and refused.get("error") == "one_time_only"
-    assert approval_need(TOOL, HITL_ON) == (True, None)
+    assert approval_need_reason(TOOL, HITL_ON) == ("always_ask", None)
     _old_list(monkeypatch)
     assert grant_tool(TID, TOOL, actor="web:admin:test")["active"] is True  # control
 
