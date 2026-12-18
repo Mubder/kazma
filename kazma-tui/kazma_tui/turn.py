@@ -83,7 +83,8 @@ class Turn:
             if data.get("stopped_for_shutdown"):
                 self.state = "recover"
             elif data.get("interrupted"):
-                self.state = "partial"
+                if self.state != "wait":
+                    self.state = "partial"
             elif "content" in data or kind == "capacity":
                 self.answer = content or str(data.get("reply") or "")
                 self.state = "closed" if self.answer else "empty"
@@ -97,7 +98,9 @@ class Turn:
                 return
             async for kind, data in frames(response):
                 self.apply(kind, data)
-                if self.state in ("failed", "recover") or kind == "turn_complete":
+                if self.state in ("failed", "recover") or (
+                    kind == "turn_complete" and self.state in ("closed", "empty")
+                ):
                     return
                 if kind in ("token", "approval_required", "hitl", "approval_timeout"):
                     paint()
@@ -116,7 +119,7 @@ class Turn:
                 await self._read(http, body, paint)
             except (httpx.HTTPError, ValueError, TypeError) as exc:
                 logger.warning("Terminal stream interrupted (%s)", type(exc).__name__)
-            if self.state in ("closed", "empty", "failed", "partial"):
+            if self.state in ("closed", "empty", "failed"):
                 return
             try:
                 status = await client.json("GET", path + "/status")

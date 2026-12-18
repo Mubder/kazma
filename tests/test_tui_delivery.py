@@ -81,3 +81,54 @@ def test_turn_identity_and_replay():
     turn.apply("token", {"turn_id": "other", "content": "wrong"})
     turn.apply("approval_required", {"replay": True, "interrupt_id": "expired"})
     assert turn.state == "open" and turn.draft == "a"
+
+
+@pytest.mark.asyncio
+async def test_visible_draft_pause_and_resume():
+    import asyncio
+    from textual.app import App
+    from kazma_tui.chat import ChatPanel
+    from kazma_tui.i18n import word
+
+    draft, resume, paused, finish = (asyncio.Event() for _ in range(4))
+
+    class Body(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield frame("token", 1, "[preview]").encode()
+            draft.set()
+            await resume.wait()
+            yield frame("approval_required", 2, interrupt_id="g", thread_id="t").encode()
+            yield frame("turn_complete", 3, interrupted=True).encode()
+            paused.set()
+            await finish.wait()
+            yield frame("turn_complete", 4, "wrong").replace("mine", "another").encode()
+            yield frame("turn_complete", 5, "answer").encode()
+
+    class Shell(App):
+        def compose(self):
+            yield ChatPanel()
+
+    def server(req):
+        assert req.url.path == "/api/chat/stream"
+        return httpx.Response(200, stream=Body(), headers={"content-type": "text/event-stream"})
+
+    app = Shell()
+    app.terminal_client = TerminalClient()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(server), base_url="http://test") as http:
+        app.terminal_client.http = http
+        async with app.run_test() as pilot:
+            chat = app.query_one(ChatPanel)
+            chat._workspace_id, chat._session_id = "w", new_session_id()
+            worker = chat.run_worker(chat.write_stream("question"))
+            await asyncio.wait_for(draft.wait(), 4)
+            await pilot.pause()
+            preview = chat.query_one("#chat-draft")
+            assert preview.region.height and "[preview]" in str(preview.render())
+            assert not chat._last_response
+            resume.set()
+            await asyncio.wait_for(paused.wait(), 4)
+            assert chat._turn.state == "wait" and word("turn.wait") in str(preview.render())
+            finish.set()
+            await worker.wait()
+            assert chat._last_response == "answer" and "[preview]" not in str(preview.render())
+            assert [m["content"] for m in chat._messages] == ["question", "answer"]
