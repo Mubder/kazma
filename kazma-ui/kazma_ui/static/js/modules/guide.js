@@ -138,10 +138,11 @@ export function guideStore() {
             this.question = '';
             this.shown = true;
             this.failed = false;
+            // Both reads settle their own failure (never reject): nothing to await here.
             if (!this.menu) {
-                if (!this.loading) this.loadMenu();
+                if (!this.loading) void this.loadMenu();
             } else if (this.reason()) {
-                this._readMenuAgain();
+                void this._readMenuAgain();
             }
         },
         close() {
@@ -176,8 +177,13 @@ export function guideStore() {
         async loadMenu() {
             this.loading = true;
             this.failed = false;
-            const got = typeof window.kazmaGetJson === 'function'
-                ? await window.kazmaGetJson('/api/guide/topics') : null;
+            let got = null;
+            try {
+                got = typeof window.kazmaGetJson === 'function'
+                    ? await window.kazmaGetJson('/api/guide/topics') : null;
+            } catch (_err) {
+                got = null;  // said below: the panel shows its read failed
+            }
             this.loading = false;
             if (got && got.kind === 'menu') this.menu = got;
             else this.failed = true;
@@ -191,6 +197,8 @@ export function guideStore() {
             try {
                 const got = await window.kazmaGetJson('/api/guide/topics');
                 if (got && got.kind === 'menu') this.menu = got;
+            } catch (_err) {
+                // A read that fails keeps the menu it has.
             } finally {
                 this._rereading = false;
             }
