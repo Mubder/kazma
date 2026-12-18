@@ -549,7 +549,7 @@ class ChatPanel(Vertical):
             self._new_session()
             return
         if query.lower().startswith(("new ", "start ")):
-            self.write("system", handoff("turn.recover"))
+            self.write("system", handoff("session.named"))
             return
         try:
             rows = await self._api("GET", "/api/chat/sessions")
@@ -819,99 +819,54 @@ class ChatPanel(Vertical):
         return hits[0] if len(hits) == 1 else ""
 
     async def _cmd_replay(self, text: str) -> None:
-        parts = text.strip().split()
-        sub = parts[1].lower() if len(parts) > 1 else ""
-
-        if not sub:
-            self.write("system",
-                "Replay Commands:\n"
-                "  /replay list          — this season's saved steps, with their ids\n"
-                "  /replay <step>        — restore this season to that step\n"
-                "  /replay show <step>   — a step's details (no restore)\n"
-                "  /replay clear         — delete this season's saved steps")
+        args = text.strip().split()[1:]
+        if not args:
+            self.write("system", word("session.step") + "\n/replay list · /replay show <id> · /replay <id>")
+            return
+        sub = args[0].lower()
+        if sub == "clear" or len(args) != (2 if sub == "show" else 1):
+            self.write("system", handoff("session.web"))
+            return
+        thread = self._replay_thread_id()
+        if not thread:
+            self.write("system", word("session.none"))
             return
 
-        thread_id = self._replay_thread_id()
-        if not thread_id:
-            self.write("system", "No season yet — send a message or /session first.")
-            return
+        def describe(row: dict, step: str) -> str:
+            return word("session.detail", id=step[:8], turn=row.get("turn_index") or "?",
+                        n=row.get("message_count", 0), model=row.get("model_used") or row.get("model") or "?",
+                        step=row.get("step", "?"), time=row.get("timestamp") or "—")
 
         try:
             if sub == "list":
-                items = await self._replay_steps(thread_id)
-                if not items and thread_id != self._session_id and self._session_id:
-                    items = await self._replay_steps(self._session_id)
-                    if items:
-                        thread_id = self._session_id
-                        self._thread_id = thread_id
-                if not items:
-                    self.write("system", "No steps of this season have been saved.")
-                    return
-                lines = ["Saved steps (live server), oldest first:", ""]
-                for rec in items:
-                    turn = rec.get("turn_index") or "?"
-                    lines.append(
-                        f"  {str(rec.get('id') or '')[:8]}  |  turn {turn}, step {rec.get('step')}  |  "
-                        f"{rec.get('timestamp') or '?'}  |  model={rec.get('model_used') or '?'}  |  "
-                        f"{count_noun(rec.get('message_count') or 0, 'message')}"
-                    )
-                self.write("system", "\n".join(lines))
+                items = await self._replay_steps(thread)
+                lines = [describe(row, row["id"]) for row in items]
+                self.write("system", "\n".join(lines) or word("replay.chat_no_steps"))
                 return
-
-            if sub == "clear":
-                data = await self._api("DELETE", f"/api/replay/threads/{thread_id}")
-                count = (data or {}).get("cleared", 0)
-                self.write("system", f"Deleted {count_noun(count, 'saved step')} of this season.")
+            step = await self._replay_step_id(thread, args[-1])
+            if not step:
+                self.write("system", word("session.step"))
                 return
-
-            show_only = sub == "show"
-            ref = parts[2] if show_only and len(parts) > 2 else parts[1]
-            snapshot_id = await self._replay_step_id(thread_id, ref)
-            if not snapshot_id:
-                self.write(
-                    "system",
-                    f"No step '{ref}' in this season. /replay list shows each step's id.",
-                )
+            if sub == "show":
+                row = await self._api("GET", f"/api/replay/snapshots/{thread}/{step}")
+                self.write("system", describe(row, step))
                 return
-
-            if show_only:
-                data = await self._api(
-                    "GET", f"/api/replay/snapshots/{thread_id}/{snapshot_id}"
-                )
-                self.write(
-                    "system",
-                    f"Step {snapshot_id[:8]}  |  turn {data.get('turn_index') or '?'}  |  "
-                    f"model={data.get('model') or '?'}  |  "
-                    f"{count_noun(data.get('message_count') or 0, 'message')}",
-                )
+            data = await self._api("POST", "/api/replay/restore", {"thread_id": thread, "snapshot_id": step})
+            if data.get("ok") is not True:
+                self.write("error", handoff("session.web"))
                 return
-
-            data = await self._api(
-                "POST",
-                "/api/replay/restore",
-                {"thread_id": thread_id, "snapshot_id": snapshot_id},
-            )
-            if not (data or {}).get("ok"):
-                self.write("error", f"Restore refused: {(data or {}).get('detail') or (data or {}).get('error')}")
-                return
-            n = int((data or {}).get("message_count") or 0)
-            try:
-                loaded = await self._load_season_messages(
-                    self._session_id, thread_id=thread_id
-                )
-                self._replay_season_log()
-            except Exception:
-                loaded = n
-            self.write(
-                "system",
-                f"Restored season to step {snapshot_id[:8]} (turn {data.get('turn_index')}, "
-                f"{count_noun(loaded, 'message')}). The later turns were taken back; files written, "
-                "commands run and messages sent are not undone."
-                + (" The chat still shows the later messages: where this step sits among them is not "
-                   "known, so none was removed." if data.get("transcript_kept") else ""),
-            )
-        except Exception as e:
-            self.write("error", f"Replay command failed: {e}")
+            # The previous transcript is no longer authoritative after a restore.
+            _adopt(self, self._session_id, thread, [])
+            self._replay_season_log()
+            loaded = await self._load_season_messages(self._session_id, thread_id=thread)
+            self._replay_season_log()
+            notice = word("session.restored", step=step[:8], turn=data.get("turn_index"), count=loaded)
+            if data.get("transcript_kept"):
+                notice += " " + word("replay.transcript_kept")
+            self.write("system", notice)
+        except Exception as exc:
+            logger.warning("Replay unavailable (%s)", type(exc).__name__)
+            self.write("error", handoff("session.web"))
 
     async def _cmd_fork(self, text: str) -> None:
         parts = text.strip().split()
@@ -935,7 +890,8 @@ class ChatPanel(Vertical):
                 return
             sid = data.get("session_id") or new_tid
             await self._load_season_messages(sid, thread_id=new_tid)
-            _adopt(self, sid, new_tid, self._messages)
+            if self._session_id != sid or self._thread_id != new_tid:
+                _adopt(self, sid, new_tid, self._messages)
             self._replay_season_log()
             self.write("system", word("session.fork", step=snapshot_id[:8], id=new_tid))
         except Exception as exc:

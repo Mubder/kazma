@@ -51,3 +51,22 @@ async def test_only_adopt_saved_fork(saved, monkeypatch):
     await panel._cmd_fork("/fork abcdef12")
     assert panel._session_id == ("new" if saved else "old")
     assert ("not saved" in panel.write.call_args.args[1]) == (not saved)
+
+
+@pytest.mark.asyncio
+async def test_restore_reload_failure_does_not_show_old_transcript():
+    from kazma_tui.i18n import handoff
+    panel = ChatPanel()
+    panel._session_id = "s"
+    panel._last_response = "old"
+    panel._messages = [{"content": "old"}]
+    panel._api = AsyncMock(side_effect=[{"snapshots": [{"id": "abcdef12"}]}, {"ok": True}])
+    panel.write = Mock()
+    panel._load_season_messages = AsyncMock(side_effect=ValueError("fixture"))
+    await panel._cmd_replay("/replay clear")
+    await panel._cmd_replay("/replay abcdef12 extra")
+    panel._api.assert_not_awaited()
+    assert panel._last_response == "old"
+    await panel._cmd_replay("/replay abcdef12")
+    assert not panel._messages and not panel._last_response
+    panel.write.assert_called_with("error", handoff("session.web"))

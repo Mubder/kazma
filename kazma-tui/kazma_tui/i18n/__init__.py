@@ -9,6 +9,9 @@ from textual._context import active_app
 logger = logging.getLogger(__name__)
 
 CATALOG = {
+    "session.named": ("Create a named chat on the web (/chat).", "أنشئ محادثة باسم على الويب (/chat)."),
+    "session.detail": ("{id} · turn {turn}, step {step} · {time} · {model} · Messages · {n}", "{id} · الدور {turn}، الخطوة {step} · {time} · {model} · عدد الرسائل · {n}"),
+    "session.restored": ("Restored season to step {step} (turn {turn}). Messages loaded · {count}. File changes, commands and sends still stand.", "استُعيدت المحادثة إلى الخطوة {step} (الدور {turn}). عدد الرسائل المحمّلة · {count}. تبقى آثار تعديل الملفات وتنفيذ الأوامر والإرسال."),
     "config.profile": ("Personality · {name}", "الشخصية · {name}"),
     "config.model": ("Server model · {name}", "نموذج الخادم · {name}"),
     "config.rounds": ("Maximum rounds · {n}", "الحد الأقصى للجولات · {n}"),
