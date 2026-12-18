@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import threading
 import time
 from types import SimpleNamespace
 from typing import Any
@@ -70,11 +71,16 @@ class Team:
         self.fails: BaseException | None = None
         self.status = 200
         self.takes = 0.0
+        #: A read held until the test sets it: it ends when the test says,
+        #: whatever a loaded runner does to the clock.
+        self.hold: threading.Event | None = None
 
     async def __call__(self, method: str, url: str, **_kw: Any) -> httpx.Response:
         self.asked.append(f"{method} {url}")
         if self.takes:
             await asyncio.sleep(self.takes)
+        if self.hold is not None:
+            await asyncio.to_thread(self.hold.wait, 30)
         if self.fails is not None:
             raise self.fails
         return httpx.Response(self.status, json={"keys": self.keys})
@@ -108,6 +114,8 @@ def team(monkeypatch):
     monkeypatch.setattr(pinned_request, "pinned_request", made)
     yield made
     made.takes = 0.0
+    if made.hold is not None:
+        made.hold.set()
     _read_over()  # no read outlives its stand-in
     access._forget_keys()
     get_config_store().delete(access.SETTINGS_KEY)
@@ -705,35 +713,78 @@ def test_the_owner_never_waits_for_cloudflares_keys(app, team) -> None:
         assert took < 2.0, f"the owner waited {took:.1f} s for {what}"
 
 
-def test_a_slow_read_holds_a_few_members_and_no_stranger(app, team) -> None:
+def _sara_admitted(token: Headers) -> str:
+    """Sara's own request: "answered", or why the door refused it."""
+    sara = next(a["id"] for a in identity.list_accounts() if a["name"] == "sara")
+    try:
+        member_gate.admit(sara, "GET", "/api/account/notices", token)
+        return "answered"
+    except member_gate.GateRefused as refused:
+        return refused.code
+
+
+def test_a_slow_read_holds_a_few_members_and_no_stranger(app, team, monkeypatch) -> None:
     """Thirty requests at once while the keys are being read: at most a few
-    of the members' wait, for a moment, and everybody else is answered."""
-    from concurrent.futures import ThreadPoolExecutor
+    of the members wait, and everybody else is answered while the read goes
+    on. The read ends when the test lets it, and a member's wait lasts as
+    long: who waited is who is still held, never a time a loaded runner
+    stretches (CI, 18 Dec: a stranger "waited" 2 s that nobody had made it
+    wait). The wait's own bound is the next test's."""
+    from concurrent.futures import ThreadPoolExecutor, wait
 
     _turn_on(read=False)
-    # A read long enough that "waited for it" and "did not wait" are seconds
-    # apart: on a loaded CI runner, scheduling 30 threads alone passed 1 s.
-    team.takes = 8.0
+    team.hold = threading.Event()
+    monkeypatch.setattr(access, "_WAIT_S", 60.0)
     token = Headers(_through(_pass()))
-    sara = next(a["id"] for a in identity.list_accounts() if a["name"] == "sara")
-
-    def member() -> str:
-        try:
-            member_gate.admit(sara, "GET", "/api/account/notices", token)
-            return "answered"
-        except member_gate.GateRefused as refused:
-            return refused.code
-
     with ThreadPoolExecutor(30) as pool:
-        waiting = [pool.submit(_timed, member) for _ in range(20)]
-        passing = [pool.submit(_timed, lambda: member_gate.asked(token)) for _ in range(10)]
-        members, strangers = [one.result() for one in waiting], [one.result() for one in passing]
-    slow = [took for took, _ in members if took > 2.0]
-    assert len(slow) <= 4, f"{len(slow)} requests waited on one read"
-    assert all(took < 7.5 for took, _ in members), "a member waited for all of it"
-    assert all(took < 2.0 and got.code == "pass_unavailable" for took, got in strangers), "a stranger waited"
-    assert {code for _, code in members} <= {"answered", "pass_unavailable"}
+        members = [pool.submit(_sara_admitted, token) for _ in range(20)]
+        strangers = [pool.submit(member_gate.asked, token) for _ in range(10)]
+        try:
+            # A stranger that waited for the read would still be held: it is
+            # not let go before the strangers' answers are counted.
+            answered, _held = wait(strangers, timeout=30)
+            assert len(answered) == 10, "a stranger waited for the read"
+            end = time.perf_counter() + 30
+            while sum(one.done() for one in members) < 20 - access._MAX_WAITING and time.perf_counter() < end:
+                time.sleep(0.01)
+            held = [one for one in members if not one.done()]
+            assert 0 < len(held) <= access._MAX_WAITING, f"{len(held)} requests waited on one read"
+            assert access.state()["keys_read_at"] == 0, "the read still goes on"
+        finally:
+            team.hold.set()  # every request still held goes on, also after a failure
+        codes = [one.result(timeout=30) for one in members]
+    assert all(one.result().code == "pass_unavailable" for one in strangers)
+    assert set(codes) <= {"answered", "pass_unavailable"}, codes
     assert len(team.asked) == 1
+
+
+def test_a_member_waits_for_a_slow_read_a_moment_never_all_of_it(app, team) -> None:
+    """With the read held, a member's own request is refused by its own
+    bound while the read still goes on (a member that waited for all of it
+    would be answered once the read ends)."""
+    _turn_on(read=False)
+    team.hold = threading.Event()
+    assert _sara_admitted(Headers(_through(_pass()))) == "pass_unavailable"
+    assert access.state()["keys_read_at"] == 0, "a member waited for all of it"
+    assert len(team.asked) == 1
+
+
+def test_a_read_forgotten_while_it_runs_is_still_waited_for(app, team) -> None:
+    """A save forgets the team's keys while they are read: the read still
+    runs, and the drain waits for it, so it never writes its keys into what
+    comes after (CI, 18 Dec: the owner's test forgets them before each step,
+    and its reads landed in the next test)."""
+    _turn_on(read=False)
+    team.hold = threading.Event()
+    access.warm()
+    _until(lambda: len(team.asked) == 1)
+    access._forget_keys()
+    # Control: nothing known of the team is left to say a read runs.
+    assert access._held == {}
+    assert not access.drain(0.2), "a read still running was not waited for"
+    team.hold.set()
+    assert access.drain(10.0)
+    assert not [t for t in threading.enumerate() if t.name == "kazma-access-keys" and t.is_alive()]
 
 
 def test_made_up_key_ids_hold_nobody(app, team, monkeypatch) -> None:

@@ -29,7 +29,7 @@ import time
 import pytest
 from kazma_core.council import engine, store
 
-from tests._council_world import answers_to, make_world, seats_of, state_of, wait_for
+from tests._council_world import answers_to, make_world, paused_after_opening, seats_of, state_of, wait_for
 
 SUBJECT = "Should a small clinic move its booking to a cloud service?"
 
@@ -301,14 +301,7 @@ def _saved_as_the_driver_lets_go(monkeypatch, *, release_early: bool):
     async def go():
         loop = asyncio.get_running_loop()
         # Council X, paused after its opening.
-        x = await engine.start(subject=SUBJECT, seats=seats_of(world, 2), max_rounds=6)
-        for _ in range(500):
-            st = await state_of(x)
-            if sum(1 for m in st["messages"] if m["kind"] == "opening" and m["state"] == "done") == 2:
-                break
-            await asyncio.sleep(0.01)
-        await engine.stop(x)
-        await wait_for(x, ("paused",))
+        x = await paused_after_opening(world, 2, subject=SUBJECT)
         # Council Y runs, held in its opening: one of the install's two places.
         gate = asyncio.Event()
 
@@ -334,9 +327,12 @@ def _saved_as_the_driver_lets_go(monkeypatch, *, release_early: bool):
         await engine.say(x, "First question?", to="A")
         st = None
         for _ in range(500):
+            # Asked before the rows are read: rows read while a driver ran
+            # can be from before its last write (``wait_for``).
+            let_go = not engine.running(x)
             st = await state_of(x)
             q2 = second.get("saved")
-            if q2 and not engine.running(x) and (
+            if q2 and let_go and (
                     [m for m in answers_to(st, q2["id"]) if m["state"] == "done"]
                     or "waiting_" in next(m for m in st["messages"] if m["id"] == q2["id"])["note"]):
                 break
