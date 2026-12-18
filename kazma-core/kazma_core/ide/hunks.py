@@ -28,15 +28,38 @@ _HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
 def split_hunks(diff: str) -> list[dict[str, Any]]:
+    """Split a unified diff into indexed hunk dicts with header and body lines."""
     hunks: list[dict[str, Any]] = []
     current: dict[str, Any] | None = None
+    old_rem: int | None = None
+    new_rem: int | None = None
     for line in str(diff or "").splitlines():
         if line.startswith("@@"):
             if current is not None:
                 hunks.append(current)
             current = {"header": line, "lines": []}
+            m = _HUNK_RE.match(line.strip())
+            if m:
+                old_rem = int(m.group(2)) if m.group(2) is not None else 1
+                new_rem = int(m.group(4)) if m.group(4) is not None else 1
+            else:
+                old_rem = None
+                new_rem = None
             continue
-        if current is not None and not line.startswith("---") and not line.startswith("+++"):
+        if current is None:
+            continue
+        if old_rem is not None and new_rem is not None:
+            if old_rem <= 0 and new_rem <= 0:
+                continue
+            if line.startswith("-"):
+                old_rem -= 1
+            elif line.startswith("+"):
+                new_rem -= 1
+            elif not line.startswith("\\"):
+                old_rem -= 1
+                new_rem -= 1
+            current["lines"].append(line)
+        elif not line.startswith("---") and not line.startswith("+++"):
             current["lines"].append(line)
     if current is not None:
         hunks.append(current)
