@@ -692,6 +692,7 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
     from kazma_core.documents.config import OCR_ENGINE_KEY
     from kazma_core.lifecycle_notifier import EVENTS_KEY
     from kazma_core.memory.config import RELEARN_EMPTIED_FACTS_KEY, TENANT_MODE_KEY
+    from kazma_core.stores.knowledge_ingest import KB_MAX_PAGES_KEY
     from kazma_core.memory.embedder import API_KEY_ENV_KEY
     from kazma_core.model_details import OVERRIDES_KEY as MODEL_DETAILS_KEY
     from kazma_core.model_details import RETIRED_PRICES_KEY
@@ -731,7 +732,7 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
         TENANT_MODE_KEY: (_tenant_mode, "memory"),
         RELEARN_EMPTIED_FACTS_KEY: (_strict_bool, "memory"),
         TASK_RETENTION_KEY: (_task_retention, "swarm"),
-        "knowledge.max_pages": (_knowledge_pages, "knowledge"),
+        KB_MAX_PAGES_KEY: (_knowledge_pages, "knowledge"),
         RETENTION_KEY: (_checkpoint_retention, "system"),
         TURN_TIMEOUT_KEY: (_turn_timeout, "agent"),
         TURN_TOKEN_BUDGET_KEY: (_turn_token_budget, "agent"),

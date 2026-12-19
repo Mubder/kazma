@@ -92,13 +92,14 @@ def _env_int(name: str, default: int, *, lo: int, hi: int) -> int:
 
 
 KB_PAGE_CEILING = 10_000
+KB_MAX_PAGES_KEY = "knowledge.max_pages"
 
 
 def _kb_max_pages() -> int:
     """Read the install setting afresh. Headless installs can still use the environment."""
     from kazma_core.config_store import get_config_store
 
-    value = get_config_store().get("knowledge.max_pages")
+    value = get_config_store().get(KB_MAX_PAGES_KEY)
     if value is None:
         return _env_int("KAZMA_KB_MAX_PAGES", 1000, lo=1, hi=KB_PAGE_CEILING)
     if type(value) is not int or not 1 <= value <= KB_PAGE_CEILING:
