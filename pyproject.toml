@@ -145,7 +145,7 @@ web = [
 ]
 # Multi-replica / SaaS shared state (Phase 4.3)
 postgres = [
-    "psycopg[binary,pool]>=3.3.9",
+    "psycopg[binary,pool]>=3.3.10",
     "langgraph-checkpoint-postgres>=3.3.0",
 ]
 # Compatibility alias. These libraries are already base dependencies.
