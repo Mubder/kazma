@@ -161,6 +161,15 @@ RETIRED_DEFAULTS: tuple[RetiredDefault, ...] = (
     ),
     RetiredDefault(
         key="agent.version",
+        old=("0.22.2",),
+        since="2026-12-19",
+        why=(
+            "the version is the release's, not a setting: a stored value is the "
+            "shipped one of its day, and follows the release (0.23.0)"
+        ),
+    ),
+    RetiredDefault(
+        key="agent.version",
         old=("0.22.1",),
         since="2026-12-15",
         why=(
