@@ -120,6 +120,7 @@ _TWO_DONE = [{"url": SEED + "a", "status": "completed"}, {"url": SEED + "b", "st
 
 @pytest.mark.parametrize("change,due", [
     ({}, True),
+    ({"generation": ""}, False),
     ({"interrupted_by": None}, False),                       # the owner stopped it
     ({"interrupted_by": "site_refusing"}, False),            # a refusing site stopped it
     ({"kind": "research_crawl"}, False),                      # an agent's crawl
@@ -137,7 +138,8 @@ _TWO_DONE = [{"url": SEED + "a", "status": "completed"}, {"url": SEED + "b", "st
     ({"auto_resumed": True}, True),
 ])
 def test_which_crawls_resume_on_their_own(change, due):
-    row = dict(status="interrupted", interrupted_by="process_ended", kind="site", updated_at=_NOW)
+    row = dict(status="interrupted", interrupted_by="process_ended", kind="site", updated_at=_NOW,
+               generation="made-once")
     row.update(change)
     assert crawl_jobs.auto_resume_due(row, _NOW) is due
 

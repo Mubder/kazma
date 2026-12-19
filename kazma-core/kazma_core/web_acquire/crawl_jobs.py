@@ -697,6 +697,7 @@ def _resume_until(row):
     job that cannot resume (finished, refused, or the canary's own, which it
     removes itself)."""
     if (row.get('status') != 'interrupted' or row.get('kind', 'site') == 'canary'
+            or (row.get('kind', 'site') in _KB_KINDS and not row.get('generation'))
             or _resume_blocked(row)):
         return None
     return float(row.get('updated_at') or 0.0) + RESUME_KEPT_S
@@ -719,7 +720,7 @@ def _terminal_bytes_to_free(jobs, job_id):
 def next_pages(row):
     """The action a finished Knowledge run can offer. Its offset fences stale clicks."""
     if (row.get('kind', 'site') not in _KB_KINDS or row['status'] not in {'completed', 'partial'}
-            or not row.get('remainder') or not row.get('page_capped')):
+            or not row.get('generation') or not row.get('remainder') or not row.get('page_capped')):
         return {}
     left = row['pages_left']
     # Old rows used a page count. Do not reissue a consumed legacy offset
@@ -1529,7 +1530,7 @@ def auto_resume_due(row, now=None):
     refused (``site_refusing``) are not."""
     now = time.time() if now is None else now
     if not (row.get('status') == 'interrupted' and row.get('interrupted_by') == 'process_ended'
-            and row.get('kind', 'site') in _KB_KINDS
+            and row.get('kind', 'site') in _KB_KINDS and _resume_until(row) is not None
             and now - float(row.get('updated_at') or 0) <= AUTO_RESUME_WITHIN_S):
         return False
     history = _auto_resumes(row, now)
@@ -1646,6 +1647,7 @@ def projection(job_id, *, within=None):
     pages = [effect for key, effect in effects.items() if key.startswith('acquire:')] if pipeline else row['pages']
     ambiguous = [page for page in pages if page['status'] == 'ambiguous']
     blocked = _resume_blocked(row)
+    resume_until = _resume_until(row)
     stages = {state: sum(effect['status'] == state for effect in effects.values())
               for state in ('running', 'completed', 'failed', 'ambiguous')}
     fetched = sum(page['status'] == 'completed' and bool((page.get('receipt') or {}).get('ok'))
@@ -1663,8 +1665,8 @@ def projection(job_id, *, within=None):
         'notes': list(row.get('notes', [])),
         'pages': [] if pipeline else page_outcomes(row),
         'ingested': row['ingested'], 'skipped': row['skipped'], 'discovered': len(pages),
-        'resume_available': status == 'interrupted' and not blocked, 'finished_at': None if status == 'running' else row['updated_at'],
-        'resume_until': _resume_until(row),
+        'resume_available': resume_until is not None, 'finished_at': None if status == 'running' else row['updated_at'],
+        'resume_until': resume_until,
         'acquisition': {'durable': True, 'status': status, 'policy': row['policy'],
             'scope': 'this_install',
             'discovery_ambiguous': len((row.get('discovery') or {}).get('ambiguous', [])),
@@ -1682,4 +1684,4 @@ def projection(job_id, *, within=None):
             if pipeline and status == 'interrupted' else
             refusal_text(row) if status == 'interrupted' and row.get('interrupted_by') == 'site_refusing' else
             'Crawl interrupted; resume continues pending pages and retries uncertain Knowledge pages.'
-            if status == 'interrupted' else row['progress'].get('message', '')}
+            if resume_until is not None else row['progress'].get('message', '')}

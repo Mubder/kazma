@@ -43,6 +43,7 @@ def _finished(job_id: str, age: float) -> dict:
 def _stopped_crawl(library: str, age: float) -> str:
     """A crawl stopped with one page stored and one still pending."""
     job = crawl_jobs.start(library, SEED, _policy(), kind="site")
+    job.update(lambda row: row.update(generation="made-once"))
     job.frontier([SEED + "a", SEED + "b"])
     assert job.begin_page(SEED + "a")
     job.end_page(SEED + "a", new=1)
@@ -87,6 +88,18 @@ def test_the_finished_purge_keeps_crawls_waiting_for_resume_unless_asked(journal
     assert crawl_jobs.inspect_jobs(stopped) is not None
     assert crawl_jobs.purge_terminal(include_interrupted=True) == 1
     assert crawl_jobs.inspect_jobs(stopped) is None
+
+
+def test_resume_and_retention_require_the_original_library_generation(journal):
+    bound = _stopped_crawl("existing", age=1)
+    lost = crawl_jobs.start("missing", SEED, _policy(), kind="site")
+    lost.finish("interrupted", interrupted_by="process_ended")
+    card = crawl_jobs.projection(lost.job_id)
+    assert not card["resume_available"] and card["resume_until"] is None
+    assert not crawl_jobs.claim_auto_resume(lost.job_id)
+    assert crawl_jobs.purge_terminal() == 1
+    assert crawl_jobs.inspect_jobs(lost.job_id) is None
+    assert crawl_jobs.projection(bound)["resume_available"]
 
 
 def test_a_stopped_crawl_past_its_resume_window_may_make_room(journal):
