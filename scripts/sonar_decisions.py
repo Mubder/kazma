@@ -22,10 +22,16 @@ keeper:
 
 ``restore``
     Prints what it would mark and changes nothing. Only ``restore --apply``
-    writes, and it writes through the ``sonar api`` command, so no token is
-    ever read, printed or stored here. It stops after 5 consecutive
-    failures, and is safe to run again: marked issues leave the open set,
-    so a second run marks nothing.
+    writes, and it writes through the ``sonar api`` command (found with
+    ``shutil.which``, each call timed out), so no token is ever read,
+    printed or stored here. One ``bulk_change`` call per issue sets the
+    mark and adds the reason as its comment, so a mark is never left
+    without its reason; a call counts as success only on exit code 0 and a
+    JSON reply with ``"success": 1`` and no failures. A reason holding an
+    email address or a ``C:\\Users\\...`` path is refused unsent (the
+    vendor proxy example ``user:pass@`` is allowed). It stops after 5
+    consecutive failures, and is safe to run again: marked issues leave
+    the open set, so a second run marks nothing.
 
 The hash matched on is the ``hash`` field SonarCloud sends with every
 issue, never a hash recomputed from the local file: the working tree's
@@ -44,6 +50,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
+import shutil
 import subprocess
 import sys
 import urllib.error
@@ -57,8 +65,12 @@ API_URL = "https://sonarcloud.io/api/issues/search"
 COMPONENTS_URL = "https://sonarcloud.io/api/components/show"
 PAGE_SIZE = 500
 MAX_CONSECUTIVE_FAILURES = 5
-#: How a recorded decision is spelled to SonarCloud's transition endpoint.
-TRANSITIONS = {"FALSE_POSITIVE": "falsepositive", "ACCEPTED": "wontfix"}
+#: How a recorded decision is spelled to SonarCloud's bulk_change endpoint.
+TRANSITIONS = {"FALSE_POSITIVE": "falsepositive", "ACCEPTED": "accept"}
+#: An email address in a reason (comments are public). The vendor proxy
+#: example ``user:pass@`` is scrubbed before this runs, so it never matches.
+_EMAIL = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+_LOCAL_USER_PATH = re.compile(r"[A-Za-z]:[\\/]Users[\\/]", re.IGNORECASE)
 
 DEFAULT_DECISIONS = Path(__file__).resolve().parent / "sonar_decisions.jsonl"
 
@@ -192,47 +204,94 @@ def run_check(*, fetch, decisions, out) -> int:
 
 
 # The one place that knows the `sonar api` argv shape. --apply shells out to
-# it, so this script never reads, prints or stores a token. The owner
-# confirms the shape against their installed sonar before the first --apply.
-def default_apply_runner(argv: list[str]) -> bool:
-    try:
-        return subprocess.run(argv, check=False).returncode == 0  # noqa: S603 - fixed argv, no shell
-    except OSError:
+# it, so this script never reads, prints or stores a token. One bulk_change
+# call sets the mark and adds the reason as its comment together, so a mark
+# is never left without its reason (the form in use successfully on
+# 2026-12-19).
+def bulk_change_argv(issue_key: str, decision: str, reason: str) -> list[str]:
+    body = json.dumps({
+        "issues": issue_key,
+        "do_transition": TRANSITIONS[decision],
+        "comment": reason,
+        "sendNotifications": "false",
+    })
+    return ["sonar", "api", "post", "/api/issues/bulk_change", "--data", body]
+
+
+def private_detail(reason: str) -> bool:
+    """An email address or a local user path in *reason* (comments are public).
+
+    The vendor proxy example ``user:pass@`` is allowed: it is scrubbed
+    before the email scan, so the two proxy reasons that carry it can send.
+    """
+    scrubbed = reason.replace("user:pass@", "")
+    return bool(_EMAIL.search(scrubbed) or _LOCAL_USER_PATH.search(reason))
+
+
+def _apply_succeeded(returncode: int, stdout: str) -> bool:
+    """Exit 0 alone is not success: the reply must say ``"success": 1``
+    and carry no failures."""
+    if returncode != 0:
         return False
+    try:
+        data = json.loads(stdout)
+    except (json.JSONDecodeError, TypeError):
+        return False
+    return isinstance(data, dict) and data.get("success") == 1 and not data.get("failures")
 
 
-def transition_argv(issue_key: str, decision: str) -> list[str]:
-    return ["sonar", "api", "POST", "/api/issues/do_transition",
-            f"issue={issue_key}", f"transition={TRANSITIONS[decision]}"]
+def default_apply_runner(argv: list[str]) -> tuple[int, str]:
+    """(returncode, stdout) for one ``sonar api`` call, timed out."""
+    try:
+        done = subprocess.run(argv, check=False, capture_output=True, text=True,
+                              timeout=60)  # noqa: S603 - fixed argv, no shell
+        return done.returncode, done.stdout or ""
+    except subprocess.TimeoutExpired:
+        return 124, ""
+    except OSError:
+        return 127, ""
 
 
-def comment_argv(issue_key: str, reason: str) -> list[str]:
-    return ["sonar", "api", "POST", "/api/issues/add_comment",
-            f"issue={issue_key}", f"text={reason}"]
-
-
-def run_restore(*, apply, fetch, decisions, runner, out) -> int:
+def run_restore(*, apply, fetch, decisions, runner, out, sonar_available=None) -> int:
+    if apply and sonar_available is None:
+        sonar_available = shutil.which("sonar") is not None
+    if apply and not sonar_available:
+        print("the sonar command is not installed (shutil.which found nothing); "
+              "nothing was marked", file=out)
+        return 2
     matched, unmatched = _classify(fetch(), decisions)
     marked = failures = consecutive = 0
+
+    def _failed(key: str, what: str) -> bool:
+        """Count one failure; True when the run must stop."""
+        nonlocal failures, consecutive
+        failures += 1
+        consecutive += 1
+        print(f"{what} ({consecutive} in a row): {key}", file=out)
+        if consecutive >= MAX_CONSECUTIVE_FAILURES:
+            print(f"stopping after {MAX_CONSECUTIVE_FAILURES} consecutive failures", file=out)
+            return True
+        return False
+
     for issue, decision in matched:
         key = str(issue.get("key") or "")
         rule, file, number = issue_location(issue)
+        if apply and private_detail(decision["reason"]):
+            if _failed(key, "refusing to send: the reason holds a private detail"):
+                break
+            continue
         verb = "marking" if apply else "would mark"
         print(f"{verb}: {key} {rule} {file}:{number} -> {decision['decision']}", file=out)
         if not apply:
             marked += 1
             continue
-        ok = runner(transition_argv(key, decision["decision"])) and runner(
-            comment_argv(key, decision["reason"]))
-        if ok:
+        returncode, stdout = runner(
+            bulk_change_argv(key, decision["decision"], decision["reason"]))
+        if _apply_succeeded(returncode, stdout):
             marked += 1
             consecutive = 0
             continue
-        failures += 1
-        consecutive += 1
-        print(f"FAILED ({consecutive} in a row): {key}", file=out)
-        if consecutive >= MAX_CONSECUTIVE_FAILURES:
-            print(f"stopping after {MAX_CONSECUTIVE_FAILURES} consecutive failures", file=out)
+        if _failed(key, "FAILED"):
             break
     print(f"matched: {len(matched)}, not decided: {len(unmatched)}, "
           f"{'marked' if apply else 'would mark'}: {marked}, failures: {failures}", file=out)
