@@ -148,7 +148,7 @@
           </template>
         </ul>
         <div x-show="previewOverCap()" x-cloak style="margin-top:4px;"><span x-text="limitWarning()"></span></div>
-        <div x-show="knownPages()" x-text="delayEstimate()"></div>
+        <div x-show="knownPages()" x-cloak x-text="delayEstimate()"></div>
         <div x-show="previewResult.sitemap_limited" x-cloak style="margin-top:4px;">{{ t('knowledge.preview_bounded') }}</div>
         <div style="margin-top:4px;color:var(--text-secondary);">{{ t('knowledge.preview_upper') }}</div>
       </div>
