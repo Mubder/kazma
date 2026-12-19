@@ -116,6 +116,39 @@ def test_postgres_a_read_error_never_deletes_the_older_intact_dump(pg_store, tmp
     assert backup_pg.verify_pg_document_backup(folder)["usable"]
 
 
+def _check_clock_rollback(make, verify):
+    earlier = make()
+    assert earlier["ok"]
+    before = Path(earlier["path"])
+    _age(before, -60)  # the clock steps back before the retry
+    retry = make()
+    latest = Path(retry["path"])
+    assert retry["ok"] and verify(latest)["ok"]
+    assert before.is_dir()  # do not guess which one is newer by the clock
+    _age(before, 120)
+    _age(latest, 60)
+    final = make()
+    assert final["ok"] and verify(Path(final["path"]))["ok"]
+    assert not before.exists() and not latest.exists()
+
+
+def test_sqlite_retention_keeps_the_result_after_clock_rollback(svc, tmp_path):
+    _queued(svc)
+    _run(svc)
+    _check_clock_rollback(
+        lambda: backup.perform_document_backup(
+            storage_root=svc.storage.root, dest_dir=tmp_path / "backups", retention=1),
+        lambda path: backup.verify_document_backup(backup_dir=path),
+    )
+
+
+def test_pg_retention_keeps_the_result_after_clock_rollback(pg_store, tmp_path):
+    _check_clock_rollback(
+        lambda: backup._perform_installed_pg_backup(tmp_path / "backups", retention=1),
+        backup_pg.verify_pg_document_backup,
+    )
+
+
 def test_an_unreadable_backup_is_unknown_not_failed(tmp_path):
     folder = tmp_path / "document-store-1"
     folder.mkdir()

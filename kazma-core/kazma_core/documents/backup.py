@@ -556,7 +556,8 @@ def _perform_installed_pg_backup(dest_dir: str | Path | None, *, retention: int)
         # After every run that left a folder, verified or not: one rule for
         # both formats (recheck 5; ``prune_backups``).
         prune_backups(Path(dest_dir), Path(dest_dir).glob("document-pg-*"), retention=retention,
-                      verify=backup_pg.verify_pg_document_backup, kind="Postgres document", prefix="document-pg-")
+                      verify=backup_pg.verify_pg_document_backup, kind="Postgres document", prefix="document-pg-",
+                      published=Path(report["path"]))
     return report
 
 
@@ -748,7 +749,7 @@ def perform_document_backup(
         say_contradictory("documents.backup", verification)
         # After every run, verified or not: a backup goes only when enough
         # newer ones are verified, never an unknown one (recheck 5).
-        _prune_old(Path(dest_dir), retention=retention)
+        _prune_old(Path(dest_dir), retention=retention, published=out)
         logger.info(
             "[documents.backup] backed up documents.db + %d blob(s) → %s (verified=%s)",
             copied,
@@ -1335,6 +1336,7 @@ def _standing_of(verification: dict[str, Any]) -> str:
 def prune_backups(
     dest_dir: Path, folders: Iterable[Path], *, retention: int, verify: Callable[[Path], dict[str, Any]],
     now: float | None = None, kind: str = "documents", prefix: str = "",
+    published: Path | None = None,
 ) -> int:
     """Remove the backup *folders* of *dest_dir* (one format's, *verify* its
     verification) the retention no longer keeps: the one rule of both
@@ -1412,6 +1414,11 @@ def prune_backups(
     failed = newest_first(p for p in standing if standing[p] == FAILED and p not in stale)
     stale += [p for n, p in enumerate(failed)
               if n >= FAILED_BACKUPS_KEPT or moment - ages[p] > FAILED_BACKUP_MAX_AGE_S]
+    # A clock correction can put an earlier backup ahead of this run.
+    # Never prune the path the caller is about to return. The next run
+    # will judge it again with the rest of the recovery points.
+    if published is not None:
+        stale = [p for p in stale if p.name != published.name]
     deleted = sum(1 for folder in stale if _delete_backup(folder))
     _say_what_is_kept(kind, unknown, [p for p in standing if p not in stale and standing[p] != VERIFIED],
                       window=window)
@@ -1768,7 +1775,8 @@ def _say_what_is_kept(kind: str, unknown: dict[str, str], unproven: list[Path], 
         logger.warning("[documents.backup] the kept-backups alert was not raised", exc_info=True)
 
 
-def _prune_old(dest_dir: Path, *, retention: int) -> int:
+def _prune_old(dest_dir: Path, *, retention: int, published: Path | None = None) -> int:
     """The SQLite store's backups by :func:`prune_backups`."""
     return prune_backups(dest_dir, dest_dir.glob("document-store-*"), retention=retention,
-                         verify=lambda folder: verify_document_backup(backup_dir=folder), prefix="document-store-")
+                         verify=lambda folder: verify_document_backup(backup_dir=folder), prefix="document-store-",
+                         published=published)
