@@ -692,6 +692,7 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
     from kazma_core.documents.config import OCR_ENGINE_KEY
     from kazma_core.lifecycle_notifier import EVENTS_KEY
     from kazma_core.memory.config import RELEARN_EMPTIED_FACTS_KEY, TENANT_MODE_KEY
+    from kazma_core.stores.knowledge_index import KB_SMART_SEARCH_KEY
     from kazma_core.stores.knowledge_ingest import KB_MAX_PAGES_KEY
     from kazma_core.memory.embedder import API_KEY_ENV_KEY
     from kazma_core.model_details import OVERRIDES_KEY as MODEL_DETAILS_KEY
@@ -733,6 +734,7 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
         RELEARN_EMPTIED_FACTS_KEY: (_strict_bool, "memory"),
         TASK_RETENTION_KEY: (_task_retention, "swarm"),
         KB_MAX_PAGES_KEY: (_knowledge_pages, "knowledge"),
+        KB_SMART_SEARCH_KEY: (_strict_bool, "knowledge"),
         RETENTION_KEY: (_checkpoint_retention, "system"),
         TURN_TIMEOUT_KEY: (_turn_timeout, "agent"),
         TURN_TOKEN_BUDGET_KEY: (_turn_token_budget, "agent"),
@@ -891,11 +893,9 @@ def validate_setting(key: str, value: Any) -> tuple[Any, str | None]:
         if name == DOCUMENT_WORKER_ISOLATION_KEY:
             return normalize_document_worker_isolation(value), "security"
         # A parent mapping save or backup restore must enforce the same rules.
-        if name in ("security", "security.execution") and isinstance(value, dict):
+        if name in ("security", "security.execution", "knowledge") and isinstance(value, dict):
             return {child: validate_setting(name + "." + child, item)[0]
-                    for child, item in value.items()}, "security"
-        if name == "knowledge" and isinstance(value, dict) and "max_pages" in value:
-            return {**value, "max_pages": _knowledge_pages(value["max_pages"])}, "knowledge"
+                    for child, item in value.items()}, name.split(".")[0]
         if name == "memory" and isinstance(value, dict) and "tenant_mode" in value:
             return {**value, "tenant_mode": _tenant_mode(value["tenant_mode"])}, "memory"
         if name == "documents.ocr" and isinstance(value, dict) and "engine" in value:

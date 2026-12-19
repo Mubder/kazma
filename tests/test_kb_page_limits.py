@@ -648,6 +648,33 @@ def test_damaged_limit_is_repairable_but_does_not_authorize_a_crawl(site, journa
         assert _complete(client, _post(client, 7))["fetched"] == 7
 
 
+def test_smart_search_needs_a_switch_on_import_and_in_settings(journal, monkeypatch):
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from kazma_core.settings_validation import validate_import_rows
+    from kazma_core.stores.knowledge_index import KB_SMART_SEARCH_KEY, kb_smart_search_enabled
+    from kazma_ui.routes_direct.settings import register_settings_routes
+
+    key = KB_SMART_SEARCH_KEY
+    monkeypatch.delenv("KAZMA_KB_SMART_SEARCH", raising=False)
+    bad = {"value": False}
+    refused = []
+    items = [(key, bad, "knowledge"), (key + ".value", False, "knowledge"), (key, True, "knowledge")]
+    assert validate_import_rows(items, refused.append) == [items[-1]]
+    assert refused == [key, key]
+    journal.batch_set([items[0]])  # a row stored before validation
+    app = FastAPI()
+    register_settings_routes(SimpleNamespace(app=app))
+    path = "/api/settings/memory/merge-kb"
+    with TestClient(app) as client:
+        assert not kb_smart_search_enabled() and not client.get(path).json()["smart_search"]
+        assert client.put(path, json={"smart_search": bad}).status_code == 422
+        assert client.put(path, json={"smart_search": True}).status_code == 200
+        assert kb_smart_search_enabled() and client.get(path).json()["smart_search"]
+
+
 @pytest.mark.parametrize("channel", ["page", "chat"])
 @pytest.mark.parametrize("choice", [None, 2])
 def test_only_an_explicit_choice_pins_a_limit(site, journal, monkeypatch, channel, choice):

@@ -1837,6 +1837,9 @@ def kb_auto_inject_enabled() -> bool:
     return raw not in ("0", "false", "no", "off", "disabled")
 
 
+KB_SMART_SEARCH_KEY = "knowledge.smart_search"
+
+
 def kb_smart_search_enabled() -> bool:
     """When true, inject from **all active libraries with chunks** (not only
     ``auto_inject=1``), if the user message looks technical / doc-related.
@@ -1852,9 +1855,9 @@ def kb_smart_search_enabled() -> bool:
     try:
         from kazma_core.config_store import get_config_store
 
-        v = get_config_store().get("knowledge.smart_search")
-        if v is not None:
-            return bool(v)
+        from kazma_core.settings_validation import switch_is_on
+
+        return switch_is_on(get_config_store().get(KB_SMART_SEARCH_KEY))
     except Exception:
         pass
     return False

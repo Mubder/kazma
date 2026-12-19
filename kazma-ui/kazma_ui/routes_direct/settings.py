@@ -32,12 +32,14 @@ def register_settings_routes(self: Any) -> None:
         from kazma_core.memory.config import read_memory_cfg
 
         v2 = (read_memory_cfg() or {}).get("v2") or {}
+        from kazma_core.settings_validation import switch_is_on
+        from kazma_core.stores.knowledge_index import KB_SMART_SEARCH_KEY
         from kazma_core.stores.knowledge_ingest import KB_PAGE_CEILING, displayed_page_limit
 
         # Knowledge smart search lives under knowledge.* (ConfigStore)
         smart = False
         try:
-            smart = bool(get_config_store().get("knowledge.smart_search") or False)
+            smart = switch_is_on(get_config_store().get(KB_SMART_SEARCH_KEY))
         except Exception:
             smart = False
         return {
@@ -63,19 +65,24 @@ def register_settings_routes(self: Any) -> None:
         try:
             from kazma_core.config_store import get_config_store
 
+            from kazma_core.settings_validation import SettingRejected, validate_setting
+            from kazma_core.stores.knowledge_index import KB_SMART_SEARCH_KEY
+            from kazma_core.stores.knowledge_ingest import KB_MAX_PAGES_KEY
+
             items = []
             if "max_pages" in body:
-                from kazma_core.settings_validation import SettingRejected, validate_setting
                 from kazma_ui.auth import require_admin
 
                 refused = await asyncio.to_thread(require_admin, request)
                 if refused is not None:
                     return refused
-                try:
-                    pages, category = await asyncio.to_thread(validate_setting, "knowledge.max_pages", body["max_pages"])
-                except SettingRejected as exc:
-                    return JSONResponse({"ok": False, "error": safe_error(exc)}, status_code=422)
-                items.append(("knowledge.max_pages", pages, category))
+            for field, key in (("max_pages", KB_MAX_PAGES_KEY), ("smart_search", KB_SMART_SEARCH_KEY)):
+                if field in body:
+                    try:
+                        value, category = await asyncio.to_thread(validate_setting, key, body[field])
+                    except SettingRejected as exc:
+                        return JSONResponse({"ok": False, "error": safe_error(exc)}, status_code=422)
+                    items.append((key, value, category))
             if "merge_knowledge_into_chat" in (body or {}):
                 items.append(
                     (
@@ -90,14 +97,6 @@ def register_settings_routes(self: Any) -> None:
                         "memory.v2.explain_recall",
                         bool(body["explain_recall"]),
                         "memory",
-                    )
-                )
-            if "smart_search" in (body or {}):
-                items.append(
-                    (
-                        "knowledge.smart_search",
-                        bool(body["smart_search"]),
-                        "knowledge",
                     )
                 )
             def _save() -> None:
