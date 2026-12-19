@@ -305,6 +305,17 @@ def _hold(site, urls):
         ki._store_page(site.index, "docs", url, _text(url.rsplit("/", 1)[-1]).strip())
 
 
+def _let_the_clock_move():
+    """Until a later time can be told from now: Windows' clock moves in steps
+    of up to 16 ms, and pages stored and asked about within one step tie (by
+    address), so "least recently asked" would not say which came first."""
+    from datetime import UTC, datetime
+
+    before = datetime.now(UTC)
+    while datetime.now(UTC) <= before:
+        pass
+
+
 @pytest.mark.asyncio
 async def test_each_refresh_asks_about_the_pages_it_asked_about_least_recently(journal, site, monkeypatch):
     from kazma_core.stores import knowledge_ingest as ki
@@ -330,6 +341,7 @@ async def test_pages_waiting_to_be_confirmed_gone_never_take_the_whole_window(jo
     missing = [SEED + f"missing-{n}" for n in range(6)]
     others = [SEED + f"other-{n}" for n in range(2)]
     _hold(site, missing + others)
+    _let_the_clock_move()
     for url in missing:
         site.store.page_gone("docs", url, 404)  # each waits for its confirming visit
     site.listed = [A]
