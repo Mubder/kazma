@@ -67,9 +67,6 @@ PAGE_SIZE = 500
 MAX_CONSECUTIVE_FAILURES = 5
 #: How a recorded decision is spelled to SonarCloud's bulk_change endpoint.
 TRANSITIONS = {"FALSE_POSITIVE": "falsepositive", "ACCEPTED": "accept"}
-#: An email address in a reason (comments are public). The vendor proxy
-#: example ``user:pass@`` is scrubbed before this runs, so it never matches.
-_EMAIL = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 _LOCAL_USER_PATH = re.compile(r"[A-Za-z]:[\\/]Users[\\/]", re.IGNORECASE)
 
 DEFAULT_DECISIONS = Path(__file__).resolve().parent / "sonar_decisions.jsonl"
@@ -224,8 +221,11 @@ def private_detail(reason: str) -> bool:
     The vendor proxy example ``user:pass@`` is allowed: it is scrubbed
     before the email scan, so the two proxy reasons that carry it can send.
     """
-    scrubbed = reason.replace("user:pass@", "")
-    return bool(_EMAIL.search(scrubbed) or _LOCAL_USER_PATH.search(reason))
+    for word in reason.replace("user:pass@", "").split():
+        name, at, host = word.partition("@")
+        if at and name and "." in host.strip(".,;:()<>"):
+            return True
+    return _LOCAL_USER_PATH.search(reason) is not None
 
 
 def _apply_succeeded(returncode: int, stdout: str) -> bool:
@@ -301,10 +301,9 @@ def run_restore(*, apply, fetch, decisions, runner, out, sonar_available=None) -
     return 1 if failures else 0
 
 
-def main(argv: list[str] | None = None, *, fetch=None, runner=None) -> int:
+def main(argv: list[str] | None = None, *, fetch=None, runner=None, decisions_path: Path = DEFAULT_DECISIONS) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--project", default=PROJECT)
-    parser.add_argument("--decisions", type=Path, default=DEFAULT_DECISIONS)
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("check", help="count open, decided and undecided issues; exit 1 unless all decided marks are in place")
     restore = sub.add_parser("restore", help="print what --apply would mark (dry run unless --apply)")
@@ -312,7 +311,7 @@ def main(argv: list[str] | None = None, *, fetch=None, runner=None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        decisions = load_decisions(args.decisions)
+        decisions = load_decisions(decisions_path)
     except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
         print(f"the decisions file cannot be read: {exc}", file=sys.stderr)
         return 2

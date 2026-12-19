@@ -104,7 +104,7 @@ def test_an_unreadable_sonarcloud_exits_2_and_reports_no_counts(world, capsys):
     def _boom():
         raise sd.SonarUnavailable("dns gone")
 
-    code = sd.main(["--decisions", str(path), "check"], fetch=_boom)
+    code = sd.main(["check"], fetch=_boom, decisions_path=path)
     captured = capsys.readouterr()
     assert code == 2
     assert "could not be read" in captured.err
@@ -372,7 +372,7 @@ def test_the_shipped_decisions_file_is_well_formed():
     sd.load_decisions(sd.DEFAULT_DECISIONS)
 
 
-def test_the_new_decisions_are_the_eleven_proposed():
+def test_the_new_decisions_are_the_eleven_approved():
     rows = [json.loads(line) for line in
             sd.DEFAULT_DECISIONS.read_text(encoding="utf-8").splitlines() if '"2026-12-19"' in line]
     assert len(rows) == 11
