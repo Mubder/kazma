@@ -241,10 +241,13 @@ def _apply_succeeded(returncode: int, stdout: str) -> bool:
 
 
 def default_apply_runner(argv: list[str]) -> tuple[int, str]:
-    """(returncode, stdout) for one ``sonar api`` call, timed out."""
+    """(returncode, stdout) for one ``sonar api`` call, timed out. Its output
+    is UTF-8 on every system; read in Windows' own code page, one character
+    it lacks loses the whole reply, and a mark that worked counts as failed."""
+    command = [shutil.which(argv[0]) or argv[0], *argv[1:]]
     try:
-        done = subprocess.run(argv, check=False, capture_output=True, text=True,
-                              timeout=60)  # noqa: S603 - fixed argv, no shell
+        done = subprocess.run(command, check=False, capture_output=True, encoding="utf-8",
+                              errors="replace", timeout=60)  # noqa: S603 - fixed argv, no shell
         return done.returncode, done.stdout or ""
     except subprocess.TimeoutExpired:
         return 124, ""

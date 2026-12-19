@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import io
 import json
+import sys
 import urllib.parse
 
 import pytest
@@ -386,3 +387,12 @@ def test_the_new_decisions_are_the_eleven_proposed():
         ("Web:S6850", "kazma-ui/kazma_ui/templates/components/guide_panel.html"),
     }
     assert all(len(r["hash"]) == 32 for r in rows)
+
+
+def test_a_reply_windows_own_code_page_cannot_read_is_read_whole():
+    """``sonar`` marks an error with U+274C, whose bytes Windows' cp1252 cannot read."""
+    script = "import sys; sys.stdout.buffer.write(b'\\xe2\\x9d\\x8c refused'); sys.exit(1)"
+    code, out = sd.default_apply_runner([sys.executable, "-c", script])
+    assert code == 1
+    assert "refused" in out
+    assert not sd._apply_succeeded(code, out)
