@@ -112,10 +112,26 @@ def test_destination_ownership_requires_a_move_even_for_the_same_file(pg_store, 
         return
     assert _files(root) == made and journal.exists()
     assert any("by hand" in note for note in failed.value.__notes__)
+    assert journal.name in str(failed.value) and next(iter(made)) in str(failed.value)
     # Clearing staging during undo must never turn intent into proof on retry.
     with pytest.raises(RuntimeError, match="recover by hand"):
         _restore(source, root, lambda *a, **k: pytest.fail("restored over a rival link"))
     assert _files(root) == made and journal.exists()
+
+
+def test_manual_recovery_lists_every_destination(tmp_path):
+    names = [f"files/{n}/edited.json" for n in range(8)]
+    claim = backup_pg._Claim("stand-in", tmp_path)
+    for name in names:
+        (tmp_path / name).parent.mkdir(parents=True)
+        (tmp_path / name).write_bytes(b"another writer")
+    (tmp_path / "files" / "empty").mkdir()
+    record = {"files": dict.fromkeys(names), "published": ["files"]}
+    result = backup_pg._undo_files(claim, record)
+    assert all(name in result for name in names)
+    folders = [result.index(f"files/{n} (holds") for n in range(8)]
+    assert folders == sorted(folders)
+    assert backup_pg._undo_files(claim, record) == result
 
 
 _CHILD = """

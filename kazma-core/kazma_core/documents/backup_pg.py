@@ -1204,7 +1204,16 @@ def _undo_failed(claim: _Claim, record: dict[str, Any], error: BaseException | N
     caller (the undo never raises over it)."""
     outcome = _undo(claim, record)
     if error is not None:
-        error.add_note(f"the failed document restore's undo: {outcome}")
+        detail = f"the failed document restore's undo: {outcome}"
+        if not outcome.clean:
+            detail += f". See {claim.journal.path.name} and recover by hand"
+        error.add_note(detail)
+        # Operator reports often display only str(exc). Preserve the original
+        # exception type, traceback and OS error number for programmatic callers.
+        if isinstance(error, OSError) and error.strerror is not None:
+            error.strerror = f"{error.strerror}. {detail}"
+        elif isinstance(error, Exception):
+            error.args = (f"{error}. {detail}",)
     if outcome.clean:
         claim.journal.remove()
         logger.warning("[documents.backup_pg] the restore failed; everything it made was taken out of its "
@@ -1375,7 +1384,9 @@ def _undo_files(claim: _Claim, record: dict[str, Any]) -> str:
     # not name (made by the store it checked them with): only empty ones go.
     for name in moved:
         folders.update(_folders_in(root / str(name)))
-    for folder in sorted(folders, key=lambda p: len(p.parts), reverse=True):
+    # The first cleanup may remove empty siblings. Keep the remaining
+    # inventory stable across retries even when the set changes size.
+    for folder in sorted(folders, key=lambda p: (-len(p.parts), p.as_posix())):
         try:
             folder.rmdir()  # only when empty: what someone else put there stays
         except FileNotFoundError:
@@ -1388,7 +1399,7 @@ def _undo_files(claim: _Claim, record: dict[str, Any]) -> str:
             root.rmdir()
         except OSError:
             kept.append(f"{root.name} (made by this restore, holds what it did not write)")
-    return "clean" if not kept else "kept " + ", ".join(kept[:5])
+    return "clean" if not kept else "kept " + ", ".join(kept)
 
 
 def _restored_ready_mismatch(
