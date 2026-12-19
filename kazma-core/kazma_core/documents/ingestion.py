@@ -55,9 +55,18 @@ from kazma_core.db.pg_helpers import store_errors
 from kazma_core.spaces.identity import AskerLeft, IdentityUnavailable, may_act_here
 from kazma_core.spaces.row_work import SpaceErasing, install_loops, install_statements, resolve_act_of, statements_of, work_of
 from kazma_core.spaces.scope import NoSpaceBound, spaces_enforced
+from kazma_core.stores.knowledge import DocumentHeld
 
 from . import live_scratch, ocr_progress, telemetry
-from .admission import IntakeAdmissionStore, current_owner, holding, is_live, lease_lapsed, owner_state
+from .admission import (
+    IntakeAdmissionStore,
+    current_owner,
+    holding,
+    is_live,
+    lease_lapsed,
+    owner_state,
+    provably_over,
+)
 from .audit import DocumentAuditStore
 from .capacity import CapacityError, DocumentCapacityGuard
 from .config import DocumentConfig, get_document_rollout
@@ -74,6 +83,7 @@ from .jobs_pg import (
     document_storage_readiness,
     resolve_job_repository,
 )
+from .indexer import knowledge_chunk_id
 from .knowledge import DocumentKnowledgeAdapter
 from .models import (
     ArtifactId,
@@ -86,7 +96,7 @@ from .models import (
     new_version_id,
 )
 from .policy import DocumentPolicy, policy_operation
-from .repository import DocumentAccessError, DocumentRepository
+from .repository import DocumentAccessError, DocumentRepository, IndexRecord
 from .retention import DocumentGarbageCollector
 from .service import DocumentService
 from .sniff import SniffResult
@@ -405,17 +415,24 @@ class DocumentIngestionService:
             logger.warning("[documents.ingestion] index reconcile failed (%s)", type(exc).__name__)
             return
         drift = report.get("extra") or report.get("orphaned")
-        if report.get("reindexed") or report.get("failed") or report.get("library_missing") or drift:
+        if (report.get("reindexed") or report.get("failed") or report.get("library_missing")
+                or report.get("taken_out") or report.get("mismatched") or report.get("conflict")
+                or report.get("withdrawn") or drift):
             # Searchable chunks the documents store does not record (a
             # restored knowledge store) are a WARNING and an ops alert
-            # (KB-E09): this used to log nothing for them.
+            # (KB-E09): this used to log nothing for them. So is a record
+            # kept with its text withheld (``conflict``): it waits for a
+            # person to index or take out the document.
             logger.log(
-                logging.WARNING if report.get("failed") or drift else logging.INFO,
+                logging.WARNING if report.get("failed") or report.get("conflict") or drift else logging.INFO,
                 "[documents.ingestion] index reconcile: reindexed=%d failed=%d "
-                "library_missing=%d stale_version=%d unavailable=%d extra=%d orphaned=%d pruned=%d",
+                "library_missing=%d stale_version=%d unavailable=%d extra=%d orphaned=%d pruned=%d "
+                "taken_out=%d mismatched=%d conflict=%d withdrawn=%d",
                 len(report["reindexed"]), len(report["failed"]), len(report["library_missing"]),
                 len(report["stale_version"]), len(report["unavailable"]),
                 len(report["extra"]), len(report["orphaned"]), len(report["pruned"]),
+                len(report["taken_out"]), len(report["mismatched"]), len(report["conflict"]),
+                len(report["withdrawn"]),
             )
         if drift:
             try:
@@ -447,19 +464,36 @@ class DocumentIngestionService:
         active and indexed say a version must be searchable in a library.
         A version the library does not hold is re-published from its own
         manifest, as the document's owner, through the normal publication
-        path (``index_document_ir``). Each one is re-checked under the
-        document's publication lock first, so an unindex or a delete that
-        ran meanwhile is never undone. Nothing is invented: a library that
+        path (``index_document_ir``). The reads below only pick the
+        documents to look at: each one is decided, and acted on, inside the
+        document's hold (``DocumentKnowledgeAdapter.holding``, across
+        processes) from what both stores hold then (:func:`_index_repair`),
+        so an unindex, a delete or a publication that ran meanwhile is
+        never undone (the ninth re-check). Nothing is invented: a library that
         does not exist here is reported (``library_missing``), and so is a
         version that is no longer the document's current one
-        (``stale_version``) or whose manifest is gone (``unavailable``).
+        (``stale_version``) or whose manifest is gone (``unavailable``). A
+        version the library holds nothing searchable of, whose latest unindex
+        there came after the publication the record names (``taken_out``:
+        the unindex's Documents mark failed, or the Documents store was
+        restored from an older copy) has its mark finished instead of its
+        text published again; one whose record came after (an older library
+        restored) is published again. Both stores keep each publication's
+        and unindex's place in the document's order; where it cannot be told
+        (a record and tombstones from before there was one), the record is
+        kept, its text withheld, and reported (``conflict``). A version the
+        library holds under other chunks or another publication than the
+        record names is published again (``mismatched``), which records what
+        the library holds.
 
         The other direction is reported: ``extra`` -- a live document the
         store records as not indexed in that library -- and ``orphaned`` --
         a document this store does not have, or has deleted. A document the
         store records as DELETED is unindexed at once (``apply``; KB-E09: a
-        tombstone is the store's own word); the rest are removed only with
-        ``prune`` and stay searchable until then.
+        tombstone is the store's own word), and so is one this store took out
+        of the library after the publication the library holds
+        (``withdrawn``: an older library restored); the rest are removed
+        only with ``prune`` and stay searchable until then.
 
         ``apply=False`` reports what would be done and changes nothing;
         ``tenant_id`` limits both sides to one tenant.
@@ -469,13 +503,17 @@ class DocumentIngestionService:
             "ok": adapter is not None, "applied": bool(apply), "checked": 0,
             "reindexed": [], "needs_reindex": [], "failed": [], "library_missing": [],
             "stale_version": [], "unavailable": [], "extra": [], "orphaned": [], "pruned": [],
-            "stopped": False,
+            "taken_out": [], "mismatched": [], "conflict": [], "withdrawn": [], "stopped": False,
         }
         if adapter is None:
             report["reason"] = "knowledge_unavailable"
             return report
         wanted = self.repository.active_index_entries()
         held = adapter.store.document_index_entries()
+        recorded_chunks = self.repository.active_index_chunk_ids()
+        held_chunks = adapter.store.document_index_chunk_ids()
+        recorded_named = self.repository.active_index_publications()
+        held_named = adapter.store.document_index_publications()
         if tenant_id is not None:
             only = _clean(tenant_id, "tenant_id")
             wanted = [item for item in wanted if item[0] == only]
@@ -489,7 +527,9 @@ class DocumentIngestionService:
 
         rows = _Pass(self._said_failures, "documents put back in the Knowledge index")
         for tenant, library, document, version in wanted:
-            if (tenant, library, document, version) in held:
+            key = (tenant, library, document, version)
+            if (key in held and _same_chunks(key, recorded_chunks, held_chunks)
+                    and _same_publications(key, recorded_named, held_named)):
                 continue
             if stop is not None and stop.is_set():
                 report["stopped"] = True
@@ -525,24 +565,59 @@ class DocumentIngestionService:
     def _put_back_in_the_index(self, adapter: DocumentKnowledgeAdapter, item: dict[str, str],
                                report: dict[str, Any], *, apply: bool) -> None:
         """One entry of :meth:`reconcile_index` the store records as
-        searchable and the library does not hold; what came of it goes in
-        *report*."""
+        searchable and the library does not hold as recorded; what came of
+        it goes in *report*. Decided and acted on inside the document's hold
+        (``DocumentKnowledgeAdapter.holding``, across processes), from the
+        record and the library's rows read inside it (:func:`_index_repair`):
+        a peer that removed, replaced, made again or published the document
+        meanwhile changed what is read here, and nothing is acted on from
+        the reads that picked the entry."""
         tenant, library, version = item["tenant_id"], item["library_id"], item["version_id"]
         doc_id = DocumentId(item["document_id"])
-        with statements_of(tenant), adapter.publication_lock(tenant, doc_id):
-            still = self.repository.list_document_chunks(
-                tenant_id=tenant, library_id=library, document_id=doc_id,
-                version_id=VersionId(version),
-            )
-            if not still:
-                return  # unindexed or deleted while this ran
-            if adapter.store.get_library_for_tenant(library, tenant) is None:
+        audited: Any = None
+        # Whose work a publication again would be: resolved before the hold,
+        # which reads no other store (a checkout of a held space is refused
+        # once Spaces' second lock is armed); checked again inside it.
+        with statements_of(tenant):
+            known = self.repository.get_document(tenant_id=tenant, document_id=doc_id)
+        if known is None:
+            report["unavailable"].append({**item, "reason": "document_missing"})
+            return
+        with statements_of(tenant), work_of(tenant, known.owner_id), adapter.holding(tenant, doc_id):
+            still = self.repository.list_document_chunks(tenant_id=tenant, library_id=library, document_id=doc_id)
+            if {str(row.version_id) for row in still} != {version}:
+                return  # unindexed, deleted or recorded anew while this ran: the next pass decides
+            held = adapter.store.document_state(tenant_id=tenant, library_id=library, document_id=str(doc_id))
+            if held.generation is None:
                 report["library_missing"].append(item)
                 return
+            decision = _index_repair(library, still, held)
+            if decision == "agree":
+                return  # made whole while this ran
+            if decision == "conflict":
+                # Taken out by an unindex whose order against the record
+                # cannot be told (both from before there was one): kept,
+                # its text withheld, said.
+                report["conflict"].append({**item, "reason": "removal_order_unknown"})
+                return
+            if decision == "finish_unindex":
+                # The library's latest unindex of the document came after
+                # the publication this record names: the removal stands,
+                # its mark of this record is finished -- never the removed
+                # text published again.
+                report["taken_out"].append(item)
+                if apply:
+                    adapter.finish_unindex(tenant_id=tenant, library_id=library, document_id=doc_id,
+                                           sequence=held.withdrawn)
+                return
+            if held.searchable:
+                report["mismatched"].append(item)
             record = self.repository.get_document(tenant_id=tenant, document_id=doc_id)
             if record is None:
                 report["unavailable"].append({**item, "reason": "document_missing"})
                 return
+            if record.owner_id != known.owner_id:
+                return  # given to another owner while this ran: the next pass decides as theirs
             if str(record.current_version_id) != version:
                 report["stale_version"].append(
                     {**item, "current_version_id": str(record.current_version_id)}
@@ -557,57 +632,83 @@ class DocumentIngestionService:
             report["needs_reindex"].append(item)
             if not apply:
                 return
-            # The publication is the document's own, in its own space:
-            # Knowledge refuses a page of a library of another (S1-13).
-            with work_of(tenant, record.owner_id):
-                result = adapter.index_document_ir(
-                    DocumentIR.from_dict(manifest["ir"]),
-                    tenant_id=tenant, actor_id=record.owner_id, library_id=library,
-                )
-                if not result.ok:
-                    report["failed"].append({**item, "code": result.code})
-                    return
-                report["reindexed"].append(item)
-                self.audit.record(
-                    tenant_id=tenant, event_type="index", action="reconcile",
-                    outcome="success", actor_id=record.owner_id, document_id=doc_id,
-                    version_id=record.current_version_id, detail={"library_id": library},
-                )
+            # The publication is the document's own, in its own space
+            # (Knowledge refuses a page of a library of another, S1-13), as
+            # its owner's work; inside this hold (joined): what was decided
+            # above still holds. Pass that same record so rewriting the
+            # text cannot turn the repair into a newer user decision.
+            result = adapter.index_document_ir(
+                DocumentIR.from_dict(manifest["ir"]),
+                tenant_id=tenant, actor_id=record.owner_id, library_id=library,
+                repair=IndexRecord.of_rows(
+                    (row.version_id, row.id, row.publication, row.index_sequence) for row in still
+                ),
+            )
+            if not result.ok:
+                report["failed"].append({**item, "code": result.code})
+                return
+            audited = record
+        if audited is None:
+            return
+        # The record and its audit must succeed before reporting success.
+        with work_of(tenant, audited.owner_id):
+            self.audit.record(
+                tenant_id=tenant, event_type="index", action="reconcile",
+                outcome="success", actor_id=audited.owner_id, document_id=doc_id,
+                version_id=audited.current_version_id, detail={"library_id": library},
+            )
+        report["reindexed"].append(item)
 
     def _settle_unrecorded(self, adapter: DocumentKnowledgeAdapter, item: dict[str, str],
                            report: dict[str, Any], *, apply: bool, prune: bool) -> None:
         """One entry a library holds and the store does not record as
-        searchable: reported, and removed as :meth:`reconcile_index` says."""
+        searchable: reported, and removed as :meth:`reconcile_index` says --
+        decided inside the document's hold from what both stores hold then."""
         tenant, library, document = item["tenant_id"], item["library_id"], item["document_id"]
         try:
             found: DocumentId | None = DocumentId(document)
         except ValueError:
             found = None
-        with statements_of(tenant):
-            record = (
-                self.repository.get_document(tenant_id=tenant, document_id=found, include_deleted=True)
-                if found is not None else None
-            )
-        kind = "extra" if record is not None and record.deleted_at is None else "orphaned"
-        report[kind].append(item)
-        # A document this store records as DELETED is unindexed whatever
-        # ``prune`` says (Knowledge audit KB-E09): the tombstone is the
-        # store's own word, not an inference. A restored older
-        # knowledge store otherwise made deleted documents searchable
-        # again, with no log line. One the store does not know at all
-        # stays a report until ``prune``.
-        deleted = record is not None and record.deleted_at is not None
-        if not (apply and (prune or deleted)):
+        if found is None:  # no Documents record can name it: the library's alone
+            with work_of(tenant), adapter.publication_lock(tenant, document):
+                held = adapter.store.document_state(tenant_id=tenant, library_id=library, document_id=document)
+                if item["version_id"] not in held.versions:
+                    return
+                report["orphaned"].append(item)
+                if not (apply and prune):
+                    return
+                adapter.index.unindex_document(tenant_id=tenant, library_id=library, document_id=document,
+                                               generation=held.generation)
+            report["pruned"].append(item)
             return
-        with work_of(tenant), adapter.publication_lock(tenant, document):
-            if found is not None and library in self.repository.list_indexed_libraries(
-                tenant_id=tenant, document_id=found
-            ):
+        with work_of(tenant), adapter.holding(tenant, found):
+            if library in self.repository.list_indexed_libraries(tenant_id=tenant, document_id=found):
                 return  # indexed meanwhile
-            adapter.index.unindex_document(
-                tenant_id=tenant, library_id=library, document_id=document
-            )
-        report["pruned"].append(item)
+            held = adapter.store.document_state(tenant_id=tenant, library_id=library, document_id=document)
+            if item["version_id"] not in held.versions:
+                return  # removed or replaced since the scan
+            # A tombstone is an explicit removal even without prune. An
+            # unknown document stays report-only unless prune was requested.
+            record = self.repository.get_document(tenant_id=tenant, document_id=found, include_deleted=True)
+            deleted = record is not None and record.deleted_at is not None
+            report["extra" if record is not None and not deleted else "orphaned"].append(item)
+            if not apply:
+                return
+            withdrawn = self.repository.withdrawn_index_sequence(
+                tenant_id=tenant, library_id=library, document_id=found)
+            later = _withdrawn_later(withdrawn, held)
+            if not (prune or deleted or later):
+                return
+            # Completing a recorded withdrawal preserves its place, even
+            # when prune would also have taken this text out.
+            sequence = withdrawn if later else self.repository.next_index_sequence(
+                tenant_id=tenant, document_id=found, floor=held.top)
+            taken: list[str] = []
+            adapter.index.unindex_document(tenant_id=tenant, library_id=library, document_id=document,
+                                           generation=held.generation, sequence=sequence, later=taken)
+            adapter.when_free(lambda: adapter.index.retire_vectors(library, taken, f"unindexed document {document}"),
+                              cleanup=True)
+        report["withdrawn" if later and not (prune or deleted) else "pruned"].append(item)
 
     async def stop_workers(self) -> None:
         """Stop the worker pool, awaiting in-flight stages (idempotent)."""
@@ -667,6 +768,8 @@ class DocumentIngestionService:
         )
         if reservation is None:
             return False
+        if is_live(str(reservation.get("token") or "")):
+            return True  # code in this process works on it, whatever its record reads
         state = owner_state(str(reservation.get("owner") or ""))
         if state in {"self", "alive"}:
             return True
@@ -1189,12 +1292,12 @@ class DocumentIngestionService:
                 return recovered  # stopping: the next start or sweep takes the rest
             owner = str(row.get("owner") or "")
             token = str(row["token"])
-            state = owner_state(owner)
-            if state == "dead" or (state == "self" and not is_live(token)):
-                # A "self" owner no code here works on was left by a service of
-                # this process that stopped: no one will finish it (2026-11-08).
+            held = is_live(token)  # code here works on it: never taken back, whatever its record reads
+            if provably_over(owner, held=held):
+                # Its process is gone, or it is this one and no code here works
+                # on it: a service of this process that stopped left it (2026-11-08).
                 expected_heartbeat = None
-            elif state != "self" and lease_lapsed(row, now):
+            elif not held and lease_lapsed(row, now):
                 expected_heartbeat = float(row["heartbeat_epoch"])
             else:
                 continue
@@ -2081,7 +2184,11 @@ class DocumentIngestionService:
         actor_id: str,
         document_id: DocumentId | str,
         library_id: str,
+        library_generation: str | None = None,
     ) -> dict[str, Any]:
+        """Take a document out of a library. *library_generation*: the
+        library a Knowledge delete read; a library made again under the id
+        since is not touched (``library_not_found``; recheck 3, X1)."""
         self._require_writes_enabled()
         tenant = _clean(tenant_id, "tenant_id")
         actor = _clean(actor_id, "actor_id")
@@ -2092,6 +2199,7 @@ class DocumentIngestionService:
             actor_id=actor,
             library_id=lib,
             document_id=doc_id,
+            library_generation=library_generation,
         )
         payload = self._result_payload(result)
         self.audit.record(
@@ -2104,6 +2212,16 @@ class DocumentIngestionService:
             detail={"library_id": lib},
         )
         return payload
+
+    def indexed_document_ids(self, *, tenant_id: str, library_id: str) -> tuple[str, ...]:
+        """The documents this store records as searchable in a library of
+        *tenant_id* -- what a Knowledge library delete must still finish
+        besides what the library holds searchable (an unindex whose mark of
+        the record failed). Read in that space."""
+        tenant = _clean(tenant_id, "tenant_id")
+        with statements_of(tenant):
+            return self.repository.indexed_document_ids(tenant_id=tenant,
+                                                        library_id=_clean(library_id, "library_id"))
 
     async def search_library(
         self, *, tenant_id: str, library_id: str, query: str, top_k: int = 5,
@@ -3628,6 +3746,99 @@ def _row_errors() -> tuple[type[BaseException], ...]:
 
 #: How many rows in a row may fail the way a whole store fails.
 _SAME_IN_A_ROW = 3
+
+
+def _same_chunks(key: tuple[str, str, str, str], recorded: Mapping[tuple[str, str, str, str], frozenset[str]],
+                 held: Mapping[tuple[str, str, str, str], frozenset[str]]) -> bool:
+    """Whether the library holds the version under exactly the chunks the
+    store records for it (in the library's ids); an entry either side does
+    not list has nothing to compare."""
+    if key not in recorded or key not in held:
+        return True
+    return {knowledge_chunk_id(key[1], chunk) for chunk in recorded[key]} == held[key]
+
+
+def _same_publications(key: tuple[str, str, str, str], recorded: Mapping[tuple[str, str, str, str], frozenset[str]],
+                       held: Mapping[tuple[str, str, str, str], frozenset[str]]) -> bool:
+    """Whether the library holds the version under the publication the
+    store's record names (the ninth re-check: the same chunk ids under
+    another publication read as agreement); an entry either side does not
+    list has nothing to compare."""
+    if key not in recorded or key not in held:
+        return True
+    return recorded[key] == held[key]
+
+
+def _named(rows: Iterable[Any]) -> str:
+    """The publication a record's rows name: one, or none known ('')."""
+    named = {str(getattr(row, "publication", "") or "") for row in rows}
+    return named.pop() if len(named) == 1 else ""
+
+
+def _ordered(rows: Iterable[Any]) -> int:
+    """The place in the document's order a record's rows hold: one, or none known (0)."""
+    order = {int(getattr(row, "index_sequence", 0) or 0) for row in rows}
+    return order.pop() if len(order) == 1 else 0
+
+
+def _index_repair(library: str, recorded: Iterable[Any], held: DocumentHeld) -> str:
+    """What the index reconcile does for a document the Documents store
+    records as searchable in *library* (*recorded*: its active rows), by
+    what the library holds for it (*held*,
+    ``KnowledgeStore.document_state``) -- both read inside the document's
+    hold, so the answer is about what holds now:
+
+    - ``"agree"``: the library holds the recorded chunks searchable under
+      the publication the record names. Nothing to do.
+    - ``"republish"``: the record's version is published again. Either both
+      stores say it is searchable (the library under other chunks, another
+      publication or another version -- the publication then records what
+      the library holds), or the library holds nothing searchable and the
+      record came after the library's latest unindex of the document (an
+      older library restored; tombstones from before there was an order;
+      an undone publication, which is no unindex).
+    - ``"finish_unindex"``: the library holds nothing searchable and its
+      latest unindex came after the record's publication -- a mark that
+      failed, or an older Documents store restored (the ninth re-check: a
+      newer successful removal came back). The removal stands.
+    - ``"conflict"``: nothing searchable, and which came last cannot be told
+      (a record and tombstones from before there was an order, the
+      tombstones not of the record's publication; or the same order on
+      both). Never published again: the record is kept, its text withheld,
+      and said.
+    """
+    rows = list(recorded)
+    ids = frozenset(knowledge_chunk_id(library, str(row.id)) for row in rows)
+    named = _named(rows)
+    order = _ordered(rows)
+    if held.searchable:
+        if held.searchable == ids and held.publications == {named}:
+            return "agree"
+        return "republish"
+    if held.withdrawn and order:
+        if held.withdrawn > order:
+            return "finish_unindex"
+        return "republish" if held.withdrawn < order else "conflict"
+    if order:
+        # No unindex since there has been an order, which this record has:
+        # every tombstone the library holds is older than it, or an undo's.
+        return "republish"
+    if held.withdrawn:
+        # A record from before there was an order; the unindex, after.
+        return "finish_unindex"
+    if not held.tombstones:
+        return "republish"  # never held: an older library restored, or a delete that stopped part way
+    if named and any(publication == named for _version, publication in held.tombstones):
+        return "finish_unindex"  # tombstones of the very publication the record names
+    return "conflict"
+
+
+def _withdrawn_later(withdrawn: int, held: DocumentHeld) -> bool:
+    """Whether the Documents store's latest unindex of a document from a
+    library (*withdrawn*) came after every publication the library holds
+    searchable for it (*held*): an older library restored brought back
+    text this store had taken out, which goes again."""
+    return withdrawn > 0 and withdrawn > max(held.sequences, default=0)
 
 
 class _Pass:

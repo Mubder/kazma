@@ -135,6 +135,7 @@ def test_crawl_reports_the_journals_outcome(kb, monkeypatch, outcome, said):
     assert kb.replies[0].startswith("🚀 Started the crawl of `https://docs.example.test/`")
     assert kb.replies[-1].startswith(said), kb.replies
     assert kb.store.library_exists("docs")
+    assert kb.store.crawl_page_limit("docs") == 5
 
 
 def test_crawl_refuses_a_script_url_and_creates_nothing(kb):
@@ -145,7 +146,12 @@ def test_crawl_refuses_a_script_url_and_creates_nothing(kb):
 def test_refresh_recrawls_from_the_seed(kb, monkeypatch):
     _publish(kb.store, "docs", "# A\n\nAlpha text.\n")
     _fake_crawl(monkeypatch, outcome="completed")
+    from kazma_core.web_acquire import crawl_jobs
+
+    kb.store.set_crawl_page_limit("docs", 17)
     assert _say("/kb refresh docs")
+    job_id = crawl_jobs.inspect_jobs()[0]["job_id"]
+    assert crawl_jobs.inspect_jobs(job_id)["policy"]["max_pages"] == 17
     assert kb.replies[0].startswith("🚀 Started the refresh of `https://docs.example.test/`")
     assert kb.replies[-1].startswith("✅ The refresh of `docs` finished")
 

@@ -60,6 +60,37 @@ class _Store:
         self.seen("store.get_library")
         return self.libs.get(lib_id)
 
+    # Which library of this id exists now (its created_at), as the real store
+    # answers before a delete records what it owes.
+    def library_generation(self, lib_id):
+        self.seen("store.library_generation")
+        lib = self.libs.get(lib_id)
+        return None if lib is None else str(lib.get("created_at") or "made")
+
+    # What a delete owes and has finished, as the real store records it.
+    def owe_removal(self, lib_id, copy, generation):
+        self.seen("store.owe_removal")
+        self.__dict__.setdefault("owed", {})[(lib_id, copy)] = generation
+
+    def removal_done(self, lib_id, copy, generation):
+        self.seen("store.removal_done")
+        if self.__dict__.setdefault("owed", {}).get((lib_id, copy)) == generation:
+            self.owed.pop((lib_id, copy))
+
+    # The copies lock and which library holds the id while it is held.
+    def copies(self, lib_id):
+        from contextlib import nullcontext
+
+        from kazma_core.stores.knowledge import CopiesHeld
+
+        self.seen("store.copies")
+        return nullcontext(CopiesHeld(self, lib_id, self.library_generation(lib_id)))
+
+    def removals_owed(self, lib_id=None):
+        self.seen("store.removals_owed")
+        return [{"library_id": k[0], "copy": k[1]} for k in self.__dict__.get("owed", {})
+                if lib_id is None or k[0] == lib_id]
+
     # How the store names a library in the caller's space (Spaces S1-13), as
     # an install that does not enforce Spaces answers: the slug, and the id.
     def library_id_for(self, raw):
@@ -113,7 +144,13 @@ class _Store:
         self.seen("store.library_exists")
         return lib_id in self.libs
 
-    def library_document_ids(self, lib_id):
+    def closed_to_documents(self, lib_id, generation):
+        from contextlib import nullcontext
+
+        self.seen("store.closed_to_documents")
+        return nullcontext()
+
+    def library_document_ids(self, lib_id, *, generation=None, taken_out=False):
         self.seen("store.library_document_ids")
         return []
 
@@ -123,6 +160,14 @@ class _Store:
     def crawl_scope(self, lib_id):
         self.seen("store.crawl_scope")
         return (self.libs.get(lib_id) or {}).get("crawl_scope", "")
+
+    def crawl_page_limit(self, lib_id):
+        self.seen("store.crawl_page_limit")
+        return self.libs[lib_id].get("crawl_page_limit")
+
+    def set_crawl_page_limit(self, lib_id, limit):
+        self.seen("store.set_crawl_page_limit")
+        self.libs[lib_id]["crawl_page_limit"] = limit
 
     def set_crawl_scope(self, lib_id, scope):
         self.seen("store.set_crawl_scope")
@@ -141,7 +186,7 @@ class _Index:
         return {"library_id": lib_id, "vector_available": True, "state": "rebuilding",
                 "sqlite_chunks": 2, "vector_chunks": 1}
 
-    def delete_library(self, lib_id):
+    def delete_library(self, lib_id, *, generation=None):
         self.store.seen("index.delete_library")
         return self.store.libs.pop(lib_id, None) is not None
 

@@ -341,16 +341,67 @@ citations. In the `container` profile there is no Docling tier.
   retry can finish it; a deleted document is never still searchable. While
   the Knowledge Library is unavailable, a document the store records as
   indexed is not deleted either (`document_unindex_failed`, "nothing was
-  deleted"); try again once it is back. The delete holds the document's
-  publication lock throughout, so an index published meanwhile cannot survive
-  it.
+  deleted"); try again once it is back. The delete holds the document
+  throughout (its hold, below), so an index published meanwhile, by any Kazma
+  process, cannot survive it.
+- **One owner per document, across processes.** Every decision that changes
+  what the Documents store or a library says about a document -- a
+  publication and its record, the undo of a failed one, an unindex and its
+  mark, each repair of the reconcile, a delete -- is made inside the
+  document's hold (`DocumentRepository.holding_document_index`: the
+  Documents store's write lock on SQLite, the document's advisory lock on
+  Postgres), from what both stores hold at that moment. Another process's
+  step on the same document waits for it (up to 30 seconds on SQLite). The
+  meaning vectors are written after the hold. Each publication and unindex
+  also takes the next place in the document's order, which both stores keep
+  (`index_sequence` on `documents`, `document_chunks` and `knowledge_chunks`,
+  with each library's latest unindex in `withdrawn_sequence`): a restore of
+  either store from an older copy is decided by it.
 - **The index is reconciled at every worker start**
   (`DocumentIngestionService.reconcile_index`): each version the store records
-  as indexed but no library holds is re-published from its own manifest, under
-  the document's publication lock, so a concurrent unindex is never undone. A
-  missing library, a superseded version or a missing manifest is reported,
-  not invented. This is what brings the libraries back after a restore of the
-  document store alone.
+  as indexed but no library holds is re-published from its own manifest. Each
+  one is decided inside the document's hold from what both stores hold then
+  (`ingestion._index_repair`), so a concurrent unindex, delete or publication
+  of any process is never undone. A missing library, a superseded version or
+  a missing manifest is reported, not invented. This is what brings the
+  libraries back after a restore of the document store alone. Every record
+  names the publication the library holds its chunks under
+  (`document_chunks.publication`) and its place in the document's order. A
+  version the library holds nothing searchable of, whose latest unindex there
+  came after the recorded publication -- the unindex's mark of the record
+  failed, or an older copy of the document store was restored -- is reported
+  as `taken_out` and its mark finished, never published again. One whose
+  record came after the library's latest unindex (an older copy of the library
+  restored) is published again. A record and tombstones from before there was
+  an order, the tombstones not of the record's publication, cannot be ordered:
+  the record is kept, its text withheld, and reported as `conflict` until
+  someone indexes or removes the document. A version the library holds under
+  other chunks or another publication than the recorded ones is reported as
+  `mismatched` and published again, which records what the library holds. A
+  document the library holds searchable that the store took out of it later
+  (an older copy of the library restored) is taken out again (`withdrawn`).
+- **A publication whose record fails is undone only where it is still the
+  library's.** The undo decides while the document's record is held, from the
+  chunks the store records there and the publication they name: a record of
+  this very publication stands; the chunks put back are exactly the recorded
+  ones, under the recorded publication and its order -- never a version still being added,
+  never other chunks of the same version; with nothing recorded the document
+  leaves the library. Knowledge acts only while the library is the one
+  published into and every searchable row carries that publication's token,
+  so an unindex, a library made again or a newer publication meanwhile is
+  never undone. A publication that wrote nothing (the version was held
+  already) undoes nothing, and its record names the publication the library
+  holds; a record is written only while the library holds every chunk under
+  that very publication.
+- **A library delete finishes every record before it removes anything.**
+  Besides the documents the library holds searchable, each delete finishes
+  every document the store still records as searchable in the library (one
+  whose unindex took the chunks out and failed to mark the record), whenever
+  the library holds or held a document. A delete that stopped part way and is
+  retried, before or after a restart, says it is complete only once nothing is
+  recorded there, so a library made again under the same name gets none of the
+  old text. When the store cannot say what it still records, the delete stops
+  and removes nothing.
 
 ### Generation & conversion
 

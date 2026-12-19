@@ -24,6 +24,10 @@ dependencies = [
     # packages meet this build's minimums (kazma_core.install_requirements).
     "packaging>=26.4",
     "httpx>=0.29.0",
+    # A cited address's host in its DNS form by UTS #46 non-transitional
+    # processing (research_citations.page_identity): the stdlib codec is
+    # IDNA 2003 and made faß.example fass.example. Transitive via httpx.
+    "idna>=3.7",
     # The default text-to-speech provider (voice.tts_provider = edgetts). 7.3.1
     # speaks the protocol Microsoft serves now: 7.2.8 is refused (FA-248).
     "edge-tts>=7.4.2",

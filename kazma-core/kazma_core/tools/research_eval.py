@@ -22,7 +22,6 @@ __all__ = [
     "GOLDEN_TOPICS",
     "RubricScore",
     "score_report_markdown",
-    "score_report_file",
     "evaluate_report_path",
 ]
 
@@ -56,7 +55,6 @@ GOLDEN_TOPICS: list[dict[str, str]] = [
 ]
 
 
-_URL = re.compile(r"https?://[^\s\)\]\>\"']+")
 # From the start of a path-character run, committed to its first "research/":
 # a later one ends in the same run, so it cites a file only when the first
 # does. Tried from every "research/" of a run, the old pattern read the rest
@@ -68,26 +66,70 @@ _SUBSTANTIVE_CHARS = 120
 
 def _split_sources(text: str) -> tuple[str, str]:
     """``(body, sources section)``: the body is everything before the last
-    ``## Sources`` heading (in either language), the section what follows."""
-    found = list(re.finditer(r"^##\s+(sources|\u0627\u0644\u0645\u0635\u0627\u062f\u0631)\b.*$",
-                             text, re.I | re.M))
-    if not found:
-        return text, ""
-    cut = found[-1]
-    return text[: cut.start()], text[cut.end():]
+    ``## Sources`` heading (in either language), the section that heading's
+    own lines -- up to the next section, never the claims or the pipeline log
+    after it, whose discovery and failure lines named pages never read
+    (``research_citations.split_sources``)."""
+    from kazma_core.tools.research_citations import split_sources
+
+    body, section, _rest = split_sources(text)
+    return body, section
+
+
+#: A line that begins with a bold label (``**Heat:** ...``): the label, and
+#: what follows it on the line (its leading spaces are stripped by the reader).
+_LABEL_LINE = re.compile(r"^\*\*([^*\n]{1,40}):\*\*(.*)")
+
+
+def _report_fields() -> frozenset[str]:
+    """The labels of the fields the synthesis writes in its header, in every
+    language a report is written in (``research_synthesize.REPORT_WORDS``):
+    the question, the sources loaded, the sources shortened."""
+    from kazma_core.tools.research_synthesize import REPORT_WORDS
+
+    return frozenset(words[key].casefold() for words in REPORT_WORDS.values()
+                     for key in ("question", "loaded", "shortened"))
 
 
 def _paragraphs(body: str) -> list[str]:
-    """The body's paragraphs of prose: no heading, code, table or short line."""
+    """The body's paragraphs of prose: no heading, code, table or short line,
+    and none of the report's own header fields.
+
+    A field is the synthesis's own (``**Question:** ...``), above the first
+    section: a line that only begins with a bold label is analysis, its
+    label's prose kept. Every such line was dropped as a field, so an
+    analysis written as labelled paragraphs ("**Heat:** ...", in English or
+    Arabic) had no paragraphs, no topic and no citations."""
     body = re.sub(r"```.*?```", "", body, flags=re.S)
+    fields = _report_fields()
+    in_header = True
     out: list[str] = []
     for block in re.split(r"\n\s*\n", body):
-        lines = [line for line in block.strip().splitlines()
-                 if line.strip() and not line.lstrip().startswith(("#", "|", "---"))]
-        para = " ".join(line.strip() for line in lines)
+        lines: list[str] = []
+        for raw in block.strip().splitlines():
+            line = raw.strip()
+            if line.startswith("##"):
+                in_header = False
+            if not line or line.startswith(("#", "|", "---")):
+                continue
+            label = _LABEL_LINE.match(line)
+            if label is not None:
+                if in_header and label.group(1).strip().casefold() in fields:
+                    continue  # the report's own field, never its analysis
+                line = f"{label.group(1).strip()}: {label.group(2).lstrip()}".rstrip()
+            lines.append(line)
+        para = " ".join(lines)
         if len(para) >= _SUBSTANTIVE_CHARS:
             out.append(para)
     return out
+
+
+def _without_addresses(text: str) -> str:
+    """*text* without its links and cited files: the words of the analysis,
+    never the topic a citation's address spells out."""
+    for url in _urls(text):
+        text = text.replace(url, " ")
+    return _FILE_REF.sub(" ", text)
 
 
 def _normal(text: str) -> str:
@@ -95,7 +137,27 @@ def _normal(text: str) -> str:
 
 
 def _url_key(url: str) -> str:
-    return url.rstrip(".,;:").rstrip("/").lower()
+    from kazma_core.tools.research_citations import page_identity
+
+    return page_identity(url)
+
+
+def _urls(text: str) -> list[str]:
+    from kazma_core.tools.research_citations import urls_in_text
+
+    return urls_in_text(text)
+
+
+def _has_body(text: str) -> bool:
+    """Whether the report has the analysis its outline asks for: one of its
+    sections, in English or Arabic (an Arabic report's headings lost these
+    points)."""
+    from kazma_core.tools.research_synthesize import REPORT_WORDS, outline_sections
+
+    lowered = text.lower()
+    names = {name.lower() for language in REPORT_WORDS for name in outline_sections(language)}
+    names |= {"key findings", "executive", "conclusion", "background"}
+    return len(text) > 800 and any(name in lowered for name in names)
 
 
 @dataclass
@@ -138,8 +200,7 @@ def score_report_markdown(
     checks["min_length"] = len(text) >= min_chars
     # Either language's heading (the Arabic report's "المصادر" failed the English-only check).
     checks["has_sources_section"] = bool(_split_sources(text)[1].strip())
-    urls = re.findall(r"https?://[^\s\)\]\>\"']+", text)
-    unique_urls = sorted(set(urls))
+    unique_urls = sorted(set(_urls(text)))
     checks["min_urls"] = len(unique_urls) >= max(1, min_sources // 2)
     domains = set()
     for u in unique_urls:
@@ -150,20 +211,15 @@ def score_report_markdown(
     checks["has_headings"] = len(re.findall(r"^##\s+", text, re.M)) >= 3
     checks["not_error_only"] = not text.strip().lower().startswith("error:")
     # Pipeline log is fine but report should not be ONLY the log
-    checks["has_body"] = len(text) > 800 and (
-        "key findings" in text.lower()
-        or "executive" in text.lower()
-        or "conclusion" in text.lower()
-        or "background" in text.lower()
-    )
+    checks["has_body"] = _has_body(text)
 
     # ── content (FA-235) ─────────────────────────────────────────────
     body, sources_section = _split_sources(text)
     paragraphs = _paragraphs(body)
-    cited = [p for p in paragraphs if _URL.search(p) or _FILE_REF.search(p)]
+    cited = [p for p in paragraphs if _urls(p) or _FILE_REF.search(p)]
     checks["cited_paragraphs"] = bool(paragraphs) and len(cited) >= 0.5 * len(paragraphs)
-    listed = {_url_key(u) for u in _URL.findall(sources_section)}
-    in_body = {_url_key(u) for u in _URL.findall(body)}
+    listed = {_url_key(u) for u in _urls(sources_section)}
+    in_body = {_url_key(u) for u in _urls(body)}
     checks["sources_used"] = bool(listed) and len(listed & in_body) >= 0.5 * len(listed)
     checks["citations_resolve"] = bool(in_body) and bool(listed) and in_body <= listed
     normal = [_normal(p) for p in paragraphs]
@@ -173,8 +229,12 @@ def score_report_markdown(
     if topic.strip():
         from kazma_core.memory.query_terms import content_terms, coverage
 
+        # The analysis itself answers the topic: its prose paragraphs, never
+        # the title or the question field, which repeat the topic in every
+        # report whatever its body says, nor the addresses it cites.
         terms = content_terms(topic)
-        checks["answers_topic"] = not terms or coverage(terms, body, asked=topic) >= 0.5
+        analysis = _without_addresses("\n\n".join(paragraphs))
+        checks["answers_topic"] = not terms or coverage(terms, analysis, asked=topic) >= 0.5
     else:
         checks["answers_topic"] = True  # nothing to compare: not held against the report
 
@@ -219,7 +279,7 @@ def score_report_markdown(
     )
 
 
-def score_report_file(path: str | Path, **kwargs: Any) -> RubricScore:
+def _score_report_file(path: str | Path, **kwargs: Any) -> RubricScore:
     p = Path(path)
     # Kazma's own databases are refused here as at every other door
     # (store_registry, AGENTS.md section 37): on an install whose workspace
@@ -256,7 +316,7 @@ def evaluate_report_path(
     min_chars: int = 1500,
 ) -> dict[str, Any]:
     """Score a report and return a UI/API-friendly dict (R4)."""
-    rub = score_report_file(path, min_sources=min_sources, min_chars=min_chars)
+    rub = _score_report_file(path, min_sources=min_sources, min_chars=min_chars)
     d = rub.to_dict()
     d["path"] = str(path)
     d["grade"] = (

@@ -540,10 +540,8 @@ def _knowledge(matrix: Matrix, tmp_path: Path) -> Any:
 
 def test_a_space_at_its_knowledge_limit_is_refused_and_another_goes_on(matrix, enforced, tmp_path,
                                                                      monkeypatch) -> None:
-    from kazma_core.stores import knowledge
     from kazma_core.stores.knowledge import KnowledgeSpaceFull
 
-    monkeypatch.setattr(knowledge, "_SPACE_BYTES_TTL_S", 0.0)
     store = _knowledge(matrix, tmp_path)
     try:
         _limits(A, knowledge_bytes=1)
@@ -557,9 +555,6 @@ def test_a_space_at_its_knowledge_limit_is_refused_and_another_goes_on(matrix, e
 
 def test_control_without_the_space_s_own_knowledge_limit_it_goes_on(matrix, enforced, tmp_path,
                                                                    monkeypatch) -> None:
-    from kazma_core.stores import knowledge
-
-    monkeypatch.setattr(knowledge, "_SPACE_BYTES_TTL_S", 0.0)
     monkeypatch.setattr(space_limits, "knowledge_bytes", lambda space, default: default)
     store = _knowledge(matrix, tmp_path)
     try:

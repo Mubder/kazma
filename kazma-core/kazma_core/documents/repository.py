@@ -7,13 +7,15 @@ import logging
 import re
 import sqlite3
 import threading
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from kazma_core.config_store import apply_sqlite_pragmas
+from kazma_core.db.sqlite_columns import add_missing_columns, later_column
 
 from .models import (
     ArtifactId,
@@ -35,11 +37,22 @@ __all__ = [
     "DocumentAccessError",
     "DocumentRecord",
     "DocumentChunkRecord",
+    "DocumentNotHeld",
     "DocumentRepository",
+    "IndexRecord",
+    "PublicationNotHeld",
+    "StillSearchable",
     "TombstoneRecord",
     "VersionRecord",
     "gc_marks_from_rows",
 ]
+
+#: How long a statement waits for another connection's write lock.
+_BUSY_TIMEOUT_MS = 5000
+#: How long a document's hold waits for another process's
+#: (:meth:`DocumentRepository.holding_document_index`): a publication holds
+#: it while it writes the library's rows, longer than one statement.
+_HOLD_WAIT_MS = 30_000
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _BLOB_KINDS = frozenset({"quarantine", "originals", "artifacts"})
@@ -282,6 +295,94 @@ class ArtifactRecord:
     created_at: str
 
 
+#: Asked by an unindex's record of what it took out
+#: (:meth:`DocumentRepository.tombstone_document_chunks`): which of these
+#: chunk ids the library holds searchable now -- rows that keep their record.
+StillSearchable = Callable[[list[str]], Collection[str]]
+
+
+class IndexRecord(NamedTuple):
+    """What the Documents store records as searchable for one document in
+    one library (``while_index_record_held``): the versions, the chunk ids
+    (the store's own, ``knowledge_chunk_id`` makes the library's), the
+    publications those rows record (``''``: a row recorded before
+    publications were named) and their places in the document's order
+    (:data:`SEQUENCE_COLUMN`; 0: recorded before there was one). One version
+    at most: a record replaces every row of the document in the library."""
+
+    versions: frozenset[str]
+    chunk_ids: frozenset[str]
+    publications: frozenset[str]
+    sequences: frozenset[int] = frozenset()
+
+    @classmethod
+    def of_rows(cls, rows: Iterable[tuple[Any, ...]]) -> IndexRecord:
+        """From ``(version_id, chunk_id, publication[, index_sequence])`` rows."""
+        listed = [(str(row[0]), str(row[1]), str(row[2] or ""), int(row[3] or 0) if len(row) > 3 else 0)
+                  for row in rows]
+        return cls(frozenset(v for v, _c, _p, _s in listed), frozenset(c for _v, c, _p, _s in listed),
+                   frozenset(p for _v, _c, p, _s in listed), frozenset(s for _v, _c, _p, s in listed))
+
+    @property
+    def sequence(self) -> int:
+        """The recorded publication's place in the document's order (0: unknown)."""
+        return max(self.sequences, default=0) if len(self.sequences) == 1 else 0
+
+
+#: The column a record names its publication by: the token Knowledge wrote
+#: the chunks under (``KnowledgeStore.publish_document_version``). An unindex
+#: is finished, and an undo decides, by it (the eighth re-check: a version id
+#: alone could not tell a removal from a later publication of that version).
+PUBLICATION_COLUMN = ("publication", "TEXT NOT NULL DEFAULT ''")
+
+#: The place of an event in its document's order, the same number in both
+#: stores (the ninth re-check: a publication's random token names it but
+#: does not say what came first). On ``documents`` the document's counter:
+#: the last number given out (:meth:`DocumentRepository.next_index_sequence`,
+#: always past every number either store holds for the document). On
+#: ``document_chunks`` the publication a record names, or the withdrawal
+#: that marked the row. 0: written before there was an order.
+SEQUENCE_COLUMN = ("index_sequence", "INTEGER NOT NULL DEFAULT 0")
+
+
+class PublicationNotHeld(RuntimeError):
+    """A publication's record refused: the library no longer holds every
+    chunk it would record (:meth:`DocumentRepository.record_indexed_version`
+    with ``still_published``) -- a delete or an unindex took them out after
+    they were written. Nothing was recorded."""
+
+
+class DocumentNotHeld(RuntimeError):
+    """A write that decides by what a Knowledge library holds -- a
+    publication's record, an unindex's mark, the document's order -- asked
+    for outside the document's hold (``holding_document_index``): refused
+    before anything is written. Such a decision is made by one owner across
+    processes or not at all (the ninth re-check)."""
+
+
+def require_still_published(still_published: StillSearchable, chunks: list[Any]) -> None:
+    """Inside a record's write transaction: raise :class:`PublicationNotHeld`
+    unless *still_published* says the library holds every chunk of *chunks*
+    now. Both metadata backends ask it, serialized with an unindex's mark of
+    the same document (``tombstone_document_chunks(still_searchable=...)``):
+    whichever writes first, a record is never left for chunks a delete or
+    an unindex took out (the sixth re-check, Part 1)."""
+    wanted = [str(item.chunk_id) for item in chunks]
+    held = set(still_published(wanted))
+    missing = sum(1 for chunk in wanted if chunk not in held)
+    if missing:
+        raise PublicationNotHeld(
+            f"the library no longer holds {missing} of the {len(wanted)} chunks this record is for")
+
+
+def _chunk_ids_by_entry(rows: Iterable[tuple[Any, ...]]) -> dict[tuple[str, str, str, str], frozenset[str]]:
+    """``(tenant, library, document, version, chunk_id)`` rows, by entry."""
+    found: dict[tuple[str, str, str, str], set[str]] = {}
+    for tenant, library, document, version, chunk in rows:
+        found.setdefault((str(tenant), str(library), str(document), str(version)), set()).add(str(chunk))
+    return {entry: frozenset(chunks) for entry, chunks in found.items()}
+
+
 @dataclass(frozen=True, slots=True)
 class TombstoneRecord:
     id: str
@@ -314,6 +415,10 @@ class DocumentChunkRecord:
     active: bool
     created_at: str
     updated_at: str
+    #: The Knowledge publication the row records (:data:`PUBLICATION_COLUMN`).
+    publication: str = ""
+    #: Its place in the document's order (:data:`SEQUENCE_COLUMN`).
+    index_sequence: int = 0
 
 
 def _now() -> str:
@@ -434,7 +539,54 @@ def _chunk(row: sqlite3.Row) -> DocumentChunkRecord:
         active=bool(row["active"]),
         created_at=row["created_at"],
         updated_at=row["updated_at"],
+        publication=str(later_column(row, "publication") or ""),
+        index_sequence=int(later_column(row, "index_sequence") or 0),
     )
+
+
+class IndexTransaction:
+    """Work deferred until the outer Documents transaction actually ends.
+
+    SQLite holds share one repository connection. Postgres repositories
+    sharing a pool join the same thread's open transaction on that pool.
+    """
+
+    _threads = threading.local()
+
+    def __init__(self) -> None:
+        self.success: list[Callable[[], None]] = []
+        self.rollback: list[Callable[[], None]] = []
+        self.cleanup: list[Callable[[], None]] = []
+
+    @classmethod
+    def current(cls, owner: Any) -> IndexTransaction | None:
+        return getattr(cls._threads, "active", {}).get(id(owner))
+
+    @classmethod
+    @contextmanager
+    def tracking(cls, owner: Any) -> Iterator[None]:
+        if cls.current(owner) is not None:
+            yield
+            return
+        active = vars(cls._threads).setdefault("active", {})
+        transaction = active[id(owner)] = cls()
+        committed = False
+        try:
+            yield
+            committed = True
+        finally:
+            # Undo takes a new hold and reads the surviving record.
+            del active[id(owner)]
+            try:
+                if not committed:
+                    for undo in reversed(transaction.rollback):
+                        undo()
+            finally:
+                for cleanup in transaction.cleanup:
+                    cleanup()
+            if committed:
+                for work in transaction.success:
+                    work()
 
 
 class DocumentRepository:
@@ -459,21 +611,177 @@ class DocumentRepository:
         self._tenant_quota_bytes = int(tenant_quota_bytes)
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        #: How deep this thread is in a document's index hold
+        #: (:meth:`holding_document_index`): its writes are savepoints then.
+        self._holds = threading.local()
+        self._open_connection()
+        with self._lock:
+            self._conn.executescript(_SCHEMA)
+            add_missing_columns(self._conn, "document_chunks", (PUBLICATION_COLUMN, SEQUENCE_COLUMN))
+            add_missing_columns(self._conn, "documents", (SEQUENCE_COLUMN,))
+
+    def _open_connection(self) -> None:
+        """Open the repository's connection: autocommit, every pragma."""
         self._conn = sqlite3.connect(
             str(self._db_path),
             check_same_thread=False,
             isolation_level=None,
         )
         self._conn.row_factory = sqlite3.Row
-        apply_sqlite_pragmas(self._conn, busy_timeout=5000)
+        apply_sqlite_pragmas(self._conn, busy_timeout=_BUSY_TIMEOUT_MS)
         self._conn.execute("PRAGMA foreign_keys=ON")
-        with self._lock:
-            self._conn.executescript(_SCHEMA)
+
+    def _rollback_or_reopen(self) -> None:
+        """End a transaction this repository opened and did not commit, with
+        the lock held: ``ROLLBACK``. When that cannot be confirmed -- the
+        rollback raised, or the connection still holds a transaction -- the
+        connection is closed (which ends it) and another opened in its place:
+        one left open would keep the write lock and its snapshot for every
+        later call (the seventh re-check, Part 1). Never raises: the failure
+        that got here is the one the caller says."""
+        conn = self._conn
+        try:
+            if not conn.in_transaction:
+                return
+            conn.execute("ROLLBACK")
+            if not conn.in_transaction:
+                return
+        except sqlite3.Error:
+            logger.warning("[documents.repository] a transaction could not be rolled back; its connection "
+                           "is closed and another opened", exc_info=True)
+        try:
+            conn.close()  # closing ends the transaction: SQLite rolls it back
+        except sqlite3.Error:
+            logger.warning("[documents.repository] a connection whose transaction could not be rolled back "
+                           "did not close cleanly", exc_info=True)
+        try:
+            self._open_connection()
+        except sqlite3.Error:
+            logger.warning("[documents.repository] the connection could not be opened again; the next call "
+                           "says so", exc_info=True)
 
     def close(self) -> None:
         """Close this repository's connection."""
         with self._lock:
             self._conn.close()
+
+    # ── a document's index hold: one owner across processes ─────────────
+
+    @property
+    def index_transaction(self) -> IndexTransaction | None:
+        return IndexTransaction.current(self)
+
+    def _held(self) -> bool:
+        return getattr(self._holds, "depth", 0) > 0
+
+    @contextmanager
+    def holding_document_index(self, *, tenant_id: str, document_id: DocumentId) -> Iterator[None]:
+        """Hold the document's index -- what the two stores say about it --
+        for the block, across processes: every decision that changes either
+        store about the document (a publication and its record, an undo, an
+        unindex and its mark, every repair of the index reconcile) is made
+        and acted on inside it, from reads taken inside it (the ninth
+        re-check: a lock of one process let another process's repair act on
+        reads taken before a removal).
+
+        SQLite: a ``BEGIN IMMEDIATE`` transaction on this store -- its write
+        lock, which every other process's hold, record and mark waits for --
+        committed when the block ends (rolled back when it raises). The
+        store's own writes inside run as savepoints of it
+        (:meth:`_write_transaction`); a hold already open on this thread is
+        joined (one write lock covers every document). Knowledge is written
+        inside the hold and commits on its own: a hold is taken before any
+        Knowledge write transaction, never while one is open. Another
+        process's hold is waited for up to :data:`_HOLD_WAIT_MS`."""
+        _required(tenant_id, "tenant_id")
+        DocumentId(document_id)
+        with IndexTransaction.tracking(self), self._lock:
+            if self._held():
+                self._holds.depth += 1
+                try:
+                    yield
+                finally:
+                    self._holds.depth -= 1
+                return
+            self._busy_timeout(_HOLD_WAIT_MS)
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+            finally:
+                self._busy_timeout(_BUSY_TIMEOUT_MS)
+            try:
+                self._holds.depth = 1
+                try:
+                    yield
+                finally:
+                    self._holds.depth = 0
+                self._conn.execute("COMMIT")
+            finally:
+                self._rollback_or_reopen()  # anything raised, the COMMIT too: nothing of the hold is kept
+
+    def _busy_timeout(self, milliseconds: int) -> None:
+        """How long the next statements wait for another connection's write
+        lock. Best effort: a setting that could not be changed leaves the
+        last one (the wait, not what is written, is all it changes)."""
+        try:
+            self._conn.execute(f"PRAGMA busy_timeout = {int(milliseconds)}")
+        except sqlite3.Error:
+            logger.warning("[documents.repository] the wait for another process's write lock could not be set "
+                           "to %d ms", milliseconds, exc_info=True)
+
+    @contextmanager
+    def _write_transaction(self) -> Iterator[None]:
+        """One write of this store, whole or not at all: its own ``BEGIN
+        IMMEDIATE`` transaction, or -- inside this thread's document hold --
+        a savepoint of the hold's (the hold commits it, or rolls it back)."""
+        with self._lock:
+            if self._held():
+                self._conn.execute("SAVEPOINT kazma_document_write")
+                whole = False
+                try:
+                    yield
+                    whole = True
+                finally:
+                    if not whole:  # anything raised: nothing of this write stays in the hold
+                        self._conn.execute("ROLLBACK TO kazma_document_write")
+                    self._conn.execute("RELEASE kazma_document_write")
+                return
+            self._conn.execute("BEGIN IMMEDIATE")  # one that fails began nothing of this method's to end
+            try:
+                yield
+                self._conn.execute("COMMIT")
+            finally:
+                # Anything raised -- a statement, a reader's answer, the
+                # COMMIT itself -- writes nothing, and leaves no transaction
+                # open on the connection.
+                self._rollback_or_reopen()
+
+    def next_index_sequence(self, *, tenant_id: str, document_id: DocumentId, floor: int = 0) -> int:
+        """The next place in the document's order (:data:`SEQUENCE_COLUMN`):
+        past the document's counter, every number its rows here hold and
+        *floor* -- the highest the Knowledge store holds for it -- so a
+        store restored from an older copy never hands out a number either
+        store already holds. Only inside the document's hold
+        (:meth:`holding_document_index`): the counter moves with what the
+        hold writes, and two holders never get the same number."""
+        tenant = _required(tenant_id, "tenant_id")
+        document = DocumentId(document_id)
+        with self._lock:
+            if not self._held():
+                raise DocumentNotHeld("a document's index order moves only inside its hold")
+            counter = self._conn.execute(
+                "SELECT index_sequence FROM documents WHERE tenant_id = ? AND id = ?",
+                (tenant, str(document)),
+            ).fetchone()
+            rows = self._conn.execute(
+                "SELECT COALESCE(MAX(index_sequence), 0) FROM document_chunks WHERE tenant_id = ? AND document_id = ?",
+                (tenant, str(document)),
+            ).fetchone()
+            following = max(int(counter[0] or 0) if counter is not None else 0, int(rows[0] or 0), int(floor)) + 1
+            self._conn.execute(
+                "UPDATE documents SET index_sequence = ? WHERE tenant_id = ? AND id = ?",
+                (following, tenant, str(document)),
+            )
+        return following
 
     def create_document(
         self,
@@ -990,85 +1298,102 @@ class DocumentRepository:
         document_id: DocumentId,
         version_id: VersionId,
         chunks: list[Any],
+        still_published: StillSearchable | None = None,
+        publication: str = "",
+        index_sequence: int = 0,
     ) -> list[DocumentChunkRecord]:
-        """Atomically record citation metadata and activate one indexed version."""
+        """Atomically record citation metadata and activate one indexed version.
+
+        *still_published* (a publication's record) is asked, inside the
+        transaction that writes, which of the chunk ids the library holds
+        now -- under *publication*, the token the library holds them under
+        (:data:`PUBLICATION_COLUMN`), recorded with every row: unless it
+        holds every one under it, nothing is recorded
+        (:class:`PublicationNotHeld`). An unindex's mark of the document
+        asks the library inside its own write transaction, so whichever
+        comes first, no record is left for chunks the library lost, and a
+        replay held back past a newer publication never names the older one
+        (the ninth re-check). *index_sequence* is the publication's place in
+        the document's order (:data:`SEQUENCE_COLUMN`). Inside the
+        document's hold (:meth:`holding_document_index`) the write is a
+        savepoint of it."""
         tenant = _required(tenant_id, "tenant_id")
         library = _required(library_id, "library_id")
         document = DocumentId(document_id)
         version = VersionId(version_id)
         if not chunks:
             raise ValueError("at least one chunk is required")
+        if still_published is not None and not self._held():
+            raise DocumentNotHeld("a publication's record is written only inside the document's hold")
         now = _now()
-        with self._lock:
-            try:
-                self._conn.execute("BEGIN IMMEDIATE")
-                version_row = self._conn.execute(
-                    """SELECT source_sha256 FROM document_versions
-                       WHERE tenant_id = ? AND document_id = ? AND id = ?""",
-                    (tenant, str(document), str(version)),
-                ).fetchone()
-                if version_row is None:
-                    raise DocumentAccessError("document version is unavailable in this tenant")
+        with self._write_transaction():
+            version_row = self._conn.execute(
+                """SELECT source_sha256 FROM document_versions
+                   WHERE tenant_id = ? AND document_id = ? AND id = ?""",
+                (tenant, str(document), str(version)),
+            ).fetchone()
+            if version_row is None:
+                raise DocumentAccessError("document version is unavailable in this tenant")
+            if still_published is not None:
+                require_still_published(still_published, chunks)
+            self._conn.execute(
+                """UPDATE document_chunks SET active = 0, updated_at = ?
+                   WHERE tenant_id = ? AND library_id = ? AND document_id = ?""",
+                (now, tenant, library, str(document)),
+            )
+            self._conn.execute(
+                """DELETE FROM document_chunks
+                   WHERE tenant_id = ? AND library_id = ? AND version_id = ?""",
+                (tenant, library, str(version)),
+            )
+            for item in chunks:
+                if (
+                    str(item.document_id) != str(document)
+                    or str(item.version_id) != str(version)
+                    or item.source_sha256 != version_row["source_sha256"]
+                ):
+                    raise ValueError("chunk provenance does not match the stored version")
+                provenance = {
+                    "parser": item.parser,
+                    "parser_version": item.parser_version,
+                }
                 self._conn.execute(
-                    """UPDATE document_chunks SET active = 0, updated_at = ?
-                       WHERE tenant_id = ? AND library_id = ? AND document_id = ?""",
-                    (now, tenant, library, str(document)),
-                )
-                self._conn.execute(
-                    """DELETE FROM document_chunks
-                       WHERE tenant_id = ? AND library_id = ? AND version_id = ?""",
-                    (tenant, library, str(version)),
-                )
-                for item in chunks:
-                    if (
-                        str(item.document_id) != str(document)
-                        or str(item.version_id) != str(version)
-                        or item.source_sha256 != version_row["source_sha256"]
-                    ):
-                        raise ValueError("chunk provenance does not match the stored version")
-                    provenance = {
-                        "parser": item.parser,
-                        "parser_version": item.parser_version,
-                    }
-                    self._conn.execute(
-                        """INSERT INTO document_chunks
-                           (id, tenant_id, library_id, document_id, version_id,
-                            source_url, source_sha256, chunk_index, chunk_hash,
-                            page_start, page_end, block_ids_json, block_hashes_json,
-                            coordinates_json, provenance_json, metadata_json,
-                            index_status, active, created_at, updated_at)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                                   'indexed', 1, ?, ?)""",
-                        (
-                            item.chunk_id,
-                            tenant,
-                            library,
-                            str(document),
-                            str(version),
-                            item.source_url,
-                            item.source_sha256,
-                            int(item.chunk_index),
-                            item.chunk_hash,
-                            int(item.page_start),
-                            int(item.page_end),
-                            json.dumps(list(item.block_ids), separators=(",", ":")),
-                            json.dumps(list(item.block_hashes), separators=(",", ":")),
-                            json.dumps(
-                                list(item.coordinates),
-                                ensure_ascii=False,
-                                sort_keys=True,
-                                separators=(",", ":"),
-                            ),
-                            _json_object(provenance),
-                            _json_object(item.metadata),
-                            now,
-                            now,
+                    """INSERT INTO document_chunks
+                       (id, tenant_id, library_id, document_id, version_id,
+                        source_url, source_sha256, chunk_index, chunk_hash,
+                        page_start, page_end, block_ids_json, block_hashes_json,
+                        coordinates_json, provenance_json, metadata_json,
+                        index_status, active, created_at, updated_at, publication, index_sequence)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                               'indexed', 1, ?, ?, ?, ?)""",
+                    (
+                        item.chunk_id,
+                        tenant,
+                        library,
+                        str(document),
+                        str(version),
+                        item.source_url,
+                        item.source_sha256,
+                        int(item.chunk_index),
+                        item.chunk_hash,
+                        int(item.page_start),
+                        int(item.page_end),
+                        json.dumps(list(item.block_ids), separators=(",", ":")),
+                        json.dumps(list(item.block_hashes), separators=(",", ":")),
+                        json.dumps(
+                            list(item.coordinates),
+                            ensure_ascii=False,
+                            sort_keys=True,
+                            separators=(",", ":"),
                         ),
-                    )
-                self._conn.execute("COMMIT")
-            except Exception:
-                self._conn.execute("ROLLBACK")
-                raise
+                        _json_object(provenance),
+                        _json_object(item.metadata),
+                        now,
+                        now,
+                        str(publication or ""),
+                        int(index_sequence),
+                    ),
+                )
         return self.list_document_chunks(
             tenant_id=tenant,
             library_id=library,
@@ -1111,10 +1436,27 @@ class DocumentRepository:
         tenant_id: str,
         document_id: DocumentId,
         library_id: str | None = None,
+        still_searchable: StillSearchable | None = None,
+        index_sequence: int = 0,
     ) -> int:
-        """Mark local index metadata unavailable before document blob GC."""
+        """Mark local index metadata unavailable before document blob GC.
+
+        *still_searchable* (with *library_id*: an unindex) is asked, inside
+        the transaction that marks, which of the rows' chunk ids the library
+        holds searchable now; those rows stay. A publication of the document
+        made after the unindex's Knowledge write -- back into the library,
+        or into one made again under its id -- keeps its record as the
+        library keeps its chunks, and one recorded meanwhile waits for this
+        transaction (recheck 4, X1). *index_sequence* (an unindex's) is the
+        withdrawal's place in the document's order, kept on every row it
+        marks: the evidence a reconcile orders a restored library by
+        (:data:`SEQUENCE_COLUMN`). Returns the rows marked."""
         tenant = _required(tenant_id, "tenant_id")
         document = DocumentId(document_id)
+        if still_searchable is not None:
+            return self._tombstone_unless_searchable(
+                tenant, document, _required(library_id or "", "library_id"), still_searchable,
+                int(index_sequence))
         library_clause = ""
         params: list[Any] = [_now(), tenant, str(document)]
         if library_id is not None:
@@ -1130,6 +1472,81 @@ class DocumentRepository:
             )
         return cursor.rowcount
 
+    def _tombstone_unless_searchable(self, tenant: str, document: DocumentId, library: str,
+                                     still_searchable: StillSearchable, index_sequence: int = 0) -> int:
+        """:meth:`tombstone_document_chunks` with *still_searchable*: the
+        rows read, the library asked and the rows it does not hold marked,
+        in one write transaction -- a reader that fails marks nothing. Only
+        inside the document's hold (:class:`DocumentNotHeld`)."""
+        if not self._held():
+            raise DocumentNotHeld("an unindex's mark is written only inside the document's hold")
+        with self._write_transaction():
+            rows = [str(row["id"]) for row in self._conn.execute(
+                """SELECT id FROM document_chunks
+                   WHERE tenant_id = ? AND library_id = ? AND document_id = ?
+                     AND index_status != 'tombstoned'""",
+                (tenant, library, str(document)),
+            ).fetchall()]
+            kept = set(still_searchable(rows)) if rows else set()
+            now = _now()
+            cursor = self._conn.executemany(
+                """UPDATE document_chunks
+                   SET active = 0, index_status = 'tombstoned', updated_at = ?,
+                       index_sequence = CASE WHEN ? > 0 THEN ? ELSE index_sequence END
+                   WHERE tenant_id = ? AND library_id = ? AND document_id = ? AND id = ?
+                     AND index_status != 'tombstoned'""",
+                [(now, index_sequence, index_sequence, tenant, library, str(document), row)
+                 for row in rows if row not in kept],
+            )
+            marked = max(cursor.rowcount, 0)
+            # Closed before the savepoint ends: Python 3.11 keeps an
+            # executemany cursor's statement, and a connection closed after
+            # a refused rollback (_rollback_or_reopen) stays open, holding
+            # the write lock, while any statement of it lives -- here, while
+            # the error's traceback keeps this frame.
+            cursor.close()
+        return marked
+
+    def while_index_record_held(self, *, tenant_id: str, library_id: str, document_id: DocumentId,
+                                act: Callable[[IndexRecord], Any]) -> Any:
+        """Call *act* with what this store records as searchable for the
+        document in the library (:class:`IndexRecord`: the version, its chunk
+        ids, their publication and its order), inside the document's hold
+        (:meth:`holding_document_index`, joined when this thread holds it):
+        no record or mark of it can be written meanwhile, by any process.
+        Returns what *act* returns. Writes nothing here. The undo of a
+        publication whose record failed decides here what the library holds
+        for the document (``documents.knowledge``)."""
+        tenant = _required(tenant_id, "tenant_id")
+        library = _required(library_id, "library_id")
+        document = DocumentId(document_id)
+        with self.holding_document_index(tenant_id=tenant, document_id=document):
+            recorded = IndexRecord.of_rows(tuple(row) for row in self._conn.execute(
+                """SELECT version_id, id, publication, index_sequence FROM document_chunks
+                   WHERE tenant_id = ? AND library_id = ? AND document_id = ?
+                     AND active = 1 AND index_status = 'indexed'""",
+                (tenant, library, str(document)),
+            ).fetchall())
+            return act(recorded)
+
+    def withdrawn_index_sequence(self, *, tenant_id: str, library_id: str, document_id: DocumentId) -> int:
+        """The latest withdrawal of the document from the library this store
+        holds evidence of: the highest place in the document's order on a
+        row an unindex marked (:meth:`tombstone_document_chunks`); 0: none
+        known. The reconcile takes a restored library's older copy of the
+        document out by it."""
+        tenant = _required(tenant_id, "tenant_id")
+        library = _required(library_id, "library_id")
+        document = DocumentId(document_id)
+        with self._lock:
+            row = self._conn.execute(
+                """SELECT COALESCE(MAX(index_sequence), 0) FROM document_chunks
+                   WHERE tenant_id = ? AND library_id = ? AND document_id = ?
+                     AND index_status = 'tombstoned'""",
+                (tenant, library, str(document)),
+            ).fetchone()
+        return int(row[0] or 0)
+
     def active_index_entries(self) -> list[tuple[str, str, str, str]]:
         """Every ``(tenant, library, document, version)`` this store records
         as searchable: what the knowledge index must hold."""
@@ -1141,6 +1558,50 @@ class DocumentRepository:
             ).fetchall()
         return [(str(r["tenant_id"]), str(r["library_id"]), str(r["document_id"]), str(r["version_id"]))
                 for r in rows]
+
+    def active_index_chunk_ids(self) -> dict[tuple[str, str, str, str], frozenset[str]]:
+        """The chunk ids this store records as searchable, by
+        ``(tenant, library, document, version)``: the index reconcile
+        compares them with the library's (a version published again with
+        other chunk sizes holds other chunks under the same version)."""
+        with self._lock:
+            rows = self._conn.execute(
+                """SELECT tenant_id, library_id, document_id, version_id, id
+                   FROM document_chunks WHERE active = 1 AND index_status = 'indexed'"""
+            ).fetchall()
+        return _chunk_ids_by_entry(tuple(row) for row in rows)
+
+    def active_index_publications(self) -> dict[tuple[str, str, str, str], frozenset[str]]:
+        """The publications this store's records name, by ``(tenant,
+        library, document, version)``: the index reconcile compares them
+        with the ones the library holds the version under (the ninth
+        re-check: equal chunk ids under another publication read as
+        agreement)."""
+        with self._lock:
+            rows = self._conn.execute(
+                """SELECT tenant_id, library_id, document_id, version_id, publication
+                   FROM document_chunks WHERE active = 1 AND index_status = 'indexed'"""
+            ).fetchall()
+        return _chunk_ids_by_entry(tuple(row) for row in rows)
+
+    def indexed_document_ids(self, *, tenant_id: str, library_id: str) -> tuple[str, ...]:
+        """The documents this store records as searchable in the library:
+        what a library delete must still tell the Documents platform about
+        besides the documents the library holds searchable -- one whose
+        unindex took its chunks out and whose mark of this record failed
+        (the eighth re-check: a retried delete reported itself complete and
+        left the record, which put the text into a library made again under
+        the id)."""
+        tenant = _required(tenant_id, "tenant_id")
+        library = _required(library_id, "library_id")
+        with self._lock:
+            rows = self._conn.execute(
+                """SELECT DISTINCT document_id FROM document_chunks
+                   WHERE tenant_id = ? AND library_id = ? AND active = 1 AND index_status = 'indexed'
+                   ORDER BY document_id""",
+                (tenant, library),
+            ).fetchall()
+        return tuple(str(row[0]) for row in rows)
 
     def list_indexed_libraries(
         self, *, tenant_id: str, document_id: DocumentId
@@ -1299,8 +1760,10 @@ class DocumentRepository:
             # owner-only blocked legitimate single-user deletes when actor
             # resolution differed slightly between list and mutate paths.
             self._require_access_locked(tenant, identifier, actor, "write")
-            try:
-                self._conn.execute("BEGIN IMMEDIATE")
+            # Its own transaction, or a savepoint of the document's hold: a
+            # delete holds it from reading the libraries to here
+            # (``DocumentService.delete_document``).
+            with self._write_transaction():
                 self._conn.execute(
                     """
                     UPDATE documents SET deleted_at = ?, updated_at = ?
@@ -1323,10 +1786,6 @@ class DocumentRepository:
                        WHERE tenant_id = ? AND document_id = ?""",
                     (now, tenant, str(identifier)),
                 )
-                self._conn.execute("COMMIT")
-            except Exception:
-                self._conn.execute("ROLLBACK")
-                raise
             row = self._conn.execute(
                 """
                 SELECT * FROM document_tombstones

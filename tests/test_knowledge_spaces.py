@@ -277,7 +277,6 @@ def test_one_space_at_its_share_is_refused_and_another_goes_on(matrix, monkeypat
     from kazma_core.stores import knowledge
     from kazma_core.stores.knowledge import KnowledgeSpaceFull, KnowledgeStorageFull
 
-    monkeypatch.setattr(knowledge, "_SPACE_BYTES_TTL_S", 0.0)  # measured afresh each time
     with world(matrix) as w:
         mine, _theirs = w.pair("quota")
         used = w.store().space_used_bytes(Matrix.SPACE_A)

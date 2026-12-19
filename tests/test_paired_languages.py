@@ -2366,6 +2366,8 @@ DECLARED: dict[str, str] = {
     M + "runs/notify.py": "each incident wording as an (English, Arabic) pair; runs_listing pair",
     M + "tone_adapter.py": "Arabic honorifics: Arabic content by design",
     M + "web_acquire/monitor.py": "each alert title as an (English, Arabic) pair; tests/test_acquisition_monitor.py",
+    M + "web_acquire/serp.py": "the marks that end a sentence after a URL, English and Arabic ones in one set "
+                               "(_trim_prose_url, read by urls_in_prose); tests/test_search_results_kept_exact.py trims both",
     M + "windows_trust.py": "each phrase about Windows' file check and each part's name as an en/ar pair "
                             "(WORDS, Part.name, Part.feature): nothing decided by Arabic text; "
                             "tests/test_windows_trust.py checks every pair is whole",

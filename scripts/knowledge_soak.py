@@ -1111,7 +1111,7 @@ def _scale_restore(plan: dict[str, Any]) -> dict[str, Any]:
     result = delete_library(lib)
     delete_s = time.perf_counter() - start
     after = _after_delete(store, index, lib, [f["token"] for f in facts])
-    if not result.get("deleted") or not result.get("provenance_removed"):
+    if not result.get("deleted") or not result.get("provenance_removed") or not result.get("complete", True):
         violations.append(f"delete: {result}")
     violations += [f"delete: {p}" for p in after["problems"]]
     rto = copy_s + open_s + sweep_s

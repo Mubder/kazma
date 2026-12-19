@@ -95,7 +95,7 @@
       <button
         class="btn btn-primary"
         @click="ingest('site')"
-        :disabled="creating || !form.id || !form.seed_url"
+        :disabled="invalidPageLimit || creating || !form.id || !form.seed_url"
       >
         <span class="ki" aria-hidden="true" x-html="KazmaIcons.get('spider')"></span> {{ t('knowledge.crawl_tree') }}
       </button>
@@ -106,6 +106,19 @@
           <option value="section">{{ t('knowledge.scope_section') }}</option>
           <option value="site">{{ t('knowledge.scope_site') }}</option>
           <option value="page">{{ t('knowledge.scope_page') }}</option>
+        </select>
+      </label>
+      <span role="status" x-show="invalidPageLimit" x-cloak>{{ t('knowledge.invalid_limit') }}</span>
+      <label class="inline-flex items-center gap-2" x-show="pageCap" x-cloak>
+        {{ t('knowledge.page_limit') }}
+        <select id="kb-page-limit" class="form-select" style="width:auto;" x-model="pageLimit" :disabled="creating">
+          <option value="" x-text="limitLabel()"></option>
+          <template x-for="n in limitChoices()" :key="n">
+            <option :value="String(n)" x-text="KazmaFormat.number(n)"></option>
+          </template>
+          <template x-if="canLiftLimit">
+            <option value="0">{{ t('knowledge.no_limit') }}</option>
+          </template>
         </select>
       </label>
       <button
@@ -134,7 +147,8 @@
             <li><bdi x-text="url"></bdi></li>
           </template>
         </ul>
-        <div x-show="previewOverCap()" x-cloak style="margin-top:4px;">{{ t('knowledge.preview_cap') }}</div>
+        <div x-show="previewOverCap()" x-cloak style="margin-top:4px;"><span x-text="limitWarning()"></span></div>
+        <div x-show="knownPages()" x-text="delayEstimate()"></div>
         <div x-show="previewResult.sitemap_limited" x-cloak style="margin-top:4px;">{{ t('knowledge.preview_bounded') }}</div>
         <div style="margin-top:4px;color:var(--text-secondary);">{{ t('knowledge.preview_upper') }}</div>
       </div>
@@ -154,6 +168,13 @@
       <div translate="no" style="font-size:0.88rem;color:var(--text-secondary);" x-text="activeJob.message || ''"></div>
       <div role="status" translate="no" x-show="activeJob.poll_error" x-text="activeJob.poll_error" x-cloak></div>
       <button class="btn btn-secondary btn-sm" x-show="activeJob.resume_available" @click="resumeCrawl()" x-cloak>{{ t('knowledge.resume') }}</button>
+      <template x-if="activeJob.next_pages">
+        <div class="mt-2">
+          <span x-text="kazmaT('knowledge.pages_left', '', { n: KazmaFormat.number(activeJob.pages_left) })"></span>
+          <button class="btn btn-secondary btn-sm" @click="resumeCrawl(true)" :disabled="!!_resumeAbort"
+            x-text="kazmaT('knowledge.fetch_next', '', { n: KazmaFormat.number(activeJob.next_pages) })"></button>
+        </div>
+      </template>
       <template x-if="activeJob.acquisition">
         <div style="margin-top:6px;font-size:0.8rem;">
           <div>{{ t('knowledge.acquisition_pending') }}: <bdi x-text="activeJob.acquisition.pending"></bdi> · {{ t('knowledge.acquisition_ambiguous') }}: <bdi x-text="activeJob.acquisition.ambiguous"></bdi></div>

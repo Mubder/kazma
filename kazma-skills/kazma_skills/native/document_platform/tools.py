@@ -14,6 +14,7 @@ import logging
 from pathlib import Path
 from typing import Any
 from kazma_core.agent.tool_refusal import RefusedBeforeEffect
+from kazma_core.documents.knowledge import SEARCH_PARTIAL_NOTE
 
 logger = logging.getLogger(__name__)
 
@@ -292,9 +293,9 @@ async def document_search(library_id: str, query: str, top_k: int = 5) -> str:
             actor_id=actor,
         )
         context = data.get("prompt_context") or ""
-        if not context:
-            return "No matching document chunks found."
-        return context
+        # An incomplete search says so, with hits or none: never a sure "nothing".
+        note = f"\nNote: {SEARCH_PARTIAL_NOTE}" if data.get("partial") else ""
+        return (context or "No matching document chunks found.") + note
     except Exception as exc:  # noqa: BLE001
         logger.warning("[document_platform] search failed: %s", type(exc).__name__)
         return f"Error searching documents: {type(exc).__name__}"

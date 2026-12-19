@@ -6,6 +6,7 @@ defaults (8 pages) or research through KB-scale crawls.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -29,7 +30,7 @@ class CrawlProfile:
     description: str = ""
 
 
-CRAWL_PROFILES: dict[str, CrawlProfile] = {
+_STATIC: dict[str, CrawlProfile] = {
     "research_brief": CrawlProfile(
         name="research_brief",
         max_pages=8,
@@ -51,14 +52,32 @@ CRAWL_PROFILES: dict[str, CrawlProfile] = {
         delay_ms=0,
         description="One URL only (fetch_text preferred)",
     ),
-    "kb_site": CrawlProfile(
-        name="kb_site",
-        max_pages=200,
-        max_depth=4,
-        delay_ms=200,
-        description="Knowledge Library site ingest scale (discovery still KB-owned)",
-    ),
 }
+
+
+class _Profiles(Mapping[str, CrawlProfile]):
+    """Look up the live install limit only when the KB profile is used."""
+
+    def __getitem__(self, key: str) -> CrawlProfile:
+        if key != "kb_site":
+            return _STATIC[key]
+        from kazma_core.stores.knowledge_ingest import _kb_delay_ms, _kb_max_pages
+
+        return CrawlProfile(key, _kb_max_pages(), 4, delay_ms=_kb_delay_ms(),
+                            description="Knowledge Library site ingest scale (discovery still KB-owned)")
+
+    def __iter__(self):
+        yield from _STATIC
+        yield "kb_site"
+
+    def __len__(self):
+        return len(_STATIC) + 1
+
+    def __contains__(self, key):
+        return key == "kb_site" or key in _STATIC
+
+
+CRAWL_PROFILES = _Profiles()
 
 
 def get_crawl_profile(name: str | None) -> CrawlProfile:

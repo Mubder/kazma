@@ -9,7 +9,7 @@
 - Recheck `.backup-pins` before each GC deletion (`tests/test_document_backup_pins.py`).
 - Restore into empty database and storage root. Verify every table count, expire source leases and flag unfinished intakes for startup rollback (`tests/test_document_pg_backup_restore.py`).
 - Report `reindex_required`. Run `DocumentIngestionService.reconcile_index` once per worker startup. Republish missing indexed versions from manifests as owner through `index_document_ir` (`tests/test_document_reindex_after_restore.py`).
-- Recheck under `DocumentKnowledgeAdapter.publication_lock` shared with index and unindex. Report missing libraries, superseded versions and unavailable manifests (`tests/test_document_reindex_after_restore.py`).
+- Repair inside `DocumentKnowledgeAdapter.holding` (cross-process, per document) by the order both stores keep; unknown order is `conflict`; report missing libraries, versions, manifests (`tests/test_knowledge_one_owner_per_document.py`).
 - Report unrecorded chunks. Remove only with `scripts/document_pg_backup.py index --apply --prune`. Exercise scaled restores through `tests/test_document_pg_restore_drill_scale.py`.
 
 **F3. Catalog selection**

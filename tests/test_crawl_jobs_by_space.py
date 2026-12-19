@@ -71,6 +71,8 @@ READS_EVERY_JOB: dict[str, str] = {
         "the job of the research run being resumed, by that run's own identity"),
     "kazma-core/kazma_core/web_acquire/research_pipeline_job.py:completed_summary": (
         "the job of the research run that just finished, by its own identity"),
+    "kazma-core/kazma_core/tools/research_session.py:_job_resumable": (
+        "the durable job a research session of the caller's own names (its durable_job_id), as it ends"),
     "kazma-core/kazma_core/stores/knowledge_ingest.py:_crawl_scope_for": (
         "a resume's own job, which the resume route found in the caller's space first (kb_api.resume_job)"),
     "kazma-core/kazma_core/agent/child_run_tool.py:note_crawl_ended": (

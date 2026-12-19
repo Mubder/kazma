@@ -289,7 +289,7 @@ KEY_RULES: tuple[KeyRule, ...] = (
             "(Spaces S1-17): whose they are is the identity store's, so a backup carries them only "
             "with it (S1-28)"),
     KeyRule("embedding.", SETTING, "the embedding model memory and the Knowledge Library use"),
-    KeyRule("knowledge.", SETTING, "Knowledge Library search"),
+    KeyRule("knowledge.", SETTING, "Knowledge Library search and crawl page limit"),
     KeyRule("llm.", SETTING, "the LLM connection kazma.yaml or the environment sets"),
     KeyRule("logging.", SETTING, "log levels"),
     KeyRule("mcp.servers", SETTING, "MCP servers (merged by name; their keys follow the key rule)"),

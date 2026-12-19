@@ -106,10 +106,17 @@ REFUSAL_CLASSES = {
 
 
 class RefusalStreak:
-    """Failed pages of each refusal class since the last stored page."""
+    """Failed pages of each refusal class since the last stored page.
 
-    def __init__(self) -> None:
-        self.counts: dict[str, int] = {}
+    Kept in the crawl's journal row with its pages (``refusal_streak``): a
+    resumed crawl starts from the counts it stopped with, so a site that
+    keeps refusing stops it at its next refusal, not ten pages later. Only
+    a stored page clears it, or the owner's Resume of a crawl the streak
+    stopped (``crawl_jobs.start``)."""
+
+    def __init__(self, counts: dict[str, int] | None = None) -> None:
+        self.counts: dict[str, int] = {klass: int(n) for klass, n in (counts or {}).items()
+                                       if klass in set(REFUSAL_CLASSES.values())}
 
     def stored(self) -> None:
         self.counts.clear()
@@ -122,6 +129,13 @@ class RefusalStreak:
             return None
         self.counts[klass] = self.counts.get(klass, 0) + 1
         return klass if self.counts[klass] >= REFUSAL_STREAK else None
+
+
+def valid_streak(value: object) -> bool:
+    """A journal's ``refusal_streak``: counts by refusal class."""
+    return isinstance(value, dict) and len(value) <= len(set(REFUSAL_CLASSES.values())) and all(
+        isinstance(klass, str) and len(klass) <= 40 and type(n) is int and 0 <= n <= 10_000
+        for klass, n in value.items())
 
 
 #: What a crawl's notes mean: limits and rules, never failures.

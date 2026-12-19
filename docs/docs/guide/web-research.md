@@ -111,7 +111,7 @@ not measure proxy credits; unavailable usage and balances remain unknown.
 4. Full-page acquire → **`sources.json`** metadata (backend, attempts, coded failures, provenance/limits and unknown usage/credits)
 5. **Fail-closed** in deep mode if fewer than min sources (override: `KAZMA_RESEARCH_ALLOW_THIN=1`)  
 6. Digests + heuristic **evidence claims** (`claims.json` / `claims.md`)  
-7. LLM synthesis (cite materials only)  
+7. LLM synthesis (cite materials only); each citation is checked against the exact address of a page read (a redirect the fetch saw joins two addresses; `www.`, a trailing slash or a query never does), and one that no page read backs is listed in the report  
 8. **Gap critic** — follow-up search/acquire + re-synthesize (`gap_loop_0.json`; off: `KAZMA_RESEARCH_GAP_LOOP=0`)  
 9. Structural **rubric** (`rubric.json`)  
 
@@ -205,7 +205,7 @@ The supervisor chooses tools; you do not need to name them unless you want contr
 | `list_research_chunks` | Chunk index + previews for a saved file. |
 | `read_research_chunk` | One chunk by index. |
 | `summarize_research_file` | Light extractive outline. |
-| `digest_research_file` | Walks **all** chunks **in-tool**; returns one **bounded** digest (context-safe). |
+| `digest_research_file` | Reads every chunk **in-tool** when they fit its cap, else chunks spread from the first to the last; returns one **bounded** digest (context-safe) that says which chunks it read. |
 
 Native skill **`advanced-web-crawler`** also registers `web_search_duckduckgo`, `crawl_page`, `parse_document` (auto-loaded; not an Agent Skills marketplace install).
 
@@ -402,7 +402,14 @@ in the same explicit allowlist and configured proxy settings; when permitted,
 they route HTTP/browser requests. Ambient `HTTP_PROXY`/`HTTPS_PROXY` are ignored.
 Remote effects reserve requests durably before dispatch: `KAZMA_REMOTE_JOB_REQUESTS`
 defaults to 256 (0–1024), `KAZMA_REMOTE_DAY_REQUESTS` to 1024 (0–4096, UTC day).
-Zero denies dispatch. Redirects/retries/failures and uncertain effects consume
+Each request also counts against its provider's and its space's UTC day:
+`KAZMA_REMOTE_PROVIDER_DAY_REQUESTS` and `KAZMA_REMOTE_SPACE_DAY_REQUESTS` (0–4096)
+default to the install's day and only narrow it, so one provider or one space
+spending its day leaves the others theirs. A refusal names the allowance that ran
+out; local acquisition continues. A provider's or space's count is kept for its
+UTC day and never dropped while that day lasts: once 2,048 providers and spaces
+have used requests today, a new one is refused until the next UTC day, and a
+refused request adds no count. Zero denies dispatch. Redirects/retries/failures and uncertain effects consume
 allowance; reservations are never refunds or observed provider charges. Active
 limits can narrow but cannot widen mid-allowance. Storage failure refuses dispatch.
 The ledger uses the existing SQLite/PostgreSQL settings backend with conditional
@@ -564,7 +571,11 @@ stages require unchanged saved file hashes. Uncertain sources are skipped and
 reported as partial; a failed or uncertain required stage refuses replay. Review
 that job before starting a new run, which may repeat searches or paid requests.
 Dead background owners become interrupted and expose explicit Resume in the
-Research page or `start_deep_research(resume_session_id="…")`. History is capped
+Research page or `start_deep_research(resume_session_id="…")`. A session stopped
+before its durable job existed did nothing, and its Resume starts the run from the
+beginning. A run or resume refused before any stage ran (a changed scope, a refused
+storage reservation) leaves its job and session interrupted with the reason. A restored
+session whose Word copy is gone keeps its verified Markdown report. History is capped
 at 256 rows/128MiB. Legacy chat-search records count toward this storage bound
 even though they are excluded from completion monitoring. An install already
 over the bound refuses new background sessions with a visible capacity error.

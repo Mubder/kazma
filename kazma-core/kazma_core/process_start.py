@@ -55,6 +55,13 @@ another process. A reused pid read as the owner (a new process started
 within the tolerance of the old one) keeps a record a while longer, which is
 the safe side: nothing is taken over or removed.
 
+**A start that cannot be read settles nothing** (the sixth re-check, B1): a
+recorded ``started`` that is not a number of seconds, or a stamp of no shape
+written here (:func:`_readable_stamp`), proves neither "this process" nor
+"another one" -- :func:`start_verdict` says None. Before, it said "another
+process has this pid now", and a closure or intake whose running holder's
+record was damaged was cleared as left by a dead one.
+
 No other module reads a start, the boot time or ``/proc/<pid>/stat``
 (``tests/test_process_start.py`` enumerates the product source; the guard,
 loaded by path with the standard library only, keeps its own copy of the
@@ -206,20 +213,49 @@ def _seconds(recorded) -> float | None:
     return value if math.isfinite(value) else None
 
 
+def _readable_stamp(stamp) -> str | None:
+    """*stamp* when it has a shape this module writes -- ``linux:<boot
+    id>:<ticks>`` or ``run:<id>`` -- else None: a damaged stamp is no stamp,
+    and proves nothing either way."""
+    if not isinstance(stamp, str):
+        return None
+    kind, _, rest = stamp.partition(":")
+    if kind == _LINUX[:-1]:
+        boot, _, ticks = rest.partition(":")
+        well_formed = bool(boot) and ticks.isascii() and ticks.isdigit() and not any(
+            c.isspace() for c in boot)
+        return stamp if well_formed else None
+    if kind == _RUN[:-1]:
+        return stamp if rest and ":" not in rest and not any(c.isspace() for c in rest) else None
+    return None
+
+
+def _own_verdict(started, stamp) -> bool | None:
+    """Whether a record naming this pid is this process: by the stamp when
+    the record and this process have one (exact), by ``started`` within
+    2 ms otherwise; None when the record's start cannot be read."""
+    own = own_stamp()
+    readable = _readable_stamp(stamp)
+    if own is not None and readable is not None:
+        return readable == own
+    value = _seconds(started)
+    if value is None:
+        return None
+    return abs(value - own_start()) <= FORMAT_SLACK_S
+
+
 def is_this_process(pid, started, stamp=None) -> bool:
     """Whether a record of ``pid``, ``started`` and *stamp* is this process.
 
     By the stamp when the record and this process have one (exact); by
     ``started`` within 2 ms otherwise (a record from before the stamps, or
-    Windows). An earlier process that had this pid is not this one.
+    Windows). An earlier process that had this pid is not this one, and
+    neither is a record whose start cannot be read (:func:`start_verdict`
+    says why it is not another one either).
     """
     if isinstance(pid, bool) or pid != os.getpid():
         return False
-    own = own_stamp()
-    if own is not None and isinstance(stamp, str):
-        return stamp == own
-    value = _seconds(started)
-    return value is not None and abs(value - own_start()) <= FORMAT_SLACK_S
+    return _own_verdict(started, stamp) is True
 
 
 def identity_is_this_process(identity) -> bool:
@@ -240,18 +276,22 @@ def start_verdict(process: psutil.Process, started, stamp=None) -> bool | None:
     ``started`` within 2 ms. Otherwise (macOS, the BSDs, a record from before
     the stamps) a start within :func:`tolerance` is the process, and one
     further off is None: the clock may have moved that far since the record
-    was written. Raises what ``create_time()`` raises
+    was written. A recorded start that cannot be read, with no stamp that
+    settles it, is None for this process and another alike: only a start
+    that can be read and differs says another process has the pid now
+    (the sixth re-check, B1). Raises what ``create_time()`` raises
     (``psutil.NoSuchProcess``, ``psutil.AccessDenied``).
     """
     if process.pid == os.getpid():
-        return is_this_process(process.pid, started, stamp)
-    if isinstance(stamp, str) and stamp.startswith(_LINUX):
+        return _own_verdict(started, stamp)
+    readable = _readable_stamp(stamp)
+    if readable is not None and readable.startswith(_LINUX):
         now = stamp_of(process.pid)
         if now is not None:
-            return now == stamp
+            return now == readable
     value = _seconds(started)
     if value is None:
-        return False
+        return None
     if abs(value - process.create_time()) <= tolerance():
         return True
     return False if _START_KEPT_BY_KERNEL else None

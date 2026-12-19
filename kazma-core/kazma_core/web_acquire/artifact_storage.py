@@ -37,6 +37,15 @@ if __name__ != '__main__':
     _OWNERS = OwnedWorkers('artifact-inventory', lambda: _POOL)
 
 
+#: Why the inventory refused to measure the reports, as the scan says it,
+#: and what that means for the owner.
+_SCAN_REFUSALS = {
+    'Report inventory limit or link': 'more than 256 report folders, or a link among them.',
+    'Report inventory file limit': 'more than 8,192 files.',
+    'Report storage budget exceeded': 'one report folder is over 512 MiB, or all of them over the allowance.',
+}
+
+
 def _identity(path):
     return hashlib.sha256(os.path.normcase(str(path)).encode()).hexdigest()
 
@@ -94,6 +103,13 @@ def _inventory(owner, root):
             timeout=15, memory_bytes=256 * 1024**2, output_bytes=1024**2,
             cancel_event=owner.cancelled, on_started=owner.attach, text=True)
         data = json.loads(receipt.stdout)
+        if data.get('reason') in _SCAN_REFUSALS:
+            # The reports themselves are past what is measured: said with
+            # the folder to clean, never as a storage fault.
+            raise AcquisitionError(FetchErrorCode.LIMIT, (
+                f"Research reports in {Path(root) / 'research' / 'reports'} could not be measured: "
+                f"{_SCAN_REFUSALS[data['reason']]} Delete the report folders you no longer need there: "
+                "deleting a session on the Research page keeps its report files."))
         if receipt.returncode != 0 or data.get('status') != 'ok':
             raise ValueError('Invalid inventory')
         rows = data['rows']
@@ -148,6 +164,24 @@ def _split(table, jobs):
     return settled, running_bytes, running
 
 
+def _cleanup_hint(table, jobs):
+    """Where settled reports are, and what frees them, for a refusal.
+
+    The space is held by report folders on disk (``_scan``): deleting a
+    session on the Research page removes its history row and keeps its
+    files, so the refusal names the folders to clean, largest first. The
+    next research admission measures them again."""
+    by_root: dict[str, int] = {}
+    for row in table.values():
+        if not _live(row, jobs):
+            by_root[row['root']] = by_root.get(row['root'], 0) + row['bytes']
+    held = sorted(by_root.items(), key=lambda item: -item[1])[:3]
+    where = "; ".join(f"{Path(root) / 'research' / 'reports'} ({_mib(size)})" for root, size in held if size)
+    return ((f"Settled reports are in {where}. " if where else "")
+            + "Delete the report folders you no longer need there: deleting a session on the Research page "
+              "keeps its report files. Research starts again once the rest fit.")
+
+
 async def admit(root):
     """Research admission's storage answer (FA-266), before any session row,
     plan or search: re-measure the reports of this workspace (and of any
@@ -176,6 +210,7 @@ async def admit(root):
         for each, rows in measured.items():
             _recount(table, each, rows, jobs)
         verdict['settled'], verdict['running_bytes'], verdict['running'] = _split(table, jobs)
+        verdict['hint'] = _cleanup_hint(table, jobs)
 
     await call(mutate, 'artifacts', change, entries=256)
     share = _LIMIT - _ACTIVE_RUNS * _RESERVATION
@@ -183,8 +218,7 @@ async def admit(root):
         raise AcquisitionError(FetchErrorCode.LIMIT, (
             f"Retained research storage allowance exhausted: settled reports hold {_mib(verdict['settled'])} "
             f"of their {_mib(max(share, 0))} share ({verdict['running']} running research job(s) keep "
-            f"{_mib(verdict['running_bytes'])} reserved apart). Remove settled reports on the Research page "
-            "before starting more research."))
+            f"{_mib(verdict['running_bytes'])} reserved apart). " + verdict['hint']))
 
 
 async def reserve(job, root, directory):
@@ -205,7 +239,7 @@ async def reserve(job, root, directory):
             raise AcquisitionError(FetchErrorCode.LIMIT, (
                 f"Retained research storage allowance exhausted ({_mib(_LIMIT)}): settled reports hold "
                 f"{_mib(settled)} and {running} running research job(s) reserve {_mib(running_bytes)}; "
-                f"this job needs {_mib(_RESERVATION)}. Remove settled reports before starting more work."))
+                f"this job needs {_mib(_RESERVATION)}. " + _cleanup_hint(table, jobs)))
         table[key] = dict(path=str(directory), root=str(root), bytes=_RESERVATION,
             active=True, claim=job.token, job_id=job.job_id, owner=process_start.own_identity())
     await call(mutate, 'artifacts', change, entries=256)
@@ -251,5 +285,7 @@ if __name__ == '__main__':
         guard = Path(__file__).resolve().parents[1] / 'security' / 'worker_lifetime.py'
         runpy.run_path(str(guard))['arm_deadline'](request['parent_pid'], 15)
         print(json.dumps(dict(status='ok', rows=_scan(request['root']))))
-    except (OSError, ValueError, KeyError, TypeError):
+    except ValueError as exc:
+        print(json.dumps(dict(status='error', reason=str(exc)[:120])))
+    except (OSError, KeyError, TypeError):
         print('{"status":"error"}')

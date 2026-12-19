@@ -423,6 +423,29 @@ def _catalog_ro(persist_dir: str | Path) -> sqlite3.Connection | None:
     return connect_read_only(catalog)
 
 
+def collection_on_disk(persist_dir: str | Path | None, collection: str) -> bool | None:
+    """Whether Chroma's catalog in *persist_dir* still lists *collection*,
+    read without a client: False when there is no catalog at all or it does
+    not list it, None when the catalog cannot be read. How a delete knows a
+    collection it could not drop (the client would not open) is not there
+    anyway. Read only."""
+    if not persist_dir:
+        return None
+    try:
+        conn = _catalog_ro(persist_dir)
+    except sqlite3.Error:
+        return None
+    if conn is None:
+        return False
+    try:
+        return conn.execute("SELECT 1 FROM collections WHERE name = ?", (collection,)).fetchone() is not None
+    except sqlite3.Error as exc:
+        logger.info("[chroma] could not read whether %s holds %s: %s", persist_dir, collection, exc)
+        return None
+    finally:
+        conn.close()
+
+
 def collection_size(persist_dir: str | Path | None, collection: str) -> int | None:
     """How many records *collection* holds, read from the catalog (its
     metadata segment's rows, which Chroma writes with every record): 0 for a

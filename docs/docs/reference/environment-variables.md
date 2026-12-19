@@ -307,6 +307,8 @@ See [Web research](../guide/web-research) for playbooks. Tools are used from **c
 | `KAZMA_FETCH_DEADLINE_SECONDS` | `90` | Complete text acquisition deadline including DNS, HTTP retries and rendering; 1–300 seconds. |
 | `KAZMA_REMOTE_JOB_REQUESTS` | `256` | Durable remote request allowance per acquisition/research/crawl job, 0–1024. Failures and uncertain attempts consume allowance; nested requests share it. This is a request upper bound, not a financial spend cap. |
 | `KAZMA_REMOTE_DAY_REQUESTS` | `1024` | Installation-wide durable remote request allowance per UTC day, 0–4096. Shared across providers and processes. Zero refuses remote dispatch. Provider credit usage/balances remain separate. |
+| `KAZMA_REMOTE_PROVIDER_DAY_REQUESTS` | the install's day | Each provider's own durable remote request allowance per UTC day, 0–4096; it only narrows `KAZMA_REMOTE_DAY_REQUESTS`. One provider at its limit leaves the others theirs. |
+| `KAZMA_REMOTE_SPACE_DAY_REQUESTS` | the install's day | Each space's own durable remote request allowance per UTC day once Spaces is enforced, 0–4096; it only narrows `KAZMA_REMOTE_DAY_REQUESTS`. One space at its limit leaves the others theirs. |
 | `KAZMA_BROWSER_CGROUP_ROOT` | Current Linux cgroup | Absolute writable delegated cgroup v2 root for the local Chromium driver tree. Requires memory, swap, pids, CPU and group-kill controls. Missing controls refuse rendering; Kazma does not configure host controllers. Windows uses Job Objects. |
 | `KAZMA_FETCH_BACKEND` | `auto` | Legacy remote selection: `auto` \| `httpx` \| `jina` \| `firecrawl`; always subject to acquisition policy. |
 | `KAZMA_FIRECRAWL_API_KEY` | unset | Optional Firecrawl credential; used only after local failure when policy permits Firecrawl. A key alone is not permission. |
@@ -337,7 +339,7 @@ Optional package: Playwright via `pip install -e ".[web]"` then `playwright inst
 | `KAZMA_KB_AUTO_INJECT` | on | Passages from libraries marked auto-inject may be added to a turn's context. `0` turns that off for every library. |
 | `KAZMA_KB_AUTO_INJECT_TOP_K` | `3` | Passages injected per turn (1–10). |
 | `KAZMA_KB_SMART_SEARCH` | off | `1` also injects from every active library that has content (not only auto-inject ones) when the message looks technical. ConfigStore `knowledge.smart_search`; the env value wins. Tenant and archive filters still apply. |
-| `KAZMA_KB_MAX_PAGES` | `200` | Pages one library ingest job may fetch (1–1000). |
+| `KAZMA_KB_MAX_PAGES` | `1000` | Pages per Knowledge crawl (1–10,000) when Settings has no saved Knowledge page limit. |
 | `KAZMA_KB_MAX_DEPTH` | `10` | Link depth of an ingest crawl when the site has no sitemap (0–20). |
 | `KAZMA_KB_DELAY_MS` | `300` | Pause between page fetches of one ingest job (0–5000 ms). |
 | `RAYON_NUM_THREADS` | set to 1 by Kazma when unset | Not a Kazma variable: the thread count of the Rust thread pool in chromadb (and tokenizers). Kazma sets it to 1 before the Knowledge Library's vector store starts, because Chroma's parallel replay of a library's write log can crash the process. A value you set yourself is kept, with a WARNING in the log; leave it unset. See [Knowledge Library](../guide/knowledge-library). |

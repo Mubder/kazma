@@ -105,10 +105,10 @@ async def test_without_the_trim_the_row_kept_every_sitemap_list(journal, tmp_pat
     """Negative control: the frontier left as it was, the sitemaps stay."""
     real = crawl_jobs._CrawlJob.frontier
 
-    def untrimmed(self, urls):
+    def untrimmed(self, urls, **kwargs):
         kept = {}
         self.update(lambda row: kept.update(row.get("metadata", {})))
-        real(self, urls)
+        real(self, urls, **kwargs)
         self.update(lambda row: row.__setitem__("metadata", kept))
 
     monkeypatch.setattr(crawl_jobs._CrawlJob, "frontier", untrimmed)

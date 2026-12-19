@@ -578,7 +578,7 @@ def register_system_routes(self: Any) -> None:
         CORE_PACKAGES = [
             "fastapi", "uvicorn", "langgraph", "langgraph-checkpoint-sqlite",
             "pydantic", "langchain-core", "langgraph-sdk", "langsmith", "multidict",
-            "aiosqlite", "langfuse", "pyyaml", "httpx", "cryptography",
+            "aiosqlite", "langfuse", "pyyaml", "httpx", "idna", "cryptography",
             "PyJWT", "jinja2", "python-multipart", "textual", "psutil",
             "websockets", "duckduckgo-search", "trafilatura",
             "markdown", "pygments", "tzdata", "networkx",
@@ -603,6 +603,7 @@ def register_system_routes(self: Any) -> None:
             "langfuse": "Observability/tracing platform for LLM calls",
             "pyyaml": "YAML parser for kazma.yaml config + skill manifests",
             "httpx": "HTTP client for LLM API calls + web tools",
+            "idna": "Puts a research citation's host in its DNS form (UTS #46; the stdlib codec is IDNA 2003)",
             "cryptography": "AES-256-GCM encryption for the secret vault",
             "PyJWT": "JWT token generation for GitHub App authentication",
             "jinja2": "HTML template engine for the web UI",

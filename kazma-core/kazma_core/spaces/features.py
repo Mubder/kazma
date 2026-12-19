@@ -484,7 +484,11 @@ TOOL_WORK_DOORS: dict[str, tuple[str, ...]] = {
     "x_cancel_scheduled_post": ("kazma-ui/kazma_ui/x_api.py::x_queue_action",),
     "start_deep_research": ("kazma-core/kazma_core/agent/intent/handlers/research.py::run_research_deep",),
     "knowledge_ingest_url": ("kazma-ui/kazma_ui/kb_api.py::create_kb_router.ingest",),
-    "knowledge_ingest_site": ("kazma-ui/kazma_ui/kb_api.py::create_kb_router.ingest",),
+    "knowledge_ingest_site": (
+        "kazma-ui/kazma_ui/kb_api.py::create_kb_router.ingest",
+        # Each batch starts new site work, even when its URLs were saved earlier.
+        "kazma-ui/kazma_ui/kb_api.py::create_kb_router._admit_continuation",
+    ),
     "generate_pdf": ("kazma-ui/kazma_ui/documents_api.py::create_documents_router.generate",),
     "generate_docx": ("kazma-ui/kazma_ui/documents_api.py::create_documents_router.generate",),
     "generate_pptx": ("kazma-ui/kazma_ui/documents_api.py::create_documents_router.generate",),

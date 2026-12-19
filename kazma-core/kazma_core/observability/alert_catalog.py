@@ -140,7 +140,12 @@ def _cf(key, severity, title, title_ar, condition="", closed_by=""):
 
 # Research and crawl results (``web_acquire/monitor._LABELS``): the titles are
 # that table's, the severity its ``_severity`` rule's.
+CRAWL_LIMIT_TITLE = ("Partial results — more pages available", "نتائج جزئية — تتوفر صفحات أخرى")
+CRAWL_LIMIT_DETAIL = ("{left} known pages still to fetch", "تبقّى جلب {left} صفحة معروفة")
+CRAWL_LIMIT_ACTION = ("Fetch the next {n} pages", "جلب الصفحات التالية ({n})")
+
 _ACQUISITION = (
+    ("page_cap", "warn", *CRAWL_LIMIT_TITLE),
     ("done", "success", "Research completed", "اكتمل البحث"),
     ("completed", "success", "Crawl completed", "اكتمل الزحف"),
     ("partial", "warn", "Partial results — review missing sources", "نتائج جزئية — راجع المصادر الناقصة"),
@@ -315,7 +320,7 @@ CATALOG: tuple[_Entry, ...] = (
          "مراقبة البحث والزحف غير متاحة", page=_SYSTEM, closed_by="acquisition.monitor_recovered"),
     _ops("acquisition.monitor_recovered", "info", "Research and crawl monitoring is back",
          "عادت مراقبة البحث والزحف", page=_SYSTEM),
-    *(_ops(f"acquisition.{c}", sev, en, ar, page="/research",
+    *(_ops(f"acquisition.{c}", sev, en, ar, page="/knowledge" if c == "page_cap" else "/research",
            closed_by="acquisition.resumed" if c == "stalled" else "")
       for c, sev, en, ar in _ACQUISITION),
     # -- memory -----------------------------------------------------------------------------

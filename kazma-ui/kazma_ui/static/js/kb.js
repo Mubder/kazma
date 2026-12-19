@@ -107,6 +107,13 @@ function knowledgePage() {
     }
     return reason || _k(fallbackKey, fallbackEn);
   }
+  // A copy of a deleted library that is still owed its removal, in words.
+  function copyWords(copy) {
+    if (copy === "vectors") return _k("knowledge.ui.copy_vectors", "its meaning-search vectors");
+    if (copy === "crawl_jobs") return _k("knowledge.ui.copy_crawl_jobs", "its saved crawls");
+    if (copy === "fetched_pages") return _k("knowledge.ui.copy_fetched_pages", "the fetched pages kept with it");
+    return String(copy);
+  }
   // A link only for an http(s) address (KB-S09): a stored javascript: or
   // data: URL is shown as text and never becomes a link.
   function safeHref(url) {
@@ -136,6 +143,11 @@ function knowledgePage() {
     // scope: "" = the library's own choice, else Kazma's default.
     form: { id: "", name: "", seed_url: "", scope: "" },
     // What a crawl would fetch, before it starts (POST /api/kb/preview).
+    pageLimit: "",
+    pageCap: 0,
+    invalidPageLimit: false,
+    canLiftLimit: false,
+    delayMs: 0,
     previewing: false,
     previewResult: null,
     activeJob: null,    // latest ProgressUpdate from /api/kb/jobs/{id}
@@ -190,6 +202,12 @@ function knowledgePage() {
         const r = await fetch(url);
         const data = await r.json();
         if (!data.ok) throw new Error(errorText(data, "knowledge.ui.load_failed", "failed"));
+        if ("page_cap" in data) {
+          this.invalidPageLimit = data.page_cap === null;
+          this.pageCap = data.page_cap;
+          this.canLiftLimit = !!data.can_lift_limit;
+          this.delayMs = data.delay_ms;
+        }
         this.libraries = (data.libraries || []).map(withStrings);
         this.librariesLoaded = true;
       } catch (e) {
@@ -205,6 +223,15 @@ function knowledgePage() {
       const name = (this.form.name || lib_id).trim();
       const url = this.form.seed_url.trim();
 
+      const limit = this.chosenLimit();
+      if (mode === "site" && limit === 0) {
+        if (!this.canLiftLimit || !window.kazmaConfirm || !await window.kazmaConfirm({
+          title: _k("knowledge.unlimited_title", ""),
+          message: _k("knowledge.unlimited_message", ""),
+          confirmText: _k("knowledge.unlimited_confirm", ""),
+          cancelText: _k("knowledge.ui.cancel", "Cancel"),
+        })) return;
+      }
       // The library is created by its first ingest, once the page was
       // fetched or the crawl admitted (KB-S09): a refused address leaves
       // no empty library behind.
@@ -214,6 +241,7 @@ function knowledgePage() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ library_id: lib_id, name: name, url: url, mode: mode,
+                                 max_pages: mode === "site" && this.pageLimit !== "" ? limit : null,
                                  scope: mode === "site" ? (this.form.scope || null) : null }),
         });
         const data = await r.json();
@@ -274,23 +302,25 @@ function knowledgePage() {
       }
     },
 
-    async resumeCrawl() {
-      if (this._destroyed || !this.activeJob || !this.activeJob.resume_available) return;
+    async resumeCrawl(more = false) {
+      if (this._destroyed || this._resumeAbort || !this.activeJob) return;
+      if (more ? !this.activeJob.next_pages : !this.activeJob.resume_available) return;
+      const query = more ? "?after=" + this.activeJob.after : "";
       const jobId = this.activeJob.job_id;
       this.activeJob.resume_available = false;
       const controller = new AbortController();
       this._resumeAbort = controller;
       const deadline = setTimeout(() => controller.abort(), 10000);
       try {
-        const response = await fetch(`/api/kb/jobs/${encodeURIComponent(jobId)}/resume`, { method: 'POST', signal: controller.signal });
+        const response = await fetch(`/api/kb/jobs/${encodeURIComponent(jobId)}/resume${query}`, { method: 'POST', signal: controller.signal });
         const data = await response.json();
         if (this._destroyed) return;
         if (!data.ok) throw new Error(errorText(data, 'knowledge.resume_failed', 'Could not resume crawl'));
-        this.activeJob = { ...this.activeJob, phase: 'starting', poll_error: '' };
+        this.activeJob = { ...this.activeJob, next_pages: 0, phase: 'starting', poll_error: '' };
         this._pollJob(data.job_id);
       } catch (error) {
         if (this._destroyed) return;
-        this.activeJob.resume_available = true;
+        this.activeJob.resume_available = !more;
         this.activeJob.poll_error = error.message;
       } finally {
         clearTimeout(deadline);
@@ -470,6 +500,7 @@ function knowledgePage() {
     },
 
     resetForm() {
+      this.pageLimit = "";
       this.form = { id: "", name: "", seed_url: "", scope: "" };
       this.previewResult = null;
     },
@@ -489,7 +520,10 @@ function knowledgePage() {
         });
         const data = await r.json();
         if (!data.ok) throw new Error(errorText(data, "knowledge.preview_failed", "Preview failed"));
+        if (url !== this.form.seed_url.trim()) return;
         this.previewResult = data.preview;
+        this.pageCap = data.preview.page_cap;
+        this.delayMs = data.preview.delay_ms;
         // The scope the preview was made for is now the owner's choice.
         if (!this.form.scope) this.form.scope = this.scopeWord(data.preview.scope);
       } catch (e) {
@@ -528,6 +562,42 @@ function knowledgePage() {
     previewSample() {
       const scope = this.previewResult && this.previewResult.scopes[this.form.scope || "section"];
       return scope ? scope.sample : [];
+    },
+
+    knownPages() {
+      const scope = this.previewResult?.scopes[this.form.scope || "section"];
+      return scope?.pages || 0;
+    },
+
+    chosenLimit() {
+      if (this.pageLimit === "0") return 0;
+      if (this.pageLimit) return Math.min(Number(this.pageLimit), this.pageCap);
+      return Math.min(this.knownPages() || this.pageCap, this.pageCap) || null;
+    },
+
+    limitChoices() {
+      return [...new Set([200, 500, 1000, this.pageCap])].filter(n => n > 0 && n <= this.pageCap);
+    },
+
+    limitLabel() {
+      const n = this.knownPages();
+      return n && n <= this.pageCap
+        ? _k("knowledge.all_pages", "", { n: window.KazmaFormat.number(n) })
+        : _k("knowledge.use_maximum", "", { n: window.KazmaFormat.number(this.pageCap) });
+    },
+
+    limitWarning() {
+      const left = this.knownPages() - this.pageCap;
+      return _k("knowledge.limit_left", "", {
+        n: window.KazmaFormat.number(this.pageCap), left: window.KazmaFormat.number(Math.max(0, left)),
+      });
+    },
+
+    delayEstimate() {
+      const n = Math.min(this.knownPages(), this.chosenLimit() || this.knownPages());
+      return _k("knowledge.delay_estimate", "", {
+        n: window.KazmaFormat.number(n), seconds: window.KazmaFormat.number(Math.ceil(n * this.delayMs / 1000)),
+      });
     },
 
     previewOverCap() {
@@ -585,6 +655,11 @@ function knowledgePage() {
         const data = await r.json();
         if (!data.ok) throw new Error(errorText(data, "knowledge.ui.search_failed", "Search failed"));
         lib._hits = data.hits;
+        // A layer of the search failed: the hits may miss some matches.
+        if (data.partial) {
+          toast(_k("knowledge.ui.search_partial",
+            "Part of the search could not run, so these results may be missing some matches."), "warning");
+        }
       } catch (e) {
         toast(e.message, "error");
       } finally {
@@ -672,7 +747,16 @@ function knowledgePage() {
         const r = await fetch(`/api/kb/libraries/${lib.id}`, { method: "DELETE" });
         const data = await r.json();
         if (!data.ok) throw new Error(errorText(data, "knowledge.ui.delete_failed", "Delete failed"));
-        toast(S.library_deleted || "Library deleted.", "success");
+        if (data.complete === false) {
+          // A copy could not be removed yet: said, never "deleted" alone.
+          toast(_k("knowledge.ui.delete_incomplete",
+            "The library is deleted, but Kazma could not remove some of its copies yet ({pending}). "
+            + "Kazma keeps trying until they are gone.",
+            { pending: (data.pending || []).map(copyWords)
+              .join(document.documentElement.dir === "rtl" ? "، " : ", ") }), "warning");
+        } else {
+          toast(S.library_deleted || "Library deleted.", "success");
+        }
         await this.load();
       } catch (e) {
         toast(e.message, "error");

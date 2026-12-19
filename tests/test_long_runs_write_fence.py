@@ -260,8 +260,11 @@ async def test_a_crawl_that_ends_sends_its_end_note(store, notes, monkeypatch):
 
 
 def test_the_knowledge_crawl_task_sends_the_end_note():
+    """The task the Knowledge route starts (``crawl_jobs.run_in_background``,
+    which holds the crawl's claim) sends the end note when the crawl ends."""
     src = (ROOT / "kazma-ui/kazma_ui/kb_api.py").read_text(encoding="utf-8")
-    run = src[src.index("async def _run() -> None:"):src.index('spawn_background(_run(), name=f"kb-crawl:{job_id}")')]
+    run = src[src.index("async def _run() -> None:"):
+              src.index('run_in_background(prepared[0], _run(), name=f"kb-crawl:{job_id}")')]
     assert "await note_crawl_ended(job_id)" in run
 
 

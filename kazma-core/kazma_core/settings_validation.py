@@ -20,7 +20,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-__all__ = ["SettingRejected", "base_key", "validate_setting"]
+__all__ = ["SettingRejected", "base_key", "import_leaves", "validate_import_rows", "validate_setting"]
 
 
 class SettingRejected(ValueError):
@@ -498,6 +498,14 @@ def _container_engine(value: Any) -> str:
     return text
 
 
+def _knowledge_pages(value: Any) -> int:
+    from kazma_core.stores.knowledge_ingest import KB_PAGE_CEILING
+
+    if type(value) is not int or not 1 <= value <= KB_PAGE_CEILING:
+        raise SettingRejected(f"knowledge.max_pages must be an integer from 1 to {KB_PAGE_CEILING}")
+    return value
+
+
 def _max_iterations(value: Any) -> int:
     """``agent.max_iterations``: the range the runtime clamps to (FA-251:
     -7 and 999999 were stored, and the turn silently used 5 or 100)."""
@@ -723,6 +731,7 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
         TENANT_MODE_KEY: (_tenant_mode, "memory"),
         RELEARN_EMPTIED_FACTS_KEY: (_strict_bool, "memory"),
         TASK_RETENTION_KEY: (_task_retention, "swarm"),
+        "knowledge.max_pages": (_knowledge_pages, "knowledge"),
         RETENTION_KEY: (_checkpoint_retention, "system"),
         TURN_TIMEOUT_KEY: (_turn_timeout, "agent"),
         TURN_TOKEN_BUDGET_KEY: (_turn_token_budget, "agent"),
@@ -771,6 +780,80 @@ def _rules() -> dict[str, tuple[Callable[[Any], Any], str | None]]:
     }
 
 
+def _import_leaf_keys() -> set[str]:
+    """Settings whose values cannot be reconstructed from child rows.
+    A new validation rule is a leaf unless it validates a mapping."""
+    from kazma_core.runs.runbooks import validate_runbooks
+    from kazma_core.safety.deployment_policy import (
+        CONTAINER_REQUIRED_KEY, DOCUMENT_WORKER_ISOLATION_KEY, WORKSPACE_ROOTS_KEY,
+    )
+
+    mappings = {_x_entitlements, _x_capabilities, _x_governance, _x_editorial, _x_jobs,
+                _model_details, _nav_menus, validate_runbooks}
+    rules = _rules()
+    leaves = {name for name, (check, _) in rules.items() if check not in mappings}
+    leaves.update((CONTAINER_REQUIRED_KEY, DOCUMENT_WORKER_ISOLATION_KEY, WORKSPACE_ROOTS_KEY))
+    leaves.update(name for name, value in shipped_values().items()
+                  if name not in rules and isinstance(value, (str, int, float)))
+    return leaves
+
+
+def import_leaves(data: Any) -> list[tuple[str, Any, str]]:
+    """Flatten YAML sections, stopping at declared values even for an
+    empty mapping. A dotted key supplied directly is checked at write time."""
+    leaves = _import_leaf_keys()
+    items = []
+
+    def flatten(section, prefix):
+        for key, value in section.items():
+            full = f"{prefix}.{key}" if prefix else str(key)
+            if isinstance(value, dict) and base_key(full) not in leaves:
+                flatten(value, full)
+            else:
+                items.append((full, value, prefix.split(".")[0] if prefix else "general"))
+
+    if isinstance(data, dict):
+        flatten(data, "")
+    return items
+
+
+def _invalid_mapping(key: str, value: Any, leaves: set[str], longest: int) -> str | None:
+    """Report the declared setting, retaining any tenant prefix.
+    Bound the search by our keys even for deeply dotted input."""
+    name = base_key(key)
+    if isinstance(value, dict) and name in leaves:
+        return key
+    prefix = name[:longest + 1]
+    while "." in prefix:
+        prefix = prefix.rpartition(".")[0]
+        if prefix in leaves:
+            return key.removesuffix(name) + prefix
+    return None
+
+
+def validate_import_rows(items: list[tuple[str, Any, str]], refused: Callable[[str], object]):
+    """Apply the Settings rules before the single import write. Retain
+    migration rows of other classes intact and never report their values."""
+    from kazma_core.settings_restore import SETTING, classify
+
+    accepted = []
+    leaves = _import_leaf_keys()
+    longest = max(map(len, leaves), default=0)
+    for key, value, category in items:
+        if classify(key) == SETTING:
+            parent = _invalid_mapping(key, value, leaves, longest)
+            if parent is not None:
+                refused(parent)
+                continue
+            try:
+                value, _ = validate_setting(key, value)
+            except SettingRejected:
+                refused(key)
+                continue
+        accepted.append((key, value, category))
+    return accepted
+
+
 def validate_setting(key: str, value: Any) -> tuple[Any, str | None]:
     """``(value to store, category to store it under or None)``.
 
@@ -810,6 +893,8 @@ def validate_setting(key: str, value: Any) -> tuple[Any, str | None]:
         if name in ("security", "security.execution") and isinstance(value, dict):
             return {child: validate_setting(name + "." + child, item)[0]
                     for child, item in value.items()}, "security"
+        if name == "knowledge" and isinstance(value, dict) and "max_pages" in value:
+            return {**value, "max_pages": _knowledge_pages(value["max_pages"])}, "knowledge"
         if name == "memory" and isinstance(value, dict) and "tenant_mode" in value:
             return {**value, "tenant_mode": _tenant_mode(value["tenant_mode"])}, "memory"
         if name == "documents.ocr" and isinstance(value, dict) and "engine" in value:

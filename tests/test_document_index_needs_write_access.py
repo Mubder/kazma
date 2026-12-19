@@ -26,6 +26,7 @@ from kazma_core.documents.models import DocumentIR
 from kazma_core.documents.worker import DocumentWorker
 
 LIBRARY = "lib-1"
+GENERATION = "2026-12-18T00:00:00+00:00"  # when the one library was made
 
 
 class _Store:
@@ -33,6 +34,7 @@ class _Store:
 
     def __init__(self) -> None:
         self.held: set[str] = set()
+        self.chunks: dict[str, str] = {}  # chunk id held -> its document
 
     def get_library_for_tenant(self, library_id, tenant_id):
         return {"id": library_id} if library_id == LIBRARY else None
@@ -43,20 +45,52 @@ class _Store:
     def list_document_libraries(self, *, tenant_id, document_id):
         return [LIBRARY] if document_id in self.held else []
 
+    def held_chunk_ids(self, library_id, chunk_ids, *, generation=None, publication=None):
+        if library_id != LIBRARY or generation not in (None, GENERATION):
+            return set()
+        if publication not in (None, "the-publication"):
+            return set()
+        return {chunk for chunk in chunk_ids if chunk in self.chunks}
+
+    def space_share(self, space):
+        """No space limits here (Spaces is not enforced)."""
+        return None
+
+    def library_generation(self, library_id):
+        return GENERATION if library_id == LIBRARY else None
+
+    def document_state(self, *, tenant_id, library_id, document_id):
+        """What the library holds for the document, as the real store reads it."""
+        from kazma_core.stores.knowledge import DocumentHeld
+
+        mine = frozenset(c for c, d in self.chunks.items() if d == document_id) if library_id == LIBRARY else frozenset()
+        return DocumentHeld(generation=GENERATION if library_id == LIBRARY else None, searchable=mine,
+                            versions=frozenset(), publications=frozenset({"the-publication"} if mine else ()),
+                            sequences=frozenset(), withdrawn=0, tombstones=frozenset(), top=0)
+
 
 class _Index:
     def __init__(self, store: _Store) -> None:
         self.store = store
         self.calls: list[str] = []
 
-    def publish_document_version(self, *, tenant_id, library_id, document_id, **kwargs):
+    def publish_document_version(self, *, tenant_id, library_id, document_id, chunks=(), **kwargs):
         self.calls.append("publish")
         self.store.held.add(document_id)
-        return {"published": True}
+        self.store.chunks.update({chunk["id"]: document_id for chunk in chunks})
+        return {"published": True, "generation": GENERATION, "publication": "the-publication",
+                "sequence": int(kwargs.get("sequence") or 0)}
 
-    def unindex_document(self, *, tenant_id, library_id, document_id):
+    def write_published_vectors(self, *args, **kwargs):
+        """No vectors here."""
+
+    def retire_vectors(self, *args, **kwargs):
+        """No vectors here."""
+
+    def unindex_document(self, *, tenant_id, library_id, document_id, generation=None, **kwargs):
         self.calls.append("unindex")
         self.store.held.discard(document_id)
+        self.store.chunks = {k: v for k, v in self.store.chunks.items() if v != document_id}
         return 1
 
 

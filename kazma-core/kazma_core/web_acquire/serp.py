@@ -14,11 +14,21 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlparse
 
-__all__ = ["SearchResult", "extract_urls_from_search", "search"]
+__all__ = ["SearchResult", "extract_urls_from_search", "search", "urls_in_prose"]
 
 logger = logging.getLogger(__name__)
 
-_URL_RE = re.compile(r"https?://[^\s\)\]\>\"']+", re.I)
+#: An address in running text, up to a space or a mark no address holds
+#: unescaped. Brackets and apostrophes stay in (``Mercury_(planet)``,
+#: ``O'Brien``): what ends its sentence comes off after (:func:`_trim_prose_url`).
+_PROSE_URL_RE = re.compile(r"https?://[^\s<>\"`]+", re.I)
+#: A Markdown link's destination, ``[label](address)``: the address may hold
+#: balanced parentheses, two levels deep.
+_MD_LINK_RE = re.compile(r"\]\((https?://(?:[^\s()<>]|\((?:[^\s()<>]|\([^\s()<>]*\))*\))+)\)", re.I)
+#: An address in angle brackets (a Markdown autolink, and RFC 3986's way to
+#: set an address apart in text, ``<https://...>``): it ends at its ``>``,
+#: and every mark before that is its own.
+_AUTOLINK_RE = re.compile(r"<(https?://[^\s<>]+)>", re.I)
 
 
 @dataclass
@@ -39,27 +49,88 @@ class SearchResult:
 
 #: A result's own address in ``web_search``'s markdown.
 _RESULT_URL_RE = re.compile(r"^\*\*URL:\*\*\s*(https?://\S+)", re.I | re.M)
+#: How ``web_search`` begins a search that found nothing.
+_EMPTY_PREFIX = "No web results for:"
+#: The backends a search tried, on the line web_search writes them (read stripped).
+_TRIED_RE = re.compile(r"^\*\*Backends tried:\*\*(.+)", re.M)
+_CLOSERS = {")": "(", "]": "["}
+
+
+#: What may end a sentence, a quotation or Markdown emphasis right after a
+#: URL, in English and Arabic (the Arabic comma, semicolon and question
+#: mark, the closing guillemet), straight or typographic.
+_SENTENCE_END = ".,;:!?'\"*`،؛؟»’”›"
+
+
+def _trim_prose_url(raw: str) -> str:
+    """A URL found in running text, without the punctuation that ends its
+    sentence: a trailing ``.``/``,``/``;``/``:``/``!``/``?``/quote (Arabic
+    ones too), and a closing bracket only when it closes nothing inside the
+    URL (``(see https://x.org/a)`` loses its ``)``; ``.../Mercury_(planet)``
+    keeps it). Never for a result's own ``**URL:**`` line: that address is
+    exact."""
+    url = (raw or "").strip()
+    while url:
+        last = url[-1]
+        if last in _SENTENCE_END:
+            url = url[:-1]
+        elif last in _CLOSERS and url.count(last) > url.count(_CLOSERS[last]):
+            url = url[:-1]
+        else:
+            break
+    return url
+
+
+def urls_in_prose(text: str) -> list[str]:
+    """The addresses in running text, in order, each exactly as written: an
+    autolink's address (``<https://...>``) and a Markdown link's
+    destination whole, and a bare address with its interior brackets and
+    apostrophes, less the punctuation that ends its sentence
+    (:func:`_trim_prose_url`). The one reader of addresses out of prose -- a
+    search page with no result lines, a report's citations and its Sources
+    list, a page's text.
+
+    The old pattern stopped at the first ``)``, ``]`` or ``'``: before any
+    trim could keep a balanced bracket, ``Mercury_(planet)`` was
+    ``Mercury_(planet`` and ``/O'Brien`` was ``/O``. An autolink was read
+    as prose: ``<https://x.example/study!>`` lost its ``!`` (recheck 2, X4)."""
+    text = text or ""
+    found: list[tuple[int, str]] = []
+    masked = list(text)
+    for pattern in (_AUTOLINK_RE, _MD_LINK_RE):
+        for link in pattern.finditer("".join(masked)):
+            found.append((link.start(1), link.group(1)))
+            # Read once, as written: what is left of the text never reads it
+            # again (a link's label that is an address ends at its "]").
+            masked[link.start():link.end()] = " " * (link.end() - link.start())
+    for bare in _PROSE_URL_RE.finditer("".join(masked)):
+        url = _trim_prose_url(bare.group(0))
+        if len(url) > len("https://"):
+            found.append((bare.start(), url))
+    return [url for _start, url in sorted(found, key=lambda item: item[0])]
 
 
 def extract_urls_from_search(markdown: str) -> list[str]:
     """Extract unique http(s) URLs from search markdown (order preserved).
 
     ``web_search``'s markdown names each result on a ``**URL:**`` line; when
-    it has those lines they are the results. Every other URL in it is not a
-    result: a snippet's text, or the backends it tried
-    ("searxng:empty@http://host.docker.internal:8088"), which made an empty
-    search "ok" with one candidate -- the search engine's own address (live
-    2026-10-31, a deep research). An empty search's text has no result.
-    Markdown with no such lines is read for any URL.
+    it has those lines they are the results, kept exactly as the engine gave
+    them. Every other URL in it is not a result: a snippet's text, or the
+    backends it tried ("searxng:empty@http://host.docker.internal:8088"),
+    which made an empty search "ok" with one candidate -- the search engine's
+    own address (live 2026-10-31, a deep research). An empty search's text
+    has no result. Markdown with no such lines is read for any URL as prose
+    is (:func:`urls_in_prose`): each address whole, its sentence punctuation
+    trimmed.
     """
     text = markdown or ""
-    if text.lstrip().startswith("No web results for:"):
+    if text.lstrip().startswith(_EMPTY_PREFIX):
         return []
-    found = [m.group(1) for m in _RESULT_URL_RE.finditer(text)] or [m.group(0) for m in _URL_RE.finditer(text)]
+    structured = [m.group(1).strip() for m in _RESULT_URL_RE.finditer(text)]
+    found = structured or urls_in_prose(text)
     seen: set[str] = set()
     out: list[str] = []
-    for raw in found:
-        u = raw.rstrip(".,;:)")
+    for u in found:
         if u in seen:
             continue
         # Skip obvious non-content
@@ -93,7 +164,7 @@ def _snippets_by_url(markdown: str) -> dict[str, str]:
             continue
         found = _RESULT_URL_RE.match(line)
         if found:
-            url = found.group(1).rstrip(".,;:)")
+            url = found.group(1).strip()
         elif title and line.strip():
             body.append(line.strip())
     flush()
@@ -147,15 +218,25 @@ async def search(
             meta={"purpose": purpose},
         )
     urls = extract_urls_from_search(md)
-    # Empty SERP is ok=False for pipelines that need candidates
-    empty = not urls and "no results" in md.lower()
+    # A search is empty when it gave no result address, whatever its text
+    # says: the empty page begins "No web results", which the old test for
+    # "no results" missed, and recorded the search as a success.
     return SearchResult(
-        ok=not empty,
+        ok=bool(urls),
         query=q,
         markdown=md,
         urls=urls,
         snippets={u: t for u, t in _snippets_by_url(md).items() if u in urls},
-        error="no results" if empty else None,
+        error=None if urls else _empty_reason(md),
         latency_ms=round(ms, 1),
         meta={"purpose": purpose, "url_count": len(urls)},
     )
+
+
+def _empty_reason(markdown: str) -> str:
+    """Why a search gave no result address: the backends it tried, as
+    ``web_search`` lists them, when it says."""
+    tried = _TRIED_RE.search(markdown or "")
+    if tried:
+        return f"no results (backends tried: {tried.group(1).strip()[:240]})"
+    return "no results"

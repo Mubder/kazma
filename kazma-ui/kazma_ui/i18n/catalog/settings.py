@@ -3615,6 +3615,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.people_space_usage_unknown": {"en": "Not counted", "ar": "غير محسوب"},
     "settings.people_space_usage_install_files": {"en": "The install's own folders", "ar": "مجلدات التثبيت نفسها"},
     "settings.space_limit.disk_bytes": {"en": "Files (MiB)", "ar": "الملفات (ميبيبايت)"},
+    "settings.space_limit.crawl_pages": {"en": "Pages per Knowledge crawl", "ar": "الصفحات لكل عملية زحف للمعرفة"},
     "settings.space_limit.documents_bytes": {"en": "Documents (MiB)", "ar": "المستندات (ميبيبايت)"},
     "settings.space_limit.knowledge_bytes": {"en": "Knowledge (MiB)", "ar": "المعرفة (ميبيبايت)"},
     "settings.space_limit.libraries": {"en": "Knowledge libraries", "ar": "مكتبات المعرفة"},
@@ -4041,6 +4042,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "settings.space_data_err.folder_elsewhere": {
         "en": "This space's folder is a link to another place, so its files would stay there. Nothing was deleted. Ask the admin to put the folder back.",
         "ar": "مجلد هذه المساحة رابط إلى مكان آخر، فستبقى ملفاتها هناك. لم يُحذف شيء. اطلب من المسؤول إعادة المجلد إلى مكانه.",
+    },
+    "settings.space_data_err.crawls_remain": {
+        "en": "Saved crawls could not be erased. Retry the erase.",
+        "ar": "تعذّر مسح عمليات الزحف المحفوظة. أعد محاولة المسح.",
     },
     "settings.space_data_err.files_remain": {
         "en": "A file of this space could not be deleted. Nobody can open the space; delete it again to finish.",

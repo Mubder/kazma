@@ -1063,10 +1063,27 @@ def get_embedding_dim() -> int:
     return int(_plan_embedder(_read_embedding_config())["dim"])
 
 
+#: How many times the shared embedder was let go (:func:`reset_embedder`):
+#: a saved embedding model drops it, and every holder of the old one -- each
+#: Knowledge library's vector store -- takes the new one at its next use
+#: (:func:`embedder_generation`). Holders kept the old model until a restart,
+#: and one search encoded the question with one model and compared it with
+#: vectors another had made.
+_GENERATION = 0
+
+
+def embedder_generation() -> int:
+    """The shared embedder's generation: it changes when the embedder is
+    let go, so a holder of the old one knows to ask for the new one."""
+    return _GENERATION
+
+
 def reset_embedder() -> None:
-    """Drop the singleton reference (used by test teardown)."""
-    global _embedder
+    """Drop the singleton reference: a saved embedding model (and test
+    teardown). Every holder takes the new one at its next use."""
+    global _embedder, _GENERATION
     _embedder = None
+    _GENERATION += 1
 
 
 def serialize_f32_embedding(embedding: list[float]) -> bytes:

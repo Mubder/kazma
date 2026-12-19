@@ -8,6 +8,70 @@ One slice of the translation catalog, extracted from the former
 from __future__ import annotations
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
+    "knowledge.invalid_limit": {
+        "en": "The saved page limit is invalid. An admin can set a new limit in Knowledge settings.",
+        "ar": "حدّ الصفحات المحفوظ غير صالح. يمكن للمسؤول تعيين حدّ جديد في إعدادات المعرفة.",
+    },
+    "knowledge.ui.copy_crawl_jobs": {
+        "en": "its saved crawls",
+        "ar": "عمليات الزحف المحفوظة للمكتبة",
+    },
+    "knowledge.pages_left": {
+        "en": "{n} known pages still to fetch",
+        "ar": "تبقّى جلب {n} صفحة معروفة",
+    },
+    "knowledge.fetch_next": {
+        "en": "Fetch the next {n} pages",
+        "ar": "جلب الصفحات التالية ({n})",
+    },
+    "knowledge.err.admin_limit": {
+        "en": "Only an admin can remove the page limit.",
+        "ar": "وحده المسؤول يستطيع إلغاء حد الصفحات.",
+    },
+    "knowledge.page_limit": {
+        "en": "Page limit",
+        "ar": "حد الصفحات",
+    },
+    "knowledge.no_limit": {
+        "en": "No limit",
+        "ar": "بلا حد",
+    },
+    "knowledge.all_pages": {
+        "en": "All {n} pages",
+        "ar": "كل الصفحات ({n})",
+    },
+    "knowledge.use_maximum": {
+        "en": "Maximum ({n})",
+        "ar": "الحد الأقصى ({n})",
+    },
+    "knowledge.limit_left": {
+        "en": "The maximum is {n} pages. At that limit, {left} pages will be left.",
+        "ar": "الحد الأقصى هو {n} صفحة. عند هذا الحد ستتبقى {left} صفحة.",
+    },
+    "knowledge.delay_estimate": {
+        "en": "Estimated wait for {n} pages is {seconds} seconds, plus download and indexing time.",
+        "ar": "الانتظار المقدّر لجلب {n} صفحة هو {seconds} ثانية، يضاف إليه وقت التنزيل والفهرسة.",
+    },
+    "knowledge.unlimited_title": {
+        "en": "Remove the page limit?",
+        "ar": "هل تريد إلغاء حد الصفحات؟",
+    },
+    "knowledge.unlimited_message": {
+        "en": "Kazma will fetch all discovered pages it can. Knowledge storage limits, the minimum free disk space and crawl safety limits still apply. This choice also applies to refreshes.",
+        "ar": "ستجلب كاظمه كل ما تستطيع من الصفحات المكتشفة. تظل حدود تخزين المعرفة والحد الأدنى للمساحة الخالية على القرص وضوابط الزحف سارية. يسري هذا الاختيار أيضًا عند التحديث.",
+    },
+    "knowledge.unlimited_confirm": {
+        "en": "Crawl without a page limit",
+        "ar": "بدء الزحف بلا حد للصفحات",
+    },
+    "knowledge.install_limit": {
+        "en": "Maximum pages per Knowledge crawl",
+        "ar": "الحد الأقصى للصفحات في كل عملية زحف للمعرفة",
+    },
+    "knowledge.save_limit": {
+        "en": "Save limit",
+        "ar": "حفظ الحد",
+    },
     "knowledge.add_hint": {
         "ar": "الصفحة الواحدة فورية. أمّا الزحف فيكتشف كل صفحة تحت البذرة (عبر sitemap.xml أو تتبّع الروابط) ويعمل في الخلفية — تابع تقدّم المهمة بالأسفل.",
         "en": "Single page is instant. Crawl discovers every page under the seed (via sitemap.xml or link-walk) and runs in the background — watch the progress of the job below.",
@@ -324,6 +388,24 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "فشل الحذف",
         "en": "Delete failed",
     },
+    "knowledge.ui.delete_incomplete": {
+        "ar": "حُذفت المكتبة، لكن بقيت منها نسخ لم تتمكن كاظمه من إزالتها بعد ({pending}). "
+              "ستواصل كاظمه المحاولة حتى تزول.",
+        "en": "The library is deleted, but Kazma could not remove some of its copies yet "
+              "({pending}). Kazma keeps trying until they are gone.",
+    },
+    "knowledge.ui.copy_vectors": {
+        "ar": "متجهات البحث بالمعنى",
+        "en": "its meaning-search vectors",
+    },
+    "knowledge.ui.copy_fetched_pages": {
+        "ar": "الصفحات المجلوبة المحفوظة معها",
+        "en": "the fetched pages kept with it",
+    },
+    "knowledge.ui.search_partial": {
+        "ar": "تعذّر تشغيل جزء من البحث، فقد تنقص النتائج ما في ذلك الجزء.",
+        "en": "Part of the search could not run, so these results may be missing some matches.",
+    },
     "knowledge.job_discovered": {
         "ar": "المكتشفة",
         "en": "discovered",
@@ -509,6 +591,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "knowledge.err.documents_unavailable": {
         "en": "This library holds documents, and the Documents platform could not be told it is going. Try again shortly.",
         "ar": "تحتوي هذه المكتبة على مستندات، وتعذر إبلاغ منصة المستندات بحذفها. أعد المحاولة بعد قليل.",
+    },
+    "knowledge.err.kb_search_unavailable": {
+        "en": "Kazma could not search this library just now: its keyword index could not be read "
+              "and meaning search could not answer. This is not an empty result; try again shortly.",
+        "ar": "تعذّر على كاظمه البحث في هذه المكتبة الآن: لم يُقرأ فهرس الكلمات ولم يُجب البحث "
+              "بالمعنى. هذه ليست نتيجة فارغة؛ حاول بعد قليل.",
     },
     "knowledge.err.page_not_ingested": {
         "en": "The page was not stored: {reason}",
@@ -814,6 +902,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": 'no longer on the site; it stays in the library until a later crawl finds it missing again',
         "ar": 'لم تعد في الموقع؛ تبقى في المكتبة حتى يجدها زحف لاحق مفقودة مرة أخرى',
     },
+    "knowledge.reason.removal_failed": {
+        "en": "the library could not take this page's old text out (or record that the site no longer has it)",
+        "ar": "تعذّر على المكتبة حذف النص القديم لهذه الصفحة، أو تسجيل أنها لم تعد في الموقع",
+    },
     "knowledge.reason.duplicate": {
         "en": 'the same text as another page of this crawl',
         "ar": 'النص نفسه لصفحة أخرى في هذا الزحف',
@@ -893,6 +985,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
     "knowledge.hint.gone_unconfirmed": {
         "en": 'A page missing for a moment (a site update) is never removed; Refresh again later to confirm.',
         "ar": 'لا تُزال صفحة غابت لحظة (أثناء تحديث الموقع) أبداً؛ حدّث لاحقاً للتأكيد.',
+    },
+    "knowledge.hint.removal_failed": {
+        "en": "Its old text may still show in searches. A later Refresh tries again; the server log names the cause.",
+        "ar": "قد يظل نصها القديم يظهر في البحث. سيحاول تحديث لاحق مرة أخرى، ويذكر سجل الخادم السبب.",
     },
     "knowledge.hint.duplicate": {
         "en": 'Stored once, under the first address that had it.',
