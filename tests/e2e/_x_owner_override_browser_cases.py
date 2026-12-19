@@ -198,7 +198,7 @@ def test_the_owner_override_switch_asks_first_and_x_agent_says_it_is_on(language
             banner = page.locator("#xs-owner-override")
             page.wait_for_function("() => Alpine.$data(document.querySelector('#xs-owner-override')).qualification"
                                    "?.owner_override?.active === true", timeout=30000)
-            assert not banner.is_visible()
+            assert not banner.is_visible()  # never shown: every reply is still held
             # ... and says it once one can go out, with the way to turn it off.
             _replies_go_out(monkeypatch)
             _by_sidebar(page, "/dashboard")

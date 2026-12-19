@@ -1,6 +1,8 @@
 ## The X owner override lets replies really go out (2026-12-19)
 
-**You'll notice** · With the owner override on, @KazmaAI answers anyone who speaks to it, in English or Arabic, with no approval. It clears every limit that is Kazma's own, and keeps X's rules, requests to stop, the safety check, your pauses and the daily caps. Turn it on again once: the warning has new words.
+**Web UI** · With the owner override on, @KazmaAI answers anyone who speaks to it, in English or Arabic, with no approval.
+
+The override clears every limit that is Kazma's own. It keeps X's rules, requests to stop, the safety check, your pauses and the daily caps. Turn it on again once: the warning has new words.
 
 - An ordinary question counts as asking. Before, 13 of 14 everyday mentions were refused for their wording.
 - A question under Kazma's own post is answered. The limits count the person who asked, not Kazma's own followers.

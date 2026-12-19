@@ -853,9 +853,12 @@ def _library_hits(index: Any, query: str, ids: list[str], cap: int, *, chosen: b
     """What the libraries hold about *query*. Libraries a card *chose* are all
     about its subject, so no passage stands out (2026-12-19: 0 of 5,977 for a
     post about Kazma's memory): their closest ones answer, and the evidence
-    check judges what is cited."""
+    check judges what is cited. Never after a search that could not look
+    everywhere: that one is incomplete, and is said so."""
     hits = index.search_all_sync(query, ids, top_k=cap)
-    return hits or (index.nearest_sync(query, ids, top_k=cap) if chosen else hits)
+    if hits or not chosen or getattr(hits, "partial", False):
+        return hits
+    return index.nearest_sync(query, ids, top_k=cap)
 
 
 def _knowledge_notes_sync(
@@ -1247,7 +1250,12 @@ def _shown_subject_id(subjects: tuple[Subject, ...]) -> str:
 def _without_handle(text: str, handle: str) -> str:
     """*text* without the mentions of *handle*."""
     ours = "@" + handle.lstrip("@").casefold()
-    return " ".join(word for word in (text or "").split() if re.sub(r"\W+$", "", word.casefold()) != ours)
+
+    def names_us(word: str) -> bool:
+        rest = word.casefold().removeprefix(ours)
+        return rest != word.casefold() and not any(char.isalnum() or char == "_" for char in rest)
+
+    return " ".join(word for word in (text or "").split() if not names_us(word))
 
 
 def _route_subjects(
