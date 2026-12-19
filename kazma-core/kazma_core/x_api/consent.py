@@ -225,7 +225,7 @@ def reply_hold(facts: dict[str, Any], *, automatic: bool, engaged: bool = False)
         return REASONS["permission_unknown"]
 
 
-def unsure_only(checks: list[dict[str, Any]]) -> bool:
+def _unsure_only(checks: list[dict[str, Any]]) -> bool:
     """All five checks were asked, none contradicts the reply, and the safety
     one passed: what the owner's override needs of a reply's checks."""
     from kazma_core.x_api.verification import CHECK_NAMES
@@ -274,7 +274,7 @@ def dispatch_hold(record: Any, *, automatic: bool) -> str:
     if decision.get("informative_miss"):
         return REASONS["no_answer"]
     checks = decision.get("checks", [])
-    if not cfg.stance_check or not (unsure_only(checks) if override else (
+    if not cfg.stance_check or not (_unsure_only(checks) if override else (
             {check.get("check") for check in checks} == set(CHECK_NAMES)
             and all(check.get("verdict") == "pass" for check in checks))):
         return REASONS["verification"]

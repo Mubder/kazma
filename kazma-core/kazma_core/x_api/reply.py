@@ -849,6 +849,15 @@ def _kb_query(subject: Subject | None, parent_text: str) -> str:
     return text[:400]
 
 
+def _library_hits(index: Any, query: str, ids: list[str], cap: int, *, chosen: bool) -> Any:
+    """What the libraries hold about *query*. Libraries a card *chose* are all
+    about its subject, so no passage stands out (2026-12-19: 0 of 5,977 for a
+    post about Kazma's memory): their closest ones answer, and the evidence
+    check judges what is cited."""
+    hits = index.search_all_sync(query, ids, top_k=cap)
+    return hits or (index.nearest_sync(query, ids, top_k=cap) if chosen else hits)
+
+
 def _knowledge_notes_sync(
     query: str, library: str = "", libraries: tuple[str, ...] | None = None,
 ) -> KnowledgeGrounding:
@@ -903,12 +912,7 @@ def _knowledge_notes_sync(
             hits = [SimpleNamespace(**rows[ident]) for ident, _ in ranked
                     if ident in rows and rows[ident]["library_id"] in ids][:cap]
         else:
-            hits = index.search_all_sync(q, ids, top_k=cap)
-            if not hits and libraries is not None:
-                # The card's own libraries are all about its subject, so no
-                # passage stands out (2026-12-19: 0 of 5,977 for a post about
-                # Kazma's memory). The evidence check judges what is cited.
-                hits = index.nearest_sync(q, ids, top_k=cap)
+            hits = _library_hits(index, q, ids, cap, chosen=libraries is not None)
             partial = bool(getattr(hits, "partial", False))
             from types import SimpleNamespace
 
@@ -1029,26 +1033,17 @@ async def draft_reply(
     return text.strip()
 
 
-def _whole_sentences(text: str, maximum: int) -> str:
-    """The whole sentences of *text* that fit, or *text* when not one does."""
-    from kazma_core.x_api.text_length import validate_text
-
-    ends = [i + 1 for i, char in enumerate(text)
-            if char in ".!?؟…\n" and (i + 1 == len(text) or text[i + 1].isspace())]
-    return next((text[:end].strip() for end in reversed(ends)
-                 if validate_text(text[:end].strip(), maximum=maximum).valid), text)
-
-
 async def _fitting_draft(maximum: int, **writing: Any) -> str:
     """A draft within X's length. One over it is written once more, shorter,
     and a second one ends at its last whole sentence: the person got no reply
     at all for 21 characters (2026-12-19)."""
     from kazma_core.x_api.text_length import validate_text
+    from kazma_core.x_api.thread_split import whole_sentences
 
     draft = await draft_reply(**writing)
     if not draft or validate_text(draft, maximum=maximum).valid:
         return draft
-    return _whole_sentences(await draft_reply(**writing, shorter_than=maximum * 4 // 5), maximum)
+    return whole_sentences(await draft_reply(**writing, shorter_than=maximum * 4 // 5), maximum=maximum)
 
 
 # ── Orchestration ─────────────────────────────────────────────────────────
@@ -1252,7 +1247,7 @@ def _shown_subject_id(subjects: tuple[Subject, ...]) -> str:
 def _without_handle(text: str, handle: str) -> str:
     """*text* without the mentions of *handle*."""
     ours = "@" + handle.lstrip("@").casefold()
-    return " ".join(word for word in (text or "").split() if word.casefold().rstrip(".,:;!?،؛؟") != ours)
+    return " ".join(word for word in (text or "").split() if re.sub(r"\W+$", "", word.casefold()) != ours)
 
 
 def _route_subjects(

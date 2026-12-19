@@ -1868,7 +1868,8 @@ def test_support_side_angry_is_anger_at_critics():
     kw = Subject(id="Kuwait", match=("kuwait",), view="", side=SIDE_SUPPORT)
     angry = _build_prompt(kw, "Kuwait is a mess", "t", "angry")[0]["content"]
     assert "FOR Kuwait" in angry
-    assert "support" in angry and "Concede supported" in angry
+    # Support concedes only what the post raises, and volunteers nothing (owner, 2026-12-19).
+    assert "support" in angry and "only when the post raises it" in angry and "nobody raised" in angry
     assert "within the card's scope" in angry
 
 

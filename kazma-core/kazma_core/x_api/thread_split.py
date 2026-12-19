@@ -20,6 +20,8 @@ class SplitRefused(ValueError):
 
 
 _ARABIC_DIGITS = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
+#: What ends a sentence, in English and in Arabic.
+_SENTENCE_END = ".!?؟。！…"
 
 
 def _label(index: int, count: int, numbering: str) -> str:
@@ -27,6 +29,14 @@ def _label(index: int, count: int, numbering: str) -> str:
         return ""
     tag = f"{index}/{count} "
     return tag.translate(_ARABIC_DIGITS) if numbering == "arabic" else tag
+
+
+def whole_sentences(text: str, *, maximum: int) -> str:
+    """The whole sentences of *text* that fit in one post, or *text* when not one does."""
+    ends = [i + 1 for i, char in enumerate(text)
+            if char in _SENTENCE_END + "\n" and (i + 1 == len(text) or text[i + 1].isspace())]
+    return next((text[:end].strip() for end in reversed(ends)
+                 if validate_text(text[:end].strip(), maximum=maximum).valid), text)
 
 
 def split_thread(text: str, *, maximum: int, numbering: str) -> list[str]:
@@ -68,7 +78,7 @@ def split_thread(text: str, *, maximum: int, numbering: str) -> list[str]:
             if stop < len(spans):
                 for index in range(stop, start + (stop - start) * 2 // 3, -1):
                     right = spans[index - 1][1]
-                    if text[right - 1] in ".!?؟。！…" or "\n" in text[right:spans[index][0]]:
+                    if text[right - 1] in _SENTENCE_END or "\n" in text[right:spans[index][0]]:
                         stop = index
                         break
             pieces.append(text[left:spans[stop - 1][1]])
