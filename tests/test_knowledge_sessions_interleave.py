@@ -73,6 +73,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import inspect
+import json
 import shutil
 import sqlite3
 import threading
@@ -90,7 +91,8 @@ from kazma_core.documents import repository_pg
 from kazma_core.documents.indexer import knowledge_chunk_id
 from kazma_core.documents.ingestion import DocumentIngestionError, DocumentIngestionService
 from kazma_core.documents.knowledge import DocumentKnowledgeAdapter
-from kazma_core.documents.models import BlockType, DocumentBlock, DocumentId, DocumentPage
+from kazma_core.documents.jobs import ReadyParse
+from kazma_core.documents.models import BlockType, DocumentBlock, DocumentId, DocumentPage, JobId, PublishedParse
 from kazma_core.documents.policy import DocumentPolicy
 from kazma_core.documents.repository import DocumentRepository
 from kazma_core.documents.repository import DocumentRepository as _SqliteRepository
@@ -173,7 +175,11 @@ def _world(tmp_path: Path, backend, *, mismatched: bool = False) -> SimpleNamesp
             world.d1 = _version(repo, world.tenant, docs["D"], "Feedwater heaters are drained every week")
         world.documents_ids = {name: str(doc.id) for name, doc in docs.items()}
         for ir in (world.v1, world.v2, world.b1, world.c1, world.d1):
-            world.manifests[(str(ir.document_id), str(ir.version_id))] = ir
+            data = json.dumps({"ir": ir.to_dict()}).encode()
+            publication = PublishedParse(None, hashlib.sha256(data).hexdigest())
+            world.manifests[(str(ir.document_id), str(ir.version_id))] = (
+                ReadyParse(JobId(str(uuid.uuid4())), publication), data,
+            )
     finally:
         seed.close()
     if mismatched:
@@ -212,9 +218,14 @@ class _Manifests:
     def for_space(self, _tenant: str) -> _Manifests:
         return self
 
-    def read_manifest(self, *, document_id: Any, version_id: Any) -> dict | None:
-        ir = self._manifests.get((str(document_id), str(version_id)))
-        return None if ir is None else {"ir": ir.to_dict()}
+    def ready_parse(self, *, tenant_id: str, document_id: Any, version_id: Any) -> ReadyParse | None:
+        entry = self._manifests.get((str(document_id), str(version_id)))
+        return entry[0] if entry else None
+
+    def recorded_manifest(self, *, document_id: Any, version_id: Any, publication: PublishedParse):
+        _, data = self._manifests[str(document_id), str(version_id)]
+        assert publication.holds(data)
+        return Path("manifest.json"), data
 
 
 class _Audit:
@@ -228,6 +239,7 @@ class _Documents:
     session's repository and adapter."""
 
     reconcile_index = DocumentIngestionService.reconcile_index
+    _published_manifest = DocumentIngestionService._published_manifest
     _put_back_in_the_index = DocumentIngestionService._put_back_in_the_index
     _settle_unrecorded = DocumentIngestionService._settle_unrecorded
     indexed_document_ids = DocumentIngestionService.indexed_document_ids
@@ -237,6 +249,7 @@ class _Documents:
         self.knowledge_adapter = session.adapter
         self._policy = session.adapter._policy
         self.storage = _Manifests(manifests)
+        self.jobs = self.storage
         self.audit = _Audit()
         self._said_failures: set = set()
 
