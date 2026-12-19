@@ -262,3 +262,25 @@ def test_only_the_bridge_can_replace_tables():
     assert _clean_restore_commands(sources) == [("kazma-core/kazma_core/migration/pg_bridge.py", True)]
     planted = {"unsafe.py": 'result = run(["pg_restore", "--clean", dump]); ok = result.returncode < 2'}
     assert _clean_restore_commands(planted) == [("unsafe.py", False)]
+
+
+@pytest.mark.parametrize("clean", [True, False])
+def test_bridge_always_restores_atomically(tmp_path, monkeypatch, clean):
+    from kazma_core.migration import pg_bridge
+
+    dump = tmp_path / "test.dump"
+    dump.write_bytes(b"PGDMP")
+    monkeypatch.setattr(pg_bridge, "resolve_pg_restore", lambda: ["pg_restore"])
+    monkeypatch.setattr(pg_bridge, "_create_kazma_functions", lambda *_: None)
+    monkeypatch.setattr(pg_bridge, "_close_kazma_functions", lambda *_: None)
+    commands = []
+
+    def record(cmd, **kwargs):
+        commands.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stderr=b"")
+
+    monkeypatch.setattr(pg_bridge, "_run_bounded", record)
+    pg_bridge.restore_database(dump, "postgresql://localhost/test", clean=clean)
+    cmd, = commands
+    assert {"--single-transaction", "--exit-on-error"} <= set(cmd)
+    assert ("--clean" in cmd) is clean and ("--if-exists" in cmd) is clean

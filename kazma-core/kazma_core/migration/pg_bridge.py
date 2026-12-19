@@ -333,12 +333,13 @@ def restore_database(
     _create_kazma_functions(dsn)
     restore_cmd = resolve_pg_restore()
     conn_parts = _docker_adjusted_parts(restore_cmd, parts)
+    # Keep the destructive option together with its atomicity guarantees.
+    restore_flags = (["--clean", "--if-exists", "--single-transaction", "--exit-on-error"] if clean
+                     else ["--single-transaction", "--exit-on-error"])
     cmd = list(restore_cmd) + [
         "--no-owner",
         "--no-privileges",
-        *(("--clean", "--if-exists") if clean else ()),
-        "--single-transaction",
-        "--exit-on-error",
+        *restore_flags,
         "-U", conn_parts.user,
         "-h", conn_parts.host,
         "-p", conn_parts.port,
