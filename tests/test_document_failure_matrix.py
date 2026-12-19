@@ -1567,6 +1567,20 @@ def _tree_state(base: Path) -> dict[str, tuple[int, int]]:
             for p in base.rglob("*") if p.is_file()}
 
 
+def _restart_point(op_name, events):
+    durable = [(key, nth) for key, nth in events if _durable(key)]
+    if len(durable) < 2:
+        raise RuntimeError(f"{op_name}: no step that changes something before another")
+    return durable[len(durable) // 2]
+
+
+def test_restart_requires_a_change_before_the_interruption():
+    step = ("file", "open:w", "case")
+    with pytest.raises(RuntimeError, match="no step"):
+        _restart_point("control", [(step, 1)])
+    assert _restart_point("control", [(step, 1), (step, 2)]) == (step, 2)
+
+
 def _crash_child(op_name: str, backend: str, base: str, admin_dsn: str, dsn: str, queue: Any) -> None:
     """The run that dies: discovery on a dry case, then a fresh case sent to
     the parent and run until the middle durable step, where the process
@@ -1599,9 +1613,7 @@ def _crash_child(op_name: str, backend: str, base: str, admin_dsn: str, dsn: str
                 with points.running(dry):
                     op.run(case)
                 op.close(case)
-            durable = [(key, nth) for key, nth in dry.events if _durable(key)]
-            assert len(durable) >= 2, f"{op_name}: no step that changes something before another"
-            key, nth = durable[max(1, len(durable) // 2)]
+            key, nth = _restart_point(op_name, dry.events)
             note = Path(tempfile.mkdtemp(prefix="crash-note-")) / "ran.json"
             with points.same_ids(1):
                 case = op.case(Path(base) / "crash")
