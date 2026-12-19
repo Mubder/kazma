@@ -145,7 +145,7 @@ web = [
 ]
 # Multi-replica / SaaS shared state (Phase 4.3)
 postgres = [
-    "psycopg[binary,pool]>=3.3.9",
+    "psycopg[binary,pool]>=3.3.10",
     "langgraph-checkpoint-postgres>=3.3.0",
 ]
 # Compatibility alias. These libraries are already base dependencies.
@@ -230,7 +230,7 @@ neo4j = [
 # Database drivers beyond SQLite (database_client skill)
 database = [
     "sqlglot==30.39.0",
-    "psycopg[binary]>=3.3.9",
+    "psycopg[binary]>=3.3.10",
     "pymysql>=1.2.4",
     "pymongo>=4.20.2",
     "dnspython>=2.9.2",  # security floor (see the base list): pymongo brings it
