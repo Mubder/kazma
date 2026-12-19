@@ -31,7 +31,7 @@ dependencies = [
     # The default text-to-speech provider (voice.tts_provider = edgetts). 7.3.1
     # speaks the protocol Microsoft serves now: 7.2.8 is refused (FA-248).
     "edge-tts>=7.4.2",
-    "cryptography>=50.0.0",
+    "cryptography>=51.0.1",
     # `kazma update` installs a release wheel only with a Sigstore signature
     # from Kazma's release workflow (kazma_cli/release_signature.py). Below 5:
     # the check uses its Verifier, policy and Bundle API as 4.x has them.
