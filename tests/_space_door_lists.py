@@ -45,19 +45,15 @@ MADE: dict[str, str] = {
     "kazma-core/kazma_core/documents/backup_pg.py::perform_pg_document_backup":
         "own sign-in: the document backup copies every space's document rows, as the owner",
     "kazma-core/kazma_core/documents/backup_pg.py::_restore_owned":
-        "own sign-in: the document restore writes every space's document rows back, as the owner",
+        "own sign-in: the document restore checks the target for pre-existing tables as the owner",
     "kazma-core/kazma_core/documents/backup_pg.py::_restored_ready_mismatch":
         "own sign-in: the document restore checks every space's restored ready versions, as the owner",
     "kazma-core/kazma_core/documents/backup_pg.py::_lock_database":
-        "own sign-in: a document restore holds its target database's restore lock on a session of its own, "
-        "reading no row",
+        "own sign-in: the owner holds the restore lock through target writes, job recovery and undo",
     "kazma-core/kazma_core/documents/backup_pg.py::_database_identity":
         "own sign-in: a document restore reads which database it restores into, no row of any table",
     "kazma-core/kazma_core/documents/backup_pg.py::_document_tables":
         "own sign-in: a document restore lists the document tables of its target, no row of any table",
-    "kazma-core/kazma_core/documents/backup_pg.py::_drop_own_tables":
-        "own sign-in: a failed document restore drops the document tables it made in its target, "
-        "as the owner",
     "kazma-core/kazma_core/migration/exporter.py::_export_postgres_document_content":
         "own sign-in: a migration bundle carries every space's documents, as the owner",
     "kazma-core/kazma_core/migration/pg_bridge.py::_create_kazma_functions":

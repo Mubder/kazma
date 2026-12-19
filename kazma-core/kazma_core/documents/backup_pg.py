@@ -51,7 +51,8 @@ import stat
 import sys
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 from kazma_core.atomic_files import atomic_write_text
@@ -738,16 +739,13 @@ def _own_tables(claim: _Claim, manifest: dict[str, Any]) -> dict[str, int]:
     return {name: oid for name, oid in _document_tables(claim).items() if name in manifest["table_counts"]}
 
 
-def _drop_own_tables(dsn: str, made: dict[str, int]) -> list[str]:
+def _drop_own_tables(claim: _Claim, made: dict[str, int]) -> list[str]:
     """Drop the tables of *made* (``{table: oid}``) still there as made --
     the same name AND the same identity, rechecked under an exclusive lock
     in the dropping transaction; nothing that depends on them from outside
     is dropped with them (no CASCADE: such a drop fails, and is said).
     Returns the tables of *made* left that are not the ones it made."""
-    import psycopg
-    from psycopg.rows import dict_row
-
-    with psycopg.connect(dsn, row_factory=dict_row) as conn:
+    with claim.transaction() as conn:
         present = {str(r["name"]): int(r["oid"]) for r in conn.execute(_TABLE_OIDS, (list(made),)).fetchall()}
         ours = sorted(name for name, oid in made.items() if present.get(name) == oid)
         if ours:
@@ -757,7 +755,6 @@ def _drop_own_tables(dsn: str, made: dict[str, int]) -> list[str]:
             ours = [name for name in ours if again.get(name) == made[name]]
             if ours:
                 conn.execute("DROP TABLE " + ", ".join(ours))  # noqa: S608
-        conn.commit()
     return sorted(name for name in made if name in present and name not in ours)
 
 
@@ -824,6 +821,35 @@ class _Claim:
 
     def _take_database(self) -> None:
         self._conn = _lock_database(self.dsn)
+
+    @contextmanager
+    def transaction(self) -> Iterator[Any]:
+        """Run a target change on the advisory lock's session through commit.
+
+        The session is in autocommit mode between transactions. Never open
+        another connection on failure, including during undo and recovery.
+        """
+        import psycopg
+
+        conn = self._conn
+        try:
+            conn.execute("BEGIN")
+            committed = False
+            try:
+                yield conn
+                conn.commit()
+                committed = True
+            finally:
+                if not committed and not conn.closed:
+                    try:
+                        conn.rollback()
+                    except psycopg.Error:
+                        conn.close()
+                        logger.warning("[documents.backup_pg] restore transaction rollback failed", exc_info=True)
+        except psycopg.Error as exc:
+            if conn.closed:
+                raise RuntimeError("the restore lost its hold on the target database") from exc
+            raise
 
     def holds_database(self) -> bool:
         """Whether this restore still holds the database's lock: its
@@ -970,7 +996,7 @@ def _restore_owned(
         raise RuntimeError("restore target storage root is not empty")
     replaced: list[str] = []
     if replace_document_tables:
-        with psycopg.connect(dsn, row_factory=dict_row) as conn:
+        with claim.transaction() as conn:
             cur = conn.execute(
                 "SELECT table_name FROM information_schema.tables "
                 "WHERE table_schema = 'public' AND table_name = ANY(%s)",
@@ -980,7 +1006,6 @@ def _restore_owned(
             if replaced:
                 # Names come from DOCUMENT_PG_TABLES (a constant), never input.
                 conn.execute("DROP TABLE IF EXISTS " + ", ".join(replaced) + " CASCADE")  # noqa: S608
-            conn.commit()
         logger.info("[documents.backup_pg] replaced %d older document table(s) before the restore", len(replaced))
     with psycopg.connect(dsn, row_factory=dict_row) as conn:
         cur = conn.execute(
@@ -1033,7 +1058,7 @@ def _restore_owned(
         record.update(tables=tables, tables_locked=True)
         claim.journal.write(record)
         timings["database_seconds"] = round(time.monotonic() - database_started, 3)
-        with psycopg.connect(dsn, row_factory=dict_row) as conn:
+        with claim.transaction() as conn:
             with conn.cursor() as cur:
                 restored_counts = _table_counts(cur)
                 if restored_counts != manifest["table_counts"]:
@@ -1060,7 +1085,6 @@ def _restore_owned(
                 if "document_chunks" in restored_counts:
                     cur.execute("SELECT DISTINCT tenant_id, document_id, version_id FROM document_chunks")
                     reindex = [{k: str(v) for k, v in row.items()} for row in cur.fetchall()]
-            conn.commit()
         inventory = (_inventory_of(manifest["ready_versions"]) if isinstance(manifest.get("ready_versions"), list)
                      else None)
         # Against the files as they will be published: the run's own folder.
@@ -1259,7 +1283,7 @@ def _undo_database(claim: _Claim, record: dict[str, Any]) -> str:
                 return (f"kept {', '.join(sorted(present))}: their identities were never recorded under "
                         "the original lock; check ownership and drop only this restore's tables by hand")
             return "clean"
-    kept = _drop_own_tables(claim.dsn, made) if made else []
+    kept = _drop_own_tables(claim, made) if made else []
     if kept:
         return f"kept {', '.join(kept)}: not the tables this restore made"
     return "clean"

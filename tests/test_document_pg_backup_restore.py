@@ -577,3 +577,75 @@ def test_disconnect_before_recording_oids_keeps_the_replacement_restore(tmp_path
         with pytest.raises(RuntimeError, match="identities were never recorded.*by hand"):
             backup_pg.restore_pg_document_backup(report["path"], target_dsn=target, storage_root=root)
         assert backup_pg._document_tables(target) == winner
+
+
+@pytest.mark.parametrize("takeover", [False, True, "before_counts"])
+def test_worker_lease_after_restore_counts(tmp_path, databases, monkeypatch, takeover):
+    """Lose the claim before or after counting, or keep it through commit."""
+    psycopg = pytest.importorskip("psycopg")
+    from kazma_core.documents import backup_pg
+    from kazma_core.documents.jobs_pg import PostgresDocumentJobRepository
+
+    report = _backup_for_restore(tmp_path, databases)
+    target = databases["target"]
+    take, counts = backup_pg._lock_database, backup_pg._table_counts
+    sessions, leases = [], []
+
+    class Pool:
+        def connection(self):
+            return psycopg.connect(target, row_factory=psycopg.rows.dict_row)
+
+    def lock(dsn):
+        sessions.append(take(dsn))
+        return sessions[-1]
+
+    def lease(job_id):
+        with psycopg.connect(target) as conn:
+            return conn.execute("SELECT lease_owner, lease_expires_at, state FROM document_jobs WHERE id = %s",
+                                (job_id,)).fetchone()
+
+    def worker():
+        queue = PostgresDocumentJobRepository(Pool(), ensure_schema=False)
+        job = queue.claim_next(owner="winner-worker", lease_seconds=3600)
+        assert job is not None
+        before = lease(str(job.id))
+        assert before[0] == "winner-worker" and before[1] is not None and before[2] == job.state.value
+        leases.append((str(job.id), before))
+
+    def replace_and_claim():
+        sessions[0].close()
+        assert backup_pg.restore_pg_document_backup(
+            report["path"], target_dsn=target, storage_root=tmp_path / "winner", replace_document_tables=True,
+        )["ok"]
+        worker()
+
+    write = backup_pg._Journal.write
+
+    def before_counts(journal, record):
+        if (takeover == "before_counts" and len(sessions) == 1
+                and record["phase"] == "restored" and record["tables"]):
+            replace_and_claim()
+        write(journal, record)
+
+    def after_counts(cur):
+        result = counts(cur)
+        if takeover is True and len(sessions) == 1:
+            replace_and_claim()
+        return result
+
+    monkeypatch.setattr(backup_pg._Journal, "write", before_counts)
+    monkeypatch.setattr(backup_pg, "_lock_database", lock)
+    monkeypatch.setattr(backup_pg, "_table_counts", after_counts)
+    root = tmp_path / "first"
+    if takeover:
+        with pytest.raises(RuntimeError, match="lost its hold"):
+            backup_pg.restore_pg_document_backup(report["path"], target_dsn=target, storage_root=root)
+        with pytest.raises(RuntimeError, match="recover by hand"):
+            backup_pg.restore_pg_document_backup(report["path"], target_dsn=target, storage_root=root)
+    else:
+        result = backup_pg.restore_pg_document_backup(report["path"], target_dsn=target, storage_root=root)
+        assert result["ok"] and result["expired_leases"] > 0
+        worker()
+    assert len(leases) == 1
+    job_id, before = leases[0]
+    assert lease(job_id) == before

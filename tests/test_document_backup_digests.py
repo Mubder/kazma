@@ -211,6 +211,7 @@ class _Cursor:
 
 
 class _Connection:
+    closed = False
     isolation_level = None
     read_only = False
 
