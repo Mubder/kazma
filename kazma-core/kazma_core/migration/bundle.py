@@ -389,18 +389,24 @@ def _this_process() -> dict[str, object]:
     }
 
 
+def _working_marker(folder: Path) -> Path:
+    from kazma_core.workspace.real_paths import checked_child
+
+    return checked_child(folder.parent, f"{folder.name}/{IN_USE_MARKER}")
+
+
 def mark_working_folder(folder: Path) -> None:
     """Say *folder* is in use by this process until :func:`release_working_folder`."""
     from kazma_core.atomic_files import atomic_write_text
 
-    Path(folder).mkdir(parents=True, exist_ok=True)
-    atomic_write_text(Path(folder) / IN_USE_MARKER, json.dumps(_this_process()))
+    _working_marker(folder).parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(_working_marker(folder), json.dumps(_this_process()))
 
 
 def release_working_folder(folder: Path) -> None:
     """Take this process's mark off *folder* (a folder already removed is fine)."""
     try:
-        (Path(folder) / IN_USE_MARKER).unlink(missing_ok=True)
+        _working_marker(folder).unlink(missing_ok=True)
     except OSError as exc:
         logger.warning("[migrate] could not take the in-use mark off %s: %s", folder, exc)
 

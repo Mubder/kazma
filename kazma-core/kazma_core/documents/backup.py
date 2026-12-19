@@ -41,6 +41,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 from kazma_core.atomic_files import atomic_write_text
+from kazma_core.workspace.real_paths import checked_child
 
 logger = logging.getLogger(__name__)
 
@@ -106,7 +107,8 @@ def _object_damage(path: Path, rel: str, digest: str) -> str | None:
     return None
 
 
-def copy_object(src: Path, dst: Path, rel: str, *, keep_damaged: bool = True) -> tuple[str, bool]:
+def copy_object(src: Path, dst: Path, rel: str, *, keep_damaged: bool = True,
+                roots: tuple[Path, Path] | None = None) -> tuple[str, bool]:
     """Copy one stored object into a backup or a bundle and say whether the
     original was intact: ``(digest of the bytes copied, intact)``, by
     :func:`_object_damage`. Hashed as it is copied (one read).
@@ -128,12 +130,27 @@ def copy_object(src: Path, dst: Path, rel: str, *, keep_damaged: bool = True) ->
     copy must hold exactly the bytes read -- a stream that answered a short
     count without raising published a truncated original as intact, its
     digest taken of the input."""
+    # Store operations always supply both roots. A single-file caller
+    # supplies its source directly and the destination's relative name.
+    if roots is None:
+        source, target = src.parent, dst
+        for _ in rel.split("/"):
+            target = target.parent
+        source_name = src.name
+    else:
+        source, target = roots
+        source_name = rel
+    if checked_child(source, source_name) != src or checked_child(target, rel) != dst:
+        raise OSError("document copy paths do not match the recorded name")
     digest = hashlib.sha256()
     dst.parent.mkdir(parents=True, exist_ok=True)
-    temp: Path | None = dst.with_name(f".{dst.name}.{uuid.uuid4().hex[:12]}.copying")
+    scratch = dst.with_name(f".{dst.name}.{uuid.uuid4().hex[:12]}.copying").relative_to(target).as_posix()
+    temp = checked_child(target, scratch)
+    owned = False
     try:
         size = 0
-        with src.open("rb") as reader, temp.open("wb") as writer:
+        with checked_child(source, source_name).open("rb") as reader, temp.open("xb") as writer:
+            owned = True
             for block in iter(lambda: reader.read(_COPY_CHUNK), b""):
                 digest.update(block)
                 written = writer.write(block)
@@ -141,19 +158,20 @@ def copy_object(src: Path, dst: Path, rel: str, *, keep_damaged: bool = True) ->
                     raise OSError(f"a copy wrote {written} of {len(block)} bytes: {rel}")
                 size += len(block)
             times = os.fstat(reader.fileno())
+        temp = checked_child(target, scratch)
         if temp.stat().st_size != size:
             raise OSError(f"a copy holds {temp.stat().st_size} of the {size} bytes read: {rel}")
         os.utime(temp, ns=(times.st_atime_ns, times.st_mtime_ns))
         actual = digest.hexdigest()
         intact = _object_damage(temp, rel, actual) is None
         if intact or keep_damaged:
-            os.replace(temp, dst)
-            temp = None
+            os.replace(checked_child(target, scratch), checked_child(target, rel))
+            owned = False
         return actual, intact
     finally:
-        if temp is not None:
+        if owned:
             try:
-                temp.unlink(missing_ok=True)
+                checked_child(target, scratch).unlink(missing_ok=True)
             except OSError:
                 logger.warning("[documents.backup] a copy cut short could not be removed: %s", temp.name)
 
@@ -646,7 +664,7 @@ def perform_document_backup(
                 continue
             dst = out / rel_key
             if not dst.exists():
-                _digest, intact = copy_object(src, dst, rel_key)
+                _digest, intact = copy_object(src, dst, rel_key, roots=(root, out))
                 if not intact:
                     damaged.append(rel_key)
                 copied += 1
@@ -661,7 +679,7 @@ def perform_document_backup(
             src = root / rel
             if not src.is_file():
                 continue
-            digest, intact = copy_object(src, out / rel, rel)
+            digest, intact = copy_object(src, out / rel, rel, roots=(root, out))
             recorded = required_ready.get((str(tenant), str(doc_id), str(ver_id)))
             if not intact and inventory_standing(recorded) == STANDING_UNRESOLVED:
                 # A version settled as needing reprocessing requires no parse:
@@ -757,7 +775,7 @@ def discard_partial(out: Path, where: str) -> None:
     # empty partial folder, which a run just starting looks like.
     doomed = out.with_name(out.name + _DELETING)
     try:
-        out.rename(doomed)
+        checked_child(out.parent, out.name).rename(checked_child(out.parent, doomed.name))
     except FileNotFoundError:
         doomed = out  # removed meanwhile
     except OSError:
@@ -769,7 +787,7 @@ def discard_partial(out: Path, where: str) -> None:
         _remove_proofs_last(out, (IN_USE_MARKER,), keep=True)
     elif doomed != out:
         try:
-            atomic_write_text(doomed / _PRUNED_RECORD, json.dumps({"pruned": doomed.name[1:-len(_DELETING)],
+            atomic_write_text(checked_child(doomed, _PRUNED_RECORD), json.dumps({"pruned": doomed.name[1:-len(_DELETING)],
                                                                    "at": time.time()}))
         except OSError:
             pass  # removed below all the same; the run's mark is removed last
@@ -1255,7 +1273,9 @@ def check_held_files(out: Path, checksums: dict[str, Any], damaged_at_backup: li
             found["problems"].append("invalid_checksum_entry")
             found["damaged"].append(str(rel))
             continue
-        if not (out / rel).resolve().is_relative_to(out):
+        try:
+            checked_child(out, rel)
+        except (OSError, RuntimeError, ValueError):
             found["problems"].append("unsafe_inventory_path")
             found["damaged"].append(rel)
             continue
@@ -1430,7 +1450,7 @@ def begin_partial(out: Path) -> None:
     marked is taken out again here."""
     from kazma_core.migration.bundle import mark_working_folder
 
-    out.mkdir(parents=True, exist_ok=False)
+    checked_child(out.parent, out.name).mkdir(parents=True, exist_ok=False)
     with _RUNNING_LOCK:
         _RUNNING.add(out.name)
     marked = False
@@ -1448,7 +1468,9 @@ def finish_partial(out: Path, final: Path) -> Path:
     from kazma_core.migration.bundle import release_working_folder
 
     try:
-        out.rename(final)
+        if out.parent != final.parent:
+            raise OSError("a finished backup must stay in its original folder")
+        checked_child(out.parent, out.name).rename(checked_child(out.parent, final.name))
     finally:
         with _RUNNING_LOCK:
             _RUNNING.discard(out.name)
@@ -1463,13 +1485,13 @@ def _delete_backup(folder: Path) -> bool:
     written into it, then removed. Whether it is no longer a backup."""
     doomed = folder.with_name(f".{folder.name}{_DELETING}")
     try:
-        folder.rename(doomed)
+        checked_child(folder.parent, folder.name).rename(checked_child(folder.parent, doomed.name))
     except OSError:
         logger.warning("[documents.backup] could not prune %s; it is judged again at the next run", folder.name,
                        exc_info=True)
         return False
     try:
-        atomic_write_text(doomed / _PRUNED_RECORD, json.dumps({"pruned": folder.name, "at": time.time()}))
+        atomic_write_text(checked_child(doomed, _PRUNED_RECORD), json.dumps({"pruned": folder.name, "at": time.time()}))
     except OSError:
         # Its own manifest still names it (removed last of all but the
         # record): a removal cut short is still provably a backup's.
@@ -1494,9 +1516,11 @@ def _remove_proofs_last(folder: Path, proofs: tuple[str, ...], *, keep: bool = F
     the next sweep can still prove the folder Kazma's (recheck 9). *keep*:
     everything but the proofs, which stay with the folder."""
     try:
+        folder = checked_child(folder.parent, folder.name)
         for entry in list(folder.iterdir()):
             if entry.name in proofs:
                 continue
+            entry = checked_child(folder, entry.name)
             if entry.is_dir() and not entry.is_symlink():
                 shutil.rmtree(entry, ignore_errors=True)
             else:
@@ -1504,8 +1528,8 @@ def _remove_proofs_last(folder: Path, proofs: tuple[str, ...], *, keep: bool = F
         if keep or any(entry.name not in proofs for entry in folder.iterdir()):
             return  # kept, or something is left: the proofs stay with it
         for name in proofs:
-            (folder / name).unlink(missing_ok=True)
-        folder.rmdir()
+            checked_child(folder, name).unlink(missing_ok=True)
+        checked_child(folder.parent, folder.name).rmdir()
     except OSError:
         pass  # what is left is said by the caller, and removed at the next run
 

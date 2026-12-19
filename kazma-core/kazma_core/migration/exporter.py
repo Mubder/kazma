@@ -640,7 +640,7 @@ def _export_document_store(
                 missing_blobs.append(rel)
                 continue
             # A damaged copy never stands at its name in a bundle (recheck 9).
-            if not copy_object(src, dest_root / rel, rel, keep_damaged=False)[1]:
+            if not copy_object(src, dest_root / rel, rel, keep_damaged=False, roots=(root, dest_root))[1]:
                 damaged.append(rel)
             blob_count += 1
         if missing_blobs:
@@ -663,7 +663,7 @@ def _export_document_store(
             src = root / rel
             if not src.is_file():
                 continue
-            if not copy_object(src, dest_root / rel, rel, keep_damaged=False)[1]:
+            if not copy_object(src, dest_root / rel, rel, keep_damaged=False, roots=(root, dest_root))[1]:
                 if (str(tenant), str(doc_id), str(ver_id)) in unresolved:
                     left_out.append(rel)  # never put in place: nothing to take out
                     continue
@@ -718,7 +718,7 @@ def _export_postgres_document_content(
             continue
         # Checked against its digest as it is copied (``copy_object``); a
         # damaged copy never stands at its name (recheck 9).
-        if not copy_object(src, dest_root / rel, rel, keep_damaged=False)[1]:
+        if not copy_object(src, dest_root / rel, rel, keep_damaged=False, roots=(root, dest_root))[1]:
             if places in refs["unresolved_manifests"] and places not in refs["blobs"]:
                 # Settled as needing reprocessing: not required, left out (recheck 7, B2).
                 left_out.append(rel)

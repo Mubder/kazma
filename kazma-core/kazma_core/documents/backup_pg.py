@@ -56,6 +56,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 from kazma_core.atomic_files import atomic_write_text
+from kazma_core.workspace.real_paths import checked_child
 
 from .backup import (
     INVENTORY_FIELDS,
@@ -351,7 +352,7 @@ def perform_pg_document_backup(
             # disk verified, and retention removed the last good backup. A
             # ready version's manifest by the digest its ready job recorded:
             # a whole replacement is not it (recheck 3).
-            digest, intact = copy_object(src, out / rel, rel)
+            digest, intact = copy_object(src, out / rel, rel, roots=(root, out))
             if not intact and places in refs["unresolved_manifests"] and places not in refs["blobs"]:
                 # Settled as needing reprocessing, its parse is not required:
                 # a damaged one is left out, never listed (recheck 7, B2).
@@ -1030,7 +1031,8 @@ def _restore_owned(
         for rel in rels:
             # Checked as it is put back, against the digest the backup verified
             # and by the stored-object rule (``backup._object_damage``).
-            digest, intact = copy_object(source / rel, staging / rel, rel, keep_damaged=False)
+            digest, intact = copy_object(source / rel, staging / rel, rel, keep_damaged=False,
+                                         roots=(source, staging))
             if digest != manifest["checksums"][rel] or not intact:
                 raise RuntimeError(f"restored document file does not match its digest: {rel}")
         timings["files_seconds"] = round(time.monotonic() - files_started, 3)
@@ -1334,7 +1336,7 @@ def _undo_files(claim: _Claim, record: dict[str, Any]) -> str:
     kept: list[str] = []
     files = record.get("files") if isinstance(record.get("files"), dict) else {}
     folders: set[Path] = set()
-    staging = root / str(record.get("staging") or "")
+    staging = checked_child(root, record["staging"]) if record.get("staging") else root
     moved = set(record.get("published") or ())
     moving = record.get("moving")
     if moving:
@@ -1342,7 +1344,7 @@ def _undo_files(claim: _Claim, record: dict[str, Any]) -> str:
         # exist, even identical file IDs can be another writer's hard link.
         # Withdraw the intent durably before removing the source, so another
         # interruption cannot turn that removal into evidence of a move.
-        if _there(staging / moving):
+        if _there(checked_child(staging, moving)):
             record["moving"] = None
             claim.journal.write(record)
         else:
@@ -1360,8 +1362,8 @@ def _undo_files(claim: _Claim, record: dict[str, Any]) -> str:
             # Not marked as the run's: only the files it recorded go, and
             # what writing its own mark left (atomic_files' temporary name).
             for rel, entry in files.items():
-                if _written_here(staging / rel, entry):
-                    (staging / rel).unlink()
+                if _written_here(checked_child(staging, rel), entry):
+                    checked_child(staging, rel).unlink()
                     folders.update(p for p in (staging / rel).parents if staging in p.parents)
             for left in staging.glob(f".{_STAGING_MARK}.*.tmp"):
                 left.unlink()
@@ -1369,20 +1371,20 @@ def _undo_files(claim: _Claim, record: dict[str, Any]) -> str:
         if mark == record["run"] and _there(staging):
             kept.append(f"{staging.name} (could not be removed)")
     for rel, entry in sorted(files.items()):
-        path = root / rel
+        path = checked_child(root, rel)
         if not _there(path):
             continue
         if Path(rel).parts[0] not in moved:
             kept.append(f"{rel} (move unproven; check this destination by hand)")
         elif _written_here(path, entry):
-            path.unlink()
+            checked_child(root, rel).unlink()
             folders.update(p for p in path.parents if p != root and root in p.parents)
         else:
             kept.append(f"{rel} (changed, or another writer's)")
     # The folders the run moved in, and the empty ones in them its files did
     # not name (made by the store it checked them with): only empty ones go.
     for name in moved:
-        folders.update(_folders_in(root / str(name)))
+        folders.update(_folders_in(checked_child(root, str(name))))
     # The first cleanup may remove empty siblings. Keep the remaining
     # inventory stable across retries even when the set changes size.
     for folder in sorted(folders, key=lambda p: (-len(p.parts), p.as_posix())):

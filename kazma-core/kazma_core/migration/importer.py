@@ -1285,7 +1285,7 @@ def _restore_document_store(
                 # it is put back: a damaged one is never installed, and a copy
                 # cut short never stands at its name (``copy_object``), which
                 # this loop would take for whole when it is run again.
-                if not copy_object(src, dst, rel.as_posix(), keep_damaged=False)[1]:
+                if not copy_object(src, dst, rel.as_posix(), keep_damaged=False, roots=(staged_tree, target_root))[1]:
                     damaged.append(rel.as_posix())
                     continue
                 count += 1
