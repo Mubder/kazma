@@ -702,13 +702,10 @@ def _database_identity(dsn: str) -> dict[str, Any]:
     import psycopg
     from psycopg.rows import dict_row
 
-    with psycopg.connect(dsn, row_factory=dict_row) as conn:
-        row = conn.execute(
-            "SELECT pg_catalog.current_database() AS name, (SELECT d.oid::bigint FROM pg_catalog.pg_database d "
-            "WHERE d.datname = pg_catalog.current_database()) AS oid, pg_catalog.inet_server_port() AS port"
-        ).fetchone()
-        conn.rollback()
-    return {"name": str(row["name"]), "oid": int(row["oid"]), "port": row["port"]}
+    from kazma_core.db.availability import restore_database_identity
+
+    with psycopg.connect(dsn, row_factory=dict_row, autocommit=True) as conn:
+        return restore_database_identity(conn)
 
 
 def _document_tables(target: str | _Claim) -> dict[str, int]:
@@ -784,11 +781,13 @@ class _Claim:
         self._conn: Any = None
 
     def __enter__(self) -> _Claim:
+        from kazma_core.db.availability import restore_database_identity
+
         held = False
         try:
             self._take_root()
             self._take_database()
-            self.identity = _database_identity(self.dsn)
+            self.identity = restore_database_identity(self._conn)
             # A root that cannot be read is refused before anything of an
             # earlier restore is undone in it (recheck 10, R10-3): the
             # refusal's "nothing was changed" stays true.

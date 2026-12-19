@@ -43,6 +43,22 @@ from tests.test_document_restore_owns_its_target import _files, _restore
 REPO = Path(__file__).resolve().parents[1]
 
 
+def test_restore_journal_identity_uses_the_held_session(pg_store, tmp_path, monkeypatch):
+    from kazma_core.db import availability
+
+    observed = []
+    read = availability.restore_database_identity
+
+    def identify(conn):
+        observed.append(conn)
+        return read(conn)
+
+    monkeypatch.setattr(availability, "restore_database_identity", identify)
+    with backup_pg._Claim("stand-in", tmp_path / "target") as claim:
+        assert observed == [claim._conn]
+        assert claim.identity == {"name": "stand-in", "oid": 1, "port": 5432}
+
+
 @pytest.mark.parametrize("collision", [True, False])
 def test_a_move_that_fails_on_another_writers_file_leaves_that_file(pg_store, tmp_path, monkeypatch, collision):
     """Astra's ``test_publish_collision``: another writer puts a file where
