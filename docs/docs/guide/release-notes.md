@@ -6,6 +6,26 @@ description: Dated changes and links to the Kazma upgrade guides.
 
 > This page is published at [kazma.ai/docs/release-notes/](https://kazma.ai/docs/release-notes/) ([Arabic](https://kazma.ai/ar/docs/release-notes/)).
 
+## What's new (2026-12-19): 0.23.0
+
+| Area | Change |
+|---|---|
+| **Council** | A new page puts one question to two to nine AI models. They answer alone first, then discuss in rounds, and you can write, ask one model directly or rest. Each council has a spending cap; an admin can remove it after a confirmation. |
+| **Kazma Guide** | Help in the account menu, and `/help` with a question in a chat app, answer setup and repair questions in English or Arabic from reviewed text. The Guide checks your install without changing it. |
+| **Knowledge** | Before a crawl, Kazma shows how many pages it will read and about how long it will take. You choose the limit for each library, and it offers the next batch when a crawl reaches it. A stopped crawl keeps its place, an error page is never saved as a page, and a search that could not run says so. |
+| **Research** | A report's Sources list holds only the pages the research really read. A citation that its page does not support is listed in the report. |
+| **X Agent** | X Agent opens with a daily briefing. Plan a campaign on a calendar, split a long draft into numbered posts, and check the account, text and destination before anything is posted. An admin can pause posting, set quiet hours or require review. When someone asks Kazma to stop replying, it stops. |
+| **Models and prices** | Kazma knows the price of more than 480 models at 25 providers, with the day each price was read. A new provider starts you on a model it serves today, and pictures made with an OpenAI key work again. |
+| **Chat** | Every approval card says why Kazma asks. Pictures open in every space, and every shared file has a Download button. Kazma asks before an action that might repeat a send, post or push. Each step of a turn is named in plain words, and a stopped reply says it was stopped. |
+| **Documents** | Backups check every file, and a damaged copy never replaces a good one. A restore that loses its hold on the database stops without touching another restore's work, and a failed restore names every file and table to look at. A deleted document stays out of search after any number of restores. |
+| **People and spaces** | Invite a person by email from your own mail account. The Chat apps switch decides who may use Telegram, WhatsApp, Discord and Slack. When someone leaves a shared space, their open streams and crawls there stop. |
+| **Memory** | Wishes and things other people said are no longer saved as facts about you, and imported conversations keep their source. |
+| **Terminal app** | 34 fixes, in both languages: a message is never sent twice after a timeout, and a partial answer is never shown as complete. |
+| **Security** | Sign-in checks at most four passwords at once, ending a browser session ends its chat streams, and putting files back in the IDE asks first. Behind Cloudflare Access, Kazma checks Cloudflare's signed pass. |
+| **Arabic** | Every Arabic text calls Kazma كاظمه, and clock times read the right way round. |
+
+**Known case:** if a document restore with `--replace-document-tables` is interrupted, check the database before you run it again with that option. It replaces the document tables that are there, even if another restore put them there. A run without the option refuses safely.
+
 ## What's new (2026-12-15): 0.22.2
 
 | Area | Change |
