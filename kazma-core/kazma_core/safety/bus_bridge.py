@@ -244,10 +244,12 @@ async def request_approval_via_registry(
 
     if not gate_registry_enabled():
         return False
+    # tool_name is logged %r at every site below: `kazma mcp` runs without
+    # the server's escaping log handler, so the name carries no line break.
     watcher = live_watcher()
     if watcher is None:
         logger.warning(
-            "[BusBridge] no live watcher on %s — refusing %s rather than "
+            "[BusBridge] no live watcher on %s — refusing %r rather than "
             "queueing an approval nobody will see",
             gate_db_path(),
             tool_name,
@@ -266,7 +268,7 @@ async def request_approval_via_registry(
     try:
         tenant = require_space_id()
     except NoSpaceBound:
-        logger.warning("[BusBridge] %s names no space -- refused, not asked in the owner's", tool_name)
+        logger.warning("[BusBridge] %r names no space -- refused, not asked in the owner's", tool_name)
         return False
 
     tid = thread_id or f"mcp:{_WATCHER_ID}"
@@ -291,11 +293,11 @@ async def request_approval_via_registry(
             ttl_seconds=timeout,
         )
     except Exception:
-        logger.warning("[BusBridge] could not register gate for %s", tool_name, exc_info=True)
+        logger.warning("[BusBridge] could not register gate for %r", tool_name, exc_info=True)
         return False
 
     logger.info(
-        "[BusBridge] %s is waiting for approval (gate=%s, watcher=%s, %.0fs)",
+        "[BusBridge] %r is waiting for approval (gate=%s, watcher=%s, %.0fs)",
         tool_name,
         gate_id,
         watcher.kind,
@@ -328,5 +330,5 @@ async def request_approval_via_registry(
         )
         return approved
 
-    logger.warning("[BusBridge] approval for %s timed out after %.0fs", tool_name, timeout)
+    logger.warning("[BusBridge] approval for %r timed out after %.0fs", tool_name, timeout)
     return False
