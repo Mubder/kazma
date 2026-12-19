@@ -16,13 +16,53 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "its saved crawls",
         "ar": "عمليات الزحف المحفوظة للمكتبة",
     },
-    "knowledge.pages_left": {
+    "knowledge.pages_left.zero": {
         "en": "{n} known pages still to fetch",
-        "ar": "تبقّى جلب {n} صفحة معروفة",
+        "ar": "لم تتبقَّ صفحات معروفة لجلبها",
     },
-    "knowledge.fetch_next": {
+    "knowledge.pages_left.one": {
+        "en": "{n} known page still to fetch",
+        "ar": "تبقّت صفحة معروفة واحدة لجلبها",
+    },
+    "knowledge.pages_left.two": {
+        "en": "{n} known pages still to fetch",
+        "ar": "تبقّت صفحتان معروفتان لجلبهما",
+    },
+    "knowledge.pages_left.few": {
+        "en": "{n} known pages still to fetch",
+        "ar": "تبقّت {n} صفحات معروفة لجلبها",
+    },
+    "knowledge.pages_left.many": {
+        "en": "{n} known pages still to fetch",
+        "ar": "تبقّت {n} صفحة معروفة لجلبها",
+    },
+    "knowledge.pages_left.other": {
+        "en": "{n} known pages still to fetch",
+        "ar": "تبقّت {n} صفحة معروفة لجلبها",
+    },
+    "knowledge.fetch_next.zero": {
         "en": "Fetch the next {n} pages",
-        "ar": "جلب الصفحات التالية ({n})",
+        "ar": "لا صفحات أخرى لجلبها",
+    },
+    "knowledge.fetch_next.one": {
+        "en": "Fetch the next page",
+        "ar": "جلب الصفحة التالية",
+    },
+    "knowledge.fetch_next.two": {
+        "en": "Fetch the next {n} pages",
+        "ar": "جلب الصفحتين التاليتين",
+    },
+    "knowledge.fetch_next.few": {
+        "en": "Fetch the next {n} pages",
+        "ar": "جلب الصفحات الـ{n} التالية",
+    },
+    "knowledge.fetch_next.many": {
+        "en": "Fetch the next {n} pages",
+        "ar": "جلب {n} صفحة تالية",
+    },
+    "knowledge.fetch_next.other": {
+        "en": "Fetch the next {n} pages",
+        "ar": "جلب {n} صفحة تالية",
     },
     "knowledge.err.admin_limit": {
         "en": "Only an admin can remove the page limit.",
@@ -36,21 +76,105 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "No limit",
         "ar": "بلا حد",
     },
-    "knowledge.all_pages": {
+    "knowledge.all_pages.zero": {
         "en": "All {n} pages",
-        "ar": "كل الصفحات ({n})",
+        "ar": "لا صفحات",
+    },
+    "knowledge.all_pages.one": {
+        "en": "The only page",
+        "ar": "الصفحة الوحيدة",
+    },
+    "knowledge.all_pages.two": {
+        "en": "All {n} pages",
+        "ar": "كلتا الصفحتين",
+    },
+    "knowledge.all_pages.few": {
+        "en": "All {n} pages",
+        "ar": "كل الصفحات الـ{n}",
+    },
+    "knowledge.all_pages.many": {
+        "en": "All {n} pages",
+        "ar": "كل الصفحات ({n} صفحة)",
+    },
+    "knowledge.all_pages.other": {
+        "en": "All {n} pages",
+        "ar": "كل الصفحات ({n} صفحة)",
     },
     "knowledge.use_maximum": {
         "en": "Maximum ({n})",
         "ar": "الحد الأقصى ({n})",
     },
-    "knowledge.limit_left": {
-        "en": "The maximum is {n} pages. At that limit, {left} pages will be left.",
-        "ar": "الحد الأقصى هو {n} صفحة. عند هذا الحد ستتبقى {left} صفحة.",
+    "knowledge.limit_left.zero": {
+        "en": "The maximum is {n} pages. Remaining at this limit: {left}.",
+        "ar": "الحد الأقصى صفر. المتبقي عند هذا الحد: {left}.",
     },
-    "knowledge.delay_estimate": {
-        "en": "Estimated wait for {n} pages is {seconds} seconds, plus download and indexing time.",
-        "ar": "الانتظار المقدّر لجلب {n} صفحة هو {seconds} ثانية، يضاف إليه وقت التنزيل والفهرسة.",
+    "knowledge.limit_left.one": {
+        "en": "The maximum is one page. Remaining at this limit: {left}.",
+        "ar": "الحد الأقصى صفحة واحدة. المتبقي عند هذا الحد: {left}.",
+    },
+    "knowledge.limit_left.two": {
+        "en": "The maximum is {n} pages. Remaining at this limit: {left}.",
+        "ar": "الحد الأقصى صفحتان. المتبقي عند هذا الحد: {left}.",
+    },
+    "knowledge.limit_left.few": {
+        "en": "The maximum is {n} pages. Remaining at this limit: {left}.",
+        "ar": "الحد الأقصى {n} صفحات. المتبقي عند هذا الحد: {left}.",
+    },
+    "knowledge.limit_left.many": {
+        "en": "The maximum is {n} pages. Remaining at this limit: {left}.",
+        "ar": "الحد الأقصى {n} صفحة. المتبقي عند هذا الحد: {left}.",
+    },
+    "knowledge.limit_left.other": {
+        "en": "The maximum is {n} pages. Remaining at this limit: {left}.",
+        "ar": "الحد الأقصى {n} صفحة. المتبقي عند هذا الحد: {left}.",
+    },
+    "knowledge.delay_estimate.zero": {
+        "en": "Estimated wait for {n} pages is {seconds}, plus download and indexing time.",
+        "ar": "لا صفحات لجلبها.",
+    },
+    "knowledge.delay_estimate.one": {
+        "en": "Estimated wait for one page is {seconds}, plus download and indexing time.",
+        "ar": "وقت الانتظار المقدّر لجلب صفحة واحدة هو {seconds}، إضافةً إلى وقت التنزيل والفهرسة.",
+    },
+    "knowledge.delay_estimate.two": {
+        "en": "Estimated wait for {n} pages is {seconds}, plus download and indexing time.",
+        "ar": "وقت الانتظار المقدّر لجلب صفحتين هو {seconds}، إضافةً إلى وقت التنزيل والفهرسة.",
+    },
+    "knowledge.delay_estimate.few": {
+        "en": "Estimated wait for {n} pages is {seconds}, plus download and indexing time.",
+        "ar": "وقت الانتظار المقدّر لجلب {n} صفحات هو {seconds}، إضافةً إلى وقت التنزيل والفهرسة.",
+    },
+    "knowledge.delay_estimate.many": {
+        "en": "Estimated wait for {n} pages is {seconds}, plus download and indexing time.",
+        "ar": "وقت الانتظار المقدّر لجلب {n} صفحة هو {seconds}، إضافةً إلى وقت التنزيل والفهرسة.",
+    },
+    "knowledge.delay_estimate.other": {
+        "en": "Estimated wait for {n} pages is {seconds}, plus download and indexing time.",
+        "ar": "وقت الانتظار المقدّر لجلب {n} صفحة هو {seconds}، إضافةً إلى وقت التنزيل والفهرسة.",
+    },
+    "knowledge.wait_seconds.zero": {
+        "en": "{n} seconds",
+        "ar": "صفر ثانية",
+    },
+    "knowledge.wait_seconds.one": {
+        "en": "one second",
+        "ar": "ثانية واحدة",
+    },
+    "knowledge.wait_seconds.two": {
+        "en": "{n} seconds",
+        "ar": "ثانيتان",
+    },
+    "knowledge.wait_seconds.few": {
+        "en": "{n} seconds",
+        "ar": "{n} ثوانٍ",
+    },
+    "knowledge.wait_seconds.many": {
+        "en": "{n} seconds",
+        "ar": "{n} ثانية",
+    },
+    "knowledge.wait_seconds.other": {
+        "en": "{n} seconds",
+        "ar": "{n} ثانية",
     },
     "knowledge.unlimited_title": {
         "en": "Remove the page limit?",

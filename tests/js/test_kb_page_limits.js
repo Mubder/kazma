@@ -2,6 +2,7 @@
 const assert = require("node:assert/strict");
 global.window = {
   KazmaFormat: { number: String },
+  kazmaCount: (key, count, values) => JSON.stringify({ key, count, ...values }),
   kazmaT: (key, fallback, values) => JSON.stringify({ key, ...values }),
   showToast() {},
 };
@@ -14,12 +15,16 @@ async function run() {
   page.delayMs = 300;
   page.previewResult = { page_cap: 1000, scopes: { site: { pages: 239 } } };
   assert.equal(page.chosenLimit(), 239);
-  assert.equal(JSON.parse(page.delayEstimate()).seconds, "72");
+  const delay = JSON.parse(page.delayEstimate());
+  assert.equal(delay.count, 239);
+  assert.deepEqual(JSON.parse(delay.seconds), {key: "knowledge.wait_seconds", count: 72, n: "72"});
   assert.deepEqual(page.limitChoices(), [200, 500, 1000]);
   page.previewResult.page_cap = page.pageCap = 200;
   assert.equal(page.chosenLimit(), 200);
   assert.equal(page.previewOverCap(), true);
-  assert.equal(JSON.parse(page.limitWarning()).left, "39");
+  const warning = JSON.parse(page.limitWarning());
+  assert.equal(warning.count, 200);
+  assert.deepEqual(JSON.parse(warning.left), {key: "knowledge.pages_count", count: 39, n: "39"});
   assert.deepEqual(page.limitChoices(), [200]);
 
   const sent = [];

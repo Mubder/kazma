@@ -158,9 +158,13 @@ def test_a_partial_crawl_is_never_titled_done(language: str, outcome: str) -> No
 def test_page_limit_and_confirmation_in_the_page_language(language):
     from playwright.sync_api import expect, sync_playwright
 
-    from kazma_ui.i18n import TRANSLATIONS
+    from kazma_ui.i18n import TRANSLATIONS, t_plural
 
     def words(key, **values):
+        if "n" in values:
+            if "seconds" in values:
+                values["seconds"] = t_plural("knowledge.wait_seconds", values["seconds"], language)
+            return t_plural("knowledge." + key, values.pop("n"), language, **values)
         return TRANSLATIONS["knowledge." + key][language].format(**values)
 
     with unified_turn_server() as h, sync_playwright() as p:

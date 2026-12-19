@@ -582,21 +582,24 @@ function knowledgePage() {
     limitLabel() {
       const n = this.knownPages();
       return n && n <= this.pageCap
-        ? _k("knowledge.all_pages", "", { n: window.KazmaFormat.number(n) })
+        ? window.kazmaCount("knowledge.all_pages", n, { n: window.KazmaFormat.number(n) })
         : _k("knowledge.use_maximum", "", { n: window.KazmaFormat.number(this.pageCap) });
     },
 
     limitWarning() {
-      const left = this.knownPages() - this.pageCap;
-      return _k("knowledge.limit_left", "", {
-        n: window.KazmaFormat.number(this.pageCap), left: window.KazmaFormat.number(Math.max(0, left)),
+      const left = Math.max(0, this.knownPages() - this.pageCap);
+      return window.kazmaCount("knowledge.limit_left", this.pageCap, {
+        n: window.KazmaFormat.number(this.pageCap),
+        left: window.kazmaCount("knowledge.pages_count", left, { n: window.KazmaFormat.number(left) }),
       });
     },
 
     delayEstimate() {
       const n = Math.min(this.knownPages(), this.chosenLimit() || this.knownPages());
-      return _k("knowledge.delay_estimate", "", {
-        n: window.KazmaFormat.number(n), seconds: window.KazmaFormat.number(Math.ceil(n * this.delayMs / 1000)),
+      const seconds = Math.ceil(n * this.delayMs / 1000);
+      return window.kazmaCount("knowledge.delay_estimate", n, {
+        n: window.KazmaFormat.number(n),
+        seconds: window.kazmaCount("knowledge.wait_seconds", seconds, { n: window.KazmaFormat.number(seconds) }),
       });
     },
 
