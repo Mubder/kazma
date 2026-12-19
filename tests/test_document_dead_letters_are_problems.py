@@ -253,3 +253,71 @@ def test_the_page_titles_it_in_its_language(lang, one, three):
         assert problem["title"] == words
     for key in ("problems.source.documents", "problems.todo.documents", "problems.resolved.documents"):
         assert TRANSLATIONS[key]["en"] and TRANSLATIONS[key]["ar"]
+
+
+# ── a retry closes the failure; every failure is counted (2026-12) ─────────
+#
+# A successful Retry left the old job dead-lettered: the page stayed
+# "degraded" and the Dashboard said it again once its incident expired. And
+# the Dashboard counted the newest 50 it listed, after taking out those a
+# live incident said: 51 failures read 50, and with incidents on the newest
+# 50 the older one was not said at all.
+
+
+def _to_ready(world, job):
+    """A retry's job driven through every stage to ready, as the worker does."""
+    for state in (DocumentJobState.QUARANTINED, DocumentJobState.VALIDATING, DocumentJobState.READY_TO_PARSE):
+        job = world.jobs.transition(tenant_id=job.tenant_id, job_id=job.id, expected_state=job.state,
+                                    expected_version=job.version, new_state=state)
+    job = world.jobs.claim_next(owner="w", lease_seconds=60, tenant_id=job.tenant_id)
+    for state in (DocumentJobState.NORMALIZING, DocumentJobState.INDEXING, DocumentJobState.VERIFYING,
+                  DocumentJobState.READY):
+        job = world.jobs.transition(tenant_id=job.tenant_id, job_id=job.id, expected_state=job.state,
+                                    expected_version=job.version, new_state=state, lease_owner="w")
+    return job
+
+
+def _successor(world, dead, key: str):
+    return world.jobs.enqueue(tenant_id=dead.tenant_id, workspace_id="w", document_id=dead.document_id,
+                              version_id=dead.version_id, idempotency_key=key)
+
+
+@pytest.mark.parametrize("key", ["retry:{id}", "retry:{id}:3f2b"], ids=["one-successor", "older-build"])
+def test_a_successful_retry_closes_the_failure_on_both(world, key):
+    dead = _dead_letter(world, _job(world, "t1", "k1"))
+    assert _says(world)[0] is True
+    retry = _successor(world, dead, key.format(id=dead.id))
+    assert world.jobs.retry_successor(tenant_id="t1", job_id=dead.id).id == retry.id
+    assert _to_ready(world, retry).state is DocumentJobState.READY
+    page, problems = _says(world)
+    assert page is False and problems == [], problems
+    assert world.guard.snapshot(tenant_id="t1")["queue"]["dead_letter"] == 0
+
+
+def test_a_retry_that_fails_too_is_one_failure_not_two(world):
+    dead = _dead_letter(world, _job(world, "t1", "k1"))
+    again = _dead_letter(world, _successor(world, dead, f"retry:{dead.id}"))
+    page, problems = _says(world)
+    assert page is True and problems[0]["count"] == 1, problems
+    assert problems[0]["link"] == f"/documents?job={again.id}"
+
+
+def test_control_a_job_that_is_not_a_retry_leaves_the_failure_open(world):
+    dead = _dead_letter(world, _job(world, "t1", "k1"))
+    _to_ready(world, _successor(world, dead, f"upload:{dead.id}"))
+    assert _says(world)[0] is True and _says(world)[1][0]["count"] == 1
+
+
+def test_the_dashboard_counts_every_failure_not_the_newest_fifty(world):
+    jobs = [_dead_letter(world, _job(world, "t1", f"k{n}")) for n in range(51)]
+    page, problems = _says(world)
+    assert page is True
+    assert problems[0]["count"] == 51, problems[0]["title"]
+    assert world.guard.snapshot(tenant_id="t1")["queue"]["dead_letter"] == 51
+    # Live incidents on the newest 50: the oldest failure is still said.
+    newest = {str(job.id) for job in world.jobs.dead_letter_jobs(tenant_id="t1", limit=50)}
+    oldest = next(job for job in jobs if str(job.id) not in newest)
+    world.incidents.rows.extend({"run_id": f"document_job:{job_id}", "space": "t1"} for job_id in newest)
+    problems = _says(world)[1]
+    assert len(problems) == 1 and problems[0]["count"] == 1, problems
+    assert problems[0]["link"] == f"/documents?job={oldest.id}"

@@ -24,6 +24,35 @@ if hasattr(os, "register_at_fork"):
     os.register_at_fork(after_in_child=_reset_fork_guard)
 
 
+def lock_open_file(stream: BinaryIO) -> None:
+    """Hold an exclusive OS lock on the open file *stream* (``a+b``), or
+    raise ``OSError`` at once when another holder has it -- another process,
+    or another open of the same file in this one (``msvcrt`` locks are per
+    handle, ``flock`` per open file). The OS drops it when the holder dies;
+    :func:`unlock_open_file`, or closing *stream*, releases it."""
+    if os.name == "nt":
+        import msvcrt
+
+        if stream.seek(0, os.SEEK_END) == 0:
+            stream.write(b"\0")
+            stream.flush()
+        stream.seek(0)
+        msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def unlock_open_file(stream: BinaryIO) -> None:
+    """Release :func:`lock_open_file`'s lock (closing *stream* releases it too)."""
+    if os.name == "nt":
+        import msvcrt
+
+        stream.seek(0)
+        msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+
+
 class RuntimeWriterBusy(RuntimeError):
     """Another server process still owns the local state."""
 
@@ -57,18 +86,7 @@ class RuntimeWriterLease:
             self.root.mkdir(parents=True, exist_ok=True)
             stream = (self.root / ".runtime-writer.lock").open("a+b")
             try:
-                if os.name == "nt":
-                    import msvcrt
-
-                    if stream.seek(0, os.SEEK_END) == 0:
-                        stream.write(b"\0")
-                        stream.flush()
-                    stream.seek(0)
-                    msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
-                else:
-                    import fcntl
-
-                    fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                lock_open_file(stream)
             except OSError as exc:
                 stream.close()
                 raise RuntimeWriterBusy(
@@ -89,10 +107,6 @@ class RuntimeWriterLease:
                 return
             del _owners[self.root]
             try:
-                if os.name == "nt":
-                    import msvcrt
-
-                    stream.seek(0)
-                    msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+                unlock_open_file(stream)
             finally:
                 stream.close()

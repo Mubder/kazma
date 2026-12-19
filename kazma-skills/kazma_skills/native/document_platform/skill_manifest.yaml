@@ -31,9 +31,10 @@ tools:
     description: >
       The person's document library: the documents they uploaded on the
       Documents page (or imported), in this space -- not files in the
-      workspace or on the computer. With no ids: lists the newest of them,
-      each with its document_id and state (and how many more there are),
-      and the platform's state (workers, queue). With document_id or
+      workspace or on the computer. With no ids: lists all of them, newest
+      first, 20 a page (page=2 and on; the oldest on the last page), each
+      with its document_id, state and upload date, or those whose name has
+      query; and the platform's state (workers, queue). With document_id or
       job_id: that job's stage, attempt count, OCR pages read so far for a
       scan, and any safe error diagnostics.
     category: document

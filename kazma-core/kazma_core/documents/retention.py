@@ -49,11 +49,13 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from kazma_core.db.pg_helpers import store_errors
 from kazma_core.spaces.row_work import install_statements
 
 from . import live_scratch
 from .config import DocumentConfig, get_document_config
 from .policy import DocumentPolicy, policy_operation
+from .storage import parse_staged_manifest_name
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +72,16 @@ _KINDS = ("quarantine", "originals", "artifacts")
 def _in_folder(folder: str, rel: str) -> str:
     """A path under a space's folder, relative to the storage root."""
     return f"{folder}/{rel}" if folder else rel
+
+
+def _version_owners(marks: dict[str, Any]) -> dict[tuple[str, str], tuple[str, ...]]:
+    """``(document, version) -> tenants`` of the live versions, from the
+    mark's per-tenant sets (empty when the mark does not say whose)."""
+    owners: dict[tuple[str, str], set[str]] = {}
+    for tenant, versions in (marks.get("keep_versions_by_tenant") or {}).items():
+        for pair in versions:
+            owners.setdefault((str(pair[0]), str(pair[1])), set()).add(str(tenant))
+    return {pair: tuple(sorted(tenants)) for pair, tenants in owners.items()}
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,12 +147,17 @@ class DocumentGarbageCollector:
         audit: Any = None,
         config: DocumentConfig | None = None,
         policy: DocumentPolicy | None = None,
+        jobs: Any = None,
     ) -> None:
         self._repo = repository
         self._storage = storage
         self._audit = audit
         self._policy = policy or DocumentPolicy(config)
         self._root = Path(storage.root).resolve()
+        #: The job queue (``jobs.get``), which says whether a staged parse can
+        #: still be shown (:meth:`_staged_kept`); None: every unpublished
+        #: staged parse is kept (the safe side).
+        self._jobs = jobs
 
     # ── Public entry ─────────────────────────────────────────────────────
 
@@ -191,12 +208,14 @@ class DocumentGarbageCollector:
             budget = self._sweep_scratch(now=now, grace=grace, budget=budget, report=report, dry_run=dry_run)
 
         # Sweep manifests.
+        owners = _version_owners(marks)
         for folder in folders:
             if budget <= 0:
                 report.budget_exhausted = True
                 break
             budget = self._sweep_manifests(
-                folder=folder, now=now, grace=grace, budget=budget, report=report, dry_run=dry_run
+                folder=folder, now=now, grace=grace, budget=budget, report=report, dry_run=dry_run,
+                owners=owners,
             )
 
         # Prune orphan blob rows (metadata only; physical files handled above).
@@ -520,6 +539,7 @@ class DocumentGarbageCollector:
         budget: int,
         report: GcReport,
         dry_run: bool,
+        owners: dict[tuple[str, str], tuple[str, ...]] | None = None,
     ) -> int:
         base = folder.root / "manifests"
         if not base.exists():
@@ -559,12 +579,113 @@ class DocumentGarbageCollector:
                     continue
                 if mtime >= grace_cutoff:
                     continue
+                staged = parse_staged_manifest_name(entry.name)
+                if staged is not None and (doc_id, staged[0]) in keep_versions and self._staged_kept(
+                        folder, doc_id, staged, owners or {}, report,
+                        manifest=base / doc_id / f"{staged[0]}.json"):
+                    continue
                 if not dry_run and self._pinned(_in_folder(folder.rel, f"manifests/{doc_id}/{entry.name}")):
                     continue
                 if self._delete_file(path, report, dry_run):
                     report.deleted_manifests += 1
                     budget -= 1
         return budget
+
+    def _staged_kept(
+        self,
+        folder: _Folder,
+        doc_id: str,
+        staged: tuple[str, str, int],
+        owners: dict[tuple[str, str], tuple[str, ...]],
+        report: GcReport,
+        *,
+        manifest: Path,
+    ) -> bool:
+        """Whether a live version's staged parse (``(version, job, attempt)``)
+        past its grace is kept. One rule (recheck 5):
+
+        * While the version's authoritative job -- its newest ready job --
+          has no whole record (an older build made it ready, or the record is
+          partial or malformed), EVERY staged parse of the version is kept:
+          the upgrade records one only with positive evidence, and a version
+          it cannot settle needs reprocessing with all its files kept.
+        * Otherwise a parse is kept only while it can still be shown: its job
+          has not ended (it may still be verified), or it is the attempt the
+          authoritative job recorded and the version's manifest (*manifest*)
+          does not hold the recorded bytes yet. An older ready job's parse,
+          an older draft of the recorded job, and a parse of a job that ended
+          without becoming ready (cancelled, failed, rejected) or does not
+          exist can never be shown (recheck 2, X9; recheck 3).
+
+        The VERSION is asked first (recheck 6, Z2): while it is not settled,
+        every staged parse in its folder is kept -- one of a job that is not
+        there, or not the version's, too -- before any job is looked up.
+
+        With no queue to ask, or one that cannot answer, an unpublished parse
+        is kept (the safe side). The file's names are judged on their own,
+        before the queue is asked: a lookup that fails for any reason -- a
+        store error, or a row the store holds that does not decode (a job id
+        stored as binary) -- keeps the file and is said in the report, never
+        taken as "not a version" or "no such job" (recheck 7, Z2)."""
+        from .jobs import RECORDED, TERMINAL_STATES
+        from .models import DocumentId, DocumentJobState, JobId, VersionId
+
+        published = manifest.is_file()
+        version_id, job_id, attempt = staged
+        if self._jobs is None:
+            return not published
+        tenants = owners.get((doc_id, version_id)) or folder.tenants
+        if not tenants:
+            return not published  # whose version it is is unknown
+        try:
+            DocumentId(doc_id)
+            VersionId(version_id)
+            named_version = True
+        except ValueError:
+            named_version = False  # not a version's name: its job decides, below
+        try:
+            identifier: JobId | None = JobId(job_id)
+        except ValueError:
+            identifier = None  # not a job's name: never shown
+        try:
+            for tenant in tenants if named_version else ():
+                current = self._jobs.ready_parse(tenant_id=tenant, document_id=doc_id, version_id=version_id)
+                if current is not None and current.state != RECORDED:
+                    return True  # the version is not settled: all its files are kept
+            job = None
+            for tenant in tenants if identifier is not None else ():
+                job = self._jobs.get(tenant_id=tenant, job_id=identifier)
+                if job is not None:
+                    break
+        except (*store_errors(), LookupError, AttributeError) as exc:  # kept, and said in the report
+            self._staged_error(report, exc)
+            return True
+        if job is None:
+            return False
+        if job.state not in TERMINAL_STATES:
+            return True  # still running: it may yet be verified
+        try:
+            current = self._jobs.ready_parse(tenant_id=job.tenant_id, document_id=job.document_id,
+                                             version_id=job.version_id)
+        except (*store_errors(), LookupError, AttributeError) as exc:  # kept, and said in the report
+            self._staged_error(report, exc)
+            return True
+        if current is not None and current.state != RECORDED:
+            return True  # the version is not settled: all its files are kept
+        if job.state is not DocumentJobState.READY or current is None or str(current.job_id) != str(job.id):
+            return False
+        record = current.publication
+        if record is None or record.attempt is None or int(attempt) != int(record.attempt):
+            return False
+        try:
+            return not record.holds(manifest.read_bytes())
+        except OSError:
+            return True  # not published yet: the first read needs it
+
+    @staticmethod
+    def _staged_error(report: GcReport, exc: BaseException) -> None:
+        if not any(error.startswith("staged_jobs:") for error in report.errors):
+            report.errors.append(f"staged_jobs:{type(exc).__name__}")
 
     def _iter_files(self, base: Path, report: GcReport):
         """Yield (path, sha_or_None, mtime, is_staging) for regular files only.

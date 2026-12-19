@@ -579,6 +579,41 @@ class IntakeAdmissionStore:
             )
             return cur.rowcount == 1
 
+    def charge_successor(
+        self, cur: Any, *, tenant_id: str, request_key: str, request_digest: str, job_id: str,
+        config: DocumentConfig,
+    ) -> None:
+        """Admit a Retry's successor inside the job store's own transaction
+        (*cur*), the one that finds or makes it (``jobs.enqueue(successor_of=,
+        admit=)``; recheck 3, Y3 and X11): the queue, tenant and rate budgets
+        are checked, and a closed reservation is written for it -- it counts
+        against the rate window as an upload does, and it names this process
+        as the job's publisher (``reservation_for_job``) for the recovery of
+        an intake a crash cut off. Nothing is held between transactions, so
+        no other press ever answers a job that was not made. The job store
+        serializes (``BEGIN IMMEDIATE``; the Postgres mutex)."""
+        try:
+            now = self._epoch(cur)
+            self._check_budgets(cur, tenant_id, 0, config, now)
+            self._execute(
+                cur,
+                """INSERT INTO document_intake_reservations
+                (token, tenant_id, request_key, request_digest, job_id, byte_size, created_epoch, owner,
+                 heartbeat_epoch, lease_seconds, active, publishing)
+                VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 0, 0)""",
+                (uuid.uuid4().hex, tenant_id, request_key, request_digest, job_id, now, current_owner(),
+                 now, int(config.intake_lease_seconds)),
+            )
+        except CapacityError:
+            raise
+        except store_errors() as exc:
+            raise _refuse(
+                "capacity_unavailable",
+                503,
+                "admission_unavailable",
+                "Document admission is unavailable; retry shortly.",
+            ) from exc
+
     def finish(self, token: str) -> None:
         """Release only pre-publication failures or a matching durable job.
 

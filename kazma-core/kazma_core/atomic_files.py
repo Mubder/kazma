@@ -44,14 +44,19 @@ def atomic_write_text(path: Path | str, text: str, *, encoding: str = "utf-8") -
 
 
 def atomic_write_bytes(path: Path | str, data: bytes) -> None:
-    """Replace *path* with *data*: the old content or the new, never a part."""
+    """Replace *path* with *data*: the old content or the new, never a part.
+    A write that took part of the bytes without raising is a failure, never
+    renamed into place (recheck 9 of the documents audit)."""
     target = Path(path)
     fd, tmp = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=str(target.parent))
     try:
         with os.fdopen(fd, "wb") as fh:
-            fh.write(data)
+            if fh.write(data) != len(data):
+                raise OSError(f"a write of {target.name} took part of its bytes")
             fh.flush()
             os.fsync(fh.fileno())
+        if os.stat(tmp).st_size != len(data):
+            raise OSError(f"the new {target.name} does not hold what was written")
         replace_shared(tmp, target)
     except BaseException:
         try:

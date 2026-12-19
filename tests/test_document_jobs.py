@@ -404,8 +404,9 @@ def test_claim_next_dead_letters_exhausted_rows_and_claims_healthy_work(
     clock = MutableClock()
     metadata, jobs = _repository(tmp_path / "documents.db", clock=clock)
     try:
-        # Exhausted ocr_required row via the realistic path: claim the only
-        # attempt, then the parser escalates PARSING -> OCR_REQUIRED.
+        # A row moved forward by its last attempt: the parser escalated
+        # PARSING -> OCR_REQUIRED. Forward progress, not a retry: its OCR
+        # runs (it was dead-lettered before the OCR read a page, 2026-12).
         escalated = _ready(
             jobs, _enqueue(metadata, jobs, key="escalated", max_attempts=1)
         )
@@ -419,11 +420,12 @@ def test_claim_next_dead_letters_exhausted_rows_and_claims_healthy_work(
             new_state=DocumentJobState.OCR_REQUIRED,
             lease_owner="worker",
         )
-        # Exhausted ready_to_parse row (defense in depth for any producer).
+        # An exhausted retry (defense in depth for any producer).
         stalled = _ready(jobs, _enqueue(metadata, jobs, key="stalled", max_attempts=1))
         metadata._conn.execute(
-            "UPDATE document_jobs SET attempt = max_attempts WHERE id = ?",
-            (str(stalled.id),),
+            "UPDATE document_jobs SET state = 'retry_wait', stage = 'parsing', retry_at = ?, "
+            "attempt = max_attempts WHERE id = ?",
+            (clock().isoformat(), str(stalled.id)),
         )
         metadata._conn.commit()
         clock.advance(1)
@@ -431,13 +433,15 @@ def test_claim_next_dead_letters_exhausted_rows_and_claims_healthy_work(
         # A single exhausted claimable row used to raise
         # InvalidJobTransitionError here, rolling back the whole claim
         # transaction and wedging the queue forever.
-        survivor = jobs.claim_next(owner="worker", lease_seconds=30)
-        assert survivor is not None and survivor.id == healthy.id
-        for poisoned in (escalated, stalled):
-            dead = jobs.get(tenant_id=poisoned.tenant_id, job_id=poisoned.id)
-            assert dead is not None
-            assert dead.state is DocumentJobState.DEAD_LETTER
-            assert dead.error_code == "max_attempts"
+        claimed_ids = set()
+        while (survivor := jobs.claim_next(owner="worker", lease_seconds=30)) is not None:
+            claimed_ids.add(survivor.id)
+        assert claimed_ids == {healthy.id, escalated.id}
+        assert jobs.get(tenant_id=escalated.tenant_id, job_id=escalated.id).state is DocumentJobState.OCR_RUNNING
+        dead = jobs.get(tenant_id=stalled.tenant_id, job_id=stalled.id)
+        assert dead is not None
+        assert dead.state is DocumentJobState.DEAD_LETTER
+        assert dead.error_code == "max_attempts"
     finally:
         metadata.close()
 
@@ -487,3 +491,38 @@ def test_transient_intake_failure_lands_in_claimable_retry_wait(
         assert claimed.state is DocumentJobState.VALIDATING
     finally:
         service.close()
+
+
+def test_a_last_validation_that_succeeds_is_parsed_not_dead_lettered(tmp_path) -> None:
+    """With one attempt: validation at intake hit a passing outage, the
+    queued validation succeeded, and the next claim dead-lettered the job
+    ("max_attempts") before it was parsed once: validation and parse each
+    spent an attempt. Moving forward spends none of the retries."""
+    clock = MutableClock()
+    metadata, jobs = _repository(tmp_path / "documents.db", clock=clock)
+    try:
+        job = _enqueue(metadata, jobs, key="validated-late", max_attempts=1)
+        for state in (DocumentJobState.QUARANTINED, DocumentJobState.VALIDATING):
+            job = jobs.transition(tenant_id=job.tenant_id, job_id=job.id, expected_state=job.state,
+                                  expected_version=job.version, new_state=state)
+        # The intake's own validation: a passing outage.
+        job = jobs.record_failure(tenant_id=job.tenant_id, job_id=job.id, expected_state=job.state,
+                                  expected_version=job.version, owner="intake", error_code="validation_transient",
+                                  error_message="scanner away", transient=True)
+        assert job.state is DocumentJobState.RETRY_WAIT
+        clock.advance(3600)
+        job = jobs.claim_next(owner="worker", lease_seconds=30)
+        assert job is not None and job.state is DocumentJobState.VALIDATING and job.attempt == 1
+        job = jobs.transition(tenant_id=job.tenant_id, job_id=job.id, expected_state=job.state,
+                              expected_version=job.version, new_state=DocumentJobState.READY_TO_PARSE,
+                              lease_owner="worker")
+        parsed = jobs.claim_next(owner="worker", lease_seconds=30)
+        assert parsed is not None, jobs.get(tenant_id=job.tenant_id, job_id=job.id)
+        assert parsed.state is DocumentJobState.PARSING
+        # Its retries are spent: a failure of the parse now ends it.
+        dead = jobs.record_failure(tenant_id=parsed.tenant_id, job_id=parsed.id, expected_state=parsed.state,
+                                   expected_version=parsed.version, owner="worker", error_code="parse_failed",
+                                   error_message="parser away", transient=True)
+        assert dead.state is DocumentJobState.DEAD_LETTER
+    finally:
+        metadata.close()

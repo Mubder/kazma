@@ -8,7 +8,7 @@ import subprocess
 import threading
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -24,7 +24,7 @@ from .jobs import (
     DocumentJobRepository,
     JobConflictError,
 )
-from .models import DocumentJobState
+from .models import DocumentJobState, PublishedParse
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +92,11 @@ class _SpaceArriving(Exception):
     given back, never failed."""
 
 
+class _StageAbandoned(Exception):
+    """The worker left a stage that stopped making progress (its lease runs
+    out; the queue's recovery takes the job over)."""
+
+
 #: How long a job of an arriving space waits before it is claimed again.
 _ARRIVING_WAIT_S = 30.0
 #: How long a job waits when whose it is could not be read, or its space is
@@ -101,23 +106,61 @@ _IDENTITY_WAIT_S = 30.0
 #: wait doubles, or an erase stopped half way would write two job events every
 #: 30 seconds.
 _MAX_GIVEN_BACK_WAIT_S = 300.0
+#: The shortest a stage may go without progress by default (``stall_seconds``).
+_MIN_STALL_S = 600.0
+#: How long a stalled stage is given to stop by itself before its worker
+#: leaves it (its thread cannot be killed; the lease it no longer renews
+#: fences what it writes).
+_STALL_GRACE_S = 5.0
+
+
+def _said_after_commit(run: asyncio.Future, job_id: object) -> None:
+    """Say how a stage's post-commit work ended, when it failed."""
+    if run.cancelled():
+        return
+    exc = run.exception()
+    if exc is not None:
+        logger.error("Document stage's work after its transition failed job=%s error_type=%s; "
+                     "the next read repairs it", job_id, type(exc).__name__)
 
 
 @dataclass(frozen=True, slots=True)
 class StageResult:
-    """The canonical state reached by a successful stage handler."""
+    """The canonical state reached by a successful stage handler.
+
+    ``after_commit``: work done once the transition to *next_state* is
+    committed by this worker, and only then (in a thread; a failure is
+    logged, the next reader repairs it): the verified parse is published
+    when its job is ready, never before.
+
+    ``publication``: the parse the verification approved (its attempt and
+    the SHA-256 of its exact bytes), recorded by the transition to ready in
+    the same transaction (recheck 3): the one proof of which parse is the
+    version's.
+    """
 
     next_state: DocumentJobState
     stage: str | None = None
+    after_commit: Callable[[], object] | None = None
+    publication: PublishedParse | None = None
 
 
 class StageContext:
-    """Thread-safe cooperative cancellation signal for a stage handler."""
+    """Thread-safe cooperative cancellation signal for a stage handler, and
+    the stage's progress (:meth:`note_progress`): the worker renews a lease
+    only while its stage makes progress (:attr:`DocumentWorker.stall_seconds`)."""
 
-    __slots__ = ("_cancelled",)
+    __slots__ = ("_cancelled", "progress_at")
 
     def __init__(self, cancelled: threading.Event) -> None:
         self._cancelled = cancelled
+        #: When the stage last made progress (``time.monotonic``): its start,
+        #: then each :meth:`note_progress`.
+        self.progress_at = time.monotonic()
+
+    def note_progress(self) -> None:
+        """The stage moved on (an OCR run finished, a step ended)."""
+        self.progress_at = time.monotonic()
 
     def cancellation_requested(self) -> bool:
         return self._cancelled.is_set()
@@ -152,6 +195,7 @@ class DocumentWorker:
         owner: str | None = None,
         tenant_id: str | None = None,
         shutdown_grace_seconds: float = 30.0,
+        stall_seconds: float | None = None,
     ) -> None:
         if isinstance(concurrency, bool) or int(concurrency) <= 0:
             raise ValueError("concurrency must be a positive integer")
@@ -164,6 +208,8 @@ class DocumentWorker:
             raise ValueError("heartbeat_interval must be positive and below lease_seconds")
         if shutdown_grace_seconds <= 0:
             raise ValueError("shutdown_grace_seconds must be positive")
+        if stall_seconds is not None and stall_seconds <= heartbeat:
+            raise ValueError("stall_seconds must be longer than the heartbeat")
         self._repository = repository
         self._handlers = {
             DocumentJobState(state): handler for state, handler in handlers.items()
@@ -175,6 +221,10 @@ class DocumentWorker:
         self._owner = owner or f"document-worker-{uuid.uuid4()}"
         self._tenant_id = tenant_id
         self._shutdown_grace_seconds = float(shutdown_grace_seconds)
+        #: How long a stage may go without progress before its lease is left
+        #: to run out (:meth:`_heartbeat`): a host-side step that hangs (a
+        #: copy, a scan) kept its lease renewed for ever, and the job with it.
+        self.stall_seconds = float(stall_seconds) if stall_seconds else max(_MIN_STALL_S, 10 * float(lease_seconds))
         self._stop_event = asyncio.Event()
         #: (job, reason) -> how often it was given back (said the first time).
         self._given_back: dict[tuple[str, str], int] = {}
@@ -437,12 +487,14 @@ class DocumentWorker:
         current = job
         while current.state in _PROCESSING_STATES:
             cancellation = threading.Event()
+            context = StageContext(cancellation)
             heartbeat = asyncio.create_task(
-                self._heartbeat(current, owner, cancellation),
+                self._heartbeat(current, owner, cancellation, context),
                 name=f"document-heartbeat-{current.id}",
             )
             failure: Exception | None = None
             result: StageResult | None = None
+            abandoned = False
             stage_label = current.state.value
             stage_started = time.monotonic()
             try:
@@ -475,9 +527,13 @@ class DocumentWorker:
                 # The stage's own stop signal is its worker runs' too: a
                 # stop, a lost lease or a cancel ends the OCR process now,
                 # not at its last page (roadmap theme 2).
-                result = await asyncio.to_thread(
-                    call_with_cancel, cancellation, handler, current, StageContext(cancellation)
+                stage_run = asyncio.ensure_future(
+                    asyncio.to_thread(call_with_cancel, cancellation, handler, current, context)
                 )
+                if not await self._stage_or_stall(stage_run, heartbeat, current):
+                    abandoned = True
+                    raise _StageAbandoned
+                result = await stage_run
                 if not isinstance(result, StageResult):
                     raise PermanentDocumentError(
                         "invalid_handler_result",
@@ -486,12 +542,19 @@ class DocumentWorker:
             except asyncio.CancelledError:
                 cancellation.set()
                 raise
+            except _StageAbandoned:
+                pass
             except Exception as exc:
                 failure = exc
             finally:
                 cancellation.set()
                 heartbeat.cancel()
                 await asyncio.gather(heartbeat, return_exceptions=True)
+            if abandoned:
+                # Its lease runs out and the queue's recovery takes the job
+                # over; this slot works on other jobs meanwhile.
+                telemetry.record_stage(stage_label, "failure", latency_seconds=time.monotonic() - stage_started)
+                return
             if isinstance(failure, _SpaceArriving):
                 # Not worked on: given back on the attempt it had. Counted as
                 # a failure, the job was dead-lettered in fifteen seconds.
@@ -533,6 +596,7 @@ class DocumentWorker:
                 )
                 return
             try:
+                recorded = {"publication": result.publication} if result.publication is not None else {}
                 current = await asyncio.to_thread(
                     self._repository.transition,
                     tenant_id=refreshed.tenant_id,
@@ -543,7 +607,10 @@ class DocumentWorker:
                     stage=result.stage,
                     lease_owner=owner,
                     event_type="stage_completed",
+                    **recorded,
                 )
+                if result.after_commit is not None:
+                    await self._after_commit(result.after_commit, current)
             except JobConflictError as exc:
                 logger.warning(
                     "Document stage transition conflicted job=%s error_type=%s",
@@ -564,12 +631,49 @@ class DocumentWorker:
                     await self._persist_cancellation(latest, owner)
                 return
 
+    async def _after_commit(self, work: Callable[[], object], job: DocumentJobRecord) -> None:
+        """Run a stage's post-commit work, waiting :data:`_STALL_GRACE_S` at
+        most; a failure is said, never raised (the transition stands; the
+        next reader repairs what it left, by the same rule). The job is
+        already ready and its lease gone: a hung disk under the publication
+        held the worker's slot for as long as it hung (recheck 2, X8). Left
+        running, the work is said when it ends; its thread cannot be killed."""
+        run = asyncio.ensure_future(asyncio.to_thread(work))
+        run.add_done_callback(lambda ended: _said_after_commit(ended, job.id))
+        done, _pending = await asyncio.wait({run}, timeout=_STALL_GRACE_S)
+        if not done:
+            logger.warning("Document stage's work after its transition still runs after %.1fs job=%s; "
+                           "the worker moves on and the next read finishes it", _STALL_GRACE_S, job.id)
+
+    async def _stage_or_stall(
+        self, stage_run: asyncio.Future, heartbeat: asyncio.Task, job: DocumentJobRecord,
+    ) -> bool:
+        """Wait for the stage; False when its heartbeat gave up on it as
+        stalled and it did not stop within :data:`_STALL_GRACE_S`: the
+        worker leaves it (its result is dropped when it ends)."""
+        await asyncio.wait({stage_run, heartbeat}, return_when=asyncio.FIRST_COMPLETED)
+        if (stage_run.done() or not heartbeat.done() or heartbeat.cancelled()
+                or heartbeat.exception() is not None or heartbeat.result() != "stalled"):
+            return True
+        done, _ = await asyncio.wait({stage_run}, timeout=_STALL_GRACE_S)
+        if done:
+            return True
+        stage_run.add_done_callback(lambda run: run.cancelled() or run.exception())
+        logger.error("Document job left by its worker job=%s stage=%s: no progress in %.0fs; its lease "
+                     "runs out and the job is taken over", job.id, job.state.value, self.stall_seconds)
+        return False
+
     async def _heartbeat(
         self,
         job: DocumentJobRecord,
         owner: str,
         cancellation: threading.Event,
-    ) -> None:
+        context: StageContext | None = None,
+    ) -> str | None:
+        """Renew *job*'s lease while its stage runs. Returns ``"stalled"``
+        when the stage made no progress for :attr:`stall_seconds`: the
+        lease is no longer renewed (it runs out and the queue's recovery
+        takes the job over, as for a dead worker)."""
         # When the lease was last known renewed (the claim set it). A store
         # error is retried at the next beat while the lease still holds; the
         # stage is stopped only by a conflict (another owner, the job gone)
@@ -582,7 +686,12 @@ class DocumentWorker:
             try:
                 await asyncio.sleep(self._heartbeat_interval)
                 if cancellation.is_set():
-                    return
+                    return None
+                if context is not None and time.monotonic() - context.progress_at >= self.stall_seconds:
+                    logger.error("Document stage made no progress job=%s stage=%s for %.0fs; its lease "
+                                 "is no longer renewed", job.id, job.state.value, self.stall_seconds)
+                    cancellation.set()
+                    return "stalled"
                 refreshed = await asyncio.to_thread(
                     self._repository.renew_lease,
                     tenant_id=job.tenant_id,

@@ -36,6 +36,7 @@ import json
 import logging
 import os
 import re
+import stat
 import tempfile
 import threading
 from collections.abc import Iterable, Iterator, Mapping
@@ -43,7 +44,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, Protocol
 
-from .models import DocumentId, VersionId
+from .models import DocumentId, PublishedParse, VersionId
 
 logger = logging.getLogger(__name__)
 
@@ -55,13 +56,17 @@ __all__ = [
     "SPACES_DIR",
     "SPACE_FILES_JOURNAL",
     "SpaceStorage",
+    "StorageUncertain",
     "StoredBlob",
+    "blob_digest",
     "blob_rel",
     "blob_rels",
     "bounded_stream_digest",
     "first_present",
+    "manifest_identity",
     "manifest_rel",
     "manifest_rels",
+    "parse_staged_manifest_name",
     "space_folder",
     "writes_folder",
     "StorageQuotaExceeded",
@@ -157,6 +162,36 @@ def manifest_rels(tenant_id: str, document_id: Any, version_id: Any) -> tuple[st
     return (own,) if own == root else (own, root)
 
 
+_BLOB_REL_RE = re.compile(
+    r"^(?:spaces/[^/]+/)?(?:quarantine|originals|artifacts)/sha256/([0-9a-f]{2})/([0-9a-f]{2})/([0-9a-f]{64})$"
+)
+
+
+def blob_digest(rel: str) -> str | None:
+    """The digest the catalog holds for the content blob at *rel* (a path
+    :func:`blob_rel` or :func:`legacy_blob_rel` made: a blob is named by its
+    digest), or None when *rel* names no blob (a manifest, a catalog file).
+    A copy of a blob is intact only when its bytes hash to this."""
+    match = _BLOB_REL_RE.match(str(rel).replace("\\", "/"))
+    if match is None or not match.group(3).startswith(match.group(1) + match.group(2)):
+        return None
+    return match.group(3)
+
+
+_MANIFEST_REL_RE = re.compile(r"^(?:spaces/[^/]+/)?manifests/([^/]+)/([^/]+)\.json$")
+
+
+def manifest_identity(rel: str) -> tuple[str, str] | None:
+    """``(document id, version id)`` a version manifest at *rel* must be of
+    (a path :func:`manifest_rel` or :func:`legacy_manifest_rel` made), or
+    None when *rel* names no manifest (a blob, a catalog file). A copy of a
+    manifest is intact only when it is that version's, whole
+    (``models.checked_manifest``); any other ``.json`` under ``manifests/``
+    names no version and is damaged by the same rule."""
+    match = _MANIFEST_REL_RE.match(str(rel).replace("\\", "/"))
+    return (match.group(1), match.group(2)) if match else None
+
+
 def first_present(root: Path, rels: tuple[str, ...]) -> str:
     """The first of *rels* that is a file under *root*; the first of them
     when none is (the place a missing object is reported at)."""
@@ -168,6 +203,13 @@ def first_present(root: Path, rels: tuple[str, ...]) -> str:
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _KINDS = frozenset({"quarantine", "originals", "artifacts"})
 _COPY_CHUNK_SIZE = 1024 * 1024
+
+
+class StorageUncertain(OSError):
+    """A lookup that could not be completed: a folder that could not be
+    listed, or listed only in part, or a file that could not be read. Neither
+    presence nor absence is known -- never evidence of either (recheck 6,
+    B3). Raised only by the lookups that say so (``strict``)."""
 
 
 class BlobTooLargeError(ValueError):
@@ -462,8 +504,16 @@ class SpaceStorage:
         document_id: DocumentId,
         version_id: VersionId,
         manifest: Mapping[str, Any],
+        attempt: tuple[str, int] | None = None,
     ) -> Path:
-        """Atomically write deterministic JSON for one document version."""
+        """Atomically write deterministic JSON for one document version.
+
+        *attempt* ``(job id, attempt)``: written STAGED for that attempt of
+        that job (:func:`_staged_manifest_name`), where no reader of the
+        document looks; :meth:`publish_staged_manifest` makes it the
+        version's manifest once the job is ready. Without, the version's
+        manifest itself.
+        """
         doc_id = DocumentId(document_id)
         ver_id = VersionId(version_id)
         try:
@@ -479,15 +529,10 @@ class SpaceStorage:
 
         manifest_dir = self.root / "manifests" / str(doc_id)
         manifest_dir.mkdir(parents=True, exist_ok=True)
-        target = manifest_dir / f"{ver_id}.json"
-        temp_path: Path | None = None
+        name = f"{ver_id}.json" if attempt is None else _staged_manifest_name(ver_id, *attempt)
+        target = manifest_dir / name
+        temp_path = _durable_temp(manifest_dir, payload)
         try:
-            descriptor, temp_name = tempfile.mkstemp(prefix=".manifest-", dir=manifest_dir)
-            temp_path = Path(temp_name)
-            with os.fdopen(descriptor, "wb") as handle:
-                handle.write(payload)
-                handle.flush()
-                os.fsync(handle.fileno())
             with self._lock:
                 os.replace(temp_path, target)
                 temp_path = None
@@ -507,10 +552,302 @@ class SpaceStorage:
         target = self.locate_manifest(document_id=document_id, version_id=version_id)
         if not target.is_file():
             return None
-        value = json.loads(target.read_text(encoding="utf-8"))
-        if not isinstance(value, dict):
-            raise ValueError("stored manifest is not a JSON object")
-        return value
+        return _manifest_object(target)
+
+    def staged_manifests(
+        self, *, document_id: DocumentId, version_id: VersionId, strict: bool = False,
+    ) -> list[tuple[str, int, Path]]:
+        """``(job id, attempt, path)`` of every staged manifest of a version,
+        in each place its manifest can be: the folder's own files only, never
+        one a link or a junction leads to (``real_paths.own_files``).
+
+        *strict* (what a decision on evidence asks, recheck 6 B3): every
+        place is listed COMPLETELY or :class:`StorageUncertain` is raised --
+        a folder that is not there is listed (nothing in it); one whose state
+        cannot be read, that cannot be listed, or whose listing fails part
+        way is not. Without *strict* such a place is passed over (reads that
+        retry anyway)."""
+        from kazma_core.workspace.real_paths import own_files
+
+        prefix = f"{VersionId(version_id)}."
+        found: list[tuple[str, int, Path]] = []
+        for rel in manifest_rels(self.tenant_id, str(DocumentId(document_id)), str(VersionId(version_id))):
+            folder = (self.install.root / rel).parent
+            if strict:
+                if not _folder_present(folder):
+                    continue
+            elif not folder.is_dir():
+                continue
+            try:
+                entries = list(own_files(folder, keep=lambda path: path.name.startswith(prefix)))
+            except OSError as exc:
+                if strict:
+                    raise StorageUncertain(f"a manifest folder could not be listed ({type(exc).__name__})") from exc
+                continue
+            for path in entries:
+                parsed = parse_staged_manifest_name(path.name)
+                if parsed is not None:
+                    found.append((parsed[1], parsed[2], path))
+        return found
+
+    def in_place_manifests(
+        self, *, document_id: DocumentId, version_id: VersionId,
+    ) -> list[tuple[Path, bytes]]:
+        """``(path, bytes)`` of the version's own manifest in EVERY place it
+        can be (:func:`manifest_rels`), each read completely -- the evidence
+        rule's lookup (recheck 6, B3). A place with no file there holds none;
+        one that cannot be read (refused, not a file, failing part way)
+        raises :class:`StorageUncertain`: it is never taken as absent."""
+        found: list[tuple[Path, bytes]] = []
+        for rel in manifest_rels(self.tenant_id, str(DocumentId(document_id)), str(VersionId(version_id))):
+            path = self.install.root / rel
+            try:
+                found.append((path, path.read_bytes()))
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            except OSError as exc:
+                raise StorageUncertain(f"a manifest could not be read ({type(exc).__name__})") from exc
+        return found
+
+    def _staged_for(
+        self, *, document_id: DocumentId, version_id: VersionId, job_id: str, attempt: int,
+    ) -> tuple[int, Path] | None:
+        """``(attempt, path)`` of the staged manifest of *job_id* a stage of
+        its *attempt* reads: its own, or an earlier attempt's when a later
+        stage is retried. A later attempt's is never read (a writer that
+        lost its lease). Never what a publication reads: that is the
+        recorded attempt exactly (:meth:`_staged_at`)."""
+        mine = [(n, path) for job, n, path in self.staged_manifests(document_id=document_id, version_id=version_id)
+                if job == str(job_id) and n <= int(attempt)]
+        return max(mine, key=lambda item: item[0]) if mine else None
+
+    def _staged_at(
+        self, *, document_id: DocumentId, version_id: VersionId, job_id: str, attempt: int,
+    ) -> Path | None:
+        """The staged manifest of exactly that attempt of *job_id*, or None:
+        what a publication moves (the recorded attempt). An older draft is
+        never considered in its place (recheck 3, Y2)."""
+        found = [path for job, n, path in self.staged_manifests(document_id=document_id, version_id=version_id)
+                 if job == str(job_id) and n == int(attempt)]
+        return found[0] if found else None
+
+    def read_staged_manifest(
+        self, *, document_id: DocumentId, version_id: VersionId, job_id: str, attempt: int,
+    ) -> dict[str, Any] | None:
+        """What :meth:`_staged_for` names, or None."""
+        chosen = self._staged_for(document_id=document_id, version_id=version_id, job_id=job_id, attempt=attempt)
+        return _manifest_object(chosen[1]) if chosen is not None else None
+
+    def staged_parse(
+        self, *, document_id: DocumentId, version_id: VersionId, job_id: str, attempt: int,
+    ) -> tuple[int, bytes] | None:
+        """``(attempt, bytes)`` of what :meth:`_staged_for` names: what a
+        verification reads, and records (``PublishedParse``); None when there
+        is none."""
+        chosen = self._staged_for(document_id=document_id, version_id=version_id, job_id=job_id, attempt=attempt)
+        if chosen is None:
+            return None
+        try:
+            return chosen[0], chosen[1].read_bytes()
+        except FileNotFoundError:
+            return None
+
+    def recorded_manifest(
+        self, *, document_id: DocumentId, version_id: VersionId, publication: PublishedParse,
+    ) -> tuple[Path, bytes] | None:
+        """``(path, bytes)`` of the version's manifest in the first of its
+        places (:func:`manifest_rels`) whose bytes are the recorded ones, or
+        None: a manifest is the version's only by its record (recheck 3)."""
+        for rel in manifest_rels(self.tenant_id, str(DocumentId(document_id)), str(VersionId(version_id))):
+            path = self.install.root / rel
+            try:
+                data = path.read_bytes()
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            if publication.holds(data):
+                return path, data
+        return None
+
+    def publish_staged_manifest(
+        self, *, document_id: DocumentId, version_id: VersionId, job_id: str, publication: PublishedParse,
+    ) -> bool:
+        """Make the recorded parse of *job_id* the version's manifest once its
+        job is ready. True when the version has its recorded manifest. Only
+        ``ingestion._settle_publication`` calls it -- the worker after the
+        ready transition, a first read, the upgrade -- under the document's
+        publication lock and after reading the record again, so only the
+        version's authoritative job is ever moved into place (recheck 5).
+
+        * Only the record is published (recheck 3, the first limit): the
+          staged file of exactly the recorded attempt, and only when its
+          bytes hash to the recorded digest -- a different whole parse of the
+          same version, put there after the verification, is not it. The
+          bytes are read once, checked (also by the manifest rule,
+          ``models.checked_manifest``) and those bytes are written. A staged
+          file that fails is set aside and ``ManifestDamaged`` is raised; no
+          older attempt is ever considered instead (Y2): the version needs
+          its job run again.
+        * A parse recorded in place (*publication.attempt* None, an older
+          build's) has nothing to move.
+        * Idempotent (X7): a publisher that finds the staged parse gone --
+          another reader, or the worker, moved it -- answers whether the
+          version holds the recorded bytes now. The move is made under the
+          store's lock, once.
+        * The staged file is the evidence of the record and is NOT consumed
+          here (recheck 8, R8-3): the bytes are written in place beside it.
+          A record written in the same transaction (the upgrade's, on the
+          Postgres queue) can still roll back after the move; with the stage
+          gone the next read took whatever then stood in place as an older
+          build's parse. The caller retires the stage only once the record
+          is committed (:meth:`retire_published_stages`).
+        """
+        from .models import ManifestDamaged, checked_manifest
+
+        doc_id, ver_id = DocumentId(document_id), VersionId(version_id)
+
+        def done() -> bool:
+            return self.recorded_manifest(document_id=doc_id, version_id=ver_id, publication=publication) is not None
+
+        if publication.attempt is None:
+            return done()
+        source = self._staged_at(document_id=doc_id, version_id=ver_id, job_id=job_id, attempt=publication.attempt)
+        if source is None:
+            return done()
+        target = source.parent / f"{ver_id}.json"
+        try:
+            data = source.read_bytes()
+        except FileNotFoundError:
+            return done()
+        try:
+            checked_manifest(data, document_id=doc_id, version_id=ver_id, sha256=publication.sha256)
+        except ManifestDamaged:
+            with self._lock:
+                _set_aside(source)
+            raise
+        temp_path = _durable_temp(source.parent, data)
+        try:
+            with self._lock:
+                if not source.is_file():
+                    return done()  # published by another, meanwhile
+                os.replace(temp_path, target)
+                temp_path = None
+                _sync_directory(target.parent)
+        finally:
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
+        return True
+
+    def retire_published_stages(
+        self, *, document_id: DocumentId, version_id: VersionId, job_id: str, publication: PublishedParse,
+    ) -> int:
+        """Once the record that published them is COMMITTED (recheck 8,
+        R8-3): remove *job_id*'s staged parse of the recorded attempt -- only
+        when its bytes are the recorded ones and the version's manifest holds
+        them too -- and the job's other attempts (drafts nobody verified).
+        Another job's staged parse is its own (garbage collection asks its
+        job). Nothing is removed while the version's manifest does not hold
+        the record: the stage is still what the next read publishes. Returns
+        how many were removed; one that could not be is left for garbage
+        collection, which removes the same files by the same rule."""
+        if publication.attempt is None:
+            return 0
+        doc_id, ver_id = DocumentId(document_id), VersionId(version_id)
+        if self.recorded_manifest(document_id=doc_id, version_id=ver_id, publication=publication) is None:
+            return 0
+        removed = 0
+        for job, n, path in self.staged_manifests(document_id=doc_id, version_id=ver_id):
+            if job != str(job_id):
+                continue
+            try:
+                if n == publication.attempt and not publication.holds(path.read_bytes()):
+                    continue  # not the recorded bytes: not this record's evidence
+                with self._lock:
+                    path.unlink()
+                removed += 1
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                logger.info("[documents.storage] a published staged manifest was left for garbage collection "
+                            "(%s)", type(exc).__name__)
+        return removed
+
+
+#: How a staged manifest is named: ``<version>.<job>.<attempt>.staged.json``.
+_STAGED_SUFFIX = ".staged.json"
+#: A staged parse that failed its check at publication: never published,
+#: swept by garbage collection after its grace period like any leftover.
+_SET_ASIDE_SUFFIX = ".damaged.json"
+
+
+def _folder_present(folder: Path) -> bool:
+    """Whether *folder* is there to be listed: False only when it is
+    positively absent (nothing at its path, or a part of its path is a
+    file); a folder whose state cannot be read raises
+    :class:`StorageUncertain` (``Path.is_dir`` answers False for both)."""
+    try:
+        info = os.stat(folder)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as exc:
+        raise StorageUncertain(f"a manifest folder could not be read ({type(exc).__name__})") from exc
+    if not stat.S_ISDIR(info.st_mode):
+        raise StorageUncertain("a manifest folder's place holds something that is not a folder")
+    return True
+
+
+def _set_aside(staged: Path) -> None:
+    """Rename a staged parse that failed its check out of the staged names,
+    so no reader publishes it; said by the caller."""
+    try:
+        staged.replace(staged.with_name(staged.name[: -len(_STAGED_SUFFIX)] + _SET_ASIDE_SUFFIX))
+    except FileNotFoundError:
+        return  # set aside or published by another, meanwhile
+
+
+def _durable_temp(folder: Path, payload: bytes) -> Path:
+    """*payload* written and synced to a new temporary file in *folder* (to
+    be renamed into place); removed again if the write fails. What was
+    written is checked (recheck 9, the failure matrix): a write that took
+    part of the bytes and said so without raising put a truncated parse in
+    place as the version's manifest."""
+    descriptor, temp_name = tempfile.mkstemp(prefix=".manifest-", dir=folder)
+    temp_path = Path(temp_name)
+    written = False
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            if handle.write(payload) != len(payload):
+                raise OSError("a manifest's write took part of its bytes")
+            handle.flush()
+            os.fsync(handle.fileno())
+        if temp_path.stat().st_size != len(payload):
+            raise OSError("a manifest's temporary file does not hold what was written")
+        written = True
+    finally:
+        if not written:
+            temp_path.unlink(missing_ok=True)
+    return temp_path
+
+
+def _staged_manifest_name(version_id: Any, job_id: Any, attempt: int) -> str:
+    """The file name of one attempt's staged manifest (beside the version's)."""
+    return f"{_path_part(version_id)}.{_path_part(job_id)}.{int(attempt)}{_STAGED_SUFFIX}"
+
+
+def parse_staged_manifest_name(name: str) -> tuple[str, str, int] | None:
+    """``(version, job, attempt)`` of a staged manifest's file name, or None."""
+    if not name.endswith(_STAGED_SUFFIX):
+        return None
+    parts = name[: -len(_STAGED_SUFFIX)].split(".")
+    if len(parts) != 3 or not parts[2].isdigit():
+        return None
+    return parts[0], parts[1], int(parts[2])
+
+
+def _manifest_object(path: Path) -> dict[str, Any]:
+    value = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(value, dict):
+        raise ValueError("stored manifest is not a JSON object")
+    return value
 
 
 class ContentAddressedStorage:

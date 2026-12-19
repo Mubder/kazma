@@ -498,10 +498,113 @@ received
 
 Side paths: `retry_wait` (transient / lease recovery), `cancelled`, `dead_letter`.
 
-- **Leases** with heartbeat prevent stuck active work.
-- **Retry** with exponential backoff (configurable).
+- **Leases** with heartbeat prevent stuck active work. A stage that makes no
+  progress for twice the worker timeout plus the lease no longer has its lease
+  renewed: the job is taken over and the worker moves on (a long OCR keeps its
+  lease while each run ends).
+- **A parse is readable once its job is ready, and only the one it recorded.**
+  A parse is staged for its job's attempt. The transition to `ready` records,
+  in the same transaction, which parse is the version's: the attempt and the
+  SHA-256 of the exact manifest bytes the verification approved
+  (`document_jobs.published_attempt`, `manifest_sha256`). A manifest is read
+  only when its bytes hash to that record, so a cancelled or failed run, a
+  run still going, a parse changed after its verification, a different
+  whole parse put in its place, and an older attempt's draft are never read
+  or indexed. A read asks one query of the queue for the record; a queue that
+  cannot be read answers `repository_unavailable` (503). When a crash cut
+  the publication short, the first read (however many arrive at once)
+  publishes exactly the recorded attempt if its bytes still match; a staged
+  file that does not is set aside, and the document reads as not ready until
+  it is processed again. The worker waits a few seconds at most for the
+  publication. Garbage collection removes a staged parse once its run can no
+  longer be shown (cancelled or failed), and a ready job's staged attempts
+  other than the recorded one, after the grace period. The record is written
+  once and whole: on SQLite a trigger refuses any change to either field once
+  one is set, and a first record that is not a 64-character lowercase hex
+  SHA-256 stored as text (a binary value, or one with a hidden NUL, is
+  refused) with an attempt that is a non-negative integer or none. A row
+  written whole (an import, a hand) is held to the same rule by a second
+  trigger, on insert.
+- **One published job per version.** A version's parse is the one its
+  newest ready job recorded; an older ready job of the same version is never
+  published. Every move of a version's manifest into place -- the worker's
+  after the ready transition, a first read finishing a cut-short
+  publication, the upgrade -- is made one at a time, after the record is
+  read again, under the document's publication lock in its process and, with
+  the job queue on Postgres, a transaction-scoped advisory lock in the
+  database too, so an older job's parse never replaces a newer one's, also
+  when another process (a replica on the same database and file store)
+  publishes the version meanwhile. A publication that waits more than 30
+  seconds for that lock gives up and is left to the next read. The lock,
+  the record read again and what the upgrade writes inside it are one
+  transaction on one connection, committed when the publication succeeds,
+  so a shared pool of a single connection (`KAZMA_PG_POOL_MAX=1`) publishes
+  as a larger one does; nothing inside it asks the catalog (what is said of
+  a version that needs reprocessing is said after it). The staged parse a
+  publication moves stays where it is until the record is committed: its
+  bytes are written in place beside it, and the stage is removed only once
+  the publication's transaction has committed. A record that rolls back
+  (the upgrade writes it inside that transaction) leaves the stage, so the
+  next read records the version from it again -- or, when what stands in
+  place by then is different, settles it as needing reprocessing; it never
+  takes whatever is in place for an older Kazma's parse. A stage that could
+  not be removed is garbage collection's, by the same rule.
+- **After an upgrade.** A version an older Kazma made ready (its newest ready
+  job has no record) is recorded when the workers start, or at its first
+  read, only when there is positive evidence of the parse that made it
+  ready: the old layout's parse in place, with nothing staged by the job
+  beside it; or exactly one parse the job staged at its own attempt, with
+  nothing different in place. Either must be whole and the version's own.
+  Every place the parse can be is listed and read completely, or nothing is
+  decided: a folder that cannot be listed (refused, or failing part way), a
+  manifest that cannot be read, or a file gone between its listing and its
+  read is never taken as "nothing there" -- the version stays unsettled,
+  keeps every file, is said in the log, and is tried again at the next read
+  and the next start. Nothing is guessed from what is left: when the version
+  has several ready jobs, the job's verified attempt is missing, two places
+  disagree, the record is half-written by an older Kazma (an attempt with no
+  digest) or malformed, or there is no parse at all, the version is never
+  published. Such a version is **settled once as needing reprocessing**: why
+  is stored in its ready job's row (`document_jobs.unresolved_reason`, set
+  instead of a record and never beside one), so a backup carries it and a
+  store restored from that backup -- which holds none of the staged parses
+  that made it ambiguous -- keeps it unresolved. A reason is taken only as
+  stored and only alone: 1 to 64 characters of `a-z`, `0-9` and `_`, with no
+  digest and no attempt in the row. A row holding a reason any other way
+  (beside a digest or an attempt, or not in that form) contradicts itself:
+  it is never published (`contradictory_record` on the Documents page) and
+  proves nothing in a backup. All its files are kept (garbage collection
+  asks the version first and keeps every staged parse of a version that is
+  not settled, one of a job that is not there too, and keeps the file
+  whenever a lookup fails -- a row it cannot decode too), the log says why,
+  and the Documents page shows it as **needs reprocessing**.
+  **Retry** on its job rebuilds it from the stored original, and the rebuilt
+  parse is the one published; when the original is not stored, the page and
+  Retry say so and the document must be uploaded again. A good copy put back
+  by hand later is never taken in its place. The upgrade goes through these
+  versions a page at a time by the rows' own keys, bound exactly as stored (a
+  key stored as binary stays binary): a row it cannot read or settle is
+  passed over and counted in a warning, never holding back the rest; a page
+  that ends where an earlier one did ends the pass with a logged error, so
+  the start never waits on a pass that does not advance.
+- **Retry** with exponential backoff (configurable). Only a retry spends an
+  attempt: a job its validation moved forward is always parsed.
 - **Dead-letter** after max attempts (`documents.workers.max_attempts`, default
-  3) for operator review.
+  3) for operator review. Retry on a failed job makes its one successor (a
+  second Retry returns it, and two presses at once answer the same job):
+  it finds or makes the successor in one transaction keyed by
+  `retry:<job id>`, with the queue's budgets checked inside it, so Retry
+  never answers a job that was not made. Once retried, the failure no longer
+  counts on the Documents page or the Dashboard, and the Dashboard counts
+  every failure. A retry that was cancelled can be retried again: Retry
+  makes it a successor of its own. `retry:` is reserved: an upload's own
+  idempotency key may not begin with it (`invalid_request`), and a job is a
+  retry only when its key names a real job of the same document and version.
+- **Nothing is ready with nothing in it.** A scan with no text that OCR could
+  not read fails with `ocr_unavailable` (retried, then a failure with Retry).
+  What a read left out (pages OCR did not read, a sheet cut at its row limit,
+  formulas with no saved result) is in `read` on the job's status, the content
+  and the indexing answers.
 - **Outages are retried; only content is rejected.** A required malware
   scanner that cannot run, a full disk (`storage_full`), a locked or unreachable
   metadata store (`metadata_unavailable`, SQLite or Postgres) and a worker
@@ -610,6 +713,98 @@ backup (the `native_backup` task).
   folder after: an older version cannot verify such a backup). Verification
   checks the database, blobs and copied manifests, and rejects an absent or
   invalid checksum inventory. Retention counts verified recovery points.
+  Every original and processed copy is checked against the digest the
+  catalog names it by, and every manifest must be whole and its version's
+  own (its IR matching the digest it carries, for the document and version
+  it is filed under; an empty manifest or one without its digest is
+  damaged), as it is copied and again whenever a backup is verified later
+  (both stores, the migration export and import, and a restore): a file
+  damaged on disk fails the backup by name, and the older backups that hold
+  the good copy are kept. Every copy (a backup, a migration bundle, a
+  restore, an import) is written under a temporary name and renamed into
+  place only when it is whole -- every write's count checked, and the
+  finished copy holding exactly the bytes read -- so a copy cut short never
+  stands at a file's name, and a restore, an import or a migration export
+  never puts a damaged copy in place. A migration export whose catalog
+  snapshot fails fails (a bundle without its catalog is refused), and an
+  import refuses a bundle folder it cannot list. A
+  copy takes the original's times, never its permission bits: a read-only
+  file in the store never blocks a backup or an export. A ready version's
+  manifest must also be the bytes its ready job recorded: a different whole parse in its place fails the
+  backup (both stores). Every backup records where its job queue was
+  (`jobs_backend`) and the ready versions with their recorded digests
+  (`ready_versions`; with the queue on Postgres, its promotions too), bound
+  to its snapshot by `queue_inventory_sha256` (the backend, both lists, the
+  count and the snapshot's own digest). Verification fails when any of these
+  is missing, the binding does not hold, or the snapshot contradicts it (a
+  queue said to be in the snapshot that is not there). A backup verifies only
+  when every ready version it requires has its recorded digest: one with a
+  ready version an older Kazma made and the upgrade has not settled yet
+  (`unrecorded_publication`, with the versions listed) cannot prove it is
+  complete and is not verified. A version settled as needing reprocessing is
+  carried as such (`unresolved:<reason>` in `ready_versions`, the reason in
+  its job's row in the snapshot), requires no file, and is listed under
+  `unresolved`; it does not stop the backup verifying. Its parse in place is
+  carried when it is intact; a damaged one is left out of the backup and of
+  a migration bundle (never listed, named in `left_out_damaged_unresolved`
+  and the log), so a file it does not need never fails either. A version whose settlement contradicts
+  itself is carried as `contradictory:settlement` and listed under
+  `contradictory` (`contradictory_settlement`): the backup is not verified,
+  and retention judges it unknown. The SQLite backup's own
+  copy of the queue gives a ready job it finds with no record and no reason
+  the reason `unrecorded_at_backup` before the copy is hashed, so a store
+  opened from that copy keeps the version unresolved instead of inferring its
+  parse from what was copied; such a backup still counts as unrecorded and is
+  not verified. A backup an older Kazma wrote without the inventory does not
+  verify either. Verification judges two things apart:
+  whether the backup is **usable** (every file it recorded is there and
+  intact by its own checksum, its snapshot among them) and whether it is
+  **proven complete** (usable, and its inventory with every ready version's
+  recorded digest holds). Anything it cannot read -- its `manifest.json`, a
+  file, its snapshot -- leaves the backup **unknown**, never failed.
+- **Retention** (both stores, one rule, after every backup, verified or
+  not). A backup is deleted only when it is known to be superseded: at least
+  `retention` newer backups are verified (the scheduled backup keeps 5), and
+  it is not the newest usable one. So the newest usable backup is kept until
+  a newer one verifies, a damaged copy never pushes out an intact one, and a
+  backup that is usable but cannot prove it is complete (an older format,
+  or a ready document not settled yet) is kept until then. A verified
+  backup is not, by that, a successor: while the newest verified backup
+  carries a version as needing reprocessing, the newest older usable backup
+  that holds a parse of it -- when no backup kept anyway holds one -- is kept
+  too, one per version, and goes at the first run after Retry's rebuild is
+  backed up or the document is deleted. What a backup holds, and which
+  versions still need reprocessing (live documents only), is what its own
+  verification read, in full -- never the 50-entry lists a verification
+  reports, never the backup's raw inventory, and never its manifest read a
+  second time: a backup whose holdings are not known covers nothing, and,
+  superseded, is kept. A backup is deleted by renaming it out of the backup
+  names first (nothing is written into it before, which would make it the
+  newest by its time), so a deletion cut short never leaves a folder judged
+  as a damaged backup under its own name. What earlier runs left is removed
+  at the next run only when Kazma provably made it: a pruned folder whose
+  removal was cut short, by its deletion record or its own manifest naming
+  it (both removed last), and a run's partial folder by the name the
+  writers make and the writer's mark (host, process and start) naming a run
+  that is no longer going -- judged from that one mark, which must still be
+  there unchanged afterwards (a run on another host, one that cannot be
+  asked, or a mark that cannot be read, vanished or changed, is left). A
+  failed run's partial folder is renamed out of the partial names, with a
+  deletion record, before it is removed; an empty one goes only once a day
+  old (a writer makes its folder, then marks it). Any other
+  hidden folder beside the backups -- an operator's own recovery copy,
+  another tool's -- is left, said in the log (a partial run's folder that
+  cannot be removed is said too). An
+  unknown backup (one that could
+  not be read, or holds a settlement that contradicts itself) is never
+  deleted and never counted as a failed run: it is kept, said in the log,
+  and judged again at the next backup. Only a failed run -- not
+  usable, and its own run recorded that it failed -- is also capped: at most
+  the newest 2, none older than 14 days. When backups pile up because they
+  cannot be read or proven complete (more than `retention` plus 2 kept that
+  are not verified), the ops alert `backup.documents_kept` says so instead
+  of anything being deleted; look into the backups folder, and reprocess any
+  document the Documents page lists as needing it.
 - **Postgres store** (`documents/backup_pg.py`, taken automatically when the
   installed metadata or jobs are on Postgres): one exported `REPEATABLE READ`
   snapshot serves both the `pg_dump --snapshot` of the document tables and the
@@ -617,12 +812,90 @@ backup (the `native_backup` task).
   collection and copied with checksums. A restore goes only into an **empty**
   database and storage root, re-checks every table's row count against the
   snapshot, expires the dead source's leases and rolls back intakes it had not
-  finished. Operator commands: `scripts/document_pg_backup.py`
-  (`backup`, `verify`, `restore`, `index`).
+  finished. The backup records the snapshot's ready versions and their
+  recorded digests (`jobs_backend`, `ready_versions`, `ready_count`), bound
+  to the dump's checksum by `queue_inventory_sha256`; verification requires
+  each ready version's manifest in the backup's required list and checksums
+  by that digest, so a ready manifest removed together with its entries is
+  found missing. The dump itself is not read by verification: the binding
+  catches an inventory edited or emptied without a matching dump, not one
+  rewritten whole. `restore` refuses a backup that does not verify. With
+  `--accept-unproven-inventory` it takes only a backup whose every file
+  verifies and that is genuinely an older Kazma's (`older_format`: none of
+  the inventory fields, and no other problem); a current backup with any
+  problem -- a ready version with no record among them -- is always refused.
+  A version settled as needing reprocessing needs no opt-in: its job's row is
+  in the dump, and it is restored still needing reprocessing. After every
+  restore, each restored ready version is checked against the files put back
+  (its recorded parse in place or at its recorded attempt; one with no
+  record, a parse of its own; one settled as unresolved, none) and, for a
+  current backup, against its inventory: each must stand as it did there --
+  the same recorded digest, or unresolved for the same reason, compared
+  exactly as stored -- and none may be missing or added. A mismatch fails
+  the restore instead of reporting
+  success. A restore holds both targets from before it looks at them until
+  it is done or undone -- the database by an advisory lock on a session of
+  its own, the storage root by an operating-system lock on a file beside it
+  (`.<root>.restore-lock`) -- so a second restore of either is refused with
+  nothing changed, and a lock ends with the process holding it. A storage
+  root that cannot be read is refused, never taken for absent. The files go
+  into a folder of the restore's own inside the root and are published last,
+  only while the root holds nothing else; the database restore drops
+  nothing (an object already there fails it, and it changes nothing). What
+  the restore makes is written, as it makes it, to a journal beside the root
+  (`.<root>.restore-journal.json`): before any file moves, each file it
+  wrote with its digest and identity (device, file id, size), and each move
+  as started and as done. A restore that fails takes out exactly what it
+  made -- a table only by the identity it recorded when its restore
+  committed (never one inferred from a name later: a current identity
+  confirms a recorded one and never supplies a missing one), a file only
+  when the one at its name is that very file, unchanged, its own folder
+  whole only under its mark -- and keeps, and says, anything it cannot prove
+  it made (a table another writer made meanwhile, a file someone else put
+  in the root or in place of one it published); its
+  error says what the undo did, the database and the files each on their
+  own, and it says the target was taken out only when both were. A restore
+  that died is undone by the next restore of the same root, from its
+  journal, after that root was found readable (one that cannot be read is
+  refused with nothing undone in it); one whose undo kept something is
+  recovered by hand. `usable` measures only the files a backup listed: it is no
+  promise that a restore will pass these checks. Operator commands:
+  `scripts/document_pg_backup.py` (`backup`, `verify`, `restore`, `index`).
 - **Knowledge index:** library chunks and vectors are a separate store and are
   not in either backup. After a restore the service re-publishes every
   document the store records as indexed, at the next worker start (see
   [Knowledge indexing](#knowledge-indexing)).
+
+Every multi-step operation above -- a publication and its guard, a
+settlement and its reason, the upgrade and its cursor, garbage collection,
+a backup and its verification, retention, a restore (into an absent, an
+empty and an occupied root, and replacing tables) and its check, the
+migration export -- is held to four invariants on SQLite and on Postgres
+(`tests/test_document_failure_matrix.py`): no unproven parse becomes
+readable, the last good backup and the last readable parse survive,
+nothing half-written is left as if complete, and the operation run again
+succeeds. What it fails, measured, not claimed: every file call, stream
+read, write, flush and close, folder listing part way, statement, commit,
+rollback, SQLite online backup, Postgres sign-in and pool checkout, real
+loss of a Postgres connection, and process (not started, ending nonzero,
+timed out, cut short) the operation reaches on a run with no failure --
+every occurrence of a repeated step up to seven, past that seven of them
+(the first two, the last two, and those nearest the quartiles and the
+median) -- and every step first reached only after a failure (an undo, the
+recovery of the next run). Every planned failure must reach its step and
+be delivered (a connection loss only once the session is seen gone); a
+test fails if one does not. One run per operation is killed at a step that
+changes something stored -- a write, never the close of a file only read --
+after another such step ran, which is checked, and run again as a new
+start. Where an unfinished restore's tables were committed but their
+identities never read, the run again is refused, they are kept and named,
+and the matrix takes the step that refusal names (dropping them) before
+the restore must succeed. What it
+cannot reach: a failure inside the database server or a tool beyond what
+their client sees, a cut between two instructions of one call, another
+operation interleaving at an arbitrary point (the restore's own cases
+cover the ones that matter), and steps a run with no failure never takes
+on paths the matrix does not lead to.
 
 Migration bundles via `kazma migrate` carry `documents.db` + the content tree
 (see [Migration](../ops/migration.md) and

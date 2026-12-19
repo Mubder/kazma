@@ -73,6 +73,8 @@ INSTALL: dict[str, str] = {
         "lists every space's jobs; each is then recovered in its own",
     "kazma-core/kazma_core/documents/jobs_pg.py::PostgresDocumentJobRepository.queue_stats":
         "the one queue's depth, which an upload's admission counts over every space",
+    "kazma-core/kazma_core/documents/jobs_pg.py::PostgresDocumentJobRepository.unsettled_ready_jobs":
+        "lists every space's ready jobs an older build made; each is then settled in its own",
     "kazma-core/kazma_core/documents/jobs_pg.py::PostgresDocumentJobRepository.recover_expired_leases":
         "leases that ran out, whoever's jobs they hold",
     "kazma-core/kazma_core/documents/jobs_pg.py::PostgresDocumentJobRepository.release_leases":
@@ -185,6 +187,9 @@ ROWS: dict[str, tuple[str, tuple[str, ...]]] = {
     "kazma-core/kazma_core/documents/ingestion.py::DocumentIngestionService.indexed_document_ids": (
         "statements: the library's own space, read from its row by the library's delete",
         ("statements_of(tenant)",)),
+    "kazma-core/kazma_core/documents/ingestion.py::DocumentIngestionService.record_legacy_publications": (
+        "statements: the listed ready job's own tenant",
+        ("statements_of(job.tenant_id)",)),
     "kazma-core/kazma_core/documents/ingestion.py::DocumentIngestionService.recover_interrupted_intake": (
         "Kazma's own work: the job's own tenant and person",
         ("work_of(snapshot.tenant_id, snapshot.actor_id)",)),
@@ -691,6 +696,7 @@ def test_an_undeclared_install_statement_is_seen() -> None:
 
 #: What answers rows of every space: the store method, or the function.
 LISTINGS = {"interrupted_intake_jobs", "recent_jobs", "unpublished", "fenced_recent", "active_index_entries",
+            "unsettled_ready_jobs",
             "document_index_entries", "_moves_under_way", "get_paused_tasks"}
 
 #: A loop over such rows that runs nothing for a row: ``file::function`` ->

@@ -47,6 +47,7 @@ import time
 import zipfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -417,8 +418,24 @@ def _working_folder_in_use(folder: Path) -> bool:
         return False
     try:
         owner = json.loads(marker.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return True
+    return owner_in_use(owner)
+
+
+def owner_in_use(owner: Any) -> bool:
+    """Whether the run one marker record names (``mark_working_folder``) may
+    still be going: False only with positive evidence that it is gone -- a
+    process of this host that is no longer there, or a pid another process
+    has now. A record that is not whole, of another host, or of a process
+    that cannot be asked: still going. The one answer for every folder a
+    run marks as its own (a migration's working folder, a document backup's
+    partial folder), judged from the record the caller read, never a second
+    read of the marker (recheck 10, R10-4: a second look that answered
+    "absent" was taken for a writer that had died)."""
+    try:
         host, pid, started = owner["host"], int(owner["pid"]), str(owner["started"])
-    except (OSError, ValueError, KeyError, TypeError):
+    except (KeyError, TypeError, ValueError):
         return True
     if host != socket.gethostname():
         return True

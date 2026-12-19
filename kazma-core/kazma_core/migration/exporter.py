@@ -593,16 +593,23 @@ def _export_document_store(
     dest_root.mkdir(parents=True, exist_ok=True)
     # 1) Consistent DB snapshot into the bundle's data/ dir.
     db_dest = staging / "data" / "documents.db"
-    if _safe_copy(db_src, db_dest):
-        manifest.table_counts["documents.db"] = _count_tables(db_src)
+    if not _safe_copy(db_src, db_dest):
+        # A bundle without its catalog is not the store (recheck 9, the
+        # failure matrix): the export went on, said it was done, and the
+        # import restored files no catalog named.
+        raise RuntimeError("the document catalog could not be copied into the bundle")
+    manifest.table_counts["documents.db"] = _count_tables(db_src)
 
     # 2) Copy referenced content + manifests verbatim (hashed by the manifest
     #    pass, so integrity is verified on import).
     try:
         from kazma_core.documents.backup import (
             _read_references,
+            copy_object,
             object_places,
             promoted_versions_from_postgres,
+            say_left_out,
+            unresolved_versions,
         )
         from kazma_core.documents.storage import blob_rels, first_present, manifest_rels
 
@@ -618,9 +625,11 @@ def _export_document_store(
         )
         blob_count = 0
         missing_blobs: list[str] = []
+        damaged: list[str] = []
         # Each file goes into the bundle where the live store keeps it (Spaces
         # S1-12): the root, for every tenant before Spaces is enforced; a
-        # space's folder after.
+        # space's folder after. Each is checked against its digest as it is
+        # copied (``copy_object``): the bundle's own hashes are of the copy.
         for tenant, sha, kind in refs:
             places = object_places(blob_rels, tenant, kind, sha)
             if places is None:
@@ -630,9 +639,9 @@ def _export_document_store(
             if not src.is_file():
                 missing_blobs.append(rel)
                 continue
-            dst = dest_root / rel
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
+            # A damaged copy never stands at its name in a bundle (recheck 9).
+            if not copy_object(src, dest_root / rel, rel, keep_damaged=False)[1]:
+                damaged.append(rel)
             blob_count += 1
         if missing_blobs:
             sample = ", ".join(missing_blobs[:3])
@@ -641,6 +650,11 @@ def _export_document_store(
                 f"{sample}"
             )
         manifest_count = 0
+        # Settled as needing reprocessing, a version requires no parse: a
+        # damaged one is left out of the bundle (recheck 7, B2).
+        unresolved = unresolved_versions(db_dest if db_dest.exists() else db_src, snapshot=db_dest.exists(),
+                                         dsn=dsn if jobs == "postgres" else "")
+        left_out: list[str] = []
         for tenant, doc_id, ver_id in versions:
             places = object_places(manifest_rels, tenant, doc_id, ver_id)
             if places is None:
@@ -649,10 +663,18 @@ def _export_document_store(
             src = root / rel
             if not src.is_file():
                 continue
-            dst = dest_root / rel
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
+            if not copy_object(src, dest_root / rel, rel, keep_damaged=False)[1]:
+                if (str(tenant), str(doc_id), str(ver_id)) in unresolved:
+                    left_out.append(rel)  # never put in place: nothing to take out
+                    continue
+                damaged.append(rel)
             manifest_count += 1
+        say_left_out("migrate:export", left_out)
+        if damaged:
+            raise RuntimeError(
+                "document store has damaged file(s) that do not match their digest: "
+                + ", ".join(damaged[:3])
+            )
         manifest.table_counts["_document_store"] = {
             "blobs": blob_count,
             "manifests": manifest_count,
@@ -676,6 +698,7 @@ def _export_postgres_document_content(
     import psycopg
     from psycopg.rows import dict_row
 
+    from kazma_core.documents.backup import copy_object, say_left_out
     from kazma_core.documents.backup_pg import _snapshot_references, held_paths
 
     with psycopg.connect(dsn, row_factory=dict_row) as conn, conn.cursor() as cur:
@@ -683,6 +706,8 @@ def _export_postgres_document_content(
     dest_root = staging / "document-store"
     copied = 0
     missing: list[str] = []
+    damaged: list[str] = []
+    left_out: list[str] = []
     held = held_paths(root, refs)  # where the live store keeps each file
     for places in sorted(refs["blobs"] | refs["manifests"]):
         rel = held[places]
@@ -691,13 +716,23 @@ def _export_postgres_document_content(
             if places in refs["blobs"] or places in refs["required_manifests"]:
                 missing.append(rel)
             continue
-        dst = dest_root / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
+        # Checked against its digest as it is copied (``copy_object``); a
+        # damaged copy never stands at its name (recheck 9).
+        if not copy_object(src, dest_root / rel, rel, keep_damaged=False)[1]:
+            if places in refs["unresolved_manifests"] and places not in refs["blobs"]:
+                # Settled as needing reprocessing: not required, left out (recheck 7, B2).
+                left_out.append(rel)
+                continue
+            damaged.append(rel)
         copied += 1
+    say_left_out("migrate:export", left_out)
     if missing:
         raise RuntimeError(
             "document store is incomplete; referenced file(s) are missing: " + ", ".join(missing[:3])
+        )
+    if damaged:
+        raise RuntimeError(
+            "document store has damaged file(s) that do not match their digest: " + ", ".join(damaged[:3])
         )
     manifest.table_counts["_document_store"] = {"files": copied, "catalog": "postgres"}
     _log(f"  document store: {copied} file(s); the catalog is in data/postgres.dump")

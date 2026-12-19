@@ -17,6 +17,16 @@ Commands:
            pass --replace-document-tables: that dump's document tables are
            older than this backup's files and are dropped first (the drilled
            order, tests/test_document_pg_restore_order.py).
+           A backup that cannot prove it holds every ready document (one an
+           older Kazma wrote, without its ready inventory, or one with a
+           ready document no publication record names) is refused; pass
+           --accept-unproven-inventory to restore it anyway only when every
+           file it holds verifies and it is genuinely an older Kazma's (none
+           of the inventory fields, no other problem). A current backup with
+           any problem is always refused. A document settled as needing
+           reprocessing needs no flag: it is restored still needing it. Every
+           restore then checks each ready document against the files put
+           back and the backup's inventory, and fails on a mismatch.
            Afterwards point the install at the restored store and restart;
            the service resumes queued work and rolls back intakes that had
            not finished at the backup's snapshot, and re-publishes to the
@@ -33,7 +43,7 @@ Commands:
 Usage:
   python scripts/document_pg_backup.py backup --dest <dir>
   python scripts/document_pg_backup.py verify <backup dir>
-  python scripts/document_pg_backup.py restore <backup dir> --target-url <url> --storage-root <dir> [--replace-document-tables]
+  python scripts/document_pg_backup.py restore <backup dir> --target-url <url> --storage-root <dir> [--replace-document-tables] [--accept-unproven-inventory]
   python scripts/document_pg_backup.py index [--tenant <id>] [--apply [--prune]]
 
 Prerequisites: pip install -e ".[postgres]"; pg_dump/pg_restore on PATH or in
@@ -65,6 +75,11 @@ def main(argv: list[str] | None = None) -> int:
         help="after restoring the whole-database dump (scripts/pg_backup.py restore) into the same "
              "database: drop its older document tables, then restore this backup's",
     )
+    p_restore.add_argument(
+        "--accept-unproven-inventory", action="store_true",
+        help="restore a backup whose files all verify but which cannot prove it holds every ready "
+             "document: only an older Kazma's, with no inventory and no other problem",
+    )
     p_index = sub.add_parser("index", help="compare the knowledge index with the document store")
     p_index.add_argument("--apply", action="store_true", help="re-publish what is missing (Kazma stopped)")
     p_index.add_argument("--prune", action="store_true", help="with --apply: also remove what is not recorded")
@@ -76,6 +91,7 @@ def main(argv: list[str] | None = None) -> int:
     load_env_files()
 
     from kazma_core.documents.backup_pg import (
+        RestoreTargetBusy,
         perform_pg_document_backup,
         restore_pg_document_backup,
         verify_pg_document_backup,
@@ -108,10 +124,16 @@ def main(argv: list[str] | None = None) -> int:
         report.pop("checksums", None)
         print(json.dumps(report, indent=2, sort_keys=True, default=str))
         return 0 if report.get("ok") else 1
-    report = restore_pg_document_backup(
-        args.backup, target_dsn=args.target_url, storage_root=args.storage_root,
-        replace_document_tables=args.replace_document_tables,
-    )
+    try:
+        report = restore_pg_document_backup(
+            args.backup, target_dsn=args.target_url, storage_root=args.storage_root,
+            replace_document_tables=args.replace_document_tables,
+            accept_unproven_inventory=args.accept_unproven_inventory,
+        )
+    except RestoreTargetBusy as exc:
+        # Another restore holds the target: nothing was changed; run it again when that one is done.
+        print(str(exc), file=sys.stderr)
+        return 3
     print(json.dumps(report, indent=2, sort_keys=True, default=str))
     return 0
 

@@ -1998,7 +1998,14 @@ async def _handle_native_backup(payload: dict[str, Any]) -> bool:
                 report.get("copied_blobs", report.get("skipped", 0)),
             )
         else:
-            logger.warning("[memory_worker] document backup: %s", report.get("error"))
+            # A backup that ran and did not verify has no "error": say what
+            # its verification found (a damaged or missing file by name).
+            verification = report.get("verification") or {}
+            logger.warning(
+                "[memory_worker] document backup failed: %s",
+                report.get("error") or {key: verification.get(key) for key in
+                                        ("corrupt", "missing", "invalid_inventory") if verification.get(key)},
+            )
     except Exception:
         logger.warning("[memory_worker] document backup failed", exc_info=True)
     return True

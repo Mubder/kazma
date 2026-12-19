@@ -496,6 +496,17 @@ DATA_DIR_ENTRIES: dict[str, DataDirEntry] = {
     "document-store": DataDirEntry(
         "the document platform's content-addressed files", "documents",
         reason="carried with the document store export, beside documents.db"),
+    # Beside the document store's root, never in it (documents.backup_pg,
+    # recheck 9 R9-1): one restore of the root at a time, and what it made.
+    ".document-store.restore-lock": DataDirEntry(
+        "the OS lock a document restore holds on the document store's folder while it runs", "machine",
+        reason="an OS lock belongs to the process holding it; a copy of the file holds nothing",
+        backed_up=False),
+    ".document-store.restore-journal.json": DataDirEntry(
+        "what a document restore that did not finish made, in the document store and its database, "
+        "for the next restore to take out", "machine",
+        reason="it names this machine's restore target; anywhere else it undoes nothing (the database "
+               "it names is not there)", backed_up=False),
     "vector_memory": DataDirEntry(
         "the Knowledge Library's vectors", "rebuilt",
         reason="the knowledge vector repair sweep re-embeds every chunk"),
@@ -1003,6 +1014,9 @@ SPACE_RULES: dict[str, SpaceRule] = {
     # (documents.storage, S1-12). Before, every tenant's files are in the
     # root, one tree, as before Spaces.
     "document-store": SpaceRule("folder", today="whole"),
+    ".document-store.restore-lock": _install("the document restore's lock: an empty file"),
+    ".document-store.restore-journal.json": _install(
+        "what an unfinished document restore made: table names, file paths and the run's id"),
     "vector_memory": SpaceRule(
         "derived", why="the Knowledge Library's vectors, split as the libraries are",
         today="apart"),

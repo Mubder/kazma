@@ -31,7 +31,7 @@ from kazma_core.stores.knowledge import DocumentHeld, KnowledgeStore
 from kazma_core.stores.knowledge_index import KnowledgeIndex
 from kazma_core.tenant_context import tenant_scope
 
-from tests._documents_seed import seed_document, seeded_service
+from tests._documents_seed import seed_document, seed_unready_document, seeded_service
 from tests._space_door import watched
 
 
@@ -81,7 +81,7 @@ def off(tmp_path: Any) -> Any:
 
 def _queued(svc: DocumentIngestionService, tenant: str, actor: str, marker: str) -> Any:
     """A document of *actor*, its job waiting for a worker."""
-    seeded = seed_document(svc, tenant_id=tenant, owner=actor, marker=marker)
+    seeded = seed_unready_document(svc, tenant_id=tenant, owner=actor, marker=marker)
     _set(svc, seeded.job_id, "state = 'ready_to_parse', stage = 'ready_to_parse'")
     return seeded
 
@@ -342,7 +342,7 @@ def _interrupted(world: Any, monkeypatch: pytest.MonkeyPatch, fails: BaseExcepti
     """Recover two jobs a crash left in intake; the first one *fails*."""
     jobs = []
     for tenant, actor, marker in ((world.a, world.reem, "tides"), (world.b, world.omar, "stars")):
-        seeded = seed_document(world.svc, tenant_id=tenant, owner=actor, marker=marker)  # its job: received
+        seeded = seed_unready_document(world.svc, tenant_id=tenant, owner=actor, marker=marker)  # job: received
         jobs.append(world.svc.jobs.get(tenant_id=tenant, job_id=seeded.job_id))
     monkeypatch.setattr(world.svc.jobs, "interrupted_intake_jobs", lambda: jobs)
     monkeypatch.setattr(world.svc, "_intake_owner_is_live", lambda _job: False)
@@ -694,8 +694,9 @@ def test_a_restored_index_is_brought_back_whoevers_turn_started_it(world: Any) -
     assert calls.scopes("index_document_ir") == [Scope(world.a, world.reem)], "as its owner, in its space"
 
 
-def _torn(world: Any, monkeypatch: pytest.MonkeyPatch) -> DocumentIngestionService:
-    """The restored index, and a second entry whose manifest is torn, first."""
+def _torn(world: Any, monkeypatch: pytest.MonkeyPatch, *, unreadable: bool = False) -> DocumentIngestionService:
+    """The restored index, and a second entry whose manifest is torn, first;
+    *unreadable*: whose record of its published parse cannot be read either."""
     svc = _restored(world)
     real_entries = svc.repository.active_index_entries()
     torn = seed_document(svc, tenant_id=world.b, owner=world.omar, marker="torn")
@@ -720,18 +721,36 @@ def _torn(world: Any, monkeypatch: pytest.MonkeyPatch) -> DocumentIngestionServi
     monkeypatch.setattr(svc.knowledge_adapter.store, "get_library_for_tenant", lambda *_a: {"id": "docs"})
     manifest = next(p for p in (world.root / "documents").rglob("*") if p.is_file() and torn.version_id in str(p))
     manifest.write_text("{torn", encoding="utf-8")
+    if unreadable:
+        real = svc.jobs.ready_parse
+
+        def ready_parse(**kw: Any) -> Any:
+            if str(kw["document_id"]) == str(torn.document_id):
+                raise sqlite3.DatabaseError("this row's record cannot be read")
+            return real(**kw)
+
+        monkeypatch.setattr(svc.jobs, "ready_parse", ready_parse)
     return svc
 
 
 def test_one_torn_manifest_stops_no_other(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A torn manifest is not the parse its ready job recorded (recheck 3):
+    it is never read, and is reported as not there to put back."""
     report = _torn(world, monkeypatch).reconcile_index()
+    assert [item["tenant_id"] for item in report["unavailable"]] == [world.b], report
+    assert not report["failed"] and len(report["reindexed"]) == 1, report
+
+
+def test_one_unreadable_record_stops_no_other(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    report = _torn(world, monkeypatch, unreadable=True).reconcile_index()
     assert len(report["failed"]) == 1 and report["failed"][0]["tenant_id"] == world.b, report
+    assert report["failed"][0]["code"] == "DocumentIngestionError"
     assert len(report["reindexed"]) == 1, report
 
 
-def test_off_a_torn_manifest_is_raised_as_before(off: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    with pytest.raises(ValueError):
-        _torn(off, monkeypatch).reconcile_index()
+def test_off_an_unreadable_record_is_raised_as_before(off: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(ingestion.DocumentIngestionError):
+        _torn(off, monkeypatch, unreadable=True).reconcile_index()
 
 
 def test_a_deleted_documents_pages_are_removed_in_its_own_space(world: Any) -> None:
@@ -794,6 +813,8 @@ def test_an_entry_of_no_space_stops_no_other(world: Any, monkeypatch: pytest.Mon
         **{**kw, "tenant_id": world.a}))
     monkeypatch.setattr(svc.knowledge_adapter.store, "get_library_for_tenant", lambda *_a: {"id": "docs"})
     monkeypatch.setattr(svc.storage, "for_space", lambda _t, real=svc.storage.for_space: real(world.a))
+    monkeypatch.setattr(svc.jobs, "ready_parse", lambda real=svc.jobs.ready_parse, **kw: real(
+        **{**kw, "tenant_id": world.a}))
     report = svc.reconcile_index()
     assert [f["code"] for f in report["failed"]] == ["no_space"] and len(report["reindexed"]) == 1, report
 
