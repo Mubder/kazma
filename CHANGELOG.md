@@ -2,6 +2,1238 @@
 
 **December 2026**
 
+## A tool name cannot forge a bus-bridge log line (2026-12-19)
+
+**Developer** · The approval bridge's log lines no longer write a tool's name; the gate record names it, and a line gives the gate's id.
+
+`kazma mcp` runs without the server process's escaping log handler, so a name chosen by an MCP client could otherwise have written a second, forged log record. The lines for no watcher, no space, a failed registration, waiting and a timeout now carry no value of the call; a test drives hostile names through the refusal and the timeout.
+
+## Document copies stay within the selected folders (2026-12-19)
+
+**Security** · Document backups and migrations reject inventory names that leave the source or destination.
+
+Copying, renaming and cleaning up working files now check their location again, including redirects through symbolic links and Windows junctions.
+
+## Retention keeps the backup it just made (2026-12-19)
+
+**Documents** · A correction to the system clock can make an earlier backup look newer than the one just written.
+
+Both SQLite and PostgreSQL keep the folder returned by the current backup. The next run checks that folder under the usual retention rules.
+
+## Document backup cleanup preserves recovery copies (2026-12-19)
+
+**Documents** · A stale writer marker in a manually named recovery folder can no longer cause cleanup to delete the copy.
+
+The sweep checks the complete generated folder name again after removing the deletion suffix. An unrelated folder with a copied marker stays in place.
+
+## Interrupted document backup cleanup can resume (2026-12-19)
+
+**Documents** · Cleanup keeps the writer marker until the last partial file is gone, so another interruption no longer strands unfinished files.
+
+A cleanup interrupted before it wrote a deletion record can still identify its folder on the next run, even if a later attempt also stops early.
+
+## A disconnected restore leaves the active worker’s lease intact (2026-12-19)
+
+**Documents** · A failed PostgreSQL restore can no longer expire a job claimed by the worker of a later restore.
+
+The restore uses the session that holds the database lock for its updates and undo. Losing that connection stops the writes and leaves the journal for recovery.
+
+## Failed document restores list every file that needs attention (2026-12-19)
+
+**Documents** · The original error now shows the result of undo for both files and tables.
+
+If the restore cannot safely remove something it lists every affected path, names the recovery journal and asks for manual recovery.
+
+## Restore leaves other writers’ hard links in place (2026-12-19)
+
+**Documents** · A failed restore now checks which files it actually moved. If a destination could belong to another writer, Kazma keeps it and asks you to check it by hand.
+
+Undo checks the journal and the original staging name before removing a destination. A link made before the move survives repeated recovery attempts.
+
+## A disconnected restore leaves later restores intact (2026-12-19)
+
+**Documents** · PostgreSQL restore now records table identities through the session holding the restore lock. If ownership is uncertain, including in an older unfinished journal, Kazma lists the tables to check by hand.
+
+Recovery now keeps tables whose identity could have been recorded after another restore took over, including entries in older journals.
+
+## Knowledge page counts follow the selected language (2026-12-19)
+
+**Web UI** · Crawl previews and continuation buttons now use the appropriate English and Arabic forms for the number of pages.
+
+The preview handles remaining pages and estimated seconds separately so each number has the correct wording.
+
+## Restored documents return to Knowledge with Spaces enabled (2026-12-19)
+
+**Documents** · Index repair can read the published document on PostgreSQL when row security is armed.
+
+Kazma reads the manifest before taking the document lock. It checks the owner, version and any later removal again under that lock before publishing.
+
+## Smart search stays off for malformed settings (2026-12-19)
+
+**Web UI** · Importing a group of fields in place of the Knowledge smart search switch can no longer turn it on.
+
+Settings and search read the same switch value. Import skips invalid values while retaining unrelated valid settings.
+
+## Interrupted crawls keep space only when they can resume (2026-12-19)
+
+**Web UI** · Knowledge no longer offers Resume for work that stopped before it recorded which library it belonged to.
+
+These entries can make room for a new crawl. Pending pages tied to the original library keep their usual recovery window.
+
+## SonarCloud decisions now live in the repository (2026-12-19)
+
+**Developer** · Every SonarCloud decision is kept in scripts/sonar_decisions.jsonl, and scripts/sonar_decisions.py can check and restore them.
+
+When the SonarCloud project was created again on 17 December, the decisions made on 14 December were lost and the count jumped from 0 to 1,107 issues. The 1,099 restored decisions are now in the repo with no SonarCloud issue keys, which change whenever a project is recreated, plus 11 the owner approved on 19 December. `check` reads the open issues from SonarCloud's public API and exits non-zero unless every one is decided, and 2 when SonarCloud cannot be read at all. `restore` only prints until `--apply`, which writes through the sonar command so no token is read, printed or stored here. A decision applies only when the rule, the file and the flagged line's hash all match, so changed code is judged again.
+
+`check` first verifies the project itself exists and has been analysed, and a partial read (no total, or an empty page before it) is a failed read, never a count. Matching uses the hash SonarCloud sends with each issue, not one recomputed from the local file. `restore --apply` sends one `sonar api` bulk-change call per issue — the mark and its reason together — counts only a reply saying success with no failures, refuses reasons holding an email address or a local user path, and says plainly when the `sonar` command is not installed. One saved reason no longer names a local web address, which SonarCloud's firewall rejects.
+
+## Apply numbered patches at their specified positions (2026-12-18)
+
+**Developer** · File edits validate both ranges and surrounding text before applying insertions, including at the start of a file.
+
+A hunk with zero original lines inserts at the indicated boundary. Stale context or inconsistent counts stop the edit before the file changes.
+
+## Approval cards say each thing once (2026-12-18)
+
+**Web UI** · An approval card no longer repeats the raw call under the details it already shows.
+
+The line "Agent wants to run: tool(...)" stays where a card cannot show every detail, and in an Arabic chat it then reads left to right on a line of its own. Kazma's warnings about a call always stay, and the Dashboard's card now shows them for several calls at once, as the chat's card does. In Arabic, Kazma's icon stands on the right, beside its name. In the details, a text that mixes Arabic and English reads in the right order.
+
+## Every approval card says why it asked (2026-12-18)
+
+**Web UI** · An approval card now says why Kazma asked, in English or Arabic, wherever the card is shown.
+
+A card for an image could say only "generate_image" and Approve, and read as random: this chat had recalled a memory that quotes a web page, so Kazma asks before each action. Every reason a card can ask for now has its own short line: that memory rule, an address nobody named, a possible repeat of something done earlier, a tool that always asks, a git command that changes the repository, and a tool set to ask in Settings. The chat card, the Dashboard's approvals panel, Telegram, Discord, Slack, WhatsApp and the terminal UI all show it, and a card reopened after a reconnect keeps it. A card of several calls names which call a reason is about. The line under a one-time card now says what it takes, never "This tool always requires approval" for a card that asked for another reason. A card that asks only once (that memory rule, a possible repeat, a git write, a tool that always asks) now offers only Approve once and Deny on the chat apps too, and an "Approve for task", "Allow tool" or YOLO answer sent for it anyway is refused with nothing granted. Which calls ask has not changed.
+
+## Combine token details across billed attempts (2026-12-18)
+
+**Chat** · Usage totals keep cached tokens, reasoning counts and fractional costs from both attempts.
+
+For example, 60 cached prompt tokens followed by 40 on a retry now contribute 100 cached tokens to the combined usage record.
+
+## Compare every collected worker answer (2026-12-18)
+
+**Swarm** · Comparisons include later workers when a task has no combined answer.
+
+When the first answer stays the same and the second changes, the comparison shows the changed answer and marks the results as different.
+
+## Copy buttons copy, and code blocks show all their text (2026-12-18)
+
+**Web UI** · A copy button now copies in a browser that refuses the clipboard, and a long line in a code block wraps instead of hiding behind a sideways scroll.
+
+When a browser refuses the clipboard, Kazma copies another way. If that is refused too, the text is shown selected in a small window with the keys to press, in English and Arabic. The button says "Copied" or "Not copied" for a moment, then returns to normal. This covers every copy button: code blocks, messages, chat IDs, chat-app linking, invitations, recovery codes, tokens and install commands. A code block keeps its newlines and indentation, stays left to right in an Arabic chat, and its copy button no longer covers the first line. The copied text is the original, without the extra line breaks shown on screen.
+
+## Correct the architecture guide language defaults (2026-12-18)
+
+**Developer** · The architecture guide now matches the shipped English and left-to-right defaults and explains Arabic text direction.
+
+The documented values for `agent.language` and `agent.rtl` now follow the shipped configuration, with a test that checks both settings.
+
+## The Council page reads its words and its list when opened directly (2026-12-18)
+
+**Web UI** · Opening /council by its address, a bookmark or a reload no longer shows raw labels and "could not load".
+
+The page's script started before the shell's words and reader were there; it now starts once the page is read, and at once when you arrive from the sidebar.
+
+## The Council's model list reads at any width, with Kazma's checkboxes (2026-12-18)
+
+**Web UI** · On the Council page, a reason beside a model (unavailable, not served here, cost unknown) now sits on its own line under the model's name. A long reason had squeezed the name to one letter a line.
+
+The model list's checkboxes are Kazma's own, ticked on the accent, as on the X pages, in place of the browser's gray box.
+
+## Council: several models discuss one subject, with you as the tenth seat (2026-12-18)
+
+**Web UI** · A new page, Council, puts one subject to two to nine models at once; they answer alone first, then discuss in rounds, and you can write, ask one model directly or rest one at any time.
+
+Each seat is bound to the exact model chosen and is never answered by another. You see an estimate before starting, each call reserves its worst case under the spending cap ($2 or 1,000,000 tokens by default) and is sent once, the closing is paid for from the start and never waits for a free place, and at the cap the council pauses, starts no new call, and asks. A direct question that cannot be answered now is kept, marked with the reason, and asked again when room frees, at each round and when you ask another; a turn or final view whose second attempt finds no room waits for a raise instead of being lost, and a call whose connection never opened counts nothing. A restart loses nothing already said; the council waits for Continue. Points are worked out by code from each model's own positions and are marked not proven, since the models speak only from what they already know. Models' names are hidden from each other (product lines, local ids, Arabic with the article) while ordinary words stay; this is best-effort, and the models are told never to name themselves. A model whose provider's last check failed to chat is marked so in the list and cannot be chosen, as in the chat's model picker, and is never suggested. Nothing from a council enters memory. In a space, Council is a feature switch, off for new members.
+
+## Council and Cloudflare pass tests pass on any runner (2026-12-18)
+
+**Developer** · Three tests that failed on slow CI runners now wait for what happened, not for a time.
+
+- A council read while its driver ends is read as the driver left it. Before, a page that read it at that moment could say "interrupted" for a council that had just ended or paused at its limit, until the next change.
+- A read of Cloudflare's keys that started before the check was saved again is still waited for at a stop. In the tests, those reads finished in the next test.
+
+## The Council can run with no spending limit, after a confirmation (2026-12-18)
+
+**Web UI** · On the Council page, the admin can choose "Unlimited" as a council's spending cap, when starting it or when raising its cap, after confirming in a dialog.
+
+Each model's cost still counts and shows as the council runs, and it still ends at its rounds, when nothing new is said, or when stopped. The daily spending limit still applies. Only the admin may choose it; a member's request is refused before anything is written.
+
+## The Dashboard says when Kazma Watch cannot be read (2026-12-18)
+
+**Web UI** · Open problems names Kazma Watch under "Could not be read" when it is paired and its summary cannot be read.
+
+When Kazma Watch did not answer, refused, or its pairing file could not be used, the Dashboard's open problems showed nothing from it, as if it had no open incident. It now names it as a source it could not read, in English and Arabic, and the daily digest does the same. An install that is not paired shows nothing, as before. The log says once when a source stops being readable and once when it reads again, instead of a warning every 30 seconds while the Dashboard is open.
+
+## The guides and the installer say what Kazma does (2026-12-18)
+
+**Install** · The installer, the Packages tab and the guides no longer say that `/research` does not exist, that Kazma's port is 8000, that skills live in `kazma-skills/manifests/`, that Temporal resumes a crashed swarm run, or that Word and Excel files need LibreOffice.
+
+`/research deep <topic>` becomes a chat turn to the same agent (FAQ, glossary, troubleshooting, environment variables). Kazma's port is `KAZMA_PORT`, else 9090, for `kazma serve`, `kazma-web` and the swarm and gateway commands, and `ui.host` and `ui.port` are gone from the configuration reference: nothing read them. Kazma's skills load from `kazma-skills/kazma_skills/native/`; `skills.path` is read by nothing. With Temporal a crashed swarm run is still held as an unknown outcome and never run again: what Temporal adds is a history per run. LibreOffice reads old `.doc`, `.xls` and `.ppt` files, makes Office files into PDFs at high fidelity and draws Arabic PDFs well; `.docx`, `.xlsx` and `.pptx` are read without it.
+
+<details>
+<summary>For developers</summary>
+
+A review of the setup-guide training data found these rows teaching what the docs and `install_components.py` said. The texts now follow `slash_turns.py`, `server_port.py`, `native_loader.py`, `task_store.requeue_orphaned_running` and `documents/parsers/__init__.py`. Linux installs only LibreOffice Writer (`system_deps.PACKAGES`), so the office part says it reads Word files only there.
+
+</details>
+
+## Document space selection and observer setup options (2026-12-18)
+
+**Developer** · The CLI reference now covers space selection for ask and ACP, plus Worker naming, public addresses and bot choices during observer setup.
+
+The guide describes the scope of `--space` and explains how `--no-telegram` affects paging and when to use `--new-bot`.
+
+## Fail update checks when Git cannot compare revisions (2026-12-18)
+
+**Install** · A failed fetch or history lookup now stops the update check with a nonzero exit code.
+
+An unavailable remote or an unreadable Git history no longer produces an “Already up to date” message. Retry the check once Git can compare both revisions.
+
+## The Kazma Guide's core: topics, reviewed answers, checks and a release gate (2026-12-18)
+
+**Chat apps** · Every failed row of a chat app's Test now says why as a stable code, and the Kazma Guide's core package is in place behind the scenes.
+
+A Telegram, Discord, Slack or WhatsApp Test row that fails carries a reason (`sender_not_allowed`, `token_refused`, `not_listening`, `channel_hidden` and the rest of one list), so a diagnosis no longer depends on the row's English words; a row without one is refused. The Kazma Guide (دليل كاظمه) gains its 26 topics with answers in English and Arabic awaiting the owner's review, read-only checks over Kazma's own, a router on Kazma's memory model with thresholds measured per model, and a gate that keeps typed-question suggestions off until a held-out test passes. `system_deps.check_one` checks one program the way `check_all` checks them all. Nothing new is shown yet: the Help panel and `/help` come next.
+
+## Help: the Kazma Guide in the web app and in chat apps (2026-12-18)
+
+**Chat apps** · Help in the account menu and `/help <question>` in a chat app answer with the Kazma Guide's reviewed text, in English or Arabic.
+
+The account menu's Help opens a panel: type a question about installing, using or fixing Kazma, or pick one of the Guide's topics, and read its reviewed answer in the question's own language, with links to the page, form or command that fixes it. An admin also sees what Kazma's own checks found, can check again, and can run a chat app's or provider's existing Test from the answer; the checks only read this computer: they start no program, create nothing and send nothing out, and a check that cannot tell says so. Everyone signed in, a viewer too, reads the answers. While Kazma's memory model cannot understand typed questions, the topics are the whole panel, with a line saying why. In a chat app, `/help` keeps the command list and adds one line about the Guide, `/help <question>` answers, `/help topics` lists the topics by number and `/help <number>` opens one. An admin's checks appear in a chat app only in a direct chat with the bot, and every Help answer goes to the chat the `/help` was sent in. A typed `/help` sent with a voice note or a file is answered as typed: nothing is downloaded or transcribed for it. The question is never stored, logged, answered back or sent to a model, nor to a hosted memory model, whichever way the chat app delivered it (Slack's polling included), and a `/help` sent while Kazma's database is away is kept as the command alone, and its sender is told that what they asked was not kept and to ask again. On the Dashboard, an outside-observer incident Kazma cannot read is named as unread and no longer hides the open incidents beside it, nor the rest of the list.
+
+## Honor exact end times for recurring tasks (2026-12-18)
+
+**Chat** · A timed RRULE stops at its specified instant, while a date alone includes the full local day.
+
+A daily task scheduled for 17:00 will skip the final day if its UTC cutoff is 09:00 that day and the schedule uses UTC. An occurrence exactly at the cutoff still runs.
+
+## Honor memory extraction limits in the worker (2026-12-18)
+
+**Memory** · The background fact extractor respects the model switch and both configured turn intervals.
+
+Turning off `memory.consolidation.use_llm` leaves heuristic extraction available. When the two intervals are 2 and 3, only every sixth turn qualifies for a model call.
+
+## The IDE's checkpoint review keeps lines that begin with -- or ++ (2026-12-18)
+
+**Web UI** · In the IDE, splitting a change into parts no longer drops a removed line that begins with `--` (a YAML `---` line, an SQL comment) or an added line that begins with `++`, so restoring one part puts back the right text.
+
+Thanks to Ali Zulfiqar ([codewithfourtix](https://github.com/codewithfourtix)) for the fix and its tests (#281).
+
+## Identify OpenRouter prices by provider hostname (2026-12-18)
+
+**Chat** · Only OpenRouter hosts supply reported dollar costs, using the same check as app attribution.
+
+A mention of `openrouter.ai` in another provider’s URL path no longer changes how Kazma interprets that provider’s reported cost.
+
+## Installing a package for your own work no longer pages a change to Kazma (2026-12-18)
+
+**Install** · The install watcher no longer watches the base Python's package and scripts folders when Kazma's environment never loads from them.
+
+Kazma's `.venv` leaves the system's packages out, so a `pip install` into that Python for other work changes nothing Kazma runs. It was still reported as "Kazma's install was changed outside a deploy". A change to Python's own standard library is still reported.
+
+## Keep browser test startup local (2026-12-18)
+
+**Developer** · Browser fixtures seed settings from the isolated app configuration and skip host diagnostics.
+
+An empty MCP list now stays empty through startup and settings reconciliation. A regression test records child launches and external connections even when startup catches their errors.
+
+## Keep header-like text inside file patches (2026-12-18)
+
+**Developer** · Patches preserve replacement lines starting with two plus or minus signs.
+
+For example, replacing a line with `++counter` now writes the increment. Inside the hunk, the leading plus sign marks the addition and both remaining signs belong to the file.
+
+## Keep Telegram formatting across split replies (2026-12-18)
+
+**Chat apps** · Long formatted messages preserve nested tags, escaped characters and emoji across message boundaries.
+
+Each Telegram message closes open formatting tags and reopens them in the next chunk. The split accounts for the space those tags need alongside the text.
+
+## Wait for indexing before deleting a document (2026-12-18)
+
+**Documents** · When Knowledge is unavailable, deletion now waits for a pending add and refuses to archive a document that would remain searchable.
+
+The delete reads the document and the libraries that hold it under the same document hold a first publication takes, so a library record still being written is waited for instead of missed.
+
+## Preserve the order of removals during repair (2026-12-18)
+
+**Documents** · Finishing an earlier removal no longer creates a false conflict with a later add when restoring backed-up documents.
+
+When the index reconcile finishes a removal the Documents store recorded after the copy a restored library holds, the removal keeps the place in the document's order it was recorded with instead of taking a new one, so a later add of the document stays the newer one.
+
+## Choose how many pages a library crawls (2026-12-18)
+
+**Documents** · Knowledge now previews the time and page count, remembers the chosen limit and offers the next batch when a crawl reaches its limit.
+
+Crawls favor the seed's section and language. The default maximum is 1,000 pages. Admins can adjust it, set a space limit in People or confirm an unlimited crawl subject to storage and safety checks.
+
+## Keep removed documents out of search after repeated restores (2026-12-18)
+
+**Documents** · Repair now keeps the original order of a document's addition to Knowledge. Restoring older copies in sequence could make a repaired entry appear newer than a later removal and bring its text back into search.
+
+When the index reconcile publishes a recorded add again, it keeps that add's own place in the document's order, after one repair or several and when the document's text is cut into chunks differently, so a removal recorded after it still wins.
+
+## Keep the latest document add after restoring Knowledge (2026-12-18)
+
+**Documents** · Restoring older library backups in sequence could hide a document you had removed and added again. Repair now preserves the later add even when the text is unchanged.
+
+A library's text is reused for an add only when its publication is at least as recent as the Documents record for that library; older identical text is published again.
+
+## Remove deleted documents in the first repair pass (2026-12-18)
+
+**Documents** · A deletion that finishes while repair is waiting now clears the restored search entry in that same pass.
+
+The repair sweep reads the document's record and the library's rows again inside the document's hold, so a delete that ended while the sweep waited for the hold is seen there and its text removed.
+
+## Undo a repair if its final save fails (2026-12-18)
+
+**Documents** · A failed index repair now withdraws its unrecorded text and no longer counts the same document as both repaired and failed.
+
+A repair's publication is settled only when the Documents transaction around it ends: when that final save fails, the text it wrote into the library is taken out again and the report counts the document as failed only.
+
+## A name in the other language stands on the page's side (2026-12-18)
+
+**Web UI** · In the Arabic interface an English chat or person's name no longer sits on the wrong side of its button.
+
+Chrome did not read the style that asks for it, so the name followed its own language instead of the page.
+
+## Offer alternate providers that share a model name (2026-12-18)
+
+**Chat** · Backup suggestions keep eligible models from another vendor even when the active provider lists the same ID.
+
+If two configured providers list `shared`, the backup candidate keeps its own provider prefix so the active vendor cannot hide it.
+
+## Preserve attached hashes in WhatsApp headings (2026-12-18)
+
+**Chat apps** · Headings retain names such as C# while removing separated closing hashes.
+
+A heading such as `## C#` now keeps its final character. A whitespace-separated run of closing hashes still counts as heading markup.
+
+## Preserve exact storage limits when editing a space (2026-12-18)
+
+**Spaces** · Editing an unrelated limit preserves byte values even when they are a fraction of a MiB.
+
+Both editors now show fractional MiB without rounding to whole units. Changing a turn allowance leaves even a one-byte storage limit intact.
+
+## Preserve literal prompt flags after the CLI delimiter (2026-12-18)
+
+**Developer** · Arguments after the double dash remain prompt text in ask and ACP.
+
+For example, `kazma ask -- --no-banner` passes the flag through as prompt text. ACP also distinguishes its own option from literal prompt content.
+
+## Preserve literal worker output in the CLI (2026-12-18)
+
+**Swarm** · Worker statuses, prompts and aggregated answers keep bracketed code and emoji shortcodes intact.
+
+Rich now treats worker output and aggregate text as literal content, so a code expression such as `items[index]` keeps its brackets.
+
+## Preserve newer named entries during settings restore (2026-12-18)
+
+**Install** · An empty backup list keeps providers, mail accounts and MCP servers added since the backup.
+
+Preview and apply now agree when an older backup contains an empty named list. Entries created after that backup stay in place, including entries in JSON-encoded settings.
+
+## Report failed swarm results in the CLI (2026-12-18)
+
+**Swarm** · A failed task returns a nonzero exit code and shows the reason even when the server accepted dispatch.
+
+Automation can now detect failed, timed-out and cancelled tasks. A task that is still running or paused remains distinguishable from a terminal failure.
+
+## Retire obsolete native skill discovery settings (2026-12-18)
+
+**Install** · Upgrades retire the legacy discovery defaults and preserve custom settings.
+
+Native skills still load from the bundled package at startup. Older installations retain any custom values for `skills.path` and `skills.auto_discover`.
+
+## Retire unused memory auto-store switches (2026-12-18)
+
+**Memory** · Upgrades remove two obsolete consolidation defaults.
+
+Restoring an old backup keeps those defaults retired and preserves custom values.
+
+## Return a failure for unknown CLI subcommands (2026-12-18)
+
+**Developer** · Unknown docs, project and completion subcommands now return a nonzero exit code.
+
+Scripts can detect a misspelled command from the exit status while the terminal still lists the available commands.
+
+## Route personality shortcuts to the personality handler (2026-12-18)
+
+**Chat apps** · The personality command now shows, lists and switches personalities through the same handler as the configuration command.
+
+`/personality list` now reaches the same handler as `/config personality list`, and `/personality` shows the current choice.
+
+## Show and restore final newline changes (2026-12-18)
+
+**Developer** · IDE comparisons now show final newline changes and checkpoint undo restores the original ending.
+
+A file ending in `abc` now differs from one ending in `abc` followed by a line break. The checkpoint view marks the missing newline so undo can restore it.
+
+## A chat's pictures load in every space, and every shared file has a Download button (2026-12-18)
+
+**Web UI** · A picture Kazma shows in a chat loads for a person in more than one space, and opens full size in a new tab.
+
+The picture's address did not say which space it belonged to, so a person in two spaces saw an empty box. Downloads on the Research, Memory, Documents and Swarm pages and the GitHub sign-in guide had the same fault and are fixed too. Every file Kazma shares into a chat now has a Download button that saves it under its own name, on a phone too. A document, a video or a sound shows as a card with its name, type and size. The picture tool now reports the size and format of the picture it received and saves it with the matching file ending.
+
+## The Spaces guide describes what is in the release (2026-12-18)
+
+**Spaces** · The guide now covers switching Spaces on, shared spaces, invitations and each person's own chat apps.
+
+It still said that shared spaces and linking a chat app would come later, and that a space could not be exported or deleted on a Postgres install. The feature list names Spaces, as an opt-in. What Spaces does not promise is unchanged: it keeps nothing from the person who runs the machine, and it has not been reviewed independently. The security policy now takes reports about one space reaching another's data, on an install where Spaces is on.
+
+## The terminal app follows chat turns and approvals correctly, in both languages (2026-12-18)
+
+**Developer** · The terminal app (TUI) fixes 34 problems from its first audit: a message is never sent twice after a timeout, a draft or partial answer is never shown as complete, pauses and approvals follow the server, and the document, session and swarm screens show what was chosen.
+
+Chat follows the server's turn delivery: one original send, the server's final answer is the answer, Stop works, and a turn whose outcome is unclear points to the web Chat instead of guessing. Approval windows always appear when a decision waits, after moving between screens too, and a dismissed or expired one is withdrawn. Swarm help and config no longer start work, the live log and Active tab no longer close the app, settings read without blocking and refresh honestly, and the status line and dashboard say what they measure. The terminal's words come from the catalog in English and Arabic. Actions the terminal cannot do safely yet name the web page that does them.
+
+## Use the majority newline style in mixed files (2026-12-18)
+
+**Developer** · Text edits and checkpoint restores choose the more common line ending and retain the existing CRLF tie rule.
+
+Both the in-memory text reader and the on-disk byte probe count each CRLF pair once. A file containing two LF breaks and one CRLF break stays LF.
+
+## Verify the entire reported deployment revision (2026-12-18)
+
+**Install** · Deployment verification checks the full reported Git abbreviation and rejects fewer than seven digits.
+
+Two revisions with the same first seven characters no longer match if a later character in the reported build differs.
+
+## Weight swarm latency by task count (2026-12-18)
+
+**Swarm** · Worker summaries weight each day by its number of finished and failed tasks.
+
+A day with one task taking ten seconds and a day with nine tasks taking two seconds each now yield the same 2.8-second average in both reports.
+
+## X automatic replies can run on the owner's override (2026-12-18)
+
+**Security** · The administrator can let X automatic replies post before the release qualification, at his own risk, with every other check still in force.
+
+The owner's decision of 18 December, in his words: "Owner override switch". In Settings → X → All settings, beside Mode, **Allow automatic replies without the qualification (my own risk)** opens Kazma's own confirmation before anything changes. While it is on, X Agent shows "Automatic replies are on without the qualification" with a link to turn it off.
+
+<details>
+<summary>What it waives, what it never waives, and where it is recorded</summary>
+
+- It waives only the release evaluation's four holds: `evaluation_missing`, `evaluation_stale`, `evaluation_unverifiable` and `informative_miss_unproven`.
+- It never waives a drafts-only job, stance checking off, X's written permission and the opt-out disclosure, the publishing controls and Pause all X writes, a subject without automatic permission, a reply check that is not a pass, the caps or the kill switches.
+- It is bound to the verified X account and to the version of the warning's words. Another account, new words, or any restore after it was turned on void it: a migration import, a whole-install restore from the universal backup, or a Postgres point-in-time restore. Every universal backup now carries `restored_from_backup.json` in its assets, so a restore lays it in the data folder, and `kazma restore postgres` writes it there; the restored install's first start pauses X publishing until the account is tested again and resumed, as a migration import already did. A migration whose settings come whole from a Postgres dump now pauses X too.
+- It is Kazma's own record, not a setting: a settings backup leaves it out, a restore or an import never writes it, and every generic settings writer refuses it. It is read from the settings store only, never from the `kazma.yaml` fallback. Only the administrator's `PUT /api/x/reply/owner-override` sets or clears it, and turning it on needs `confirm: true` and the warning's version.
+- Each reply it releases keeps the waived hold, who accepted the override and when, in its Conversations row, its publication and the X audit log. Conversations and X Agent's Activity mark it "owner override".
+
+</details>
+
+## Clock times read the right way round in Arabic (2026-12-17)
+
+**Web UI** · A time such as 14:30 in an Arabic answer is no longer shown as 30:14.
+
+Kazma set the hours and the minutes apart, and the right-to-left line then put the minutes first. An address with a colon had the same fault.
+
+## Kazma's Arabic name is spelled one way and reads as feminine (2026-12-17)
+
+**Web UI** · Every Arabic text spells Kazma's name كاظمه and treats it as feminine: كاظمه تقترح، كاظمه جاهزة.
+
+The Arabic pages, alerts, chat-app messages, setup scripts and guides used a masculine verb, pronoun or adjective with the name in about 640 places; they now read كاظمه تتذكر، عادت كاظمه جاهزة. In Arabic replies the model is told to speak of itself in the feminine too (أنا جاهزة). A check keeps the name's other two spellings out of shipped text and a masculine verb from standing beside it.
+
+## Images and voice covers voice notes on the chat apps (2026-12-17)
+
+**Chat apps** · A person whose Images and voice is off in Settings → People is no longer listened to or spoken to on Telegram, WhatsApp, Discord or Slack.
+
+Their voice notes were transcribed and answered, and the reply was spoken back; only the web's voice asked the switch. Now a voice note is neither downloaded nor transcribed. Kazma tells them once, in their language, and does not pass the note on, and no reply to them is spoken. When Kazma cannot read who may use it, it listens to nothing and asks them to send the note again. Two unused direct speech-to-text calls in the Telegram helpers are gone.
+
+## The Chat apps switch decides who uses chat apps (2026-12-17)
+
+**Spaces** · The per-person "Chat apps" switch in Settings → People now does what it says. It was shown and read by nothing, so a person could link Telegram, Discord, Slack or WhatsApp while it was off.
+
+Off, a person gets no link code, and a message or button press from a chat app they linked earlier is refused with the reason. Nothing is sent to their chats, their scheduled jobs wait, and a group of a shared space ignores them. Their links are kept, and turning the switch on again brings their chats back. You always have it.
+
+**On upgrade** · Everyone who already has a chat app linked is given the switch, once, so nobody is cut off. Look at Settings → People and turn it off for whoever should not have it. A switch you had turned off by hand stays off, and that person is now refused.
+
+## Kazma's checks no longer depend on Docker Hub (2026-12-17)
+
+**Developer** · GitHub's checks take their Docker images from Google's public mirror of Docker Hub.
+
+Docker Hub refused GitHub's machines for over half an hour, and no pull request could merge. The images are the same ones, under the same digests. Nothing changes for an install.
+
+## Kazma checks Cloudflare's signed pass (2026-12-17)
+
+**Security** · Behind Cloudflare Access, a member is answered only when Cloudflare's signed pass names their own email.
+
+Off unless the owner turns it on, in Settings, People, with the team's address and the application's audience tag.
+
+- **It signs nobody in.** It is compared: with the invited email at the join, and with the account's email on every page, request and live connection afterwards. Someone on the Cloudflare list who learns another member's password cannot use it, and a forwarded invitation makes no account.
+- **Only the signed pass counts**: Cloudflare's own signature with the team's published keys, this team, this application, in time, and a person's email. The plain email header, which any program can write, is never read.
+- **The owner never needs it.** Their password and code work on the computer itself when Cloudflare is down.
+- **The chat apps' webhooks and the health page go on**, each by the proof it already carries.
+- When Cloudflare's keys cannot be read, members are refused and the owner is told once. `kazma doctor` and the security report say whether the check is on and whether the keys can be read.
+
+The guide is in [Spaces](https://kazma.ai/docs/guide/spaces/#check-cloudflares-signed-pass).
+
+## The mode buttons stay usable when a reply ends (2026-12-17)
+
+**Chat** · Reading the new Context number no longer locks Plan, Long and the other mode buttons for a moment after each reply.
+
+The number was read together with the whole bar, which holds those buttons until the server answers. It now has a read of its own.
+
+## Crawls keep what they hold true, and keep their place (2026-12-17)
+
+**Research** · A refresh no longer leaves old text searchable, a stopped crawl keeps its place for Resume, and an error page is never saved as a page.
+
+<details>
+<summary>What changed</summary>
+
+- A page that now redirects to another, or now says what another page says, loses its old text when the library is refreshed. The page that now holds the text is never the one taken out, also when a stopped crawl is resumed.
+- Each refresh checks the stored pages it checked least recently, so a removed page is found even in a large library or with a small page limit: at a limit of one page, one refresh in four checks a stored page. Those checks count toward the page limit you set.
+- If a removed page cannot be taken out of the library, the crawl reports it as a failed page instead of hiding it among skipped pages. Kazma tries again in the same crawl, and a later Refresh tries again in its turn without holding up the other pages.
+- A crawl whose library is deleted and made again under the same name while it runs stops. It never writes into the new library or takes the new library's pages out.
+- A stopped crawl is never pushed out of the crawl list by newer ones. It waits 30 days for Resume. Resume picks up the retries and the run of refusals where they stopped.
+- A Stop that arrives before a crawl has started still ends it, and the library is free for the next crawl.
+- An error answer, such as an API's "not found", is never saved as a page or kept in the read cache. A saved redirect is checked against the destination's current robots.txt before it is reused.
+- Remote request limits can be set per provider and per space, and a refusal names the limit that ran out. When very many providers and spaces have used requests today, a new one is refused instead of another's count being forgotten.
+- A web PDF's temporary copy is always removed, even when the disk is full or the read is cancelled at any point.
+
+</details>
+
+## Text asked back as data is not a task to plan (2026-12-17)
+
+**Chat** · A request to return text as it is no longer sends Kazma back to plan the list inside it.
+
+"Return this exact example as data: ..." with a bulleted plan in the example was read as a request of several parts. The task runtime then asked the model to record a plan, which cost one more model call and gave the same answer. Only the request itself is now read for asks, in English and Arabic ("أعد هذا المثال كما هو: ...").
+
+## A new provider starts with a model that answers (2026-12-17)
+
+**Web UI** · Adding a key for OpenAI, DeepSeek, Groq and twelve other providers now starts you on a model the provider serves today. Several of the old ones had been shut down.
+
+OpenAI's is `gpt-6.1-terra`, Google's `gemini-3.8-flash`, DeepSeek's `deepseek-flash` and Groq's `openai/gpt-oss-120b`. The model you already use is yours and stays. If its provider has stopped serving it, or has named the day it will, Model details says so, and the provider's page names the models to replace.
+
+A picture sent to DeepSeek's V4.1 Flash, which sees images, is no longer held back because of the model's name.
+
+<details>
+<summary>For developers</summary>
+
+A preset's default must be in Kazma's price list, still served and able to call tools, or be declared with a reason (`tests/test_default_models_are_served.py`). `python scripts/model_prices.py check` lists the defaults that stop within 90 days. A Google provider that signs in with Google Cloud credentials in one region keeps a model that region serves.
+
+</details>
+
+## Document backups check every file, a parse is readable only when ready, and failures are said (2026-12-17)
+
+**Documents** · Backups never keep a damaged file in place of a good one, Retry runs a document once, and a scan nobody could read is never "ready" with nothing in it.
+
+A document backup now checks each original and each processed copy against the fingerprint the library recorded for it. A file damaged on disk makes the backup fail and say which file, and the older backups that still hold the good copy are kept. A processed copy that is empty, has lost its fingerprint or belongs to another document counts as damaged too, when it is copied and whenever a backup is checked again later, so an older backup that kept such a copy no longer counts as good. A restore and a moved install check the same. Two spaces holding the same file no longer fail each other's backup, and with the job queue on Postgres a backup now requires every ready document's processed copy. Every backup now records where its job queue was and which documents were ready, tied to its own snapshot (on Postgres, to its dump), and a backup whose record is missing, emptied or contradicted by its snapshot is not verified; a Postgres backup missing a ready document's processed copy no longer verifies, even with that copy removed from its own lists. A backup that holds a document an older version made ready and has not settled yet cannot prove it is complete and no longer counts as verified, so it never replaces the last good backups. A document settled as needing reprocessing is carried in the backup as needing it: the backup verifies, and a store restored or opened from it keeps the document needing reprocessing instead of showing the disputed copy. A backup is deleted only once enough newer backups are verified, and never while it is the newest one whose files are all intact, so a damaged copy never pushes out a good one. While a document needs reprocessing, the newest older backup holding a readable copy of its processed text is kept until Retry's rebuild is backed up or the document is deleted. A damaged processed copy of a document that needs reprocessing is left out of a new backup or a moved install's bundle instead of failing it. A job record that says both "published" and "needs reprocessing", or gives a reason in a form Kazma never writes, is never taken as either: nothing of it is shown, and a backup holding it is kept as unjudged and never replaces a verified one. A backup that could not be read is kept and said, never treated as a failed run, and only runs that recorded their own failure are capped, at the newest two, none older than 14 days. When backups that cannot be read or proven complete pile up, an alert says so instead of anything being deleted. Retention judges each backup by what its own check read, once and in full: a backup that could not be read a second time no longer counts as holding a parse, so the last copy of a document that needs reprocessing is never deleted as covered, and a deleted document no longer keeps an old backup for ever once fifty documents need reprocessing. A backup is renamed out of the way before it is deleted, so one whose deletion is cut short is never mistaken for a damaged backup, and what is left of it, or of a backup run that stopped more than a day ago, is cleared at the next run, only when Kazma can prove it made it: a hidden folder of your own beside the backups, named like one, is never touched, and a backup that is still running keeps its folder even if a look at its mark fails. A read-only file in the document store no longer stops a backup or a moved install's export, and a failed backup no longer leaves a hidden partial folder behind. Every copy a backup, an export, a restore or an import makes is put in place only once it is whole and holds every byte it was given. A Postgres restore holds its target database and folder while it runs, so a second restore into either is refused with nothing changed; one that fails takes out exactly what it made, never what another restore or writer put there, keeps and says what it cannot prove it made, and the same restore can then be run again. A restore that stopped part way is cleared by the next restore into the same folder. A failed restore now takes out a file only when it is the very file it wrote, unchanged, and a database table only by the identity it recorded, so a file another writer put in the folder, or a table made later with the same name, is kept and reported instead of removed; a folder that cannot be read is refused before anything in it is undone. A moved install's export whose document catalog cannot be copied now fails instead of making a bundle without it, and an import that cannot read part of a bundle's document files says so instead of restoring the rest. Restoring a Postgres backup an older version wrote needs `--accept-unproven-inventory`, which takes nothing else: a newer backup with any problem is always refused. Every restore now checks each ready document against its files and against the backup's record, and fails on a mismatch instead of reporting success.
+
+Pressing Retry twice (or on the page and on the Dashboard) gives one retry, not two runs of the same document, and two presses at the same moment give the same answer, which is always a retry that really exists. An upload's own idempotency key may no longer begin with `retry:`, so an upload is never taken for a retry. Once a retry succeeds the failure is closed on the Documents page and the Dashboard, and the Dashboard counts every failure, not only the newest fifty. A retry you cancelled can be retried again.
+
+What a document says is readable once its processing is checked and finished: a cancelled, failed or still running run is never read or indexed, including one an older version saved in place. When a document becomes ready, Kazma records exactly which processed copy was checked, and only that copy is ever shown or backed up: a copy changed after its check, a different copy put in its place, or an older draft is never shown, and the document reads as not ready until it is processed again. A document's newest finished run is the one shown, and an older run of the same document never replaces it, also when two Kazma processes share one Postgres database and file store. Documents an older version made ready are recorded at the first start only when there is clear evidence of the copy that made them ready, including one whose saving a crash cut short, also with the job queue on Postgres and a database pool of a single connection. A folder that could not be listed, or a copy that could not be read, is never taken as missing: nothing is decided, every file is kept, and it is tried again. A publication interrupted after its file was moved (a database transaction that rolled back, a disk that failed to confirm) keeps the copy it was checked from, so the next read publishes exactly that copy, or marks the document as needing reprocessing when something else stands in its place, never a file put there meanwhile. Anything unclear is never shown, keeps all its files, and appears on the Documents page as needing reprocessing, where Retry rebuilds it from the stored original, or says the original is not stored and must be uploaded again; that is remembered with the document, so a later start, a backup or a restore never shows the disputed copy instead. One that cannot be recorded or read no longer holds back the rest, and the start never waits on a pass over them that does not move on. Reading a document no longer reads its whole job history, and a job queue that cannot be read says so instead of failing. The worker no longer waits on a slow disk once a document is ready, and a cancelled run's processed text is cleaned up after the grace period instead of being kept for ever. A step that hangs no longer holds its document for ever; another worker takes it over. A document whose last check passed is parsed instead of being given up.
+
+A scan with no text that OCR could not read now fails with a reason and a Retry instead of being ready and empty. Pages OCR could not read, a sheet cut at its row limit and spreadsheet formulas with no saved result are said on the document's status, its content and its indexing. Pie and doughnut charts in generated spreadsheets keep their labels.
+
+In chat, the document list goes page by page and finds a document by a word of its name, so the oldest upload can be reached, and naming a picture such as receipt.png or إيصال.jpg brings your documents into the turn.
+
+## A small local model was measured as a setup guide (2026-12-17)
+
+**Install** · The Benchmarks page now says whether a small model on your own computer can guide setup and repairs: not yet, so Kazma bundles none.
+
+The best of five small generators, Qwen3-1.7B, found the right topic in 19.3 % of trials across English, formal Arabic, Kuwaiti and mixed questions, and got the topic, component, diagnosis and next action all right in 5 of 600. Kazma's own memory models found the topic in 94.0 % (Light) and 94.5 % (Standard), but their examples cover the same 43 topics as the test, so new questions are not measured yet. Setup help stays fixed guidance in wording the owner reviewed. The scenarios, every trial and the scripts that rebuild the tables are a download on kazma.ai.
+
+<details>
+<summary>For developers</summary>
+
+The section is written by `scripts/benchmarks_page.py` from `tests/fixtures/guide_bench/published.json`, whose numbers are copied from the package's RESULTS.md; a percent that is not its own count, or a file that would make a sentence untrue, is refused. The package is `kazma-guide-phase0-benchmark.zip` (SHA-256 `a828eada63982ac53f6b03950ddddc9efe2306f9a3f90caa98194b516c706d26`), built deterministically; inside it, `python -IB runner/summarize.py` and `python -IB results/rebuild.py` rebuild every table from the recorded trials.
+
+</details>
+
+## Invite a person by email (2026-12-17)
+
+**Spaces** · Type a person's email on People and Kazma sends the invitation from your own mail account.
+
+- **The invitation is tied to the address.** One email has one account. The link works once, for 24 hours unless you choose another time, 72 hours at most. An invitation with no email works as before.
+- **The email** goes from the account you connected in Settings, in English or Arabic. It holds the link and how long it works, and no name. If no account is connected or the send fails, People says why and the link is there to copy. An email whose end nobody knows is never sent again by itself; **Send again** is yours to press.
+- **They set up a second sign-in step while joining**, and nothing else of Kazma answers their account before that. People who have accounts already are asked to add one and go on working.
+- **A lost phone is signed out when a second factor is reset.** Before, it stayed signed in, and whoever held it could set up their own authenticator and lock the person out. Now the reset, `kazma account second-factor off` and turning it off yourself all end the other sessions, and only a fresh sign-in with the password sets up the next one.
+- **Turning a second factor on asks for the account's password**, so a device that is only signed in cannot put its own authenticator on. Resetting one for a lost phone offers, ticked, to switch off their chat apps until they sign in again.
+- **Once you have a second factor, its code is needed** to invite by email, send again, set a person's email or reset their second factor.
+- **They sign in with their name or their email.** A refused sign-in never says which emails have accounts.
+- **You are told** when an invitation is sent, when someone joins, and when one runs out unused. People shows each address masked, with **Send again** and **Revoke**, and **Set email** gives one to a person who joined before.
+- **The email is the person's data.** It is in their export, goes when they are deleted, and is in no log.
+
+It needs `KAZMA_PUBLIC_URL`, the https address people open. The guide is in [Spaces](https://kazma.ai/docs/guide/spaces/#invite-by-email).
+
+## The Knowledge Library says what it could not do (2026-12-17)
+
+**Research** · Deleting a library removes every copy or says which one is left, and a search that could not run says so instead of "no hits".
+
+Deleting a library now removes its meaning vectors and fetched pages, or the answer names the copy Kazma could not remove yet, and every repair pass tries again until it is gone; a copy stays owed until it is actually removed, and a later delete's leftovers are never forgotten for an earlier one's. A repair, a late clean-up, a page still being saved or a delete that was held up behind another one never touches a library made again under the same name: it keeps its own vectors, fetched pages, pages, documents and finished crawls, even when the delete was held up while it told Documents and the same document was added to the new library meanwhile, and Documents goes on listing the document in that library. A document added to a library while the library is being deleted is refused, whichever Kazma process adds it, so it is never listed in a library that is gone, can still be deleted itself, and is never put into a library made again under the same name; a delete whose process stopped part way leaves the library open to documents again once that process has ended. A repair checks the library one last time as part of each removal, so a page saved at that moment is either kept or refused before anything is written, never saved and then removed. A page added while its library was being deleted, or fetched while it was, no longer writes its text back, no longer makes the library again, and never lands in a library made again under the same name. A fetched page whose file could not be removed is removed by the next repair pass. Taking a document out of a library now removes its text too, not only its place in search, and a document added back to the library while it was being taken out stays both searchable and listed in Documents. A document whose adding to a library fails part way leaves the library as Documents lists it: a document taken out meanwhile stays out, a library made again under the same name gets none of the old text, a newer copy of the document is kept, and a version that never finished being added is never put back. A document whose taking out failed half way is finished at the next start instead of becoming searchable again, and a read that fails never leaves the library answering with text that was taken out. A library delete that stopped part way and is tried again, before or after a restart, finishes every document Documents still lists in the library before it says it is complete, so a library made again under the same name never gets the old text. Adding a document again with other chunk sizes, when it fails, leaves the library holding exactly the chunks Documents lists, and the next start publishes again any version held under other chunks. Restoring an older copy of the Knowledge Library beside a later index of the same document no longer takes that document out, and restoring an older copy of Documents, or of the Knowledge Library, beside a later removal of a document no longer brings its text back: Kazma keeps the order of every add and removal in both and goes by it; when it cannot tell which came last it keeps the document listed, keeps its text out of search and reports it. Two Kazma processes working on the same document now take turns, so a repair at start-up never puts back a document another process took out meanwhile, never fills a library made again under the same name, and Documents always names the copy the library holds. A library deleted while a document was being added says it was not found instead of asking to try again. Adding a document to a library that is deleted at that moment now says the library was not found instead of access denied.
+
+When the keyword index cannot be read, a search answers from meaning search and says the results may be incomplete, with matches or none: on the Knowledge page, to the agent, in the chat commands, in a Documents search, in the Memory page's search of both stores (in English and Arabic), in the Knowledge context Kazma adds to a turn and in an X reply's grounding. When nothing can answer, the page (in English and Arabic), the agent and the chat command say the search could not run. Both hold for English and Arabic searches. A document added from Documents now respects the space's Knowledge limit, as pages and crawls do, measured from what is stored at that moment, so a second document is never admitted past a full limit. A newly saved embedding model reaches every library at once, so one search never compares two models' vectors, even when the model is saved during the search, and every vector is marked with the model that made it. The repair pass alerts when the embedder makes no vectors, keeps time to embed new libraries, embeds in the next pass what a library too large to measure in one found missing, and no longer claims every chunk has a vector before it has measured every library.
+
+## Known gaps says what is true today (2026-12-17)
+
+**Security** · The known-gaps page now opens with what is open, what the owner decides and what is accepted, checked against the code on 2026-12-17.
+
+Six entries are closed: meaning search narrows past 20,000 memories and re-scores exactly; a password in any settings URL goes to the vault; Knowledge passed its 72-hour run; CI runs on every pull request; chat searches have their own history allowance; and the page no longer claims no open defects. Long histories of fixed problems are gone (the changelog keeps them). Where `python_exec` runs, what Spaces keeps apart, the guard on Kazma's own files, the date guard and the Postgres image are described as they are now. Features, Safety design and Postgres pages agree with it: code runs in a container whenever Docker is present, and the shipped compose files use `postgres:18.7-alpine`. Settings → Memory now suggests `pgvector/pgvector:pg18` for vectors in Postgres, the version the compose files run. `kazma self-check` no longer reports that `python_exec` can run on the machine when production mode, multi-user mode or the container-required policy already forbids it.
+
+## Kazma asks you before an action outside might repeat one (2026-12-17)
+
+**Chat** · When a send, post, push or MCP write might repeat one done earlier in the chat, Kazma never decides for you: a card asks, and only your answer on it counts. It asks only when it matters.
+
+If nobody knows whether an earlier send happened (a restart cut it, it timed out, or its tool said it may have gone), every later call of the same tool in that chat that reaches outside asks first, to any address and in any words, until you answer Send it again (settled once that call ran, never by a call that was then held) or It went out; Skip answers that one call and lets the chat be moved or forked again. A test run or another command that only ran on this computer never makes a later push ask. Forgetting that turn, or 90 days passing, removes its words but not the question. If the earlier one was done, the card asks "Do this one too?" only where the call can replay the same work: the same message (also after a restart), the same step of a long task, a swarm job started again after a restart cut it, or a scheduled job's retry of the same date (held there). A cc added, one recipient dropped or a default written out (Telegram, the origin remote) is still the same place, and so is the same place written another way: telegram:42 or 42 on Telegram, a remote by its name and its address (the same text still meets when the repository's config cannot be read), `git push` or `git push origin HEAD` as a push of the branch checked out, a command by the remote and branch it pushes to and the pages and addresses it names. A new message that continues no long task asks nothing about earlier sends: five emails to the same person in five messages go without a card. In a chat several people write in, once Spaces is on, each person is asked about their own sends only. The card says when the earlier one ran and which tool, never what it returned. It shows with approvals off and under YOLO, on the chat page, the approvals panel and in Telegram, Discord, Slack and WhatsApp, and only the person whose send it was (or the space's owner) can answer it, from the CLI and ACP too, where "always" is not an answer and the card asks again. A chat app's "approve for task" and anything you write in the chat, such as "retry", "كرر", "done" or "تم", is not an answer. If the chat is forgotten while the card waits, a No or Skip is kept for that send alone, with no word of what was forgotten. If the record of earlier sends or the long task's plan cannot be read while the card is made or answered, an Approve never runs the call: the card is shown again. A turn a restart cut off is closed, never continued, once you forget its chat, a long task's too, and a forget while Continue starts it never lets its sends go again. A chat whose unknown send nobody has settled is not moved to another space or forked in Time Travel: the refusal, on the chat page and the Time Travel page, says to check it where it was sent and opens a card listing each such send by tool and time, and It went out or Skip there settles exactly those (the person whose send it was answers, or the space's owner, the only one once that person left). From a chat app, /fork says so in English and Arabic. Files and test runs are still done again, and two sends Kazma made in one turn both go. A swarm job whose restart left nothing done is started again; one that may have sent something asks first, and when you say go, its new run does not send what the first run already sent. One you cancelled or that timed out asks first; its Retry is your new run and sends on its own. A space's count, export and erase now include the card's answers, and two first sends at once on a new install no longer fail.
+
+A plan step now closes on the call that did it, read the way people write titles: file names with spaces, addresses in brackets or quotes, www. and mailto: links, a Notion page however deep its contents, and a git push to the remote whose address the step names. A call that only read something, changed only this computer for a step that acts outside, went to another address, page or file, or was held by its card, no longer closes it. A step you skipped, declined or kept out is never what "continue" goes on with, also in plans saved before. When Kazma starts, it no longer asks about a send that is still running, and it never makes another chat wait while it checks. Forgetting a turn or a chat, by any route, or deleting a chat removes what its actions returned.
+
+## Image and voice models that still answer (2026-12-17)
+
+**Web UI** · Pictures made with your OpenAI key work again. OpenAI shut DALL-E 3 down in May, and every picture asked of OpenAI since then failed. Kazma now asks for GPT-Image-2.6 Flare at medium quality, about $0.04 a picture. A picture is square, wide (1536x1024) or tall (1024x1536), and the answer says which size was made. When OpenAI refuses a prompt for safety, the answer says so, so you can change the prompt instead of asking again.
+
+Stability AI closed its image service on 10 December 2026. Kazma no longer picks Stability for a picture, and asking for it by name says the service has closed instead of failing. The image service an install sets in `KAZMA_IMAGE_PROVIDER` is now used whenever a picture is asked for without naming one; it was read only in rare cases before.
+
+Voice messages transcribed by OpenAI now use `gpt-transcribe`, which costs less than Whisper ($0.0045 a minute instead of $0.006). If you chose `whisper-1` on Settings → Voice, Kazma keeps it until OpenAI stops it on 26 February 2027 and switches to `gpt-transcribe` from that day.
+
+OpenAI stops all of its text-to-speech models on 6 January 2027. Its only replacement is a live voice-conversation service, which Kazma does not use. Until that day nothing changes for an OpenAI voice: your chosen voice (alloy, nova and the others) sounds as it does now. From that day OpenAI is no longer offered for speech. If you chose it, replies are read by the next speech provider your install has, Edge TTS where it is installed, in that provider's voice for the reply's language: OpenAI's voice names do not exist there. Settings → Voice says so under the speech provider, and the web chat says it once, in English or Arabic. You can choose another provider and voice at any time.
+
+A new Cloudflare Workers AI provider now starts on Gemma 4 26B. It calls tools, sees images, and holds 256,000 tokens of a chat. The old default held 24,000, too few for a long chat. Six Cloudflare models whose pages say they were deprecated on 20 November 2026, among them Kimi K2.6 and GLM-5.3 Flash, show as stopped in Model details.
+
+Settings offered a memory model, `sentence-transformers/paraphrase-multilingual-mistral`, that does not exist, so nothing could be searched by meaning with it. The list now offers `sentence-transformers/paraphrase-multilingual-mpnet-base-v2` in its place. If you saved the old one, it stays as you saved it, and Settings says it does not exist and makes no search vectors.
+
+<details>
+<summary>For developers</summary>
+
+OpenAI's image, speech, transcription and embedding models are in `model_prices.json`, with each one's last day. The gate in `tests/test_default_models_are_served.py` now also fails when a product file offers a shut-down model that draws, speaks or transcribes. It also fails when a model Kazma sends to OpenAI outside chat is no longer served and still offered. It reads quoted strings in scripts and `value` attributes, and no longer reads comments in YAML files. The Stability backend, `STABILITY_API_KEY` and Telegram's unused copies of the OpenAI and Groq transcription calls are gone. `generate_image` takes edges up to 1536 pixels.
+
+</details>
+
+## Current prices for hundreds of models, each with its date (2026-12-17)
+
+**Web UI** · Kazma knows the price of more than 480 models at 25 providers, and Model details says the day each price was read from the provider's own page.
+
+A call that showed its cost as unknown because Kazma had no price for the model now shows what it cost, and a daily dollar limit counts it. Your own price and your provider's list still win, and a model Kazma has no price for is shown as unknown, never priced as a similar one. When a maker announces a new price with its day, such as Gemini 3.6 and 3.8 Flash on 1 January 2027, Kazma charges the new price from that day without an update. The prices are read again every month and come with each release.
+
+A Google provider that signs in with Google Cloud credentials is now priced by Agent Platform's list, not by AI Studio's.
+
+<details>
+<summary>For developers</summary>
+
+The prices typed into two modules moved to `kazma-core/kazma_core/model_prices.json`, one model per line with its source page. `scripts/model_prices.py` merges a new reading and refuses a price that cannot be right, compares ours with OpenRouter's public list, and says in words what changed. A host's variant of a model, such as a `-turbo` one, no longer takes the plain model's price.
+
+</details>
+
+## Long tasks no longer stop to ask before reading mail or taking notes (2026-12-17)
+
+**Chat** · When Kazma's memory for a turn quotes a page, a file or a forwarded message, reading your mail and noting a finding in its own working notes no longer ask first.
+
+Every action that changes something still asks, YOLO included: sending, posting, writing a file, saving to memory or drafts, running a command, changing a setting, or opening an address nobody named. Kazma now decides this by what each tool is declared to do, so a new tool is placed by its declaration. A note written in such a turn keeps the memory's mark, so a later turn that shows it asks before every action too.
+
+## Research reports rest on the pages they read (2026-12-17)
+
+**Research** · A report's Sources list is the pages the research really read, and a citation of any other page, or of a page that does not back its passage, is listed in the report before it is published, in English or Arabic. A citation is matched to the exact address of the page read: a link with a different host, port, path or trailing slash is another page, and so is one that only looks like it, such as a full-width slash, a ligature or a curled apostrophe in the path, an escaped bracket or apostrophe where the page read had the character itself, or a host such as fass.example where the page read was faß.example. Only spellings of the same request are the same page: the host in capitals or in its encoded form, an escaped letter, digit, hyphen or tilde, an Arabic address written escaped or as letters, and an IPv6 address or a default port written another way. A link written in angle brackets is read whole, up to its last character, and the Sources list writes such an address the same way.
+
+An error page is never counted as a source, and two links that redirect to the same article count once; two different final addresses count as two. Long pages are read from start to end, every source gets room in the analysis, and a digest says which parts it read. The topic check reads the analysis itself, including paragraphs that begin with a bold label, and Arabic section headings count. A Word copy that could not be made is said, no partial Word file is left behind, and the Markdown report stays complete.
+
+Search keeps each result's address exactly as found, from a plain-text results page too, and an empty search is recorded as empty with the reason.
+
+A restart no longer cancels research that was running: it can be resumed, including research stopped before it began, which then starts from the beginning. A resume or run refused for a fixable reason before any step ran, such as a full report store, stays resumable and can be tried again. A finished research whose report file has gone is shown without a link to it, and one whose Word copy has gone keeps its report. The live view ends with the whole result, older entries can be listed with Show older and stay listed when the page refreshes, a full report store says which folder to clean, and research a long task starts stops when that task stops, even if it is stopped while the research is being attached to it.
+
+## Chat finds uploaded documents by their tools; a deleted document's failed job stops counting (2026-12-17)
+
+**Documents** · The document tools say they hold what you uploaded on the Documents page, and deleting a document clears its failed job.
+
+Chat already lists your documents when a message names them. Without that list, the document tools now say where your uploads are and how to list them, so chat reads them instead of searching your folders, in English and Arabic.
+
+A document job that failed after every retry stays an open problem only while its document is in your library. Delete / Archive the document and both the Documents page and the Dashboard stop reporting it; the problem names that choice beside Retry.
+
+## X Agent says "none" only after it has read (2026-12-17)
+
+**Web UI** · X Studio and the X settings no longer report an empty or missing item while they are still reading, or after a read that failed.
+
+"The X connector is not ready", "No scheduled posts", "No current results",
+zero subjects and zero posts today now wait for an answer. Settings says when the connection to
+X could not be read and offers Retry.
+
+The Threads view says a failed save as Studio does, and can reload the saved
+draft. A failed read of the threads is now named in both languages.
+
+## A field X Studio cannot save no longer costs the rest (2026-12-17)
+
+**Web UI** · An invalid cost per post in a campaign plan no longer stops the rest of the page from being saved.
+
+A post written after it was lost on leaving, under a line that read "Composer
+saved on this account". Everything else is now saved, the last valid value
+stays, and Studio names the field that is not saved. The same holds for an
+incomplete date, a fifth media ID and an overlong reply or quote link.
+
+The line reads saved only when everything typed is saved. After a failed save
+the next edit tries again, and a save refused after you leave is announced on
+the page you opened.
+
+## A draft that did not go out can be sent again (2026-12-17)
+
+**Web UI** · A refused or cancelled draft can be posted or scheduled again, and an old source no longer blocks it.
+
+X Studio says how old a source is before you post and lets you decide. A source that changed since the review still stops the post.
+
+An upload that never reached X can be tried again at once, and a wrong image description can be corrected.
+
+## An opt-out read by mistake can be undone (2026-12-17)
+
+**Chat apps** · An administrator can allow replies on X again when a person's words were read as a request to stop by mistake.
+
+The conversation shows the words and when they were written. Kazma asks for the
+reason and keeps who decided. A later request to stop counts at once, and a
+restored backup does not change the decision. Nothing is sent by it.
+
+While Kazma is still reading older mentions, replies cannot be approved yet,
+because one of them may ask to stop. If reading stopped, one button in the
+Inbox reads the rest.
+
+## A request to stop X replies holds to the end (2026-12-17)
+
+**Chat apps** · When someone on X asks Kazma to stop replying, no later Retry or Approve sends them a reply.
+
+Kazma keeps who wrote each mention from the first moment, even when the draft
+fails. For older conversations it reads the author on X before sending. If X
+does not answer, it sends nothing and says what to check.
+
+More ways of saying stop are understood in Arabic, such as من فضلك توقف and
+لاترد. Long posts are read whole. When more mentions arrive than one poll
+reads, the next poll continues where the last one stopped. The first time,
+Kazma reads all the mentions X still offers for requests to stop, and drafts
+replies only to those from the last 24 hours.
+
+A reply that cites an old source no longer dead-ends: you are told its age and
+decide. An automatic reply X refused can be tried again, and a mention still
+gets one reply at most.
+
+Restoring a backup keeps later opt-outs. It also keeps the final result of
+replies that expired since. If the X replies file is damaged, Kazma says which
+file to move aside and what that loses.
+
+## X settings say why a save was refused and why Auto is greyed (2026-12-17)
+
+**Web UI** · A refused save lists each problem in words, and Settings → X no longer sends what the server refuses.
+
+Saving Settings → X could show "[object Object],[object Object]": a note left without a date or text, or a job limit changed before a job was chosen, was refused and the page printed the server's list as objects. Every page now shows a refused request as readable lines in English or Arabic that name the field. The X form checks notes, the chosen job and evidence ages before saving, keeps the save's warnings beside Save, and a page left open across an update says to reload it. Beside "auto — post without asking", the form says why it cannot be chosen and what to do next; a saved auto that drafts until the qualification is passed says so and links to the qualification.
+
+## Approval cards survive an immediate restart (2026-12-16)
+
+**Chat** · Kazma saves the pending approval with the reply before showing the card to the reader.
+
+A restart just as the question appeared could leave the stored reply without its question.
+
+## Disconnecting GitHub turns the bot's name off (2026-12-16)
+
+**Web UI** · The switch for the bot's name on commits is stored as on or off, and an older text value reads right.
+
+Disconnecting GitHub stored the word "false", which was read as on, so commits kept the bot's name. A settings restore also listed this switch as changed every time; it now lists it only when it is.
+
+## Scheduled work can resume after cancellation during a database write (2026-12-16)
+
+**Chat** · Stopping the scheduler while SQLite starts a transaction no longer leaves the connection locked for its next job.
+
+The shared transaction helper queues a rollback after a cancelled start and preserves any earlier transaction.
+
+## A chat is named by its first message, never by a command (2026-12-16)
+
+**Chat** · Pressing Long, or sending any slash command, in a new chat no longer names it "/long on".
+
+The chat is called "New chat" in your language until you ask something, and then your question names it. This holds for every command. A chat that already has a command for its name keeps it until you rename it.
+
+## Pull request checks finish sooner (2026-12-16)
+
+**Developer** · CI runs the test suite in twelve shards instead of six (three on a pull request) and the browser tests in eight instead of four.
+
+One slow check, the count of structural debt, used to pass its two-minute limit on CI. Its process ended and about 50 other test files were run again, one after another, in most runs. It now reads each file once, takes about a third of the time, and finds exactly the same.
+
+## CI runs the Postgres checks side by side and leaves a slow package mirror (2026-12-16)
+
+**Developer** · CI runs the Postgres tests plain and with Spaces' second lock armed on two runners at once, instead of one after the other.
+
+`Tests (Postgres backend)` stays the required check. It passes only when both runs passed, or when the plan left Postgres out.
+
+Each test shard downloads LibreOffice and fonts first. When the download takes over 90 seconds twice, it now asks Ubuntu's main archive instead of waiting, which took up to 42 minutes.
+
+## The answer to a command is in view (2026-12-16)
+
+**Chat** · The chat scrolls to what /help, /long and the other commands answer.
+
+/help's list landed about a screen below what was shown, and a quick answer could stay just under the message box. If you scroll up afterwards, the page leaves you where you are.
+
+## Delete confirmations name what is deleted (2026-12-16)
+
+**Web UI** · Deleting a chat, a scheduled task, a scheduled X post or a research result shows its name in the question.
+
+The name has a line of its own and reads in its own direction, whichever language the page is in.
+
+## Context shows what the model was really sent (2026-12-16)
+
+**Chat** · The Context number is the size of the chat's last call to the model, and it is the same after a reload.
+
+It counted only the text you can see: 760 tokens for a chat whose calls sent more than 13,500, and another number after a reload. It now includes the instructions, the tools and memory, as the provider counted them. Before the first answer it is an estimate, and it says so.
+
+## The deep health check runs once for everyone who asks (2026-12-16)
+
+**Security** · Many requests to `/health/deep` at the same moment now share one run of its checks.
+
+Each used to start its own, which could use up the server's workers. A saved answer that says Kazma is unhealthy is also sent as a failure now; it was sent as a success for up to 30 seconds.
+
+## Putting files back in the IDE asks first (2026-12-16)
+
+**Security** · Rejecting a patch in the IDE's review, or restoring a checkpoint, now asks for your approval like a save or a delete does. It used to change the files at once, so an API token that could not save a file could still roll files back or delete one.
+
+There is one card for the whole restore. It lists each file and what happens to it, and the approval holds only while those files stay as they were. Kazma can also undo its own patch this way when you ask it to, with the same card.
+
+## A waiting reply no longer shows the answer before it (2026-12-16)
+
+**Chat** · While a reply waited for your approval, or after you stopped one, it showed the previous message's answer as its own and saved it. It now shows only what was said in that reply.
+
+An answer that came after an approval, or after a file was written, could also be printed twice, and the words before the approval could be lost. Each part now stays in its place, once, live and after a reload. So does a steered answer, which was saved twice, and the last words before a stop or a failure are kept.
+
+A message sent while a reply is still running is now followed to the end of its own answer. The end of the reply it replaced could end it too.
+
+## Sign-in with an outside provider sends nothing to unknown hosts (2026-12-16)
+
+**Security** · With OIDC sign-in, the provider's own document names where Kazma sends the sign-in code and the client secret. Kazma now uses an address only on the provider's own host, on one Google or Microsoft is known to use, or on one you name in `KAZMA_OIDC_ENDPOINT_HOSTS`. It must be a public `https` address, and redirects are not followed. A provider on your own network still works.
+
+If your provider signs in on another host (Amazon Cognito does), set that variable before you update. The log names the host when one is refused. Kazma must reach the provider itself: a proxy from `HTTPS_PROXY` is no longer used for sign-in.
+
+## The Dashboard says what is left of the budget once (2026-12-16)
+
+**Web UI** · The headroom stands under Total Cost only, worked out from the cost on that card.
+
+The Uptime card repeated it with a different number. With no budget, or on a member's page, no headroom is shown instead of an invented one.
+
+## Pages say one true thing about their state (2026-12-16)
+
+**Web UI** · Small corrections to the Workspace, Knowledge, Swarm and Settings pages.
+
+- Workspace: a folder that is not a Git repository has no Clean badge. The GitHub card says your account is connected and, apart from that, whether this folder is on GitHub. A status that could not be read is said as that.
+- Knowledge: each Refresh button shows one icon. So do Prev and Next in the Swarm history.
+- Settings, This space's data: in the admin's own space, the note that it is backed up with the install is ordinary text, not a red error.
+
+## A scraping proxy gets the address Kazma checked (2026-12-16)
+
+**Security** · When pages are fetched through a scraping proxy, Kazma now asks the proxy for the exact public address it checked. It used to pass the site's name, and the proxy looked it up again, so a name with two answers could lead into the proxy's own network.
+
+The proxy must allow tunnels to port 443, and to port 80 for plain `http` pages.
+
+## Retry unavailable checkpoints independently (2026-12-16)
+
+**Chat** · Startup continues other tasks when one checkpoint cannot be read.
+
+Recovery checks deferred chats again every 30 seconds. After 60 attempts it logs a warning and leaves the checkpoints intact.
+
+## Workspace checks and safer diagnostics (2026-12-16)
+
+**Security** · Kazma checks the project folder again before starting Git and keeps settings values and private paths out of more diagnostic messages.
+
+The IDE checks whole path components. Mail and X validation failures use controlled messages, and an audit request with long spaces keeps its scope in English and Arabic.
+
+## Keep reminders queued on time (2026-12-16)
+
+**Chat apps** · A job queued within its catch-up window still runs if it has to wait for a free slot.
+
+The scheduler checks the stored occurrence again before it starts. Jobs already late beyond the window when first seen are still recorded as missed.
+
+## Every step of a turn is named in plain words (2026-12-16)
+
+**Chat** · A tool's step reads "Scheduled a task" (جدول مهمة), not "schedule task", for all of Kazma's tools in English and Arabic.
+
+Only 23 tools had words; the others showed their internal names, in the Arabic page too. Where people share a space, the Kazma tag under each answer is كاظمه on the Arabic page.
+
+## A stopped reply says it was stopped (2026-12-16)
+
+**Chat** · Pressing Stop now shows "Stopping…" and then "Stopped" at once.
+
+The page used to keep saying "Kazma is thinking…" until a reload, which then called the reply "Completed". Stopping a reply that waits for an approval also removes its card, and a card you had already answered keeps your answer.
+
+## Research and Swarm streams end when access does (2026-12-16)
+
+**Spaces** · When someone leaves a shared space, or signs out, every open Research, Swarm and telemetry stream of theirs ends at once.
+
+These streams asked who was reading only when they opened, and went on sending results until the work finished. Other members' streams go on.
+
+## The Swarm page is ready again after an on-demand task (2026-12-16)
+
+**Swarm** · After a task on a worker made for it, the page says "On demand, ready" instead of "Stopped, swarm idle".
+
+Auto also stays the chosen worker for the next task. A worker of your own that is stopped still reads Stopped.
+
+## The website's repository has its new address (2026-12-16)
+
+**Developer** · The metrics job and the guides name the website's repository in the KazmaAI organization.
+
+The job reached it through GitHub's redirect from the old address, which a new repository of that name would have broken.
+The supply-chain guide names `KazmaAI` as the owner for new PyPI publishers and for Azure signing.
+
+## The Arabic pages say كاظمه everywhere (2026-12-15)
+
+**Web UI** · Every Arabic text and tab title names Kazma كاظمه instead of the Latin "Kazma".
+
+404 Arabic texts and 20 page titles still wrote the name in Latin letters. Kazma Watch and technical names such as KazmaAI stay as written. A check keeps the Latin name out of Arabic text.
+
+## Large extractions stop before approval (2026-12-15)
+
+**Security** · The shell tool refuses unzip requests with more than 128 output entries.
+
+Smaller archives still get individual checks for links and protected files.
+
+## Sign-in limits simultaneous password checks (2026-12-15)
+
+**Security** · Up to four password checks run at once per server process. A sign-in that arrives while all four are busy waits up to five seconds for its turn. If none comes free it is told to try again, and that never counts as a failed attempt.
+
+Invalid sign-in callbacks no longer produce an exception trace for every request.
+
+## A pasted task keeps its first word (2026-12-15)
+
+**Chat** · Options are read from the command line only.
+
+A task on the next line keeps its wording even if it starts with an option or number.
+
+## Wait for the original chat adapter at restart (2026-12-15)
+
+**Chat** · An interrupted chat with a saved destination is retried when the gateway becomes ready.
+
+Recovery checks the checkpoint again before continuing in the original chat, including WhatsApp.
+
+## Child crawl status respects space membership (2026-12-15)
+
+**Research** · The child status tool now uses the same visibility check as the crawl list.
+
+Older crawl records need evidence that they belong to the selected space.
+
+## Truncated replies retry with one output limit (2026-12-15)
+
+**Chat** · The retry increases the field the provider accepted.
+
+The request no longer sends two different token limits.
+
+## Arabic messages use كاظمه throughout the core (2026-12-15)
+
+**Chat** · Arabic replies, memory labels, account links and installation alerts now use كاظمه.
+
+English messages and product names such as Kazma Watch keep their spelling.
+
+## A declined tool ends the plan with the answer (2026-12-15)
+
+**Chat** · When you decline a tool a planned task asked for, the answer written without it stays, with one note after it saying the task stopped there.
+
+Before, the task check sent the model back after its answer until the task stopped as "no_progress", "0/3". The model wrote its answer up to three times, and the page showed those copies as plain text with their Markdown asterisks, followed by the stop summary. The plan card still showed step 1 as Running under a turn marked Completed.
+
+<details>
+<summary>What changed</summary>
+
+- A call you decline on its approval card blocks the step it was asked for, with the decline as the reason. When the model then writes its answer, the task ends there with the reason `declined:<tool>`. The model is not sent back to ask for the tool again.
+- The answer stays the turn's answer. The stop note follows it once, in the language of your message: "Task stopped before completion: you declined the tool python_exec, so it did not run, and anything above was written without it." Other stop reasons still replace the model's claim with the summary.
+- The stop summary, its step lines, the unpriced-call note and the read-only question now come from the catalog in English and Arabic. Each step's status uses the plan card's word, and a line is shown only when it lists steps.
+- A step left open when its task ended reads "Not done" (لم تُنجز) on the card, in chat apps and in the summary. A finished turn's card never shows a running step.
+- Narration, the model's text kept above the answer, renders as Markdown, as the answer does.
+
+</details>
+
+## Deleting an account removes its saved password hash (2026-12-15)
+
+**Security** · Deleting a person also deletes their credential from the vault.
+
+Other accounts keep their passwords.
+
+## Knowledge crawls stop when a member leaves (2026-12-15)
+
+**Research** · A member’s crawl stops when they lose access to its space.
+
+Each new page also checks whether the person still belongs there.
+
+## Container startup excludes the working folder from imports (2026-12-15)
+
+**Install** · The Docker command starts Python with safe path handling.
+
+The server uses installed modules at startup.
+
+## File attribution works without a chat timestamp (2026-12-15)
+
+**Memory** · Memory revisits older file copies that lacked a stored timestamp.
+
+The stored message and turn number must match unambiguously.
+
+## Imported conversations retain their source (2026-12-15)
+
+**Memory** · Recall identifies outside text in imported history.
+
+This also applies to older imports that carry the source name.
+
+## Python checks composed install paths (2026-12-15)
+
+**Security** · The approval check follows paths through containers and command arguments.
+
+It also checks paths passed through exception arguments.
+
+## Chat reconnects detect a restarted journal (2026-12-15)
+
+**Chat** · A cursor from a previous server process triggers a history refresh.
+
+The check applies even when the new conversation has already produced more events.
+
+## Sign-in checks the forwarding proxy (2026-12-15)
+
+**Security** · Sign-in through an undeclared proxy stops before counting password attempts.
+
+Declare the proxy in the trusted proxy settings before using forwarded requests.
+
+## Memory screens Arabic instructions in saved text (2026-12-15)
+
+**Memory** · Memory checks Arabic and English attempts to override instructions.
+
+The same screen applies to notes and extracted facts.
+
+## The memory map stays where you put it (2026-12-15)
+
+**Web UI** · Home and Show all keep every dot in view even if you just selected a search result or a dot.
+
+Zoom and pan also stop the previous move.
+
+## Shared memory checks who can forget a turn in chat (2026-12-15)
+
+**Spaces** · Members can forget their own turns and change their own facts.
+
+The space owner can also do this for another member.
+
+## Memory checks the spelling of names from outside text (2026-12-15)
+
+**Memory** · An ordinary word in a request can resemble a name from a file.
+
+The check distinguishes Arabic hamza spellings and checks English capitalization and naming phrases.
+
+## Pasted messages keep their author across paragraphs (2026-12-15)
+
+**Memory** · A blank line in a pasted message no longer makes its next paragraph yours.
+
+Chat timestamps and mail introductions also help identify copied requests to remember or forget.
+
+## Wishes and reported statements stay separate from present facts (2026-12-15)
+
+**Memory** · A wish to move no longer changes your saved home.
+
+The quick pass checks how the clause begins and who made the statement in Arabic and English.
+
+## Remembered notes require the words you supplied (2026-12-15)
+
+**Memory** · Adding a number or a denial to a note changes its attribution.
+
+Only notes supported by your request can receive explicit trust.
+
+## Memory tidy-up: the model answers, and a project note is no secret (2026-12-15)
+
+**Memory** · A memory review now gets the model's proposals, says when a part came back empty, and no longer proposes to forget a note that only mentions an app id.
+
+<details>
+<summary>Details</summary>
+
+- Each review call asks the model not to reason first. DeepSeek's model reasoned by default and spent the whole answer budget on it, so a review paid for its calls and read nothing back.
+- A part that comes back with no answer is the review's stated reason on the page, in English and Arabic.
+- A fact counts as a secret only when its value stands close to a credential word; an app id or a bot id is public and no longer counts.
+- Stop works even when pressed before the section has read the running review.
+
+</details>
+
+## Model price edits stay open on a direct link (2026-12-15)
+
+**Web UI** · Opening Settings directly on Models no longer closes a price editor just after you open it.
+
+The page selects the requested tab using the provider data it already loaded. A duplicate response could replace the row while you were editing it.
+
+## Model downloads use a filtered environment (2026-12-15)
+
+**Security** · Ollama pulls receive only the environment allowed for child tools.
+
+Server credentials stay out of the download process.
+
+## Profile photo uploads use less memory (2026-12-15)
+
+**Web UI** · Photos up to 12 megapixels are resized before conversion.
+
+One image is decoded at a time and each person can submit ten uploads per minute by default.
+
+## Provider retries keep the reason for rejection (2026-12-15)
+
+**Chat** · A context limit or content refusal after a rate limit keeps its classification.
+
+The same recovery options apply on the first attempt and after backoff.
+
+## Remote readiness checks show only status (2026-12-15)
+
+**Security** · Remote monitoring receives the status and HTTP result.
+
+Detailed provider and store diagnostics stay available to the local guard.
+
+## Moved databases keep their protection (2026-12-15)
+
+**Security** · Tools respect database locations set outside the data folder.
+
+SQLite journals and sidecar files follow their database.
+
+## Replica cookies use an opaque default (2026-12-15)
+
+**Security** · The default browser cookie no longer contains the server’s host name.
+
+An explicitly configured replica ID still takes precedence.
+
+## Include every open plan at startup (2026-12-15)
+
+**Chat** · Older running tasks stay visible even when more than 200 plans are open.
+
+Recovery also looks past repeated checkpoints for a busy chat when checking other recent turns.
+
+## Resume only unfinished checkpoints (2026-12-15)
+
+**Chat** · Restart recovery checks for pending work before scheduling a task.
+
+A failed turn, an approval wait or a checkpoint belonging to another plan no longer counts as a resumed task.
+
+## Restored settings and their undo record save together (2026-12-15)
+
+**Install** · A failure to save the undo record stops the restore.
+
+The previous settings and undo history stay together.
+
+## Protect edits made during restore and undo (2026-12-15)
+
+**Install** · Both actions require the preview digest when applied through the settings API.
+
+A changed setting invalidates the preview. The settings and undo record are checked and saved in one transaction, including rows removed by undo.
+
+## Scheduled works on every visit through the side menu (2026-12-15)
+
+**Web UI** · Opening Scheduled a second time from the side menu no longer stops its page with an error.
+
+The side menu runs a page's script again on each visit; Scheduled declared three names in a way that cannot be declared twice, so its second visit failed. A check now keeps every page script safe to run again.
+
+## Rewritten secrets keep their Windows protection (2026-12-15)
+
+**Security** · A replacement file receives its integrity label before it contains a secret.
+
+Low integrity tools stop if a protected file loses its label.
+
+## The local settings copy follows chat and space deletion (2026-12-15)
+
+**Spaces** · Deletion refreshes the copy used for offline startup.
+
+A deleted chat’s settings no longer wait for the next scheduled refresh.
+
+## Ending a browser session ends its chat streams (2026-12-15)
+
+**Security** · Signing out a device stops its open streams.
+
+Other signed-in devices can continue receiving messages.
+
+## Slack polling follows all pages of new messages (2026-12-15)
+
+**Chat apps** · Messages are queued oldest first across pages.
+
+A saved channel cursor prevents routine replay on restart. A full queue leaves the message pending. A channel with no cursor yet (its first poll, or a new bot token) starts from its newest message and answers nothing older. A channel with no messages yet starts from the moment it is first read, so its first message is answered.
+
+## Bookmarks follow a space through export and removal (2026-12-15)
+
+**Spaces** · Exports and transfers include bookmarks.
+
+Erasing a space removes its bookmarks while keeping other spaces intact.
+
+## Erasing a space clears its chat connections (2026-12-15)
+
+**Chat apps** · Direct and group bindings are removed after the space’s chat data.
+
+Connections to other spaces remain available.
+
+## Dashboard spend follows the current space (2026-12-15)
+
+**Spaces** · A member sees the cost recorded for their space.
+
+Only administrators see installation totals and the time since the last message.
+
+## Settings and space file tests run independently (2026-12-15)
+
+**Developer** · Running the chat adapter tests before Settings no longer starts chat connections with test credentials.
+
+The container test reads the file through the runtime's mount path on Linux and Windows. It still requires a successful read from the active space and checks that the other space's text stays out.
+
+## Store checks refuse device and network paths (2026-12-15)
+
+**Security** · Windows aliases are refused before resolving a file.
+
+The same check covers secrets and installation files.
+
+## Resync a chat immediately after a stream overflow (2026-12-15)
+
+**Chat** · An attached client is told to refresh if its live queue drops an event.
+
+Even if the last two frames are lost, the client can recover the saved reply without waiting for the idle timeout.
+
+## A structured refusal reaches the chat (2026-12-15)
+
+**Chat** · A provider refusal with empty content is reported as a refusal.
+
+A configured backup can then handle the request under the usual rules.
+
+## Forgetting a turn also removes its worker results (2026-12-15)
+
+**Memory** · New tasks dispatched by a conversation carry the originating turn ID.
+
+Late results from a forgotten turn stay out of memory.
+
+## Space settings respect credential ownership (2026-12-15)
+
+**Security** · The vault decides which credentials belong to the installation.
+
+A space cannot use a shortened reference to read an installation key.
+
+## Workspace access requires a selected space (2026-12-15)
+
+**Spaces** · With Spaces enabled, unbound work can no longer use the owner’s workspace.
+
+Single-user workspace selection stays unchanged.
+
+## The X calendar supports a working campaign (2026-12-15)
+
+**Web UI** · Plan a campaign with individually reviewed posts, planning estimates and a booking report.
+
+Calendar checks how long an uploaded image stays available before it books or moves a post.
+
+## X Agent opens with a daily briefing (2026-12-15)
+
+**Web UI** · The first page of X Agent shows what needs review, what is scheduled and what was published.
+
+The owner can opt in to daily counts on the configured operations channels. Inbox distinguishes archiving from deletion on X. Insights separates recorded model costs from calls without a price.
+
+## Automatic X replies wait for permission and a direct request (2026-12-15)
+
+**Chat apps** · An automatic reply needs a permission record for the account and a person who asked for it.
+
+English and Arabic opt-outs stop further replies to that person. Sensitive phrases open a case for a person to handle. The words for opting out, asking and opening a case match in both languages: "the app stopped" and "why don't you reply?" are no longer read as opt-outs in Arabic.
+
+## Reviewers can flag a reply without changing policy (2026-12-15)
+
+**Web UI** · Reviewers can flag language, tone and factual issues in an X reply.
+
+Agent compares recorded tuning runs on identical inputs. Reusing a release conversation for tuning makes it ineligible for release evidence.
+
+## Review the destination before posting on X (2026-12-15)
+
+**Web UI** · X Studio shows the account, the exact text and the destination for review before you post or book.
+
+The review names the verified account, the reply or quote target, the media IDs and the scheduled time. After posting, choose Continue thread to reply to the last post. The next draft starts independently.
+
+Check on X asks you to review a possible match before linking it to an uncertain send. A missing result leaves the operation on hold.
+
+## X Studio splits a long draft into numbered posts (2026-12-15)
+
+**Web UI** · Studio splits a long draft into editable posts with Arabic or Latin numbering and keeps the original.
+
+Guided setup previews job and voice settings in English and Arabic. Inbox links to the shared subject editor. When the list of libraries cannot be read, Settings says so and offers Retry.
+
+## Administrators can pause or limit what Kazma posts on X (2026-12-15)
+
+**Security** · Administrators can pause X writes, require review, set quiet hours and hold scheduled work.
+
+Delegated approvals apply across the web publishing actions. Activity explains why a post is held, in English and Arabic. When a control, a booking or a permission cannot be read, or is not as it was written, nothing is sent.
+
 ## The account button shows your name and your role (2026-12-15)
 
 **Web UI** · The account button at the foot of the menu shows the name you choose in My account and your role as a coloured badge.

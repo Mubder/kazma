@@ -21,7 +21,7 @@ Every model here is a scripted stand-in: no provider is called.
 from __future__ import annotations
 
 import asyncio
-import time
+import threading
 from pathlib import Path
 
 import pytest
@@ -63,17 +63,23 @@ def test_a_council_paused_at_its_cap_starts_no_new_call(monkeypatch):
     world.prices["model-0"] = (0.01, 2000.0)  # seat A: one opening never fits under this cap
     events: list = []
     real_pause, real_begin = store.pause, store.begin_turn
+    # A write and its note are one step, so the notes stand in the order the
+    # store committed. Noted after the write, a call sent just before the
+    # pause could be noted after it (CI, 2026-12-19).
+    in_order = threading.Lock()
 
     def pause(council_id, reason, **kw):
-        done = real_pause(council_id, reason, **kw)
-        if done:
-            events.append(("paused", reason, time.monotonic()))
+        with in_order:
+            done = real_pause(council_id, reason, **kw)
+            if done:
+                events.append(("paused", reason))
         return done
 
     def begin(council_id, token, **kw):
-        got = real_begin(council_id, token, **kw)
-        if got is not None:
-            events.append(("sent", kw["seat"], time.monotonic()))
+        with in_order:
+            got = real_begin(council_id, token, **kw)
+            if got is not None:
+                events.append(("sent", kw["seat"]))
         return got
 
     monkeypatch.setattr(store, "pause", pause)
@@ -98,8 +104,7 @@ def test_a_council_paused_at_its_cap_starts_no_new_call(monkeypatch):
         return state
 
     state = _run(go())
-    paused_at = next(t for kind, what, t in events if kind == "paused" and what == "cap")
-    after = [what for kind, what, t in events if kind == "sent" and t > paused_at]
+    after = [what for kind, what in events[events.index(("paused", "cap")):] if kind == "sent"]
     assert state["council"]["status"] == "paused" and state["council"]["pause_reason"] == "cap"
     assert after == [], f"calls started after the cap pause: {after}"
 
