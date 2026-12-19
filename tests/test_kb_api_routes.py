@@ -68,9 +68,17 @@ class _Store:
         return None if lib is None else str(lib.get("created_at") or "made")
 
     # What a delete owes and has finished, as the real store records it.
-    def owe_removal(self, lib_id, copy, generation):
+    def owe_removal(self, lib_id, copy, generation, *, crawl_jobs=None):
         self.seen("store.owe_removal")
+        if crawl_jobs is not None:
+            self.crawl_snapshot = dict(crawl_jobs)
         self.__dict__.setdefault("owed", {})[(lib_id, copy)] = generation
+
+    def hold_crawl_generation(self, lib_id):
+        from contextlib import nullcontext
+
+        self.seen("store.hold_crawl_generation")
+        return nullcontext(None if lib_id in self.archived else self.library_generation(lib_id))
 
     def removal_done(self, lib_id, copy, generation):
         self.seen("store.removal_done")
