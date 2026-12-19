@@ -244,13 +244,15 @@ async def request_approval_via_registry(
 
     if not gate_registry_enabled():
         return False
+    # No line below writes a value of the call: its gate record names the tool.
+    # `kazma mcp` runs without the server's escaping log handler, so a name
+    # the caller chose could forge a line (tests/test_bus_bridge.py).
     watcher = live_watcher()
     if watcher is None:
         logger.warning(
-            "[BusBridge] no live watcher on %s — refusing %s rather than "
+            "[BusBridge] no live watcher on %s — refusing a tool call rather than "
             "queueing an approval nobody will see",
             gate_db_path(),
-            tool_name,
         )
         return False
 
@@ -266,7 +268,7 @@ async def request_approval_via_registry(
     try:
         tenant = require_space_id()
     except NoSpaceBound:
-        logger.warning("[BusBridge] %s names no space -- refused, not asked in the owner's", tool_name)
+        logger.warning("[BusBridge] a tool call names no space -- refused, not asked in the owner's")
         return False
 
     tid = thread_id or f"mcp:{_WATCHER_ID}"
@@ -291,12 +293,11 @@ async def request_approval_via_registry(
             ttl_seconds=timeout,
         )
     except Exception:
-        logger.warning("[BusBridge] could not register gate for %s", tool_name, exc_info=True)
+        logger.warning("[BusBridge] could not register the gate of a tool call", exc_info=True)
         return False
 
     logger.info(
-        "[BusBridge] %s is waiting for approval (gate=%s, watcher=%s, %.0fs)",
-        tool_name,
+        "[BusBridge] a tool call is waiting for approval (gate=%s, watcher=%s, %.0fs)",
         gate_id,
         watcher.kind,
         timeout,
@@ -328,5 +329,5 @@ async def request_approval_via_registry(
         )
         return approved
 
-    logger.warning("[BusBridge] approval for %s timed out after %.0fs", tool_name, timeout)
+    logger.warning("[BusBridge] approval timed out after %.0fs (gate=%s)", timeout, gate_id)
     return False
