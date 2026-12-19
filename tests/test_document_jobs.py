@@ -86,6 +86,22 @@ def _enqueue(
     )
 
 
+def test_old_job_projection_has_no_publication_proof(tmp_path):
+    from kazma_core.documents.jobs import _job
+
+    path = tmp_path / "documents.db"
+    metadata, jobs = _repository(path)
+    try:
+        _enqueue(metadata, jobs)
+        row = dict(jobs._conn.execute("SELECT * FROM document_jobs").fetchone())
+        row.pop("published_attempt")
+        row.pop("manifest_sha256")
+        assert _job(row).publication is None
+        assert _job({**row, "published_attempt": 1, "manifest_sha256": "a" * 64}).publication is not None
+    finally:
+        metadata.close()
+
+
 def _ready(jobs: DocumentJobRepository, job):
     job = jobs.transition(
         tenant_id=job.tenant_id,

@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
 from typing import Any, NamedTuple
 
-from kazma_core.db.sqlite_columns import add_missing_columns
+from kazma_core.db.sqlite_columns import add_missing_columns, later_column
 
 from .models import DocumentId, DocumentJobState, JobId, PublishedParse, VersionId, new_job_id
 from .repository import DocumentRepository
@@ -807,8 +807,8 @@ def _job(row: sqlite3.Row) -> DocumentJobRecord:
         request_digest=row["request_digest"],
         force_ocr=bool(row["force_ocr"]),
         # As stored: read through ``publication_of``, never converted here.
-        published_attempt=row["published_attempt"],
-        manifest_sha256=row["manifest_sha256"],
+        published_attempt=later_column(row, "published_attempt"),
+        manifest_sha256=later_column(row, "manifest_sha256", ""),
         unresolved_reason=_stored_reason(row) or "",
     )
 
