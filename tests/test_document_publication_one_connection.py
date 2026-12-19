@@ -37,9 +37,6 @@ import pytest
 from tests.test_document_legacy_publication_upgrade import _legacy_in_place, _space
 from tests.test_document_parse_published_when_ready import TENANT, svc  # noqa: F401
 
-psycopg = pytest.importorskip("psycopg")
-psycopg_pool = pytest.importorskip("psycopg_pool")
-
 _IDS = itertools.count(1)
 
 
@@ -114,7 +111,6 @@ class _Connection:
     """Just enough of a psycopg connection for psycopg_pool and the queue."""
 
     table: _Table
-    pgconn = SimpleNamespace(transaction_status=psycopg.pq.TransactionStatus.IDLE)
     closed = False
 
     @classmethod
@@ -153,7 +149,10 @@ class _Connection:
 
 
 def _pool(table: _Table, size: int):
-    connection = type("Connection", (_Connection,), {"table": table})
+    psycopg = pytest.importorskip("psycopg")
+    psycopg_pool = pytest.importorskip("psycopg_pool")
+    pgconn = SimpleNamespace(transaction_status=psycopg.pq.TransactionStatus.IDLE)
+    connection = type("Connection", (_Connection,), {"table": table, "pgconn": pgconn})
     return psycopg_pool.ConnectionPool(connection_class=connection, min_size=1, max_size=size, timeout=0.5,
                                        open=False)
 

@@ -40,9 +40,7 @@ from tests.test_document_backup_digests import _manifest
 from tests.test_document_legacy_publication_upgrade import _answer, _legacy_staged, _space
 from tests.test_document_parse_published_when_ready import TENANT, svc  # noqa: F401
 
-psycopg = pytest.importorskip("psycopg")
-
-from tests.test_document_publication_one_connection import _Connection, _pool, _Table  # noqa: E402
+from tests.test_document_publication_one_connection import _Connection, _pool, _Table
 
 
 def _on_the_stand_in_queue(doc, job) -> _Table:
@@ -54,6 +52,7 @@ def _on_the_stand_in_queue(doc, job) -> _Table:
 @pytest.mark.parametrize("fault", ["directory_sync", "commit_aborted"])
 @pytest.mark.parametrize("next_in_place", ["the_same_bytes", "a_different_parse"])
 def test_a_rolled_back_upgrade_never_publishes_what_stands_in_place(svc, monkeypatch, fault, next_in_place):  # noqa: F811
+    psycopg = pytest.importorskip("psycopg")
     doc, job, stage = _legacy_staged(svc, monkeypatch)
     expected = stage.read_bytes()
     assert b"3 March" in expected

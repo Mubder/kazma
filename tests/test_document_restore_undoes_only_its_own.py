@@ -234,7 +234,7 @@ def test_recovery_never_takes_a_table_for_the_dead_runs_by_its_name(pg_store, tm
     def fetch(self):
         if "pg_catalog.pg_class" in self._sql:
             if catalog["offline"]:
-                import psycopg
+                psycopg = pytest.importorskip("psycopg")
 
                 raise psycopg.OperationalError("the catalog cannot be read")
             return [{"name": "document_jobs", "oid": catalog["oid"]}]

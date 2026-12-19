@@ -1064,8 +1064,8 @@ class Restore(_ServiceOp):
 
             if not backup_pg._root_journal(case.target).exists():
                 found.append("the refusal removed the journal that records the unfinished restore")
-            import psycopg
-            from psycopg import sql
+            psycopg = pytest.importorskip("psycopg")
+            sql = psycopg.sql
 
             with psycopg.connect(case.dsn, autocommit=True) as conn:  # the operator's step
                 conn.execute(sql.SQL("DROP TABLE {}").format(sql.SQL(", ").join(map(sql.Identifier, unproven))))
@@ -1274,7 +1274,7 @@ def _installed_at(root: Path, backends: tuple[str, str]) -> Iterator[None]:
 def _new_database(admin_dsn: str, prefix: str, *, template: str = "") -> str:
     import secrets
 
-    import psycopg
+    psycopg = pytest.importorskip("psycopg")
 
     # Never from uuid4: a cell's ids are made in order (points.same_ids),
     # and a database's name is the whole server's.
@@ -1285,7 +1285,7 @@ def _new_database(admin_dsn: str, prefix: str, *, template: str = "") -> str:
 
 
 def _drop_database(admin_dsn: str, dsn: str) -> None:
-    import psycopg
+    psycopg = pytest.importorskip("psycopg")
 
     with psycopg.connect(admin_dsn, autocommit=True) as admin:
         admin.execute(f'DROP DATABASE IF EXISTS "{dsn.rpartition("/")[2]}" WITH (FORCE)')
@@ -1843,7 +1843,7 @@ def test_control_the_restore_check_finds_an_original_missing_and_a_changed_sourc
 def test_control_the_restore_check_reads_every_document_table(tmp_path, private_database):
     """Recheck 9: the failed-restore check read only ``document_jobs``; a
     left ``document_acl`` passed."""
-    import psycopg
+    psycopg = pytest.importorskip("psycopg")
 
     admin, _dsn = private_database
     dsn = _new_database(admin, "kazma_matrix_control")

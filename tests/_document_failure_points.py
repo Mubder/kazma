@@ -66,6 +66,7 @@ from pathlib import Path
 from typing import Any
 
 import kazma_core
+import pytest
 
 _KAZMA = os.path.normcase(str(Path(kazma_core.__file__).resolve().parent)) + os.sep
 _OWN_MODULES = (os.path.normcase(os.path.join("documents", "")), os.path.normcase(os.path.join("migration", "")))
@@ -734,11 +735,8 @@ def _gone(call: Callable[[], Any], lost: type[BaseException], what: str) -> Any:
 
 
 def _psycopg_hooks() -> list[tuple[Any, str, Any]]:
-    try:
-        import psycopg
-        from psycopg import pq
-    except ImportError:
-        return []
+    psycopg = pytest.importorskip("psycopg")
+    pq = psycopg.pq
     real_execute = psycopg.Cursor.execute
     real_commit = psycopg.Connection.commit
     real_rollback = psycopg.Connection.rollback
@@ -831,8 +829,9 @@ def installed(monkeypatch: Any, *, admin_dsn: str = "") -> Iterator[None]:
     monkeypatch.setattr(builtins, "open", opener)
     monkeypatch.setattr(sqlite3, "connect", _connect_hook(sqlite3.connect))
     monkeypatch.setattr(subprocess, "run", _process_hook(subprocess.run, "subprocess.run"))
-    for owner, name, hook in _psycopg_hooks():
-        monkeypatch.setattr(owner, name, hook)
+    if admin_dsn:
+        for owner, name, hook in _psycopg_hooks():
+            monkeypatch.setattr(owner, name, hook)
     _ADMIN["dsn"] = admin_dsn
     try:
         yield
