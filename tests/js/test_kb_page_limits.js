@@ -53,5 +53,8 @@ async function run() {
   assert.equal(continued, undefined);
   await page.resumeCrawl(true);
   assert.equal(continued, "/api/kb/jobs/docs%3Aabc/resume?after=200");
+  page.activeJob = { job_id: "docs:abc", resume_available: true };
+  await page.resumeCrawl();
+  assert.equal(continued, "/api/kb/jobs/docs%3Aabc/resume");
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

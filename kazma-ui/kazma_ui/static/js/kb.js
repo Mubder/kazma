@@ -312,7 +312,7 @@ function knowledgePage() {
       this._resumeAbort = controller;
       const deadline = setTimeout(() => controller.abort(), 10000);
       try {
-        const response = await fetch(`/api/kb/jobs/${encodeURIComponent(jobId)}/resume${query}`, { method: 'POST', signal: controller.signal });
+        const response = await fetch(`/api/kb/jobs/${encodeURIComponent(jobId)}/resume` + query, { method: 'POST', signal: controller.signal });
         const data = await response.json();
         if (this._destroyed) return;
         if (!data.ok) throw new Error(errorText(data, 'knowledge.resume_failed', 'Could not resume crawl'));
