@@ -365,9 +365,23 @@ def _os_open_hook(real: Callable[..., Any]) -> Callable[..., Any]:
             if failure:
                 raise _file_error(failure, "os.open")
         fd = real(path, *args, **kwargs)
+        _FD_PATHS.pop(fd, None)
         if _PLAN and _active() is not None and _under(path, _active().root):
             _FD_PATHS[fd] = os.fsdecode(os.fspath(path))
         return fd
+    return hook
+
+
+def _os_close_hook(real: Callable[..., Any]) -> Callable[..., Any]:
+    """Retire the name before close makes its number available to another thread.
+
+    On Linux an atomic write fsyncs a directory and closes its descriptor.
+    A subprocess pipe may receive that number next. Its close is not a
+    second close of a file under the operation's root.
+    """
+    def hook(fd: int) -> None:
+        _FD_PATHS.pop(fd, None)
+        real(fd)
     return hook
 
 
@@ -821,6 +835,7 @@ def installed(monkeypatch: Any, *, admin_dsn: str = "") -> Iterator[None]:
     for name in _FILE_CALLS:
         monkeypatch.setattr(os, name, _file_hook(getattr(os, name), f"os.{name}"))
     monkeypatch.setattr(os, "open", _os_open_hook(os.open))
+    monkeypatch.setattr(os, "close", _os_close_hook(os.close))
     monkeypatch.setattr(os, "scandir", _scandir_hook(os.scandir))
     monkeypatch.setattr(os, "fsync", _fd_hook(os.fsync, "os.fsync"))
     monkeypatch.setattr(os, "fstat", _fd_hook(os.fstat, "os.fstat"))

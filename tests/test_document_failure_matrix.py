@@ -2045,6 +2045,28 @@ def test_control_a_refused_termination_is_not_an_injection(monkeypatch):
     assert _report([baseline, delivered], lambda *_a: None, expected=frozenset({"statement"}))["injected"] == 1
 
 
+def test_descriptor_reuse_cannot_turn_a_process_pipe_into_a_document_stream(tmp_path, monkeypatch):
+    root = os.path.normcase(str(tmp_path.resolve())) + os.sep
+    path = tmp_path / "input"
+    path.write_bytes(b"data")
+    with points.installed(monkeypatch), points.running(points.Plan(root=root)):
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            assert points._under(fd, root)
+        finally:
+            os.close(fd)
+        assert not points._under(fd, root)
+        # A genuine document stream must still be instrumented.
+        with os.fdopen(os.open(path, os.O_RDONLY), "rb") as stream:
+            assert isinstance(stream, points._Stream)
+        read_fd, write_fd = os.pipe()
+        try:
+            with os.fdopen(read_fd, "rb") as pipe:
+                assert not isinstance(pipe, points._Stream)
+        finally:
+            os.close(write_fd)
+
+
 def test_a_read_handles_close_is_not_a_step_that_changes_something(tmp_path, monkeypatch, toy):
     """Recheck 10, R10-Q3: two restart points were the close of a file only
     read. A stream's flush and close carry the handle's mode, and only a
