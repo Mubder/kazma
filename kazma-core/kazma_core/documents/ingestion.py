@@ -620,6 +620,11 @@ class DocumentIngestionService:
         # once Spaces' second lock is armed); checked again inside it.
         with statements_of(tenant):
             known = self.repository.get_document(tenant_id=tenant, document_id=doc_id)
+            # The queue may need its own checkout and publication guard.
+            # Only use these bytes if the held decision below still calls
+            # for this exact owner's version to be published.
+            manifest = (self._published_manifest(tenant, doc_id, known.current_version_id)
+                        if known is not None and str(known.current_version_id) == version else None)
         if known is None:
             report["unavailable"].append({**item, "reason": "document_missing"})
             return
@@ -663,7 +668,6 @@ class DocumentIngestionService:
                     {**item, "current_version_id": str(record.current_version_id)}
                 )
                 return
-            manifest = self._published_manifest(tenant, record.id, record.current_version_id)
             if manifest is None or "ir" not in manifest:
                 report["unavailable"].append({**item, "reason": "manifest_missing"})
                 return
