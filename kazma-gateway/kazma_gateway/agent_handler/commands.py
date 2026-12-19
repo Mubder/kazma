@@ -958,6 +958,30 @@ async def _kb_crawl_outcome(job_id: str) -> dict[str, Any] | None:
     return await asyncio.to_thread(projection, job_id)
 
 
+def _kb_partial_note(found: Any) -> str:
+    """A line for a search a layer of which failed while another answered:
+    said, never a sure "nothing" (``KnowledgeResults.partial``, or a
+    Documents search's ``partial``)."""
+    partial = found.get("partial") if isinstance(found, dict) else getattr(found, "partial", False)
+    if partial:
+        return "\n⚠️ Part of the search could not run, so matches may be missing."
+    return ""
+
+
+def _kb_deleted_text(lib_id: str, outcome: dict[str, Any]) -> str:
+    """The reply for a deleted library: a copy that could not be removed
+    yet is named, never "deleted" alone (``knowledge_lifecycle``)."""
+    documents = (f"; {count_noun(outcome['documents'], 'document')} unindexed"
+                 if outcome["documents"] else "")
+    pending = outcome.get("pending") or []
+    if not pending:
+        return f"🗑️ Deleted library `{lib_id}`, its chunks, vectors and fetched pages{documents}."
+    words = {"vectors": "its meaning vectors", "fetched_pages": "its fetched pages", "crawl_jobs": "its saved crawls"}
+    left = " and ".join(words.get(copy, copy) for copy in pending)
+    return (f"🗑️ Deleted library `{lib_id}` and its chunks{documents}, but {left} could not be "
+            "removed yet; Kazma keeps trying until they are gone.")
+
+
 def _kb_outcome_text(lib_id: str, job: dict[str, Any] | None, verb: str) -> str:
     """The reply for a finished crawl, from the journal's own record."""
     if job is None:
@@ -997,13 +1021,16 @@ async def _kb_run_crawl(msg, store, manager, thread_id, lib_id: str, url: str, *
         return
     job_id = f"{lib_id}:{uuid.uuid4().hex}"
     try:
-        prepared = await _prepare_ingest_site(lib_id, url, max_pages=max_pages, job_id=job_id)
+        kb_store = await asyncio.to_thread(get_knowledge_store)
+        if kind == "refresh":
+            max_pages = await asyncio.to_thread(kb_store.crawl_page_limit, lib_id)
+        prepared = await _prepare_ingest_site(lib_id, url, max_pages=max_pages, job_id=job_id,
+                                              allow_unlimited=kind == "refresh" and max_pages == 0)
     except (AcquisitionError, KnowledgeStorageFull) as exc:
         await _send_model_reply(msg, store, manager, thread_id, f"⚠️ The {verb} was refused: {exc}")
         return
     try:
         await call(prepared[0].update, lambda row: row.update(kind=kind))
-        kb_store = await asyncio.to_thread(get_knowledge_store)
 
         def _ensure_library() -> None:
             # The library exists once its crawl was admitted (KB-S09).
@@ -1011,6 +1038,8 @@ async def _kb_run_crawl(msg, store, manager, thread_id, lib_id: str, url: str, *
                 kb_store.create_library(lib_id, name or lib_id, seed_url=url)
             elif kind != "refresh":
                 kb_store.update_library(lib_id, seed_url=url)
+            if kind == "site" and max_pages is not None:
+                kb_store.set_crawl_page_limit(lib_id, prepared[3])
 
         await asyncio.to_thread(_ensure_library)
     except Exception as exc:
@@ -1028,9 +1057,10 @@ async def _kb_run_crawl(msg, store, manager, thread_id, lib_id: str, url: str, *
         await _send_model_reply(msg, store, manager, thread_id,
                                 _kb_outcome_text(lib_id, await _kb_crawl_outcome(job_id), verb))
 
-    from kazma_core.background import spawn_background as _spawn_kb
+    from kazma_core.web_acquire.crawl_jobs import run_in_background
 
-    _spawn_kb(_run(), name=f"kb-{verb}:{job_id}")
+    # The task holds the crawl's claim, even when it is cancelled before it runs.
+    run_in_background(prepared[0], _run(), name=f"kb-{verb}:{job_id}")
     await _send_model_reply(
         msg, store, manager, thread_id,
         f"🚀 Started the {verb} of `{url}` into library `{lib_id}` (background).\n"
@@ -1230,10 +1260,11 @@ async def _try_kb_command(
         except Exception as exc:
             await _reply(f"⚠️ Search failed: {exc}")
             return True
+        partial = _kb_partial_note(hits)
         if not hits:
-            await _reply(f"🔍 No hits in `{lib_id}` for: {query}")
+            await _reply(f"🔍 No hits in `{lib_id}` for: {query}" + partial)
             return True
-        lines = [f"🔍 `{lib_id}` — {len(hits)} hit(s) for `{query}`", ""]
+        lines = [f"🔍 `{lib_id}` — {len(hits)} hit(s) for `{query}`" + partial, ""]
         for i, h in enumerate(hits, start=1):
             lines.append(
                 f"[{i}] score={h.score:.4f} — {h.source_url}"
@@ -1273,9 +1304,7 @@ async def _try_kb_command(
         if not outcome["deleted"]:
             await _reply(f"⚠️ Library `{lib_id}` not found.")
             return True
-        await _reply(f"🗑️ Deleted library `{lib_id}`, its chunks, vectors and fetched pages"
-                     + (f"; {count_noun(outcome['documents'], 'document')} unindexed."
-                        if outcome["documents"] else "."))
+        await _reply(_kb_deleted_text(lib_id, outcome))
         return True
 
     # Unknown subcommand.
@@ -1555,7 +1584,7 @@ async def _try_documents_command(
             )
             context = data.get("prompt_context") or ""
             await _send_model_reply(
-                msg, store, manager, thread_id, context or "No matching chunks found."
+                msg, store, manager, thread_id, (context or "No matching chunks found.") + _kb_partial_note(data)
             )
         except Exception as exc:  # noqa: BLE001
             await _send_model_reply(msg, store, manager, thread_id, f"⚠️ {type(exc).__name__}")

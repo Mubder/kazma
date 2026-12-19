@@ -131,4 +131,4 @@ def test_without_the_guard_the_change_reaches_the_next_test():
                          KAZMA_TEST_ISOLATION="0", **{_PROBE: "1"})
     assert proc.returncode == 1, proc.stdout[-3000:]
     assert f"FAILED {VICTIM}" in proc.stdout, proc.stdout[-3000:]
-    assert '{"ok":true,"sessions":[],"count":0}' in proc.stdout, proc.stdout[-3000:]
+    assert '{"ok":true,"sessions":[],"count":0,"total":0,' in proc.stdout, proc.stdout[-3000:]

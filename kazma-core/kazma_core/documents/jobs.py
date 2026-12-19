@@ -2,33 +2,58 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import random
 import re
 import sqlite3
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
+from typing import Any, NamedTuple
 
-from kazma_core.db.sqlite_columns import add_missing_columns
+from kazma_core.db.sqlite_columns import add_missing_columns, later_column
 
-from .models import DocumentId, DocumentJobState, JobId, VersionId, new_job_id
+from .models import DocumentId, DocumentJobState, JobId, PublishedParse, VersionId, new_job_id
 from .repository import DocumentRepository
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "ALLOWED_TRANSITIONS",
+    "CONTRADICTORY",
+    "MALFORMED",
+    "PARTIAL",
+    "RECORDED",
+    "UNRECORDED",
+    "UNRECORDED_AT_BACKUP",
+    "UNRESOLVED",
     "DocumentJobEvent",
     "DocumentJobRecord",
     "DocumentJobRepository",
     "IntakeFencedError",
     "InvalidJobTransitionError",
     "JobConflictError",
+    "JobPage",
     "JobLeaseConflictError",
     "JobNotFoundError",
     "QueueStats",
+    "RETRY_KEY_PREFIX",
+    "ReadyParse",
     "StaleJobUpdateError",
     "TenantLoad",
+    "is_whole_reason",
+    "no_attempt_left",
+    "publication_of",
+    "read_page",
+    "ready_parse_of",
+    "reserved_key",
+    "retried_clause",
+    "retried_job",
+    "retry_key",
+    "unresolved_reason_text",
 ]
 
 # States considered "claimable / pending" for queue-depth reporting: not yet
@@ -54,6 +79,222 @@ _TERMINAL_STATE_VALUES = ("rejected", "ready", "cancelled", "dead_letter")
 #: How many candidates one SQLite claim reads (it used to read the whole
 #: backlog, under the write lock, on every poll of every worker loop).
 _CLAIM_WINDOW = 64
+
+
+def no_attempt_left(state: object, attempt: int, max_attempts: int) -> bool:
+    """Whether a job about to be claimed has spent its attempts, by one rule
+    for both stores. Only a retry is refused: a job its validation just
+    moved forward (``ready_to_parse`` / ``ocr_required``) goes on to its
+    parse. Validation and parse each spend an attempt, so a last validation
+    that succeeded was dead-lettered before the document was parsed once."""
+    value = state.value if isinstance(state, DocumentJobState) else str(state)
+    return value == DocumentJobState.RETRY_WAIT.value and int(attempt) >= int(max_attempts)
+
+
+#: The prefix of a Retry's key, reserved: an upload's own key never takes it
+#: (``ingestion.ingest_stream`` refuses it), so no job is read as a retry
+#: that never was one (recheck 3, Y5).
+RETRY_KEY_PREFIX = "retry:"
+
+
+def retry_key(job_id: object) -> str:
+    """The idempotency key of the one job that retries *job_id*: a failed
+    job has at most one successor, and a repeated Retry returns it (the
+    store's unique key). Builds before 2026-12 made ``retry:<id>:<n>``, a
+    new one at every press, so one version was parsed twice."""
+    return f"{RETRY_KEY_PREFIX}{JobId(job_id)}"
+
+
+def retried_job(idempotency_key: object) -> str | None:
+    """The id of the job a job with this key retries, or None: the one
+    parser of a retry key (:func:`retry_key`, or an older build's
+    ``retry:<id>:<n>``). The id must be a job id; ``retry:ordinary-import``
+    names no job. Whether that job is a real predecessor -- of the same
+    document and version -- is the caller's to ask (``ingestion``)."""
+    text = str(idempotency_key)
+    if not text.startswith(RETRY_KEY_PREFIX):
+        return None
+    named, separator, count = text[len(RETRY_KEY_PREFIX):].partition(":")
+    if separator and not count.isdigit():
+        return None
+    try:
+        return str(JobId(named))
+    except ValueError:
+        return None
+
+
+def reserved_key(idempotency_key: object) -> bool:
+    """Whether an upload's own key would take the Retry prefix (refused)."""
+    return str(idempotency_key).strip().startswith(RETRY_KEY_PREFIX)
+
+
+def retried_clause(alias: str, *, percent: str = "%") -> str:
+    """SQL true when the job *alias* has been retried: another job of its
+    tenant, document and version carries its :func:`retry_key` (or an older
+    build's ``retry:<id>:<n>``). One rule for both stores: a dead letter that
+    was retried no longer stands (the successor stands for it, and counts if
+    it fails too), and Retry finds the successor by it. *percent* is ``%%``
+    in a Postgres statement with parameters."""
+    return (
+        f"EXISTS (SELECT 1 FROM document_jobs rs WHERE rs.tenant_id = {alias}.tenant_id"
+        f" AND rs.document_id = {alias}.document_id AND rs.version_id = {alias}.version_id"
+        f" AND (rs.idempotency_key = 'retry:' || {alias}.id"
+        f" OR rs.idempotency_key LIKE 'retry:' || {alias}.id || ':{percent}'))"
+    )
+
+
+#: The record of a version's published parse on its ready job (``PublishedParse``).
+PUBLICATION_COLUMNS = ("published_attempt", "manifest_sha256")
+#: Why a ready job an older build made can never be published: written once,
+#: instead of a record, when the upgrade found no positive evidence of the
+#: parse that made it ready (recheck 6, B2). It is in the job's row, so every
+#: backup carries it and a restored store keeps the version unresolved until
+#: it is processed again; '' while there is none.
+UNRESOLVED_COLUMN = "unresolved_reason"
+#: Every column the settlement of a ready job writes, once: a whole record of
+#: its published parse, or why it is unresolved (``document_jobs_published_once``).
+SETTLEMENT_COLUMNS = (*PUBLICATION_COLUMNS, UNRESOLVED_COLUMN)
+
+#: How a job row's published-parse record reads (:func:`publication_of`):
+#: whole; none yet (a job an older build made ready); an attempt with no
+#: digest (an older build's trigger let it through, recheck 5 A5); anything
+#: else (a digest that is not 64 lowercase hex characters of text, an
+#: attempt that is not a non-negative integer); settled as unresolved --
+#: never published, needs reprocessing, and why is stored (recheck 6, B2);
+#: or a reason that is not one whole settlement -- beside a digest or an
+#: attempt, or not as this build writes one (recheck 7, R7-2). Only
+#: ``recorded`` is ever published; only ``unresolved`` waives a backup's
+#: need of the version's parse.
+RECORDED, UNRECORDED, PARTIAL, MALFORMED, UNRESOLVED, CONTRADICTORY = (
+    "recorded", "unrecorded", "partial", "malformed", "unresolved", "contradictory")
+#: The reason a backup's own copy of the queue gives a ready job it found
+#: with no record and no reason (``backup.perform_document_backup``): the
+#: copy never holds the staged parses the evidence rule reads, so a store
+#: opened from it keeps the version unresolved instead of inferring its
+#: parse from what was copied (recheck 6, B2). Such a backup is not verified.
+UNRECORDED_AT_BACKUP = "unrecorded_at_backup"
+_REASON_CHARS = re.compile(r"[^a-z0-9_]+")
+_WHOLE_REASON = re.compile(r"[a-z0-9_]{1,64}")
+
+
+def unresolved_reason_text(reason: object) -> str:
+    """*reason* as a row stores it: 1 to 64 characters of ``[a-z0-9_]``."""
+    text = _REASON_CHARS.sub("_", str(reason).strip().lower()).strip("_")[:64]
+    return text or "unresolved"
+
+
+def is_whole_reason(value: object) -> bool:
+    """Whether *value* is a stored reason exactly as this build writes one
+    (:func:`unresolved_reason_text`): text of 1 to 64 characters of
+    ``[a-z0-9_]``, taken as stored, never normalized first (recheck 7, R7-2:
+    ``NO_PARSE!`` read as ``no_parse``)."""
+    return type(value) is str and _WHOLE_REASON.fullmatch(value) is not None
+
+
+def publication_of(attempt: object, sha: object, reason: object = None) -> tuple[PublishedParse | None, str]:
+    """``(record, how it reads)`` of a row's publication fields, as the store
+    gave them. Never raises: a row an older build or a hand wrote badly
+    reads as :data:`PARTIAL` or :data:`MALFORMED` (it is never published;
+    the version needs reprocessing), and the rows after it are read as usual
+    (recheck 5, Z3 and Z5). A stored *reason* (``unresolved_reason``) reads
+    as :data:`UNRESOLVED` only when it is the row's whole settlement: a
+    whole reason (:func:`is_whole_reason`) with no digest and no attempt.
+    Any other row holding a reason contradicts itself
+    (:data:`CONTRADICTORY`): never published, and never taken as settled --
+    a backup that holds one proves nothing (recheck 7, R7-2)."""
+    if reason is not None and reason != "":
+        if (sha is not None and sha != "") or attempt is not None or not is_whole_reason(reason):
+            return None, CONTRADICTORY
+        return None, UNRESOLVED
+    if sha is None or sha == "":
+        return None, UNRECORDED if attempt is None else PARTIAL
+    try:
+        return PublishedParse(attempt, sha), RECORDED  # type: ignore[arg-type]
+    except ValueError:
+        return None, MALFORMED
+
+
+@dataclass(frozen=True, slots=True)
+class ReadyParse:
+    """A version's ONE authoritative job -- its newest ready job -- and what
+    its ready transition recorded of the published parse (recheck 5). An
+    older ready job of the version is never published.
+
+    *state*: how the record reads (:func:`publication_of`); *publication*
+    only when it is :data:`RECORDED`; *reason* the stored reason when it is
+    :data:`UNRESOLVED`. *attempt*: the job's attempt counter (the one its
+    verification ran in). *ready_jobs*: how many jobs of the version are
+    ready (more than one, with no record, is ambiguous)."""
+
+    job_id: JobId
+    publication: PublishedParse | None
+    state: str = RECORDED
+    attempt: int | None = None
+    ready_jobs: int = 1
+    reason: str = ""
+
+
+def _row_keys(row: object) -> Any:
+    return row.keys() if hasattr(row, "keys") else ()  # type: ignore[union-attr]
+
+
+def _stored_reason(row: object) -> object:
+    """A row's ``unresolved_reason`` as stored, or None when the row has no
+    such column (a database an older build made, before its upgrade)."""
+    return row[UNRESOLVED_COLUMN] if UNRESOLVED_COLUMN in _row_keys(row) else None  # type: ignore[index]
+
+
+def ready_parse_of(row: object) -> ReadyParse:
+    """A :class:`ReadyParse` of a row holding ``id``, ``published_attempt``
+    and ``manifest_sha256``, and when selected ``unresolved_reason``,
+    ``attempt`` and ``ready_jobs`` (either store's). Never raises for the
+    record's fields."""
+    reason = _stored_reason(row)
+    publication, state = publication_of(row["published_attempt"], row["manifest_sha256"], reason)  # type: ignore[index]
+    keys = _row_keys(row)
+    attempt = row["attempt"] if "attempt" in keys else None  # type: ignore[index]
+    return ReadyParse(
+        job_id=JobId(row["id"]),  # type: ignore[index]
+        publication=publication,
+        state=state,
+        attempt=attempt if type(attempt) is int else None,
+        ready_jobs=int(row["ready_jobs"]) if "ready_jobs" in keys else 1,  # type: ignore[index]
+        reason=str(reason) if state == UNRESOLVED else "",  # whole, as stored
+    )
+
+
+class JobPage(NamedTuple):
+    """One page of rows the upgrade reads (``unsettled_ready_jobs``): the
+    rows read as records, the raw key of the page's last row (the next page
+    starts after it, whatever the row held), whether the page was full, and
+    how many rows could not be read as a record (each said).
+
+    *last* holds the key's values exactly as the store gave them -- a SQLite
+    BLOB stays bytes -- so the next page is bound by the same values and
+    storage classes the rows are ordered by (recheck 6, B4: a BLOB key made
+    text sorted before every BLOB, and the same page was read again)."""
+
+    jobs: list[DocumentJobRecord]
+    last: tuple[Any, Any] | None
+    full: bool
+    undecodable: int
+
+
+def read_page(rows: list[Any], limit: int, decode: Callable[[Any], DocumentJobRecord]) -> JobPage:
+    """A :class:`JobPage` of *rows* (either store's): each row is read on its
+    own, and one that cannot be read is counted and passed over -- never
+    holding back the rows after it (recheck 5, Z5)."""
+    jobs: list[DocumentJobRecord] = []
+    bad = 0
+    for row in rows:
+        try:
+            jobs.append(decode(row))
+        except (ValueError, TypeError, KeyError) as exc:
+            bad += 1
+            logger.warning("[documents.jobs] a ready job's row could not be read (%s); passed over",
+                           type(exc).__name__)
+    last = (rows[-1]["id"], rows[-1]["tenant_id"]) if rows else None
+    return JobPage(jobs, last, len(rows) >= limit, bad)
 
 
 def fair_claim_order() -> tuple[str, str]:
@@ -257,6 +498,9 @@ CREATE TABLE IF NOT EXISTS document_jobs (
     row_version INTEGER NOT NULL DEFAULT 0 CHECK (row_version >= 0),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
+    published_attempt INTEGER,
+    manifest_sha256 TEXT NOT NULL DEFAULT '',
+    unresolved_reason TEXT NOT NULL DEFAULT '',
     UNIQUE (id, tenant_id),
     UNIQUE (tenant_id, idempotency_key),
     FOREIGN KEY (document_id, tenant_id) REFERENCES documents(id, tenant_id),
@@ -300,13 +544,88 @@ BEGIN
     SELECT RAISE(ABORT, 'document job events are immutable');
 END;
 
-CREATE TRIGGER IF NOT EXISTS document_jobs_terminal_no_update
-BEFORE UPDATE ON document_jobs
+"""
+
+#: Every column of ``document_jobs`` but the settlement (:data:`SETTLEMENT_COLUMNS`):
+#: a terminal job's are immutable (:data:`_TRIGGERS`). A column added to the
+#: table is added here (``tests/test_document_published_parse_record.py``
+#: checks the trigger names every one).
+_JOB_COLUMNS = (
+    "id", "tenant_id", "workspace_id", "document_id", "version_id", "state", "stage",
+    "idempotency_key", "actor_id", "request_digest", "force_ocr", "attempt", "max_attempts",
+    "retry_at", "lease_owner", "lease_expires_at", "heartbeat_at", "cancel_requested",
+    "error_code", "error_message", "row_version", "created_at", "updated_at",
+)
+
+#: A terminal job is immutable, but for its published-parse record, which is
+#: written once and whole: by the ready transition, or by the upgrade on a
+#: ready job an older build made, while it has none (``record_publication``).
+#: Once either field is set no update of either is taken, and the first must
+#: be a complete record -- a SHA-256 as TEXT of exactly 64 lowercase hex
+#: characters (``length`` counts characters up to a NUL, so the byte length
+#: is held to 64 too: a BLOB and a digest with a NUL and more after it went
+#: through, recheck 5 Z3) and an attempt that is a non-negative integer or
+#: none (a parse an older build wrote in place).
+_RECORD_IS_WHOLE = """typeof({sha}) = 'text' AND length({sha}) = 64
+        AND length(CAST({sha} AS BLOB)) = 64 AND {sha} NOT GLOB '*[^0-9a-f]*'
+        AND ({attempt} IS NULL OR (typeof({attempt}) = 'integer' AND {attempt} >= 0))"""
+#: A stored reason (:func:`unresolved_reason_text`): 1 to 64 characters of
+#: ``[a-z0-9_]``, as text.
+_REASON_IS_WHOLE = """typeof({reason}) = 'text' AND length({reason}) BETWEEN 1 AND 64
+        AND length(CAST({reason} AS BLOB)) = length({reason}) AND {reason} NOT GLOB '*[^a-z0-9_]*'"""
+#: A ready job is settled once (recheck 6, B2): EITHER a whole record of its
+#: published parse with no reason, OR a reason with no record. Once any of
+#: the three is set no update of any is taken.
+_SETTLED_ONCE = (
+    f"""(NEW.unresolved_reason = '' AND {_RECORD_IS_WHOLE.format(sha="NEW.manifest_sha256",
+                                                                  attempt="NEW.published_attempt")})
+        OR (NEW.manifest_sha256 = '' AND NEW.published_attempt IS NULL
+            AND {_REASON_IS_WHOLE.format(reason="NEW.unresolved_reason")})""")
+_TRIGGERS = {
+    "document_jobs_terminal_no_update": f"""CREATE TRIGGER document_jobs_terminal_no_update
+BEFORE UPDATE OF {", ".join(_JOB_COLUMNS)} ON document_jobs
 WHEN OLD.state IN ('rejected', 'ready', 'cancelled', 'dead_letter')
 BEGIN
     SELECT RAISE(ABORT, 'terminal document jobs are immutable');
-END;
-"""
+END""",
+    "document_jobs_published_once": f"""CREATE TRIGGER document_jobs_published_once
+BEFORE UPDATE OF {", ".join(SETTLEMENT_COLUMNS)} ON document_jobs
+WHEN NEW.state <> 'ready'
+    OR OLD.manifest_sha256 <> '' OR OLD.published_attempt IS NOT NULL OR OLD.unresolved_reason <> ''
+    OR NOT ({_SETTLED_ONCE})
+BEGIN
+    SELECT RAISE(ABORT, 'a published parse is recorded once, whole, by its ready job');
+END""",
+    # The same rule for a row written whole (recheck 7, R7-2: a row inserted
+    # by hand or an import carried a digest AND a reason, and a backup took it
+    # as settled): a settlement only on a ready row, and only one whole one.
+    "document_jobs_settled_on_insert": f"""CREATE TRIGGER document_jobs_settled_on_insert
+BEFORE INSERT ON document_jobs
+WHEN (NEW.manifest_sha256 IS NOT '' OR NEW.published_attempt IS NOT NULL OR NEW.unresolved_reason IS NOT '')
+    AND (NEW.state IS NOT 'ready' OR NOT ({_SETTLED_ONCE}))
+BEGIN
+    SELECT RAISE(ABORT, 'a published parse is recorded once, whole, by its ready job');
+END""",
+}
+
+
+def _ensure_triggers(conn: sqlite3.Connection) -> None:
+    """The job table's triggers as :data:`_TRIGGERS` says, replaced when an
+    older build made them otherwise (its terminal trigger refused every
+    update of a ready row, the upgrade's record too). Nothing is written
+    when they are current."""
+    stale = [
+        (name, sql) for name, sql in _TRIGGERS.items()
+        if (row := conn.execute("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?",
+                                (name,)).fetchone()) is None or " ".join(str(row[0]).split()) != " ".join(sql.split())
+    ]
+    if not stale:
+        return
+    with conn:  # committed together, or rolled back together
+        conn.execute("BEGIN IMMEDIATE")
+        for name, sql in stale:
+            conn.execute(f"DROP TRIGGER IF EXISTS {name}")
+            conn.execute(sql)
 
 _SAFE_CODE_RE = re.compile(r"[^a-z0-9_.-]+")
 _MAX_ERROR_MESSAGE = 1024
@@ -362,6 +681,26 @@ class DocumentJobRecord:
     actor_id: str = ""
     request_digest: str = ""
     force_ocr: bool = False
+    #: The published parse its ready transition recorded (``PublishedParse``),
+    #: as the store holds the two fields: read through :func:`publication_of`,
+    #: which never raises for a row written badly (recheck 5, Z5).
+    published_attempt: Any = None
+    manifest_sha256: Any = ""
+    #: Why a ready job an older build made is never published, as stored
+    #: ('' while there is none; recheck 6, B2).
+    unresolved_reason: Any = ""
+
+    @property
+    def publication(self) -> PublishedParse | None:
+        """What this job's ready transition recorded, when it is whole; None
+        otherwise (:attr:`publication_state` says how it reads)."""
+        return publication_of(self.published_attempt, self.manifest_sha256, self.unresolved_reason)[0]
+
+    @property
+    def publication_state(self) -> str:
+        """How the record reads: :data:`RECORDED`, :data:`UNRECORDED`,
+        :data:`PARTIAL`, :data:`MALFORMED` or :data:`UNRESOLVED`."""
+        return publication_of(self.published_attempt, self.manifest_sha256, self.unresolved_reason)[1]
 
 
 @dataclass(frozen=True, slots=True)
@@ -467,6 +806,10 @@ def _job(row: sqlite3.Row) -> DocumentJobRecord:
         actor_id=row["actor_id"],
         request_digest=row["request_digest"],
         force_ocr=bool(row["force_ocr"]),
+        # As stored: read through ``publication_of``, never converted here.
+        published_attempt=later_column(row, "published_attempt"),
+        manifest_sha256=later_column(row, "manifest_sha256", ""),
+        unresolved_reason=_stored_reason(row) or "",
     )
 
 
@@ -521,7 +864,13 @@ class DocumentJobRepository:
                 ("actor_id", "TEXT NOT NULL DEFAULT ''"),
                 ("request_digest", "TEXT NOT NULL DEFAULT ''"),
                 ("force_ocr", "INTEGER NOT NULL DEFAULT 0"),
+                # The published parse, recorded at the ready transition (recheck 3).
+                ("published_attempt", "INTEGER"),
+                ("manifest_sha256", "TEXT NOT NULL DEFAULT ''"),
+                # Or why it can never be published (recheck 6, B2).
+                (UNRESOLVED_COLUMN, "TEXT NOT NULL DEFAULT ''"),
             ])
+            _ensure_triggers(self._conn)
 
     def enqueue(
         self,
@@ -537,6 +886,8 @@ class DocumentJobRepository:
         request_digest: str = "",
         force_ocr: bool = False,
         intake_fence: tuple[str, str] | None = None,
+        successor_of: JobId | str | None = None,
+        admit: Callable[[sqlite3.Cursor], None] | None = None,
     ) -> DocumentJobRecord:
         """Create a received job, returning the existing row on idempotent replay.
 
@@ -544,6 +895,15 @@ class DocumentJobRepository:
         on that reservation still being active and owned, in this same
         transaction: an intake taken over by lease cannot publish
         (``admission``; raises ``IntakeFencedError``).
+
+        ``successor_of``: the job this one retries; the key must be its
+        :func:`retry_key`. Find or make, in this one transaction (recheck 3,
+        Y3 and X11): the successor already made -- by any press of Retry, by
+        anyone -- is returned as it is, and only a committed job is ever
+        returned; a key held by a job of another document or version is a
+        ``JobConflictError``. ``admit`` runs in the same transaction before a
+        new row is inserted, with a cursor on it (the queue's budgets,
+        ``admission.charge_successor``; what it raises rolls back).
         """
         tenant = _required(tenant_id, "tenant_id")
         workspace = _required(workspace_id, "workspace_id")
@@ -552,6 +912,8 @@ class DocumentJobRepository:
         ver_id = VersionId(version_id)
         if isinstance(max_attempts, bool) or int(max_attempts) <= 0:
             raise ValueError("max_attempts must be a positive integer")
+        if successor_of is not None and key != retry_key(successor_of):
+            raise ValueError("a successor's key is its predecessor's retry key")
         identifier = JobId(job_id) if job_id else new_job_id()
         now = _timestamp(self._clock())
         with self._lock:
@@ -564,6 +926,11 @@ class DocumentJobRepository:
                     """,
                     (tenant, key),
                 ).fetchone()
+                if existing is not None and successor_of is not None:
+                    if (existing["document_id"], existing["version_id"]) != (str(doc_id), str(ver_id)):
+                        raise JobConflictError("the retry key is held by a job of another version")
+                    self._conn.execute("COMMIT")
+                    return _job(existing)
                 if existing is not None:
                     replay_fields = (
                         existing["workspace_id"],
@@ -590,6 +957,8 @@ class DocumentJobRepository:
                     tuple(intake_fence),
                 ).fetchone() is None:
                     raise IntakeFencedError("the intake's reservation was taken over")
+                if admit is not None:
+                    admit(self._conn.cursor())
                 self._conn.execute(
                     """
                     INSERT INTO document_jobs (
@@ -679,11 +1048,131 @@ class DocumentJobRepository:
         params: tuple[object, ...] = (tenant,) if tenant is not None else ()
         with self._lock:
             rows = self._conn.execute(
-                f"SELECT * FROM document_jobs WHERE state = 'dead_letter'{clause} "
-                "ORDER BY updated_at DESC LIMIT ?",
+                f"SELECT * FROM document_jobs j WHERE j.state = 'dead_letter' AND NOT {retried_clause('j')}"
+                f"{clause.replace('tenant_id', 'j.tenant_id')} ORDER BY j.updated_at DESC LIMIT ?",
                 (*params, max(1, min(int(limit), 500))),
             ).fetchall()
         return [_job(row) for row in rows]
+
+    def retry_successor(self, *, tenant_id: str, job_id: JobId) -> DocumentJobRecord | None:
+        """The job that retries *job_id* (:func:`retry_key`), or None: a job
+        of the same document and version only (recheck 3, Y5: a key that
+        merely names another job is not its successor)."""
+        tenant = _required(tenant_id, "tenant_id")
+        identifier = str(JobId(job_id))
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT s.* FROM document_jobs s JOIN document_jobs p ON p.tenant_id = s.tenant_id "
+                "AND p.id = ? AND p.document_id = s.document_id AND p.version_id = s.version_id "
+                "WHERE s.tenant_id = ? AND (s.idempotency_key = ? OR s.idempotency_key LIKE ?) "
+                "ORDER BY s.created_at DESC, s.id LIMIT 1",
+                (identifier, tenant, retry_key(identifier), retry_key(identifier) + ":%"),
+            ).fetchone()
+        return _job(row) if row is not None else None
+
+    def ready_parse(
+        self, *, tenant_id: str, document_id: DocumentId | str, version_id: VersionId | str,
+    ) -> ReadyParse | None:
+        """The version's ONE authoritative job -- its newest ready job -- and
+        its published-parse record, in one version-scoped query (recheck 3,
+        Y4: a read listed every job of the document); None when no job of the
+        version is ready. An older ready job of the version is never
+        published (recheck 5, A3: the older one was recorded first)."""
+        tenant = _required(tenant_id, "tenant_id")
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT id, attempt, published_attempt, manifest_sha256, unresolved_reason,
+                       (SELECT COUNT(*) FROM document_jobs r
+                        WHERE r.tenant_id = j.tenant_id AND r.document_id = j.document_id
+                          AND r.version_id = j.version_id AND r.state = 'ready') AS ready_jobs
+                FROM document_jobs j
+                WHERE tenant_id = ? AND document_id = ? AND version_id = ? AND state = 'ready'
+                ORDER BY updated_at DESC, id DESC
+                LIMIT 1
+                """,
+                (tenant, str(DocumentId(document_id)), str(VersionId(version_id))),
+            ).fetchone()
+        return ready_parse_of(row) if row is not None else None
+
+    def record_publication(
+        self, *, tenant_id: str, job_id: JobId | str, publication: PublishedParse,
+    ) -> bool:
+        """Record *publication* on a ready job an older build made, which has
+        none (the upgrade, ``ingestion.record_legacy_publications``): once,
+        whole (a ``PublishedParse``: a 64-character lowercase hex digest as
+        text, an integer attempt of 0 or more, or none); False when the job is
+        not ready or already holds a record or a reason (``document_jobs_published_once``)."""
+        tenant = _required(tenant_id, "tenant_id")
+        if not isinstance(publication, PublishedParse):
+            raise TypeError("a published parse is recorded as a PublishedParse")
+        with self._lock:  # one statement on an autocommit connection: atomic
+            cursor = self._conn.execute(
+                """
+                UPDATE document_jobs SET published_attempt = ?, manifest_sha256 = ?
+                WHERE tenant_id = ? AND id = ? AND state = 'ready' AND manifest_sha256 = ''
+                  AND published_attempt IS NULL AND unresolved_reason = ''
+                """,
+                (publication.attempt, str(publication.sha256), tenant, str(JobId(job_id))),
+            )
+        return cursor.rowcount == 1
+
+    def mark_unresolved(self, *, tenant_id: str, job_id: JobId | str, reason: str) -> bool:
+        """Settle a ready job an older build made, which has no record and no
+        reason, as unresolved -- never published, needs reprocessing -- and
+        store why (recheck 6, B2): once, in the job's row, so a backup carries
+        it and a restored store keeps the version unresolved until it is
+        processed again. False when the job is not ready or already holds a
+        record or a reason (``document_jobs_published_once``)."""
+        tenant = _required(tenant_id, "tenant_id")
+        with self._lock:  # one statement on an autocommit connection: atomic
+            cursor = self._conn.execute(
+                """
+                UPDATE document_jobs SET unresolved_reason = ?
+                WHERE tenant_id = ? AND id = ? AND state = 'ready' AND manifest_sha256 = ''
+                  AND published_attempt IS NULL AND unresolved_reason = ''
+                """,
+                (unresolved_reason_text(reason), tenant, str(JobId(job_id))),
+            )
+        return cursor.rowcount == 1
+
+    def publication_guard(self, *, tenant_id: str, document_id: DocumentId | str) -> AbstractContextManager[None]:
+        """What makes the re-read of a version's record and the move of its
+        manifest one step across processes (recheck 6, A3). A SQLite store is
+        one process's -- its connection and its lock -- so the document's
+        publication lock in that process (``ingestion._publication_lock``) is
+        the whole guard; the Postgres queue's takes a lock in the database."""
+        return nullcontext()
+
+    def unsettled_ready_jobs(
+        self, *, limit: int = 500, after: tuple[Any, Any] | None = None,
+    ) -> JobPage:
+        """Each version's authoritative job (its newest ready job) whose record
+        is not whole -- none yet (an older build made it ready), an attempt
+        alone, one written badly, or a reason stored instead -- at most
+        *limit*, by ``(id, tenant_id)`` after *after*: what the upgrade
+        settles, a page at a time, by the raw key of the rows, so a row it
+        cannot read or settle never holds back the ones after it (recheck 4
+        and 5, Z5). *after* is bound exactly as the previous page gave it
+        (``JobPage.last``): a key stored as a BLOB is compared as a BLOB, in
+        the order the rows are read (recheck 6, B4). Every tenant."""
+        bound, params = ("", ()) if after is None else (
+            " AND (j.id, j.tenant_id) > (?, ?)", (after[0], after[1]))
+        whole = (_RECORD_IS_WHOLE.format(sha="j.manifest_sha256", attempt="j.published_attempt")
+                 + " AND j.unresolved_reason = ''")
+        size = max(1, min(int(limit), 5000))
+        with self._lock:
+            rows = self._conn.execute(
+                f"""SELECT j.* FROM document_jobs j
+                WHERE j.state = 'ready' AND NOT ({whole})
+                  AND NOT EXISTS (SELECT 1 FROM document_jobs n
+                      WHERE n.tenant_id = j.tenant_id AND n.document_id = j.document_id
+                        AND n.version_id = j.version_id AND n.state = 'ready'
+                        AND (n.updated_at > j.updated_at OR (n.updated_at = j.updated_at AND n.id > j.id))){bound}
+                ORDER BY j.id, j.tenant_id LIMIT ?""",  # noqa: S608 - fixed clauses
+                (*params, size),
+            ).fetchall()
+        return read_page(rows, size, _job)
 
     def interrupted_intake_jobs(
         self, *, tenant_id: str | None = None
@@ -746,10 +1235,11 @@ class DocumentJobRepository:
                   SUM(CASE WHEN state IN ({active}) AND lease_owner IS NOT NULL
                            THEN 1 ELSE 0 END) AS active_leases,
                   SUM(CASE WHEN state = 'retry_wait' THEN 1 ELSE 0 END) AS retry_waiting,
-                  SUM(CASE WHEN state = 'dead_letter' THEN 1 ELSE 0 END) AS dead_letter,
+                  SUM(CASE WHEN state = 'dead_letter' AND NOT {retried_clause('j')}
+                           THEN 1 ELSE 0 END) AS dead_letter,
                   SUM(CASE WHEN state NOT IN ({terminal}) THEN 1 ELSE 0 END) AS non_terminal
-                FROM document_jobs
-                WHERE 1=1{tenant_clause}
+                FROM document_jobs j
+                WHERE 1=1{tenant_clause.replace('tenant_id', 'j.tenant_id')}
                 """,
                 params,
             ).fetchone()
@@ -857,12 +1347,18 @@ class DocumentJobRepository:
         error_code: str | None = None,
         error_message: str | None = None,
         event_type: str = "transitioned",
+        publication: PublishedParse | None = None,
     ) -> DocumentJobRecord:
-        """Apply an allowed state transition using state/version CAS."""
+        """Apply an allowed state transition using state/version CAS.
+
+        *publication*: the version's published parse, recorded in this same
+        transaction; only with the transition to ready (recheck 3)."""
         tenant = _required(tenant_id, "tenant_id")
         identifier = JobId(job_id)
         source = DocumentJobState(expected_state)
         target = DocumentJobState(new_state)
+        if publication is not None and target is not DocumentJobState.READY:
+            raise ValueError("a published parse is recorded by the transition to ready only")
         code, message = _sanitize_error(error_code, error_message)
         with self._lock:
             try:
@@ -879,6 +1375,7 @@ class DocumentJobRepository:
                     event_type=event_type,
                     error_code=code,
                     error_message=message,
+                    publication=publication,
                 )
                 self._conn.execute("COMMIT")
             except Exception:
@@ -928,7 +1425,7 @@ class DocumentJobRepository:
                 ).fetchall()
                 claimed: sqlite3.Row | None = None
                 for row in rows:
-                    if int(row["attempt"]) >= int(row["max_attempts"]):
+                    if no_attempt_left(row["state"], row["attempt"], row["max_attempts"]):
                         self._transition_locked(
                             row,
                             target=DocumentJobState.DEAD_LETTER,
@@ -1408,9 +1905,14 @@ class DocumentJobRepository:
         retry_at: str | None = None,
         cancel_requested: bool | None = None,
         attempt_delta: int = 0,
+        publication: PublishedParse | None = None,
     ) -> sqlite3.Row:
         source = DocumentJobState(row["state"])
         self._validate_transition(source, target)
+        # Named only when written: an update that names the record's columns
+        # of any other transition is refused (``document_jobs_published_once``).
+        recorded = ", published_attempt = ?, manifest_sha256 = ?" if publication is not None else ""
+        record = (publication.attempt, publication.sha256) if publication is not None else ()
         now = _timestamp(self._clock())
         next_version = int(row["row_version"]) + 1
         next_stage = _required(stage or target.value, "stage")
@@ -1421,12 +1923,12 @@ class DocumentJobRepository:
             else int(row["cancel_requested"])
         )
         cursor = self._conn.execute(
-            """
+            f"""
             UPDATE document_jobs
             SET state = ?, stage = ?, retry_at = ?,
                 lease_owner = ?, lease_expires_at = ?, heartbeat_at = ?,
                 cancel_requested = ?, error_code = ?, error_message = ?,
-                row_version = ?, updated_at = ?, attempt = MAX(0, attempt + ?)
+                row_version = ?, updated_at = ?, attempt = MAX(0, attempt + ?){recorded}
             WHERE tenant_id = ? AND id = ? AND state = ? AND row_version = ?
             """,
             (
@@ -1442,6 +1944,7 @@ class DocumentJobRepository:
                 next_version,
                 now,
                 int(attempt_delta),
+                *record,
                 row["tenant_id"],
                 row["id"],
                 source.value,

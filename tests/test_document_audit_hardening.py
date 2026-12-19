@@ -15,6 +15,8 @@ from kazma_core.documents.models import DocumentJobState
 from kazma_core.documents.service import DocumentService
 from kazma_core.documents.worker import DocumentWorker
 
+from tests.test_document_backup_digests import _manifest
+
 
 def _service(tmp_path):
     return DocumentIngestionService(config=DocumentConfig(
@@ -32,7 +34,7 @@ def test_backup_checks_metadata_and_normalized_manifest(tmp_path):
     try:
         result = _ingest(svc)
         svc.storage.for_space('tenant').write_manifest(document_id=result.document_id, version_id=result.version_id,
-            manifest={'ir': {'pages': []}})
+            manifest=_manifest(str(result.document_id), str(result.version_id), 'An audit recovery fixture.'))
         report = perform_document_backup(storage_root=svc.config.storage_root, dest_dir=tmp_path / 'backups')
         assert report['ok']
         normalized = f'manifests/{result.document_id}/{result.version_id}.json'

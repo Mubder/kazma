@@ -14,6 +14,7 @@ import logging
 from pathlib import Path
 from typing import Any
 from kazma_core.agent.tool_refusal import RefusedBeforeEffect
+from kazma_core.documents.knowledge import SEARCH_PARTIAL_NOTE
 
 logger = logging.getLogger(__name__)
 
@@ -168,12 +169,14 @@ async def document_import(path: str, title: str = "") -> str:
         return f"Error importing document: {type(exc).__name__}"
 
 
-async def document_status(document_id: str = "", job_id: str = "") -> str:
+async def document_status(document_id: str = "", job_id: str = "", query: str = "", page: int = 1) -> str:
     """Report job state for an id, or the tenant's document-platform overview.
 
     Empty ``document_id`` / ``job_id`` is a health/catalog probe (enabled,
-    workers, queue, recent documents) — not an error. A specific id still
-    returns that job's stage/attempts.
+    workers, queue, the person's documents) — not an error: every document,
+    newest first, :data:`STATUS_PAGE` a *page* (the oldest on the last), or
+    those whose name has *query*. A specific id still returns that job's
+    stage/attempts.
     """
 
     try:
@@ -196,7 +199,7 @@ async def document_status(document_id: str = "", job_id: str = "") -> str:
             if not jobs:
                 return "Error: document not found or has no jobs"
             return _format_status(jobs[0])
-        return await asyncio.to_thread(_platform_overview, svc, tenant, actor)
+        return await asyncio.to_thread(_platform_overview, svc, tenant, actor, query=query, page=page)
     except Exception as exc:  # noqa: BLE001
         logger.warning("[document_platform] status failed: %s", type(exc).__name__)
         return f"Error reading status: {type(exc).__name__}"
@@ -292,9 +295,9 @@ async def document_search(library_id: str, query: str, top_k: int = 5) -> str:
             actor_id=actor,
         )
         context = data.get("prompt_context") or ""
-        if not context:
-            return "No matching document chunks found."
-        return context
+        # An incomplete search says so, with hits or none: never a sure "nothing".
+        note = f"\nNote: {SEARCH_PARTIAL_NOTE}" if data.get("partial") else ""
+        return (context or "No matching document chunks found.") + note
     except Exception as exc:  # noqa: BLE001
         logger.warning("[document_platform] search failed: %s", type(exc).__name__)
         return f"Error searching documents: {type(exc).__name__}"
@@ -500,6 +503,15 @@ def _format_status(status: dict[str, Any]) -> str:
         lines.append(_progress_line(progress))
     if status.get("error_code"):
         lines.append(f"  error: {status['error_code']} — {status.get('error_message')}")
+    read = status.get("read") or {}
+    if read and not read.get("complete", True):
+        # What the read left out, said where the state is (never "ready" alone).
+        if read.get("unread_pages"):
+            lines.append(f"  pages not read: {', '.join(map(str, read['unread_pages'][:20]))}")
+        for warning in read.get("warnings") or []:
+            lines.append(f"  warning: {warning}")
+        if not read.get("has_text", True):
+            lines.append("  no text was found in it")
     return "\n".join(lines)
 
 
@@ -529,8 +541,15 @@ def _progress_line(progress: dict[str, Any]) -> str:
     return line + ("\n" + advice if done < total else "")
 
 
-def _platform_overview(svc: Any, tenant: str, actor: str) -> str:
-    """No-id ``document_status``: prove the coordinator answers, not a lookup."""
+#: How many documents one page of the no-id ``document_status`` lists.
+STATUS_PAGE = 20
+
+
+def _platform_overview(svc: Any, tenant: str, actor: str, *, query: str = "", page: int = 1) -> str:
+    """No-id ``document_status``: prove the coordinator answers, and list the
+    person's documents a page at a time (or those whose name has *query*).
+    It listed the newest eight with no way to the rest, while chat's note
+    sent the model here to find an older one."""
     from kazma_core.documents.config import get_document_rollout
 
     rollout = get_document_rollout()
@@ -574,13 +593,26 @@ def _platform_overview(svc: Any, tenant: str, actor: str) -> str:
     if not rows:
         lines.append("  catalog: empty")
         return "\n".join(lines)
-    lines.append("  recent:")
-    for row in list(reversed(rows))[:8]:
+    newest = sorted(rows, key=lambda row: str(row.get("created_at") or ""), reverse=True)
+    wanted = " ".join(str(query or "").split()).casefold()
+    if wanted:
+        newest = [row for row in newest if wanted in str(row.get("title") or "").casefold()]
+        lines.append(f"  named with {wanted!r}: {len(newest)}")
+    pages = max(1, -(-len(newest) // STATUS_PAGE))
+    try:
+        number = min(max(1, int(page)), pages)
+    except (TypeError, ValueError):
+        number = 1
+    shown = newest[(number - 1) * STATUS_PAGE: number * STATUS_PAGE]
+    lines.append(f"  page {number} of {pages}, newest first:")
+    for row in shown:
         title = str(row.get("title") or "").replace("\n", " ").strip()[:80]
         state = row.get("state") or "unknown"
         did = row.get("document_id") or "?"
-        lines.append(f"    - {did}  state={state}  {title}".rstrip())
-    extra = len(rows) - 8
-    if extra > 0:
-        lines.append(f"    … {extra} more")
+        uploaded = str(row.get("created_at") or "")[:10]
+        lines.append(f"    - {did}  state={state}  uploaded={uploaded}  {title}".rstrip())
+    if number < pages:
+        lines.append(f"  older: document_status(page={number + 1}); the oldest are on page {pages}")
+    if not wanted:
+        lines.append("  find one by name: document_status(query='a word of its name')")
     return "\n".join(lines)

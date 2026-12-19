@@ -95,7 +95,9 @@ BASELINE = {
     # 3275 since 2026-12-18: Git update checks report fetch and history errors.
     # 3238 since 2026-12-18: the terminal app's correctness round (#286) and
     # the removal of the turn client nothing called, merged with the above.
-    "blind_except": 3238,
+    # 3225 since 2026-12-19: the Knowledge and Documents audit rounds, measured
+    # on the merged tree for v0.23.0.
+    "blind_except": 3225,
     # ...whose body is only `pass` (or a docstring): the error vanishes.
     # 364 since 2026-12-09: the progress sender and the YOLO slide are gone.
     # 363 since 2026-12-10: the swarm bus's silent YOLO check is gone.

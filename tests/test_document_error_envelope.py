@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import contextlib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -132,6 +133,9 @@ def _adapter():
         get_document=lambda **kw: record,
         get_version=lambda **kw: SimpleNamespace(document_id=DOC),
         has_access=lambda **kw: True,
+        # The document's hold every publication and unindex takes (one owner
+        # across processes); no other process here.
+        holding_document_index=lambda **kw: contextlib.nullcontext(),
     )
     adapter.store = SimpleNamespace(get_library_for_tenant=lambda library_id, tenant_id: None)
     return adapter
@@ -142,7 +146,7 @@ def test_a_missing_library_is_one_code_on_every_path():
     scope = {"tenant_id": "t", "library_id": "gone"}
     document = SimpleNamespace(document_id=DOC, version_id=VER)
     results = [
-        adapter._index_document_ir(document, actor_id="operator", **scope),
+        adapter._index_document_ir(document, actor_id="operator", repair=None, **scope),
         adapter.unindex_document(actor_id="operator", document_id=DOC, **scope),
         asyncio.run(adapter.search_document("q", actor_id="operator", document_id=DOC, **scope)),
         asyncio.run(adapter.search_library("q", **scope)),

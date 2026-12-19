@@ -773,9 +773,9 @@ def test_negative_control_without_the_purge_the_crawl_stays(fixture, monkeypatch
     store = _library_store(tmp_path, monkeypatch)
     store.create_library('docs', 'Docs')
     _lifecycle_on(store, monkeypatch)
-    monkeypatch.setattr(knowledge_lifecycle, '_forget_finished_crawls', lambda library_id: None)
+    monkeypatch.setattr(knowledge_lifecycle, '_forget_finished_crawls', lambda store, library_id, snapshot: None)
     job = _kb_crawl('docs', 'interrupted')
-    knowledge_lifecycle.delete_library('docs')
+    assert knowledge_lifecycle.delete_library('docs')['pending'] == ['crawl_jobs']
     assert crawl_jobs.inspect_jobs(job.job_id) is not None
 
 
@@ -789,7 +789,7 @@ def test_a_journal_that_refuses_the_purge_does_not_fail_the_delete(fixture, monk
     store.create_library('docs', 'Docs')
     _lifecycle_on(store, monkeypatch)
 
-    def refused(library_id):
+    def refused(library_id, **kwargs):
         raise OSError('journal unavailable')
 
     monkeypatch.setattr(crawl_jobs, 'forget_library', refused)
@@ -841,7 +841,7 @@ def test_a_journal_that_refuses_the_cleanup_keeps_the_scan_going(fixture, monkey
     _library_store(tmp_path, monkeypatch)
     left = _kb_crawl('deleted-earlier', 'interrupted')
 
-    def refused(library_id):
+    def refused(library_id, **kwargs):
         raise OSError('journal unavailable')
 
     monkeypatch.setattr(crawl_jobs, 'forget_library', refused)
@@ -850,3 +850,19 @@ def test_a_journal_that_refuses_the_cleanup_keeps_the_scan_going(fixture, monkey
         _REAL_COLLECT()
     said = [r for r in caplog.records if r.name == monitor.logger.name and 'stay in the' in r.getMessage()]
     assert len(said) == 1  # once, not every scan
+
+
+def test_page_cap_alert_has_the_count_and_links_the_same_run(fixture):
+    row = job('page_cap', sources=3)
+    row.update(key='job:docs', link='/knowledge?job=docs', kind='crawl', subject='docs',
+               action=dict(pages_left=8, next_pages=3, after=3))
+    fixture.jobs = [row]
+    assert monitor.tick(now=1000)[0]['condition'] == 'page_cap'
+    card = monitor.recent_alerts('en')[0]
+    assert '8 known pages' in card['reason'] and card['button_text'] == 'Fetch the next 3 pages'
+    assert card['callback_id'] == 'link:/knowledge?job=docs'
+    assert '8' in monitor.recent_alerts('ar')[0]['reason']
+    assert not monitor.tick(now=1001)
+    row.update(updated=1002, progress=['reading', 6], action=dict(pages_left=5, next_pages=3, after=6))
+    assert monitor.tick(now=1002)[0]['condition'] == 'page_cap'
+    assert events()[0]['resolved']

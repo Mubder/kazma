@@ -44,8 +44,8 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterable, Mapping
-from contextlib import AbstractContextManager
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -55,25 +55,42 @@ from kazma_core.db.pg_helpers import store_errors
 from kazma_core.spaces.identity import AskerLeft, IdentityUnavailable, may_act_here
 from kazma_core.spaces.row_work import SpaceErasing, install_loops, install_statements, resolve_act_of, statements_of, work_of
 from kazma_core.spaces.scope import NoSpaceBound, spaces_enforced
+from kazma_core.stores.knowledge import DocumentHeld
 
 from . import live_scratch, ocr_progress, telemetry
-from .admission import IntakeAdmissionStore, current_owner, holding, is_live, lease_lapsed, owner_state
+from .admission import (
+    IntakeAdmissionStore,
+    current_owner,
+    holding,
+    is_live,
+    lease_lapsed,
+    owner_state,
+    provably_over,
+)
 from .audit import DocumentAuditStore
 from .capacity import CapacityError, DocumentCapacityGuard
 from .config import DocumentConfig, get_document_rollout
 from .errors import DocumentParseError, infrastructure_errors, storage_full
 from .jobs import (
+    RECORDED,
+    UNRECORDED,
+    UNRESOLVED,
     DocumentJobRecord,
     DocumentJobRepository,
     IntakeFencedError,
     InvalidJobTransitionError,
     JobConflictError,
     JobNotFoundError,
+    ReadyParse,
+    reserved_key,
+    retried_job,
+    retry_key,
 )
 from .jobs_pg import (
     document_storage_readiness,
     resolve_job_repository,
 )
+from .indexer import knowledge_chunk_id
 from .knowledge import DocumentKnowledgeAdapter
 from .models import (
     ArtifactId,
@@ -81,12 +98,17 @@ from .models import (
     DocumentIR,
     DocumentJobState,
     JobId,
+    ManifestDamaged,
+    PublishedParse,
     VersionId,
+    checked_manifest,
+    ir_digest,
     new_document_id,
     new_version_id,
 )
 from .policy import DocumentPolicy, policy_operation
-from .repository import DocumentAccessError, DocumentRepository
+from .read_gaps import read_gaps, unreadable_scan
+from .repository import DocumentAccessError, DocumentRepository, IndexRecord
 from .retention import DocumentGarbageCollector
 from .service import DocumentService
 from .sniff import SniffResult
@@ -96,6 +118,7 @@ from .storage import (
     BlobTooLargeError,
     ContentAddressedStorage,
     StorageQuotaExceeded,
+    StorageUncertain,
     bounded_stream_digest,
 )
 from .worker import (
@@ -124,6 +147,15 @@ __all__ = [
     "peek_ingestion_service",
     "set_ingestion_service",
 ]
+
+#: How many ready jobs an older build made the upgrade records per pass.
+_LEGACY_RECORD_BATCH = 500
+#: Why a version an older build made ready is not settled NOW: a place its
+#: parse can be could not be listed or read completely (recheck 6, B3). Never
+#: stored and never evidence: the version stays unsettled, every file is kept,
+#: and it is tried again at the next read and the next start.
+_STORAGE_UNCERTAIN = "storage_unreadable"
+
 
 # Deterministic namespace so an idempotency key maps to stable opaque IDs.
 _INGEST_NS = uuid.uuid5(uuid.NAMESPACE_URL, "https://kazma.local/documents/ingest")
@@ -257,6 +289,8 @@ class DocumentIngestionService:
         self._interrupted_left = False
         #: What a pass has said once (:class:`_Pass`): (row, kind of failure).
         self._said_failures: set[tuple[str, str]] = set()
+        #: Versions said once to need reprocessing: (tenant, version, why).
+        self._said_reprocessing: set[tuple[str, str, str]] = set()
         self._recover_stranded_intakes()
         self.capacity = DocumentCapacityGuard(
             config=initial,
@@ -272,6 +306,7 @@ class DocumentIngestionService:
             audit=self.audit,
             config=initial,
             policy=self._policy,
+            jobs=self.jobs,
         )
         self._manager: DocumentWorkerManager | None = None
         self._intake_sweeper: asyncio.Task[None] | None = None
@@ -315,6 +350,17 @@ class DocumentIngestionService:
                 "[documents.ingestion] recovered %d interrupted intake job(s)",
                 recovered_intake,
             )
+        # The upgrade: versions an older build made ready get their record of
+        # the published parse before any worker or backup needs it.
+        try:
+            recorded = await asyncio.to_thread(self.record_legacy_publications)
+        except store_errors() as exc:
+            recorded = 0
+            logger.warning("[documents.ingestion] the published parses of older ready versions were not "
+                           "recorded (%s); each is recorded at its first read", type(exc).__name__)
+        if recorded:
+            logger.info("[documents.ingestion] recorded the published parse of %d version(s) an older "
+                        "build made ready", recorded)
         worker = DocumentWorker(
             self.jobs,
             self.stage_handlers(),
@@ -322,6 +368,10 @@ class DocumentIngestionService:
             poll_interval=0.25,
             lease_seconds=float(self.config.worker_lease_seconds),
             heartbeat_interval=float(self.config.worker_heartbeat_seconds),
+            # A stage makes progress at least once per isolated run (each
+            # bounded by worker_timeout_seconds); the host-side steps around
+            # it (a copy, a scan, a promotion) get as long again.
+            stall_seconds=2.0 * float(self.config.worker_timeout_seconds) + float(self.config.worker_lease_seconds),
         )
         self._manager = DocumentWorkerManager(worker)
         from kazma_core.background import spawn_background
@@ -405,17 +455,24 @@ class DocumentIngestionService:
             logger.warning("[documents.ingestion] index reconcile failed (%s)", type(exc).__name__)
             return
         drift = report.get("extra") or report.get("orphaned")
-        if report.get("reindexed") or report.get("failed") or report.get("library_missing") or drift:
+        if (report.get("reindexed") or report.get("failed") or report.get("library_missing")
+                or report.get("taken_out") or report.get("mismatched") or report.get("conflict")
+                or report.get("withdrawn") or drift):
             # Searchable chunks the documents store does not record (a
             # restored knowledge store) are a WARNING and an ops alert
-            # (KB-E09): this used to log nothing for them.
+            # (KB-E09): this used to log nothing for them. So is a record
+            # kept with its text withheld (``conflict``): it waits for a
+            # person to index or take out the document.
             logger.log(
-                logging.WARNING if report.get("failed") or drift else logging.INFO,
+                logging.WARNING if report.get("failed") or report.get("conflict") or drift else logging.INFO,
                 "[documents.ingestion] index reconcile: reindexed=%d failed=%d "
-                "library_missing=%d stale_version=%d unavailable=%d extra=%d orphaned=%d pruned=%d",
+                "library_missing=%d stale_version=%d unavailable=%d extra=%d orphaned=%d pruned=%d "
+                "taken_out=%d mismatched=%d conflict=%d withdrawn=%d",
                 len(report["reindexed"]), len(report["failed"]), len(report["library_missing"]),
                 len(report["stale_version"]), len(report["unavailable"]),
                 len(report["extra"]), len(report["orphaned"]), len(report["pruned"]),
+                len(report["taken_out"]), len(report["mismatched"]), len(report["conflict"]),
+                len(report["withdrawn"]),
             )
         if drift:
             try:
@@ -447,19 +504,36 @@ class DocumentIngestionService:
         active and indexed say a version must be searchable in a library.
         A version the library does not hold is re-published from its own
         manifest, as the document's owner, through the normal publication
-        path (``index_document_ir``). Each one is re-checked under the
-        document's publication lock first, so an unindex or a delete that
-        ran meanwhile is never undone. Nothing is invented: a library that
+        path (``index_document_ir``). The reads below only pick the
+        documents to look at: each one is decided, and acted on, inside the
+        document's hold (``DocumentKnowledgeAdapter.holding``, across
+        processes) from what both stores hold then (:func:`_index_repair`),
+        so an unindex, a delete or a publication that ran meanwhile is
+        never undone (the ninth re-check). Nothing is invented: a library that
         does not exist here is reported (``library_missing``), and so is a
         version that is no longer the document's current one
-        (``stale_version``) or whose manifest is gone (``unavailable``).
+        (``stale_version``) or whose manifest is gone (``unavailable``). A
+        version the library holds nothing searchable of, whose latest unindex
+        there came after the publication the record names (``taken_out``:
+        the unindex's Documents mark failed, or the Documents store was
+        restored from an older copy) has its mark finished instead of its
+        text published again; one whose record came after (an older library
+        restored) is published again. Both stores keep each publication's
+        and unindex's place in the document's order; where it cannot be told
+        (a record and tombstones from before there was one), the record is
+        kept, its text withheld, and reported (``conflict``). A version the
+        library holds under other chunks or another publication than the
+        record names is published again (``mismatched``), which records what
+        the library holds.
 
         The other direction is reported: ``extra`` -- a live document the
         store records as not indexed in that library -- and ``orphaned`` --
         a document this store does not have, or has deleted. A document the
         store records as DELETED is unindexed at once (``apply``; KB-E09: a
-        tombstone is the store's own word); the rest are removed only with
-        ``prune`` and stay searchable until then.
+        tombstone is the store's own word), and so is one this store took out
+        of the library after the publication the library holds
+        (``withdrawn``: an older library restored); the rest are removed
+        only with ``prune`` and stay searchable until then.
 
         ``apply=False`` reports what would be done and changes nothing;
         ``tenant_id`` limits both sides to one tenant.
@@ -469,13 +543,17 @@ class DocumentIngestionService:
             "ok": adapter is not None, "applied": bool(apply), "checked": 0,
             "reindexed": [], "needs_reindex": [], "failed": [], "library_missing": [],
             "stale_version": [], "unavailable": [], "extra": [], "orphaned": [], "pruned": [],
-            "stopped": False,
+            "taken_out": [], "mismatched": [], "conflict": [], "withdrawn": [], "stopped": False,
         }
         if adapter is None:
             report["reason"] = "knowledge_unavailable"
             return report
         wanted = self.repository.active_index_entries()
         held = adapter.store.document_index_entries()
+        recorded_chunks = self.repository.active_index_chunk_ids()
+        held_chunks = adapter.store.document_index_chunk_ids()
+        recorded_named = self.repository.active_index_publications()
+        held_named = adapter.store.document_index_publications()
         if tenant_id is not None:
             only = _clean(tenant_id, "tenant_id")
             wanted = [item for item in wanted if item[0] == only]
@@ -489,7 +567,9 @@ class DocumentIngestionService:
 
         rows = _Pass(self._said_failures, "documents put back in the Knowledge index")
         for tenant, library, document, version in wanted:
-            if (tenant, library, document, version) in held:
+            key = (tenant, library, document, version)
+            if (key in held and _same_chunks(key, recorded_chunks, held_chunks)
+                    and _same_publications(key, recorded_named, held_named)):
                 continue
             if stop is not None and stop.is_set():
                 report["stopped"] = True
@@ -525,89 +605,152 @@ class DocumentIngestionService:
     def _put_back_in_the_index(self, adapter: DocumentKnowledgeAdapter, item: dict[str, str],
                                report: dict[str, Any], *, apply: bool) -> None:
         """One entry of :meth:`reconcile_index` the store records as
-        searchable and the library does not hold; what came of it goes in
-        *report*."""
+        searchable and the library does not hold as recorded; what came of
+        it goes in *report*. Decided and acted on inside the document's hold
+        (``DocumentKnowledgeAdapter.holding``, across processes), from the
+        record and the library's rows read inside it (:func:`_index_repair`):
+        a peer that removed, replaced, made again or published the document
+        meanwhile changed what is read here, and nothing is acted on from
+        the reads that picked the entry."""
         tenant, library, version = item["tenant_id"], item["library_id"], item["version_id"]
         doc_id = DocumentId(item["document_id"])
-        with statements_of(tenant), adapter.publication_lock(tenant, doc_id):
-            still = self.repository.list_document_chunks(
-                tenant_id=tenant, library_id=library, document_id=doc_id,
-                version_id=VersionId(version),
-            )
-            if not still:
-                return  # unindexed or deleted while this ran
-            if adapter.store.get_library_for_tenant(library, tenant) is None:
+        audited: Any = None
+        # Whose work a publication again would be: resolved before the hold,
+        # which reads no other store (a checkout of a held space is refused
+        # once Spaces' second lock is armed); checked again inside it.
+        with statements_of(tenant):
+            known = self.repository.get_document(tenant_id=tenant, document_id=doc_id)
+            # The queue may need its own checkout and publication guard.
+            # Only use these bytes if the held decision below still calls
+            # for this exact owner's version to be published.
+            manifest = (self._published_manifest(tenant, doc_id, known.current_version_id)
+                        if known is not None and str(known.current_version_id) == version else None)
+        if known is None:
+            report["unavailable"].append({**item, "reason": "document_missing"})
+            return
+        with statements_of(tenant), work_of(tenant, known.owner_id), adapter.holding(tenant, doc_id):
+            still = self.repository.list_document_chunks(tenant_id=tenant, library_id=library, document_id=doc_id)
+            if {str(row.version_id) for row in still} != {version}:
+                return  # unindexed, deleted or recorded anew while this ran: the next pass decides
+            held = adapter.store.document_state(tenant_id=tenant, library_id=library, document_id=str(doc_id))
+            if held.generation is None:
                 report["library_missing"].append(item)
                 return
+            decision = _index_repair(library, still, held)
+            if decision == "agree":
+                return  # made whole while this ran
+            if decision == "conflict":
+                # Taken out by an unindex whose order against the record
+                # cannot be told (both from before there was one): kept,
+                # its text withheld, said.
+                report["conflict"].append({**item, "reason": "removal_order_unknown"})
+                return
+            if decision == "finish_unindex":
+                # The library's latest unindex of the document came after
+                # the publication this record names: the removal stands,
+                # its mark of this record is finished -- never the removed
+                # text published again.
+                report["taken_out"].append(item)
+                if apply:
+                    adapter.finish_unindex(tenant_id=tenant, library_id=library, document_id=doc_id,
+                                           sequence=held.withdrawn)
+                return
+            if held.searchable:
+                report["mismatched"].append(item)
             record = self.repository.get_document(tenant_id=tenant, document_id=doc_id)
             if record is None:
                 report["unavailable"].append({**item, "reason": "document_missing"})
                 return
+            if record.owner_id != known.owner_id:
+                return  # given to another owner while this ran: the next pass decides as theirs
             if str(record.current_version_id) != version:
                 report["stale_version"].append(
                     {**item, "current_version_id": str(record.current_version_id)}
                 )
                 return
-            manifest = self.storage.for_space(tenant).read_manifest(
-                document_id=record.id, version_id=record.current_version_id
-            )
             if manifest is None or "ir" not in manifest:
                 report["unavailable"].append({**item, "reason": "manifest_missing"})
                 return
             report["needs_reindex"].append(item)
             if not apply:
                 return
-            # The publication is the document's own, in its own space:
-            # Knowledge refuses a page of a library of another (S1-13).
-            with work_of(tenant, record.owner_id):
-                result = adapter.index_document_ir(
-                    DocumentIR.from_dict(manifest["ir"]),
-                    tenant_id=tenant, actor_id=record.owner_id, library_id=library,
-                )
-                if not result.ok:
-                    report["failed"].append({**item, "code": result.code})
-                    return
-                report["reindexed"].append(item)
-                self.audit.record(
-                    tenant_id=tenant, event_type="index", action="reconcile",
-                    outcome="success", actor_id=record.owner_id, document_id=doc_id,
-                    version_id=record.current_version_id, detail={"library_id": library},
-                )
+            # The publication is the document's own, in its own space
+            # (Knowledge refuses a page of a library of another, S1-13), as
+            # its owner's work; inside this hold (joined): what was decided
+            # above still holds. Pass that same record so rewriting the
+            # text cannot turn the repair into a newer user decision.
+            result = adapter.index_document_ir(
+                DocumentIR.from_dict(manifest["ir"]),
+                tenant_id=tenant, actor_id=record.owner_id, library_id=library,
+                repair=IndexRecord.of_rows(
+                    (row.version_id, row.id, row.publication, row.index_sequence) for row in still
+                ),
+            )
+            if not result.ok:
+                report["failed"].append({**item, "code": result.code})
+                return
+            audited = record
+        if audited is None:
+            return
+        # The record and its audit must succeed before reporting success.
+        with work_of(tenant, audited.owner_id):
+            self.audit.record(
+                tenant_id=tenant, event_type="index", action="reconcile",
+                outcome="success", actor_id=audited.owner_id, document_id=doc_id,
+                version_id=audited.current_version_id, detail={"library_id": library},
+            )
+        report["reindexed"].append(item)
 
     def _settle_unrecorded(self, adapter: DocumentKnowledgeAdapter, item: dict[str, str],
                            report: dict[str, Any], *, apply: bool, prune: bool) -> None:
         """One entry a library holds and the store does not record as
-        searchable: reported, and removed as :meth:`reconcile_index` says."""
+        searchable: reported, and removed as :meth:`reconcile_index` says --
+        decided inside the document's hold from what both stores hold then."""
         tenant, library, document = item["tenant_id"], item["library_id"], item["document_id"]
         try:
             found: DocumentId | None = DocumentId(document)
         except ValueError:
             found = None
-        with statements_of(tenant):
-            record = (
-                self.repository.get_document(tenant_id=tenant, document_id=found, include_deleted=True)
-                if found is not None else None
-            )
-        kind = "extra" if record is not None and record.deleted_at is None else "orphaned"
-        report[kind].append(item)
-        # A document this store records as DELETED is unindexed whatever
-        # ``prune`` says (Knowledge audit KB-E09): the tombstone is the
-        # store's own word, not an inference. A restored older
-        # knowledge store otherwise made deleted documents searchable
-        # again, with no log line. One the store does not know at all
-        # stays a report until ``prune``.
-        deleted = record is not None and record.deleted_at is not None
-        if not (apply and (prune or deleted)):
+        if found is None:  # no Documents record can name it: the library's alone
+            with work_of(tenant), adapter.publication_lock(tenant, document):
+                held = adapter.store.document_state(tenant_id=tenant, library_id=library, document_id=document)
+                if item["version_id"] not in held.versions:
+                    return
+                report["orphaned"].append(item)
+                if not (apply and prune):
+                    return
+                adapter.index.unindex_document(tenant_id=tenant, library_id=library, document_id=document,
+                                               generation=held.generation)
+            report["pruned"].append(item)
             return
-        with work_of(tenant), adapter.publication_lock(tenant, document):
-            if found is not None and library in self.repository.list_indexed_libraries(
-                tenant_id=tenant, document_id=found
-            ):
+        with work_of(tenant), adapter.holding(tenant, found):
+            if library in self.repository.list_indexed_libraries(tenant_id=tenant, document_id=found):
                 return  # indexed meanwhile
-            adapter.index.unindex_document(
-                tenant_id=tenant, library_id=library, document_id=document
-            )
-        report["pruned"].append(item)
+            held = adapter.store.document_state(tenant_id=tenant, library_id=library, document_id=document)
+            if item["version_id"] not in held.versions:
+                return  # removed or replaced since the scan
+            # A tombstone is an explicit removal even without prune. An
+            # unknown document stays report-only unless prune was requested.
+            record = self.repository.get_document(tenant_id=tenant, document_id=found, include_deleted=True)
+            deleted = record is not None and record.deleted_at is not None
+            report["extra" if record is not None and not deleted else "orphaned"].append(item)
+            if not apply:
+                return
+            withdrawn = self.repository.withdrawn_index_sequence(
+                tenant_id=tenant, library_id=library, document_id=found)
+            later = _withdrawn_later(withdrawn, held)
+            if not (prune or deleted or later):
+                return
+            # Completing a recorded withdrawal preserves its place, even
+            # when prune would also have taken this text out.
+            sequence = withdrawn if later else self.repository.next_index_sequence(
+                tenant_id=tenant, document_id=found, floor=held.top)
+            taken: list[str] = []
+            adapter.index.unindex_document(tenant_id=tenant, library_id=library, document_id=document,
+                                           generation=held.generation, sequence=sequence, later=taken)
+            adapter.when_free(lambda: adapter.index.retire_vectors(library, taken, f"unindexed document {document}"),
+                              cleanup=True)
+        report["withdrawn" if later and not (prune or deleted) else "pruned"].append(item)
 
     async def stop_workers(self) -> None:
         """Stop the worker pool, awaiting in-flight stages (idempotent)."""
@@ -667,6 +810,8 @@ class DocumentIngestionService:
         )
         if reservation is None:
             return False
+        if is_live(str(reservation.get("token") or "")):
+            return True  # code in this process works on it, whatever its record reads
         state = owner_state(str(reservation.get("owner") or ""))
         if state in {"self", "alive"}:
             return True
@@ -789,6 +934,10 @@ class DocumentIngestionService:
             or len(idempotency_key) > 256
         ):
             raise DocumentIngestionError("invalid_request", "idempotency_key must contain 1 to 256 characters")
+        if idempotency_key is not None and reserved_key(idempotency_key):
+            # Retry's own prefix: an upload that took it was later read as a
+            # cancelled retry it never was (recheck 3, Y5).
+            raise DocumentIngestionError("invalid_request", "idempotency_key may not begin with 'retry:'")
         safe_name = _safe_filename(filename)
         doc_title = (title or safe_name).strip() or safe_name
         if content_length is not None and (
@@ -1189,12 +1338,12 @@ class DocumentIngestionService:
                 return recovered  # stopping: the next start or sweep takes the rest
             owner = str(row.get("owner") or "")
             token = str(row["token"])
-            state = owner_state(owner)
-            if state == "dead" or (state == "self" and not is_live(token)):
-                # A "self" owner no code here works on was left by a service of
-                # this process that stopped: no one will finish it (2026-11-08).
+            held = is_live(token)  # code here works on it: never taken back, whatever its record reads
+            if provably_over(owner, held=held):
+                # Its process is gone, or it is this one and no code here works
+                # on it: a service of this process that stopped left it (2026-11-08).
                 expected_heartbeat = None
-            elif state != "self" and lease_lapsed(row, now):
+            elif not held and lease_lapsed(row, now):
                 expected_heartbeat = float(row["heartbeat_epoch"])
             else:
                 continue
@@ -1448,7 +1597,7 @@ class DocumentIngestionService:
         self, job: DocumentJobRecord, context: StageContext
     ) -> StageResult:
         context.raise_if_cancelled()
-        if self._read_manifest(job) is None:
+        if self._read_manifest(job)[1] is None:
             raise TransientDocumentError(
                 "manifest_missing", "Normalized document IR is missing"
             )
@@ -1466,25 +1615,37 @@ class DocumentIngestionService:
         self, job: DocumentJobRecord, context: StageContext
     ) -> StageResult:
         context.raise_if_cancelled()
-        manifest = self._read_manifest(job)
-        if manifest is None:
+        space = self.storage.for_space(job.tenant_id)
+        staged = space.staged_parse(document_id=job.document_id, version_id=job.version_id,
+                                    job_id=str(job.id), attempt=int(job.attempt))
+        attempt, data = staged if staged is not None else (None, None)
+        if data is None:
+            # A parse an earlier build wrote in place, as the version's manifest.
+            in_place = space.locate_manifest(document_id=job.document_id, version_id=job.version_id)
+            try:
+                data = in_place.read_bytes()
+            except FileNotFoundError:
+                data = None
+        if data is None:
             raise TransientDocumentError(
                 "manifest_missing", "Verification could not load the document IR"
             )
-        ir_value = manifest.get("ir")
-        expected = manifest.get("ir_sha256")
         try:
-            ir = DocumentIR.from_dict(ir_value)
-        except Exception as exc:
-            raise PermanentDocumentError(
-                "ir_invalid", f"Document IR failed verification ({type(exc).__name__})"
-            ) from exc
-        actual = hashlib.sha256(ir.to_json().encode("utf-8")).hexdigest()
-        if expected != actual:
-            raise PermanentDocumentError(
-                "ir_hash_mismatch", "Document IR hash failed verification"
-            )
-        return StageResult(DocumentJobState.READY, stage="ready")
+            checked_manifest(data, document_id=job.document_id, version_id=job.version_id)
+        except ManifestDamaged as exc:
+            message = ("Document IR hash failed verification" if exc.code == "ir_hash_mismatch"
+                       else "Document IR failed verification")
+            raise PermanentDocumentError(exc.code, message) from exc
+        # Readers see this parse once the job is ready, never before: a parse
+        # cancelled, failed or still unverified was read and indexed when it
+        # was written where the version's manifest is (2026-12). The ready
+        # transition records which parse this is -- the attempt and the
+        # digest of the bytes verified here -- in its own transaction, and
+        # only those bytes are ever published or read (recheck 3).
+        publication = PublishedParse(attempt, hashlib.sha256(data).hexdigest())
+        return StageResult(DocumentJobState.READY, stage="ready", publication=publication,
+                           after_commit=(lambda: self._publish_manifest(job, publication))
+                           if attempt is not None else None)
 
     def _parse_to_manifest(
         self, job: DocumentJobRecord, *, force_ocr: bool, context: StageContext | None = None,
@@ -1568,7 +1729,7 @@ class DocumentIngestionService:
             # how far it has got, and a cancel stops it between runs.
             parsed = self.service.parse_ingested_blob(
                 staged, force_ocr=force,
-                on_progress=lambda done, total: ocr_progress.record(str(job.id), done, total),
+                on_progress=lambda done, total: self._progressed(job, context, done, total),
                 check_cancelled=context.raise_if_cancelled if context is not None else None,
             )
         # Bind the parsed IR to the durable document/version identity.
@@ -1580,6 +1741,15 @@ class DocumentIngestionService:
             schema_version=parsed.schema_version,
             metadata=parsed.metadata,
         )
+        unreadable = unreadable_scan(ir)
+        if unreadable is not None:
+            # Never "ready" with nothing in it: an outage, retried here (the
+            # parse runs again), then a failure the Dashboard says, with Retry.
+            raise TransientDocumentError(
+                "ocr_unavailable",
+                f"This document is a scan and none of its text could be read: {unreadable}. "
+                "Turn on OCR or install its engine, then press Retry.",
+            )
         self._write_manifest(job, ir)
 
     # ── Content + inspection ────────────────────────────────────────────
@@ -1616,9 +1786,7 @@ class DocumentIngestionService:
             raise DocumentIngestionError(
                 "document_access_denied", "Document version is unavailable"
             )
-        manifest = self.storage.for_space(tenant).read_manifest(
-            document_id=doc_id, version_id=version.id
-        )
+        manifest = self._published_manifest(tenant, doc_id, version.id)
         if manifest is None or "ir" not in manifest:
             raise DocumentIngestionError(
                 "not_ready", "Document has not finished processing"
@@ -1652,6 +1820,8 @@ class DocumentIngestionService:
             "text": read.text,
             "fenced": read.fenced,
             "continuation": read.continuation,
+            # What the read left out (pages OCR did not read, a truncated sheet).
+            "read": read_gaps(ir),
         }
 
     #: How often a member's share of a space is looked over again in this
@@ -1757,23 +1927,40 @@ class DocumentIngestionService:
             job = newest.get(str(record.id))
             latest = [self._job_dict(job)] if job is not None else []
             state = latest[0]["state"] if latest else None
-            rows.append(
-                {
-                    "document_id": str(record.id),
-                    "title": record.title,
-                    "current_version_id": str(record.current_version_id)
-                    if record.current_version_id
-                    else None,
-                    "created_at": record.created_at,
-                    "updated_at": record.updated_at,
-                    "state": state,
-                    "job_id": latest[0]["job_id"] if latest else None,
-                    # The asker's own document: the one they may move to
-                    # another of their spaces (Spaces S2-12).
-                    "mine": record.owner_id == actor,
-                }
-            )
+            row = {
+                "document_id": str(record.id),
+                "title": record.title,
+                "current_version_id": str(record.current_version_id)
+                if record.current_version_id
+                else None,
+                "created_at": record.created_at,
+                "updated_at": record.updated_at,
+                "state": state,
+                "job_id": latest[0]["job_id"] if latest else None,
+                # The asker's own document: the one they may move to
+                # another of their spaces (Spaces S2-12).
+                "mine": record.owner_id == actor,
+            }
+            need = self._reprocessing_of(job)
+            if need is not None:
+                # Ready, but never published: it needs reprocessing (recheck 5).
+                row.update(state="needs_reprocessing", source_stored=need["source_stored"])
+            rows.append(row)
         return rows
+
+    def _reprocessing_of(self, job: DocumentJobRecord | None) -> dict[str, Any] | None:
+        """:meth:`reprocessing_needed` of a document's newest job, asked only
+        of a ready job with no whole record (an older build's); None when it
+        cannot be read (the list still answers)."""
+        if job is None or job.state is not DocumentJobState.READY or job.publication_state == RECORDED:
+            return None
+        try:
+            need = self.reprocessing_needed(job.tenant_id, job.document_id, job.version_id)
+        except (*store_errors(), OSError) as exc:
+            logger.warning("[documents.ingestion] whether a ready version needs reprocessing could not be "
+                           "read (%s) job=%s", type(exc).__name__, job.id)
+            return None
+        return need if need is not None and need["job_id"] == str(job.id) else None
 
     def get_document_detail(
         self, *, tenant_id: str, actor_id: str, document_id: DocumentId | str
@@ -1802,6 +1989,13 @@ class DocumentIngestionService:
             )
         ]
         jobs = self.jobs_for_document(tenant_id=tenant, document_id=doc_id, actor_id=SYSTEM_ACTOR)
+        for item in jobs:
+            # The one job of the version a Retry rebuilds, when it is ready
+            # and never published (recheck 5).
+            if item["state"] == DocumentJobState.READY.value:
+                need = self._reprocessing_of(self.jobs.get(tenant_id=tenant, job_id=JobId(item["job_id"])))
+                if need is not None:
+                    item.update(needs_reprocessing=True, source_stored=need["source_stored"])
         try:
             artifacts = self.list_document_artifacts(
                 tenant_id=tenant, actor_id=actor, document_id=doc_id
@@ -1871,7 +2065,20 @@ class DocumentIngestionService:
         progress = ocr_progress.get(str(job.id))
         if progress is not None:
             status["progress"] = progress
+        if job.state is DocumentJobState.READY:
+            status["read"] = self._read_gaps_of(job)
         return status
+
+    def _read_gaps_of(self, job: DocumentJobRecord) -> dict[str, Any] | None:
+        """What a ready job's read left out (``read_gaps``), or None when its
+        manifest cannot be read."""
+        try:
+            manifest = self._published_manifest(job.tenant_id, job.document_id, job.version_id)
+            return read_gaps(DocumentIR.from_dict(manifest["ir"])) if manifest and "ir" in manifest else None
+        except (OSError, ValueError, KeyError, TypeError, DocumentIngestionError) as exc:
+            logger.warning("[documents.ingestion] a ready job's read could not be described (%s)",
+                           type(exc).__name__)
+            return None
 
     def job_events(
         self, *, tenant_id: str, job_id: JobId | str,
@@ -1963,7 +2170,13 @@ class DocumentIngestionService:
     def retry_job(
         self, *, tenant_id: str, job_id: JobId | str, actor_id: str | _SystemActor
     ) -> dict[str, Any]:
-        """Re-enqueue a dead-lettered/rejected job as a fresh version job."""
+        """Re-enqueue a dead-lettered/rejected job as a fresh version job.
+
+        A failed job has at most one successor (``jobs.retry_key``, the
+        store's unique key, made in the enqueue transaction): Retry pressed
+        again returns it, and on a successor that failed too it retries
+        that one. A new job at every press parsed one version twice.
+        """
         self._require_writes_enabled()
         tenant = _clean(tenant_id, "tenant_id")
         if self._readable_job(tenant, job_id, actor_id) is None:
@@ -1971,9 +2184,27 @@ class DocumentIngestionService:
         job = self.jobs.get(tenant_id=tenant, job_id=JobId(job_id))
         if job is None:
             raise JobNotFoundError("job is unavailable in this tenant")
-        if job.state not in {DocumentJobState.DEAD_LETTER, DocumentJobState.REJECTED}:
+        # Write access first: a repeated Retry returns the successor only to
+        # whoever may retry (cancel and retry need write, §19 B4).
+        self._authorize_job_read(tenant, job.document_id, actor_id, permission="write")
+        seen = {str(job.id)}
+        while (successor := self.jobs.retry_successor(tenant_id=tenant, job_id=job.id)) is not None:
+            if str(successor.id) in seen:
+                break
+            seen.add(str(successor.id))
+            job = successor
+        if len(seen) > 1 and not self._retryable(job):
+            return self._job_dict(job)  # already retried: the one successor
+        if not self._retryable(job):
             raise InvalidJobTransitionError(
-                "only dead-lettered or rejected jobs can be retried"
+                "only dead-lettered or rejected jobs, a cancelled retry, or a ready version that needs "
+                "reprocessing can be retried"
+            )
+        if job.state is DocumentJobState.READY and not self._source_stored(tenant, job.version_id):
+            raise DocumentIngestionError(
+                "source_not_stored",
+                "The original file of this document is not stored, so it cannot be processed again; "
+                "upload the document again",
             )
         version = self.repository.get_version(
             tenant_id=tenant, version_id=job.version_id
@@ -1985,32 +2216,35 @@ class DocumentIngestionService:
         )
         if owner_record is None:
             raise DocumentAccessError("document is unavailable to this actor")
-        self._authorize_job_read(tenant, job.document_id, actor_id, permission="write")
         actor_text = actor_id if isinstance(actor_id, str) else ""
         owner = owner_record.owner_id
         force = job.force_ocr if job.request_digest else bool(version.metadata.get("force_ocr"))
         identifier = JobId(uuid.uuid4())
-        key = f"retry:{job.id}:{identifier}"
+        key = retry_key(job.id)
         digest = hashlib.sha256(json.dumps({
             "retry_of": str(job.id), "actor_id": actor_text, "force_ocr": force,
             "workspace_id": job.workspace_id, "source_sha256": version.source_sha256,
             "max_attempts": job.max_attempts,
         }, sort_keys=True).encode("utf-8")).hexdigest()
         self.capacity.check_intake(tenant_id=tenant)
-        reservation = self.admissions.reserve(
-            tenant_id=tenant, request_key=key, request_digest=digest,
-            job_id=str(identifier), byte_size=0, config=self.config,
+        config = self.config
+        # Find or make the one successor in ONE transaction keyed by the
+        # retry key, the queue's budgets charged inside it (recheck 3, Y3 and
+        # X11): another press's successor is answered only once it is
+        # committed, and a press that fails leaves nothing anyone was told of.
+        fresh = self.jobs.enqueue(
+            tenant_id=tenant, workspace_id=job.workspace_id,
+            document_id=job.document_id, version_id=job.version_id,
+            idempotency_key=key, job_id=identifier, max_attempts=job.max_attempts,
+            actor_id=actor_text, request_digest=digest, force_ocr=force,
+            successor_of=job.id,
+            admit=lambda cursor: self.admissions.charge_successor(
+                cursor, tenant_id=tenant, request_key=key, request_digest=digest,
+                job_id=str(identifier), config=config,
+            ),
         )
-        try:
-            fresh = self.jobs.enqueue(
-                tenant_id=tenant, workspace_id=job.workspace_id,
-                document_id=job.document_id, version_id=job.version_id,
-                idempotency_key=key, job_id=identifier, max_attempts=job.max_attempts,
-                actor_id=actor_text, request_digest=digest, force_ocr=force,
-                intake_fence=(reservation, current_owner()),
-            )
-        finally:
-            self.admissions.finish(reservation)
+        if str(fresh.id) != str(identifier):
+            return self._job_dict(fresh)  # made by another press; it advances it
         fresh = self._advance_intake(
             fresh, tenant=tenant, actor=owner, force_ocr=force
         )
@@ -2025,6 +2259,30 @@ class DocumentIngestionService:
             detail={"state": fresh.state.value},
         )
         return self._job_dict(fresh)
+
+    def _retryable(self, job: DocumentJobRecord) -> bool:
+        """Whether Retry makes *job* a successor: a failed job (dead-lettered
+        or rejected), or a retry that was cancelled (recheck 2, X10: a
+        cancelled successor left its failed version with no way on). A
+        cancelled job is a retry only when its key names a real job of the
+        same document and version (``jobs.retried_job``; recheck 3, Y5: an
+        upload keyed ``retry:...`` was taken for one). One rule for the
+        retry chain and a Retry pressed on the job itself."""
+        if job.state in {DocumentJobState.DEAD_LETTER, DocumentJobState.REJECTED}:
+            return True
+        if job.state is DocumentJobState.READY:
+            # A ready version never published -- no positive evidence of the
+            # parse that made it ready (recheck 5) -- is rebuilt by Retry from
+            # its stored original.
+            return self._reprocessing_of(job) is not None
+        if job.state is not DocumentJobState.CANCELLED:
+            return False
+        named = retried_job(job.idempotency_key)
+        if named is None:
+            return False
+        before = self.jobs.get(tenant_id=job.tenant_id, job_id=JobId(named))
+        return (before is not None and str(before.document_id) == str(job.document_id)
+                and str(before.version_id) == str(job.version_id))
 
     # ── Knowledge integration (explicit index/search) ───────────────────
 
@@ -2048,9 +2306,7 @@ class DocumentIngestionService:
             raise DocumentIngestionError(
                 "document_access_denied", "Document is unavailable"
             )
-        manifest = self.storage.for_space(tenant).read_manifest(
-            document_id=doc_id, version_id=record.current_version_id
-        )
+        manifest = self._published_manifest(tenant, doc_id, record.current_version_id)
         if manifest is None or "ir" not in manifest:
             raise DocumentIngestionError(
                 "not_ready", "Document has not finished processing"
@@ -2060,6 +2316,8 @@ class DocumentIngestionService:
             ir, tenant_id=tenant, actor_id=actor, library_id=_clean(library_id, "library_id")
         )
         payload = self._result_payload(result)
+        if isinstance(payload, dict):
+            payload["read"] = read_gaps(ir)  # what the index could not hold
         chunk_count = int(payload.get("chunk_count") or payload.get("chunks") or 0)
         telemetry.record_indexing(chunks=chunk_count)
         self.audit.record(
@@ -2081,7 +2339,11 @@ class DocumentIngestionService:
         actor_id: str,
         document_id: DocumentId | str,
         library_id: str,
+        library_generation: str | None = None,
     ) -> dict[str, Any]:
+        """Take a document out of a library. *library_generation*: the
+        library a Knowledge delete read; a library made again under the id
+        since is not touched (``library_not_found``; recheck 3, X1)."""
         self._require_writes_enabled()
         tenant = _clean(tenant_id, "tenant_id")
         actor = _clean(actor_id, "actor_id")
@@ -2092,6 +2354,7 @@ class DocumentIngestionService:
             actor_id=actor,
             library_id=lib,
             document_id=doc_id,
+            library_generation=library_generation,
         )
         payload = self._result_payload(result)
         self.audit.record(
@@ -2104,6 +2367,16 @@ class DocumentIngestionService:
             detail={"library_id": lib},
         )
         return payload
+
+    def indexed_document_ids(self, *, tenant_id: str, library_id: str) -> tuple[str, ...]:
+        """The documents this store records as searchable in a library of
+        *tenant_id* -- what a Knowledge library delete must still finish
+        besides what the library holds searchable (an unindex whose mark of
+        the record failed). Read in that space."""
+        tenant = _clean(tenant_id, "tenant_id")
+        with statements_of(tenant):
+            return self.repository.indexed_document_ids(tenant_id=tenant,
+                                                        library_id=_clean(library_id, "library_id"))
 
     async def search_library(
         self, *, tenant_id: str, library_id: str, query: str, top_k: int = 5,
@@ -2446,9 +2719,7 @@ class DocumentIngestionService:
         generated = self._OCR_TEXT_FORMATS.get(fmt)
         if generated is None:
             return None
-        manifest = self.storage.for_space(version.tenant_id).read_manifest(
-            document_id=doc_id, version_id=version.id
-        )
+        manifest = self._published_manifest(version.tenant_id, doc_id, version.id)
         if not manifest or "ir" not in manifest:
             return None
         ir = DocumentIR.from_dict(manifest["ir"])
@@ -3461,22 +3732,463 @@ class DocumentIngestionService:
         # by garbage collection if a crash leaves it behind.
         return self._Materialized(blob_path, filename, self.config.storage_root / ".stage")
 
+    @staticmethod
+    def _progressed(job: DocumentJobRecord, context: StageContext | None, done: int, total: int) -> None:
+        """A run of a long OCR moved on: its status says so, and so does its
+        stage (the worker renews the lease while a stage makes progress)."""
+        ocr_progress.record(str(job.id), done, total)
+        if context is not None and hasattr(context, "note_progress"):
+            context.note_progress()
+
     def _write_manifest(self, job: DocumentJobRecord, ir: DocumentIR) -> None:
+        """The parse's manifest, staged for this attempt of this job: no
+        reader of the document sees it until the job is ready
+        (:meth:`_publish_manifest`), and a writer that lost its lease never
+        overwrites a later attempt's."""
         payload = {
             "policy_revision": self._policy.revision,
             "ir": ir.to_dict(),
-            "ir_sha256": hashlib.sha256(ir.to_json().encode("utf-8")).hexdigest(),
+            "ir_sha256": ir_digest(ir),
         }
         self.storage.for_space(job.tenant_id).write_manifest(
             document_id=job.document_id,
             version_id=job.version_id,
             manifest=payload,
+            attempt=(str(job.id), int(job.attempt)),
         )
 
-    def _read_manifest(self, job: DocumentJobRecord) -> dict[str, Any] | None:
-        return self.storage.for_space(job.tenant_id).read_manifest(
-            document_id=job.document_id, version_id=job.version_id
-        )
+    def _read_manifest(self, job: DocumentJobRecord) -> tuple[bool, dict[str, Any] | None]:
+        """``(staged, manifest)`` a stage of *job* works on: the one its
+        attempt staged (or an earlier attempt's, when a later stage is
+        retried), else the version's own (a parse an earlier build wrote in
+        place)."""
+        space = self.storage.for_space(job.tenant_id)
+        staged = space.read_staged_manifest(document_id=job.document_id, version_id=job.version_id,
+                                            job_id=str(job.id), attempt=int(job.attempt))
+        if staged is not None:
+            return True, staged
+        return False, space.read_manifest(document_id=job.document_id, version_id=job.version_id)
+
+    def _publish_manifest(self, job: DocumentJobRecord, publication: PublishedParse) -> bool:
+        """The worker's publication of *job*'s recorded parse once it is ready
+        (``StageResult.after_commit``), by the one serialized rule
+        (:meth:`_settle_publication`): only while *job* is still the
+        version's authoritative job with that record. Blocking."""
+        return self._settle_publication(job.tenant_id, job.document_id, job.version_id,
+                                        job_id=job.id, publication=publication) is not None
+
+    @staticmethod
+    def _publication_lock(tenant: str, document_id: Any) -> Any:
+        """The one lock every publication of a document holds
+        (``DocumentKnowledgeAdapter.publication_lock``): the worker's, a first
+        read's and the upgrade's publication of a version's parse are
+        serialized under it (recheck 5, A3), as the Knowledge index's are."""
+        return DocumentKnowledgeAdapter.publication_lock(tenant, document_id)
+
+    @contextmanager
+    def _publication_guard(self, tenant: str, document_id: Any) -> Iterator[None]:
+        """The document's publication lock in this process
+        (:meth:`_publication_lock`), then the queue's across processes
+        (``jobs.publication_guard``: a lock in the Postgres database, recheck
+        6 A3), always in that order. Everything that re-reads a version's
+        record and moves its manifest holds both."""
+        guard = getattr(self.jobs, "publication_guard", None)
+        with self._publication_lock(tenant, document_id), (
+                guard(tenant_id=tenant, document_id=document_id) if guard is not None else nullcontext()):
+            yield
+
+    def _published_manifest(
+        self, tenant: str, document_id: DocumentId, version_id: VersionId,
+    ) -> dict[str, Any] | None:
+        """The manifest every reader of a document reads (content, index,
+        conversion, the index's repair): the version's published one, by the
+        record of its ONE authoritative job -- its newest ready job
+        (``jobs.ready_parse``; recheck 3 and 5).
+
+        * A manifest is the version's only when its bytes hash to that job's
+          recorded digest; read with no lock when it is in place.
+        * Otherwise -- a publication a crash cut short, or a job an older
+          build made ready with no record -- it is settled under the
+          publication lock (:meth:`_settle_publication`): published from
+          exactly the recorded attempt, or recorded only with positive
+          evidence (:meth:`_legacy_evidence`). Anything else is never
+          published: the version reads as not ready and needs reprocessing.
+        * A queue that cannot be read is said as ``repository_unavailable``,
+          never answered as "not ready" or from the disk alone.
+        """
+        space = self.storage.for_space(tenant)
+        try:
+            ready = self.jobs.ready_parse(tenant_id=tenant, document_id=document_id, version_id=version_id)
+            if ready is None:
+                return None
+            found = (space.recorded_manifest(document_id=document_id, version_id=version_id,
+                                             publication=ready.publication)
+                     if ready.publication is not None else None)
+            if found is None:
+                settled = self._settle_publication(tenant, document_id, version_id)
+                found = (space.recorded_manifest(document_id=document_id, version_id=version_id,
+                                                 publication=settled)
+                         if settled is not None else None)
+        except store_errors() as exc:
+            logger.warning("[documents.ingestion] which parse is published could not be read (%s)",
+                           type(exc).__name__)
+            raise DocumentIngestionError(
+                "repository_unavailable", "The document store could not be read; retry shortly."
+            ) from exc
+        if found is None:
+            return None
+        value = json.loads(found[1].decode("utf-8"))
+        return value if isinstance(value, dict) else None
+
+    def _settle_publication(
+        self, tenant: str, document_id: DocumentId, version_id: VersionId, *,
+        job_id: JobId | None = None, publication: PublishedParse | None = None,
+    ) -> PublishedParse | None:
+        """Make the version's published parse what its authoritative job's
+        record says, under the publication lock: the one place a version's
+        manifest is ever moved (recheck 5, A3). Returns the record the
+        version now holds, or None when it holds none.
+
+        The record is read again under the lock right before any move, so
+        a move is only ever of the authoritative job's recorded attempt: an
+        older job's parse never replaces a newer one's, and a recorded
+        manifest is never overwritten by anything else. *job_id* and
+        *publication* (the worker's): publish only while that job is still
+        the authoritative one with that record. A job an older build made
+        ready is recorded here only with positive evidence
+        (:meth:`_record_legacy`); a partial or malformed record, or a reason
+        stored instead, is never published (the version needs
+        reprocessing). The re-read and the move hold the document's lock in
+        this process AND the queue's across processes
+        (:meth:`_publication_guard`; recheck 6, A3).
+
+        Nothing inside the guard asks another store (recheck 7, R7-1): the
+        queue's statements run on the guard's own connection, and what is
+        said of a version that needs reprocessing -- which looks its source
+        up in the catalog -- is said once the guard is let go, and only when
+        what it settled was kept.
+
+        The staged parse a publication moved is the evidence of its record
+        until that record is committed (recheck 8, R8-3): a record the guard
+        wrote rolls back with it, and the next read must find the stage
+        again, never only what stands in place. The stage is retired once
+        the guard has committed (``storage.retire_published_stages``) --
+        never when the guard raised, nor inside a guard still open."""
+        said: list[tuple[ReadyParse, str]] = []
+        published: list[str] = []
+        with self._publication_guard(tenant, document_id):
+            record = self._settle_guarded(tenant, document_id, version_id, job_id=job_id,
+                                          publication=publication, said=said, published=published)
+        if record is not None and published and not self._guard_open():
+            self._retire_stages(tenant, document_id, version_id, published[0], record)
+        for ready, reason in said:
+            self._say_needs_reprocessing(tenant, document_id, version_id, ready, reason)
+        return record
+
+    def _guard_open(self) -> bool:
+        """Whether this thread is still inside a publication transaction of
+        the queue (``jobs.publication_guard_open``): what it wrote is not
+        committed yet."""
+        is_open = getattr(self.jobs, "publication_guard_open", None)
+        return bool(is_open()) if is_open is not None else False
+
+    def _retire_stages(
+        self, tenant: str, document_id: DocumentId, version_id: VersionId, job_id: str, record: PublishedParse,
+    ) -> None:
+        """The staged parses of *job_id* a committed *record* no longer needs
+        as evidence (``storage.retire_published_stages``); one that cannot be
+        removed now is garbage collection's, by the same rule."""
+        try:
+            self.storage.for_space(tenant).retire_published_stages(
+                document_id=document_id, version_id=version_id, job_id=job_id, publication=record)
+        except OSError as exc:
+            logger.info("[documents.ingestion] a published version's staged parse was left for garbage "
+                        "collection (%s) job=%s", type(exc).__name__, job_id)
+
+    def _settle_guarded(
+        self, tenant: str, document_id: DocumentId, version_id: VersionId, *,
+        job_id: JobId | None, publication: PublishedParse | None, said: list[tuple[ReadyParse, str]],
+        published: list[str],
+    ) -> PublishedParse | None:
+        """:meth:`_settle_publication`'s work under the guard; what is to be
+        said of a version that needs reprocessing goes in *said*, and the job
+        whose record the version holds in *published*."""
+        ready = self.jobs.ready_parse(tenant_id=tenant, document_id=document_id, version_id=version_id)
+        if ready is None:
+            return None
+        if job_id is not None and (str(ready.job_id) != str(job_id) or ready.publication != publication):
+            logger.info("[documents.ingestion] a ready job's parse was not published: a newer job of the "
+                        "version is the one published job=%s", job_id)
+            return None
+        if ready.state == UNRECORDED:
+            record = self._record_legacy(tenant, document_id, version_id, ready, said)
+        elif ready.state == RECORDED:
+            record = ready.publication
+        else:
+            said.append((ready, ready.reason if ready.state == UNRESOLVED else f"{ready.state}_record"))
+            record = None
+        if record is None:
+            return None
+        published.append(str(ready.job_id))
+        space = self.storage.for_space(tenant)
+        if record.attempt is None or space.recorded_manifest(
+                document_id=document_id, version_id=version_id, publication=record) is not None:
+            return record  # in place already: nothing to move
+        try:
+            moved = space.publish_staged_manifest(document_id=document_id, version_id=version_id,
+                                                  job_id=str(ready.job_id), publication=record)
+        except ManifestDamaged as exc:
+            logger.error("[documents.ingestion] a ready version's recorded parse failed its check when it "
+                         "was published (%s) and was set aside; the document reads as not ready until it is "
+                         "processed again job=%s", exc.code, ready.job_id)
+            return None
+        return record if moved else None
+
+    def _legacy_evidence(
+        self, tenant: str, document_id: DocumentId, version_id: VersionId, ready: ReadyParse,
+    ) -> tuple[PublishedParse, bytes] | str:
+        """``(record, bytes)`` of the parse that made an older build's ready
+        job ready, when there is POSITIVE evidence of it, else why not
+        (recheck 5, A3 and A4). Evidence is exactly one of:
+
+        * the old layout's parse in place -- the version's own manifest --
+          with no staged parse of the job beside it (attempt None); or
+        * exactly one parse staged by the job at the attempt its row holds
+          (the attempt its verification ran in), with nothing different in
+          place.
+
+        Both must be whole and the version's own (``models.checked_manifest``).
+        Nothing is inferred from what survives: several ready jobs, a staged
+        attempt missing or not the job's, two places or both kinds
+        disagreeing, or no parse at all is ambiguous.
+
+        Every lookup is complete or it is no evidence at all (recheck 6, B3):
+        each place the parse can be is listed and read completely
+        (``storage.in_place_manifests``, ``staged_manifests(strict=True)``);
+        one that could not be -- refused, failing part way, a file gone
+        between its listing and its read -- answers
+        :data:`_STORAGE_UNCERTAIN`, never "nothing there"."""
+        if ready.ready_jobs != 1:
+            return "several_ready_jobs"
+        space = self.storage.for_space(tenant)
+        try:
+            places = space.in_place_manifests(document_id=document_id, version_id=version_id)
+            own = [(n, path) for job, n, path in space.staged_manifests(
+                document_id=document_id, version_id=version_id, strict=True) if job == str(ready.job_id)]
+            at_attempt = {_read_listed(path) for n, path in own if ready.attempt is not None and n == ready.attempt}
+        except StorageUncertain:
+            return _STORAGE_UNCERTAIN
+        if len({data for _path, data in places}) > 1:
+            return "in_place_differs"
+        in_place: bytes | None = places[0][1] if places else None
+        if len(at_attempt) > 1:
+            return "staged_attempt_differs"
+        if at_attempt:
+            data = at_attempt.pop()
+            if in_place is not None and in_place != data:
+                return "in_place_differs"
+            attempt: int | None = ready.attempt
+        elif own:
+            return "staged_attempt_missing"
+        elif in_place is not None:
+            data, attempt = in_place, None
+        else:
+            return "no_parse"
+        try:
+            checked_manifest(data, document_id=document_id, version_id=version_id)
+        except ManifestDamaged as exc:
+            return f"damaged_{exc.code}"
+        return PublishedParse(attempt, hashlib.sha256(data).hexdigest()), data
+
+    def _record_legacy(
+        self, tenant: str, document_id: DocumentId, version_id: VersionId, ready: ReadyParse,
+        said: list[tuple[ReadyParse, str]],
+    ) -> PublishedParse | None:
+        """The upgrade of one version an older build made ready (its
+        authoritative job ready, no record), under the publication lock
+        (:meth:`_settle_publication` holds it): recorded once, only with
+        positive evidence (:meth:`_legacy_evidence`); the move is the
+        caller's, after it reads the record again. None when there is no
+        such evidence: nothing is published, every file is kept, and the
+        version needs reprocessing (:meth:`reprocessing_needed`) -- settled
+        so, with why, in its job's row (:meth:`_settle_unresolved`). None
+        too when the evidence could not be read completely: then nothing is
+        decided or stored, and it is tried again (recheck 6, B3). What is to
+        be said once the guard is let go goes in *said*."""
+        evidence = self._legacy_evidence(tenant, document_id, version_id, ready)
+        if evidence == _STORAGE_UNCERTAIN:
+            self._say_unsettled_now(tenant, document_id, version_id, ready)
+            return None
+        if isinstance(evidence, str):
+            return self._settle_unresolved(tenant, document_id, version_id, ready, evidence, said)
+        record, _data = evidence
+        if not self.jobs.record_publication(tenant_id=tenant, job_id=ready.job_id, publication=record):
+            # Recorded meanwhile (another process): its record, when it is still the authoritative one.
+            again = self.jobs.ready_parse(tenant_id=tenant, document_id=document_id, version_id=version_id)
+            return again.publication if again is not None and str(again.job_id) == str(ready.job_id) else None
+        again = self.jobs.ready_parse(tenant_id=tenant, document_id=document_id, version_id=version_id)
+        if again is None or str(again.job_id) != str(ready.job_id) or again.publication != record:
+            return None  # a newer job of the version became ready meanwhile: it is the one published
+        logger.info("[documents.ingestion] recorded the published parse of a version an older build "
+                    "made ready job=%s", ready.job_id)
+        return record
+
+    def _settle_unresolved(
+        self, tenant: str, document_id: DocumentId, version_id: VersionId, ready: ReadyParse, reason: str,
+        said: list[tuple[ReadyParse, str]],
+    ) -> PublishedParse | None:
+        """Store in the job's row, once, that the version can never be
+        published and why (``jobs.mark_unresolved``; recheck 6, B2): every
+        backup carries the row, so a restored store keeps the version
+        unresolved -- the staged parses that made it ambiguous are not in a
+        backup -- until it is processed again. What to say goes in *said*.
+        None, unless another process recorded the job meanwhile (its
+        record, then)."""
+        mark = getattr(self.jobs, "mark_unresolved", None)
+        if mark is not None and not mark(tenant_id=tenant, job_id=ready.job_id, reason=reason):
+            again = self.jobs.ready_parse(tenant_id=tenant, document_id=document_id, version_id=version_id)
+            if again is not None and str(again.job_id) == str(ready.job_id) and again.state == RECORDED:
+                return again.publication
+        said.append((ready, reason))
+        return None
+
+    def _say_unsettled_now(
+        self, tenant: str, document_id: DocumentId, version_id: VersionId, ready: ReadyParse,
+    ) -> None:
+        """Say once per process that a version an older build made ready
+        could not be settled now: a place its parse can be could not be
+        listed or read completely (recheck 6, B3)."""
+        key = (tenant, str(version_id), _STORAGE_UNCERTAIN)
+        if key in self._said_reprocessing:
+            return
+        if len(self._said_reprocessing) >= 10_000:
+            self._said_reprocessing.clear()
+        self._said_reprocessing.add(key)
+        logger.warning(
+            "[documents.ingestion] a place where a ready version's parse can be could not be listed or read "
+            "completely; nothing is decided from it: the version is not published, all its files are kept, and "
+            "it is tried again at the next read and the next start document=%s version=%s job=%s",
+            document_id, version_id, ready.job_id)
+
+    def _say_needs_reprocessing(
+        self, tenant: str, document_id: DocumentId, version_id: VersionId, ready: ReadyParse, reason: str,
+    ) -> None:
+        """Say once per process that a version is never published and needs
+        reprocessing, why, and whether its source is stored."""
+        key = (tenant, str(version_id), reason)
+        if key in self._said_reprocessing:
+            return
+        if len(self._said_reprocessing) >= 10_000:
+            self._said_reprocessing.clear()
+        self._said_reprocessing.add(key)
+        stored = self._source_stored(tenant, version_id)
+        logger.warning(
+            "[documents.ingestion] a ready version cannot be proven to hold the parse that made it ready "
+            "(%s); it is not published, all its files are kept, and it needs reprocessing (%s) "
+            "document=%s version=%s job=%s", reason,
+            "Retry on the Documents page rebuilds it from the stored original" if stored
+            else "its original file is not stored: upload it again", document_id, version_id, ready.job_id)
+
+    def _source_stored(self, tenant: str, version_id: VersionId) -> bool:
+        """Whether the version's source is stored (quarantined or promoted),
+        so reprocessing can rebuild it; False when it cannot be found."""
+        try:
+            version = self.repository.get_version(tenant_id=tenant, version_id=version_id)
+        except (*store_errors(), DocumentAccessError):
+            return False
+        if version is None:
+            return False
+        space = self.storage.for_space(tenant)
+        return any(space.locate_blob(kind=kind, sha256=version.source_sha256).is_file()
+                   for kind in ("originals", "quarantine"))
+
+    def reprocessing_needed(
+        self, tenant: str, document_id: DocumentId, version_id: VersionId,
+    ) -> dict[str, Any] | None:
+        """``{"job_id", "reason", "source_stored"}`` when the version's
+        authoritative ready job has no whole record and none can be made
+        (:meth:`_settle_publication` is asked, so one with positive evidence
+        is recorded now): the version is never published until it is
+        processed again. None when it is published, or not ready at all."""
+        ready = self.jobs.ready_parse(tenant_id=tenant, document_id=document_id, version_id=version_id)
+        if ready is None or ready.state == RECORDED:
+            return None
+        if ready.state == UNRECORDED and self._settle_publication(tenant, document_id, version_id) is not None:
+            return None
+        again = self.jobs.ready_parse(tenant_id=tenant, document_id=document_id, version_id=version_id)
+        if again is None or again.state == RECORDED:
+            return None
+        if again.state == UNRESOLVED:
+            reason = again.reason  # stored, as the row says it (recheck 6, B2)
+        elif again.state != UNRECORDED:
+            reason = f"{again.state}_record"
+        else:
+            evidence = self._legacy_evidence(tenant, document_id, version_id, again)
+            reason = evidence if isinstance(evidence, str) else "unrecorded"
+        return {"job_id": str(again.job_id), "reason": reason,
+                "source_stored": self._source_stored(tenant, version_id)}
+
+    def record_legacy_publications(self) -> int:
+        """The upgrade: settle every version whose authoritative job an older
+        build made ready (:meth:`_settle_publication`), so backups and
+        garbage collection hold it to its record from the first start. Each
+        in its own space, a page at a time by the rows' raw keys
+        (``jobs.unsettled_ready_jobs``): a row that cannot be read or settled
+        is counted, said and passed over -- never holding back the ones
+        after it (recheck 4 and 5, Z5). One with positive evidence is
+        recorded (and published); one without is settled as needing
+        reprocessing, why stored in its row, with all its files kept, and is
+        said; one whose files could not be read completely is left as it was
+        and tried again at the next start (recheck 6, B2 and B3).
+
+        Every page must start after the one before: a page whose last key
+        came back already ends the pass with a logged diagnostic (recheck 6,
+        B4) -- the start never waits on a pass that does not advance.
+        Blocking; returns how many were recorded."""
+        recorded = left = unresolved = 0
+        after: tuple[Any, Any] | None = None
+        seen: set[tuple[Any, Any]] = set()
+        while True:
+            page = self.jobs.unsettled_ready_jobs(limit=_LEGACY_RECORD_BATCH, after=after)
+            left += page.undecodable
+            for job in page.jobs:
+                state = job.publication_state
+                try:
+                    with statements_of(job.tenant_id):
+                        done = (state == UNRECORDED and self._settle_publication(
+                            job.tenant_id, job.document_id, job.version_id) is not None)
+                        if state != UNRECORDED:
+                            reason = str(job.unresolved_reason) if state == UNRESOLVED else f"{state}_record"
+                            self._say_needs_reprocessing(
+                                job.tenant_id, job.document_id, job.version_id,
+                                ReadyParse(job_id=job.id, publication=None, state=state, reason=reason), reason)
+                except _row_errors() as exc:
+                    done = False
+                    logger.warning("[documents.ingestion] the published parse of a ready version was not "
+                                   "settled (%s) job=%s", type(exc).__name__, job.id)
+                recorded += 1 if done else 0
+                unresolved += 1 if not done and state == UNRESOLVED else 0
+                left += 1 if not done and state != UNRESOLVED else 0
+            if not page.full or page.last is None:
+                break
+            if page.last == after or page.last in seen:
+                logger.error("[documents.ingestion] the upgrade's pass over ready jobs did not advance: a page "
+                             "ended at a key it had read already (%d page(s) read); the pass ends here, and the "
+                             "jobs after it are tried again at the next start", len(seen) + 1)
+                left += 1
+                break
+            seen.add(page.last)
+            after = page.last
+        if unresolved:
+            logger.warning("[documents.ingestion] %d version(s) an older build made ready are settled as needing "
+                           "reprocessing (why is stored in each job); none is published and all their files are "
+                           "kept until Retry on the Documents page processes it again", unresolved)
+        if left:
+            logger.warning("[documents.ingestion] %d version(s) an older build made ready could not be recorded; "
+                           "none is published, all their files are kept, and each needs reprocessing (Retry on "
+                           "the Documents page), or is tried again at the next start when its files could not be "
+                           "read", left)
+        return recorded
 
     def _transition(
         self,
@@ -3630,6 +4342,99 @@ def _row_errors() -> tuple[type[BaseException], ...]:
 _SAME_IN_A_ROW = 3
 
 
+def _same_chunks(key: tuple[str, str, str, str], recorded: Mapping[tuple[str, str, str, str], frozenset[str]],
+                 held: Mapping[tuple[str, str, str, str], frozenset[str]]) -> bool:
+    """Whether the library holds the version under exactly the chunks the
+    store records for it (in the library's ids); an entry either side does
+    not list has nothing to compare."""
+    if key not in recorded or key not in held:
+        return True
+    return {knowledge_chunk_id(key[1], chunk) for chunk in recorded[key]} == held[key]
+
+
+def _same_publications(key: tuple[str, str, str, str], recorded: Mapping[tuple[str, str, str, str], frozenset[str]],
+                       held: Mapping[tuple[str, str, str, str], frozenset[str]]) -> bool:
+    """Whether the library holds the version under the publication the
+    store's record names (the ninth re-check: the same chunk ids under
+    another publication read as agreement); an entry either side does not
+    list has nothing to compare."""
+    if key not in recorded or key not in held:
+        return True
+    return recorded[key] == held[key]
+
+
+def _named(rows: Iterable[Any]) -> str:
+    """The publication a record's rows name: one, or none known ('')."""
+    named = {str(getattr(row, "publication", "") or "") for row in rows}
+    return named.pop() if len(named) == 1 else ""
+
+
+def _ordered(rows: Iterable[Any]) -> int:
+    """The place in the document's order a record's rows hold: one, or none known (0)."""
+    order = {int(getattr(row, "index_sequence", 0) or 0) for row in rows}
+    return order.pop() if len(order) == 1 else 0
+
+
+def _index_repair(library: str, recorded: Iterable[Any], held: DocumentHeld) -> str:
+    """What the index reconcile does for a document the Documents store
+    records as searchable in *library* (*recorded*: its active rows), by
+    what the library holds for it (*held*,
+    ``KnowledgeStore.document_state``) -- both read inside the document's
+    hold, so the answer is about what holds now:
+
+    - ``"agree"``: the library holds the recorded chunks searchable under
+      the publication the record names. Nothing to do.
+    - ``"republish"``: the record's version is published again. Either both
+      stores say it is searchable (the library under other chunks, another
+      publication or another version -- the publication then records what
+      the library holds), or the library holds nothing searchable and the
+      record came after the library's latest unindex of the document (an
+      older library restored; tombstones from before there was an order;
+      an undone publication, which is no unindex).
+    - ``"finish_unindex"``: the library holds nothing searchable and its
+      latest unindex came after the record's publication -- a mark that
+      failed, or an older Documents store restored (the ninth re-check: a
+      newer successful removal came back). The removal stands.
+    - ``"conflict"``: nothing searchable, and which came last cannot be told
+      (a record and tombstones from before there was an order, the
+      tombstones not of the record's publication; or the same order on
+      both). Never published again: the record is kept, its text withheld,
+      and said.
+    """
+    rows = list(recorded)
+    ids = frozenset(knowledge_chunk_id(library, str(row.id)) for row in rows)
+    named = _named(rows)
+    order = _ordered(rows)
+    if held.searchable:
+        if held.searchable == ids and held.publications == {named}:
+            return "agree"
+        return "republish"
+    if held.withdrawn and order:
+        if held.withdrawn > order:
+            return "finish_unindex"
+        return "republish" if held.withdrawn < order else "conflict"
+    if order:
+        # No unindex since there has been an order, which this record has:
+        # every tombstone the library holds is older than it, or an undo's.
+        return "republish"
+    if held.withdrawn:
+        # A record from before there was an order; the unindex, after.
+        return "finish_unindex"
+    if not held.tombstones:
+        return "republish"  # never held: an older library restored, or a delete that stopped part way
+    if named and any(publication == named for _version, publication in held.tombstones):
+        return "finish_unindex"  # tombstones of the very publication the record names
+    return "conflict"
+
+
+def _withdrawn_later(withdrawn: int, held: DocumentHeld) -> bool:
+    """Whether the Documents store's latest unindex of a document from a
+    library (*withdrawn*) came after every publication the library holds
+    searchable for it (*held*): an older library restored brought back
+    text this store had taken out, which goes again."""
+    return withdrawn > 0 and withdrawn > max(held.sequences, default=0)
+
+
 class _Pass:
     """A pass over rows of several spaces: one row's failure is said, and the
     pass goes on with the rest."""
@@ -3667,11 +4472,23 @@ class _Pass:
         return True
 
 
+def _read_listed(path: Path) -> bytes:
+    """The bytes of a file a complete listing just named; one that cannot be
+    read now -- gone since, refused -- makes the evidence uncertain
+    (``StorageUncertain``; recheck 6, B3), never absent."""
+    try:
+        return path.read_bytes()
+    except OSError as exc:
+        raise StorageUncertain(f"a listed manifest could not be read ({type(exc).__name__})") from exc
+
+
 def _fails_every_row(exc: BaseException) -> bool:
     """Whether *exc* is how a store that answers nothing fails (locked, gone,
     people unreadable), never how one row does (missing, torn, refused)."""
     from kazma_core.config_store import ConfigStoreUnavailableError
 
+    if isinstance(exc, DocumentIngestionError) and exc.__cause__ is not None:
+        return _fails_every_row(exc.__cause__)  # a store's failure, said as unavailable
     return isinstance(exc, (IdentityUnavailable, ConfigStoreUnavailableError)) or type(exc).__name__ in ("OperationalError", "InterfaceError")
 
 

@@ -50,6 +50,7 @@ from typing import Any
 
 from kazma_core.memory import chroma_local
 from kazma_core.memory.vector_store_global import (
+    VectorSearchFailed,
     VectorStore,
     compact_vectors,
     index_reloads,
@@ -58,8 +59,11 @@ from kazma_core.memory.vector_store_global import (
 )
 from kazma_core.paths import vector_memory_path
 from kazma_core.stores.knowledge import (
+    CopiesMoved,
+    KnowledgeKeywordSearchFailed,
     KnowledgeLibraryGone,
     KnowledgeStore,
+    decided_again,
     get_knowledge_store,
 )
 
@@ -68,6 +72,8 @@ __all__ = [
     "KnowledgeIndex",
     "KnowledgeInject",
     "KnowledgePublishError",
+    "KnowledgeResults",
+    "KnowledgeSearchUnavailable",
     "build_knowledge_inject",
     "drop_knowledge_index",
     "get_knowledge_index",
@@ -260,6 +266,31 @@ class KnowledgePublishError(RuntimeError):
         )
 
 
+class KnowledgeSearchUnavailable(RuntimeError):
+    """No layer of a Knowledge search could answer it: the keyword index
+    failed, and meaning search was unavailable or failed as well. A
+    failure, never "nothing matched" (a failed keyword index read as an
+    empty answer, and the page said "no hits")."""
+
+
+class KnowledgeResults(list):
+    """The hits of one Knowledge search, best first, and what it could not
+    read. ``failed`` names each layer that should have answered and did not
+    (``keyword:<library>``, ``meaning:<library>``) while another layer
+    still answered: the answer is ``partial`` -- it may miss what those
+    layers hold. Meaning search that is not set up (no vector store or no
+    embedder) is not a failure: the library answers by keyword, as its page
+    says."""
+
+    def __init__(self, hits: Any = (), *, failed: Any = ()) -> None:
+        super().__init__(hits)
+        self.failed: tuple[str, ...] = tuple(failed)
+
+    @property
+    def partial(self) -> bool:
+        return bool(self.failed)
+
+
 @dataclass(slots=True)
 class KnowledgeHit:
     """A single ranked retrieval result from a Knowledge Library."""
@@ -284,17 +315,6 @@ class KnowledgeHit:
     strength: str = ""
 
 
-def _drop_vectors(vs, ids: list[str], what: str) -> None:
-    """Remove *ids* from a library's vector collection. A collection that
-    refuses (Chroma raises its own error types) leaves them to the repair
-    sweep, which removes vectors whose chunk is gone: a WARNING, never a
-    failed publication."""
-    try:
-        vs.delete_many(ids)
-    except Exception as exc:
-        logger.warning("[KnowledgeIndex] the vectors of %s stay until the repair sweep: %s", what, exc)
-
-
 class KnowledgeIndex:
     """Per-library vector + lexical retrieval with RRF blending.
 
@@ -310,6 +330,12 @@ class KnowledgeIndex:
         # given library_id and reused thereafter.
         self._vector_stores: dict[str, VectorStore] = {}
         self._persist_dir = _vector_dir_for(self._store)
+        #: Chunks a repair pass found missing their vector and had no time
+        #: left to embed, ``(characters, library, chunk id)``, with the
+        #: library each was found in: the next pass embeds them before it
+        #: measures again (:meth:`backfill_vectors`).
+        self._carried: list[tuple[int, str, str]] = []
+        self._carried_generations: dict[str, str] = {}
 
     @property
     def store(self) -> KnowledgeStore:
@@ -332,14 +358,18 @@ class KnowledgeIndex:
         self._vector_stores[library_id] = vs
         return vs
 
-    def _open_vector_store(self, library_id: str) -> VectorStore:
-        """A (not yet connected) store for the library's collection."""
-        # The library id as a Chroma collection name: the one rule for every
-        # name built from an id (``knowledge.library_name_part``), which keeps
-        # the "." that marks a library of a space other than the owner's.
+    @staticmethod
+    def _collection_name(library_id: str) -> str:
+        """The library id as a Chroma collection name: the one rule for every
+        name built from an id (``knowledge.library_name_part``), which keeps
+        the "." that marks a library of a space other than the owner's."""
         from kazma_core.stores.knowledge import library_name_part
 
-        return VectorStore(collection_name=f"kazma_kb_{library_name_part(library_id)}",
+        return f"kazma_kb_{library_name_part(library_id)}"
+
+    def _open_vector_store(self, library_id: str) -> VectorStore:
+        """A (not yet connected) store for the library's collection."""
+        return VectorStore(collection_name=KnowledgeIndex._collection_name(library_id),
                            persist_dir=self._persist_dir)
 
     # ------------------------------------------------------------------
@@ -353,15 +383,7 @@ class KnowledgeIndex:
         old_ids = self._store.list_chunk_ids_for_source(library_id, source_url)
         n = self._store.delete_chunks_for_source(library_id, source_url)
         if old_ids:
-            vs = self._vector_store_for(library_id)
-            if vs.available:
-                for oid in old_ids:
-                    try:
-                        vs.delete(oid)
-                    except Exception as exc:
-                        logger.debug(
-                            "[KnowledgeIndex] chroma delete %s failed: %s", oid, exc
-                        )
+            self._retire_vectors(library_id, old_ids, f"purged page {source_url[:120]}")
         if n:
             logger.info(
                 "[KnowledgeIndex] Purged %d chunks for library=%s url=%s",
@@ -371,18 +393,68 @@ class KnowledgeIndex:
             )
         return n
 
-    def page_gone(self, library_id: str, source_url: str, http_status: int | None) -> dict[str, Any]:
+    def page_gone(self, library_id: str, source_url: str, http_status: int | None, *,
+                  generation: str | None = None) -> dict[str, Any]:
         """A crawl found a page missing: :meth:`KnowledgeStore.page_gone`
-        records it or takes it out of the library in one transaction; a page
-        taken out loses its meaning vectors here. A vector this cannot drop
-        is a WARNING; the repair sweep removes vectors whose chunk is gone."""
-        result = self._store.page_gone(library_id, source_url, http_status)
-        retired = result["retired_ids"]
-        if retired:
-            vs = self._vector_store_for(library_id)
-            if vs.available:
-                _drop_vectors(vs, retired, f"removed page {source_url[:120]}")
+        records it or takes it out of the library in one transaction
+        (refused when the library is no longer *generation*, when given); a
+        page taken out loses its meaning vectors here. A vector this cannot
+        drop is a WARNING; the repair sweep removes vectors whose chunk is
+        gone."""
+        result = self._store.page_gone(library_id, source_url, http_status, generation=generation)
+        self._retire_vectors(library_id, result["retired_ids"], f"removed page {source_url[:120]}")
         return result
+
+    def retire_page(self, library_id: str, source_url: str, *, keeper: str,
+                    generation: str | None = None) -> dict[str, Any]:
+        """A page whose text the library now holds under *keeper*:
+        :meth:`KnowledgeStore.retire_page` takes it out in one transaction
+        (left when the library does not hold *keeper*; refused when the
+        library is no longer *generation*, when given), and its meaning
+        vectors go here (a vector this cannot drop is a WARNING; the repair
+        sweep removes vectors whose chunk is gone)."""
+        result = self._store.retire_page(library_id, source_url, keeper=keeper, generation=generation)
+        self._retire_vectors(library_id, result["retired_ids"], f"retired page {source_url[:120]}")
+        return result
+
+    def _remove_unheld_vectors(self, library_id: str, ids: Any) -> int:
+        """Remove the vectors of *ids* that no searchable chunk of the
+        library existing now stands behind; returns how many were asked to
+        go. The one rule for removing a library's vectors, read under its
+        copies lock (``KnowledgeStore.copies``) at the moment they go: a
+        library made again under the id keeps every vector it holds (a late
+        cleanup took the new library's vectors of the same page), and with no
+        library at all nothing is touched -- its delete removes the whole
+        collection (:meth:`clear_vectors`). A failing collection raises, and
+        a decision that no longer stands at the removal raises
+        :class:`~kazma_core.stores.knowledge.CopiesMoved` (nothing removed):
+        the last check and the removal are one step
+        (``CopiesHeld.removing``)."""
+        ids = [str(i) for i in ids if i]
+        if not ids:
+            return 0
+        with self._store.copies(library_id) as held:
+            if held.generation is None:
+                return 0
+            gone = sorted(set(ids) - self._store.held_chunk_ids(library_id, ids))
+            if not gone:
+                return 0
+            vs = self._vector_store_for(library_id)
+            if not vs.available:
+                return 0
+            with held.removing():
+                return vs.delete_many(gone)
+
+    def _retire_vectors(self, library_id: str, ids: Any, what: str) -> None:
+        """:meth:`_remove_unheld_vectors`, best effort: a collection that
+        refuses (Chroma raises its own error types) leaves them to the
+        repair sweep, which removes vectors whose chunk is gone -- a
+        WARNING, never a failed publication. A decision that moved under it
+        is made again (``knowledge.decided_again``)."""
+        try:
+            decided_again(lambda: self._remove_unheld_vectors(library_id, ids))
+        except Exception as exc:
+            logger.warning("[KnowledgeIndex] the vectors of %s stay until the repair sweep: %s", what, exc)
 
     def index(
         self,
@@ -391,6 +463,7 @@ class KnowledgeIndex:
         *,
         force: bool = False,
         on_vectors: Any = None,
+        generation: str | None = None,
     ) -> tuple[int, int]:
         """Publish the pages of a batch of chunks, one transaction per page.
 
@@ -407,7 +480,9 @@ class KnowledgeIndex:
         not be stored raises :class:`KnowledgePublishError` after the other
         pages were published -- it is never counted as unchanged; a library
         that no longer exists raises
-        :class:`~kazma_core.stores.knowledge.KnowledgeLibraryGone`.
+        :class:`~kazma_core.stores.knowledge.KnowledgeLibraryGone`, as does
+        one deleted and made again since *generation*
+        (``KnowledgeStore.library_generation``), when it is given.
         """
         if not chunks:
             return (0, 0)
@@ -427,7 +502,9 @@ class KnowledgeIndex:
         failures: list[tuple[str, BaseException]] = []
         for url, url_chunks in by_url.items():
             try:
-                result = self._store.publish_page(library_id, url, url_chunks, force=force)
+                result = self._store.publish_page(
+                    library_id, url, url_chunks, force=force,
+                    **({"generation": generation} if generation is not None else {}))
             except KnowledgeLibraryGone:
                 raise
             except Exception as exc:
@@ -437,6 +514,8 @@ class KnowledgeIndex:
                 )
                 failures.append((url, exc))
                 continue
+            # Every page of the call goes into the library the first one did.
+            generation = generation or result.get("generation")
             if result["outcome"] == "unchanged":
                 unchanged += len(url_chunks)
                 pages_unchanged += 1
@@ -444,8 +523,11 @@ class KnowledgeIndex:
             new_count += len(result["new_ids"])
             published.append(result)
 
-        if published and self._store.library_exists(library_id):
-            self._write_vectors(library_id, published, on_vectors)
+        if published:
+            # Written only while the library is still the one the pages went
+            # into: a deleted one's crawl must not re-create its collection,
+            # and one made again keeps its own (raises KnowledgeLibraryGone).
+            self._write_vectors(library_id, published, on_vectors, generation=generation)
 
         logger.info(
             "[KnowledgeIndex] Indexed library=%s: %d new chunks, %d unchanged "
@@ -462,37 +544,60 @@ class KnowledgeIndex:
     #: -- the research/crawl monitor called RFC 9110's 633 chunks a stall.
     _VECTOR_BATCH = 64
 
-    def _write_vectors(self, library_id: str, published: list[dict[str, Any]], on_vectors: Any = None) -> None:
-        """Retire the replaced pages' vectors and embed the new chunks.
+    def _write_vectors(self, library_id: str, published: list[dict[str, Any]],
+                       on_vectors: Any = None, *, generation: str | None) -> None:
+        """Retire the replaced pages' vectors and embed the new chunks, every
+        batch with the one embedder pinned for the publication (a model
+        saved meanwhile leaves them tagged with the model that made them;
+        the repair sweep makes them again with the new one).
 
-        Best effort: a chunk the vector store did not take is embedded by
-        the repair sweep; keyword search reaches it meanwhile.
+        Each batch is written under the library's copies lock while the
+        library is still *generation* (``KnowledgeStore.writing_copies``):
+        a delete drops the collection under the same lock after the
+        library's rows are gone, so a write never lands after it, and a
+        library made again under the id is never written into by the old
+        one's publisher (raises :class:`KnowledgeLibraryGone`).
+
+        Best effort otherwise: a chunk the vector store did not take is
+        embedded by the repair sweep; keyword search reaches it meanwhile.
         """
-        vs = self._vector_store_for(library_id)
-        if not vs.available:
-            logger.info("[KnowledgeIndex] meaning search unavailable — chunks stored for keyword "
-                        "search only until the repair sweep embeds them")
-            return
-        identity = vs.identity
         retired = [i for page in published for i in page["retired_ids"]]
-        if retired:
-            _drop_vectors(vs, retired, f"the replaced pages of {library_id}")
-        docs = [
-            (chunk["id"], chunk["content"], self._chunk_vector_metadata(library_id, chunk, identity))
-            for page in published for chunk in page.get("chunks", []) if chunk.get("content")
-        ]
-        if not docs:
+        self._retire_vectors(library_id, retired, f"the replaced pages of {library_id}")
+        chunks = [chunk for page in published for chunk in page.get("chunks", []) if chunk.get("content")]
+        if not chunks:
             return
+        if generation is None:
+            raise KnowledgeLibraryGone(f"knowledge library {library_id!r} no longer exists")
         step = self._VECTOR_BATCH
-        for start in range(0, len(docs), step):
+        made = 0
+        pin = None  # one embedder for the whole publication (VectorStore.pin)
+        for start in range(0, len(chunks), step):
             try:
-                vs.index_many(docs[start:start + step])
+                with self._store.writing_copies(library_id, generation):
+                    vs = self._vector_store_for(library_id)
+                    pin = pin or (vs.pin() if vs.available else None)
+                    if pin is None:
+                        logger.info("[KnowledgeIndex] meaning search unavailable — chunks stored for keyword "
+                                    "search only until the repair sweep embeds them")
+                        return
+                    made += vs.index_many([
+                        (chunk["id"], chunk["content"], self._chunk_vector_metadata(library_id, chunk, pin.identity))
+                        for chunk in chunks[start:start + step]], pin=pin)
+            except KnowledgeLibraryGone:
+                raise
             except Exception as exc:
                 logger.warning("[KnowledgeIndex] ChromaDB index failed for library %s: %s; the repair "
                                "sweep embeds them", library_id, exc)
                 return
-            if on_vectors is not None:
-                on_vectors(min(start + step, len(docs)), len(docs))
+            if on_vectors is not None:  # how far through the page: the crawl is seen moving
+                on_vectors(min(start + step, len(chunks)), len(chunks))
+        if made < len(chunks):
+            # The embedder answered with nothing for some: said, never a
+            # page counted as embedded (the repair sweep retries them, and
+            # fails the library when it makes none).
+            # The "Indexed library=" line after names the library.
+            logger.warning("[KnowledgeIndex] the embedder made %d of %d vector(s) for a page's chunks; the "
+                           "repair sweep embeds the rest", made, len(chunks))
 
     def publish_document_version(
         self,
@@ -503,8 +608,21 @@ class KnowledgeIndex:
         version_id: str,
         source_sha256: str,
         chunks: list[dict[str, Any]],
+        admit: bool = True,
+        sequence: int = 0,
+        minimum_sequence: int = 0,
+        restore_publication: str = "",
+        generation: str | None = None,
+        vectors: bool = True,
+        space_share: Any = ...,
     ) -> dict[str, Any]:
-        """Publish through the existing SQLite/FTS/vector retrieval stack."""
+        """Publish through the existing SQLite/FTS/vector retrieval stack
+        (new text admitted as ``KnowledgeStore.publish_document_version``
+        says; *admit* False only to put back a version a failed publication
+        replaced; *sequence* and *generation* as it says). With *vectors*
+        False only the rows are written: the caller writes the vectors
+        (:meth:`write_published_vectors`) once it no longer holds the
+        document -- a Documents publication embeds outside its hold."""
         result = self._store.publish_document_version(
             tenant_id=tenant_id,
             library_id=library_id,
@@ -512,51 +630,81 @@ class KnowledgeIndex:
             version_id=version_id,
             source_sha256=source_sha256,
             chunks=chunks,
+            admit=admit,
+            sequence=sequence,
+            minimum_sequence=minimum_sequence,
+            restore_publication=restore_publication,
+            generation=generation,
+            space_share=space_share,
         )
-        vector = self._vector_store_for(library_id)
-        if vector.available:
-            identity = vector.identity
-            for identifier in result["retired_ids"]:
-                try:
-                    vector.delete(identifier)
-                except Exception as exc:
-                    logger.debug("[KnowledgeIndex] vector retire failed: %s", exc)
-            if result["published"]:
-                for chunk in chunks:
-                    try:
-                        vector.index(
-                            doc_id=chunk["id"],
-                            text=chunk["content"],
-                            metadata=self._chunk_vector_metadata(
-                                library_id,
-                                {**chunk, "document_id": document_id, "version_id": version_id},
-                                identity,
-                            ),
-                        )
-                    except Exception as exc:
-                        logger.warning(
-                            "[KnowledgeIndex] document vector index failed for %s: %s",
-                            chunk.get("id"),
-                            exc,
-                        )
+        if vectors:
+            self.write_published_vectors(library_id, document_id, version_id, chunks, result)
         return result
 
+    def write_published_vectors(self, library_id: str, document_id: str, version_id: str,
+                                chunks: list[dict[str, Any]], result: dict[str, Any]) -> None:
+        """The meaning vectors of a document publication
+        (:meth:`publish_document_version`'s *result*): the replaced
+        version's retired, the new chunks embedded while the library is
+        still the one published into (raises :class:`KnowledgeLibraryGone`
+        when it is not). Best effort otherwise, as every publication's."""
+        self._retire_vectors(library_id, result["retired_ids"], f"a replaced version of document {document_id}")
+        if result["published"]:
+            page = {"retired_ids": [], "chunks": [
+                {**chunk, "document_id": document_id, "version_id": version_id} for chunk in chunks]}
+            self._write_vectors(library_id, [page], generation=result["generation"])
+
+    def settle_withdrawn_vectors(self, library_id: str, document_id: str, withdrawn: dict[str, Any]) -> None:
+        """The meaning vectors after ``KnowledgeStore.withdraw_document_publication``
+        (run once the caller let the Documents record go): the vectors of
+        the rows no longer searchable go where no searchable chunk stands
+        behind them, and a version put back is embedded, only while the
+        library is still the one it was put back into. Best effort, as a
+        publication's: the repair sweep finishes what this could not."""
+        if not withdrawn.get("withdrawn"):
+            return
+        self._retire_vectors(library_id, withdrawn["retired_ids"], f"a withdrawn publication of {document_id}")
+        if withdrawn.get("restored"):
+            page = {"retired_ids": [], "chunks": withdrawn["restored"]}
+            try:
+                self._write_vectors(library_id, [page], generation=withdrawn["generation"])
+            except KnowledgeLibraryGone:
+                logger.info("[KnowledgeIndex] library %s was deleted after document %s was put back; its "
+                            "vectors are not written", library_id, document_id)
+
+    def retire_vectors(self, library_id: str, ids: Any, what: str) -> None:
+        """Remove the meaning vectors of *ids* that no searchable chunk stands
+        behind any more (:meth:`_retire_vectors`): best effort."""
+        self._retire_vectors(library_id, ids, what)
+
     def unindex_document(
-        self, *, tenant_id: str, library_id: str, document_id: str
+        self, *, tenant_id: str, library_id: str, document_id: str,
+        generation: str | None = None, sequence: int = 0, later: list[str] | None = None,
     ) -> int:
-        """Tombstone one document and remove its physical vector entries."""
+        """Tombstone one document and remove its physical vector entries.
+
+        *generation*, when given, is the library the unindex was asked for:
+        the rows go only while it is still the library of the id, checked
+        inside their transaction (``KnowledgeStore.unindex_document`` raises
+        :class:`~kazma_core.stores.knowledge.KnowledgeLibraryGone`, nothing
+        removed), and the vectors only where the library existing now holds
+        no chunk behind them (:meth:`_retire_vectors`). *sequence*: the
+        unindex's place in the document's order
+        (``KnowledgeStore.unindex_document``). With *later* the ids are
+        added to it and their vectors left to the caller
+        (:meth:`retire_vectors`), once it holds no document: opening a
+        collection can load the embedder."""
         identifiers = self._store.unindex_document(
             tenant_id=tenant_id,
             library_id=library_id,
             document_id=document_id,
+            generation=generation,
+            sequence=sequence,
         )
-        vector = self._vector_store_for(library_id)
-        if vector.available:
-            for identifier in identifiers:
-                try:
-                    vector.delete(identifier)
-                except Exception as exc:
-                    logger.debug("[KnowledgeIndex] vector unindex failed: %s", exc)
+        if later is not None:
+            later.extend(identifiers)
+        else:
+            self._retire_vectors(library_id, identifiers, f"unindexed document {document_id}")
         return len(identifiers)
 
     def prune_sources_not_in(
@@ -609,30 +757,113 @@ class KnowledgeIndex:
             )
         return dropped
 
-    def delete_library(self, library_id: str) -> bool:
-        """Drop the ChromaDB collection + all SQLite/FTS5 rows for a library.
+    def delete_library(self, library_id: str, *, generation: str | None = None) -> bool:
+        """Delete a library's chunks and keyword rows, then drop its
+        ChromaDB collection; True when the library existed.
+
+        The vectors' removal is owed (``knowledge_removals_due``) before
+        anything goes and cleared only once the collection is confirmed
+        gone: a collection that could not be dropped used to be logged and
+        forgotten, and nothing visited it again (the repair sweep walks the
+        libraries that exist). The catalog goes first, then the collection
+        under the library's copies lock (:meth:`clear_vectors`), so a page
+        published under the delete is refused or dropped with it. A removal
+        that fails is owed again: a repair pass that ran meanwhile, finding
+        the library whole, may have cleared the debt. Callers that answer an
+        operator go through
+        :func:`kazma_core.stores.knowledge_lifecycle.delete_library`, which
+        also stops at a running crawl, tells the Documents platform and
+        removes the fetched pages.
+
+        *generation*: the library the delete was asked for (read now when
+        not given). Its rows go only while it is still the library of the id
+        (``KnowledgeStore.delete_library``): a delete delayed past another
+        one never removes the library made again meanwhile, and the
+        collection is then cleared of only what that library does not hold.
+        """
+        if generation is None:
+            generation = self._store.library_generation(library_id)
+        deleted = False
+        if generation is not None:
+            self._store.owe_removal(library_id, "vectors", generation)
+            deleted = self._store.delete_library(library_id, generation)
+        cleared = self.clear_vectors(library_id)
+        if generation is not None:
+            if cleared:
+                self._store.removal_done(library_id, "vectors", generation)
+            else:
+                self._store.owe_removal(library_id, "vectors", generation)
+        return deleted
+
+    def clear_vectors(self, library_id: str) -> bool:
+        """Remove what the library existing now does not hold from its
+        collection: the whole collection when no library of this id exists,
+        else every vector no searchable chunk of it stands behind (a
+        library made again under the id keeps its own). Decided and done
+        under the library's copies lock (``KnowledgeStore.copies``), so a
+        library made again while it runs is never erased; a decision that
+        no longer stands at the removal, checked as one step with it
+        (``CopiesHeld.removing``), removes nothing and is made again
+        (``knowledge.decided_again``). True only
+        when confirmed; a failure is a WARNING and False (the removal stays
+        owed)."""
+        try:
+            return decided_again(lambda: self._clear_vectors_once(library_id))
+        except CopiesMoved:
+            logger.info("[KnowledgeIndex] the vectors of library %s kept changing while their removal was "
+                        "decided; the next pass decides again", library_id)
+            return False
+
+    def _clear_vectors_once(self, library_id: str) -> bool:
+        with self._store.copies(library_id) as held:
+            if held.generation is None:
+                return self._drop_collection(library_id, held)
+            try:
+                vs = self._vector_store_for(library_id)
+                if not vs.available:
+                    return chroma_local.collection_on_disk(self._persist_dir,
+                                                           self._collection_name(library_id)) is False
+                self._remove_unheld_vectors(library_id, list(vs.models()))
+                return True
+            except CopiesMoved:
+                raise
+            except Exception as exc:  # Chroma raises its own types
+                logger.warning("[KnowledgeIndex] the stale vectors of library %s were not removed (%s: %s); "
+                               "the removal stays owed", library_id, type(exc).__name__, exc)
+                return False
+
+    def _drop_collection(self, library_id: str, held: Any) -> bool:
+        """Drop the collection of a library that no longer exists; True only
+        when it is confirmed gone. Under its copies lock (:meth:`clear_vectors`),
+        and only while *held* (the hold that found no library) still stands
+        at the drop, checked as one step with it (``CopiesHeld.removing``:
+        a writer reached while the check reads is seen, one reached during
+        the drop is refused): else
+        :class:`~kazma_core.stores.knowledge.CopiesMoved` and nothing is
+        dropped.
 
         The collection is opened when this process never used it: dropping
         only a cached one left every library deleted after a restart, before
-        anyone searched it, with its vectors on disk for good. Callers that
-        answer an operator go through
-        :func:`kazma_core.stores.knowledge_lifecycle.delete_library`, which
-        also stops at a running crawl and tells the Documents platform.
+        anyone searched it, with its vectors on disk for good. A store that
+        cannot be opened has dropped nothing, unless its catalog shows the
+        collection is not there (:func:`chroma_local.collection_on_disk`:
+        an install with no vector store at all has nothing to remove).
         """
-        vs = self._vector_stores.pop(library_id, None) or self._open_vector_store(library_id)
-        try:
-            if vs.drop():
-                logger.info("[KnowledgeIndex] dropped the meaning vectors of library %s", library_id)
-        except Exception as exc:
-            # The chunks still go; a collection whose library is gone is
-            # never searched, and the vectors go with a re-created library's
-            # first write (another instance re-opens by name, KB-E12).
-            logger.warning(
-                "[KnowledgeIndex] could not drop the meaning vectors of library %s: %s",
-                library_id,
-                exc,
-            )
-        return self._store.delete_library(library_id)
+        with held.removing():
+            vs = self._vector_stores.pop(library_id, None) or self._open_vector_store(library_id)
+            try:
+                if vs.drop():
+                    logger.info("[KnowledgeIndex] dropped the meaning vectors of library %s", library_id)
+                    return True
+            except Exception as exc:  # Chroma raises its own types
+                logger.warning("[KnowledgeIndex] could not drop the meaning vectors of library %s (%s: %s); "
+                               "the removal stays owed", library_id, type(exc).__name__, exc)
+                return False
+        if chroma_local.collection_on_disk(self._persist_dir, self._collection_name(library_id)) is False:
+            return True
+        logger.warning("[KnowledgeIndex] the meaning vectors of library %s were not dropped: the vector "
+                       "store cannot be opened; the removal stays owed", library_id)
+        return False
 
     # ------------------------------------------------------------------
     # Search (two-layer RRF)
@@ -684,47 +915,77 @@ class KnowledgeIndex:
             Ranked :class:`KnowledgeHit` list, best first.
         """
         if not query or not query.strip():
-            return []
+            return KnowledgeResults()
         library = (
             self._store.get_library_for_tenant(library_id, tenant_id)
             if tenant_id is not None
             else self._store.get_library(library_id)
         )
         if library is None:
-            return []
+            return KnowledgeResults()
         # The id the lookup resolved (Spaces S1-13), never the one asked for.
         return self._search_libraries(query, [library["id"]], self._limit(top_k))
 
+    def _keyword_layer(self, query: str, library_id: str, limit: int, failed: list[str], *,
+                       document_id: str | None = None) -> list[tuple[str, float]] | None:
+        """One library's keyword candidates, or None when its keyword index
+        failed (recorded in *failed*: the search says so, never "no
+        match")."""
+        try:
+            return self._store.fts_search(query, library_id, limit=limit, document_id=document_id)
+        except KnowledgeKeywordSearchFailed:
+            failed.append(f"keyword:{library_id}")
+            return None
+
     def _gather(
         self, query: str, library_ids: list[str], limit: int,
-    ) -> tuple[dict[str, list[tuple[str, float]]], dict[str, float], list[float]]:
+    ) -> tuple[dict[str, list[tuple[str, float]]], dict[str, float], list[float], list[str]]:
         """Every candidate the libraries hold for *query*.
 
         Returns the layers for the fusion (each library's meaning and
         keyword lists), the cosine of each candidate whose vector the active
         embedder made -- a keyword-only candidate is measured by its stored
-        vector too -- and every meaning score the searches saw (the
-        question's background, :func:`_question_background`). The question
-        is embedded once, whatever the number of libraries.
+        vector too -- every meaning score the searches saw (the question's
+        background, :func:`_question_background`), and the layers that
+        failed. The question is embedded once per embedder, whatever the
+        number of libraries: each library is searched with a question vector
+        its own embedder made, and only its vectors that embedder made
+        (KB-E03) -- never a vector of one model against another's.
+        Raises :class:`KnowledgeSearchUnavailable` when a layer failed and
+        none answered.
         """
         layers: dict[str, list[tuple[str, float]]] = {}
         sims: dict[str, float] = {}
         dense: list[float] = []
-        qvec: list[float] | None = None
+        failed: list[str] = []
+        answered = False
+        qvecs: dict[str, list[float] | None] = {}
         for lib_id in library_ids:
-            lexical = self._store.fts_search(query, lib_id, limit=limit * _CANDIDATES_PER_HIT)
+            lexical = self._keyword_layer(query, lib_id, limit * _CANDIDATES_PER_HIT, failed)
+            answered = answered or lexical is not None
+            lexical = lexical or []
             semantic: list[tuple[str, float]] = []
             vs = self._vector_store_for(lib_id)
-            if vs.available:
-                identity = vs.identity
-                if qvec is None:
-                    qvec = vs.encode_query(query)
-                if qvec:
-                    # Neither call raises: a failing collection is logged
-                    # and answers nothing (the candidates keep their words).
-                    semantic = vs.query(
-                        query, limit=limit * _CANDIDATES_PER_HIT, embedding=qvec,
-                        where=self._model_filter(vs, identity))
+            # One embedder for this library's part: the question is encoded,
+            # filtered and compared with the model pinned, whatever is saved
+            # in Settings meanwhile (KB-E03).
+            pin = vs.pin() if vs.available else None
+            if pin is not None:
+                identity = pin.identity
+                if identity not in qvecs:
+                    qvecs[identity] = vs.encode_query(query, pin=pin)
+                qvec = qvecs[identity]
+                try:
+                    if not qvec:
+                        raise VectorSearchFailed("the embedder made no vector of the question")
+                    semantic = self._meaning_layer(vs, pin, query, qvec, limit * _CANDIDATES_PER_HIT)
+                    answered = True
+                except VectorSearchFailed as exc:
+                    logger.info("[KnowledgeIndex] meaning search of %s failed: %s", lib_id, exc)
+                    failed.append(f"meaning:{lib_id}")
+                if qvec and (semantic or lexical):
+                    # A failing lookup is logged and answers nothing: the
+                    # candidates are judged by their words.
                     held = {chunk_id for chunk_id, _score in semantic}
                     missing = [chunk_id for chunk_id, _score in lexical if chunk_id not in held]
                     sims.update(vs.similarities(qvec, missing, model=identity) if missing else {})
@@ -736,15 +997,39 @@ class KnowledgeIndex:
                 layers[f"semantic:{lib_id}"] = semantic
             if lexical:
                 layers[f"lexical:{lib_id}"] = lexical
-        return layers, sims, dense
+        if failed and not answered:
+            raise KnowledgeSearchUnavailable(
+                "Knowledge search could not run: the keyword index could not be read and meaning "
+                "search could not answer")
+        return layers, sims, dense, failed
 
-    def _search_libraries(self, query: str, library_ids: list[str], limit: int) -> list[KnowledgeHit]:
+    def _meaning_layer(self, vs: VectorStore, pin: Any, query: str, qvec: list[float], limit: int, *,
+                       also: dict[str, Any] | None = None) -> list[tuple[str, float]]:
+        """One collection's meaning candidates for *qvec*, made by the
+        *pin*'s model and compared only with vectors that model made: the
+        collection unfiltered while it holds that model's vectors alone
+        (:meth:`_model_filter`), read again with the model's filter when a
+        model was saved while it was read -- the new model's vectors may
+        have been written into it meanwhile. *also* narrows it further (a
+        document). Raises ``VectorSearchFailed``."""
+        conditions = [c for c in (self._model_filter(vs, pin.identity), also) if c]
+        where = conditions[0] if len(conditions) == 1 else {"$and": conditions} if conditions else None
+        found = vs.query(query, limit=limit, embedding=qvec, where=where, strict=True)
+        if pin.outdated() and not any("model" in c for c in conditions):
+            narrowed = [{"model": pin.identity}, *conditions]
+            where = narrowed[0] if len(narrowed) == 1 else {"$and": narrowed}
+            found = vs.query(query, limit=limit, embedding=qvec, where=where, strict=True)
+        return list(found)
+
+    def _search_libraries(self, query: str, library_ids: list[str], limit: int) -> KnowledgeResults:
         """The candidates of *library_ids* that are about *query*, best first."""
-        layers, sims, dense = self._gather(query, library_ids, limit)
+        layers, sims, dense, failed = self._gather(query, library_ids, limit)
+        if failed:  # each failure was logged where it happened
+            logger.info("[KnowledgeIndex] a search answered without %s", ", ".join(failed))
         if not layers:
-            return []
+            return KnowledgeResults(failed=failed)
         candidates = self._hydrate(self._rrf_blend(layers, top_n=None))
-        return _judge(query, candidates, sims, dense)[:limit]
+        return KnowledgeResults(_judge(query, candidates, sims, dense)[:limit], failed=failed)
 
     async def search_document(
         self,
@@ -774,21 +1059,24 @@ class KnowledgeIndex:
         document_id: str,
         top_k: int = 5,
     ) -> list[KnowledgeHit]:
-        """Hybrid-search only the active version of one explicitly scoped document."""
+        """Hybrid-search only the active version of one explicitly scoped
+        document: :class:`KnowledgeResults`, partial or unavailable as
+        :meth:`search_sync` says it."""
         if self._store.get_library_for_tenant(library_id, tenant_id) is None:
-            return []
+            return KnowledgeResults()
         limit = self._limit(top_k)
+        failed: list[str] = []
         semantic, lexical = self._raw_layers(
-            library_id, query, limit, document_id=document_id
+            library_id, query, limit, document_id=document_id, failed=failed
         )
         blended = self._rrf_blend(
             {"semantic": semantic, "lexical": lexical}, top_n=limit
         )
-        return [
+        return KnowledgeResults([
             hit
             for hit in self._hydrate(blended)
             if hit.document_id == document_id
-        ]
+        ], failed=failed)
 
     def _raw_layers(
         self,
@@ -797,28 +1085,39 @@ class KnowledgeIndex:
         limit: int,
         *,
         document_id: str | None = None,
+        failed: list[str] | None = None,
     ) -> tuple[list[tuple[str, float]], list[tuple[str, float]]]:
         """Collect the raw per-layer (semantic, lexical) results for one library.
 
         Factored out so :meth:`search_all` can pool raw layers across many
         libraries into a single RRF pass (fusing already-blended per-library
         results would double-count the RRF contribution). Meaning search
-        reads only vectors the active embedder made (KB-E03).
+        reads only vectors the active embedder made (KB-E03). A layer that
+        fails is named in *failed*; when none answered,
+        :class:`KnowledgeSearchUnavailable` is raised.
         """
+        failed = [] if failed is None else failed
+        answered = False
         semantic: list[tuple[str, float]] = []
         vs = self._vector_store_for(library_id)
-        if vs.available:
-            conditions = [c for c in (self._model_filter(vs, vs.identity),) if c]
-            if document_id is not None:
-                conditions.append({"document_id": document_id})
-            where = conditions[0] if len(conditions) == 1 else {"$and": conditions} if conditions else None
-            # VectorStore.query never raises: a failing collection is
-            # logged there and answers nothing.
-            semantic = list(vs.query(query, limit=limit * 4, where=where))
-        lexical = self._store.fts_search(
-            query, library_id, limit=limit * 4, document_id=document_id
-        )
-        return semantic, lexical
+        pin = vs.pin() if vs.available else None  # one embedder for the question, its filter and its comparison
+        if pin is not None:
+            try:
+                qvec = vs.encode_query(query, pin=pin)
+                if not qvec:
+                    raise VectorSearchFailed("the embedder made no vector of the question")
+                semantic = self._meaning_layer(vs, pin, query, qvec, limit * 4,
+                                               also={"document_id": document_id} if document_id is not None else None)
+                answered = True
+            except VectorSearchFailed as exc:
+                logger.info("[KnowledgeIndex] meaning search of %s failed: %s", library_id, exc)
+                failed.append(f"meaning:{library_id}")
+        lexical = self._keyword_layer(query, library_id, limit * 4, failed, document_id=document_id)
+        if lexical is None and not answered:
+            raise KnowledgeSearchUnavailable(
+                "Knowledge search could not run: the keyword index could not be read and meaning "
+                "search could not answer")
+        return semantic, lexical or []
 
     @staticmethod
     def _model_filter(vs: VectorStore, identity: str) -> dict[str, Any] | None:
@@ -996,22 +1295,62 @@ class KnowledgeIndex:
         recorded in ``failed`` and the others are still repaired. Each
         library's coverage -- chunks whose vector carries the active
         identity -- is recorded for :meth:`health`.
+
+        The libraries are measured longest-unmeasured first
+        (``KnowledgeStore.libraries_by_last_check``), and measuring stops at
+        :data:`_SCAN_SHARE` of the budget, so the rest is kept for embedding:
+        a slow scan of the same old libraries used to take every pass's
+        budget while a newer library missing every vector was never reached,
+        and the pass then claimed every chunk had its vector. A library not
+        measured this pass is counted in ``unmeasured``. What a pass found
+        missing and had no time left to embed is carried to the next one
+        (at most :data:`_CARRY_MAX` chunks), which embeds it before it
+        measures again: one library whose scan alone outlasted the budget
+        found its missing chunks every pass and embedded none. An embedder that
+        makes no vector for any chunk of a batch fails that library for the
+        pass (``not_embedded`` counts the chunks): it used to return empty
+        vectors, the pass counted nothing as wrong, and the library read
+        "rebuilding" for good while no alert fired.
         """
-        deadline = time.monotonic() + max(1.0, float(time_budget_s))
+        started = time.monotonic()
+        budget = max(1.0, float(time_budget_s))
+        deadline = started + budget
+        scan_deadline = started + budget * _SCAN_SHARE
         step = max(1, int(batch))
         report: dict[str, Any] = {"libraries": 0, "embedded": 0, "removed": 0, "missing": 0,
                                   "unavailable": False, "complete": True, "failed": {},
                                   "coverage": {}, "identity": "", "graphs_rebuilt": 0, "text_removed": 0,
-                                  "breadths_changed": 0}
+                                  "breadths_changed": 0, "unmeasured": 0, "not_embedded": 0}
         stores: dict[str, VectorStore] = {}
+        pins: dict[str, Any] = {}  # the embedder each library was measured against
         identities: dict[str, str] = {}
         store_ids: dict[str, str] = {}
+        #: The library each id named when it was measured: its vectors are
+        #: written only while it still exists (``writing_copies``).
+        generations: dict[str, str] = {}
+        gone: set[str] = set()  # deleted while the pass ran: nothing of it is recorded
+        settled: set[tuple[str, str]] = set()  # in a batch embedded whole, or no longer a chunk
+        vanished: set[tuple[str, str]] = set()  # no longer a chunk: nothing to embed
+        ctx = {"report": report, "stores": stores, "pins": pins, "identities": identities,
+               "generations": generations, "gone": gone, "settled": settled, "vanished": vanished,
+               "step": step}
+        # First what the last pass found and had no time to embed, each for
+        # the library it was found in (a library made again since is not it).
+        carried, self._carried = self._carried, []
+        generations.update(self._carried_generations)
+        self._carried_generations = {}
+        carried_done = self._embed_found(carried, deadline, ctx)
         todo: list[tuple[int, str, str]] = []  # (characters, library, chunk id)
-        for library_id in self._store.all_library_ids():
-            if time.monotonic() >= deadline:
+        order = self._store.libraries_by_last_check()
+        for position, library_id in enumerate(order):
+            if time.monotonic() >= scan_deadline:
                 report["complete"] = False
+                report["unmeasured"] = len(order) - position
                 break
             try:
+                made = self._store.library_generation(library_id)
+                if made is None:
+                    continue  # deleted since the list was read
                 vs = self._vector_store_for(library_id)
                 if not vs.available:
                     report["unavailable"] = True
@@ -1020,7 +1359,10 @@ class KnowledgeIndex:
                     self._store.set_vector_status(library_id, identity="", chunks=chunks, covered=0,
                                                   state="unavailable")
                     continue
-                identity = vs.identity
+                pin = vs.pin()
+                if pin is None:
+                    continue  # let go between the two reads: the next pass measures it
+                identity = pin.identity
                 report["identity"] = identity
                 report["libraries"] += 1
                 # A collection made with Chroma's sparser defaults, or one
@@ -1040,12 +1382,15 @@ class KnowledgeIndex:
                 # embedded twice (harmless), never taken for a retired one.
                 tags = vs.models()
                 sizes = self._store.active_chunk_sizes(library_id)
-                report["removed"] += vs.delete_many(sorted(set(tags) - set(sizes)))
+                report["removed"] += self._remove_unheld_vectors(library_id, sorted(set(tags) - set(sizes)))
                 current = {cid for cid, made_by in tags.items() if made_by == identity}
                 covered = len(current & set(sizes))
                 todo += [(sizes[cid], library_id, cid) for cid in set(sizes) - current]
                 stores[library_id] = vs
+                pins[library_id] = pin
                 identities[library_id] = identity
+                generations[library_id] = made
+                gone.discard(library_id)  # measured as it is now: what was carried for another is not it
                 store_ids[library_id] = vs.store_id
                 report["coverage"][library_id] = [covered, len(sizes)]
             except Exception as exc:
@@ -1054,32 +1399,21 @@ class KnowledgeIndex:
                 logger.warning("[knowledge] meaning-vector repair of library %s failed: %s",
                                library_id, exc)
         todo.sort()
-        report["missing"] = len(todo)
-        for start in range(0, len(todo), step):
-            if time.monotonic() >= deadline:
-                report["complete"] = False
-                break
-            by_library: dict[str, list[str]] = {}
-            for _size, library_id, chunk_id in todo[start:start + step]:
-                if library_id not in report["failed"]:
-                    by_library.setdefault(library_id, []).append(chunk_id)
-            for library_id, chunk_ids in by_library.items():
-                try:
-                    rows = self._store.get_chunks_by_ids(chunk_ids)
-                    done = stores[library_id].index_many([
-                        (chunk_id, row.get("content") or "",
-                         self._chunk_vector_metadata(library_id, row, identities[library_id]))
-                        for chunk_id, row in rows.items()
-                    ])
-                except Exception as exc:
-                    report["failed"][library_id] = f"{type(exc).__name__}: {exc}"[:300]
-                    report["complete"] = False
-                    logger.warning("[knowledge] embedding chunks of library %s failed: %s",
-                                   library_id, exc)
-                    continue
-                report["embedded"] += done
-                report["missing"] -= done
-                report["coverage"][library_id][0] += done
+        reached = self._embed_found(todo, deadline, ctx)
+        # What is still missing: counted, and carried to the next pass (a
+        # batch the embedder made part of is carried whole: making a vector
+        # again is harmless).
+        found = {(library_id, chunk_id): size for size, library_id, chunk_id in (*carried, *todo)
+                 if library_id not in gone}
+        report["missing"] = max(0, len(found) - report["embedded"] - len(vanished & found.keys()))
+        if carried_done < len(carried) or reached < len(todo):
+            report["complete"] = False
+        self._carried = sorted((size, library_id, chunk_id) for (library_id, chunk_id), size in found.items()
+                               if (library_id, chunk_id) not in settled)[:_CARRY_MAX]
+        self._carried_generations = {library_id: generations[library_id]
+                                     for _size, library_id, _cid in self._carried if library_id in generations}
+        for library_id in gone:
+            report["coverage"].pop(library_id, None)
         for library_id, (covered, chunks) in report["coverage"].items():
             failed = report["failed"].get(library_id, "")
             state = "failed" if failed else "ok" if covered >= chunks else "rebuilding"
@@ -1114,6 +1448,66 @@ class KnowledgeIndex:
         elif was_unavailable and not report["unavailable"] and report["libraries"]:
             logger.warning("[knowledge] meaning search is available again")
         return report
+
+    def _embed_found(self, todo: list[tuple[int, str, str]], deadline: float, ctx: dict[str, Any]) -> int:
+        """Embed *todo* (``(characters, library, chunk id)``) batch by batch
+        until *deadline*, each library's chunks with the embedder pinned for
+        it and only while it is still the library they were found in
+        (``writing_copies``); returns how many items it reached. A library
+        carried from an earlier pass, not measured in this one, is opened
+        here."""
+        report, gone, step = ctx["report"], ctx["gone"], ctx["step"]
+        for start in range(0, len(todo), step):
+            if time.monotonic() >= deadline:
+                return start
+            by_library: dict[str, list[str]] = {}
+            for _size, library_id, chunk_id in todo[start:start + step]:
+                if library_id not in report["failed"] and library_id not in gone:
+                    by_library.setdefault(library_id, []).append(chunk_id)
+            for library_id, chunk_ids in by_library.items():
+                if library_id not in ctx["pins"]:
+                    vs = self._vector_store_for(library_id)
+                    pin = vs.pin() if vs.available else None
+                    if pin is None or library_id not in ctx["generations"]:
+                        continue  # unavailable now: found again when it is back
+                    ctx["stores"][library_id], ctx["pins"][library_id] = vs, pin
+                    ctx["identities"][library_id] = pin.identity
+                try:
+                    rows = self._store.get_chunks_by_ids(chunk_ids)
+                    ctx["vanished"].update((library_id, cid) for cid in chunk_ids if cid not in rows)
+                    ctx["settled"].update(ctx["vanished"])
+                    docs = [
+                        (chunk_id, row.get("content") or "",
+                         self._chunk_vector_metadata(library_id, row, ctx["identities"][library_id]))
+                        for chunk_id, row in rows.items()
+                    ]
+                    with self._store.writing_copies(library_id, ctx["generations"][library_id]):
+                        done = ctx["stores"][library_id].index_many(docs, pin=ctx["pins"][library_id])
+                except KnowledgeLibraryGone:
+                    gone.add(library_id)  # deleted, or made again, while the pass ran
+                    continue
+                except Exception as exc:
+                    report["failed"][library_id] = f"{type(exc).__name__}: {exc}"[:300]
+                    report["complete"] = False
+                    logger.warning("[knowledge] embedding chunks of library %s failed: %s",
+                                   library_id, exc)
+                    continue
+                report["embedded"] += done
+                if library_id in report["coverage"]:
+                    report["coverage"][library_id][0] += done
+                if done == len(docs):
+                    ctx["settled"].update((library_id, chunk_id) for chunk_id, _t, _m in docs)
+                asked = sum(1 for _i, text, _m in docs if text)
+                if asked and not done:
+                    # The embedder answered with nothing (a model that will
+                    # not load, a remote endpoint refusing): a failure of
+                    # the pass, never a backlog that waits for good.
+                    report["failed"][library_id] = f"the embedder made no vector for {asked} chunk(s)"
+                    report["not_embedded"] += asked
+                    report["complete"] = False
+                    logger.warning("[knowledge] the embedder made no vector for %d chunk(s) of library %s",
+                                   asked, library_id)
+        return len(todo)
 
     @staticmethod
     def _chunk_vector_metadata(library_id: str, chunk: dict[str, Any],
@@ -1180,6 +1574,12 @@ def reset_knowledge_index() -> None:
 
 #: Passes of unavailable or failing meaning search before the ops alert.
 _ALERT_AFTER_PASSES = 3
+#: The share of a repair pass's budget measuring libraries may take; the
+#: rest is kept for embedding what was found missing.
+_SCAN_SHARE = 0.5
+#: The most chunks a repair pass carries to the next one, found missing and
+#: not embedded for want of time (``KnowledgeIndex.backfill_vectors``).
+_CARRY_MAX = 5000
 _SWEEP: dict[str, Any] = {"report": None, "unavailable": False, "bad_passes": 0, "at": None}
 _SWEEP_LOCK = threading.Lock()
 
@@ -1238,6 +1638,14 @@ def repair_metric_lines() -> list[str]:
         "vector catalog after the last repair pass",
         "# TYPE kazma_kb_vector_compaction_pending gauge",
         f"kazma_kb_vector_compaction_pending {int(bool(compaction.get('due') and not compaction.get('compacted')))}",
+        "# HELP kazma_kb_vector_libraries_unmeasured Libraries the last repair pass had no time to "
+        "measure (their missing vectors are not in kazma_kb_vector_missing)",
+        "# TYPE kazma_kb_vector_libraries_unmeasured gauge",
+        f"kazma_kb_vector_libraries_unmeasured {int(report.get('unmeasured') or 0)}",
+        "# HELP kazma_kb_removals_owed Copies of deleted libraries (vectors, fetched pages) still to "
+        "remove after the last repair pass",
+        "# TYPE kazma_kb_removals_owed gauge",
+        f"kazma_kb_removals_owed {len(_removals_owed(report))}",
     ]
     coverage = report.get("coverage") or {}
     if coverage:
@@ -1250,6 +1658,11 @@ def repair_metric_lines() -> list[str]:
             ratio = 1.0 if not chunks else min(1.0, covered / chunks)
             lines.append(f'kazma_kb_vector_coverage_ratio{{library="{_label(library_id)}"}} {ratio:.4f}')
     return lines
+
+
+def _removals_owed(report: dict[str, Any]) -> list[dict[str, Any]]:
+    """The copies of deleted libraries the last pass could not remove."""
+    return list((report.get("removals") or {}).get("owed") or [])
 
 
 def vector_readiness() -> dict[str, Any]:
@@ -1273,12 +1686,21 @@ def vector_readiness() -> dict[str, Any]:
         problems.append("libraries failed to repair: " + ", ".join(sorted(report["failed"])))
     if not fts_ok:
         problems.append("the keyword index did not match the chunks (rebuilt)")
+    owed = _removals_owed(report)
+    if owed:
+        problems.append(f"{len(owed)} copy(ies) of deleted libraries could not be removed yet")
     out.update(missing=int(report["missing"]), bad_passes=int(report["bad_passes"]),
-               checked_at=report["ran_at"])
+               checked_at=report["ran_at"], removals_owed=len(owed))
+    unmeasured = int(report.get("unmeasured") or 0)
+    out["unmeasured_libraries"] = unmeasured
     if problems:
         return {**out, "status": "degraded", "error": "; ".join(problems)}
-    detail = (f"{report['missing']} chunk(s) waiting for a vector" if report["missing"]
-              else "every chunk has a vector of the active embedder")
+    waiting = f"{report['missing']} chunk(s) waiting for a vector"
+    if unmeasured:
+        # Only what the pass measured is known: never a claim about the rest.
+        detail = f"{waiting} in the libraries measured; {unmeasured} library(ies) not measured in the last pass"
+    else:
+        detail = waiting if report["missing"] else "every chunk has a vector of the active embedder"
     return {**out, "status": "ok", "detail": detail}
 
 
@@ -1295,6 +1717,8 @@ def digest_problems() -> dict[str, int]:
         out["knowledge libraries whose vectors could not be repaired"] = len(report["failed"])
     if not bool((report.get("fts") or {}).get("ok", True)):
         out["knowledge keyword index rebuilt after drifting"] = 1
+    if _removals_owed(report):
+        out["copies of deleted knowledge libraries still to remove"] = len(_removals_owed(report))
     return out
 
 
@@ -1330,6 +1754,16 @@ def run_repair_sweep(*, time_budget_s: float = 300.0) -> dict[str, Any]:
     report = index.backfill_vectors(time_budget_s=time_budget_s)
     report["fts"] = fts
     report["keyword_purge"] = purge
+    # The copies deletes still owe (a collection that could not be dropped,
+    # a locked folder), before the dropped collections' folders are released.
+    from kazma_core.stores.knowledge_lifecycle import finish_owed_removals
+
+    try:
+        report["removals"] = finish_owed_removals(index)
+    except sqlite3.Error as exc:
+        logger.warning("[knowledge] the removals deletes still owe could not be read (%s); the next pass "
+                       "tries again", exc)
+        report["removals"] = {"finished": 0, "owed": [], "error": f"{type(exc).__name__}: {exc}"}
     # The vectors of collections dropped since (deleted libraries, model
     # switches, rebuilt indexes) leave the disk (KB-Q01).
     report["vector_folders"] = release_dropped_vectors(index._persist_dir)
@@ -1353,6 +1787,9 @@ def run_repair_sweep(*, time_budget_s: float = 300.0) -> dict[str, Any]:
             from kazma_core.observability.ops_alerts import alert
 
             what = ("the vector store is unavailable" if report["unavailable"]
+                    else f"the embedder made no vectors ({report['not_embedded']} chunk(s))"
+                    if report.get("not_embedded") and len(report["failed"]) == sum(
+                        1 for error in report["failed"].values() if error.startswith("the embedder"))
                     else f"{len(report['failed'])} library(ies) failed to repair")
             alert("knowledge.meaning_search",
                   "Knowledge Library meaning search is degraded",
@@ -1400,6 +1837,9 @@ def kb_auto_inject_enabled() -> bool:
     return raw not in ("0", "false", "no", "off", "disabled")
 
 
+KB_SMART_SEARCH_KEY = "knowledge.smart_search"
+
+
 def kb_smart_search_enabled() -> bool:
     """When true, inject from **all active libraries with chunks** (not only
     ``auto_inject=1``), if the user message looks technical / doc-related.
@@ -1415,9 +1855,9 @@ def kb_smart_search_enabled() -> bool:
     try:
         from kazma_core.config_store import get_config_store
 
-        v = get_config_store().get("knowledge.smart_search")
-        if v is not None:
-            return bool(v)
+        from kazma_core.settings_validation import switch_is_on
+
+        return switch_is_on(get_config_store().get(KB_SMART_SEARCH_KEY))
     except Exception:
         pass
     return False
@@ -1508,8 +1948,8 @@ def build_knowledge_inject(user_message: str, *, store: KnowledgeStore | None = 
     from kazma_core.memory.federated_search import _search_knowledge, format_kb_hits_for_prompt
 
     top_k = _auto_inject_top_k()
-    hits = [h for h in _search_knowledge(msg, limit=top_k, mode="inject", user_message=msg, store=store)
-            if h.get("store") == "knowledge"][:top_k]
+    found = _search_knowledge(msg, limit=top_k, mode="inject", user_message=msg, store=store)
+    hits = [h for h in found if h.get("store") == "knowledge"][:top_k]
     if not hits:
         return KnowledgeInject()
     block = format_kb_hits_for_prompt(hits, max_hits=top_k)
@@ -1522,6 +1962,8 @@ def build_knowledge_inject(user_message: str, *, store: KnowledgeStore | None = 
         f"The block above is Knowledge Library context: {len(hits)} chunk(s) retrieved for this "
         "message" + (f" ({', '.join(weak)} only possibly related)" if weak else "") + ". It is "
         "documentation, not the user's personal facts. Cite its sources when you use it.",
+        *(("Part of this Knowledge search could not run, so it may miss matches: do not say the "
+           "libraries hold nothing more.",) if getattr(found, "partial", False) else ()),
         lib_footer,
         "When you use this material in your answer, append the library footer verbatim.",
     ))

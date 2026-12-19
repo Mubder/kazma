@@ -1279,6 +1279,12 @@
       _esc(_mt('memory.console.knowledge_search_failed', 'Knowledge search failed: this is not an empty result.')) + '</div>';
   }
 
+  // Part of the Knowledge search could not run: its hits, or none, may miss matches.
+  function _knowledgePartialBanner() {
+    return '<div class="notice tone-warning" style="display:block;margin-bottom:6px;font-size:0.72rem;">' +
+      _esc(_mt('memory.console.knowledge_search_partial', 'Part of the Knowledge search could not run: some matches may be missing.')) + '</div>';
+  }
+
   async function runFederatedSearch() {
     const input = document.getElementById('v2-probe-input');
     const out = document.getElementById('v2-probe-results');
@@ -1331,6 +1337,7 @@
       const banners = [];
       if (data.degraded) banners.push(_memoryDegradedBanner(data.degraded));
       if (data.knowledge_error) banners.push(_knowledgeFailedBanner());
+      else if (data.knowledge_partial) banners.push(_knowledgePartialBanner());
       const mirror = data.mirror_unread ? _mirrorUnreadBanner(!data.degraded) : '';
       if (lines.length) {
         out.innerHTML = banners.join('') + mirror + lines.join('') +

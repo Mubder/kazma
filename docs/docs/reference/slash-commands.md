@@ -954,8 +954,8 @@ and every chat can inject from them. On an install with platform users every
 | `/kb` | no | Show help and the library list |
 | `/kb list` | no | List libraries (id, chunks, seed) |
 | `/kb add <id> <url>` | yes | Ingest **one** page now; the library is created once the page was fetched. The reply says whether the page was stored, unchanged or refused. `/kb ingest` is the same command |
-| `/kb crawl <id> <url> [N]` | yes | Crawl the doc tree in the background; the reply when it ends is the crawl journal's outcome (finished, finished with failures, or did not finish) |
-| `/kb refresh <id>` | yes | Crawl the library again from its seed URL, in the background |
+| `/kb crawl <id> <url> [N]` | yes | Crawl in the background and report the outcome. The library remembers the admitted page count, bounded by the install and space limits. |
+| `/kb refresh <id>` | yes | Check the library again from its seed URL using its saved page limit. To continue a capped run, use [Fetch the next pages](../guide/knowledge-library.md#page-limit-and-continuation) on the Knowledge page. |
 | `/kb search <id> <query>` | no | Direct search (no model call) |
 | `/kb status <id>` | no | The library's latest crawl, from the crawl journal |
 | `/kb delete <id>` | yes | Delete a library with its chunks, vectors and fetched pages; refused while a crawl of it runs |

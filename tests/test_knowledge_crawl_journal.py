@@ -21,6 +21,20 @@ from kazma_core.web_acquire.result import AcquisitionError
 REPO = Path(__file__).resolve().parents[1]
 
 
+def test_packed_discovery_charges_four_independent_lists(monkeypatch):
+    row = {"walk_lists": [32, "x"]}
+    encoded = crawl_jobs._encoded
+    envelope = {"known": [], "queue": [], "ordered": [], "extra": []}
+
+    def inspect(value):
+        if value == envelope:
+            assert len({id(items) for items in value.values()}) == 4
+        return encoded(value)
+
+    monkeypatch.setattr(crawl_jobs, "_encoded", inspect)
+    assert crawl_jobs._job_bytes(row) == encoded(row) + 31 + encoded(envelope)
+
+
 @pytest.fixture
 def journal(tmp_path, monkeypatch):
     store = config_store.ConfigStore(str(tmp_path / "journal.db"))
@@ -500,3 +514,21 @@ def test_a_job_read_while_its_eviction_deletes_reads_gone(journal, monkeypatch):
 def test_negative_control_the_row_deleted_first_read_as_a_broken_journal(journal, monkeypatch):
     raised = _read_between_the_deletes(journal, monkeypatch, revision_first=False)
     assert isinstance(raised, AcquisitionError) and "journal unavailable" in str(raised)
+
+
+def test_walk_charge_covers_the_restored_field_names(journal, monkeypatch):
+    urls = [f"https://example.test/{n}" for n in range(500)]
+    job = crawl_jobs.start("docs", urls[0], _policy())
+    try:
+        job.discovery(dict(stage="bfs", known=urls, queue=[[url, 1] for url in urls],
+                           ordered=[], extra=[], ambiguous=[], limited=False, inflight=None, visited=0))
+        raw = journal.get(crawl_jobs._job_key(job.job_id))
+        plain = crawl_jobs._encoded(job.read())
+        assert "walk_lists" in raw and crawl_jobs._encoded(raw) < plain
+        assert crawl_jobs._check_job_bytes(raw) >= plain
+        with monkeypatch.context() as patch:
+            patch.setattr(crawl_jobs, "_MAX_JOB_BYTES", plain - 1)
+            with pytest.raises(AcquisitionError):
+                crawl_jobs._check_job_bytes(raw)
+    finally:
+        job.finish("interrupted")

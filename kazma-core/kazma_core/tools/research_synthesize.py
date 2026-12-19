@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import enum
 import logging
 import os
 from pathlib import Path
@@ -86,6 +87,15 @@ REPORT_WORDS: dict[str, dict[str, str]] = {
         "outline": ("## Executive summary\n## Background\n## Key findings\n"
                     "## Comparison / alternatives\n## Risks and open questions\n"
                     "## Conclusions\n## Sources\n"),
+        # The Sources list the run makes from the pages it read, and the
+        # citations those pages do not back (research_citations).
+        "sources": "Sources", "reached_from": "also reached from",
+        "address_unconfirmed": "final address not confirmed",
+        "no_sources": "No page was read.",
+        "unbacked": "Citations the pages read do not back",
+        "not_read": "not one of the pages this research read",
+        "not_supported": "the page read does not support this passage",
+        "shortened": "Sources shortened to fit",
     },
     "ar": {
         "synthesis": "خلاصة البحث", "question": "السؤال", "loaded": "المصادر المحمّلة",
@@ -94,8 +104,23 @@ REPORT_WORDS: dict[str, dict[str, str]] = {
         "outline": ("## الملخص التنفيذي\n## الخلفية\n## النتائج الرئيسية\n"
                     "## المقارنة والبدائل\n## المخاطر والأسئلة المفتوحة\n"
                     "## الخلاصة\n## المصادر\n"),
+        "sources": "المصادر", "reached_from": "ووصلنا إليها أيضاً من",
+        "address_unconfirmed": "لم يتأكد عنوانها النهائي",
+        "no_sources": "لم تُقرأ أي صفحة.",
+        "unbacked": "استشهادات لا تسندها الصفحات المقروءة",
+        "not_read": "ليست من الصفحات التي قرأها هذا البحث",
+        "not_supported": "الصفحة المقروءة لا تسند هذا المقطع",
+        "shortened": "مصادر اختُصرت لتتسع للتحليل",
     },
 }
+
+
+def outline_sections(language: str) -> list[str]:
+    """The section names the report's outline asks for in *language*
+    (Sources excluded): the body the rubric looks for, in either language."""
+    words = report_words(language)
+    names = [line.removeprefix("##").strip() for line in words["outline"].splitlines() if line.startswith("##")]
+    return [name for name in names if name != words["sources"]]
 
 #: Names of the languages a report can be asked in, for the model.
 _LANGUAGE_NAMES = {"ar": "Arabic (Modern Standard Arabic)", "en": "English"}
@@ -155,18 +180,11 @@ async def synthesize_from_digests(
     cap_in = _env_int("KAZMA_RESEARCH_SYNTH_MAX_IN", 48_000, lo=4000, hi=200_000)
     cap_out = max(2000, min(50_000, int(max_chars or 20_000)))
 
-    blocks: list[str] = []
-    used = 0
-    loaded = 0
+    bodies: list[tuple[int, str, str | None]] = []
     for i, pth in enumerate(path_list[:20], 1):
         body = await asyncio.to_thread(_load_body, pth)
-        if body is None:
-            # The path as given never reaches the model when it did not
-            # resolve to a file: only Kazma's words (the recheck of 91d994d72).
-            blocks.append(f"### Source {i}\n_(failed to load)_\n")
-            continue
         # Prefer existing digest if huge raw file
-        if len(body) > 20_000:
+        if body is not None and len(body) > 20_000:
             try:
                 from kazma_core.tools.read_url import digest_research_file
 
@@ -175,24 +193,23 @@ async def synthesize_from_digests(
                     body = dig
             except Exception:
                 body = body[:16_000]
-        # A saved page is outside text: inside a data fence (AGENTS.md
-        # section 26 G). It reached the model raw until 2026-12-03.
-        head = f"### Source {i}: `{pth}`\n\n"
-        source = f"research:{pth}"
-        piece = f"{head}{format_untrusted_block(body.strip(), source=source)}\n"
-        if used + len(piece) > cap_in:
-            # The body is cut, then fenced: a fenced piece cut short lost its
-            # closing marker (the review of 11c71cf8a).
-            overhead = len(head) + len(format_untrusted_block("x", source=source))
-            remain = max(0, cap_in - used - 200 - overhead)
-            if remain > 500:
-                cut = body.strip()[:remain] + "\n… [truncated]"
-                blocks.append(f"{head}{format_untrusted_block(cut, source=source)}\n")
-            break
-        blocks.append(piece)
-        used += len(piece)
-        if source_count is None or i <= source_count:
-            loaded += 1
+        bodies.append((i, pth, None if body is None else body.strip()))
+    plan, loaded, shortened = _pack_sources(bodies, cap_in, source_count)
+    # Each block is built here, where the model's message is: the fence on
+    # a saved page is seen where it is sent (tests/test_model_input_fenced_and_keyed.py).
+    blocks: list[str] = []
+    for i, pth, kept in plan:
+        if kept is _NotGiven.FAILED:
+            # The path as given never reaches the model when it did not
+            # resolve to a file: only Kazma's words (the recheck of 91d994d72).
+            blocks.append(f"### Source {i}\n_(failed to load)_\n")
+        elif kept is _NotGiven.NO_ROOM:
+            blocks.append(f"### Source {i}\n_(left out: no room in the synthesis input)_\n")
+        else:
+            # A saved page is outside text: inside a data fence (AGENTS.md
+            # section 26 G). It reached the model raw until 2026-12-03. The
+            # head is the one _pack_sources measured.
+            blocks.append(f"### Source {i}: `{pth}`\n\n{format_untrusted_block(kept, source=f'research:{pth}')}\n")
 
     if loaded == 0:
         return "Error: could not load any source files under the workspace."
@@ -289,7 +306,9 @@ async def synthesize_from_digests(
         header = (
             f"# {words['synthesis']}\n\n"
             f"**{words['question']}:** {q}\n"
-            f"**{words['loaded']}:** {loaded}/{len(path_list) if source_count is None else source_count}\n\n"
+            f"**{words['loaded']}:** {loaded}/{len(path_list) if source_count is None else source_count}\n"
+            + (f"**{words['shortened']}:** {shortened}\n" if shortened else "")
+            + "\n"
         )
         return header + text
     except Exception as exc:
@@ -297,6 +316,78 @@ async def synthesize_from_digests(
 
         # Its code and reference, never the exception's text (section 26 F).
         return "Error: " + described_error("Synthesis failed", exc, level=logging.WARNING)
+
+
+def _fair_shares(lengths: list[int], budget: int) -> list[int]:
+    """Each length's share of *budget*: whole when the lengths fit, else
+    every piece gets an equal share and a short one's unused share goes to
+    the rest (so no source is dropped for the ones before it)."""
+    shares = [0] * len(lengths)
+    left = max(0, budget)
+    waiting = sorted(range(len(lengths)), key=lambda index: lengths[index])
+    while waiting:
+        fair = left // len(waiting)
+        first = waiting[0]
+        if lengths[first] <= fair:
+            shares[first] = lengths[first]
+            left -= lengths[first]
+            waiting.pop(0)
+            continue
+        for index in waiting:
+            shares[index] = fair
+        break
+    return shares
+
+
+#: The least of a source the synthesis is given when sources must share.
+_MIN_SHARE = 500
+
+
+class _NotGiven(enum.Enum):
+    """Why a source's text is not in the synthesis input."""
+
+    FAILED = "failed to load"
+    NO_ROOM = "no room in the synthesis input"
+
+
+def _pack_sources(bodies: list[tuple[int, str, str | None]], cap_in: int,
+                  source_count: int | None) -> tuple[list[tuple[int, str, str | _NotGiven]], int, str]:
+    """What of each source the synthesis is given, within *cap_in*
+    characters once fenced: ``([(number, path, text or why not)], sources
+    loaded, "n/m" shortened or "")``. The caller fences each text.
+
+    Every source gets its share (:func:`_fair_shares`); one longer than its
+    share is cut, and says how much of it was kept. Packed from the front,
+    the first sources filled the budget and the last ones -- and the run's
+    own claims after them -- never reached the model."""
+    loaded_at = [(i, pth, body) for i, pth, body in bodies if body is not None]
+    # The head and the fence the caller puts around each text, measured.
+    overhead = {i: len(f"### Source {i}: `{pth}`\n\n") + len(format_untrusted_block("x", source=f"research:{pth}"))
+                + 80 for i, pth, _body in loaded_at}
+    budget = cap_in - sum(overhead.values())
+    shares = _fair_shares([len(body or "") for _i, _p, body in loaded_at], budget)
+    share_of = {i: share for (i, _p, _b), share in zip(loaded_at, shares)}
+    plan: list[tuple[int, str, str | _NotGiven]] = []
+    loaded = shortened = sources = 0
+    for i, pth, body in bodies:
+        is_source = source_count is None or i <= source_count
+        sources += is_source
+        if body is None:
+            plan.append((i, pth, _NotGiven.FAILED))
+            continue
+        share = share_of[i]
+        if share < min(len(body), _MIN_SHARE):
+            plan.append((i, pth, _NotGiven.NO_ROOM))
+            shortened += is_source
+            continue
+        if share < len(body):
+            # The body is cut, then fenced: a fenced piece cut short lost its
+            # closing marker (the review of 11c71cf8a).
+            body = body[:share] + f"\n… [shortened: {share} of {len(body)} characters given]"
+            shortened += is_source
+        plan.append((i, pth, body))
+        loaded += is_source
+    return plan, loaded, f"{shortened}/{sources}" if shortened else ""
 
 
 def re_split_paths(s: str) -> list[str]:

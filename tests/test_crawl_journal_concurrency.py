@@ -84,8 +84,8 @@ def test_without_the_lock_a_writer_loses_its_turn(journal, monkeypatch):
     other_wrote = threading.Event()
     first = threading.Event()
 
-    def read_then_let_the_other_write(store, job_id):
-        answer = real_read(store, job_id)
+    def read_then_let_the_other_write(store, job_id, *, hot=False):
+        answer = real_read(store, job_id, hot=hot)
         if threading.current_thread().name == "slow" and not first.is_set():
             first.set()
             other_wrote.wait(timeout=5)

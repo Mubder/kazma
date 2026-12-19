@@ -427,6 +427,18 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "غير معروف",
         "en": "unknown",
     },
+    "documents.state_needs_reprocessing": {
+        "ar": "يحتاج إلى إعادة المعالجة",
+        "en": "needs reprocessing",
+    },
+    "documents.reprocess_hint": {
+        "ar": "تعذّر إثبات النص المستخرج الذي جعله جاهزًا، فلن يُعرض. اضغط «إعادة المحاولة» لمعالجته من جديد من الملف الأصلي المحفوظ.",
+        "en": "The parse that made it ready cannot be proven, so it is not shown. Press Retry to process it again from the stored original.",
+    },
+    "documents.source_not_stored": {
+        "ar": "الملف الأصلي غير محفوظ، فلا يمكن معالجته من جديد. ارفع المستند مرة أخرى.",
+        "en": "The original file is not stored, so it cannot be processed again. Upload the document again.",
+    },
     "documents.cap_ready": {
         "ar": "جاهز",
         "en": "ready",

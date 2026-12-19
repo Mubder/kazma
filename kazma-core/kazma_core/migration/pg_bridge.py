@@ -56,11 +56,14 @@ class PgBridgeError(RuntimeError):
 
     ``interrupted``: Kazma's own stop ended the tool
     (``kazma_core.child_stop``) -- nothing is wrong with the database.
+    ``restored``: a restore's transaction committed before the failure: what
+    it restored is in the database (a caller undoing it knows it is its own).
     """
 
-    def __init__(self, message: str = "", *, interrupted: bool = False) -> None:
+    def __init__(self, message: str = "", *, interrupted: bool = False, restored: bool = False) -> None:
         super().__init__(message)
         self.interrupted = interrupted
+        self.restored = restored
 
 
 # Discovery, connection parsing, file I/O and the PostgreSQL utility itself.
@@ -309,12 +312,19 @@ def restore_database(
     *,
     progress=None,
     strict: bool = True,
+    clean: bool = True,
 ) -> int:
     """Restore a custom-format dump into the database at ``dsn``.
 
     Clean and reload in one transaction. Every nonzero exit raises
     PgBridgeError. The strict keyword remains for older callers and
     cannot disable this guarantee. Return the stderr line count on success.
+
+    ``clean=False``: drop nothing -- an object of the dump already in the
+    target fails the restore, which then changes nothing (the document
+    restore into its empty target: a table another writer made meanwhile was
+    dropped and made again, its rows lost; recheck 9, R9-1). A failure after
+    the transaction committed is a ``PgBridgeError`` with ``restored``.
     """
     dump_path = Path(dump_path)
     if not dump_path.exists():
@@ -323,13 +333,13 @@ def restore_database(
     _create_kazma_functions(dsn)
     restore_cmd = resolve_pg_restore()
     conn_parts = _docker_adjusted_parts(restore_cmd, parts)
+    # Keep the destructive option together with its atomicity guarantees.
+    restore_flags = (["--clean", "--if-exists", "--single-transaction", "--exit-on-error"] if clean
+                     else ["--single-transaction", "--exit-on-error"])
     cmd = list(restore_cmd) + [
         "--no-owner",
         "--no-privileges",
-        "--clean",
-        "--if-exists",
-        "--single-transaction",
-        "--exit-on-error",
+        *restore_flags,
         "-U", conn_parts.user,
         "-h", conn_parts.host,
         "-p", conn_parts.port,
@@ -340,11 +350,18 @@ def restore_database(
     if progress:
         progress(f"pg_restore {dump_path.name} -> {conn_parts.dbname}@{conn_parts.host}:{conn_parts.port}")
     logger.info("[pg_bridge] starting restore")
-    with open(dump_path, "rb") as f:
-        proc = _run_bounded(
-            cmd, what="pg_restore", env=env, stdin=f, stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE, timeout=3600,
-        )
+    proc = None
+    try:
+        with open(dump_path, "rb") as f:
+            proc = _run_bounded(
+                cmd, what="pg_restore", env=env, stdin=f, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, timeout=3600,
+            )
+    except OSError as exc:
+        if proc is not None and proc.returncode == 0:
+            # pg_restore committed; only closing its input failed after.
+            raise PgBridgeError("the restore committed, then closing its input failed", restored=True) from exc
+        raise
     stderr = proc.stderr.decode(errors="replace")
     if proc.returncode != 0:
         from kazma_core.security.url_credentials import mask_urls_in_text
@@ -358,7 +375,12 @@ def restore_database(
         proc.returncode,
         warning_count,
     )
-    _close_kazma_functions(dsn, progress)
+    from kazma_core.db.pg_helpers import store_errors
+
+    try:
+        _close_kazma_functions(dsn, progress)
+    except store_errors() as exc:
+        raise PgBridgeError(f"the restore committed, then failed ({type(exc).__name__})", restored=True) from exc
     return warning_count
 
 

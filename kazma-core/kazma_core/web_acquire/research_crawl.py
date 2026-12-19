@@ -57,6 +57,11 @@ class _ResearchCrawl:
             for page in row['pages'] if page['status'] != 'pending']
         return pending, {page['url'] for page in row['pages']}, results, row.get('frontier_limited', False)
 
+    async def refusal_streak(self):
+        """The run of refusals the crawl stopped with (a resume keeps it)."""
+        row = await crawl_jobs.call(self.job.read)
+        return dict(row.get('refusal_streak') or {})
+
     async def begin(self, url):
         if not await crawl_jobs.call(self.job.begin_page, url):
             raise AcquisitionError(FetchErrorCode.POLICY, 'Research page is already settled; replay refused.')
@@ -64,8 +69,10 @@ class _ResearchCrawl:
     async def receipt(self, url, result):
         await crawl_jobs.call(self.job.receipt, result, url=url)
 
-    async def settle(self, url, summary, pending, limited):
+    async def settle(self, url, summary, pending, limited, *, streak=None):
         def change(row):
+            if streak is not None:
+                row['refusal_streak'] = dict(streak)  # kept with the page, in one write
             page = next(page for page in row['pages'] if page['url'] == url)
             if page['status'] != 'running':
                 raise AcquisitionError(FetchErrorCode.POLICY, 'Research page outcome already settled.')

@@ -20,9 +20,9 @@ from __future__ import annotations
 import os
 import stat
 from collections.abc import Callable, Iterator
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
-__all__ = ["inside", "is_linked", "own_files", "real_path", "short_name"]
+__all__ = ["checked_child", "inside", "is_linked", "own_files", "real_path", "short_name"]
 
 #: Reparse points that lead elsewhere: a symbolic link, and a junction or
 #: volume mount point. Other reparse points (cloud-file placeholders, dedup)
@@ -154,3 +154,18 @@ def inside(path: str | os.PathLike[str], root: str | os.PathLike[str]) -> bool:
         return True
     except ValueError:
         return False
+
+
+def checked_child(root: Path, relative: str) -> Path:
+    """Resolve a portable backup or bundle name under an independently supplied root.
+
+    A link inside the tree must not redirect an operation to another name,
+    even one still inside the root. Return the checked spelling for rename.
+    """
+    if (not relative or PureWindowsPath(relative).anchor or ":" in relative or "\\" in relative
+            or any(part in ("", ".", "..") for part in relative.split("/"))):
+        raise OSError("invalid relative backup path")
+    path = root / relative
+    if not inside(path, root) or path.resolve() != root.resolve() / relative:
+        raise OSError("backup path leaves its root or crosses a link")
+    return path

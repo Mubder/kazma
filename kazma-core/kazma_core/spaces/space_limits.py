@@ -91,6 +91,7 @@ class SpaceLimits:
     knowledge_bytes: int
     #: Knowledge libraries the space holds (the soak S4-09).
     libraries: int
+    crawl_pages: int
     crawls: int
     research: int
     swarm: int
@@ -125,7 +126,7 @@ def _shipped() -> SpaceLimits:
     numbers here. A hundred libraries, a fifth of the install's 500: one
     space at its limit leaves four hundred to the others."""
     return SpaceLimits(disk_bytes=2 * _GIB, documents_bytes=10 * _GIB, knowledge_bytes=256 * _MIB,
-                       libraries=100, crawls=2, research=2, swarm=5, turns=8, scheduled=2, councils=1)
+                       libraries=100, crawl_pages=1000, crawls=2, research=2, swarm=5, turns=8, scheduled=2, councils=1)
 
 
 #: The limits for a space when the admin has set none.
@@ -134,7 +135,7 @@ SHIPPED = _shipped()
 #: The most each limit may be set to: bytes up to 1 TiB, libraries up to 1,000
 #: (the install's own ceiling is lower, and still holds), work up to 100 at once.
 _MAX = {"disk_bytes": 1024 * _GIB, "documents_bytes": 1024 * _GIB, "knowledge_bytes": 1024 * _GIB,
-        "libraries": 1000, "crawls": 100, "research": 100, "swarm": 100, "turns": 100, "scheduled": 100,
+        "libraries": 1000, "crawl_pages": 10000, "crawls": 100, "research": 100, "swarm": 100, "turns": 100, "scheduled": 100,
         "councils": 100}
 
 
@@ -227,6 +228,15 @@ def _set_for(space_id: str, name: str) -> int | None:
     if name in own:
         return own[name]
     return _set_in((reg.get("defaults") or {}).get("space_limits")).get(name)
+
+
+def crawl_pages(install: int) -> int:
+    """The effective per-crawl limit in the bound space."""
+    if not spaces_enforced():
+        return install
+    from kazma_core.spaces.scope import require_space_id
+
+    return min(install, _limits_of(require_space_id()).crawl_pages)
 
 
 def documents_bytes(space_id: str, install_value: int) -> int:

@@ -263,17 +263,18 @@
             }
         },
 
-        async saveMemoryKbMerge() {
+        async saveMemoryKbMerge(pagesOnly = false) {
             try {
                 await window.kazmaSave('/api/settings/memory/merge-kb', {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
-                    body: JSON.stringify({
+                    body: JSON.stringify(pagesOnly ? { max_pages: this.knowledgeMaxPages } : {
                         merge_knowledge_into_chat: !!this.memoryMergeKb,
                         smart_search: !!this.memorySmartSearch,
                         explain_recall: !!this.memoryExplainRecall,
                     }),
                 });
+                if (pagesOnly) this.invalidKnowledgeLimit = false;
                 showToast(_k('settings.agentjs.memory_knowledge_settings_saved', 'Memory / Knowledge settings saved'), 'success');
             } catch (e) {
                 showToast(_k('settings.agentjs.save_failed_2', 'Save failed'), 'error');

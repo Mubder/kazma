@@ -311,3 +311,341 @@ def test_a_restore_never_merges_into_a_store_that_has_data(tmp_path, databases):
     (occupied / "something").write_text("x", encoding="utf-8")
     with pytest.raises(RuntimeError, match="not empty"):
         restore_pg_document_backup(report["path"], target_dsn=databases["target"], storage_root=occupied)
+
+
+def test_a_ready_manifest_removed_with_its_entries_fails_verification(tmp_path, databases):
+    """Recheck 4, D5: a backup made with real ``pg_dump`` records the ready
+    inventory bound to its dump, and verification requires each ready
+    version's manifest -- the backup's own list of required objects is not
+    trusted alone. Removing a ready manifest with its required and checksum
+    entries made such a backup verify."""
+    import hashlib
+
+    from kazma_core.documents.backup import _queue_inventory_digest
+    from kazma_core.documents.backup_pg import verify_pg_document_backup
+
+    tenant, source_root, ids = _prepare(tmp_path, databases)
+    report = _run("_backup", databases["source"], str(source_root), str(tmp_path / "backups"),
+                  tenant, ids["ready"][0], True)
+    assert report["ok"], report
+    folder = Path(report["path"])
+    path = folder / "manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    assert manifest["jobs_backend"] == "postgres"
+    assert manifest["ready_count"] == len(manifest["ready_versions"]) >= 1
+    assert manifest["queue_inventory_sha256"] == _queue_inventory_digest(manifest, snapshot_entry="documents.pgdump")
+    rel = next(r for r in manifest["required"] if "manifests/" in r and ids["ready"][0] in r)
+    ready_row = next(row for row in manifest["ready_versions"] if row[1] == ids["ready"][0])
+    assert ready_row[3] == manifest["checksums"][rel] == hashlib.sha256((folder / rel).read_bytes()).hexdigest()
+    (folder / rel).unlink()
+    manifest["required"].remove(rel)
+    del manifest["checksums"][rel]
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    checked = verify_pg_document_backup(folder)
+    # Said missing at the place the version's manifest is looked for first.
+    assert checked["ok"] is False and any(rel.endswith(m.split("manifests/", 1)[1]) for m in checked["missing"]
+                                          if "manifests/" in m), checked
+
+
+def test_a_current_backup_missing_part_of_its_inventory_is_never_restored(tmp_path, databases):
+    """Recheck 5, A6: a real backup lost its ready manifest with its two
+    entries, then ``ready_versions`` and ``queue_inventory_sha256``, keeping
+    ``jobs_backend`` and ``ready_count``. ``--accept-unproven-inventory``
+    restored it and reported success with a ready job whose file was not
+    there. It is a current backup, not an older build's: always refused."""
+    psycopg = pytest.importorskip("psycopg")
+
+    from kazma_core.documents.backup_pg import restore_pg_document_backup, verify_pg_document_backup
+
+    tenant, source_root, ids = _prepare(tmp_path, databases)
+    report = _run("_backup", databases["source"], str(source_root), str(tmp_path / "backups"),
+                  tenant, ids["ready"][0], True)
+    assert report["ok"], report
+    folder = Path(report["path"])
+    path = folder / "manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    rel = next(r for r in manifest["required"] if "manifests/" in r and ids["ready"][0] in r)
+    (folder / rel).unlink()
+    manifest["required"].remove(rel)
+    del manifest["checksums"][rel]
+    del manifest["ready_versions"], manifest["queue_inventory_sha256"]
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    checked = verify_pg_document_backup(folder)
+    assert checked["ok"] is False and checked["older_format"] is False, checked
+    target = tmp_path / "target"
+    with pytest.raises(RuntimeError, match="failed verification"):
+        restore_pg_document_backup(folder, target_dsn=databases["target"], storage_root=target,
+                                   accept_unproven_inventory=True)
+    assert not target.exists()
+    with psycopg.connect(databases["target"]) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' "
+                            "AND table_name = 'document_jobs'").fetchone()[0] == 0
+
+
+def test_a_restore_whose_ready_version_lost_its_file_reports_failure(tmp_path, databases, monkeypatch):
+    """Recheck 5, A6: after any restore the restored ready versions are
+    checked against the files put back. A file the backup recorded and held
+    but that the restore could not keep (here: removed right after it is
+    copied) fails the restore instead of reporting success."""
+    from kazma_core.documents import backup_pg
+
+    tenant, source_root, ids = _prepare(tmp_path, databases)
+    report = _run("_backup", databases["source"], str(source_root), str(tmp_path / "backups"),
+                  tenant, ids["ready"][0], True)
+    assert report["ok"], report
+    real = backup_pg.copy_object
+
+    def copied_then_lost(src, dst, rel, **kwargs):
+        result = real(src, dst, rel, **kwargs)
+        if "manifests/" in rel and ids["ready"][0] in rel:
+            dst.unlink()
+        return result
+
+    monkeypatch.setattr(backup_pg, "copy_object", copied_then_lost)
+    with pytest.raises(RuntimeError, match="do not match the files"):
+        backup_pg.restore_pg_document_backup(report["path"], target_dsn=databases["target"],
+                                             storage_root=tmp_path / "target")
+
+
+# ── recheck 9, R9-1: a restore owns its target, and undoes only what it made ──
+
+
+def _backup_for_restore(tmp_path, databases) -> dict:
+    tenant, source_root, ids = _prepare(tmp_path, databases)
+    report = _run("_backup", databases["source"], str(source_root), str(tmp_path / "backups"),
+                  tenant, ids["ready"][0], True)
+    assert report["ok"], report
+    return report
+
+
+def _tables_and_rows(dsn: str) -> dict[str, int]:
+    psycopg = pytest.importorskip("psycopg")
+    from kazma_core.documents.backup_pg import DOCUMENT_PG_TABLES
+
+    found: dict[str, int] = {}
+    with psycopg.connect(dsn) as conn:
+        for table in DOCUMENT_PG_TABLES:
+            if conn.execute("SELECT to_regclass(%s)", (table,)).fetchone()[0] is not None:
+                found[table] = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]  # noqa: S608
+    return found
+
+
+def test_a_failed_restore_keeps_a_document_table_another_writer_made(tmp_path, databases):
+    """Another writer makes a document table, with a row, in the target
+    while the restore runs (after its emptiness check). The restore drops
+    nothing (``clean=False``: its own transaction fails on the table, and
+    changes nothing), and its undo keeps what it cannot prove it made. On
+    e5aa39188 ``--clean`` dropped and remade the table, and the undo dropped
+    every document table: the row was gone."""
+    psycopg = pytest.importorskip("psycopg")
+    from kazma_core.documents.backup_pg import restore_pg_document_backup
+    from kazma_core.migration.pg_bridge import restore_database
+
+    report = _backup_for_restore(tmp_path, databases)
+    target = databases["target"]
+
+    def another_writer_first(*args, **kwargs):
+        with psycopg.connect(target, autocommit=True) as other:
+            other.execute("CREATE TABLE document_acl (marker text)")
+            other.execute("INSERT INTO document_acl VALUES ('another writer''s row')")
+        return restore_database(*args, **kwargs)
+
+    with pytest.raises(Exception) as raised:
+        restore_pg_document_backup(report["path"], target_dsn=target, storage_root=tmp_path / "target",
+                                   restore=another_writer_first)
+    assert _tables_and_rows(target) == {"document_acl": 1}, "the restore took out a table it did not make"
+    with psycopg.connect(target) as conn:
+        assert conn.execute("SELECT marker FROM document_acl").fetchone()[0] == "another writer's row"
+    notes = " ".join(getattr(raised.value, "__notes__", []))
+    assert "kept document_acl" in notes, notes
+    assert list(tmp_path.glob(".target.restore-journal*")), "an undo that kept something says so for recovery"
+
+
+def test_a_restore_into_a_database_another_restore_holds_is_refused(tmp_path, databases):
+    psycopg = pytest.importorskip("psycopg")
+    from kazma_core.documents.backup_pg import restore_pg_document_backup
+
+    report = _backup_for_restore(tmp_path, databases)
+    target = databases["target"]
+    with psycopg.connect(target, autocommit=True) as holder:
+        assert holder.execute("SELECT pg_try_advisory_lock(hashtextextended('kazma.documents.restore', 0))"
+                              ).fetchone()[0]
+        with pytest.raises(RuntimeError, match="another restore holds the target database"):
+            restore_pg_document_backup(report["path"], target_dsn=target, storage_root=tmp_path / "target")
+        assert _tables_and_rows(target) == {} and not (tmp_path / "target").exists()
+    # The holder's session is gone: the lock with it.
+    restored = restore_pg_document_backup(report["path"], target_dsn=target, storage_root=tmp_path / "target")
+    assert restored["ok"]
+
+
+def test_a_failed_restore_drops_exactly_its_own_tables_and_runs_again(tmp_path, databases, monkeypatch):
+    """Control: a restore that fails after its database restore committed
+    takes its own tables out (by identity) and its files, and the target is
+    restorable again at once."""
+    from kazma_core.documents import backup_pg
+
+    report = _backup_for_restore(tmp_path, databases)
+    target = databases["target"]
+    real = backup_pg._restored_ready_mismatch
+    monkeypatch.setattr(backup_pg, "_restored_ready_mismatch", lambda *a, **k: ["planted/mismatch"])
+    with pytest.raises(RuntimeError, match="do not match"):
+        backup_pg.restore_pg_document_backup(report["path"], target_dsn=target, storage_root=tmp_path / "target")
+    assert _tables_and_rows(target) == {}
+    assert not (tmp_path / "target").exists() and not list(tmp_path.glob(".target.restore-journal*"))
+    monkeypatch.setattr(backup_pg, "_restored_ready_mismatch", real)
+    assert backup_pg.restore_pg_document_backup(report["path"], target_dsn=target,
+                                                storage_root=tmp_path / "target")["ok"]
+
+
+def test_recovery_keeps_a_later_table_when_the_dead_runs_identities_were_never_read(tmp_path, databases,
+                                                                                    monkeypatch):
+    """Recheck 10, R10-2, on a real server: the restore committed and its
+    tables' identities could not be read, then or in its undo; another
+    writer replaced one of them before the next restore. Recovery drops
+    nothing it cannot prove the dead run made -- on e5aa39188's successor it
+    took the dump's names and their current identities, and dropped the
+    replacement."""
+    psycopg = pytest.importorskip("psycopg")
+    from kazma_core.documents import backup_pg
+
+    report = _backup_for_restore(tmp_path, databases)
+    target, root = databases["target"], tmp_path / "target"
+    real = backup_pg._document_tables
+
+    def unreadable(_dsn):
+        raise psycopg.OperationalError("injected: the catalog cannot be read")
+
+    monkeypatch.setattr(backup_pg, "_document_tables", unreadable)
+    with pytest.raises(psycopg.OperationalError):
+        backup_pg.restore_pg_document_backup(report["path"], target_dsn=target, storage_root=root)
+    monkeypatch.setattr(backup_pg, "_document_tables", real)
+    journal = json.loads(backup_pg._root_journal(root).read_text(encoding="utf-8"))
+    assert journal["phase"] == "restored" and journal["tables"] == {}, journal
+    with psycopg.connect(target, autocommit=True) as other:
+        other.execute("DROP TABLE document_jobs CASCADE")
+        other.execute("CREATE TABLE document_jobs (marker text)")
+        other.execute("INSERT INTO document_jobs VALUES ('a later writer''s table')")
+    with pytest.raises(RuntimeError, match="identities were never recorded"):
+        backup_pg.restore_pg_document_backup(report["path"], target_dsn=target, storage_root=root)
+    with psycopg.connect(target) as conn:
+        assert conn.execute("SELECT marker FROM document_jobs").fetchone()[0] == "a later writer's table"
+
+
+def test_disconnect_before_recording_oids_keeps_the_replacement_restore(tmp_path, databases, monkeypatch):
+    """A lost session lets another root replace every table before the first OID read."""
+    from kazma_core.documents import backup_pg
+
+    report = _backup_for_restore(tmp_path, databases)
+    target, root = databases["target"], tmp_path / "first"
+    lock, read = backup_pg._lock_database, backup_pg._own_tables
+    sessions = []
+    winner = {}
+
+    def take(dsn):
+        sessions.append(lock(dsn))
+        return sessions[-1]
+
+    def replace_then_read(session, manifest):
+        if len(sessions) == 1:
+            first = backup_pg._document_tables(target)
+            sessions[0].close()
+            result = backup_pg.restore_pg_document_backup(
+                report["path"], target_dsn=target, storage_root=tmp_path / "winner", replace_document_tables=True,
+            )
+            assert result["ok"]
+            winner.update(backup_pg._document_tables(target))
+            assert first.keys() == winner.keys() and all(first[name] != winner[name] for name in first)
+        return read(session, manifest)
+
+    monkeypatch.setattr(backup_pg, "_lock_database", take)
+    monkeypatch.setattr(backup_pg, "_own_tables", replace_then_read)
+    for message in ("lost its hold", "recover by hand"):
+        with pytest.raises(RuntimeError, match=message) as refused:
+            backup_pg.restore_pg_document_backup(report["path"], target_dsn=target, storage_root=root)
+        assert winner and backup_pg._document_tables(target) == winner
+        assert _tables_and_rows(target) == report["table_counts"]
+        assert json.loads(backup_pg._root_journal(root).read_text(encoding="utf-8"))["tables"] == {}
+        detail = " ".join([str(refused.value), *getattr(refused.value, "__notes__", [])])
+        assert "by hand" in detail and all(name in detail for name in winner)
+
+    # An older journal could already have adopted the winner's exact OIDs.
+    journal = backup_pg._root_journal(root)
+    record = json.loads(journal.read_text(encoding="utf-8"))
+    record["tables"] = winner
+    for pending in (record, {**record, "phase": "restoring", "tables": {}}):
+        journal.write_text(json.dumps(pending), encoding="utf-8")
+        with pytest.raises(RuntimeError, match="identities were never recorded.*by hand"):
+            backup_pg.restore_pg_document_backup(report["path"], target_dsn=target, storage_root=root)
+        assert backup_pg._document_tables(target) == winner
+
+
+@pytest.mark.parametrize("takeover", [False, True, "before_counts"])
+def test_worker_lease_after_restore_counts(tmp_path, databases, monkeypatch, takeover):
+    """Lose the claim before or after counting, or keep it through commit."""
+    psycopg = pytest.importorskip("psycopg")
+    from kazma_core.documents import backup_pg
+    from kazma_core.documents.jobs_pg import PostgresDocumentJobRepository
+
+    report = _backup_for_restore(tmp_path, databases)
+    target = databases["target"]
+    take, counts = backup_pg._lock_database, backup_pg._table_counts
+    sessions, leases = [], []
+
+    class Pool:
+        def connection(self):
+            return psycopg.connect(target, row_factory=psycopg.rows.dict_row)
+
+    def lock(dsn):
+        sessions.append(take(dsn))
+        return sessions[-1]
+
+    def lease(job_id):
+        with psycopg.connect(target) as conn:
+            return conn.execute("SELECT lease_owner, lease_expires_at, state FROM document_jobs WHERE id = %s",
+                                (job_id,)).fetchone()
+
+    def worker():
+        queue = PostgresDocumentJobRepository(Pool(), ensure_schema=False)
+        job = queue.claim_next(owner="winner-worker", lease_seconds=3600)
+        assert job is not None
+        before = lease(str(job.id))
+        assert before[0] == "winner-worker" and before[1] is not None and before[2] == job.state.value
+        leases.append((str(job.id), before))
+
+    def replace_and_claim():
+        sessions[0].close()
+        assert backup_pg.restore_pg_document_backup(
+            report["path"], target_dsn=target, storage_root=tmp_path / "winner", replace_document_tables=True,
+        )["ok"]
+        worker()
+
+    write = backup_pg._Journal.write
+
+    def before_counts(journal, record):
+        if (takeover == "before_counts" and len(sessions) == 1
+                and record["phase"] == "restored" and record["tables"]):
+            replace_and_claim()
+        write(journal, record)
+
+    def after_counts(cur):
+        result = counts(cur)
+        if takeover is True and len(sessions) == 1:
+            replace_and_claim()
+        return result
+
+    monkeypatch.setattr(backup_pg._Journal, "write", before_counts)
+    monkeypatch.setattr(backup_pg, "_lock_database", lock)
+    monkeypatch.setattr(backup_pg, "_table_counts", after_counts)
+    root = tmp_path / "first"
+    if takeover:
+        with pytest.raises(RuntimeError, match="lost its hold"):
+            backup_pg.restore_pg_document_backup(report["path"], target_dsn=target, storage_root=root)
+        with pytest.raises(RuntimeError, match="recover by hand"):
+            backup_pg.restore_pg_document_backup(report["path"], target_dsn=target, storage_root=root)
+    else:
+        result = backup_pg.restore_pg_document_backup(report["path"], target_dsn=target, storage_root=root)
+        assert result["ok"] and result["expired_leases"] > 0
+        worker()
+    assert len(leases) == 1
+    job_id, before = leases[0]
+    assert lease(job_id) == before

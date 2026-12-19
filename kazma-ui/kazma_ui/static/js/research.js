@@ -15,6 +15,20 @@
   var allTasks = [];
   var archivedTasks = [];
   var searchTasks = [];
+  // Each session list's cursor for its older page ('' when none is left):
+  // the history keeps more sessions than one page shows, and the oldest
+  // could not be listed, archived or deleted from here.
+  var OLDER_URLS = {
+    research: '/api/research/sessions?limit=30&kind=research',
+    search: '/api/research/sessions?limit=30&kind=search',
+    archived: '/api/research/sessions?limit=50&archived=true',
+  };
+  var olderCursor = { research: '', search: '', archived: '' };
+  // Whether "Show older" added rows to a list: the 15-second refresh asks
+  // for its first page again and keeps those rows behind it.
+  var olderLoaded = { research: false, search: false };
+  // The newest refresh asked for: an answer to an older one is ignored.
+  var loadSeq = 0;
   var currentId = null;
   var pollTimer = null;
   var liveSource = null;
@@ -158,6 +172,9 @@
       } else if (act === 'resume') {
         e.stopPropagation();
         if (tid) window.KazmaResearch.resumeSession(tid);
+      } else if (act === 'older') {
+        e.stopPropagation();
+        window.KazmaResearch.loadOlder(actEl.getAttribute('data-list'));
       } else if (act === 'view-detail') {
         if (e.target.closest('a, button[data-act]:not([data-act="view-detail"])')) return;
         if (tid) window.KazmaResearch.viewDetail(tid);
@@ -343,12 +360,16 @@
       // Research runs and the chat's web searches are asked for apart: the
       // newest 30 rows held 26 chat searches (live 2026-10-31), and they were
       // listed first, above every report, as "session · done · 1 source".
+      var seq = ++loadSeq;
+      var shownSessions = allTasks.filter(isSessionTask);
+      var shownSearches = searchTasks.slice();
       Promise.all([
         readResults('/api/research/tasks?page=1&page_size=50&archived=false', 'tasks'),
         readResults('/api/research/papers?limit=50', 'papers'),
-        readResults('/api/research/sessions?limit=30&kind=research', 'sessions'),
-        readResults('/api/research/sessions?limit=30&kind=search', 'sessions'),
+        readResults(OLDER_URLS.research, 'sessions'),
+        readResults(OLDER_URLS.search, 'sessions'),
       ]).then(function (triple) {
+        if (seq !== loadSeq) return;  // a newer refresh has been asked for
         listIncomplete = triple.some(function (p) { return p.error; });
         warning('research-load-error', listIncomplete, 'research.ui.results_unavailable');
         var data = triple[0] || {};
@@ -380,38 +401,42 @@
             metadata: { kind: 'research_paper' },
           };
         });
-        function sessionTask(s) {
-          return {
-            id: 'session:' + s.id,
-            prompt: sessionTag(s) + (s.topic || s.id),
-            tag: sessionTag(s),
-            topic: s.topic || s.id,
-            status: s.status || 'pending',
-            workers: ['research_pipeline'],
-            cost: 0,
-            duration: 0,
-            created_at: s.created_at ? new Date(s.created_at * 1000).toISOString() : null,
-            completed_at: s.updated_at ? new Date(s.updated_at * 1000).toISOString() : null,
-            report_path: s.report_path,
-            sources: s.sources,
-            stage: s.stage,
-            message: s.message,
-            session_id: s.id,
-            rubric_score: s.rubric_score,
-            rubric_ok: s.rubric_ok,
-            search: sessionDepth(s) === 'chat',
-            results: (s.meta && s.meta.results != null) ? s.meta.results : null,
-            metadata: { kind: 'research_session' },
-          };
-        }
-        var sessionTasks = (sessionsPayload.sessions || []).map(sessionTask);
+        var sessionTasks = withOlderKept('research', sessionsPayload, shownSessions);
         // Newest first, whatever made it: a deep run, a paper, a swarm task.
         allTasks = sessionTasks.concat(paperTasks).concat(data.tasks || []);
         allTasks.sort(function (a, b) { return startedAt(b) - startedAt(a); });
-        searchTasks = (searchesPayload.sessions || []).map(sessionTask);
+        searchTasks = withOlderKept('search', searchesPayload, shownSearches);
         renderList(allTasks, searchTasks);
         populateCompareDropdowns(data.tasks || []);
 
+      });
+    },
+
+    // The next older page of one session list, added to what is shown.
+    loadOlder: function (list) {
+      var cursor = olderCursor[list];
+      if (!cursor || !OLDER_URLS[list]) return;
+      olderCursor[list] = '';
+      readResults(OLDER_URLS[list] + '&cursor=' + encodeURIComponent(cursor), 'sessions').then(function (page) {
+        if (page.error) {
+          olderCursor[list] = cursor;  // asked again on the next click
+          toast(i18n('research.ui.results_unavailable'), 'error');
+          return;
+        }
+        olderCursor[list] = page.next_cursor || '';
+        if (list === 'archived') {
+          archivedTasks = archivedTasks.concat(page.sessions.map(archivedSessionTask));
+          renderArchivedList(archivedTasks);
+          return;
+        }
+        olderLoaded[list] = true;
+        if (list === 'search') searchTasks = withoutListed(searchTasks, page.sessions.map(sessionTask));
+        else {
+          // Newest first among everything listed, papers and tasks included.
+          allTasks = withoutListed(allTasks, page.sessions.map(sessionTask));
+          allTasks.sort(function (a, b) { return startedAt(b) - startedAt(a); });
+        }
+        renderList(allTasks, searchTasks);
       });
     },
 
@@ -419,25 +444,13 @@
       // Archived tab = archived swarm tasks + archived durable sessions.
       Promise.all([
         readResults('/api/research/tasks?page=1&page_size=50&archived=true', 'tasks'),
-        readResults('/api/research/sessions?limit=50&archived=true', 'sessions'),
+        readResults(OLDER_URLS.archived, 'sessions'),
       ]).then(function (results) {
         archivedIncomplete = results.some(function (p) { return p.error; });
         warning('research-archived-load-error', archivedIncomplete, 'research.ui.results_unavailable');
         var tasks = results[0].tasks || [];
-        var sessions = (results[1].sessions || []).map(function (s) {
-          // Render archived sessions through the task-shaped card.
-          return {
-            id: 'session:' + s.id,
-            prompt: sessionTag(s) + (s.topic || ''),
-            tag: sessionTag(s),
-            topic: s.topic || '',
-            status: s.status || 'done',
-            workers: [],
-            cost: 0,
-            created_at: s.created_at ? new Date(s.created_at * 1000).toISOString() : null,
-            completed_at: s.updated_at ? new Date(s.updated_at * 1000).toISOString() : null,
-          };
-        });
+        var sessions = (results[1].sessions || []).map(archivedSessionTask);
+        olderCursor.archived = results[1].next_cursor || '';
         archivedTasks = tasks.concat(sessions);
         renderArchivedList(archivedTasks);
       }).catch(function () {
@@ -1132,6 +1145,40 @@
     return isNaN(n) ? 0 : n;
   }
 
+  function isSessionTask(t) { return String((t && t.id) || '').indexOf('session:') === 0; }
+
+  // *listed* with each of *more* not already among them (by id) after them.
+  function withoutListed(listed, more) {
+    var ids = {};
+    listed.forEach(function (t) { ids[t.id] = true; });
+    return listed.concat(more.filter(function (t) { return !ids[t.id]; }));
+  }
+
+  // Whether *t* comes after *last* in a session list's own order: newest
+  // first by creation, then by id (research_session.page_sessions).
+  function listedAfter(t, last) {
+    var a = startedAt(t), b = startedAt(last);
+    return a < b || (a === b && String(t.id) < String(last.id));
+  }
+
+  // A session list from a refresh's first *payload*, with the rows "Show
+  // older" had added (*shown*) kept behind it: those that come after its
+  // last row. A row of the first page's own range that it no longer holds
+  // was deleted or archived, and goes. While older rows are kept, the
+  // list's cursor stays the one "Show older" reached; the refresh replaced
+  // both, and the older rows the person had just read vanished.
+  function withOlderKept(list, payload, shown) {
+    var fresh = (payload.sessions || []).map(sessionTask);
+    if (!olderLoaded[list] || payload.error || !payload.next_cursor || !fresh.length) {
+      olderLoaded[list] = false;
+      olderCursor[list] = payload.next_cursor || '';
+      return fresh;
+    }
+    var last = fresh[fresh.length - 1];
+    var kept = shown.filter(function (t) { return listedAfter(t, last); });
+    return withoutListed(fresh, kept);
+  }
+
   // The chat's web searches are not research: each is the result list of
   // one search. Listed first as "[Chat] <query> · session · done · 1
   // source", above every report, they read as Kazma's research (live
@@ -1147,8 +1194,49 @@
       '</summary>' +
       '<div style="font-size:0.85rem;color:var(--text-muted);margin:2px 0 8px;">' +
         esc(i18n('research.ui.web_searches_note')) + '</div>' +
-      '<div style="display:flex;flex-direction:column;gap:8px;">' + searches.map(cardHtml).join('') + '</div>' +
+      '<div style="display:flex;flex-direction:column;gap:8px;">' + searches.map(cardHtml).join('') + olderButton('search') + '</div>' +
     '</details>';
+  }
+
+  // A session as the task-shaped card of the Research list.
+  function sessionTask(s) {
+    return {
+      id: 'session:' + s.id,
+      prompt: sessionTag(s) + (s.topic || s.id),
+      tag: sessionTag(s),
+      topic: s.topic || s.id,
+      status: s.status || 'pending',
+      workers: ['research_pipeline'],
+      cost: 0,
+      duration: 0,
+      created_at: s.created_at ? new Date(s.created_at * 1000).toISOString() : null,
+      completed_at: s.updated_at ? new Date(s.updated_at * 1000).toISOString() : null,
+      report_path: s.report_path,
+      sources: s.sources,
+      stage: s.stage,
+      message: s.message,
+      session_id: s.id,
+      rubric_score: s.rubric_score,
+      rubric_ok: s.rubric_ok,
+      search: sessionDepth(s) === 'chat',
+      results: (s.meta && s.meta.results != null) ? s.meta.results : null,
+      metadata: { kind: 'research_session' },
+    };
+  }
+
+  // An archived session as the task-shaped card of the Archived tab.
+  function archivedSessionTask(s) {
+    return {
+      id: 'session:' + s.id,
+      prompt: sessionTag(s) + (s.topic || ''),
+      tag: sessionTag(s),
+      topic: s.topic || '',
+      status: s.status || 'done',
+      workers: [],
+      cost: 0,
+      created_at: s.created_at ? new Date(s.created_at * 1000).toISOString() : null,
+      completed_at: s.updated_at ? new Date(s.updated_at * 1000).toISOString() : null,
+    };
   }
 
   function renderList(tasks, searches) {
@@ -1162,7 +1250,14 @@
     }
     var html = tasks.length ? tasks.map(cardHtml).join('')
       : (listIncomplete ? '' : '<div class="empty-state">' + esc(i18n('research_no_results')) + '</div>');
-    el.innerHTML = html + (searches.length ? searchesHtml(searches) : '');
+    el.innerHTML = html + olderButton('research') + (searches.length ? searchesHtml(searches) : '');
+  }
+
+  // "Show older" under a session list that has an older page.
+  function olderButton(list) {
+    if (!olderCursor[list]) return '';
+    return '<button type="button" class="btn btn-secondary btn-sm" style="align-self:center;margin-top:8px;" ' +
+      'data-act="older" data-list="' + esc(list) + '">' + esc(i18n('research.ui.show_older', 'Show older')) + '</button>';
   }
 
   function cardHtml(t) {
@@ -1249,7 +1344,7 @@
           '<button class="btn btn-danger btn-sm" style="flex-shrink:0;margin-inline-start:4px;padding:2px 8px;font-size:0.75rem;" data-act="del-archived" data-task-id="' + esc(t.id) + '" title="' + esc(i18n('research.ui.delete', 'Delete')) + '">×</button>' +
         '</div>' +
       '</div>';
-    }).join('');
+    }).join('') + olderButton('archived');
   }
 
   function populateCompareDropdowns(tasks) {

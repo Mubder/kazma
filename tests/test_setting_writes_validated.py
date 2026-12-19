@@ -84,6 +84,8 @@ def test_the_table_names_the_keys_the_owning_modules_define() -> None:
     from kazma_core.documents.config import OCR_ENGINE_KEY
     from kazma_core.lifecycle_notifier import EVENTS_KEY
     from kazma_core.memory.config import RELEARN_EMPTIED_FACTS_KEY, TENANT_MODE_KEY
+    from kazma_core.stores.knowledge_index import KB_SMART_SEARCH_KEY
+    from kazma_core.stores.knowledge_ingest import KB_MAX_PAGES_KEY
     from kazma_core.memory.embedder import API_KEY_ENV_KEY
     from kazma_core.model_details import OVERRIDES_KEY as MODEL_DETAILS_KEY
     from kazma_core.model_details import RETIRED_PRICES_KEY
@@ -134,7 +136,8 @@ def test_the_table_names_the_keys_the_owning_modules_define() -> None:
     # cannot page, an address the observer cannot mail),
     # each named by the module that reads it.
     assert set(_rules()) == {"cron.timezone", RETENTION_KEY, EVENTS_KEY, TASK_RETENTION_KEY, TENANT_MODE_KEY,
-                             *SETTING_BOUNDS, FIRE_WITHOUT_HITL_KEY, TURN_TIMEOUT_KEY, OCR_ENGINE_KEY,
+                             *SETTING_BOUNDS, FIRE_WITHOUT_HITL_KEY, TURN_TIMEOUT_KEY, OCR_ENGINE_KEY, KB_MAX_PAGES_KEY,
+                             KB_SMART_SEARCH_KEY,
                              RUNBOOKS_KEY, API_KEY_ENV_KEY, CHAT_REASONING_KEY, SHOW_THINKING_KEY, OFFSITE_KEEP_KEY,
                              TURN_TOKEN_BUDGET_KEY, DAILY_COST_LIMIT_KEY, RETIRED_PRICES_KEY,
                              TASK_RUNTIME_ENABLED_KEY, APPROVAL_WAIT_HOURS_KEY, *BUDGET_KEYS,

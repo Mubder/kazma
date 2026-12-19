@@ -125,6 +125,10 @@ class _PipelineJob:
         self.job, self.root, self.directory = job, root, directory
         self.signature, self.finished = signature, False
         self.ambiguous_sources = set()
+        #: Whether this attempt dispatched a stage of its own (a stage
+        #: restored from the journal is not new work): a refusal before one
+        #: changed nothing, and the job stays as resumable as it was.
+        self.began = False
 
     def checked(self, path):
         target = Path(path)
@@ -205,6 +209,7 @@ class _PipelineJob:
                 raise AcquisitionError(FetchErrorCode.POLICY,
                     f'Research stage {key} is {previous["status"]}; automatic replay refused. Inspect the durable job before starting a new run.')
             return decode(await crawl_jobs.call(self.restore, previous))
+        self.began = True
         try:
             result = await action()
             payload = json.dumps(encode(result), ensure_ascii=False, allow_nan=False)
@@ -306,8 +311,50 @@ async def pipeline_job(topic, root, options, *, resume_job_id=None):
                 await finish_owned(crawl_jobs.call(job.finish, 'interrupted'))
 
 
+class OutputsNotRestored(AcquisitionError):
+    """A finished run's summary is intact but a file it names is missing or
+    changed: the summary is kept (``summary``), the run is never restored as
+    complete pointing to a file that is not there. *missing* names each lost
+    output (``report``, ``Word copy``): what was not lost still stands -- a
+    lost Word copy took the verified Markdown report's path with it."""
+
+    def __init__(self, summary, missing):
+        if 'report' in missing:
+            advice = 'The summary is kept; start a new run to make the report again.'
+        else:
+            advice = 'The Markdown report is intact; export it to Word again from the Research page.'
+        super().__init__(FetchErrorCode.STORAGE,
+            'The research finished, but its saved ' + ' and '.join(missing) + ' is missing or changed since. '
+            + advice)
+        self.summary, self.missing = summary, list(missing)
+
+
+#: The outputs a finished run's summary names, by the stage that published
+#: each and the summary's line that names it: restored only when every one
+#: still matches what was published.
+_NAMED_OUTPUTS = (('report-publication', 'report', 'Report'), ('docx-export', 'Word copy', 'DOCX'))
+
+
+def without_lost_outputs(summary, missing):
+    """*summary* with the line naming each lost output (``**Report:**
+    `path` ``) saying it is gone instead: it names no file that is not
+    there."""
+    lost = {f'**{label}:** `' for _stage, name, label in _NAMED_OUTPUTS if name in missing}
+    lines = []
+    for line in (summary or '').split('\n'):
+        mark = next((mark for mark in lost if line.startswith(mark) and line.rstrip().endswith('`')), None)
+        lines.append(mark.removesuffix(' `') + ' missing or changed since the run' if mark else line)
+    return '\n'.join(lines)
+
+
 def completed_summary(job_id, root):
-    """Read a verified terminal result, with no resumption or provider dispatch."""
+    """Read a verified terminal result, with no resumption or provider dispatch.
+
+    The summary is restored only with the outputs it names: the report (and
+    the Word copy when one was made) must still be the files the run
+    published. One lost or changed after the run raises
+    :class:`OutputsNotRestored` with the summary, so a restart never brings a
+    session back complete with a report that is not there."""
     row = crawl_jobs.inspect_jobs(job_id)
     if row is None or row.get('kind') != 'research_pipeline':
         raise AcquisitionError(FetchErrorCode.POLICY, 'Saved research job is no longer retained; automatic replay refused.')
@@ -315,11 +362,28 @@ def completed_summary(job_id, root):
         raise AcquisitionError(FetchErrorCode.WORKSPACE, 'Switch to the original research workspace before recovery.')
     if row['status'] not in {'completed', 'partial', 'failed'}:
         return None
-    effect = row.get('effects', {}).get('terminal-summary')
+    effects = row.get('effects', {})
+    effect = effects.get('terminal-summary')
     if not effect or effect['status'] != 'completed':
         raise AcquisitionError(FetchErrorCode.POLICY, 'Terminal research result was not journaled; inspect the saved report without replaying effects.')
     view = _PipelineJob(None, Path(root), Path(root) / row['policy']['output'], '')
     result = view.restore(effect)
     if not isinstance(result, str):
         raise AcquisitionError(FetchErrorCode.STORAGE, 'Saved research summary is invalid.')
-    return result + f'\n**Durable job:** `{job_id}`\n'
+    result += f'\n**Durable job:** `{job_id}`\n'
+    if result.startswith('Error:'):
+        return result  # a failed run names no output
+    missing = []
+    for stage, name, _label in _NAMED_OUTPUTS:
+        published = effects.get(stage)
+        if stage == 'docx-export' and (published is None or not published.get('files')):
+            continue  # no Word copy was made: nothing of it to check
+        try:
+            if published is None or published['status'] != 'completed':
+                raise AcquisitionError(FetchErrorCode.STORAGE, f'The {name} was not journaled.')
+            view.restore(published)
+        except AcquisitionError:
+            missing.append(name)
+    if missing:
+        raise OutputsNotRestored(result, missing)
+    return result

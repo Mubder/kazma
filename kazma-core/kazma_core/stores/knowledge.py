@@ -40,7 +40,10 @@ Concurrency model
 - The process-wide singleton :func:`get_knowledge_store` ensures all
   components share one connection and one ``threading.Lock``.
 - Multi-row mutations use explicit ``BEGIN`` / ``COMMIT`` transactions
-  with ``ROLLBACK`` on failure.
+  with ``ROLLBACK`` on failure; a read snapshot ends with ``ROLLBACK``,
+  never a ``COMMIT``. A rollback that cannot be confirmed closes the shared
+  connection, and the next call opens another (``_rollback_or_discard``):
+  no failed step leaves a transaction open behind it.
 """
 
 from __future__ import annotations
@@ -52,22 +55,36 @@ import re
 import sqlite3
 import threading
 import time
-from collections.abc import Callable
-from datetime import UTC, datetime
+import uuid
+import zlib
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from types import EllipsisType
+from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
 from kazma_core.config_store import apply_sqlite_pragmas
 from kazma_core.db.fts5_purge import drop_deleted_rows
+from kazma_core.db.sqlite_columns import later_column
 
 __all__ = [
     "KB_FOLD_VERSION",
+    "CopiesBeingRemoved",
+    "CopiesHeld",
+    "CopiesMoved",
+    "DocumentHeld",
+    "HeldPage",
+    "KnowledgeKeywordSearchFailed",
+    "KnowledgeLibraryClosing",
     "KnowledgeLibraryGone",
     "KnowledgeLibraryLimit",
+    "KnowledgeLibraryNotInTenant",
     "KnowledgeStorageFull",
     "KnowledgeStore",
     "KnowledgeUrlRefused",
+    "REMOVAL_COPIES",
     "get_knowledge_store",
     "KnowledgeSpaceFull",
     "KnowledgeSpaceLibraryLimit",
@@ -104,6 +121,83 @@ class KnowledgeUrlRefused(ValueError):
 
 class KnowledgeLibraryGone(LookupError):
     """The library a write names does not exist (deleted while a crawl ran)."""
+
+
+class KnowledgeLibraryClosing(KnowledgeLibraryGone):
+    """A delete is taking the library's documents out: a document published
+    into it now would be missed by what the delete read, its chunks removed
+    with the library and its Documents record left behind. Refused before
+    anything is written (:meth:`KnowledgeStore.closed_to_documents`)."""
+
+
+class KnowledgeLibraryNotInTenant(KnowledgeLibraryGone, PermissionError):
+    """No library of this id in the tenant a document write names: deleted
+    -- a library delete overtook the publication or the unindex after it
+    checked -- or another tenant's, which reads exactly like none (FA-234).
+    A :class:`PermissionError` as it always was, and a
+    :class:`KnowledgeLibraryGone`, so the Documents platform says the
+    library is gone (``library_not_found``) rather than that the document
+    may not be read (the eighth re-check's interleaved sessions)."""
+
+
+class CopiesMoved(RuntimeError):
+    """A removal's decision no longer stands: the library of its id was made
+    again or deleted, or its copies were written, since the remover read it
+    (:meth:`CopiesHeld.removing`). Nothing was removed; the next pass decides
+    again, and the removal stays owed until then."""
+
+
+class CopiesBeingRemoved(KnowledgeLibraryGone):
+    """A library's copies are written, or the library is made again, on the
+    thread that is removing them right now (inside
+    :meth:`CopiesHeld.removing`, reached through the reentrant copies lock):
+    refused before anything is written, so the removal never takes what was
+    written (recheck 3, K1/N1)."""
+
+
+class HeldPage(NamedTuple):
+    """A web page a library holds, as a refresh weighs asking the site for
+    it again (``KnowledgeStore.web_pages_due``)."""
+
+    url: str
+    #: When a crawl last asked the site for it (or stored it), ISO time.
+    asked_at: str
+    #: A 404 is recorded and waits for a later crawl to confirm it.
+    waiting: bool
+    #: ... and a crawl now can: the first 404 is old enough.
+    due: bool
+
+
+class DocumentHeld(NamedTuple):
+    """What a library holds for one document (:meth:`KnowledgeStore.document_state`),
+    read in one snapshot."""
+
+    #: The library of the id in the document's tenant (its ``created_at``); None: none.
+    generation: str | None
+    #: The searchable rows: their chunk ids, versions, publications and order.
+    searchable: frozenset[str]
+    versions: frozenset[str]
+    publications: frozenset[str]
+    sequences: frozenset[int]
+    #: The latest unindex of the document the library knows (0: none known).
+    withdrawn: int
+    #: ``(version, publication)`` of every tombstone.
+    tombstones: frozenset[tuple[str, str]]
+    #: The highest order any row of the document holds (0: none).
+    top: int
+
+    @property
+    def sequence(self) -> int:
+        """The searchable publication's order (0: unknown, or more than one)."""
+        return max(self.sequences, default=0) if len(self.sequences) == 1 else 0
+
+
+class KnowledgeKeywordSearchFailed(RuntimeError):
+    """The keyword index could not answer a search: missing, locked or
+    corrupt. A failure, never "nothing matched" -- the caller decides what
+    the search can still say (``KnowledgeIndex`` answers from meaning search
+    alone and says the answer is partial, or says the search is
+    unavailable)."""
 
 
 class KnowledgeStorageFull(RuntimeError):
@@ -344,6 +438,16 @@ CREATE TABLE IF NOT EXISTS knowledge_vector_status (
     checked_at  TEXT NOT NULL,
     store_id    TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS knowledge_removals_due (
+    library_id  TEXT NOT NULL,
+    copy        TEXT NOT NULL,
+    generation  TEXT NOT NULL DEFAULT '',
+    since       TEXT NOT NULL,
+    crawl_jobs  TEXT,
+    attempts    INTEGER NOT NULL DEFAULT 0,
+    error       TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (library_id, copy)
+);
 CREATE TABLE IF NOT EXISTS knowledge_pages_gone (
     library_id  TEXT NOT NULL,
     source_url  TEXT NOT NULL,
@@ -354,6 +458,14 @@ CREATE TABLE IF NOT EXISTS knowledge_pages_gone (
     PRIMARY KEY (library_id, source_url),
     FOREIGN KEY (library_id) REFERENCES knowledge_libraries(id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS knowledge_library_closures (
+    token       TEXT PRIMARY KEY,
+    library_id  TEXT NOT NULL,
+    generation  TEXT NOT NULL,
+    holder      TEXT NOT NULL,
+    since       TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_klc_library ON knowledge_library_closures(library_id, generation);
 """
 
 # The FTS index is derived data and is rebuilt in place by
@@ -419,6 +531,161 @@ _GONE_CONFIRM_S = 3600
 #: The statuses that say a page is no longer on the site.
 _GONE_AT_ONCE = frozenset({410})
 
+#: The copies of a library kept outside knowledge.db (KB-E08): its meaning
+#: vectors, fetched pages and saved crawls. A delete records each as owed in
+#: ``knowledge_removals_due`` before anything is removed, and clears it only
+#: once that copy is confirmed gone; the repair sweep retries what is left
+#: (``knowledge_lifecycle.finish_owed_removals``). A delete whose collection
+#: could not be dropped or whose folder was locked used to answer "deleted"
+#: and leave the copy for good: no library id was left to repair it by.
+REMOVAL_COPIES = ("vectors", "fetched_pages", "crawl_jobs")
+
+#: The locks a library's copies outside knowledge.db are written and removed
+#: under, one per name the copies are kept by (``library_name_part``; striped,
+#: so bounded whatever the number of libraries; reentrant, so a removal may
+#: call another under the lock it holds). A library deleted and made again
+#: under its id is another generation, and both write the same collection
+#: and folder: a repair that decided "no library, drop it" and dropped after
+#: a new library had written there erased the new library's vectors and
+#: pages. Under the lock, every writer and remover reads which library
+#: exists at the moment it acts (:meth:`KnowledgeStore.copies`).
+_COPIES_LOCKS = tuple(threading.RLock() for _ in range(64))
+
+
+def copies_lock(library_id: str) -> Any:
+    """The lock *library_id*'s meaning vectors and fetched pages are
+    written and removed under (:data:`_COPIES_LOCKS`)."""
+    digest = zlib.crc32(library_name_part(library_id).encode("utf-8"))
+    return _COPIES_LOCKS[digest % len(_COPIES_LOCKS)]
+
+
+#: The closures to new documents a delete in this process holds open
+#: (:meth:`KnowledgeStore.closed_to_documents`), by token: added before its
+#: row is written and dropped after the row is removed. The rule is the row
+#: (``knowledge_library_closures``), for every process; this says only
+#: whether a row naming this process is still held, so one whose removal
+#: failed is cleared (:func:`_closure_left_behind`) without a restart.
+_CLOSURES_HELD: set[str] = set()
+_CLOSURES_LOCK = threading.Lock()
+
+
+def _closure_left_behind(token: str, holder: str) -> bool:
+    """Whether the delete that wrote a closure is provably over -- the one
+    answer documents intakes use too (``documents.admission.provably_over``):
+    never while a delete here holds it, whatever its record reads; its
+    process gone (the same install and host, the process ended or its pid
+    now a process whose start can be read and differs); or this process with
+    no delete here holding it (its removal failed). A holder that cannot be
+    proven gone (another host or install, a process or a recorded start that
+    cannot be read) keeps the library closed: a library whose delete may
+    still be running is never opened; that library's next delete clears it."""
+    from kazma_core.documents.admission import provably_over
+
+    with _CLOSURES_LOCK:
+        held = token in _CLOSURES_HELD
+    return provably_over(holder, held=held)
+
+
+#: The holds of the copies locks this thread has open, innermost last
+#: (:class:`CopiesHeld`): the lock is reentrant, so only this thread can
+#: write a library's copies, or make the library again, inside one.
+_HOLDS = threading.local()
+
+
+def _open_holds() -> list[CopiesHeld]:
+    holds = getattr(_HOLDS, "open", None)
+    if holds is None:
+        holds = _HOLDS.open = []
+    return holds
+
+
+def copies_written(library_id: str) -> None:
+    """*library_id*'s copies are about to be written, or the library made
+    again, on this thread: called before the write. Every hold of its copies
+    this thread has open is moved (:meth:`CopiesHeld.still`): a remover that
+    held the lock and decided, then reached a writer through the reentrant
+    lock -- a callback, a hook, a nested publication -- would remove what
+    that writer just wrote (recheck 2, N1). A hold removing right now
+    (:meth:`CopiesHeld.removing`) refuses the write instead
+    (:class:`CopiesBeingRemoved`): its last check is behind it, so only a
+    write that never happens is safe from it."""
+    part = library_name_part(library_id)
+    for held in _open_holds():
+        if held.part == part and held.acting:
+            raise CopiesBeingRemoved(f"the copies of knowledge library {library_id!r} are being removed "
+                                     f"on this thread; nothing was written")
+    for held in _open_holds():
+        if held.part == part:
+            held.moved = True
+
+
+class CopiesHeld:
+    """One hold of a library's copies lock (:meth:`KnowledgeStore.copies`):
+    the library of its id as the hold began (:attr:`generation`, None: none
+    exists) -- what a remover decides by -- and whether that decision still
+    stands at the moment of each removal (:meth:`removing`)."""
+
+    __slots__ = ("acting", "generation", "library_id", "moved", "part", "_store")
+
+    def __init__(self, store: KnowledgeStore, library_id: str, generation: str | None) -> None:
+        self._store = store
+        self.library_id = library_id
+        self.part = library_name_part(library_id)
+        self.generation = generation
+        self.moved = False
+        self.acting = False
+
+    def still(self) -> bool:
+        """Whether the decision read as the hold began still stands: no
+        writer wrote these copies, and the library was not made again, on
+        this thread inside the hold (:func:`copies_written`; another thread
+        waits for the lock), and the library of this id is still the one
+        read then (re-read now). *moved* is read after the re-read: a writer
+        reached while it ran is seen (recheck 3, K1/N1)."""
+        if self.moved:
+            return False
+        made = self._store.library_generation(self.library_id)
+        return not self.moved and made == self.generation
+
+    @contextmanager
+    def removing(self) -> Iterator[None]:
+        """The last check and the removal, one step under the copies lock
+        (recheck 3, K1/N1): raise :class:`CopiesMoved` unless :meth:`still`
+        -- nothing is removed then -- and, from the line after that check
+        until the removal ends, refuse every write of these copies and every
+        library made again under the id on this thread
+        (:func:`copies_written` raises :class:`CopiesBeingRemoved`). Another
+        thread waits for the lock. So a writer either comes before the
+        check, which sees it and calls the removal off, or is refused before
+        it writes: never written, then removed."""
+        if not self.still():
+            raise CopiesMoved(f"the copies of knowledge library {self.library_id!r} changed while "
+                              f"their removal was decided")
+        self.acting = True
+        try:
+            yield
+        finally:
+            self.acting = False
+
+
+#: How many times a removal whose decision moved (:class:`CopiesMoved`) is
+#: decided again, under a new hold, before it is left to the next pass.
+_DECIDE_AGAIN = 3
+
+
+def decided_again(removal: Callable[[], Any]) -> Any:
+    """Run *removal* -- one that decides under a hold of a library's copies
+    and makes each removal one step with its last check
+    (:meth:`CopiesHeld.removing`) -- and,
+    when its decision moved, run it again: each time it reads which library
+    exists and what it holds anew. The last :class:`CopiesMoved` is raised."""
+    for _attempt in range(_DECIDE_AGAIN - 1):
+        try:
+            return removal()
+        except CopiesMoved:
+            logger.info("[KnowledgeStore] a removal's decision moved under it; deciding again")
+    return removal()
+
 #: Test hook: called with the name of each step of a page publication, a
 #: library delete and its keyword-index purge (fault injection,
 #: ``tests/test_knowledge_publication.py``, ``tests/test_knowledge_store.py``).
@@ -447,6 +714,22 @@ def _now_iso() -> str:
     return datetime.now(UTC).isoformat()
 
 
+_MADE_LOCK = threading.Lock()
+_LAST_MADE = [datetime.min.replace(tzinfo=UTC)]
+
+
+def _made_iso() -> str:
+    """When a library is made: its ``created_at``, which is its generation
+    (:meth:`KnowledgeStore.library_generation`), so never one this process
+    gave before. The Windows clock moves in 15.6 ms steps: a library deleted
+    and made again within one step had its predecessor's generation, and
+    every generation fence took the new library for the old one."""
+    with _MADE_LOCK:
+        made = max(datetime.now(UTC), _LAST_MADE[0] + timedelta(microseconds=1))
+        _LAST_MADE[0] = made
+    return made.isoformat()
+
+
 #: A library's chunk count, counted whenever a library is read. The
 #: chunk_count column is a cache several writers keep, and one missed: on
 #: 2026-09-26 the live Knowledge page listed a library at 365 chunks while it
@@ -470,9 +753,54 @@ _ADMISSION_HEADROOM_BYTES = 16 * 1024**2
 #: refused new work; the others go on. The install quota above stays the
 #: guard of the database file. Per-space limits become settings with S2-08.
 _SPACE_QUOTA_BYTES = 256 * 1024**2
-#: How long a space's measured bytes answer admission before they are read
-#: again (:meth:`KnowledgeStore.space_used_bytes`).
-_SPACE_BYTES_TTL_S = 60.0
+#: Each library's text, counted by the database itself in the transaction
+#: that changes its searchable chunks (``knowledge_libraries.text_bytes``):
+#: every writer -- a page, a document, a removal, a delete, a migration --
+#: keeps it, since none can write a chunk without the triggers. A space's
+#: use is the sum over its libraries, exact at every commit and cheap to
+#: read inside one; it used to be a scan of the space's chunks kept for a
+#: minute, and a second document was admitted at a full limit by the
+#: measure taken before the first was published.
+_TEXT_BYTES_TRIGGERS = """
+CREATE TRIGGER IF NOT EXISTS knowledge_text_bytes_insert AFTER INSERT ON knowledge_chunks
+WHEN NEW.active = 1 AND NEW.tombstoned = 0
+BEGIN
+    UPDATE knowledge_libraries SET text_bytes = text_bytes + LENGTH(CAST(NEW.content AS BLOB))
+     WHERE id = NEW.library_id;
+END;
+CREATE TRIGGER IF NOT EXISTS knowledge_text_bytes_delete AFTER DELETE ON knowledge_chunks
+WHEN OLD.active = 1 AND OLD.tombstoned = 0
+BEGIN
+    UPDATE knowledge_libraries SET text_bytes = text_bytes - LENGTH(CAST(OLD.content AS BLOB))
+     WHERE id = OLD.library_id;
+END;
+CREATE TRIGGER IF NOT EXISTS knowledge_text_bytes_update
+AFTER UPDATE OF content, active, tombstoned, library_id ON knowledge_chunks
+BEGIN
+    UPDATE knowledge_libraries SET text_bytes = text_bytes
+        - CASE WHEN OLD.active = 1 AND OLD.tombstoned = 0 THEN LENGTH(CAST(OLD.content AS BLOB)) ELSE 0 END
+     WHERE id = OLD.library_id;
+    UPDATE knowledge_libraries SET text_bytes = text_bytes
+        + CASE WHEN NEW.active = 1 AND NEW.tombstoned = 0 THEN LENGTH(CAST(NEW.content AS BLOB)) ELSE 0 END
+     WHERE id = NEW.library_id;
+END;
+"""
+#: These triggers have a cost a writer must keep low: a statement that fires
+#: one opens a statement savepoint, and FTS5 writes its pending keyword rows
+#: to a new segment at every savepoint. A page whose chunk and keyword
+#: inserts alternated wrote a segment per chunk, and the merges that
+#: followed grew with the whole index. So a transaction runs every statement
+#: on ``knowledge_chunks`` before any on the keyword index (``publish_page``,
+#: ``publish_document_version``; ``tests/test_knowledge_publication.py``
+#: holds a page write's cost flat).
+#: ``knowledge_meta`` key: the libraries' ``text_bytes`` were counted from
+#: their chunks once, when the column and its triggers came.
+_TEXT_BYTES_COUNTED = "text_bytes_counted"
+
+#: Empties chunk rows as an unindex does (``unindex_document``): out of
+#: retrieval, the text gone, the ids, version and hashes kept as tombstones.
+_TAKE_OUT_SQL = ("UPDATE knowledge_chunks SET active = 0, tombstoned = 1, content = '', metadata_json = '{}', "
+                 "document_title = '', section_header = '', char_count = 0")
 
 #: FTS errors that are the query's own syntax, not the index failing.
 _FTS_SYNTAX_MARKERS = ("fts5: syntax error", "unterminated string", "unknown special query",
@@ -497,8 +825,6 @@ class KnowledgeStore:
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
         self._conn: sqlite3.Connection | None = None
         self._lock = threading.Lock()
-        #: space id -> (when measured, bytes): admission's view of each space.
-        self._space_bytes: dict[str, tuple[float, int]] = {}
         #: The last FTS storage failure (a missing, locked or corrupt index),
         #: for health; None while the index answers (KB-E11).
         self.fts_problem: str | None = None
@@ -511,6 +837,14 @@ class KnowledgeStore:
         except sqlite3.Error:
             logger.warning("[KnowledgeStore] the keyword-index purge a delete left due could not run at "
                            "open; the maintenance pass tries again", exc_info=True)
+        # A delete whose process died left its library closed to new
+        # documents: opened again once that process is provably gone.
+        try:
+            self.clear_closures_left_behind()
+        except sqlite3.Error:
+            logger.warning("[KnowledgeStore] the closures to new documents a stopped delete left could not "
+                           "be checked at open; the next document published into the library checks its own",
+                           exc_info=True)
 
     @property
     def path(self) -> Path:
@@ -557,6 +891,34 @@ class KnowledgeStore:
             self._conn = conn
         return self._conn
 
+    def _rollback_or_discard(self, conn: sqlite3.Connection) -> None:
+        """End a transaction this store opened and did not commit, with the
+        store lock held: ``ROLLBACK``. When that cannot be confirmed -- the
+        rollback raised, or the connection still holds a transaction -- the
+        connection is closed (which ends it) and the next call opens another.
+        A transaction left open kept its snapshot for every later read on
+        the shared connection, and a write one the write lock (the seventh
+        re-check, Part 1: a refused snapshot ``COMMIT`` left an unindexed
+        document searchable here). Never raises: the failure that got here is
+        the one the caller says. Nothing to end (committed, or never begun):
+        nothing is done."""
+        try:
+            if not conn.in_transaction:
+                return
+            conn.execute("ROLLBACK")
+            if not conn.in_transaction:
+                return
+        except sqlite3.Error:
+            logger.warning("[KnowledgeStore] a transaction could not be rolled back; its connection is "
+                           "closed and the next call opens another", exc_info=True)
+        if self._conn is conn:
+            self._conn = None
+        try:
+            conn.close()  # closing ends the transaction: SQLite rolls it back
+        except sqlite3.Error:
+            logger.warning("[KnowledgeStore] a connection whose transaction could not be rolled back did "
+                           "not close cleanly", exc_info=True)
+
     def _init_db(self) -> None:
         with self._lock:
             conn = self._get_conn()
@@ -567,6 +929,7 @@ class KnowledgeStore:
             self._migrate_library_columns(conn)
             self._migrate_chunk_columns(conn)
             self._migrate_status_columns(conn)
+            self._ensure_text_bytes(conn)
             if self._default:
                 self._move_legacy_tables(conn)
             self._ensure_fts_layout(conn)
@@ -638,8 +1001,7 @@ class KnowledgeStore:
             self.fts_problem = None
             return len(rows)
         except sqlite3.Error:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
+            self._rollback_or_discard(conn)
             logger.warning(
                 "[KnowledgeStore] keyword index rebuild failed; the existing index is intact "
                 "and the rebuild will be retried", exc_info=True,
@@ -702,8 +1064,15 @@ class KnowledgeStore:
                 # The scope the owner chose for this library's crawls, which
                 # its refreshes keep ('' = Kazma's default).
                 ("crawl_scope", "TEXT NOT NULL DEFAULT ''"),
+                ("crawl_page_limit", "INTEGER"),
+                # The bytes of its searchable chunks (_TEXT_BYTES_TRIGGERS).
+                ("text_bytes", "INTEGER NOT NULL DEFAULT 0"),
+                # The part of a held-page check its refreshes have earned and
+                # not yet taken (under one: ``take_revisit_turns``).
+                ("revisit_credit", "REAL NOT NULL DEFAULT 0"),
             ),
         )
+        add_missing_columns(conn, "knowledge_removals_due", (("crawl_jobs", "TEXT"),))
         conn.execute("CREATE INDEX IF NOT EXISTS idx_kl_tenant ON knowledge_libraries(tenant_id)")
 
     @staticmethod
@@ -721,12 +1090,52 @@ class KnowledgeStore:
                 ("source_sha256", "TEXT"),
                 ("active", "INTEGER NOT NULL DEFAULT 1"),
                 ("tombstoned", "INTEGER NOT NULL DEFAULT 0"),
+                # When a crawl last asked the site for this web page (a
+                # refresh asks the least recently asked first,
+                # ``web_pages_due``); NULL: never since it was stored.
+                ("checked_at", "TEXT"),
+                # The document publication that wrote the row: a token of
+                # its own per publication (``publish_document_version``),
+                # so a publication's undo touches only what it wrote -- a
+                # newer publication of the same version has the same chunk
+                # ids and other rowids may be reused ('' for web pages).
+                ("publication", "TEXT NOT NULL DEFAULT ''"),
+                # The document's order (the same number the Documents store
+                # keeps, ``documents.repository.SEQUENCE_COLUMN``): the
+                # publication that wrote the row, or the unindex that took it
+                # out. A publication's random token names it; this says what
+                # came first (the ninth re-check).
+                ("index_sequence", "INTEGER NOT NULL DEFAULT 0"),
+                # The latest unindex of the document from the library known
+                # when the row was written or taken out: carried onto the
+                # rows of every later publication, so a write of the same
+                # version, which replaces the rows an unindex left, keeps
+                # the evidence of that withdrawal (the ninth re-check).
+                ("withdrawn_sequence", "INTEGER NOT NULL DEFAULT 0"),
             ),
         )
         conn.execute(
             """CREATE INDEX IF NOT EXISTS idx_kc_document
                ON knowledge_chunks(library_id, document_id, version_id, active)"""
         )
+
+    def _ensure_text_bytes(self, conn: sqlite3.Connection) -> None:
+        """Each library's text counted by the database (:data:`_TEXT_BYTES_TRIGGERS`);
+        a store opened for the first time with them counts every library
+        once, in the transaction that records it counted."""
+        conn.executescript(_TEXT_BYTES_TRIGGERS)
+        if self._meta(conn, _TEXT_BYTES_COUNTED) is not None:
+            return
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "UPDATE knowledge_libraries SET text_bytes = (SELECT COALESCE(SUM(LENGTH(CAST(c.content AS BLOB))), 0)"
+                " FROM knowledge_chunks c WHERE c.library_id = knowledge_libraries.id"
+                " AND c.active = 1 AND c.tombstoned = 0)")
+            self._set_meta(conn, _TEXT_BYTES_COUNTED, _now_iso())
+            conn.execute("COMMIT")
+        finally:
+            self._rollback_or_discard(conn)  # anything raised: nothing is counted, and the next open counts
 
     @staticmethod
     def _migrate_status_columns(conn: sqlite3.Connection) -> None:
@@ -840,7 +1249,7 @@ class KnowledgeStore:
         raises :class:`KnowledgeLibraryLimit` (KB-Q01), and one past its
         space's own limit, counted there too, :class:`KnowledgeSpaceLibraryLimit`
         (once Spaces is enforced; the soak S4-09)."""
-        now = _now_iso()
+        now = _made_iso()
         # Library IDs become ChromaDB collection names + URL path segments,
         # so they must be slugs (lowercase [a-z0-9_-]), marked with their
         # space for a space other than the owner's (Spaces S1-13).
@@ -853,6 +1262,10 @@ class KnowledgeStore:
         tenant_id = self._current_tenant()
         ceiling = library_ceiling()
         space_limit = self._space_library_limit(tenant_id)
+        # Before the row: a removal this thread holds open decided for
+        # another library (moved), or is removing now (refused, nothing
+        # made; recheck 3, K1/N1).
+        copies_written(lib_id)
         with self._lock:
             conn = self._get_conn()
             try:
@@ -871,8 +1284,7 @@ class KnowledgeStore:
                 )
                 conn.execute("COMMIT")
             except Exception:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK")
+                self._rollback_or_discard(conn)
                 raise
         logger.info("[KnowledgeStore] Created library %r tenant=%s", lib_id, tenant_id)
         return self.get_library(lib_id)  # type: ignore[return-value]
@@ -953,8 +1365,7 @@ class KnowledgeStore:
                 conn.execute("COMMIT")
                 return cur.rowcount > 0
             except Exception:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK")
+                self._rollback_or_discard(conn)
                 raise
 
     def library_exists(self, library_id: str) -> bool:
@@ -965,6 +1376,205 @@ class KnowledgeStore:
                 "SELECT 1 FROM knowledge_libraries WHERE id = ?", (library_id,)
             ).fetchone()
         return row is not None
+
+    @contextmanager
+    def hold_crawl_generation(self, library_id: str) -> Iterator[str | None]:
+        """Serialize a crawl claim with archive, deletion and recreation.
+
+        Only a local journal claim runs inside this SQLite write reservation.
+        No resolver, fetch, or callback into the library runs under the hold.
+        """
+        with self._lock:
+            conn = self._get_conn()
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                generation = self._active_generation(conn, library_id)
+                if generation:
+                    self._refuse_if_closed(conn, library_id, generation)
+                yield generation
+            finally:
+                self._rollback_or_discard(conn)
+
+    @staticmethod
+    def _active_generation(conn: sqlite3.Connection, library_id: str) -> str | None:
+        row = conn.execute(
+            "SELECT created_at FROM knowledge_libraries WHERE id = ? AND archived = 0", (library_id,)
+        ).fetchone()
+        return str(row[0]) if row else None
+
+    def active_crawl_generation(self, library_id: str) -> str | None:
+        with self._lock:
+            return self._active_generation(self._get_conn(), library_id)
+
+    def library_generation(self, library_id: str) -> str | None:
+        """Which library of this id exists now, whatever its tenant: when it
+        was made (its ``created_at``), or None when there is none. A library
+        deleted and made again under the same id is another generation, so a
+        page admitted for the old one is never published, embedded or kept
+        for the new one (:meth:`publish_page`, ``knowledge_ingest``)."""
+        with self._lock:
+            row = self._get_conn().execute(
+                "SELECT created_at FROM knowledge_libraries WHERE id = ?", (library_id,)
+            ).fetchone()
+        return str(row[0]) if row is not None else None
+
+    @contextmanager
+    def copies(self, library_id: str) -> Iterator[CopiesHeld]:
+        """Hold *library_id*'s copies lock (:func:`copies_lock`) and yield
+        the hold (:class:`CopiesHeld`): which library of this id exists now
+        (``generation``, :meth:`library_generation`; None: none). The one
+        rule for the copies outside knowledge.db, read at the moment each
+        acts: a writer writes only into the generation it was admitted for
+        (:meth:`writing_copies`); a remover removes a vector or a fetched
+        page only when the library existing now does not hold it, and a
+        whole collection or folder only when none exists -- and checks, as
+        one step with each removal, that what it decided by still stands
+        (:meth:`CopiesHeld.removing`): the lock is reentrant, and a writer
+        this thread reached inside the hold, or a library made again here,
+        moved it, or is refused while the removal runs."""
+        with copies_lock(library_id):
+            held = CopiesHeld(self, library_id, self.library_generation(library_id))
+            holds = _open_holds()
+            holds.append(held)
+            try:
+                yield held
+            finally:
+                holds.remove(held)
+
+    @contextmanager
+    def writing_copies(self, library_id: str, generation: str) -> Iterator[None]:
+        """Hold *library_id*'s copies lock while it is still the library
+        made at *generation*; raises :class:`KnowledgeLibraryGone` when it
+        was deleted (or deleted and made again) since -- nothing is
+        written then. Every hold of these copies this thread has open is
+        moved (:func:`copies_written`): a removal decided there never
+        removes what is written here, and one removing right now refuses
+        the write (:class:`CopiesBeingRemoved`)."""
+        with self.copies(library_id) as held:
+            if held.generation is None or held.generation != generation:
+                raise KnowledgeLibraryGone(
+                    f"knowledge library {library_id!r} was deleted while the page was stored")
+            copies_written(library_id)
+            yield
+
+    def holds_page(self, library_id: str, source_url: str) -> bool:
+        """Whether the library holds *source_url* as a searchable web page."""
+        with self._lock:
+            row = self._get_conn().execute(
+                """SELECT 1 FROM knowledge_chunks WHERE library_id = ? AND source_url = ?
+                     AND document_id IS NULL AND active = 1 AND tombstoned = 0 LIMIT 1""",
+                (library_id, source_url),
+            ).fetchone()
+        return row is not None
+
+    def held_chunk_ids(self, library_id: str, chunk_ids: list[str], *,
+                       generation: str | None = None, publication: str | None = None) -> set[str]:
+        """Which of *chunk_ids* the library holds as searchable chunks. With
+        *generation*: none unless the library of this id is still the one
+        made then (:meth:`library_generation`), read in one snapshot with
+        the chunks -- a publication's record asks it of the library it
+        published into (``documents.knowledge``). With *publication*: only
+        the chunks that publication wrote -- a record names the publication
+        current in the snapshot it is written by, never one replaced since
+        (the ninth re-check: a replay held back past an unindex and a newer
+        publication recorded the older token).
+
+        The snapshot is a read transaction opened here and ended with a
+        rollback, never a commit: a ``COMMIT`` that failed left it open, and
+        every later read on the shared connection reused it -- a document
+        unindexed by another connection stayed searchable here (the seventh
+        re-check, Part 1). A rollback that cannot be confirmed discards the
+        connection (:meth:`_rollback_or_discard`). A transaction a caller
+        has open is read inside and left as it is."""
+        held: set[str] = set()
+        with self._lock:
+            conn = self._get_conn()
+            snapshot = not conn.in_transaction
+            if snapshot:
+                conn.execute("BEGIN")  # one read: the library and every chunk
+            try:
+                try:
+                    self._still_generation(conn, library_id, generation)
+                except KnowledgeLibraryGone:
+                    return held  # deleted, or deleted and made again: holds none of them
+                of = "" if publication is None else " AND publication = ?"
+                for start in range(0, len(chunk_ids), 500):
+                    part = chunk_ids[start:start + 500]
+                    rows = conn.execute(
+                        f"""SELECT id FROM knowledge_chunks WHERE library_id = ? AND active = 1
+                              AND tombstoned = 0{of} AND id IN ({",".join("?" * len(part))})""",
+                        (library_id, *(() if publication is None else (publication,)), *part),
+                    ).fetchall()
+                    held.update(str(r[0]) for r in rows)
+            finally:
+                if snapshot:  # read only: ended without a commit that could fail and stay open
+                    self._rollback_or_discard(conn)
+        return held
+
+    # ── copies a delete still owes the removal of (REMOVAL_COPIES) ──────
+
+    def owe_removal(self, library_id: str, copy: str, generation: str, *,
+                    crawl_jobs: dict[str, float] | None = None) -> None:
+        """Record, before anything is removed, that *copy* of the library
+        made at *generation* must go. Kept until :meth:`removal_done` names
+        that generation. A removal already owed for the same generation
+        keeps when it started and its attempts; one of another generation
+        (the library made again and deleted again) replaces it -- the copy
+        is the same collection or folder -- and starts its own count."""
+        if copy not in REMOVAL_COPIES:
+            raise ValueError(f"unknown copy {copy!r}")
+        # The snapshot contains job ids and creation times only. A delayed
+        # delete cannot replace a newer generation's snapshot after id reuse.
+        snapshot = json.dumps(crawl_jobs) if crawl_jobs is not None else None
+        with self._lock:  # autocommit: the statement is its own transaction
+            # Every SET expression reads the row as it was before the update.
+            self._get_conn().execute(
+                """INSERT INTO knowledge_removals_due (library_id, copy, generation, since, crawl_jobs)
+                   SELECT ?, ?, ?, ?, ? WHERE ? IS NULL OR EXISTS (
+                       SELECT 1 FROM knowledge_libraries WHERE id = ? AND created_at = ?)
+                   ON CONFLICT(library_id, copy) DO UPDATE SET
+                     since = CASE WHEN generation = excluded.generation THEN since ELSE excluded.since END,
+                     attempts = CASE WHEN generation = excluded.generation THEN attempts ELSE 0 END,
+                     error = CASE WHEN generation = excluded.generation THEN error ELSE '' END,
+                     crawl_jobs = excluded.crawl_jobs, generation = excluded.generation""",
+                (library_id, copy, str(generation), _now_iso(), snapshot, snapshot, library_id, generation),
+            )
+
+    def removal_done(self, library_id: str, copy: str, generation: str) -> None:
+        """*copy* owed for the library made at *generation* is confirmed
+        gone. Only that removal is cleared: a newer delete's, recorded
+        meanwhile under the same id, stays owed."""
+        with self._lock:
+            self._get_conn().execute(
+                "DELETE FROM knowledge_removals_due WHERE library_id = ? AND copy = ? AND generation = ?",
+                (library_id, copy, str(generation)))
+
+    def removal_failed(self, library_id: str, copy: str, generation: str, error: str) -> int:
+        """Count a failed attempt to remove *copy* owed for *generation*;
+        returns the attempts so far (0 when that removal is no longer the
+        one owed)."""
+        with self._lock:
+            conn = self._get_conn()
+            conn.execute(
+                "UPDATE knowledge_removals_due SET attempts = attempts + 1, error = ? "
+                "WHERE library_id = ? AND copy = ? AND generation = ?",
+                (str(error)[:300], library_id, copy, str(generation)))
+            row = conn.execute(
+                "SELECT attempts FROM knowledge_removals_due WHERE library_id = ? AND copy = ? "
+                "AND generation = ?", (library_id, copy, str(generation))).fetchone()
+        return int(row[0]) if row is not None else 0
+
+    def removals_owed(self, library_id: str | None = None) -> list[dict[str, Any]]:
+        """The removals still owed (of one library, or of all), oldest first:
+        ``library_id``, ``copy``, ``generation``, ``since``, ``attempts`` and
+        the last ``error``."""
+        sql = ("SELECT library_id, copy, generation, since, attempts, error, crawl_jobs FROM knowledge_removals_due"
+               + (" WHERE library_id = ?" if library_id is not None else "") + " ORDER BY since, library_id, copy")
+        with self._lock:
+            rows = self._get_conn().execute(sql, (library_id,) if library_id is not None else ()).fetchall()
+        return [{"library_id": str(r[0]), "copy": str(r[1]), "generation": str(r[2]), "since": str(r[3]),
+                 "attempts": int(r[4]), "error": str(r[5] or ""),
+                 **({"crawl_jobs": json.loads(r[6])} if r[6] is not None else {})} for r in rows]
 
     def get_library(self, library_id: str) -> dict[str, Any] | None:
         """The library *library_id* names, or None when there is none the
@@ -1004,6 +1614,53 @@ class KnowledgeStore:
         with self._lock:  # autocommit: the statement is its own transaction
             self._get_conn().execute(
                 "UPDATE knowledge_libraries SET crawl_scope = ? WHERE id = ?", (scope, library_id))
+
+    def crawl_page_limit(self, library_id: str) -> int | None:
+        """NULL inherits the install limit. Zero records an admin's explicit No limit."""
+        lib = self.get_library(library_id)
+        if lib is None:
+            return None
+        library_id = lib["id"]
+        with self._lock:
+            row = self._get_conn().execute(
+                "SELECT crawl_page_limit FROM knowledge_libraries WHERE id = ?", (library_id,)
+            ).fetchone()
+            return row[0] if row is not None else None
+
+    def set_crawl_page_limit(self, library_id: str, limit: int) -> None:
+        """Keep the admitted choice for a later refresh of this library."""
+        lib = self.get_library(library_id)
+        if lib is None:
+            raise KeyError(library_id)
+        library_id = lib["id"]
+        with self._lock:
+            self._get_conn().execute(
+                "UPDATE knowledge_libraries SET crawl_page_limit = ? WHERE id = ?", (limit, library_id))
+
+    def take_revisit_turns(self, library_id: str, earned: float, *, most: int) -> int:
+        """How many held pages this refresh of *library_id* asks the site for
+        again: what it *earned* (a share of its page cap, which may be a
+        fraction) added to what earlier refreshes earned and did not take,
+        whole turns only, at most *most*. The fraction left is kept for the
+        next refresh, so a cap too small for one turn a refresh still gives
+        one every few refreshes. 0 for a library that is gone."""
+        with self._lock:
+            conn = self._get_conn()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute("SELECT revisit_credit FROM knowledge_libraries WHERE id = ?",
+                                   (library_id,)).fetchone()
+                if row is None:
+                    conn.execute("COMMIT")
+                    return 0
+                total = max(0.0, float(row[0] or 0.0)) + max(0.0, float(earned))
+                whole = int(total)
+                conn.execute("UPDATE knowledge_libraries SET revisit_credit = ? WHERE id = ?",
+                             (total - whole, library_id))
+                conn.execute("COMMIT")
+            finally:
+                self._rollback_or_discard(conn)
+        return max(0, min(whole, int(most)))
 
     def get_library_for_tenant(
         self, library_id: str, tenant_id: str
@@ -1054,12 +1711,11 @@ class KnowledgeStore:
                 )
                 conn.execute("COMMIT")
             except Exception:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK")
+                self._rollback_or_discard(conn)
                 raise
         return self.get_library(library_id)
 
-    def delete_library(self, library_id: str) -> bool:
+    def delete_library(self, library_id: str, generation: str | None = None) -> bool:
         """Delete a library and all its chunks, in bounded batches (KB-E06).
 
         Each batch deletes up to :data:`_DELETE_BATCH` chunks and their
@@ -1071,13 +1727,28 @@ class KnowledgeStore:
         process killed before the purge ends leaves it to the next open or
         maintenance pass (:meth:`finish_pending_purge`), and a delete that
         finds the chunks already gone still purges.
+
+        *generation* (:meth:`library_generation`), when given, is the library
+        the delete was asked for: every batch and the last transaction
+        check, inside it, that this is still the library of the id, and stop
+        when it is not. A delete delayed past another one, the library made
+        again meanwhile, removed the new library's row and every chunk by
+        its id (recheck 2, X1).
         Returns ``True`` if the library existed and was removed.
         """
+        deleted = False
         while True:
             with self._lock:
                 conn = self._get_conn()
                 try:
                     conn.execute("BEGIN IMMEDIATE")
+                    try:
+                        self._still_generation(conn, library_id, generation)
+                    except KnowledgeLibraryGone:
+                        self._rollback_or_discard(conn)
+                        logger.info("[KnowledgeStore] the library was deleted (or made again) by another "
+                                    "delete; this one stops")
+                        break
                     rows = conn.execute(
                         "SELECT rowid, id FROM knowledge_chunks WHERE library_id = ? LIMIT ?",
                         (library_id, _DELETE_BATCH),
@@ -1085,6 +1756,10 @@ class KnowledgeStore:
                     if not rows:
                         cur = conn.execute("DELETE FROM knowledge_libraries WHERE id = ?", (library_id,))
                         conn.execute("DELETE FROM knowledge_vector_status WHERE library_id = ?", (library_id,))
+                        # The closures to new documents go with the rows they
+                        # kept documents out of (closed_to_documents): a
+                        # process killed after this commit leaves none.
+                        conn.execute("DELETE FROM knowledge_library_closures WHERE library_id = ?", (library_id,))
                         conn.execute("COMMIT")
                         deleted = cur.rowcount > 0
                         break
@@ -1093,8 +1768,7 @@ class KnowledgeStore:
                     self._mark_purge_due(conn)
                     conn.execute("COMMIT")
                 except Exception:
-                    if conn.in_transaction:
-                        conn.execute("ROLLBACK")
+                    self._rollback_or_discard(conn)
                     raise
             _fault("delete_batch")
         _fault("library_row_deleted")
@@ -1177,8 +1851,7 @@ class KnowledgeStore:
                     worked = conn.total_changes - before >= 2
                     conn.execute("COMMIT")
                 except sqlite3.Error:
-                    if conn.in_transaction:
-                        conn.execute("ROLLBACK")
+                    self._rollback_or_discard(conn)
                     raise
             steps += 1
             _fault("purge_step")
@@ -1195,8 +1868,7 @@ class KnowledgeStore:
                     conn.execute("DELETE FROM knowledge_meta WHERE key = ? AND value = ?", (_PURGE_DUE_KEY, due))
                 conn.execute("COMMIT")
             finally:
-                if conn.in_transaction:  # anything raised: the rebuild and the mark stay as they were
-                    conn.execute("ROLLBACK")
+                self._rollback_or_discard(conn)  # anything raised: the rebuild and the mark stay as they were
         seconds = time.monotonic() - started
         rebuilt = outcome == "rebuilt"
         logger.info("[KnowledgeStore] keyword index merged in %d step(s)%s, %.2f s", steps,
@@ -1214,8 +1886,7 @@ class KnowledgeStore:
                 )
                 conn.execute("COMMIT")
             except Exception:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK")
+                self._rollback_or_discard(conn)
                 raise
 
     def list_auto_inject_libraries(self) -> list[dict[str, Any]]:
@@ -1288,25 +1959,50 @@ class KnowledgeStore:
 
     def web_page_urls(self, library_id: str, *, limit: int | None = None) -> list[str]:
         """The web pages a library holds (not Documents), in the order a
-        refresh revisits them: pages an earlier crawl found missing first
-        (they wait for their confirming visit), then the least recently
-        stored. A refresh revisits them, so a page the site removed is seen
-        even when it left the sitemap (``knowledge_ingest``)."""
+        refresh revisits them (:meth:`web_pages_due`)."""
+        urls = [page.url for page in self.web_pages_due(library_id)]
+        return urls if limit is None else urls[:max(0, int(limit))]
+
+    def web_pages_due(self, library_id: str, *, now: datetime | None = None) -> list[HeldPage]:
+        """The web pages a library holds (not Documents), the one a crawl
+        asked the site about least recently first -- never asked since it
+        was stored counts from its storing, a 404 a crawl recorded from that
+        answer -- so each refresh moves on to the pages it asked about least
+        recently. Ordered by storing time alone, every refresh asked for the
+        same oldest pages and a removed page past them was never asked
+        about; with the pages waiting to confirm a 404 always first, one
+        that kept failing took every turn. Each says whether it waits to be
+        confirmed gone, and whether a crawl now can (``due``: its first 404
+        is :data:`_GONE_CONFIRM_S` old)."""
+        cutoff = ((now or datetime.now(UTC)) - timedelta(seconds=_GONE_CONFIRM_S)).isoformat()
         with self._lock:
             conn = self._get_conn()
             rows = conn.execute(
-                """SELECT c.source_url, MIN(c.created_at) AS stored_at, g.gone_since
+                """SELECT c.source_url,
+                          MAX(MAX(COALESCE(c.checked_at, c.created_at)), COALESCE(g.last_seen, '')) AS asked_at,
+                          g.gone_since
                    FROM knowledge_chunks c
                    LEFT JOIN knowledge_pages_gone g
                      ON g.library_id = c.library_id AND g.source_url = c.source_url
                    WHERE c.library_id = ? AND c.document_id IS NULL AND c.source_url != ''
                      AND c.active = 1 AND c.tombstoned = 0
                    GROUP BY c.source_url
-                   ORDER BY (g.gone_since IS NULL), g.gone_since, stored_at, c.source_url""",
+                   ORDER BY asked_at, c.source_url""",
                 (library_id,),
             ).fetchall()
-        urls = [str(r[0]) for r in rows if _is_web_url(str(r[0]))]
-        return urls if limit is None else urls[:max(0, int(limit))]
+        return [HeldPage(str(r[0]), str(r[1]), r[2] is not None, r[2] is not None and str(r[2]) <= cutoff)
+                for r in rows if _is_web_url(str(r[0]))]
+
+    def mark_checked(self, library_id: str, source_url: str, *, now: datetime | None = None) -> None:
+        """Record that a crawl asked the site for this web page just now
+        (:meth:`web_pages_due`). Nothing when the library does not hold it."""
+        stamp = (now or datetime.now(UTC)).isoformat()
+        with self._lock:  # autocommit: the statement is its own transaction
+            self._get_conn().execute(
+                """UPDATE knowledge_chunks SET checked_at = ?
+                   WHERE library_id = ? AND source_url = ? AND document_id IS NULL""",
+                (stamp, library_id, source_url),
+            )
 
     def gone_record(self, library_id: str, source_url: str) -> dict[str, Any] | None:
         """What a crawl recorded of a page it found missing, or None."""
@@ -1319,8 +2015,21 @@ class KnowledgeStore:
         return None if row is None else {"gone_since": row[0], "last_seen": row[1],
                                          "last_http": int(row[2]), "sightings": int(row[3])}
 
+    @staticmethod
+    def _still_generation(conn: sqlite3.Connection, library_id: str, generation: str | None) -> None:
+        """Inside the caller's transaction: raise :class:`KnowledgeLibraryGone`
+        when *generation* is given and the library of this id is no longer
+        the one made then (deleted, or deleted and made again). A late
+        cleanup -- a page an add or a crawl takes out -- never touches the
+        library made again under the same id."""
+        if generation is None:
+            return
+        row = conn.execute("SELECT created_at FROM knowledge_libraries WHERE id = ?", (library_id,)).fetchone()
+        if row is None or str(row[0]) != generation:
+            raise KnowledgeLibraryGone(f"knowledge library {library_id!r} was deleted since the work began")
+
     def page_gone(self, library_id: str, source_url: str, http_status: int | None, *,
-                  now: datetime | None = None) -> dict[str, Any]:
+                  now: datetime | None = None, generation: str | None = None) -> dict[str, Any]:
         """A crawl found a page missing (HTTP 404 or 410): record it, or take
         it out of the library, in ONE transaction.
 
@@ -1333,6 +2042,9 @@ class KnowledgeStore:
         leave the table and the keyword index like a replaced page's (their
         words stay in older index segments, unsearchable, until FTS5's own
         merges); the caller drops their vectors (``KnowledgeIndex``).
+        *generation*, when given, is the library the crawl was for: one
+        deleted since raises :class:`KnowledgeLibraryGone` and nothing is
+        touched (:meth:`_still_generation`).
         """
         now = now or datetime.now(UTC)
         stamp = now.isoformat()
@@ -1342,6 +2054,7 @@ class KnowledgeStore:
             try:
                 _fault("gone_begin")
                 conn.execute("BEGIN IMMEDIATE")
+                self._still_generation(conn, library_id, generation)
                 held = conn.execute(
                     """SELECT rowid, id FROM knowledge_chunks
                        WHERE library_id = ? AND source_url = ? AND document_id IS NULL""",
@@ -1371,27 +2084,81 @@ class KnowledgeStore:
                     )
                     conn.execute("COMMIT")
                     return {"outcome": "pending", "retired_ids": []}
-                self._fts_delete(conn, [(r[0], r[1]) for r in held])
-                _fault("gone_fts_deleted")
-                conn.executemany("DELETE FROM knowledge_chunks WHERE rowid = ?", [(r[0],) for r in held])
-                conn.execute("DELETE FROM knowledge_pages_gone WHERE library_id = ? AND source_url = ?",
-                             (library_id, source_url))
-                conn.execute(
-                    "UPDATE knowledge_libraries SET chunk_count = "
-                    "(SELECT COUNT(*) FROM knowledge_chunks WHERE library_id = ? AND active = 1 "
-                    "AND tombstoned = 0), updated_at = ? WHERE id = ?",
-                    (library_id, stamp, library_id),
-                )
-                _fault("gone_rows_deleted")
+                self._take_out_locked(conn, library_id, source_url, held, stamp)
                 conn.execute("COMMIT")
             finally:
                 # Whatever ended the transaction early (a fault, a refusal,
                 # a cancellation) leaves nothing half done.
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK")
+                self._rollback_or_discard(conn)
         logger.info("[KnowledgeStore] took %d chunk(s) of %s out of library %s: the site no longer has it "
                     "(HTTP %s)", len(held), source_url[:120], library_id, status or "?")
         return {"outcome": "removed", "retired_ids": [str(r[1]) for r in held]}
+
+    def _take_out_locked(self, conn: sqlite3.Connection, library_id: str, source_url: str,
+                         held: list[Any], stamp: str) -> None:
+        """Inside the caller's transaction: a web page's chunks leave the
+        table and the keyword index, its missing-page record goes, and the
+        library's count follows."""
+        self._fts_delete(conn, [(r[0], r[1]) for r in held])
+        _fault("gone_fts_deleted")
+        conn.executemany("DELETE FROM knowledge_chunks WHERE rowid = ?", [(r[0],) for r in held])
+        conn.execute("DELETE FROM knowledge_pages_gone WHERE library_id = ? AND source_url = ?",
+                     (library_id, source_url))
+        conn.execute(
+            "UPDATE knowledge_libraries SET chunk_count = "
+            "(SELECT COUNT(*) FROM knowledge_chunks WHERE library_id = ? AND active = 1 "
+            "AND tombstoned = 0), updated_at = ? WHERE id = ?",
+            (library_id, stamp, library_id),
+        )
+        _fault("gone_rows_deleted")
+
+    def retire_page(self, library_id: str, source_url: str, *, keeper: str, now: datetime | None = None,
+                    generation: str | None = None) -> dict[str, Any]:
+        """A web page whose text the library now holds under another address
+        (it redirects there, or the site gave it that page's text) leaves
+        the library, in ONE transaction, as a removed page does
+        (:meth:`page_gone`): its old text must not stay searchable beside
+        the page that replaced it. Never a Document's chunks.
+
+        Returns ``{"outcome": "retired" | "not_held" | "keeper_missing",
+        "retired_ids": [...]}``; the caller drops the vectors
+        (``KnowledgeIndex.retire_page``). *keeper* is the address that holds
+        the text now: checked in the same transaction, and when the library
+        does not hold it as a searchable page the old one stays
+        (``keeper_missing``) -- the text is never left with no page. With
+        *generation* (the library the page was stored into), one deleted
+        since raises :class:`KnowledgeLibraryGone` and nothing is taken out:
+        an add whose library was deleted and made again while it stored
+        took the new library's own page at that address."""
+        stamp = (now or datetime.now(UTC)).isoformat()
+        with self._lock:
+            conn = self._get_conn()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                self._still_generation(conn, library_id, generation)
+                kept = conn.execute(
+                    """SELECT 1 FROM knowledge_chunks WHERE library_id = ? AND source_url = ?
+                         AND document_id IS NULL AND active = 1 AND tombstoned = 0 LIMIT 1""",
+                    (library_id, keeper),
+                ).fetchone()
+                if kept is None or keeper == source_url:
+                    conn.execute("COMMIT")
+                    return {"outcome": "keeper_missing", "retired_ids": []}
+                held = conn.execute(
+                    """SELECT rowid, id FROM knowledge_chunks
+                       WHERE library_id = ? AND source_url = ? AND document_id IS NULL""",
+                    (library_id, source_url),
+                ).fetchall()
+                if not held:
+                    conn.execute("COMMIT")
+                    return {"outcome": "not_held", "retired_ids": []}
+                self._take_out_locked(conn, library_id, source_url, held, stamp)
+                conn.execute("COMMIT")
+            finally:
+                self._rollback_or_discard(conn)
+        logger.info("[KnowledgeStore] took %d chunk(s) of %s out of library %s: its text is held under "
+                    "another address now", len(held), source_url[:120], library_id)
+        return {"outcome": "retired", "retired_ids": [str(r[1]) for r in held]}
 
     def list_source_content_hashes(
         self, library_id: str, source_url: str
@@ -1415,19 +2182,150 @@ class KnowledgeStore:
             for r in rows
         ]
 
-    def library_document_ids(self, library_id: str) -> list[tuple[str, str]]:
+    @contextmanager
+    def closed_to_documents(self, library_id: str, generation: str) -> Iterator[None]:
+        """Close the library made at *generation* to new documents for the
+        block: a delete takes this before it reads the documents it tells
+        the Documents platform about (:meth:`library_document_ids`), so each
+        document publication either committed before and is in what it
+        reads, or comes after and is refused (:class:`KnowledgeLibraryClosing`,
+        nothing written; :meth:`publish_document_version`). A document
+        published between the read and the rows' removal had its chunks
+        removed with the library and its Documents record left behind --
+        listed in a library that no longer exists, its own delete refused,
+        put back by the restore reconcile into a library made again under
+        the id.
+
+        The closure is a row of the database (``knowledge_library_closures``:
+        the library, its generation and the process holding it), written in
+        a ``BEGIN IMMEDIATE`` transaction that checks the generation, so no
+        publication of any process is between the check and the closure;
+        raises :class:`KnowledgeLibraryGone` (nothing closed) when it is no
+        longer that library. Every process's publication reads the row
+        inside its own write transaction (the fifth re-check: a closure kept
+        in the deleting process let another process's publication through).
+        The row goes when the block ends, or with the library's rows in the
+        delete's last transaction (:meth:`delete_library`); one left by a
+        process that died, or by a removal that failed, is cleared once its
+        holder is provably gone (:func:`_closure_left_behind`: at the next
+        open, and by the next publication into the library)."""
+        from kazma_core.documents.admission import current_owner
+
+        token = uuid.uuid4().hex
+        holder = current_owner()  # read before the write lock: it may mint the install id
+        with _CLOSURES_LOCK:
+            _CLOSURES_HELD.add(token)  # before the row: never found unheld while this delete runs
+        closed = False
+        try:
+            with self._lock:
+                conn = self._get_conn()
+                conn.execute("BEGIN IMMEDIATE")  # after every publication in flight, before any to come
+                try:
+                    self._still_generation(conn, library_id, generation)
+                    conn.execute(
+                        """INSERT INTO knowledge_library_closures (token, library_id, generation, holder, since)
+                           VALUES (?, ?, ?, ?, ?)""",
+                        (token, library_id, str(generation), holder, _now_iso()))
+                    conn.execute("COMMIT")
+                    closed = True
+                finally:
+                    self._rollback_or_discard(conn)  # refused or failed: nothing closed
+        finally:
+            if not closed:
+                with _CLOSURES_LOCK:
+                    _CLOSURES_HELD.discard(token)
+        try:
+            yield
+        finally:
+            self._open_to_documents(token)
+
+    def _open_to_documents(self, token: str) -> None:
+        """End one closure: its row first, then the hold. A removal that
+        fails leaves a row this process no longer holds, which the next
+        publication into the library or the next open clears."""
+        try:
+            with self._lock:
+                self._get_conn().execute("DELETE FROM knowledge_library_closures WHERE token = ?", (token,))
+        except sqlite3.Error:
+            logger.warning("[KnowledgeStore] a library delete's closure to new documents could not be removed; "
+                           "the next document published into the library clears it", exc_info=True)
+        finally:
+            with _CLOSURES_LOCK:
+                _CLOSURES_HELD.discard(token)
+
+    def _refuse_if_closed(self, conn: sqlite3.Connection, library_id: str, generation: str) -> None:
+        """Inside the caller's write transaction: raise
+        :class:`KnowledgeLibraryClosing` while a delete of the library made
+        at *generation* holds it closed to new documents
+        (:meth:`closed_to_documents`). Closures whose delete is provably
+        over (:func:`_closure_left_behind`) are removed in that transaction
+        instead, so a delete whose process died does not keep the library
+        closed until the next open."""
+        rows = conn.execute(
+            "SELECT token, holder FROM knowledge_library_closures WHERE library_id = ? AND generation = ?",
+            (library_id, generation)).fetchall()
+        if not rows:
+            return
+        left = [str(r[0]) for r in rows if _closure_left_behind(str(r[0]), str(r[1]))]
+        if len(left) < len(rows):
+            raise KnowledgeLibraryClosing(f"knowledge library {library_id!r} is being deleted")
+        conn.executemany("DELETE FROM knowledge_library_closures WHERE token = ?", [(t,) for t in left])
+        logger.warning("[KnowledgeStore] library %r was closed to new documents by %d delete(s) that ended "
+                       "without opening it again; it is open again", library_id, len(left))
+
+    def clear_closures_left_behind(self) -> int:
+        """Remove every closure to new documents whose delete is provably
+        over (:func:`_closure_left_behind`); run at every open. Returns how
+        many were removed. A closure whose holder may still be running stays."""
+        with self._lock:
+            rows = self._get_conn().execute("SELECT token, holder FROM knowledge_library_closures").fetchall()
+        left = [str(r[0]) for r in rows if _closure_left_behind(str(r[0]), str(r[1]))]
+        if left:
+            # A token is one closure and its holder never comes back, so the
+            # removal needs no transaction with the check.
+            with self._lock:
+                self._get_conn().executemany(
+                    "DELETE FROM knowledge_library_closures WHERE token = ?", [(t,) for t in left])
+            logger.warning("[KnowledgeStore] %d closure(s) to new documents left by a library delete that "
+                           "stopped were removed; those libraries take documents again", len(left))
+        return len(left)
+
+    def library_closures(self, library_id: str | None = None) -> list[dict[str, str]]:
+        """The closures to new documents in the database (of one library, or
+        of all), oldest first: ``library_id``, ``generation``, ``holder``
+        and ``since``."""
+        sql = ("SELECT library_id, generation, holder, since FROM knowledge_library_closures"
+               + (" WHERE library_id = ?" if library_id is not None else "") + " ORDER BY since, token")
+        with self._lock:
+            rows = self._get_conn().execute(sql, (library_id,) if library_id is not None else ()).fetchall()
+        return [{"library_id": str(r[0]), "generation": str(r[1]), "holder": str(r[2]), "since": str(r[3])}
+                for r in rows]
+
+    def library_document_ids(self, library_id: str, *, generation: str | None = None,
+                             taken_out: bool = False) -> list[tuple[str, str]]:
         """``(tenant, document)`` for every document with searchable chunks in
         the library: what the Documents platform is told when the library
-        is deleted (KB-E08)."""
+        is deleted (KB-E08). With *taken_out*, every document the library
+        holds a row of, searchable or taken out (tombstones): a library
+        that holds none never had a document recorded in it. *generation*,
+        when given, is the library the delete read: read in one transaction
+        with the documents, a library made again since raises
+        :class:`KnowledgeLibraryGone` (recheck 3, X1)."""
+        searchable = "" if taken_out else " AND c.active = 1 AND c.tombstoned = 0"
         with self._lock:
-            rows = self._get_conn().execute(
-                """SELECT DISTINCT l.tenant_id, c.document_id
-                   FROM knowledge_chunks c JOIN knowledge_libraries l ON l.id = c.library_id
-                   WHERE c.library_id = ? AND c.document_id IS NOT NULL
-                     AND c.active = 1 AND c.tombstoned = 0
-                   ORDER BY c.document_id""",
-                (library_id,),
-            ).fetchall()
+            conn = self._get_conn()
+            conn.execute("BEGIN")  # one read: the generation and the documents together
+            try:
+                self._still_generation(conn, library_id, generation)
+                rows = conn.execute(
+                    f"""SELECT DISTINCT l.tenant_id, c.document_id
+                       FROM knowledge_chunks c JOIN knowledge_libraries l ON l.id = c.library_id
+                       WHERE c.library_id = ? AND c.document_id IS NOT NULL{searchable}
+                       ORDER BY c.document_id""",
+                    (library_id,),
+                ).fetchall()
+            finally:
+                self._rollback_or_discard(conn)  # read only: nothing to keep
         return [(str(r[0]), str(r[1])) for r in rows]
 
     # ------------------------------------------------------------------
@@ -1441,6 +2339,7 @@ class KnowledgeStore:
         chunks: list[dict[str, Any]],
         *,
         force: bool = False,
+        generation: str | None = None,
     ) -> dict[str, Any]:
         """Activate one web page's chunks in ONE transaction (KB-E02).
 
@@ -1459,9 +2358,14 @@ class KnowledgeStore:
         two chunks. A page whose stored ``(id, content_hash)`` sequence
         equals the new one is ``unchanged`` and nothing is written.
 
+        *generation* (:meth:`library_generation`) is the library the page
+        was admitted for: one deleted since and made again under the same id
+        refuses it, as a deleted one does.
+
         Returns ``{"outcome": "unchanged" | "published", "new_ids": [...],
-        "retired_ids": [...]}``. Raises :class:`KnowledgeLibraryGone` when
-        the library no longer exists, :class:`KnowledgeUrlRefused` for a
+        "retired_ids": [...], "generation": ...}``. Raises
+        :class:`KnowledgeLibraryGone` when the library no longer exists (or
+        is another generation), :class:`KnowledgeUrlRefused` for a
         source that is not http(s), :class:`KnowledgeStorageFull` when the
         store is at its quota, and any SQLite error as it is.
         """
@@ -1492,10 +2396,14 @@ class KnowledgeStore:
             try:
                 _fault("begin")
                 conn.execute("BEGIN IMMEDIATE")
-                held = conn.execute("SELECT tenant_id FROM knowledge_libraries WHERE id = ?",
+                held = conn.execute("SELECT tenant_id, created_at FROM knowledge_libraries WHERE id = ?",
                                     (library_id,)).fetchone()
                 if held is None:
                     raise KnowledgeLibraryGone(f"knowledge library {library_id!r} no longer exists")
+                if generation is not None and str(held[1]) != generation:
+                    raise KnowledgeLibraryGone(
+                        f"knowledge library {library_id!r} was deleted and made again since the page was added")
+                made = str(held[1])
                 if writer is not None and (str(held[0] or "") or "default") != writer:
                     # The last line (Spaces S1-13): a page is written only
                     # into a library of the space the work is bound to,
@@ -1514,14 +2422,20 @@ class KnowledgeStore:
                              (library_id, url))
                 if not force and [(r[1], r[2]) for r in existing] == wanted:
                     conn.execute("COMMIT")
-                    return {"outcome": "unchanged", "new_ids": [w[0] for w in wanted], "retired_ids": []}
-                self._fts_delete(conn, [(r[0], r[1]) for r in existing])
-                _fault("fts_deleted")
+                    return {"outcome": "unchanged", "new_ids": [w[0] for w in wanted], "retired_ids": [],
+                            "generation": made}
+                # Every chunk-table statement before the keyword index's
+                # (_TEXT_BYTES_TRIGGERS): the old rows go, the new ones
+                # go in, then their keyword rows.
                 conn.executemany("DELETE FROM knowledge_chunks WHERE rowid = ?", [(r[0],) for r in existing])
                 _fault("rows_deleted")
+                rowids = []
                 for n, item in enumerate(prepared):
-                    rowid = self._insert_chunk_row(conn, item, library_id, url, now)
+                    rowids.append(self._insert_chunk_row(conn, item, library_id, url, now))
                     _fault(f"row_inserted:{n}")
+                self._fts_delete(conn, [(r[0], r[1]) for r in existing])
+                _fault("fts_deleted")
+                for n, (rowid, item) in enumerate(zip(rowids, prepared)):
                     self._fts_insert(conn, rowid, item["content"], library_id, url, item["id"])
                     _fault(f"fts_inserted:{n}")
                 conn.execute(
@@ -1533,21 +2447,19 @@ class KnowledgeStore:
                 _fault("count_updated")
                 conn.execute("COMMIT")
             except sqlite3.OperationalError as exc:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK")
+                self._rollback_or_discard(conn)
                 if "full" in str(exc).lower():
                     raise KnowledgeStorageFull(
                         "The Knowledge database is at its quota; delete libraries to make room."
                     ) from exc
                 raise
             except BaseException:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK")
+                self._rollback_or_discard(conn)
                 raise
         new_ids = [w[0] for w in wanted]
         retired = [str(r[1]) for r in existing if str(r[1]) not in set(new_ids)]
         return {"outcome": "published", "new_ids": new_ids, "retired_ids": retired,
-                "chunks": prepared}
+                "chunks": prepared, "generation": made}
 
     @staticmethod
     def _insert_chunk_row(conn: sqlite3.Connection, item: dict[str, Any], library_id: str,
@@ -1559,8 +2471,8 @@ class KnowledgeStore:
                (id, library_id, source_url, document_title, section_header,
                 chunk_index, content_hash, has_code, char_count, content,
                 metadata_json, document_id, version_id, source_sha256,
-                active, tombstoned, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?)""",
+                active, tombstoned, created_at, publication, index_sequence, withdrawn_sequence)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?)""",
             (
                 item["id"],
                 library_id,
@@ -1578,6 +2490,9 @@ class KnowledgeStore:
                 item.get("version_id"),
                 item.get("source_sha256") or metadata.get("source_sha256"),
                 now,
+                str(item.get("publication") or ""),
+                int(item.get("index_sequence") or 0),
+                int(item.get("withdrawn_sequence") or 0),
             ),
         )
         return int(cur.lastrowid)
@@ -1591,12 +2506,49 @@ class KnowledgeStore:
         version_id: str,
         source_sha256: str,
         chunks: list[dict[str, Any]],
+        admit: bool = True,
+        sequence: int = 0,
+        minimum_sequence: int = 0,
+        restore_publication: str = "",
+        generation: str | None = None,
+        space_share: int | None | EllipsisType = ...,
     ) -> dict[str, Any]:
         """Atomically activate one immutable document version in a library.
 
         New rows and their FTS copies are built in the same SQLite transaction
         that deactivates the prior version. A failed write therefore leaves the
         prior searchable version untouched.
+
+        A version the library does not hold yet is new text: it is admitted
+        as a page or a crawl is (:meth:`admit_new_text`, for the document's
+        space), and refused with :class:`KnowledgeStorageFull` /
+        :class:`KnowledgeSpaceFull` before anything is written. Documents
+        checked only their own blob quota, so a space at its Knowledge limit
+        kept adding passages. A replay of the version held is never asked;
+        nor is *admit* False, which adds nothing.
+        A library a delete has closed to new documents refuses every one
+        (:class:`KnowledgeLibraryClosing`, :meth:`closed_to_documents`).
+
+        Every row written carries the publication's own token (returned as
+        ``publication``): its undo (:meth:`withdraw_document_publication`)
+        touches the document only while every searchable row is that
+        publication's. A replay of the version held writes nothing and
+        returns the token the library holds it under, so the Documents
+        record names the rows the library has.
+
+        *sequence* is the publication's place in the document's order (the
+        Documents store gives it out, under the document's hold), written on
+        every row with the latest withdrawal the library knew of
+        (``withdrawn_sequence``); returned as ``sequence`` -- for a replay,
+        the order of the publication held. Identical text below the Documents
+        record's *minimum_sequence* must be rewritten too. An exact repair
+        can supply the recorded token as *restore_publication*. Otherwise
+        a physical rewrite gets its own token. *generation*, when given, is the
+        library the caller decided for: one deleted or made again since is
+        refused inside the transaction (:class:`KnowledgeLibraryGone`,
+        nothing written). *space_share*, when given, is the space's limit
+        the caller read (:meth:`space_share`) before a hold of its own: no
+        other store is read while one is held.
         """
         tenant = str(tenant_id).strip()
         document = str(document_id).strip()
@@ -1604,6 +2556,77 @@ class KnowledgeStore:
         digest = str(source_sha256).strip()
         if not all((tenant, library_id, document, version, digest)):
             raise ValueError("tenant, library, document, version, and source hash are required")
+        ordered = self._document_chunks_in_scope(chunks, library_id, document, version)
+        wanted = [(str(item["id"]), str(item["content_hash"])) for item in ordered]
+        if not admit:
+            share = None
+        elif space_share is ...:
+            share = self._space_share(tenant)  # a setting: read before the store lock
+        else:
+            share = space_share
+        now = _now_iso()
+        token = restore_publication or uuid.uuid4().hex
+        with self._lock:
+            conn = self._get_conn()
+            conn.execute("BEGIN IMMEDIATE")  # one that fails began nothing of this method's to end
+            try:
+                library = conn.execute(
+                    "SELECT created_at FROM knowledge_libraries WHERE id = ? AND tenant_id = ?",
+                    (library_id, tenant),
+                ).fetchone()
+                if library is None:
+                    raise KnowledgeLibraryNotInTenant("knowledge library is unavailable in this tenant")
+                made = str(library[0])
+                self._still_generation(conn, library_id, generation)
+                self._refuse_if_closed(conn, library_id, made)
+                existing = conn.execute(
+                    """SELECT id, content_hash, publication, index_sequence FROM knowledge_chunks
+                       WHERE library_id = ? AND document_id = ? AND version_id = ?
+                         AND active = 1 AND tombstoned = 0
+                       ORDER BY chunk_index""",
+                    (library_id, document, version),
+                ).fetchall()
+                present = [(row["id"], row["content_hash"]) for row in existing]
+                held = {(str(row["publication"] or ""), int(row["index_sequence"] or 0)) for row in existing}
+                if present == wanted and len(held) == 1 and next(iter(held))[1] >= minimum_sequence:
+                    # A replay: the version held under one publication. Rows of
+                    # several (no record could name them all) are written anew.
+                    conn.execute("COMMIT")
+                    named = held.pop()
+                    return {
+                        "published": False,
+                        "new_ids": [item[0] for item in wanted],
+                        "retired_ids": [],
+                        "generation": made,
+                        # The publication the library holds the version under:
+                        # what its record names (one, or none known), and its order.
+                        "publication": named[0],
+                        "sequence": named[1],
+                    }
+                if admit:
+                    # New text, admitted by what is committed now: no
+                    # publication can land between the measure and this one.
+                    self._refuse_new_text(conn, tenant, share)
+                retired_ids = self._write_document_version_locked(
+                    conn, tenant, library_id, document, version, digest, ordered, now, token,
+                    sequence=int(sequence))
+                conn.execute("COMMIT")
+            finally:
+                self._rollback_or_discard(conn)  # anything raised: nothing of it was written
+        return {
+            "published": True,
+            "new_ids": [str(item["id"]) for item in ordered],
+            "retired_ids": retired_ids,
+            "generation": made,
+            "publication": token,
+            "sequence": int(sequence),
+        }
+
+    @staticmethod
+    def _document_chunks_in_scope(chunks: list[dict[str, Any]], library_id: str, document: str,
+                                  version: str) -> list[dict[str, Any]]:
+        """*chunks* in order, each checked to be of this library, document
+        and version (its ``document://`` address too); raises ValueError."""
         source_url = f"document://{document}/{version}"
         ordered = sorted(chunks, key=lambda item: int(item["chunk_index"]))
         if not ordered:
@@ -1618,131 +2641,295 @@ class KnowledgeStore:
                 or item.get("version_id") != version
             ):
                 raise ValueError("document chunk scope does not match publication scope")
+        return ordered
 
-        now = _now_iso()
+    def _write_document_version_locked(self, conn: sqlite3.Connection, tenant: str, library_id: str,
+                                       document: str, version: str, digest: str,
+                                       ordered: list[dict[str, Any]], now: str, token: str,
+                                       clear: list[tuple[int, str]] = (), *, sequence: int = 0) -> list[str]:
+        """Inside the caller's write transaction: *ordered* (one version of
+        the document) becomes what the library holds searchable for the
+        document, its rows written with the publication token *token* and
+        its order *sequence*; the rows that were searchable are deactivated,
+        and the rows of *clear* (``(rowid, publication)``) lose their text as
+        an unindex's do. The latest withdrawal any row of the document held
+        is carried onto the new rows (``withdrawn_sequence``): the rows of
+        the same version an unindex left are replaced here, never the
+        evidence that it ran. Returns the ids that were searchable."""
+        source_url = f"document://{document}/{version}"
+        withdrawn = int(conn.execute(
+            "SELECT COALESCE(MAX(withdrawn_sequence), 0) FROM knowledge_chunks WHERE library_id = ? AND document_id = ?",
+            (library_id, document),
+        ).fetchone()[0] or 0)
+        retired = conn.execute(
+            """SELECT rowid, id FROM knowledge_chunks
+               WHERE library_id = ? AND document_id = ?
+                 AND active = 1 AND tombstoned = 0""",
+            (library_id, document),
+        ).fetchall()
+        stale = conn.execute(
+            """SELECT rowid, id FROM knowledge_chunks
+               WHERE library_id = ? AND document_id = ? AND version_id = ?""",
+            (library_id, document, version),
+        ).fetchall()
+        # Every chunk-table statement before the keyword index's
+        # (_TEXT_BYTES_TRIGGERS).
+        conn.execute(
+            """UPDATE knowledge_chunks SET active = 0
+               WHERE library_id = ? AND document_id = ? AND active = 1""",
+            (library_id, document),
+        )
+        conn.execute(
+            """DELETE FROM knowledge_chunks
+               WHERE library_id = ? AND document_id = ? AND version_id = ?""",
+            (library_id, document, version),
+        )
+        rowids = [
+            self._insert_chunk_row(conn, {**item, "document_id": document, "version_id": version,
+                                          "source_sha256": digest, "publication": token,
+                                          "index_sequence": int(sequence), "withdrawn_sequence": withdrawn},
+                                   library_id, source_url, now)
+            for item in ordered
+        ]
+        if clear:
+            # By rowid AND token: a rowid the inserts above reused is theirs.
+            conn.executemany(f"{_TAKE_OUT_SQL} WHERE rowid = ? AND publication = ?", list(clear))
+            self._mark_purge_due(conn)
+        self._fts_delete(conn, [(row[0], row[1]) for row in retired])
+        self._fts_delete(conn, [(row[0], row[1]) for row in stale])
+        for rowid, item in zip(rowids, ordered):
+            self._fts_insert(conn, rowid, str(item["content"]), library_id, source_url,
+                             str(item["id"]))
+        self._count_chunks_locked(conn, library_id, tenant, now)
+        return [str(row["id"]) for row in retired]
+
+    @staticmethod
+    def _count_chunks_locked(conn: sqlite3.Connection, library_id: str, tenant: str, now: str) -> None:
+        """Inside the caller's transaction: the library's searchable count."""
+        count_row = conn.execute(
+            """SELECT COUNT(*) AS c FROM knowledge_chunks
+               WHERE library_id = ? AND active = 1 AND tombstoned = 0""",
+            (library_id,),
+        ).fetchone()
+        conn.execute(
+            """UPDATE knowledge_libraries
+               SET chunk_count = ?, updated_at = ? WHERE id = ? AND tenant_id = ?""",
+            (int(count_row["c"]), now, library_id, tenant),
+        )
+
+    def document_state(self, *, tenant_id: str, library_id: str, document_id: str) -> DocumentHeld:
+        """What the library holds for one document, read in ONE snapshot
+        (:class:`DocumentHeld`): which library of the id exists in the
+        document's tenant (``generation``; None: none), the searchable rows
+        (ids, versions, publications and their order), the latest unindex
+        known (``withdrawn``), the tombstones' ``(version, publication)``
+        and the highest order across this tenant's libraries for the
+        document (``top``). Read inside the
+        document's hold by every decision that changes either store
+        (``documents.knowledge``, the index reconcile): a decision is made
+        on what holds now, never on a read taken before it (the ninth
+        re-check). Ended with a rollback, as :meth:`held_chunk_ids` is."""
+        tenant = str(tenant_id).strip()
+        document = str(document_id).strip()
         with self._lock:
             conn = self._get_conn()
+            snapshot = not conn.in_transaction
+            if snapshot:
+                conn.execute("BEGIN")  # one read: the library and every row of the document
             try:
-                conn.execute("BEGIN IMMEDIATE")
                 library = conn.execute(
-                    "SELECT 1 FROM knowledge_libraries WHERE id = ? AND tenant_id = ?",
+                    "SELECT created_at FROM knowledge_libraries WHERE id = ? AND tenant_id = ?",
                     (library_id, tenant),
                 ).fetchone()
-                if library is None:
-                    raise PermissionError("knowledge library is unavailable in this tenant")
-                existing = conn.execute(
-                    """SELECT id, content_hash FROM knowledge_chunks
-                       WHERE library_id = ? AND document_id = ? AND version_id = ?
-                         AND active = 1 AND tombstoned = 0
-                       ORDER BY chunk_index""",
-                    (library_id, document, version),
-                ).fetchall()
-                wanted = [(str(item["id"]), str(item["content_hash"])) for item in ordered]
-                present = [(row["id"], row["content_hash"]) for row in existing]
-                if present == wanted:
-                    conn.execute("COMMIT")
-                    return {
-                        "published": False,
-                        "new_ids": [item[0] for item in wanted],
-                        "retired_ids": [],
-                    }
-
-                retired = conn.execute(
-                    """SELECT rowid, id FROM knowledge_chunks
-                       WHERE library_id = ? AND document_id = ?
-                         AND active = 1 AND tombstoned = 0""",
+                # Only allocation is document-wide. Restore decisions use
+                # this library's own publications and withdrawals below.
+                top = conn.execute(
+                    """SELECT MAX(MAX(index_sequence, withdrawn_sequence))
+                       FROM knowledge_chunks WHERE document_id = ? AND library_id IN
+                       (SELECT id FROM knowledge_libraries WHERE tenant_id = ?)""",
+                    (document, tenant),
+                ).fetchone()[0]
+                rows = conn.execute(
+                    """SELECT id, version_id, publication, index_sequence, withdrawn_sequence,
+                              active = 1 AND tombstoned = 0, tombstoned
+                       FROM knowledge_chunks WHERE library_id = ? AND document_id = ?""",
                     (library_id, document),
                 ).fetchall()
-                retired_ids = [row["id"] for row in retired]
-                self._fts_delete(conn, [(row[0], row[1]) for row in retired])
-                conn.execute(
-                    """UPDATE knowledge_chunks SET active = 0
-                       WHERE library_id = ? AND document_id = ? AND active = 1""",
-                    (library_id, document),
-                )
-                stale = conn.execute(
-                    """SELECT rowid, id FROM knowledge_chunks
-                       WHERE library_id = ? AND document_id = ? AND version_id = ?""",
-                    (library_id, document, version),
-                ).fetchall()
-                self._fts_delete(conn, [(row[0], row[1]) for row in stale])
-                conn.execute(
-                    """DELETE FROM knowledge_chunks
-                       WHERE library_id = ? AND document_id = ? AND version_id = ?""",
-                    (library_id, document, version),
-                )
+            finally:
+                if snapshot:  # read only: ended without a commit that could fail and stay open
+                    self._rollback_or_discard(conn)
+        searchable = [row for row in rows if row[5]]
+        return DocumentHeld(
+            generation=str(library[0]) if library is not None else None,
+            searchable=frozenset(str(row[0]) for row in searchable),
+            versions=frozenset(str(row[1] or "") for row in searchable),
+            publications=frozenset(str(row[2] or "") for row in searchable),
+            sequences=frozenset(int(row[3] or 0) for row in searchable),
+            withdrawn=max((int(row[4] or 0) for row in rows), default=0),
+            tombstones=frozenset((str(row[1] or ""), str(row[2] or "")) for row in rows if row[6]),
+            top=int(top or 0),
+        )
 
-                for item in ordered:
-                    row = {**item, "document_id": document, "version_id": version,
-                           "source_sha256": digest}
-                    rowid = self._insert_chunk_row(conn, row, library_id, source_url, now)
-                    self._fts_insert(conn, rowid, str(item["content"]), library_id, source_url,
-                                     str(item["id"]))
-                count_row = conn.execute(
-                    """SELECT COUNT(*) AS c FROM knowledge_chunks
-                       WHERE library_id = ? AND active = 1 AND tombstoned = 0""",
-                    (library_id,),
-                ).fetchone()
-                conn.execute(
-                    """UPDATE knowledge_libraries
-                       SET chunk_count = ?, updated_at = ? WHERE id = ? AND tenant_id = ?""",
-                    (int(count_row["c"]), now, library_id, tenant),
-                )
-                conn.execute("COMMIT")
-            except Exception:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK")
-                raise
-        return {
-            "published": True,
-            "new_ids": [str(item["id"]) for item in ordered],
-            "retired_ids": retired_ids,
-        }
+    def _held_version(self, library_id: str, document: str, version: str) -> list[tuple[str, str]]:
+        """The ``(id, content_hash)`` rows the library holds searchable for
+        one document version, in order: what a replay of it publishes."""
+        with self._lock:
+            rows = self._get_conn().execute(
+                """SELECT id, content_hash FROM knowledge_chunks
+                   WHERE library_id = ? AND document_id = ? AND version_id = ?
+                     AND active = 1 AND tombstoned = 0
+                   ORDER BY chunk_index""",
+                (library_id, document, version),
+            ).fetchall()
+        return [(str(r[0]), str(r[1])) for r in rows]
 
     def unindex_document(
-        self, *, tenant_id: str, library_id: str, document_id: str
+        self, *, tenant_id: str, library_id: str, document_id: str,
+        generation: str | None = None, sequence: int = 0,
     ) -> list[str]:
-        """Tombstone all searchable versions of one tenant-owned document."""
+        """Take one tenant-owned document out of the library: every version.
+
+        *generation* (:meth:`library_generation`), when given, is the library
+        the unindex was asked for, checked inside the transaction that
+        writes (:meth:`_still_generation`, raises
+        :class:`KnowledgeLibraryGone`, nothing written): a library delete
+        paused after its documents lookup, the library deleted and made
+        again with the document indexed into it meanwhile, took the new
+        library's chunks out by its id (recheck 3, X1).
+
+        Its rows stay as tombstones -- ids, version, hashes and flags, the
+        identifiers a re-index and the documents reconcile match on -- and
+        their text goes in the same transaction: content, metadata, title
+        and section emptied, the keyword rows deleted and their words owed a
+        purge from the index's segments (the maintenance pass finishes it,
+        :meth:`finish_pending_purge`). An unindex used to flip the flags and
+        keep every version's whole text, so each document added and taken
+        out left all of it in knowledge.db. *sequence* is the unindex's
+        place in the document's order (the Documents store gives it out,
+        under the document's hold), written on every row it takes out as
+        both their order and the latest withdrawal: what a reconcile orders
+        a mixed-age restore by. Returns the ids that were searchable (their
+        vectors are removed by the caller)."""
         tenant = str(tenant_id).strip()
         with self._lock:
             conn = self._get_conn()
+            conn.execute("BEGIN IMMEDIATE")  # one that fails began nothing of this method's to end
             try:
-                conn.execute("BEGIN IMMEDIATE")
                 library = conn.execute(
                     "SELECT 1 FROM knowledge_libraries WHERE id = ? AND tenant_id = ?",
                     (library_id, tenant),
                 ).fetchone()
                 if library is None:
-                    raise PermissionError("knowledge library is unavailable in this tenant")
-                rows = conn.execute(
-                    """SELECT rowid, id FROM knowledge_chunks
-                       WHERE library_id = ? AND document_id = ?
-                         AND active = 1 AND tombstoned = 0""",
-                    (library_id, document_id),
-                ).fetchall()
-                identifiers = [row["id"] for row in rows]
-                self._fts_delete(conn, [(row[0], row[1]) for row in rows])
-                conn.execute(
-                    """UPDATE knowledge_chunks SET active = 0, tombstoned = 1
-                       WHERE library_id = ? AND document_id = ?""",
-                    (library_id, document_id),
-                )
-                count_row = conn.execute(
-                    """SELECT COUNT(*) AS c FROM knowledge_chunks
-                       WHERE library_id = ? AND active = 1 AND tombstoned = 0""",
-                    (library_id,),
-                ).fetchone()
-                conn.execute(
-                    """UPDATE knowledge_libraries
-                       SET chunk_count = ?, updated_at = ? WHERE id = ? AND tenant_id = ?""",
-                    (int(count_row["c"]), _now_iso(), library_id, tenant),
-                )
+                    raise KnowledgeLibraryNotInTenant("knowledge library is unavailable in this tenant")
+                self._still_generation(conn, library_id, generation)
+                identifiers = self._take_document_out_locked(conn, tenant, library_id, document_id,
+                                                             withdrawal=int(sequence))
                 conn.execute("COMMIT")
-            except Exception:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK")
-                raise
+            finally:
+                self._rollback_or_discard(conn)  # anything raised: nothing was taken out
         return identifiers
+
+    def _take_document_out_locked(self, conn: sqlite3.Connection, tenant: str, library_id: str,
+                                  document_id: str, *, publication: str | None = None,
+                                  withdrawal: int = 0) -> list[str]:
+        """Inside the caller's write transaction: the document's rows leave
+        retrieval as an unindex takes them (:meth:`unindex_document`) --
+        every row of the document in the library, or with *publication* only
+        the rows that publication wrote. *withdrawal* (an unindex's order)
+        is written on every row taken out. Returns the ids that were
+        searchable."""
+        scope, params = " AND library_id = ? AND document_id = ?", [library_id, document_id]
+        if publication is not None:
+            scope, params = scope + " AND publication = ?", [*params, publication]
+        rows = conn.execute(
+            f"SELECT rowid, id FROM knowledge_chunks WHERE active = 1 AND tombstoned = 0{scope}", params,
+        ).fetchall()
+        # Every row of the document, superseded versions too: their keyword
+        # rows (if any are left) and their text.
+        every = conn.execute(f"SELECT rowid, id FROM knowledge_chunks WHERE 1 = 1{scope}", params).fetchall()
+        self._fts_delete(conn, [(row[0], row[1]) for row in every])
+        conn.execute(f"{_TAKE_OUT_SQL} WHERE 1 = 1{scope}", params)
+        if withdrawal > 0:
+            conn.execute(f"UPDATE knowledge_chunks SET index_sequence = ?, withdrawn_sequence = ? WHERE 1 = 1{scope}",
+                         [withdrawal, withdrawal, *params])
+        if every:
+            self._mark_purge_due(conn)
+        self._count_chunks_locked(conn, library_id, tenant, _now_iso())
+        return [str(row["id"]) for row in rows]
+
+    def withdraw_document_publication(
+        self, *, tenant_id: str, library_id: str, document_id: str, generation: str, publication: str,
+        restore: list[dict[str, Any]] | None = None, whole_document: bool = False,
+        restore_publication: str = "", restore_sequence: int = 0,
+    ) -> dict[str, Any]:
+        """Undo one document publication whose Documents record failed
+        (``documents.knowledge``), in ONE write transaction, only while it
+        is still what the library holds for the document: the library is
+        the one made at *generation* (in the document's tenant) and every
+        searchable row of the document carries *publication*, the token
+        :meth:`publish_document_version` returned. A publication made since
+        -- of the same version too, whose chunk ids are the same -- or a
+        library deleted or made again is never touched: nothing is written
+        (``withdrawn`` False). The undo used to put back the cached previous
+        version, or take the document out by its id, whatever happened
+        meanwhile: an unindex was undone, a library made again took the old
+        text, and a newer publication was erased (the seventh re-check,
+        Part 1).
+
+        Then *restore* -- the chunks the publication replaced, which the
+        Documents store still records -- are searchable again under
+        *restore_publication* (the publication that record names, and its
+        order *restore_sequence*) and the publication's rows lose their
+        text; with no *restore*, the
+        publication's rows are taken out, or every row of the document when
+        *whole_document* (the Documents store records it nowhere here).
+
+        Returns ``{"withdrawn", "retired_ids", "restored", "generation"}``:
+        the ids no longer searchable (the caller drops their vectors) and the
+        chunks put back (the caller embeds them)."""
+        tenant = str(tenant_id).strip()
+        document = str(document_id).strip()
+        token = str(publication).strip()
+        if not (tenant and document and token):
+            raise ValueError("tenant, document and publication are required")
+        ordered: list[dict[str, Any]] = []
+        if restore:
+            version = str(restore[0].get("version_id") or "").strip()
+            digest = str(restore[0].get("source_sha256") or "").strip()
+            if not (version and digest):
+                raise ValueError("the version put back needs its id and source hash")
+            ordered = self._document_chunks_in_scope(restore, library_id, document, version)
+        untouched = {"withdrawn": False, "retired_ids": [], "restored": [], "generation": generation}
+        now = _now_iso()
+        with self._lock:
+            conn = self._get_conn()
+            conn.execute("BEGIN IMMEDIATE")  # one that fails began nothing of this method's to end
+            try:
+                library = conn.execute(
+                    "SELECT created_at FROM knowledge_libraries WHERE id = ? AND tenant_id = ?",
+                    (library_id, tenant),
+                ).fetchone()
+                held = conn.execute(
+                    """SELECT rowid, publication FROM knowledge_chunks
+                       WHERE library_id = ? AND document_id = ? AND active = 1 AND tombstoned = 0""",
+                    (library_id, document),
+                ).fetchall()
+                if (library is None or str(library[0]) != str(generation) or not held
+                        or any(str(row[1]) != token for row in held)):
+                    return untouched  # not that publication's any more: nothing is ours to undo
+                if ordered:
+                    retired = self._write_document_version_locked(
+                        conn, tenant, library_id, document, version, digest, ordered, now,
+                        str(restore_publication or ""), clear=[(int(row[0]), token) for row in held],
+                        sequence=int(restore_sequence))
+                else:
+                    retired = self._take_document_out_locked(
+                        conn, tenant, library_id, document, publication=None if whole_document else token)
+                conn.execute("COMMIT")
+            finally:
+                self._rollback_or_discard(conn)  # refused or failed: nothing was undone
+        restored = [{**item, "document_id": document} for item in ordered]
+        return {"withdrawn": True, "retired_ids": retired, "restored": restored, "generation": generation}
 
     def upsert_chunk(self, chunk: dict[str, Any]) -> bool:
         """Write ONE chunk row + its keyword-index row (tests and tools that
@@ -1789,8 +2976,7 @@ class KnowledgeStore:
                 self._fts_insert(conn, rowid, str(chunk["content"]), library_id, source_url, chunk_id)
                 conn.execute("COMMIT")
             except Exception:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK")
+                self._rollback_or_discard(conn)
                 raise
         return True
 
@@ -1864,7 +3050,7 @@ class KnowledgeStore:
     ) -> list[dict[str, Any]]:
         """Return citation rows for an explicitly scoped document/version."""
         if self.get_library_for_tenant(library_id, tenant_id) is None:
-            raise PermissionError("knowledge library is unavailable in this tenant")
+            raise KnowledgeLibraryNotInTenant("knowledge library is unavailable in this tenant")
         clauses = ["library_id = ?", "document_id = ?"]
         params: list[Any] = [library_id, document_id]
         if version_id is not None:
@@ -1877,7 +3063,7 @@ class KnowledgeStore:
                 f"""SELECT id, library_id, source_url, document_title, section_header,
                            chunk_index, content_hash, has_code, char_count, content,
                            metadata_json, document_id, version_id, source_sha256,
-                           active, tombstoned, created_at
+                           active, tombstoned, created_at, publication, index_sequence
                     FROM knowledge_chunks WHERE {' AND '.join(clauses)}
                     ORDER BY version_id, chunk_index""",
                 params,
@@ -1923,6 +3109,43 @@ class KnowledgeStore:
             for r in rows
         }
 
+    def document_index_chunk_ids(self) -> dict[tuple[str, str, str, str], frozenset[str]]:
+        """The searchable chunk ids of every document version a library
+        holds, by ``(tenant, library, document, version)``: compared by the
+        index reconcile with the chunks the Documents store records for the
+        version (a failed publication with other chunk sizes left other
+        chunks under the same version; the eighth re-check)."""
+        with self._lock:
+            rows = self._get_conn().execute(
+                """SELECT l.tenant_id, c.library_id, c.document_id, c.version_id, c.id
+                   FROM knowledge_chunks c
+                   JOIN knowledge_libraries l ON l.id = c.library_id
+                   WHERE c.document_id IS NOT NULL AND c.active = 1 AND c.tombstoned = 0"""
+            ).fetchall()
+        found: dict[tuple[str, str, str, str], set[str]] = {}
+        for tenant, library, document, version, chunk in rows:
+            found.setdefault((str(tenant), str(library), str(document), str(version or "")), set()).add(str(chunk))
+        return {entry: frozenset(chunks) for entry, chunks in found.items()}
+
+    def document_index_publications(self) -> dict[tuple[str, str, str, str], frozenset[str]]:
+        """The publications every document version a library holds is
+        searchable under, by ``(tenant, library, document, version)``:
+        compared by the index reconcile with the one the Documents record
+        names (the ninth re-check: equal ids under another publication read
+        as agreement)."""
+        with self._lock:
+            rows = self._get_conn().execute(
+                """SELECT l.tenant_id, c.library_id, c.document_id, c.version_id, c.publication
+                   FROM knowledge_chunks c
+                   JOIN knowledge_libraries l ON l.id = c.library_id
+                   WHERE c.document_id IS NOT NULL AND c.active = 1 AND c.tombstoned = 0"""
+            ).fetchall()
+        found: dict[tuple[str, str, str, str], set[str]] = {}
+        for tenant, library, document, version, publication in rows:
+            found.setdefault((str(tenant), str(library), str(document), str(version or "")),
+                             set()).add(str(publication or ""))
+        return {entry: frozenset(named) for entry, named in found.items()}
+
     def existing_hashes(self, library_id: str) -> dict[str, str]:
         """Map ``content_hash -> chunk_id`` for all chunks in a library.
 
@@ -1953,8 +3176,7 @@ class KnowledgeStore:
                 conn.execute("COMMIT")
                 return len(rows)
             except Exception:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK")
+                self._rollback_or_discard(conn)
                 raise
 
     def library_space(self, library_id: str) -> str | None:
@@ -1982,6 +3204,19 @@ class KnowledgeStore:
             ).fetchall()
         return [str(r["id"]) for r in rows]
 
+    def libraries_by_last_check(self) -> list[str]:
+        """Every library of every tenant, the one the repair sweep measured
+        longest ago first (never measured first, then oldest made): the
+        order a pass measures them in, so a pass that runs out of time
+        starts the next one where it stopped. For system maintenance only."""
+        with self._lock:
+            rows = self._get_conn().execute(
+                """SELECT l.id FROM knowledge_libraries l
+                   LEFT JOIN knowledge_vector_status s ON s.library_id = l.id
+                   ORDER BY (s.checked_at IS NOT NULL), s.checked_at, l.created_at"""
+            ).fetchall()
+        return [str(r[0]) for r in rows]
+
     def count_chunks(self, library_id: str) -> int:
         with self._lock:
             conn = self._get_conn()
@@ -2008,10 +3243,13 @@ class KnowledgeStore:
         returns negative scores (more negative = more relevant); we keep the
         sign so the RRF blender sorts L3 ascending (matches adapter.py).
 
-        A query FTS5 cannot parse returns nothing (logged at DEBUG). A
-        failing index -- missing, locked, corrupt -- returns nothing too,
-        but is logged at WARNING and recorded in :attr:`fts_problem` for
-        health (KB-E11): it used to read as "no results" at DEBUG.
+        A query FTS5 cannot parse returns nothing (logged at DEBUG): the
+        query's own words. A failing index -- missing, locked, corrupt --
+        raises :class:`KnowledgeKeywordSearchFailed`, logged at WARNING and
+        recorded in :attr:`fts_problem` for health (KB-E11). It used to
+        return nothing, and a search whose only layer had failed answered
+        "no matches": the failure stayed in the log and the health flag,
+        which the next good query of any library cleared.
         """
         if not query or not query.strip():
             return []
@@ -2068,19 +3306,15 @@ class KnowledgeStore:
                            LIMIT ?""",
                         (match_expr, library_id, document_id, int(limit)),
                     ).fetchall()
-            except sqlite3.OperationalError as exc:
-                if _is_fts_syntax_error(exc):
+            except sqlite3.DatabaseError as exc:  # OperationalError too; a corrupt index
+                if isinstance(exc, sqlite3.OperationalError) and _is_fts_syntax_error(exc):
                     logger.debug("[KnowledgeStore] FTS5 query could not be parsed (%s): %s", query, exc)
                     return []
                 if self.fts_problem != str(exc):
                     logger.warning("[KnowledgeStore] keyword index failed: %s", exc)
                 self.fts_problem = str(exc)
-                return []
-            except sqlite3.DatabaseError as exc:  # a corrupt index
-                if self.fts_problem != str(exc):
-                    logger.warning("[KnowledgeStore] keyword index failed: %s", exc)
-                self.fts_problem = str(exc)
-                return []
+                raise KnowledgeKeywordSearchFailed(
+                    f"the keyword index could not be read ({type(exc).__name__})") from exc
         if self.fts_problem is not None:
             logger.info("[KnowledgeStore] keyword index answers again")
             self.fts_problem = None
@@ -2127,10 +3361,14 @@ class KnowledgeStore:
         ``file_bytes``, ``free_bytes`` (freed pages a compaction returns),
         ``quota_bytes`` and ``full`` -- no room for a new crawl."""
         with self._lock:
-            conn = self._get_conn()
-            page_size = conn.execute("PRAGMA page_size").fetchone()[0]
-            pages = conn.execute("PRAGMA page_count").fetchone()[0]
-            free = conn.execute("PRAGMA freelist_count").fetchone()[0]
+            return self._storage_status(self._get_conn())
+
+    @staticmethod
+    def _storage_status(conn: sqlite3.Connection) -> dict[str, Any]:
+        """:meth:`storage_status` on *conn*, under the store lock."""
+        page_size = conn.execute("PRAGMA page_size").fetchone()[0]
+        pages = conn.execute("PRAGMA page_count").fetchone()[0]
+        free = conn.execute("PRAGMA freelist_count").fetchone()[0]
         used = (pages - free) * page_size
         headroom = min(_ADMISSION_HEADROOM_BYTES, _MAX_KNOWLEDGE_BYTES // 10)
         return {"used_bytes": used, "file_bytes": pages * page_size, "free_bytes": free * page_size,
@@ -2144,19 +3382,7 @@ class KnowledgeStore:
         its space holds its own limit of libraries (raises
         :class:`KnowledgeSpaceLibraryLimit`): asked before anything is
         fetched. :meth:`create_library` counts again when it writes."""
-        status = self.storage_status()
-        if status["full"]:
-            raise KnowledgeStorageFull(
-                "The Knowledge Library is at its storage quota; delete libraries you no "
-                "longer need to make room."
-            )
-        from kazma_core.spaces.scope import spaces_enforced
-
-        if spaces_enforced() and self._space_over_its_share():
-            raise KnowledgeSpaceFull(
-                "This space's Knowledge libraries are at their share of the storage; delete a "
-                "library you no longer need to make room."
-            )
+        self.admit_new_text()
         if library_id is None:
             return
         lib_id = self.library_id_for(library_id)
@@ -2198,14 +3424,67 @@ class KnowledgeStore:
         with self._lock:
             return self._space_holds(self._get_conn(), space_id)
 
-    def _space_over_its_share(self) -> bool:
-        """The bound space's libraries hold its knowledge limit or more (its
-        own, Spaces S2-08: ``spaces.space_limits``, :data:`_SPACE_QUOTA_BYTES`
-        by default)."""
+    def admit_new_text(self, space: str | None = None) -> None:
+        """The one admission rule for new text in the Knowledge Library --
+        a page, a crawl, a document version: refused (raises
+        :class:`KnowledgeStorageFull`) when the store is at its quota, and
+        :class:`KnowledgeSpaceFull` when Spaces is enforced and the space's
+        libraries hold its knowledge limit (*space*, else the bound one).
+        Asked before anything is fetched or written, by what is committed
+        at that moment (:meth:`_refuse_new_text`); a document version asks
+        it again inside the transaction that publishes it. Replays, removals
+        and reads never ask. Blocking."""
+        from kazma_core.spaces.scope import spaces_enforced
+
+        space = (space or self._current_tenant()) if spaces_enforced() else space
+        share = self._space_share(space) if space is not None else None
+        with self._lock:
+            self._refuse_new_text(self._get_conn(), space, share)
+
+    def space_share(self, space: str) -> int | None:
+        """*space*'s knowledge limit, as :meth:`publish_document_version`
+        admits new text by (:meth:`_space_share`). Blocking: read it before
+        any lock or hold is taken."""
+        return self._space_share(str(space).strip())
+
+    @staticmethod
+    def _space_share(space: str) -> int | None:
+        """*space*'s knowledge limit (its own, Spaces S2-08:
+        ``spaces.space_limits``, :data:`_SPACE_QUOTA_BYTES` by default), or
+        None while Spaces is not enforced. Blocking (the identity store):
+        read before the store lock is taken."""
+        from kazma_core.spaces.scope import spaces_enforced
+
+        if not spaces_enforced():
+            return None
         from kazma_core.spaces.space_limits import knowledge_bytes
 
-        space = self._current_tenant()
-        return self.space_used_bytes(space) >= knowledge_bytes(space, _SPACE_QUOTA_BYTES)
+        return knowledge_bytes(space, _SPACE_QUOTA_BYTES)
+
+    def _refuse_new_text(self, conn: sqlite3.Connection, space: str | None, share: int | None) -> None:
+        """Under the store lock, inside the caller's transaction when it has
+        one: raise when the store is at its quota or *space* holds its
+        *share* -- both read from what is committed now (the space's
+        libraries' ``text_bytes``, :data:`_TEXT_BYTES_TRIGGERS`)."""
+        if self._storage_status(conn)["full"]:
+            raise KnowledgeStorageFull(
+                "The Knowledge Library is at its storage quota; delete libraries you no "
+                "longer need to make room."
+            )
+        if share is not None and space is not None and self._space_text_bytes(conn, space) >= share:
+            raise KnowledgeSpaceFull(
+                "This space's Knowledge libraries are at their share of the storage; delete a "
+                "library you no longer need to make room."
+            )
+
+    @staticmethod
+    def _space_text_bytes(conn: sqlite3.Connection, space: str) -> int:
+        """The bytes of *space*'s libraries' searchable chunks, as the
+        database counts them (:data:`_TEXT_BYTES_TRIGGERS`): one row per
+        library, never a scan of the chunks."""
+        row = conn.execute("SELECT COALESCE(SUM(text_bytes), 0) FROM knowledge_libraries WHERE tenant_id = ?",
+                           (space,)).fetchone()
+        return int(row[0] or 0)
 
     @staticmethod
     def _writing_space() -> str | None:
@@ -2222,37 +3501,22 @@ class KnowledgeStore:
 
     def space_used_bytes(self, space_id: str) -> int:
         """The text one space's libraries hold: the bytes of their active
-        chunks (Spaces S1-13). Blocking.
+        chunks (Spaces S1-13), as committed now. Blocking.
 
-        It reads every chunk of the space, so it runs on a read connection of
-        its own, never under the store lock (S1-13 review: a scan under it
-        stalled every Knowledge call for its length), and a measure answers
-        for :data:`_SPACE_BYTES_TTL_S`. The quota is an admission check, as
-        the install's own is: a crawl admitted under it may carry its space
-        past it by what it publishes; the next one is refused.
+        Read on a read connection of its own, never under the store lock
+        (S1-13 review: a measure under it stalled every Knowledge call), from
+        the libraries' own counts (:data:`_TEXT_BYTES_TRIGGERS`), so it is
+        never a stale measure. The quota is an admission check, as the
+        install's own is: a crawl admitted under it may carry its space past
+        it by what it publishes; the next one is refused.
         """
-        import time
-
-        now = time.monotonic()
-        held = self._space_bytes.get(space_id)
-        if held is not None and now - held[0] < _SPACE_BYTES_TTL_S:
-            return held[1]
         from kazma_core.db.sqlite_session import connect_read_only
+
         conn = connect_read_only(self._db_path, timeout=10)
         try:
-            row = conn.execute(
-                "SELECT COALESCE(SUM(LENGTH(CAST(c.content AS BLOB))), 0) FROM knowledge_chunks c "
-                "JOIN knowledge_libraries l ON l.id = c.library_id "
-                "WHERE l.tenant_id = ? AND c.active = 1 AND c.tombstoned = 0",
-                (space_id,),
-            ).fetchone()
+            return self._space_text_bytes(conn, space_id)
         finally:
             conn.close()
-        used = int(row[0] or 0)
-        if len(self._space_bytes) >= 4096:
-            self._space_bytes.clear()
-        self._space_bytes[space_id] = (now, used)
-        return used
 
     def compact(self) -> dict[str, Any]:
         """Return freed pages to the file system (incremental vacuum).
@@ -2349,6 +3613,8 @@ class KnowledgeStore:
             "active": bool(row["active"]) if "active" in keys else True,
             "tombstoned": bool(row["tombstoned"]) if "tombstoned" in keys else False,
             "created_at": row["created_at"],
+            **({"publication": str(later_column(row, "publication") or "")} if "publication" in keys else {}),
+            **({"index_sequence": int(later_column(row, "index_sequence") or 0)} if "index_sequence" in keys else {}),
         }
 
     def close(self) -> None:

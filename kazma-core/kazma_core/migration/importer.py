@@ -683,6 +683,10 @@ def _restore_settings(staging: Path, bundle: Any, report: ImportReport,
         log("Settings came with the Postgres dump, whole; config.yaml is not imported over them.")
         return
     from kazma_core.config_store import get_config_store
+    from kazma_core.settings_validation import import_leaves, validate_import_rows
+
+    def refused(key: str) -> None:
+        report.error(f"Settings import refused {key!r}. The previous value was kept.")
 
     rows_path = staging / _SETTINGS_ROWS
     try:
@@ -692,7 +696,7 @@ def _restore_settings(staging: Path, bundle: Any, report: ImportReport,
             rows = json.loads(rows_path.read_text(encoding="utf-8"))
             items = [(str(r["key"]), r["value"], str(r.get("category") or "general"))
                      for r in rows if isinstance(r, dict) and _carried_in_migration(str(r.get("key", "")))]
-            n = get_config_store().batch_set(items)
+            n = get_config_store().batch_set(validate_import_rows(items, refused))
             left = len(rows) - len(items)
             log(f"  restored {n} settings row(s); {left} row(s) of runtime state and sessions stayed behind")
             return
@@ -705,27 +709,13 @@ def _restore_settings(staging: Path, bundle: Any, report: ImportReport,
                 data = yaml.safe_load(config_path.read_text(encoding="utf-8"))
             except yaml.YAMLError as exc:
                 raise ValueError(f"config.yaml is not readable YAML: {exc}") from exc
-            items = _carried_leaves(data)
-            n = get_config_store().batch_set(items)
+            items = [row for row in import_leaves(data) if _carried_in_migration(row[0])]
+            n = get_config_store().batch_set(validate_import_rows(items, refused))
             log(f"  imported {n} config keys")
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
         # An error, not a warning: the target would run without the source's
         # settings, and the report said the import worked.
         report.error(f"settings import failed: {exc}")
-
-
-def _carried_leaves(data: Any, prefix: str = "") -> list[tuple[str, Any, str]]:
-    """``import_yaml``'s flattening, without the leaves that must not travel."""
-    items: list[tuple[str, Any, str]] = []
-    if not isinstance(data, dict):
-        return items
-    for key, value in data.items():
-        full = f"{prefix}.{key}" if prefix else str(key)
-        if isinstance(value, dict):
-            items.extend(_carried_leaves(value, full))
-        elif _carried_in_migration(full):
-            items.append((full, value, prefix.split(".")[0] if prefix else "general"))
-    return items
 
 
 def _restore_data_dir_files(
@@ -1209,6 +1199,20 @@ def _restore_documents_reported(
     return []
 
 
+def _bundle_files(tree: Path) -> list[Path]:
+    """Every file under a bundle's *tree*, links not followed; raises when a
+    folder of it cannot be listed (recheck 9, the failure matrix: ``rglob``
+    passed over a folder it could not list, and the import said it restored
+    a store that lacked that folder's originals)."""
+    def unread(error: OSError) -> None:
+        raise error
+
+    found: list[Path] = []
+    for folder, _dirs, names in os.walk(tree, onerror=unread):
+        found.extend(Path(folder) / name for name in names)
+    return sorted(found)
+
+
 def _restore_document_store(
     staging: Path, staged_data: Path, report: Any, _log: Any
 ) -> None:
@@ -1269,16 +1273,26 @@ def _restore_document_store(
         _log("  restored documents.db")
 
     if staged_tree.exists():
+        from kazma_core.documents.backup import copy_object
+
         count = 0
-        for src in staged_tree.rglob("*"):
-            if not src.is_file():
-                continue
+        damaged: list[str] = []
+        for src in _bundle_files(staged_tree):
             rel = src.relative_to(staged_tree)
             dst = target_root / rel
-            dst.parent.mkdir(parents=True, exist_ok=True)
             if not dst.exists():
-                shutil.copy2(src, dst)
+                # Each original and manifest is checked against its digest as
+                # it is put back: a damaged one is never installed, and a copy
+                # cut short never stands at its name (``copy_object``), which
+                # this loop would take for whole when it is run again.
+                if not copy_object(src, dst, rel.as_posix(), keep_damaged=False, roots=(staged_tree, target_root))[1]:
+                    damaged.append(rel.as_posix())
+                    continue
                 count += 1
+        if damaged:
+            raise RuntimeError(
+                "the bundle's document file(s) do not match their digest: " + ", ".join(damaged[:3])
+            )
         # A bundle from before Spaces keeps another tenant's files in the
         # root; the target's record of which tenants are in their folder
         # (documents.space_files) no longer describes them. Without it, reads

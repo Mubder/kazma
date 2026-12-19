@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import json
 import logging
@@ -1033,12 +1032,14 @@ class DocumentService:
         actor_id: str,
         library_id: str,
         document_id: Any,
+        library_generation: str | None = None,
     ) -> DocumentResult[dict[str, Any]]:
         return self._knowledge().unindex_document(
             tenant_id=tenant_id,
             actor_id=actor_id,
             library_id=library_id,
             document_id=document_id,
+            library_generation=library_generation,
         )
 
     async def search_document(
@@ -1101,6 +1102,22 @@ class DocumentService:
                 message="Document repository is unavailable",
                 document_id=document_id,
             )
+        # Even without Knowledge, read the document and its library list
+        # under the publisher's hold. A first record may still be uncommitted.
+        lock = (
+            self.knowledge_adapter.holding(tenant_id, document_id)
+            if self.knowledge_adapter is not None
+            else self.repository.holding_document_index(tenant_id=tenant_id, document_id=document_id)
+        )
+        with lock:
+            return self._unindex_then_tombstone(
+                document_id, tenant_id=tenant_id, actor_id=actor_id, reason=reason
+            )
+
+    def _unindex_then_tombstone(
+        self, document_id: Any, *, tenant_id: str, actor_id: str, reason: str
+    ) -> DocumentResult[dict[str, Any]]:
+        """Check access and remove all library records under the document hold."""
         try:
             record = self.repository.get_document(
                 tenant_id=tenant_id,
@@ -1135,25 +1152,6 @@ class DocumentService:
                 message="Document is unavailable or you lack permission to delete it",
                 document_id=document_id,
             )
-        # One publication lock from reading the libraries to the tombstone:
-        # an index published in between would have stayed searchable after
-        # the delete (Q04 defensive check C14, 2026-10-15). The lock is
-        # re-entrant, so the unindex calls inside take it again.
-        lock = (
-            self.knowledge_adapter.publication_lock(tenant_id, record.id)
-            if self.knowledge_adapter is not None
-            else contextlib.nullcontext()
-        )
-        with lock:
-            return self._unindex_then_tombstone(
-                record, tenant_id=tenant_id, actor_id=actor_id, reason=reason
-            )
-
-    def _unindex_then_tombstone(
-        self, record: Any, *, tenant_id: str, actor_id: str, reason: str
-    ) -> DocumentResult[dict[str, Any]]:
-        """Take the document out of every library that holds it, then
-        tombstone it; a library it cannot leave stops the delete."""
         if self.knowledge_adapter is None:
             # No adapter (Knowledge failed to start) is not "nothing to
             # unindex": the store records the libraries the document is

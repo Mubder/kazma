@@ -69,7 +69,7 @@ async def _stop_mid_rollback(root: Path, monkeypatch, *, old_stop: bool) -> None
     """The VM's sequence: a sweep pass has claimed a stranded intake and is
     about to roll it back when the service is stopped and its store closed."""
     monkeypatch.setattr(ingestion_mod, "_INTAKE_SWEEP_SECONDS", 0.05)
-    monkeypatch.setattr(ingestion_mod, "owner_state", lambda owner: "dead")
+    monkeypatch.setattr(admission, "owner_state", lambda owner: "dead")  # what provably_over reads
     svc = _service(root)
     token = _reserve(svc)
     admission._drop(token)  # its uploader is gone

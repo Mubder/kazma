@@ -24,7 +24,6 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 _SENT_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-Z\"'])")
-_URL_IN_TEXT = re.compile(r"https?://[^\s\)\]\>\"']+")
 
 
 @dataclass
@@ -70,8 +69,12 @@ def _guess_url(body: str) -> str:
     m = re.search(r"(?im)^(?:source|url|canonical)[:\s]+(\S+)", body or "")
     if m and m.group(1).startswith("http"):
         return m.group(1).strip()
-    m2 = _URL_IN_TEXT.search(body or "")
-    return m2.group(0) if m2 else ""
+    # The page's first address as written, its brackets and apostrophes kept
+    # (serp.urls_in_prose, the one reader of addresses in prose).
+    from kazma_core.web_acquire.serp import urls_in_prose
+
+    found = urls_in_prose(body or "")
+    return found[0] if found else ""
 
 
 def extract_claims_heuristic(

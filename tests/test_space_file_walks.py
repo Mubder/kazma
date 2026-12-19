@@ -509,9 +509,11 @@ REVIEWED: dict[str, frozenset[str]] = {
         "kazma-core/kazma_core/backup/wal_archive.py::_wal_mark",
         "kazma-core/kazma_core/backup/wal_archive.py::prune",
         "kazma-core/kazma_core/backup/wal_archive.py::restore_to",
+        "kazma-core/kazma_core/documents/backup.py::_remove_proofs_last",
+        "kazma-core/kazma_core/documents/backup.py::_sweep_leftovers",
         "kazma-core/kazma_core/migration/exporter.py::_finish_bundle",
+        "kazma-core/kazma_core/migration/importer.py::_bundle_files",
         "kazma-core/kazma_core/migration/importer.py::_restore_data_dir_files",
-        "kazma-core/kazma_core/migration/importer.py::_restore_document_store",
         "scripts/restore_kazma.py::main",
     }),
     "the data folder's own names, one level, and no folder of it is entered here": frozenset({

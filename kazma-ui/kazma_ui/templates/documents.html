@@ -85,6 +85,8 @@
             <div style="min-width:0;flex:1;">
               <div class="doc-title" dir="auto" translate="no" x-text="d.title"></div>
               <div class="doc-meta" translate="no" x-text="d.document_id.slice(0,8)"></div>
+              <div class="doc-meta" x-show="d.state === 'needs_reprocessing'" x-cloak
+                   x-text="d.source_stored === false ? tOr('documents.source_not_stored', '') : tOr('documents.reprocess_hint', '')"></div>
             </div>
             <div class="doc-row-actions">
               <span class="badge state-badge" :class="stateClass(d.state)" x-text="tOr('documents.state_' + (d.state || 'unknown'), (d.state || 'unknown'))"></span>
@@ -318,12 +320,14 @@
               <div class="doc-meta" x-show="j.error_code" x-cloak>
                 <span class="evt-err" translate="no" x-text="j.error_code"></span>: <span dir="auto" translate="no" x-text="j.error_message"></span>
               </div>
+              <div class="doc-meta" x-show="j.needs_reprocessing" x-cloak
+                   x-text="j.source_stored === false ? tOr('documents.source_not_stored', '') : tOr('documents.reprocess_hint', '')"></div>
               <div class="docs-actions" style="margin-top:.3rem;">
                 <button class="btn btn-secondary btn-sm" @click="showEvents(j.job_id)">{{ t('documents.events') }}</button>
                 <button class="btn btn-secondary btn-sm" @click="cancelJob(j.job_id)"
                         x-show="!['ready','cancelled','dead_letter','rejected'].includes(j.state)" x-cloak>{{ t('common.cancel') }}</button>
                 <button class="btn btn-secondary btn-sm" @click="retryJob(j.job_id)"
-                        x-show="['dead_letter','rejected'].includes(j.state)" x-cloak>{{ t('common.retry') }}</button>
+                        x-show="['dead_letter','rejected'].includes(j.state) || (j.needs_reprocessing && j.source_stored)" x-cloak>{{ t('common.retry') }}</button>
               </div>
               <template x-if="eventsFor === j.job_id">
                 <div style="margin-top:.35rem;">

@@ -25,6 +25,7 @@ and the reconcile without its re-check under the lock undoes an unindex.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import uuid
 from types import SimpleNamespace
@@ -156,8 +157,28 @@ def _indexed_then_restored(tmp_path, backend, *, with_library: bool = True):
     return restored, doc, entry
 
 
-def test_a_restored_store_is_searchable_again_after_the_reconcile(tmp_path, backend):
+def test_a_restored_store_is_searchable_again_after_the_reconcile(tmp_path, backend, monkeypatch):
     svc, doc, entry = _indexed_then_restored(tmp_path, backend)
+    hold = svc.repository.holding_document_index
+    read = svc.jobs.ready_parse
+    held = False
+
+    @contextlib.contextmanager
+    def track_hold(**kwargs):
+        nonlocal held
+        with hold(**kwargs):
+            held = True
+            try:
+                yield
+            finally:
+                held = False
+
+    def check_checkout(**kwargs):
+        assert not held, "the manifest queue needs a separate space checkout"
+        return read(**kwargs)
+
+    monkeypatch.setattr(svc.repository, "holding_document_index", track_hold)
+    monkeypatch.setattr(svc.jobs, "ready_parse", check_checkout)
     try:
         # Negative control: what the restore left before this change.
         assert _hits(svc, backend.tenant, doc.document_id) == []
@@ -218,8 +239,10 @@ def test_a_missing_manifest_is_reported(tmp_path, backend, monkeypatch):
     try:
         from kazma_core.documents.storage import SpaceStorage
 
-        # Every space's store reads its manifests (Spaces S1-12).
-        monkeypatch.setattr(SpaceStorage, "read_manifest", lambda self, **_kw: None)
+        # Every space's store reads its manifests (Spaces S1-12), by their
+        # record (recheck 3; recheck 5 reads through recorded_manifest): none
+        # holds the recorded bytes.
+        monkeypatch.setattr(SpaceStorage, "recorded_manifest", lambda self, **_kw: None)
         report = svc.reconcile_index(tenant_id=backend.tenant)
         assert report["unavailable"] == [{**entry, "reason": "manifest_missing"}]
         assert _hits(svc, backend.tenant, doc.document_id) == []

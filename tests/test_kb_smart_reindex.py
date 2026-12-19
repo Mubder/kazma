@@ -280,7 +280,7 @@ def test_index_search_facades_run_off_the_event_loop(kb, monkeypatch: pytest.Mon
 
     def gather(*a, **k):
         calls.append(_on_loop())
-        return {}, {}, []
+        return {}, {}, [], []  # layers, similarities, background, failed layers
 
     # The document search reads its raw layers; the library searches gather
     # every library's candidates for the relevance rule (KQ01).

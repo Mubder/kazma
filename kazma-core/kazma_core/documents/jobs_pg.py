@@ -25,8 +25,9 @@ import logging
 import math
 import os
 import random
-from collections.abc import Callable
-from contextlib import nullcontext
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -45,11 +46,19 @@ from .jobs import (
     JobConflictError,
     JobLeaseConflictError,
     JobNotFoundError,
+    JobPage,
     QueueStats,
+    ReadyParse,
     StaleJobUpdateError,
     TenantLoad,
+    no_attempt_left,
+    read_page,
+    ready_parse_of,
+    retried_clause,
+    retry_key,
+    unresolved_reason_text,
 )
-from .models import DocumentId, DocumentJobState, JobId, VersionId, new_job_id
+from .models import DocumentId, DocumentJobState, JobId, PublishedParse, VersionId, new_job_id
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +97,9 @@ CREATE TABLE IF NOT EXISTS document_jobs (
     row_version INTEGER NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL,
+    published_attempt INTEGER,
+    manifest_sha256 TEXT NOT NULL DEFAULT '',
+    unresolved_reason TEXT NOT NULL DEFAULT '',
     CONSTRAINT document_jobs_tenant_idem UNIQUE (tenant_id, idempotency_key)
 );
 
@@ -118,7 +130,21 @@ CREATE INDEX IF NOT EXISTS idx_pg_document_job_events
 ALTER TABLE document_jobs ADD COLUMN IF NOT EXISTS actor_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE document_jobs ADD COLUMN IF NOT EXISTS request_digest TEXT NOT NULL DEFAULT '';
 ALTER TABLE document_jobs ADD COLUMN IF NOT EXISTS force_ocr BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE document_jobs ADD COLUMN IF NOT EXISTS published_attempt INTEGER;
+ALTER TABLE document_jobs ADD COLUMN IF NOT EXISTS manifest_sha256 TEXT NOT NULL DEFAULT '';
+ALTER TABLE document_jobs ADD COLUMN IF NOT EXISTS unresolved_reason TEXT NOT NULL DEFAULT '';
 """
+
+#: How long a publication waits for another process's publication of the
+#: same document (``publication_guard``) before it is left for the next read.
+_PUBLICATION_LOCK_TIMEOUT = "30s"
+#: At most this many publications of one process hold a pool connection at
+#: once, so the rest of the process still finds one in a larger pool. Each
+#: holds exactly one: its statements run on it (recheck 7, R7-1).
+_GUARDS = threading.BoundedSemaphore(2)
+#: This thread's publication guard: the document keys it holds, and the pool
+#: and connection its transaction is on (``PostgresDocumentJobRepository._statements``).
+_HELD = threading.local()
 
 _CLAIMABLE = ("ready_to_parse", "ocr_required")
 
@@ -163,6 +189,10 @@ def _row_to_record(row: dict[str, Any]) -> DocumentJobRecord:
         version=int(row["row_version"]),
         created_at=_iso(row["created_at"]) or "",
         updated_at=_iso(row["updated_at"]) or "",
+        # As stored: read through ``jobs.publication_of``, never converted here.
+        published_attempt=row.get("published_attempt"),
+        manifest_sha256=row.get("manifest_sha256", ""),
+        unresolved_reason=row.get("unresolved_reason") or "",
     )
 
 
@@ -218,9 +248,13 @@ class PostgresDocumentJobRepository:
         request_digest: str = "",
         force_ocr: bool = False,
         intake_fence: tuple[str, str] | None = None,
+        successor_of: JobId | str | None = None,
+        admit: Callable[[Any], None] | None = None,
     ) -> DocumentJobRecord:
-        """See ``DocumentJobRepository.enqueue``. The fence takes the admission
-        mutex first, as a takeover does, so the two are serialized."""
+        """See ``DocumentJobRepository.enqueue``. The fence, and a successor's
+        find-or-make, take the admission mutex first, as a takeover and a
+        reservation do, so they are serialized: a second press of Retry
+        waits for the first's transaction and then finds its committed job."""
         tenant = _required(tenant_id, "tenant_id")
         workspace = _required(workspace_id, "workspace_id")
         key = _required(idempotency_key, "idempotency_key")
@@ -228,16 +262,30 @@ class PostgresDocumentJobRepository:
         ver_id = str(VersionId(version_id))
         if isinstance(max_attempts, bool) or int(max_attempts) <= 0:
             raise ValueError("max_attempts must be a positive integer")
+        if successor_of is not None and key != retry_key(successor_of):
+            raise ValueError("a successor's key is its predecessor's retry key")
         identifier = str(JobId(job_id) if job_id else new_job_id())
         now = self._clock()
+
+        def successor(row: dict[str, Any]) -> DocumentJobRecord:
+            if (row["document_id"], row["version_id"]) != (doc_id, ver_id):
+                raise JobConflictError("the retry key is held by a job of another version")
+            return _row_to_record(row)
+
         with self._pool.connection() as conn:
             try:
                 with conn.cursor() as cur:
+                    if successor_of is not None:
+                        cur.execute("SELECT id FROM document_intake_mutex WHERE id = 1 FOR UPDATE")
                     cur.execute(
                         "SELECT * FROM document_jobs WHERE tenant_id = %s AND idempotency_key = %s",
                         (tenant, key),
                     )
                     existing = cur.fetchone()
+                    if existing is not None and successor_of is not None:
+                        found = successor(existing)
+                        conn.commit()
+                        return found
                     if existing is not None:
                         replay = (
                             existing["workspace_id"],
@@ -262,6 +310,8 @@ class PostgresDocumentJobRepository:
                         )
                         if cur.fetchone() is None:
                             raise IntakeFencedError("the intake's reservation was taken over")
+                    if admit is not None:
+                        admit(cur)
                     cur.execute(
                         """
                         INSERT INTO document_jobs (
@@ -293,6 +343,10 @@ class PostgresDocumentJobRepository:
                             raise RuntimeError(
                                 "idempotent enqueue lost the race but no row found"
                             )
+                        if successor_of is not None:
+                            found = successor(existing)
+                            conn.commit()
+                            return found
                         replay = (
                             existing["workspace_id"],
                             existing["document_id"],
@@ -361,13 +415,198 @@ class PostgresDocumentJobRepository:
               else nullcontext()), self._pool.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    f"SELECT * FROM document_jobs WHERE state = 'dead_letter'{clause} "
-                    "ORDER BY updated_at DESC LIMIT %s",
+                    f"SELECT * FROM document_jobs j WHERE j.state = 'dead_letter' "
+                    f"AND NOT {retried_clause('j', percent='%%')}"
+                    f"{clause.replace('tenant_id', 'j.tenant_id')} ORDER BY j.updated_at DESC LIMIT %s",
                     (*params, max(1, min(int(limit), 500))),
                 )
                 rows = cur.fetchall()
             conn.commit()
         return [_row_to_record(row) for row in rows]
+
+    def retry_successor(self, *, tenant_id: str, job_id: JobId) -> DocumentJobRecord | None:
+        """The job that retries *job_id* (``jobs.retry_key``), of the same
+        document and version, or None (the SQLite store's twin)."""
+        tenant = _required(tenant_id, "tenant_id")
+        identifier = str(JobId(job_id))
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT s.* FROM document_jobs s JOIN document_jobs p ON p.tenant_id = s.tenant_id "
+                    "AND p.id = %s AND p.document_id = s.document_id AND p.version_id = s.version_id "
+                    "WHERE s.tenant_id = %s AND (s.idempotency_key = %s OR s.idempotency_key LIKE %s) "
+                    "ORDER BY s.created_at DESC, s.id LIMIT 1",
+                    (identifier, tenant, retry_key(identifier), retry_key(identifier) + ":%"),
+                )
+                row = cur.fetchone()
+            conn.commit()
+        return _row_to_record(row) if row is not None else None
+
+    def ready_parse(
+        self, *, tenant_id: str, document_id: DocumentId | str, version_id: VersionId | str,
+    ) -> ReadyParse | None:
+        """The version's authoritative (newest ready) job and its record, in
+        one query on one connection (the SQLite store's twin)."""
+        tenant = _required(tenant_id, "tenant_id")
+        with self._statements() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT id, attempt, published_attempt, manifest_sha256, unresolved_reason,
+                           (SELECT COUNT(*) FROM document_jobs r
+                            WHERE r.tenant_id = j.tenant_id AND r.document_id = j.document_id
+                              AND r.version_id = j.version_id AND r.state = 'ready') AS ready_jobs
+                    FROM document_jobs j
+                    WHERE tenant_id = %s AND document_id = %s AND version_id = %s AND state = 'ready'
+                    ORDER BY updated_at DESC, id DESC
+                    LIMIT 1
+                    """,
+                    (tenant, str(DocumentId(document_id)), str(VersionId(version_id))),
+                )
+                row = cur.fetchone()
+        return ready_parse_of(row) if row is not None else None
+
+    def record_publication(
+        self, *, tenant_id: str, job_id: JobId | str, publication: PublishedParse,
+    ) -> bool:
+        """The upgrade's record on a ready job that has none, once and whole
+        (the SQLite store's twin)."""
+        tenant = _required(tenant_id, "tenant_id")
+        if not isinstance(publication, PublishedParse):
+            raise TypeError("a published parse is recorded as a PublishedParse")
+        # The pool's connection rolls back what raises and returns it clean.
+        with self._statements() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE document_jobs SET published_attempt = %s, manifest_sha256 = %s "
+                    "WHERE tenant_id = %s AND id = %s AND state = 'ready' AND manifest_sha256 = '' "
+                    "AND published_attempt IS NULL AND unresolved_reason = ''",
+                    (publication.attempt, str(publication.sha256), tenant, str(JobId(job_id))),
+                )
+                done = cur.rowcount == 1
+        return done
+
+    def mark_unresolved(self, *, tenant_id: str, job_id: JobId | str, reason: str) -> bool:
+        """Settle a ready job with no record and no reason as unresolved, and
+        store why, once (the SQLite store's twin; recheck 6, B2)."""
+        tenant = _required(tenant_id, "tenant_id")
+        with self._statements() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE document_jobs SET unresolved_reason = %s "
+                    "WHERE tenant_id = %s AND id = %s AND state = 'ready' AND manifest_sha256 = '' "
+                    "AND published_attempt IS NULL AND unresolved_reason = ''",
+                    (unresolved_reason_text(reason), tenant, str(JobId(job_id))),
+                )
+                done = cur.rowcount == 1
+        return done
+
+    @contextmanager
+    def _statements(self) -> Iterator[Any]:
+        """The connection the statements of one call run on: this thread's
+        publication guard's own (:meth:`publication_guard`), inside its
+        transaction, when the thread holds a guard of this pool -- never a
+        second checkout while the guard holds one (recheck 7, R7-1: at a
+        pool of one connection the guard held it, and the record re-read
+        inside waited for another until the checkout timed out). Committed
+        or rolled back with the guard. Otherwise a checkout of its own,
+        committed when the statements succeed (rolled back when they raise)."""
+        guard = getattr(_HELD, "guard", None)
+        if guard is not None and guard[0] is self._pool:
+            yield guard[1]
+            return
+        with self._pool.connection() as conn:
+            yield conn
+            conn.commit()
+
+    def publication_guard_open(self) -> bool:
+        """Whether this thread is inside a publication guard of this pool:
+        what was written in it commits only when the outermost guard lets
+        go (recheck 8, R8-3: a staged parse is evidence until then)."""
+        guard = getattr(_HELD, "guard", None)
+        return guard is not None and guard[0] is self._pool
+
+    @staticmethod
+    def _lock_publication(conn: Any, key: str) -> None:
+        """Take the document's advisory publication lock in *conn*'s
+        transaction, waiting at most :data:`_PUBLICATION_LOCK_TIMEOUT`."""
+        with conn.cursor() as cur:
+            cur.execute(f"SET LOCAL lock_timeout = '{_PUBLICATION_LOCK_TIMEOUT}'")
+            cur.execute("SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(%s, 0::bigint))",
+                        (key,))
+
+    @contextmanager
+    def publication_guard(self, *, tenant_id: str, document_id: DocumentId | str) -> Iterator[None]:
+        """Hold the document's publication lock IN THE DATABASE (recheck 6,
+        A3): a transaction-scoped advisory lock, so the re-read of a version's
+        record and the move of its manifest are one step across every process
+        on this database -- a replica that rechecked, then paused, can no
+        longer move an older job's parse over the one a newer job published
+        meanwhile. A wait past :data:`_PUBLICATION_LOCK_TIMEOUT` raises (a
+        store error): the publication is left for the next read. Taken once
+        per thread: a guard held already is not taken again.
+
+        ONE connection and ONE transaction (recheck 7, R7-1): the lock, the
+        record re-read and the settlement written inside it all run on the
+        guard's own connection (:meth:`_statements`), so a pool of one
+        connection publishes as a larger one does and nothing inside waits
+        for a second checkout. The transaction commits when the guarded work
+        succeeds -- the settlement and the lock end together, after the
+        move -- and rolls back when it raises. Another document's guard
+        taken inside it takes its lock in the same transaction."""
+        tenant = _required(tenant_id, "tenant_id")
+        key = f"kazma.documents.publication\x1f{tenant}\x1f{DocumentId(document_id)}"
+        held: set[str] = getattr(_HELD, "keys", None) or set()
+        _HELD.keys = held
+        if key in held:
+            yield
+            return
+        outer = getattr(_HELD, "guard", None)
+        if outer is not None and outer[0] is self._pool:
+            self._lock_publication(outer[1], key)  # released with the outer guard's transaction
+            held.add(key)
+            try:
+                yield
+            finally:
+                held.discard(key)
+            return
+        with _GUARDS, self._pool.connection() as conn:
+            self._lock_publication(conn, key)
+            held.add(key)
+            _HELD.guard = (self._pool, conn)
+            try:
+                yield
+            finally:
+                held.discard(key)
+                _HELD.guard = None
+            conn.commit()  # the settlement written inside, and the lock released with it
+
+    @install_statements("every space's ready jobs an older build made, for their record")
+    def unsettled_ready_jobs(
+        self, *, limit: int = 500, after: tuple[Any, Any] | None = None,
+    ) -> JobPage:
+        """Each version's authoritative job whose record is not whole, a page
+        at a time by the raw ``(id, tenant_id)`` after *after* (the SQLite
+        store's twin; both columns are text here)."""
+        bound, params = ("", ()) if after is None else (
+            " AND (j.id, j.tenant_id) > (%s, %s)", (str(after[0]), str(after[1])))
+        size = max(1, min(int(limit), 5000))
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT j.* FROM document_jobs j WHERE j.state = 'ready'"
+                    " AND NOT (j.manifest_sha256 ~ '^[0-9a-f]{64}$' AND j.unresolved_reason = ''"
+                    " AND (j.published_attempt IS NULL OR j.published_attempt >= 0))"
+                    " AND NOT EXISTS (SELECT 1 FROM document_jobs n"
+                    " WHERE n.tenant_id = j.tenant_id AND n.document_id = j.document_id"
+                    " AND n.version_id = j.version_id AND n.state = 'ready'"
+                    " AND (n.updated_at > j.updated_at OR (n.updated_at = j.updated_at AND n.id > j.id)))"
+                    f"{bound} ORDER BY j.id, j.tenant_id LIMIT %s",  # noqa: S608 - fixed clauses
+                    (*params, size),
+                )
+                rows = cur.fetchall()
+            conn.commit()
+        return read_page(rows, size, _row_to_record)
 
     def get_by_idempotency_key(self, *, tenant_id: str, idempotency_key: str) -> DocumentJobRecord | None:
         tenant = _required(tenant_id, "tenant_id")
@@ -458,7 +697,7 @@ class PostgresDocumentJobRepository:
                     if row is None:
                         conn.commit()
                         return None
-                    if int(row["attempt"]) >= int(row["max_attempts"]):
+                    if no_attempt_left(row["state"], row["attempt"], row["max_attempts"]):
                         self._apply_transition(
                             cur, row, target="dead_letter", stage=row["stage"],
                             event_type="attempts_exhausted", error_code="max_attempts",
@@ -565,11 +804,15 @@ class PostgresDocumentJobRepository:
         error_code: str | None = None,
         error_message: str | None = None,
         event_type: str = "transitioned",
+        publication: PublishedParse | None = None,
     ) -> DocumentJobRecord:
+        """See ``DocumentJobRepository.transition`` (*publication* too)."""
         tenant = _required(tenant_id, "tenant_id")
         identifier = str(JobId(job_id))
         source = DocumentJobState(expected_state)
         target = DocumentJobState(new_state)
+        if publication is not None and target is not DocumentJobState.READY:
+            raise ValueError("a published parse is recorded by the transition to ready only")
         now = self._clock()
         with self._pool.connection() as conn:
             try:
@@ -599,7 +842,7 @@ class PostgresDocumentJobRepository:
                     self._apply_transition(
                         cur, row, target=target.value, stage=stage or target.value,
                         event_type=event_type, error_code=error_code,
-                        error_message=error_message, now=now,
+                        error_message=error_message, now=now, publication=publication,
                     )
                     cur.execute(
                         "SELECT * FROM document_jobs WHERE tenant_id = %s AND id = %s",
@@ -912,9 +1155,10 @@ class PostgresDocumentJobRepository:
                       COALESCE(SUM(CASE WHEN state IN ({queueable}) THEN 1 ELSE 0 END),0) AS depth,
                       COALESCE(SUM(CASE WHEN state IN ({active}) AND lease_owner IS NOT NULL THEN 1 ELSE 0 END),0) AS active_leases,
                       COALESCE(SUM(CASE WHEN state = 'retry_wait' THEN 1 ELSE 0 END),0) AS retry_waiting,
-                      COALESCE(SUM(CASE WHEN state = 'dead_letter' THEN 1 ELSE 0 END),0) AS dead_letter,
+                      COALESCE(SUM(CASE WHEN state = 'dead_letter' AND NOT {retried_clause('j', percent='%%')}
+                                        THEN 1 ELSE 0 END),0) AS dead_letter,
                       COALESCE(SUM(CASE WHEN state NOT IN ({terminal}) THEN 1 ELSE 0 END),0) AS non_terminal
-                    FROM document_jobs WHERE TRUE{tenant_clause}
+                    FROM document_jobs j WHERE TRUE{tenant_clause.replace('tenant_id', 'j.tenant_id')}
                     """,
                     params,
                 )
@@ -1047,9 +1291,12 @@ class PostgresDocumentJobRepository:
         retry_at: datetime | None = None,
         cancel_requested: bool | None = None,
         attempt_delta: int = 0,
+        publication: PublishedParse | None = None,
     ) -> None:
         source = DocumentJobState(row["state"])
         self._validate(source, DocumentJobState(target))
+        recorded = ", published_attempt = %s, manifest_sha256 = %s" if publication is not None else ""
+        record = (publication.attempt, publication.sha256) if publication is not None else ()
         next_version = int(row["row_version"]) + 1
         clear_lease = target not in _ACTIVE_STATE_VALUES
         next_cancel = bool(cancel_requested) if cancel_requested is not None else bool(row["cancel_requested"])
@@ -1057,20 +1304,21 @@ class PostgresDocumentJobRepository:
         # is still the stored one; computed here, the statement is plain SQL.
         next_attempt = max(0, int(row["attempt"] or 0) + int(attempt_delta))
         cur.execute(
-            """
+            f"""
             UPDATE document_jobs
             SET state = %s, stage = %s, retry_at = %s, lease_owner = %s,
                 lease_expires_at = %s, heartbeat_at = %s, cancel_requested = %s,
                 error_code = %s, error_message = %s, row_version = %s, updated_at = %s,
-                attempt = %s
+                attempt = %s{recorded}
             WHERE tenant_id = %s AND id = %s AND state = %s AND row_version = %s
-            """,
+            """,  # noqa: S608 - two fixed column names
             (
                 target, stage, retry_at,
                 None if clear_lease else row["lease_owner"],
                 None if clear_lease else row["lease_expires_at"],
                 None if clear_lease else row["heartbeat_at"],
                 next_cancel, error_code, error_message, next_version, now, next_attempt,
+                *record,
                 row["tenant_id"], row["id"], source.value, int(row["row_version"]),
             ),
         )

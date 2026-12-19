@@ -197,7 +197,7 @@ async def test_final_failure_keeps_all_url_reasons(stored_crawl, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_cancel_joins_owned_discovery_task(monkeypatch):
+async def test_cancel_joins_owned_discovery_task(stored_crawl, monkeypatch):
     started, stopped = asyncio.Event(), asyncio.Event()
 
     async def discover(*a, **k):
@@ -210,9 +210,9 @@ async def test_cancel_joins_owned_discovery_task(monkeypatch):
     monkeypatch.setattr(ki, "kb_discover_pages", discover)
     monkeypatch.setattr("kazma_core.security.ssrf.validate_url", lambda *a, **k: ("93.184.216.34",))
     generator = ki.ingest_site("audit", "https://docs.example/tree/")
-    await anext(generator)
+    assert (await anext(generator)).phase == "discover"
     consumer = asyncio.create_task(anext(generator))
-    await started.wait()
+    await asyncio.wait_for(started.wait(), timeout=10)
     consumer.cancel()
     try:
         with pytest.raises(asyncio.CancelledError):

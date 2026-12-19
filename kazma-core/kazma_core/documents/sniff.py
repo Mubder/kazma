@@ -17,7 +17,7 @@ from .errors import (
     DocumentSecurityError,
 )
 
-__all__ = ["SniffResult", "preflight_ooxml", "sniff_document"]
+__all__ = ["SniffResult", "accepted_extensions", "preflight_ooxml", "sniff_document"]
 
 _PDF = b"%PDF-"
 _OLE = bytes.fromhex("D0CF11E0A1B11AE1")
@@ -53,6 +53,12 @@ _EXTENSION_MIMES = {
     ".webp": {"image/webp"},
 }
 _MACRO_EXTENSIONS = frozenset({".docm", ".dotm", ".xlsm", ".xltm", ".pptm", ".potm"})
+
+
+def accepted_extensions() -> frozenset[str]:
+    """Every file extension the document library accepts (``.pdf``, ``.png``
+    ...): the one list, so chat recognises a name of any of them."""
+    return frozenset(_EXTENSION_MIMES)
 _UNSAFE_XML_MARKERS = (b"<!doctype", b"<!entity")
 _NESTED_ARCHIVE_EXTENSIONS = frozenset(
     {".7z", ".bz2", ".gz", ".rar", ".tar", ".tgz", ".xz", ".zip"}

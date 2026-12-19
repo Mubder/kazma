@@ -127,6 +127,8 @@ HANDLER_ADMIN_ONLY: tuple[str, ...] = (
 
 #: Routes whose handler asks about the admin for some callers only.
 HANDLER_SOMETIMES_ADMIN: dict[str, str] = {
+    "/api/kb/libraries": "members list their libraries, only admins may lift the crawl limit",
+    "/api/settings/memory/merge-kb": "only a PUT changing the installation page limit requires admin here",
     "/api/dashboard/status": "only an admin sees the install's cost breaker and silence timer",
     "/api/memory/graph/clear": "another space's graph needs the admin; the caller's own is theirs",
     "/api/swarm/templates": "GET lists the templates for every role; only POST is the admin's",

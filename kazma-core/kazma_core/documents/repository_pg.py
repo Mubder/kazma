@@ -14,7 +14,8 @@ from __future__ import annotations
 import json
 import logging
 import threading
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
 
@@ -35,17 +36,23 @@ from .repository import (
     BlobRecord,
     DocumentAccessError,
     DocumentChunkRecord,
+    DocumentNotHeld,
     DocumentRecord,
+    IndexRecord,
+    IndexTransaction,
+    StillSearchable,
     TombstoneRecord,
     VersionRecord,
     _ACL_COVERS,
     _ACL_PERMISSIONS,
     _BLOB_KINDS,
+    _chunk_ids_by_entry,
     _decode_json,
     gc_marks_from_rows,
     _json_object,
     _required,
     _sha256,
+    require_still_published,
 )
 
 logger = logging.getLogger(__name__)
@@ -153,6 +160,12 @@ CREATE TABLE IF NOT EXISTS document_chunks (
     PRIMARY KEY (tenant_id, library_id, id),
     UNIQUE (tenant_id, library_id, version_id, chunk_index)
 );
+-- The Knowledge publication a row records (repository.PUBLICATION_COLUMN).
+ALTER TABLE document_chunks ADD COLUMN IF NOT EXISTS publication TEXT NOT NULL DEFAULT '';
+-- The document's index order: its counter, and each row's place in it
+-- (repository.SEQUENCE_COLUMN).
+ALTER TABLE document_chunks ADD COLUMN IF NOT EXISTS index_sequence BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS index_sequence BIGINT NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS document_audit_events (
     id BIGSERIAL PRIMARY KEY,
     tenant_id TEXT NOT NULL,
@@ -271,6 +284,8 @@ def _chunk(row: Any) -> DocumentChunkRecord:
         active=bool(r["active"]),
         created_at=str(r["created_at"]),
         updated_at=str(r["updated_at"]),
+        publication=str(r.get("publication") or ""),
+        index_sequence=int(r.get("index_sequence") or 0),
     )
 
 
@@ -282,6 +297,84 @@ def _cell(row: Any, name: str, index: int) -> Any:
     return row[name] if isinstance(row, dict) else row[index]
 
 
+#: The document holds each thread has open (``holding_document_index``), by
+#: ``(pool, tenant, document)`` -> ``(connection, cursor)``: shared by every
+#: repository on the pool, so a second one on the same thread joins the hold
+#: instead of waiting forever on its own advisory lock.
+_HOLDS = threading.local()
+
+
+def _open_holds() -> dict[tuple[int, str, str], tuple[Any, Any]]:
+    opened = getattr(_HOLDS, "open", None)
+    if opened is None:
+        opened = _HOLDS.open = {}
+    return opened
+
+
+def _held_connection(pool: Any) -> Any:
+    """The connection of the latest hold this thread has open on *pool*, or None."""
+    held = [conn for (pool_id, _tenant, _document), (conn, _cur) in _open_holds().items() if pool_id == id(pool)]
+    return held[-1] if held else None
+
+
+class _JoinedConnection:
+    """A hold's connection lent to one statement group of the repository
+    inside it: its own savepoint (the caller's ``transaction()``), its commit
+    and rollback the hold's to make -- here they do nothing, and a failure
+    raised out of the group rolls back to its savepoint."""
+
+    def __init__(self, conn: Any) -> None:
+        self._conn = conn
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._conn, name)
+
+    def commit(self) -> None:
+        """The hold commits once its decision is made."""
+
+    def rollback(self) -> None:
+        """The savepoint the group runs in is rolled back by its failure."""
+
+
+class _HoldingPool:
+    """The pool as the repository checks connections out of it: inside a
+    document hold this thread has open, the hold's own connection, each
+    group in a savepoint of it. A second checkout of the same space in one
+    context is refused once Spaces' second lock is armed (row_security,
+    ``_NestedSpaceCheckout``), and another connection of this thread could
+    wait for the hold's own locks."""
+
+    def __init__(self, pool: Any) -> None:
+        self.raw = pool
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.raw, name)
+
+    @contextmanager
+    def connection(self, **kwargs: Any) -> Iterator[Any]:
+        held = _held_connection(self.raw)
+        if held is None:
+            with self.raw.connection(**kwargs) as conn:
+                yield conn
+            return
+        with held.transaction():
+            yield _JoinedConnection(held)
+
+
+def _lock_document_index(cur: Any, tenant: str, document: DocumentId) -> None:
+    """Serialize, for one document, a publication's record of its chunks
+    with an unindex's mark of that record: a transaction-scoped advisory
+    lock, taken first by both. Row locks alone do not: a document's first
+    record in a library inserts rows the mark cannot see or lock, so a mark
+    found nothing, the record landed after it, and was left for chunks the
+    unindex had taken out (the sixth re-check, Part 1). SQLite's write lock
+    serializes the same two there."""
+    cur.execute(
+        "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(%s, 0::bigint))",
+        (f"kazma-document-index:{tenant}:{document}",),
+    )
+
+
 class PostgresDocumentRepository:
     """Postgres-backed document metadata (multi-replica safe)."""
 
@@ -291,7 +384,9 @@ class PostgresDocumentRepository:
     def __init__(self, pool: Any, *, tenant_quota_bytes: int) -> None:
         if isinstance(tenant_quota_bytes, bool) or int(tenant_quota_bytes) <= 0:
             raise ValueError("tenant_quota_bytes must be a positive integer")
-        self._pool = pool
+        #: Every checkout of this repository goes through the hold this
+        #: thread has open, when it has one (:class:`_HoldingPool`).
+        self._pool = _HoldingPool(pool)
         self._tenant_quota_bytes = int(tenant_quota_bytes)
         self._lock = threading.RLock()
         # Compatibility for DocumentJobRepository SQLite fallback (unused when PG jobs).
@@ -309,6 +404,95 @@ class PostgresDocumentRepository:
 
     def close(self) -> None:
         """No-op — pool is process-owned."""
+
+    # ── a document's index hold: one owner across processes ─────────────
+
+    @property
+    def index_transaction(self) -> IndexTransaction | None:
+        return IndexTransaction.current(self._pool.raw)
+
+    def _open_holds(self) -> dict[tuple[int, str, str], tuple[Any, Any]]:
+        return _open_holds()
+
+    def _hold_key(self, tenant: str, document: DocumentId) -> tuple[int, str, str]:
+        return (id(self._pool.raw), tenant, str(document))
+
+    def _held_cursor(self, tenant: str, document: DocumentId) -> Any:
+        """This thread's hold of the document: ``(connection, cursor)``, or None."""
+        return self._open_holds().get(self._hold_key(tenant, document))
+
+    @contextmanager
+    def holding_document_index(self, *, tenant_id: str, document_id: DocumentId) -> Iterator[None]:
+        """Postgres twin of ``DocumentRepository.holding_document_index``:
+        one transaction holding the document's advisory lock
+        (:func:`_lock_document_index`, the lock a record, a mark and an undo
+        take first), committed when the block ends. This store's writes
+        about the document inside run on its connection, as savepoints
+        (:meth:`_document_transaction`): another connection of the same
+        thread would wait on the hold's own row locks. A hold of the same
+        document already open on this thread is joined; one of another
+        document takes its lock on the open hold's connection (a second
+        checkout in one context is refused once the second lock is armed),
+        until that hold ends."""
+        tenant = _required(tenant_id, "tenant_id")
+        document = DocumentId(document_id)
+        key = self._hold_key(tenant, document)
+        opened = self._open_holds()
+        if key in opened:
+            yield
+            return
+        outer = _held_connection(self._pool.raw)
+        with (
+            IndexTransaction.tracking(self._pool.raw),
+            self._pool.connection() as checked_out,
+            checked_out.transaction(),
+            checked_out.cursor() as cur,
+        ):
+            _lock_document_index(cur, tenant, document)
+            opened[key] = (outer if outer is not None else checked_out, cur)
+            try:
+                yield
+            finally:
+                opened.pop(key, None)
+
+    @contextmanager
+    def _document_transaction(self, tenant: str, document: DocumentId) -> Iterator[Any]:
+        """A cursor for one write about the document, whole or not at all:
+        a savepoint of this thread's hold of it, or a transaction of its own
+        that takes the document's lock first."""
+        held = self._held_cursor(tenant, document)
+        if held is not None:
+            conn, cur = held
+            with conn.transaction():
+                yield cur
+            return
+        with self._pool.connection() as conn, conn.transaction(), conn.cursor() as cur:
+            _lock_document_index(cur, tenant, document)
+            yield cur
+
+    def next_index_sequence(self, *, tenant_id: str, document_id: DocumentId, floor: int = 0) -> int:
+        """Postgres twin of ``DocumentRepository.next_index_sequence``: only
+        inside the document's hold."""
+        tenant = _required(tenant_id, "tenant_id")
+        document = DocumentId(document_id)
+        held = self._held_cursor(tenant, document)
+        if held is None:
+            raise DocumentNotHeld("a document's index order moves only inside its hold")
+        cur = held[1]
+        cur.execute(
+            """SELECT GREATEST(
+                   COALESCE((SELECT index_sequence FROM documents WHERE tenant_id = %s AND id = %s), 0),
+                   COALESCE((SELECT MAX(index_sequence) FROM document_chunks
+                             WHERE tenant_id = %s AND document_id = %s), 0),
+                   %s) + 1 AS following""",
+            (tenant, str(document), tenant, str(document), int(floor)),
+        )
+        following = int(_cell(cur.fetchone(), "following", 0))
+        cur.execute(
+            "UPDATE documents SET index_sequence = %s WHERE tenant_id = %s AND id = %s",
+            (following, tenant, str(document)),
+        )
+        return following
 
     def _require_access(
         self, cur: Any, tenant: str, document_id: DocumentId, actor: str, permission: str
@@ -881,90 +1065,98 @@ class PostgresDocumentRepository:
         document_id: DocumentId,
         version_id: VersionId,
         chunks: list[Any],
+        still_published: StillSearchable | None = None,
+        publication: str = "",
+        index_sequence: int = 0,
     ) -> list[DocumentChunkRecord]:
+        """Postgres twin of ``DocumentRepository.record_indexed_version``:
+        serialized with an unindex's mark of the document
+        (:func:`_lock_document_index`, or a savepoint of this thread's hold
+        of it), *still_published* asked inside it, *publication* and
+        *index_sequence* recorded with every row."""
         tenant = _required(tenant_id, "tenant_id")
         library = _required(library_id, "library_id")
         document = DocumentId(document_id)
         version = VersionId(version_id)
         if not chunks:
             raise ValueError("at least one chunk is required")
+        if still_published is not None and self._held_cursor(tenant, document) is None:
+            raise DocumentNotHeld("a publication's record is written only inside the document's hold")
         now = _now()
-        with self._pool.connection() as conn:
-            try:
-                with conn.cursor() as cur:
-                    cur.execute(
-                        """SELECT source_sha256 FROM document_versions
-                           WHERE tenant_id = %s AND document_id = %s AND id = %s""",
-                        (tenant, str(document), str(version)),
+        with self._document_transaction(tenant, document) as cur:
+            cur.execute(
+                """SELECT source_sha256 FROM document_versions
+                   WHERE tenant_id = %s AND document_id = %s AND id = %s""",
+                (tenant, str(document), str(version)),
+            )
+            version_row = cur.fetchone()
+            if version_row is None:
+                raise DocumentAccessError(
+                    "document version is unavailable in this tenant"
+                )
+            src_sha = _as_dict(version_row)["source_sha256"]
+            if still_published is not None:
+                require_still_published(still_published, chunks)
+            cur.execute(
+                """UPDATE document_chunks SET active = FALSE, updated_at = %s
+                   WHERE tenant_id = %s AND library_id = %s AND document_id = %s""",
+                (now, tenant, library, str(document)),
+            )
+            cur.execute(
+                """DELETE FROM document_chunks
+                   WHERE tenant_id = %s AND library_id = %s AND version_id = %s""",
+                (tenant, library, str(version)),
+            )
+            for item in chunks:
+                if (
+                    str(item.document_id) != str(document)
+                    or str(item.version_id) != str(version)
+                    or item.source_sha256 != src_sha
+                ):
+                    raise ValueError(
+                        "chunk provenance does not match the stored version"
                     )
-                    version_row = cur.fetchone()
-                    if version_row is None:
-                        raise DocumentAccessError(
-                            "document version is unavailable in this tenant"
-                        )
-                    src_sha = _as_dict(version_row)["source_sha256"]
-                    cur.execute(
-                        """UPDATE document_chunks SET active = FALSE, updated_at = %s
-                           WHERE tenant_id = %s AND library_id = %s AND document_id = %s""",
-                        (now, tenant, library, str(document)),
-                    )
-                    cur.execute(
-                        """DELETE FROM document_chunks
-                           WHERE tenant_id = %s AND library_id = %s AND version_id = %s""",
-                        (tenant, library, str(version)),
-                    )
-                    for item in chunks:
-                        if (
-                            str(item.document_id) != str(document)
-                            or str(item.version_id) != str(version)
-                            or item.source_sha256 != src_sha
-                        ):
-                            raise ValueError(
-                                "chunk provenance does not match the stored version"
-                            )
-                        provenance = {
-                            "parser": item.parser,
-                            "parser_version": item.parser_version,
-                        }
-                        cur.execute(
-                            """INSERT INTO document_chunks
-                               (id, tenant_id, library_id, document_id, version_id,
-                                source_url, source_sha256, chunk_index, chunk_hash,
-                                page_start, page_end, block_ids_json, block_hashes_json,
-                                coordinates_json, provenance_json, metadata_json,
-                                index_status, active, created_at, updated_at)
-                               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
-                                       'indexed', TRUE, %s, %s)""",
-                            (
-                                item.chunk_id,
-                                tenant,
-                                library,
-                                str(document),
-                                str(version),
-                                item.source_url,
-                                item.source_sha256,
-                                int(item.chunk_index),
-                                item.chunk_hash,
-                                int(item.page_start),
-                                int(item.page_end),
-                                json.dumps(list(item.block_ids), separators=(",", ":")),
-                                json.dumps(list(item.block_hashes), separators=(",", ":")),
-                                json.dumps(
-                                    list(item.coordinates),
-                                    ensure_ascii=False,
-                                    sort_keys=True,
-                                    separators=(",", ":"),
-                                ),
-                                _json_object(provenance),
-                                _json_object(item.metadata),
-                                now,
-                                now,
-                            ),
-                        )
-                conn.commit()
-            except Exception:
-                conn.rollback()
-                raise
+                provenance = {
+                    "parser": item.parser,
+                    "parser_version": item.parser_version,
+                }
+                cur.execute(
+                    """INSERT INTO document_chunks
+                       (id, tenant_id, library_id, document_id, version_id,
+                        source_url, source_sha256, chunk_index, chunk_hash,
+                        page_start, page_end, block_ids_json, block_hashes_json,
+                        coordinates_json, provenance_json, metadata_json,
+                        index_status, active, created_at, updated_at, publication, index_sequence)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
+                               'indexed', TRUE, %s, %s, %s, %s)""",
+                    (
+                        item.chunk_id,
+                        tenant,
+                        library,
+                        str(document),
+                        str(version),
+                        item.source_url,
+                        item.source_sha256,
+                        int(item.chunk_index),
+                        item.chunk_hash,
+                        int(item.page_start),
+                        int(item.page_end),
+                        json.dumps(list(item.block_ids), separators=(",", ":")),
+                        json.dumps(list(item.block_hashes), separators=(",", ":")),
+                        json.dumps(
+                            list(item.coordinates),
+                            ensure_ascii=False,
+                            sort_keys=True,
+                            separators=(",", ":"),
+                        ),
+                        _json_object(provenance),
+                        _json_object(item.metadata),
+                        now,
+                        now,
+                        str(publication or ""),
+                        int(index_sequence),
+                    ),
+                )
         return self.list_document_chunks(
             tenant_id=tenant,
             library_id=library,
@@ -992,14 +1184,16 @@ class PostgresDocumentRepository:
             params.append(str(VersionId(version_id)))
         if not include_inactive:
             clauses.extend(["active = TRUE", "index_status = 'indexed'"])
+        sql = f"""SELECT * FROM document_chunks
+                  WHERE {' AND '.join(clauses)}
+                  ORDER BY version_id, chunk_index"""
+        held = self._held_cursor(tenant, document)
+        if held is not None:  # inside this thread's hold: what it wrote so far too
+            held[1].execute(sql, params)
+            return [_chunk(row) for row in held[1].fetchall()]
         with self._pool.connection() as conn:
             with conn.cursor() as cur:
-                cur.execute(
-                    f"""SELECT * FROM document_chunks
-                        WHERE {' AND '.join(clauses)}
-                        ORDER BY version_id, chunk_index""",
-                    params,
-                )
+                cur.execute(sql, params)
                 rows = cur.fetchall()
             conn.commit()
         return [_chunk(row) for row in rows]
@@ -1010,9 +1204,47 @@ class PostgresDocumentRepository:
         tenant_id: str,
         document_id: DocumentId,
         library_id: str | None = None,
+        still_searchable: StillSearchable | None = None,
+        index_sequence: int = 0,
     ) -> int:
+        """Postgres twin of ``DocumentRepository.tombstone_document_chunks``:
+        with *still_searchable* the document's records are locked
+        (:func:`_lock_document_index`, or a savepoint of this thread's hold
+        of it, then the rows ``FOR UPDATE``), the library asked and the rows
+        it does not hold marked -- with the withdrawal's *index_sequence* --
+        in one transaction, so a publication's record written meanwhile waits."""
         tenant = _required(tenant_id, "tenant_id")
         document = DocumentId(document_id)
+        if still_searchable is not None:
+            library = _required(library_id or "", "library_id")
+            if self._held_cursor(tenant, document) is None:
+                raise DocumentNotHeld("an unindex's mark is written only inside the document's hold")
+            # One transaction: committed at the block's end, rolled back by
+            # any failure -- a reader that fails marks nothing.
+            with self._document_transaction(tenant, document) as cur:
+                cur.execute(
+                    """SELECT id FROM document_chunks
+                       WHERE tenant_id = %s AND library_id = %s AND document_id = %s
+                         AND index_status != 'tombstoned'
+                       FOR UPDATE""",
+                    (tenant, library, str(document)),
+                )
+                rows = [str(_as_dict(row)["id"]) for row in cur.fetchall()]
+                kept = set(still_searchable(rows)) if rows else set()
+                marked = [row for row in rows if row not in kept]
+                count = 0
+                if marked:
+                    cur.execute(
+                        """UPDATE document_chunks
+                           SET active = FALSE, index_status = 'tombstoned', updated_at = %s,
+                               index_sequence = CASE WHEN %s > 0 THEN %s ELSE index_sequence END
+                           WHERE tenant_id = %s AND library_id = %s AND document_id = %s
+                             AND id = ANY(%s) AND index_status != 'tombstoned'""",
+                        (_now(), int(index_sequence), int(index_sequence), tenant, library, str(document),
+                         marked),
+                    )
+                    count = cur.rowcount
+            return int(count or 0)
         library_clause = ""
         params: list[Any] = [_now(), tenant, str(document)]
         if library_id is not None:
@@ -1031,6 +1263,48 @@ class PostgresDocumentRepository:
             conn.commit()
         return int(count or 0)
 
+    def while_index_record_held(self, *, tenant_id: str, library_id: str, document_id: DocumentId,
+                                act: Callable[[IndexRecord], Any]) -> Any:
+        """Postgres twin of ``DocumentRepository.while_index_record_held``:
+        *act* is called with what is recorded as searchable for the document
+        in the library (``IndexRecord``) inside the document's hold
+        (:meth:`holding_document_index`, joined when this thread holds it).
+        Writes nothing here."""
+        tenant = _required(tenant_id, "tenant_id")
+        library = _required(library_id, "library_id")
+        document = DocumentId(document_id)
+        with self.holding_document_index(tenant_id=tenant, document_id=document):
+            cur = self._held_cursor(tenant, document)[1]
+            cur.execute(
+                """SELECT version_id, id, publication, index_sequence FROM document_chunks
+                   WHERE tenant_id = %s AND library_id = %s AND document_id = %s
+                     AND active = TRUE AND index_status = 'indexed'""",
+                (tenant, library, str(document)),
+            )
+            rows = [_as_dict(row) for row in cur.fetchall()]
+            recorded = IndexRecord.of_rows(
+                (r["version_id"], r["id"], r["publication"], r["index_sequence"]) for r in rows)
+            return act(recorded)
+
+    def withdrawn_index_sequence(self, *, tenant_id: str, library_id: str, document_id: DocumentId) -> int:
+        """Postgres twin of ``DocumentRepository.withdrawn_index_sequence``."""
+        tenant = _required(tenant_id, "tenant_id")
+        library = _required(library_id, "library_id")
+        document = DocumentId(document_id)
+        sql = """SELECT COALESCE(MAX(index_sequence), 0) AS top FROM document_chunks
+                 WHERE tenant_id = %s AND library_id = %s AND document_id = %s
+                   AND index_status = 'tombstoned'"""
+        held = self._held_cursor(tenant, document)
+        if held is not None:
+            held[1].execute(sql, (tenant, library, str(document)))
+            return int(_cell(held[1].fetchone(), "top", 0) or 0)
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(sql, (tenant, library, str(document)))
+                row = cur.fetchone()
+            conn.commit()
+        return int(_cell(row, "top", 0) or 0)
+
     @install_statements("what is searchable in every space, listed")
     def active_index_entries(self) -> list[tuple[str, str, str, str]]:
         """Every ``(tenant, library, document, version)`` this store records
@@ -1046,6 +1320,50 @@ class PostgresDocumentRepository:
             conn.commit()
         return [(str(r["tenant_id"]), str(r["library_id"]), str(r["document_id"]), str(r["version_id"]))
                 for r in rows]
+
+    @install_statements("what is searchable in every space, by chunk")
+    def active_index_chunk_ids(self) -> dict[tuple[str, str, str, str], frozenset[str]]:
+        """Postgres twin of ``DocumentRepository.active_index_chunk_ids``."""
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """SELECT tenant_id, library_id, document_id, version_id, id
+                       FROM document_chunks WHERE active = TRUE AND index_status = 'indexed'"""
+                )
+                rows = [_as_dict(row) for row in cur.fetchall()]
+            conn.commit()
+        return _chunk_ids_by_entry(
+            (r["tenant_id"], r["library_id"], r["document_id"], r["version_id"], r["id"]) for r in rows)
+
+    @install_statements("what is searchable in every space, by publication")
+    def active_index_publications(self) -> dict[tuple[str, str, str, str], frozenset[str]]:
+        """Postgres twin of ``DocumentRepository.active_index_publications``."""
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """SELECT tenant_id, library_id, document_id, version_id, publication
+                       FROM document_chunks WHERE active = TRUE AND index_status = 'indexed'"""
+                )
+                rows = [_as_dict(row) for row in cur.fetchall()]
+            conn.commit()
+        return _chunk_ids_by_entry(
+            (r["tenant_id"], r["library_id"], r["document_id"], r["version_id"], r["publication"]) for r in rows)
+
+    def indexed_document_ids(self, *, tenant_id: str, library_id: str) -> tuple[str, ...]:
+        """Postgres twin of ``DocumentRepository.indexed_document_ids``."""
+        tenant = _required(tenant_id, "tenant_id")
+        library = _required(library_id, "library_id")
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """SELECT DISTINCT document_id FROM document_chunks
+                       WHERE tenant_id = %s AND library_id = %s AND active = TRUE AND index_status = 'indexed'
+                       ORDER BY document_id""",
+                    (tenant, library),
+                )
+                rows = [_as_dict(row) for row in cur.fetchall()]
+            conn.commit()
+        return tuple(str(r["document_id"]) for r in rows)
 
     def list_indexed_libraries(
         self, *, tenant_id: str, document_id: DocumentId
@@ -1214,52 +1532,50 @@ class PostgresDocumentRepository:
         normalized_reason = _required(reason, "reason")
         tombstone_id = str(new_artifact_id())
         now = _now()
-        with self._pool.connection() as conn:
-            try:
-                with conn.cursor() as cur:
-                    # Write access (owner or write ACL) — same as SQLite path.
-                    self._require_access(cur, tenant, identifier, actor, "write")
-                    cur.execute(
-                        """
-                        UPDATE documents SET deleted_at = %s, updated_at = %s
-                        WHERE tenant_id = %s AND id = %s AND deleted_at IS NULL
-                        """,
-                        (now, now, tenant, str(identifier)),
-                    )
-                    cur.execute(
-                        """
-                        INSERT INTO document_tombstones
-                            (id, tenant_id, document_id, deleted_by, reason, deleted_at)
-                        VALUES (%s, %s, %s, %s, %s, %s)
-                        ON CONFLICT (tenant_id, document_id) DO NOTHING
-                        """,
-                        (
-                            tombstone_id,
-                            tenant,
-                            str(identifier),
-                            actor,
-                            normalized_reason,
-                            now,
-                        ),
-                    )
-                    cur.execute(
-                        """UPDATE document_chunks
-                           SET active = FALSE, index_status = 'tombstoned', updated_at = %s
-                           WHERE tenant_id = %s AND document_id = %s""",
-                        (now, tenant, str(identifier)),
-                    )
-                    cur.execute(
-                        """
-                        SELECT * FROM document_tombstones
-                        WHERE tenant_id = %s AND document_id = %s
-                        """,
-                        (tenant, str(identifier)),
-                    )
-                    row = cur.fetchone()
-                conn.commit()
-            except Exception:
-                conn.rollback()
-                raise
+        # Its own transaction, or a savepoint of the document's hold: a
+        # delete holds it from reading the libraries to here
+        # (``DocumentService.delete_document``), and another connection of
+        # this thread would wait on the hold's own row locks.
+        with self._document_transaction(tenant, identifier) as cur:
+            # Write access (owner or write ACL) — same as SQLite path.
+            self._require_access(cur, tenant, identifier, actor, "write")
+            cur.execute(
+                """
+                UPDATE documents SET deleted_at = %s, updated_at = %s
+                WHERE tenant_id = %s AND id = %s AND deleted_at IS NULL
+                """,
+                (now, now, tenant, str(identifier)),
+            )
+            cur.execute(
+                """
+                INSERT INTO document_tombstones
+                    (id, tenant_id, document_id, deleted_by, reason, deleted_at)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                ON CONFLICT (tenant_id, document_id) DO NOTHING
+                """,
+                (
+                    tombstone_id,
+                    tenant,
+                    str(identifier),
+                    actor,
+                    normalized_reason,
+                    now,
+                ),
+            )
+            cur.execute(
+                """UPDATE document_chunks
+                   SET active = FALSE, index_status = 'tombstoned', updated_at = %s
+                   WHERE tenant_id = %s AND document_id = %s""",
+                (now, tenant, str(identifier)),
+            )
+            cur.execute(
+                """
+                SELECT * FROM document_tombstones
+                WHERE tenant_id = %s AND document_id = %s
+                """,
+                (tenant, str(identifier)),
+            )
+            row = cur.fetchone()
         r = _as_dict(row)
         return TombstoneRecord(
             id=r["id"],

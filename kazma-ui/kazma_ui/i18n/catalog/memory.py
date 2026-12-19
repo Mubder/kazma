@@ -76,6 +76,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "تعذّر البحث في المكتبة المعرفية: هذه ليست نتيجة فارغة.",
         "en": "Knowledge search failed: this is not an empty result.",
     },
+    "memory.console.knowledge_search_partial": {
+        "ar": "تعذّر تشغيل جزء من البحث في المكتبة المعرفية: قد تنقص بعض النتائج.",
+        "en": "Part of the Knowledge search could not run: some matches may be missing.",
+    },
     "memory.confirm_delete": {
         "ar": "حذف هذا الكيان؟",
         "en": "Delete this entity shell?",

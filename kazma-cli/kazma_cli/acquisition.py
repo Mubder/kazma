@@ -2,7 +2,8 @@
 
 ``status`` and ``credits`` read; ``purge-finished`` is the operator's purge of
 the crawl journal (Knowledge audit KB-E04): it removes this install's
-finished crawl records, never a running one.
+finished crawl records, never a running one, and a stopped crawl waiting for
+Resume only with ``--include-interrupted``.
 """
 from __future__ import annotations
 
@@ -20,12 +21,14 @@ def run(args):
     parser.add_argument('--job', help='Retained crawl job ID')
     parser.add_argument('--json', action='store_true', help='Print structured cached evidence')
     parser.add_argument('--language', choices=['en', 'ar'], default='en')
+    parser.add_argument('--include-interrupted', action='store_true',
+                        help='purge-finished also removes stopped crawls waiting for Resume')
     options = parser.parse_args(args)
     try:
         if options.action == 'purge-finished':
             from kazma_core.web_acquire.crawl_jobs import purge_terminal
 
-            removed = purge_terminal()
+            removed = purge_terminal(include_interrupted=options.include_interrupted)
             report = dict(ok=True, removed=removed)
             if not options.json:
                 print(f'Removed finished crawl records: {removed}')

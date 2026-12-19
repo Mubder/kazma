@@ -5,6 +5,7 @@ A blob still referenced by a live document stays required.
 
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 from pathlib import Path
 
@@ -14,9 +15,10 @@ from kazma_core.documents.backup import _read_references
 from kazma_core.migration.bundle import Manifest
 from kazma_core.migration.exporter import _export_document_store
 
-_LIVE = "ab" * 32
-_DEAD = "cd" * 32
-_SHARED = "ef" * 32
+# Each blob is named by its digest: the export checks the bytes against it.
+_LIVE = hashlib.sha256(b"live-bytes").hexdigest()
+_DEAD = hashlib.sha256(b"dead-bytes").hexdigest()
+_SHARED = hashlib.sha256(b"shared-bytes").hexdigest()
 
 
 def _store(root: Path) -> Path:
@@ -123,6 +125,12 @@ def test_export_ignores_a_missing_deleted_blob_and_rejects_a_missing_live_one(
     assert "error" not in copied
 
     live_file = root / "quarantine" / "sha256" / _LIVE[:2] / _LIVE[2:4] / _LIVE
+    # A live file whose bytes no longer match its digest is never exported.
+    live_file.write_bytes(b"live-bytez")
+    staging_damaged = tmp_path / "staging-live-damaged"
+    staging_damaged.mkdir()
+    with pytest.raises(RuntimeError, match="do not match their digest"):
+        _export_document_store(staging_damaged, Manifest(), lambda _msg: None)
     live_file.unlink()
     staging2 = tmp_path / "staging-live-missing"
     staging2.mkdir()

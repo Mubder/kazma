@@ -1304,6 +1304,7 @@ _STATUS_BY_CODE: dict[str, int] = {
     "library_not_found": 404,
     "artifact_access_denied": 404,
     "not_ready": 409,
+    "source_not_stored": 409,
     "idempotency_conflict": 409,
     "intake_taken_over": 409,
     "intake_too_large": 413,
@@ -1319,6 +1320,8 @@ _STATUS_BY_CODE: dict[str, int] = {
     "worker_isolation_invalid": 503,
     "worker_isolation_unavailable": 503,
     "worker_isolation_busy": 503,
+    "knowledge_search_unavailable": 503,
+    "knowledge_storage_full": 507,
 }
 
 

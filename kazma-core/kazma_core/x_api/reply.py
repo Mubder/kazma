@@ -784,6 +784,9 @@ class KnowledgeGrounding:
     library_ids: tuple[str, ...] = ()
     status: str = "unused"
     sources: tuple[dict[str, Any], ...] = ()
+    #: Part of the search could not run: the hits may miss what it holds,
+    #: and no hits is ``incomplete``, never ``no_results``.
+    partial: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -792,6 +795,7 @@ class KnowledgeGrounding:
             "libraries": list(self.library_ids),
             "status": self.status,
             "sources": list(self.sources),
+            "partial": self.partial,
         }
 
 
@@ -861,6 +865,7 @@ def _knowledge_notes_sync(
             return KnowledgeGrounding(status="no_results")
         ids = [ident for ident in ids if (library_row := store.get_library_for_tenant(ident, tenant)) is not None
                and not library_row.get("archived")]
+        partial = False  # the local keyword search raises when it cannot run
         if local_only:
             # Local lexical retrieval never constructs the semantic layer or
             # embeds the query. Fetch only active chunks in authorized libraries.
@@ -874,6 +879,7 @@ def _knowledge_notes_sync(
                     if ident in rows and rows[ident]["library_id"] in ids][:cap]
         else:
             hits = index.search_all_sync(q, ids, top_k=cap)
+            partial = bool(getattr(hits, "partial", False))
             from types import SimpleNamespace
 
             # Rehydrate active provenance at use time; an index hit can race a
@@ -908,12 +914,12 @@ def _knowledge_notes_sync(
                             "content": text, "content_hash": digest, "truncated": len(content) > 2400,
                             "published_at": metadata.get("published_at"), "retrieved_at": time.time()})
         if not chunks:
-            return KnowledgeGrounding(status="no_results")
+            return KnowledgeGrounding(status="incomplete" if partial else "no_results", partial=partial)
         return KnowledgeGrounding(
             notes=format_untrusted_block("\n".join(chunks), source="knowledge"),
             hit_count=len(chunks),
             library_ids=tuple(libs_used),
-            status="available", sources=tuple(sources),
+            status="available", sources=tuple(sources), partial=partial,
         )
     except Exception:
         logger.debug("[x-reply] knowledge lookup failed", exc_info=True)

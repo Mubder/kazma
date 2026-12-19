@@ -234,6 +234,19 @@ def _first(cur: Any, sql: str) -> Any:
     return next(iter(row.values())) if isinstance(row, dict) else row[0]
 
 
+def restore_database_identity(conn: Any) -> dict[str, Any]:
+    """Read the restore journal's existing identity on its locked session.
+
+    The database OID distinguishes a database recreated under the same
+    name. A restore can target any database, including a different install.
+    """
+    row = conn.execute(
+        "SELECT pg_catalog.current_database() AS name, (SELECT d.oid::bigint FROM pg_catalog.pg_database d "
+        "WHERE d.datname = pg_catalog.current_database()) AS oid, pg_catalog.inet_server_port() AS port"
+    ).fetchone()
+    return {"name": str(row["name"]), "oid": int(row["oid"]), "port": row["port"]}
+
+
 def _read_server_identity(cur: Any) -> tuple[str, str, str]:
     """Which server and database *cur*'s connection reached, with what kind
     of value tells the server: ``("system", identifier, database)`` -- the

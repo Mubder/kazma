@@ -1,6 +1,6 @@
 agent:
   name: kazma
-  version: 0.22.2
+  version: 0.23.0
   language: en
   rtl: false
   # Task runtime (plan, step budgets, plan card). Off = plain turns.

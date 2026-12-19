@@ -238,9 +238,11 @@ def test_research_session_cancel_and_routes(monkeypatch, tmp_path):
 
 def test_merge_kb_api_keys_include_explain_and_smart():
     """Settings merge-kb contract includes industry toggles."""
-    from pathlib import Path
+    from kazma_core.stores.knowledge_index import KB_SMART_SEARCH_KEY
 
     src = module_source("kazma-ui/kazma_ui/routes_direct.py")
     assert "explain_recall" in src
     assert "smart_search" in src
-    assert "knowledge.smart_search" in src
+    assert KB_SMART_SEARCH_KEY == "knowledge.smart_search"
+    assert "get(KB_SMART_SEARCH_KEY)" in src
+    assert '("smart_search", KB_SMART_SEARCH_KEY)' in src

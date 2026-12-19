@@ -544,7 +544,8 @@ INSTALL_INSIDE_A_SPACE: dict[str, str] = {
     "kazma-core/kazma_core/config_store.py::ConfigStore._pg_access":
         "the settings table: the space role has no right on it and holds none of its locks",
 }
-#: The same for a space checkout inside another: none.
+#: The same for a space checkout inside another. None: the document
+#: publication guard's statements run on its own connection (recheck 7, R7-1).
 SPACE_INSIDE_A_SPACE: dict[str, str] = {}
 
 _DECLARES = ("install_inside_a_space", "space_inside_a_space")

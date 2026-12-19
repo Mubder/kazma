@@ -41,7 +41,7 @@ from kazma_core.spaces import scope
 
 from tests._as_request import in_space
 from tests._as_request import own as tests_own_of
-from tests._documents_seed import Seeded, seed_document, seeded_service
+from tests._documents_seed import Seeded, seed_document, seed_unready_document, seeded_service
 from tests._refusal import refused_code
 from tests._space_matrix import Matrix, case
 
@@ -159,7 +159,12 @@ class World:
         assert self.mark_b in content["text"]
         job = tests_own_of(self.service).job_status(tenant_id=Matrix.SPACE_B, job_id=self.b.job_id,
                                       actor_id=self.matrix.account_b)
-        assert job is not None and job["state"] == "received", job
+        # Seeded ready, by the product's own verification (recheck 3); no
+        # other job of B's document was made (a retry, a reprocess).
+        assert job is not None and job["state"] == "ready", job
+        jobs = tests_own_of(self.service.jobs).document_job_ids(tenant_id=Matrix.SPACE_B,
+                                                                document_id=self.b.document_id)
+        assert [str(found) for found in jobs] == [str(self.b.job_id)], jobs
         assert not tests_own_of(self.service).list_document_artifacts(
             tenant_id=Matrix.SPACE_B, actor_id=self.matrix.account_b, document_id=self.b.document_id,
         ), "an artifact was made of B's document"
@@ -402,9 +407,10 @@ def _by_job(path: str, *, method: str = "get", own_ok: tuple[int, ...] = (200,))
 
 case("GET /api/documents/jobs/{job_id}", ITEM)(_by_job("/api/documents/jobs/{job_id}"))
 case("GET /api/documents/jobs/{job_id}/events", ITEM)(_by_job("/api/documents/jobs/{job_id}/events"))
+# A's seeded job is ready: it cannot be cancelled or retried, and A's own
+# answers the state (409), never "unknown".
 case("POST /api/documents/jobs/{job_id}/cancel", ITEM)(
-    _by_job("/api/documents/jobs/{job_id}/cancel", method="post"))
-# A received job cannot be retried: A's own answers the state, never "unknown".
+    _by_job("/api/documents/jobs/{job_id}/cancel", method="post", own_ok=(200, 409)))
 case("POST /api/documents/jobs/{job_id}/retry", ITEM)(
     _by_job("/api/documents/jobs/{job_id}/retry", method="post", own_ok=(200, 409)))
 
@@ -549,7 +555,7 @@ def tool_document_status(matrix: Matrix) -> None:
         for reply in (by_job, by_document, overview):
             w.nothing_of_b(reply)
         assert w.b.document_id[:8] not in overview, "B's document is in A's overview"
-        assert "received" in w.run(tools.document_status(job_id=w.a.job_id))
+        assert "ready" in w.run(tools.document_status(job_id=w.a.job_id))
 
 
 @case("tool:document_import", ITEM)
@@ -595,8 +601,10 @@ def tool_document_cancel(matrix: Matrix) -> None:
     with world(matrix) as w, matrix.as_a():
         other = w.run(tools.document_cancel(w.b.job_id))
         w.nothing_of_b(other)
-        w.b_is_untouched()  # B's job is still received
-        mine = w.seed_a("cancelled")
+        w.b_is_untouched()  # B's job is still as seeded
+        # A job of A's still running can be cancelled (a ready one cannot).
+        mine = seed_unready_document(w.service, tenant_id=Matrix.SPACE_A, owner=matrix.account_a,
+                                     marker=matrix.plant("cancelled").a)
         w.run(tools.document_cancel(mine.job_id))
         job = w.service.job_status(tenant_id=Matrix.SPACE_A, job_id=mine.job_id, actor_id=matrix.account_a)
         assert job["state"] == "cancelled", job

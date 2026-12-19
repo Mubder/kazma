@@ -60,16 +60,23 @@ class DocxParser:
 class XlsxParser:
     def parse(self, path: Path, context: ParseContext) -> DocumentIR:
         from openpyxl import load_workbook
+        from openpyxl.utils import get_column_letter
 
         workbook = load_workbook(path, read_only=True, data_only=True, keep_links=False)
+        # The same cells as written: a formula whose result was never saved
+        # (a workbook no spreadsheet program has calculated) reads as empty
+        # in the values, and a total that is missing looked like a blank.
+        formulas = load_workbook(path, read_only=True, data_only=False, keep_links=False)
         try:
             if len(workbook.sheetnames) > context.config.max_sheets:
                 raise DocumentLimitError("Workbook sheet count exceeds the configured limit")
             builder = IRBuilder(path, context)
             for sheet_name in workbook.sheetnames:
                 sheet = workbook[sheet_name]
+                written = formulas[sheet_name].iter_rows(values_only=True)
                 builder.count_images(len(getattr(sheet, "_images", ()) or ()))
                 rows: list[str] = []
+                uncalculated: list[str] = []
                 row_count = 0
                 for row_count, row in enumerate(sheet.iter_rows(values_only=True), start=1):
                     if row_count > context.config.max_rows_per_sheet:
@@ -78,16 +85,31 @@ class XlsxParser:
                         )
                         row_count -= 1
                         break
-                    values = ["" if value is None else str(value) for value in row]
+                    as_written = next(written, ())
+                    values = []
+                    for column, value in enumerate(row):
+                        formula = as_written[column] if column < len(as_written) else None
+                        if value is None and isinstance(formula, str) and formula.startswith("="):
+                            uncalculated.append(f"{get_column_letter(column + 1)}{row_count}")
+                            values.append(f"{formula} (not calculated)")
+                        else:
+                            values.append("" if value is None else str(value))
                     builder.count_cells(len(values))
                     if any(values):
                         rows.append(" | ".join(values))
+                if uncalculated:
+                    shown = ", ".join(uncalculated[:5]) + (" ..." if len(uncalculated) > 5 else "")
+                    builder.warnings.append(
+                        f"Sheet {sheet_name}: {len(uncalculated)} formula cell(s) have no saved result "
+                        f"({shown}); their formulas are kept, their values are unknown"
+                    )
                 builder.add_page(
                     [
                         (
                             BlockType.TABLE,
                             "\n".join(rows),
-                            {"rows": row_count, "sheet_name": sheet_name},
+                            {"rows": row_count, "sheet_name": sheet_name,
+                             **({"uncalculated_cells": uncalculated[:200]} if uncalculated else {})},
                         )
                     ],
                     metadata={
@@ -99,6 +121,7 @@ class XlsxParser:
             return builder.build(metadata={"sheet_count": len(workbook.sheetnames)})
         finally:
             workbook.close()
+            formulas.close()
 
 
 class PptxParser:

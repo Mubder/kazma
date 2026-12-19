@@ -31,6 +31,8 @@ from kazma_core.documents.repository import DocumentRepository
 from kazma_core.documents.retention import DocumentGarbageCollector
 from kazma_core.documents.storage import ContentAddressedStorage
 
+from tests.test_document_backup_digests import _manifest
+
 # Verified against a real Postgres; the CI Postgres job runs every test
 # carrying this marker (scripts/postgres_suite.py).
 pytestmark = pytest.mark.postgres
@@ -755,7 +757,8 @@ def test_readiness_negative_control_a_fallback_is_never_ready(monkeypatch):
 def test_backup_consistency_db_blob_manifest(tmp_path):
     cfg, repo, _jobs, storage, _audit = _store(tmp_path)
     doc, ver, _sha = _make_referenced_blob(repo, storage, data=b"backup body")
-    storage.for_space("t1").write_manifest(document_id=doc.id, version_id=ver.id, manifest={"ir": {"pages": []}})
+    storage.for_space("t1").write_manifest(document_id=doc.id, version_id=ver.id,
+                                        manifest=_manifest(str(doc.id), str(ver.id), "backup body"))
     report = perform_document_backup(storage_root=cfg.storage_root, dest_dir=tmp_path / "backups")
     assert report["ok"] and report["copied_blobs"] >= 1 and report["manifests"] == 1
     assert report["verification"]["ok"] and report["verification"]["checked"] >= 1
@@ -800,7 +803,8 @@ def test_migration_document_store_roundtrip(tmp_path, monkeypatch):
     repo = DocumentRepository(str(root_a / "documents.db"), tenant_quota_bytes=10_000_000)
     storage = ContentAddressedStorage(root_a)
     doc, ver, sha = _make_referenced_blob(repo, storage, data=b"cross-machine content")
-    storage.for_space("t1").write_manifest(document_id=doc.id, version_id=ver.id, manifest={"ir": {"pages": []}})
+    storage.for_space("t1").write_manifest(document_id=doc.id, version_id=ver.id,
+                                        manifest=_manifest(str(doc.id), str(ver.id), "backup body"))
     repo.close()
 
     staging = tmp_path / "staging"

@@ -28,6 +28,7 @@ the document tools; ordinary messages do not; the old turn as the control).
 
 from __future__ import annotations
 
+import functools
 import logging
 import re
 from typing import Any
@@ -70,10 +71,15 @@ _MY_DOCUMENTS_AR: tuple[str, ...] = (
     "نزلته", "حملته", "حمّلته", "أرفقته", "ارفقته",
 )
 
-_FILE_NAME = re.compile(
-    r"(?<![\w.-])([\w-][\w.()-]{0,100}\.(?:pdf|docx?|md|markdown|txt|xlsx?|pptx?|csv|rtf|odt|ods|epub))\b",
-    re.IGNORECASE,
-)
+@functools.cache
+def _file_name_pattern() -> re.Pattern[str]:
+    """A file name of any format the library accepts (``sniff``'s one list):
+    a hand-kept list left out pictures, so "what does receipt.png say?" (or
+    إيصال.jpg) never brought the library into the turn."""
+    from kazma_core.documents.sniff import accepted_extensions
+
+    endings = "|".join(sorted((re.escape(ext.lstrip(".")) for ext in accepted_extensions()), key=len, reverse=True))
+    return re.compile(r"(?<![\w.-])([\w-][\w.()-]{0,100}\.(?:" + endings + r"))\b", re.IGNORECASE)
 
 
 def names_my_documents(text: str) -> bool:
@@ -86,7 +92,7 @@ def names_my_documents(text: str) -> bool:
 
 def _file_names_in(text: str) -> list[str]:
     """The document-like file names *text* gives ("report-q3.pdf"), lower-cased."""
-    return [m.group(1).strip().lower() for m in _FILE_NAME.finditer(str(text or ""))][:10]
+    return [m.group(1).strip().lower() for m in _file_name_pattern().finditer(str(text or ""))][:10]
 
 
 def _one_line(value: Any, limit: int) -> str:
@@ -133,8 +139,10 @@ def _format(rows: list[dict[str, Any]], total: int) -> str:
         "not files in the workspace or on the computer: do not search folders for them. "
         "Read one with document_read(document_id=...); document_status(document_id=...) "
         "says whether it is still being processed. If the one they mean is not listed, "
-        "document_status with no ids lists them all; if they have none, say so and say "
-        "they can upload it on the Documents page."
+        "document_status with no ids lists them all, newest first, a page at a time "
+        "(page=2 and on; the oldest are on the last page), and document_status(query=...) "
+        "finds one by a word of its name; if they have none, say so and say they can "
+        "upload it on the Documents page."
     )
 
 

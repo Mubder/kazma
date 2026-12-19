@@ -21,7 +21,10 @@ and estimated when its frontier is persisted, so a crawl too large is refused
 before anything is fetched); this install's jobs together at most
 :data:`_MAX_BYTES`, and a new job is admitted only with room for a full one --
 terminal jobs are evicted, oldest first, by bytes as well as by count, never
-an active one. ``purge_terminal`` is the operator's purge.
+an active one, and never one stopped with work left within its resume window
+(:data:`RESUME_KEPT_S`): a stopped crawl's frontier is its only resume point.
+A journal holding nothing else to evict refuses new work instead.
+``purge_terminal`` is the operator's purge.
 
 Ownership (KB-E07): an owner records its install, host, process id and
 process start time, and a lease renewed by each of its writes. A job owned
@@ -34,6 +37,8 @@ when the settings store is a Postgres database several installs share.
 """
 from __future__ import annotations
 
+import base64
+import zlib
 import copy
 import asyncio
 import hashlib
@@ -69,6 +74,10 @@ _MAX_BYTES = _MAX_ACTIVE * _MAX_JOB_BYTES
 _KB_RECEIPT_BYTES = 2048
 #: A frontier page's share of a job's bytes, estimated at admission.
 _PAGE_BUDGET_BYTES = _KB_RECEIPT_BYTES + 512
+#: The longest stored-as address a page keeps (within its share above); a
+#: longer one is not journaled, and a resume checks the page holding the
+#: text when it would take another out (``KnowledgeStore.retire_page``).
+_STORED_AS_MAX = 512
 #: A remote owner keeps its job this long after its last write.
 _LEASE_S = 300.0
 #: How far a takeover moves a job's revision: an owner that wrote meanwhile
@@ -76,7 +85,7 @@ _LEASE_S = 300.0
 _FENCE = 1 << 20
 #: Knowledge Library crawl kinds (one at a time per library).
 _KB_KINDS = frozenset({'site', 'refresh'})
-#: The most pages one crawl's frontier holds.
+#: The original research frontier bound. Knowledge is budgeted in bytes.
 FRONTIER_MAX = 1000
 current_crawl = ContextVar('current_acquisition_crawl', default=None)
 _TERMINAL = {'completed', 'partial', 'failed', 'interrupted'}
@@ -190,6 +199,78 @@ def _encoded(row) -> int:
     return len(json.dumps(row, ensure_ascii=True))
 
 
+def _pack_list(items):
+    # Only typed lists of URLs / queue nodes, or pages already checked for
+    # credential fields. Bound BOTH stored bytes and bytes after inflation.
+    raw = json.dumps(items, ensure_ascii=True).encode('ascii')
+    return [len(raw), base64.b64encode(zlib.compress(raw, 1)).decode('ascii')]
+
+
+def _unpack_list(block):
+    try:
+        length, encoded = block
+        if type(length) is not int or not 0 < length <= _MAX_JOB_BYTES:
+            raise ValueError
+        reader = zlib.decompressobj()
+        raw = reader.decompress(base64.b64decode(encoded, validate=True), length + 1)
+        if len(raw) != length or not reader.eof or reader.unused_data:
+            raise ValueError
+        items = json.loads(raw)
+        if not isinstance(items, list):
+            raise ValueError
+        return items
+    except (TypeError, ValueError, zlib.error, RecursionError) as exc:
+        raise _storage_error() from exc
+
+
+def _expand(row):
+    '''Restore the logical job for readers, recovery and registry changes.'''
+    if not isinstance(row, dict):
+        return row
+    if 'page_blocks' in row:
+        blocks = row.pop('page_blocks')
+        if not isinstance(blocks, list) or len(blocks) != 2 or not isinstance(row.get('pages'), list):
+            raise _storage_error()
+        row['pages'] = _unpack_list(blocks[0]) + row['pages'] + _unpack_list(blocks[1])
+    if 'walk_lists' in row:
+        lists = _unpack_list(row.pop('walk_lists'))
+        if len(lists) != 4 or not isinstance(row.get('discovery'), dict):
+            raise _storage_error()
+        row['discovery'].update(zip(('known', 'queue', 'ordered', 'extra'), lists, strict=True))
+    return row
+
+
+def _window(row, url):
+    '''Keep the current pages and last receipt visible on the hot write path.
+
+    Crawl work is sequential. Rotate only when the next claim is outside
+    this window. Every CAS still fences the entire frontier and its lease.
+    '''
+    pages = row['pages']
+    if any(page['url'] == url for page in pages):
+        if 'page_blocks' in row or len(pages) <= 128:
+            return
+    else:
+        _expand(row)
+        if not _valid_row(row):
+            raise _storage_error()
+        pages = row['pages']
+    index = next(n for n, page in enumerate(pages) if page['url'] == url)
+    lo, hi = max(0, index - 1), index + 64
+    # Skip packing for out-of-order claims that would hide the last receipt.
+    cold = pages[:lo] + pages[hi:]
+    if any(p.get('receipt') or p['status'] == 'running' for p in cold):
+        return
+    refuse_vaulted([(_job_key(row['job_id']), {'pages': cold}, _CATEGORY)])
+    row['page_blocks'] = [_pack_list(pages[:lo]), _pack_list(pages[hi:])]
+    row['pages'] = pages[lo:hi]
+    # Compression plus base64 can cost more than the original. A rotation
+    # must never consume the space reserved at admission for outcomes.
+    if _job_bytes(row) > _MAX_JOB_BYTES - 64 * 1024:
+        row.pop('page_blocks')
+        row['pages'] = pages
+
+
 def _read_all(store):
     """Every job row (all installs) with its revision, the admission
     revision, and the old single-value registry when it is still there."""
@@ -211,7 +292,7 @@ def _read_all(store):
         elif isinstance(value, dict) and value.get('evicted'):
             continue  # removed: its keys are deleted after the commit
         else:
-            if not _valid_row(value):
+            if not _valid_row(_expand(value)):
                 raise _storage_error()
             rows[key] = value
     jobs = {row['job_id']: (row, revs.get(key, 0)) for key, row in rows.items()}
@@ -298,12 +379,13 @@ def _valid_row(row):
     if row['owner'] is not None and not isinstance(row['owner'], (list, dict)):
         return False
     pages = row['pages']
-    if (not isinstance(pages, list) or len(pages) > 1000 or not isinstance(row['policy'], dict)
+    if (not isinstance(pages, list) or len(pages) > (_MAX_JOB_BYTES // 32 if row.get('kind', 'site') in _KB_KINDS else FRONTIER_MAX) or not isinstance(row['policy'], dict)
             or not isinstance(row['progress'], dict) or not isinstance(row['claim'], str) or len(row['claim']) != 32):
         return False
     if any(type(row[key]) is not int or row[key] < 0 for key in ('fetched', 'failed', 'ingested', 'skipped', 'pages_unchanged')):
         return False
-    if row.get('discovery') is not None and not _valid_discovery(row['discovery']):
+    if ('walk_lists' not in row and row.get('discovery') is not None
+            and not _valid_discovery(row['discovery'])):
         return False
     if not _valid_optional_fields(row):
         return False
@@ -333,8 +415,13 @@ def _valid_optional_fields(row):
     if any(key in row and type(row[key]) is not bool for key in ('metadata_limited', 'sitemap_limited', 'page_capped', 'auto_resumed')):
         return False
     if any(key in row and (type(row[key]) is not int or row[key] < 0)
-           for key in ('excluded', 'removed', 'query_variants_skipped')):
+           for key in ('excluded', 'removed', 'query_variants_skipped', 'retries_used', 'batch_id', 'continued_after')):
         return False
+    if 'refusal_streak' in row:
+        from kazma_core.web_acquire.page_outcome import valid_streak
+
+        if not valid_streak(row['refusal_streak']):
+            return False
     if 'refusal' in row and not (isinstance(row['refusal'], dict) and isinstance(row['refusal'].get('reason'), str)
                                  and len(row['refusal']['reason']) <= 40
                                  and type(row['refusal'].get('pages')) is int):
@@ -346,6 +433,8 @@ def _valid_optional_fields(row):
     if 'asker' in row and (not isinstance(row['asker'], str) or len(row['asker']) > 120):
         return False
     if 'space' in row and (not isinstance(row['space'], str) or len(row['space']) > 120):
+        return False
+    if 'generation' in row and (not isinstance(row['generation'], str) or len(row['generation']) > 64):
         return False
     return not ('notes' in row and (not isinstance(row['notes'], list) or len(row['notes']) > 16
                                     or any(not isinstance(note, str) for note in row['notes'])))
@@ -363,14 +452,14 @@ def _valid_discovery(state):
     if type(state.get('limited')) is not bool:
         return False
     if state['stage'] == 'bfs' and (not {'queue', 'known', 'ordered', 'extra', 'ambiguous', 'inflight', 'visited'} <= state.keys()
-            or type(state['visited']) is not int or not 0 <= state['visited'] <= 4000):
+            or type(state['visited']) is not int or not 0 <= state['visited'] <= _MAX_JOB_BYTES // 8):
         return False
     for key in ('known', 'ordered', 'extra', 'ambiguous'):
         values = state.get(key, [])
-        if not isinstance(values, list) or len(values) > 4000 or any(not isinstance(url, str) or len(url) > 8192 for url in values):
+        if not isinstance(values, list) or len(values) > _MAX_JOB_BYTES // 8 or any(not isinstance(url, str) or len(url) > 8192 for url in values):
             return False
     queue = state.get('queue', [])
-    if not isinstance(queue, list) or len(queue) > 4000:
+    if not isinstance(queue, list) or len(queue) > _MAX_JOB_BYTES // 8:
         return False
     nodes = queue + ([state['inflight']] if state.get('inflight') is not None else [])
     return all(isinstance(node, list) and len(node) == 2 and isinstance(node[0], str) and len(node[0]) <= 8192
@@ -391,8 +480,25 @@ def _settle_discovery_unknown(row):
         state.update(inflight=None, limited=True)
 
 
+def _job_bytes(row) -> int:
+    """One charge for admission, retention, and comparison with a previous row."""
+    encoded = expanded = _encoded(row)
+    blocks = [row[key] for key in ('walk_lists', 'remainder') if key in row]
+    for block in row.get('page_blocks', []) + blocks:
+        if (not isinstance(block, list) or len(block) != 2 or type(block[0]) is not int
+                or block[0] <= 0 or not isinstance(block[1], str)):
+            raise _storage_error()
+        # Replace the ASCII payload with its expanded length. Retain the
+        # small envelope as headroom, never count both copies of the data.
+        expanded += block[0] - len(block[1])
+    if 'walk_lists' in row:
+        # The packed array omits these four names from the discovery object.
+        expanded += _encoded({name: [] for name in ('known', 'queue', 'ordered', 'extra')})
+    return max(encoded, expanded)
+
+
 def _check_job_bytes(row) -> int:
-    size = _encoded(row)
+    size = _job_bytes(row)
     if size > _MAX_JOB_BYTES:
         raise AcquisitionError(FetchErrorCode.LIMIT, f'Durable crawl job reached its {_MAX_JOB_BYTES // 1024**2}MiB budget; no further work was dispatched.')
     return size
@@ -414,14 +520,15 @@ def _mutate(change):
             mine = {job_id: entry for job_id, entry in all_jobs.items() if _mine(entry[0], install)}
             jobs = {job_id: copy.deepcopy(row) for job_id, (row, _rev) in mine.items()}
             answer = change(jobs)
-            before_total = sum(_encoded(row) for row, _rev in mine.values())
+            before_total = sum(_job_bytes(row) for row, _rev in mine.values())
             total = 0
             items = [(_REVISION, revision + 1, _CATEGORY)]
             for job_id, row in jobs.items():
-                total += _check_job_bytes(row)
                 before = mine.get(job_id)
                 if before is not None and before[0] == row:
+                    total += _job_bytes(row)
                     continue
+                total += _check_job_bytes(row)
                 items.append((_job_key(job_id), row, _CATEGORY))
                 items.append((_rev_key(job_id), (before[1] + _FENCE) if before else 1, _CATEGORY))
             if total > _MAX_BYTES and total > before_total:  # recovery and purges always pass
@@ -459,18 +566,20 @@ def _forget_job_keys(store, job_id):
     store.delete(_job_key(job_id))
 
 
-def _read_job(store, job_id):
+def _read_job(store, job_id, *, hot=False):
     snap = store.snapshot(_job_key(job_id))
     row = snap.get(_job_key(job_id))
     revision = snap.get(_rev_key(job_id), 0)
     if isinstance(row, dict) and row.get('evicted'):
         row = None
+    if not hot:
+        _expand(row)
     if row is not None and (not _valid_row(row) or type(revision) is not int):
         raise _storage_error()
     return row, revision
 
 
-def _mutate_job(job_id, change):
+def _mutate_job(job_id, change, *, hot=False):
     """Change ONE job under its own revision: bytes written stay those of
     this job, whatever the other jobs hold (KB-E04)."""
     lock = _job_lock(job_id)
@@ -480,7 +589,7 @@ def _mutate_job(job_id, change):
         for attempt in range(8):
             if attempt:
                 _retry_pause(attempt)
-            row, revision = _read_job(store, job_id)
+            row, revision = _read_job(store, job_id, hot=hot)
             answer = change(row)
             if row is None:
                 return copy.deepcopy(answer)
@@ -545,25 +654,198 @@ def _owner_gone(row, now):
     return float(owner.get('lease_until') or 0.0) < now
 
 
+def _recover_row(row, now):
+    """End a running job no live owner holds any more; whether it did."""
+    if row['status'] != 'running' or not _owner_gone(row, now):
+        return False
+    # ``process_ended``: a restart, not the owner, stopped it -- a
+    # Knowledge crawl this recent resumes on its own (auto_resume_due).
+    row.update(status='interrupted', owner=None, updated_at=now, interrupted_by='process_ended')
+    _settle_discovery_unknown(row)
+    for page in row['pages']:
+        if page['status'] == 'running':
+            page.update(status='ambiguous', error='Process ended during acquisition/indexing; automatic replay refused.')
+    return True
+
+
 def _recover(jobs):
     now = time.time()
     for row in jobs.values():
-        if row['status'] == 'running' and _owner_gone(row, now):
-            # ``process_ended``: a restart, not the owner, stopped it -- a
-            # Knowledge crawl this recent resumes on its own (auto_resume_due).
-            row.update(status='interrupted', owner=None, updated_at=now, interrupted_by='process_ended')
-            _settle_discovery_unknown(row)
-            for page in row['pages']:
-                if page['status'] == 'running':
-                    page.update(status='ambiguous', error='Process ended during acquisition/indexing; automatic replay refused.')
+        _recover_row(row, now)
+
+
+#: How long a job stopped with work left keeps its place in the journal for
+#: Resume (shown as ``resume_until``). Inside it the job is never evicted to
+#: make room or purged as finished: its frontier is its only resume point.
+#: Past it, it is history like a finished job. An explicit discard (the
+#: library's delete, ``purge_terminal(include_interrupted=True)``) ends it
+#: sooner.
+RESUME_KEPT_S = 30 * 86400
+
+
+def _resume_blocked(row):
+    """The stages that refuse a research pipeline's resume (a failed stage,
+    an uncertain one other than a source's); none for a crawl."""
+    if row.get('kind') != 'research_pipeline':
+        return []
+    return [key for key, effect in (row.get('effects') or {}).items() if effect['status'] == 'failed'
+            or (effect['status'] == 'ambiguous' and not key.startswith('acquire:'))]
+
+
+def _resume_until(row):
+    """Until when an interrupted job keeps its place for Resume; None for a
+    job that cannot resume (finished, refused, or the canary's own, which it
+    removes itself)."""
+    if (row.get('status') != 'interrupted' or row.get('kind', 'site') == 'canary'
+            or (row.get('kind', 'site') in _KB_KINDS and not row.get('generation'))
+            or _resume_blocked(row)):
+        return None
+    return float(row.get('updated_at') or 0.0) + RESUME_KEPT_S
+
+
+def _waits_for_resume(row, now):
+    """A job stopped before it finished that can resume, still inside its
+    resume window."""
+    until = _resume_until(row)
+    return until is not None and now < until
 
 
 def _terminal_bytes_to_free(jobs, job_id):
-    total = sum(_encoded(row) for key, row in jobs.items() if key != job_id)
+    # Other owners can grow their rows without taking the admission lock.
+    total = sum(_MAX_JOB_BYTES if row['status'] == 'running' else _job_bytes(row)
+                for key, row in jobs.items() if key != job_id)
     return total + _MAX_JOB_BYTES - _MAX_BYTES
 
 
-def start(library, seed, policy, *, job_id=None, resume=False, kind=None):
+def next_pages(row):
+    """The action a finished Knowledge run can offer. Its offset fences stale clicks."""
+    if (row.get('kind', 'site') not in _KB_KINDS or row['status'] not in {'completed', 'partial'}
+            or not row.get('generation') or not row.get('remainder') or not row.get('page_capped')):
+        return {}
+    left = row['pages_left']
+    # Old rows used a page count. Do not reissue a consumed legacy offset
+    # if all links in the last batch redirected to already stored pages.
+    legacy = max(len(row['pages']), row.get('continued_after', -1) + 1)
+    return dict(pages_left=left, next_pages=min(left, row['policy']['max_pages']),
+                after=row.get('batch_id', legacy))
+
+
+def _advance(row, after):
+    if next_pages(row).get('after') != after:
+        raise AcquisitionError(FetchErrorCode.POLICY, 'This crawl has no matching continuation.')
+    urls, queue, known = _unpack_list(row.pop('remainder'))
+    row.pop('pages_left')
+    if (not isinstance(urls, list) or any(not isinstance(url, str) or len(url) > 8192 for url in urls)
+            or not isinstance(queue, list) or not isinstance(known, list)):
+        raise _storage_error()
+    # Consume the token together with the queue under the admission CAS.
+    # An empty walk must advance it just as far as a full batch would.
+    row.update(page_capped=False, progress={}, continued_after=after,
+               batch_id=after + max(1, row['policy']['max_pages']))
+    if queue:
+        # Continue the walk from its pending nodes. Keep visited identities
+        # (including failures) but give this batch its own visit allowance.
+        old = row['discovery']
+        state = dict(stage='bfs', queue=queue, known=known, ordered=[], extra=urls,
+                     ambiguous=old['ambiguous'], limited=old['limited'], inflight=None, visited=0)
+        if not _valid_discovery(state):
+            raise _storage_error()
+        row.update(discovered=False, discovery=state, prior_known=len(known) - len(queue))
+    else:
+        cap = row['policy']['max_pages']
+        row['pages'].extend(_pending(urls[:cap]))
+        _save_tail(row, urls[cap:])
+        _reserve_outcomes(row, min(len(urls), cap))
+
+
+def _reserve_outcomes(row, count):
+    if _check_job_bytes(row) + 180 * count > _MAX_JOB_BYTES - 64 * 1024:
+        raise AcquisitionError(FetchErrorCode.LIMIT, 'Durable crawl frontier exceeds the job budget.')
+
+
+def _pending(urls):
+    return [{'url': url, 'status': 'pending', 'receipt': None} for url in urls]
+
+
+def _save_tail(row, urls):
+    state = row.get('discovery') or {}
+    held = {p['url'] for p in row['pages']}
+    urls = list(dict.fromkeys(url for url in urls if url not in held))
+    held.update(urls)
+    queue = [node for node in state.get('queue', []) if node[0] not in held]
+    if urls or queue:
+        if any(not isinstance(url, str) or len(url) > 8192 for url in urls):
+            raise AcquisitionError(FetchErrorCode.LIMIT, 'Crawl tail exceeds its URL budget.')
+        known = state['known'] if queue else []
+        row.setdefault('batch_id', len(row['pages']))
+        row.update(page_capped=True, pages_left=len(urls) + len(queue), remainder=_pack_list([urls, queue, known]))
+
+
+def _evict_for_room(jobs, job_id, row, now):
+    """Evict finished jobs from *jobs* (in place) until *job_id* fits, or
+    refuse it. Part of :func:`start`'s change: it runs inside the one
+    revision-checked :func:`_mutate`.
+
+    Retain a bounded number of outcomes, by count AND bytes, never an
+    active job and never one waiting for Resume: room is kept for this
+    job to grow to its full budget, or the job is refused."""
+    old = sorted((key for key, other in jobs.items() if other['status'] in _TERMINAL and key != job_id
+                  and not _waits_for_resume(other, now)),
+        key=lambda key: jobs[key]['updated_at'])
+    while old:
+        need = _terminal_bytes_to_free(jobs, job_id)
+        if need <= 0 and (row is not None or len(jobs) < _MAX_JOBS):
+            break
+        # Keep small jobs when evicting one older large job is enough.
+        victim = max(old, key=lambda key: min(need, _job_bytes(jobs[key])))
+        old.remove(victim)
+        del jobs[victim]
+    if (row is None and len(jobs) >= _MAX_JOBS) or _terminal_bytes_to_free(jobs, job_id) > 0:
+        raise AcquisitionError(FetchErrorCode.LIMIT,
+            'The crawl journal is full of running work and stopped crawls waiting for Resume; resume or '
+            'remove one (kazma acquisition purge-finished --include-interrupted), or retry after a job '
+            'finishes.', transient=True)
+
+
+def _new_row(job_id, library, seed, policy, now, *, asker, space, own_keys):
+    """A new job's journal row, before :func:`start` claims it."""
+    row = dict(job_id=job_id, library_id=library, seed=seed, policy=policy, pages=[], discovered=False,
+        created_at=now, fetched=0, failed=0, ingested=0, skipped=0, pages_unchanged=0, progress={})
+    if asker:
+        # Who started it (Spaces S2-11): a resume after a restart
+        # runs as them and is held to their features.
+        row['asker'] = asker
+    if space:
+        # Whose share it runs in (S2-08).
+        row['space'] = space
+    if own_keys:
+        # Started in a turn past its person's daily limit (S2-04): a
+        # resume after a restart is held to the same rule
+        # (kb_api.resume_job binds it), never the install's paid keys.
+        row['own_keys_only'] = True
+    return row
+
+
+def _reopen_knowledge_row(row):
+    """Clear a resumed Knowledge crawl's stop, in place, before
+    :func:`start` claims it again."""
+    if row.get('interrupted_by') == 'site_refusing':
+        # The owner's Resume of a crawl the refusing site stopped
+        # asks the site again from a clean run. Any other resume
+        # keeps the run it stopped with, and the retries it spent.
+        row.pop('refusal_streak', None)
+    row.pop('interrupted_by', None)
+    row.pop('refusal', None)  # the site is asked again (a refusing site stopped it)
+    row.pop('notes', None)  # the resumed crawl's own, written when it ends (crawl_verdict)
+    # A Knowledge page's effect is idempotent (one transaction per
+    # page, KB-E02): an explicit resume replays the pages a crash
+    # left uncertain.
+    for page in row['pages']:
+        if page['status'] == 'ambiguous':
+            page.update(status='pending', receipt=None, error='')
+
+
+def start(library, seed, policy, *, job_id=None, resume=False, kind=None, after=None, hold_generation=None):
     from kazma_core.web_acquire.policy import acquisition_policy
     policy = dict(policy, browser_network=acquisition_policy().browser_network)
     if not isinstance(seed, str) or len(seed) > 8192 or not isinstance(library, str) or len(library) > 200:
@@ -587,7 +869,11 @@ def start(library, seed, policy, *, job_id=None, resume=False, kind=None):
         _recover(jobs)
         row = jobs.get(job_id)
         if resume:
-            if row is None or row['status'] != 'interrupted':
+            if hold_generation is not None and (not active or row is None or row.get('generation') != active):
+                raise AcquisitionError(FetchErrorCode.POLICY, 'This library or crawl is no longer available to continue.')
+            if after is not None and row is not None:
+                _advance(row, after)
+            elif row is None or row['status'] != 'interrupted':
                 raise AcquisitionError(FetchErrorCode.POLICY, 'Only an interrupted durable crawl can resume; active or completed work was refused.')
             if (row['library_id'], row['seed'], row['policy']) != (library, seed, policy):
                 raise AcquisitionError(FetchErrorCode.POLICY, 'Crawl scope, limits or acquisition policy changed; start a new crawl.')
@@ -611,40 +897,14 @@ def start(library, seed, policy, *, job_id=None, resume=False, kind=None):
                 other['status'] == 'running' and other['library_id'] == library
                 and other.get('kind', 'site') in _KB_KINDS and key != job_id for key, other in jobs.items()):
             raise CrawlLibraryBusy(library)
-        # Retain a bounded number of outcomes, by count AND bytes, never an
-        # active job: room is kept for this job to grow to its full budget.
-        old = sorted((key for key, other in jobs.items() if other['status'] in _TERMINAL and key != job_id),
-            key=lambda key: jobs[key]['updated_at'])
-        while old and (len(jobs) >= _MAX_JOBS or _terminal_bytes_to_free(jobs, job_id) > 0):
-            del jobs[old.pop(0)]
-        if _terminal_bytes_to_free(jobs, job_id) > 0:
-            raise AcquisitionError(FetchErrorCode.LIMIT, 'Durable crawl registry is full of active work; retry after a job finishes.', transient=True)
+        _evict_for_room(jobs, job_id, row, now)
         if row is None:
-            row = dict(job_id=job_id, library_id=library, seed=seed, policy=policy, pages=[], discovered=False,
-                created_at=now, fetched=0, failed=0, ingested=0, skipped=0, pages_unchanged=0, progress={})
-            if asker:
-                # Who started it (Spaces S2-11): a resume after a restart
-                # runs as them and is held to their features.
-                row['asker'] = asker
-            if space:
-                # Whose share it runs in (S2-08).
-                row['space'] = space
-            if own_keys:
-                # Started in a turn past its person's daily limit (S2-04): a
-                # resume after a restart is held to the same rule
-                # (kb_api.resume_job binds it), never the install's paid keys.
-                row['own_keys_only'] = True
+            row = _new_row(job_id, library, seed, policy, now, asker=asker, space=space, own_keys=own_keys)
+            if hold_generation is not None and active:
+                row['generation'] = active
             jobs[job_id] = row
         elif (row.get('kind', 'site') in _KB_KINDS):
-            row.pop('interrupted_by', None)
-            row.pop('refusal', None)  # the site is asked again (a refusing site stopped it)
-            row.pop('notes', None)  # the resumed crawl's own, written when it ends (crawl_verdict)
-            # A Knowledge page's effect is idempotent (one transaction per
-            # page, KB-E02): an explicit resume replays the pages a crash
-            # left uncertain.
-            for page in row['pages']:
-                if page['status'] == 'ambiguous':
-                    page.update(status='pending', receipt=None, error='')
+            _reopen_knowledge_row(row)
         if kind is not None:
             row['kind'] = kind
         if space and not row.get('space'):
@@ -656,19 +916,47 @@ def start(library, seed, policy, *, job_id=None, resume=False, kind=None):
         _ACTIVE.add(token)
     started = False
     try:
-        row = _mutate(change)
+        if hold_generation is None:
+            row = _mutate(change)
+        else:
+            # Same lock order as forget_library. Hold the original active
+            # generation through the queue CAS, including revision retries.
+            with _REGISTRY_LOCK, hold_generation(library) as active:
+                row = _mutate(change)
         started = True
     finally:
         if not started:
             with _ACTIVE_LOCK:
                 _ACTIVE.discard(token)
-    return _CrawlJob(job_id, token, row['created_at'])
+    return _CrawlJob(job_id, token, row['created_at'],
+                     awaiting_library=not resume and hold_generation is not None and not row.get('generation'))
 
 
 class _CrawlJob:
-    def __init__(self, job_id, token, created_at):
+    def __init__(self, job_id, token, created_at, *, awaiting_library):
+        # Only the original claim may bind a library created after admission.
+        # This permission never travels through a restart or resume.
+        self.awaiting_library = awaiting_library
         self.job_id, self.token = job_id, token
         self.created_at = created_at
+
+    def held_by(self, task):
+        """Bind this job's claim to the task that runs it.
+
+        When the task ends this process no longer holds the claim -- also
+        when it was cancelled before its first step, so its own clean-up
+        never ran (a Stop or the server's drain right after the start): the
+        row still ``running`` is then settled by recovery (:func:`stop`, the
+        next admission) instead of being trusted for the life of the
+        process, which refused every later crawl of the library."""
+        token = self.token
+
+        def release(_task):
+            with _ACTIVE_LOCK:
+                _ACTIVE.discard(token)
+
+        task.add_done_callback(release)
+        return task
 
     def read(self):
         try:
@@ -679,7 +967,7 @@ class _CrawlJob:
             raise AcquisitionError(FetchErrorCode.POLICY, 'Crawl ownership changed; further work was refused.')
         return row
 
-    def update(self, change):
+    def update(self, change, *, hot=False):
         def apply(row):
             if row is None or row['claim'] != self.token or row['status'] != 'running':
                 raise AcquisitionError(FetchErrorCode.POLICY, 'Crawl ownership ended; further work was refused.')
@@ -689,20 +977,26 @@ class _CrawlJob:
             if isinstance(row.get('owner'), dict):
                 row['owner']['lease_until'] = now + _LEASE_S  # every write renews the lease
             return answer
-        return _mutate_job(self.job_id, apply)
+        return _mutate_job(self.job_id, apply, hot=hot)
 
-    def frontier(self, urls):
+    def frontier(self, urls, *, remaining=()):
         urls = list(dict.fromkeys(urls))
-        if len(urls) > FRONTIER_MAX or any(not isinstance(url, str) or len(url) > 8192 for url in urls):
-            raise AcquisitionError(FetchErrorCode.LIMIT, f'Durable crawl frontier exceeds {FRONTIER_MAX} URLs or its URL budget.')
-        # Bounded at admission (KB-E04): the frontier with a full receipt per
-        # page must fit the job's budget, or nothing is fetched.
-        if sum(len(url) for url in urls) + len(urls) * _PAGE_BUDGET_BYTES > _MAX_JOB_BYTES - 64 * 1024:
-            raise AcquisitionError(FetchErrorCode.LIMIT, 'Durable crawl frontier exceeds the job budget; crawl fewer pages.')
+        if any(not isinstance(url, str) or len(url) > 8192 for url in urls):
+            raise AcquisitionError(FetchErrorCode.LIMIT, 'Durable crawl frontier exceeds its URL budget.')
         def change(row):
+            kb = row.get('kind', 'site') in _KB_KINDS
+            # Knowledge retains only the latest receipt. Reserve room for
+            # outcomes and refuse oversized frontiers before the first claim.
+            allowance = 256 if kb else _PAGE_BUDGET_BYTES
+            if ((not kb and len(urls) > FRONTIER_MAX)
+                    or _encoded(urls) + len(urls) * allowance > _MAX_JOB_BYTES - 64 * 1024):
+                raise AcquisitionError(FetchErrorCode.LIMIT, 'Durable crawl frontier exceeds the job budget; crawl fewer pages.')
             if row['discovered']:
                 raise AcquisitionError(FetchErrorCode.POLICY, 'Persisted crawl frontier is immutable.')
-            row.update(pages=[{'url': url, 'status': 'pending', 'receipt': None} for url in urls], discovered=True)
+            row['pages'].extend(_pending(urls))
+            row['discovered'] = True
+            if kb:
+                _save_tail(row, remaining)
             state = row.get('discovery')
             if state is not None:
                 row['discovery'] = dict(stage='complete', ambiguous=state['ambiguous'], limited=state['limited'])
@@ -712,6 +1006,8 @@ class _CrawlJob:
             if row.get('kind', 'site') in _KB_KINDS and 'metadata' in row:
                 row['metadata'] = {url: record for url, record in row['metadata'].items()
                                    if record['status'] != 'completed'}
+            if kb:
+                _reserve_outcomes(row, len(urls))
         self.update(change)
 
     def discovery(self, state):
@@ -720,17 +1016,25 @@ class _CrawlJob:
         def change(row):
             if row['discovered']:
                 raise AcquisitionError(FetchErrorCode.POLICY, 'Completed discovery cannot be replaced.')
-            row['discovery'] = copy.deepcopy(state)
-        self.update(change)
+            row.pop('walk_lists', None)
+            if state['stage'] == 'bfs' and len(state['known']) > 128:
+                rest = dict(state)
+                row['walk_lists'] = _pack_list([rest.pop(k) for k in ('known', 'queue', 'ordered', 'extra')])
+                row['discovery'] = rest
+            else:
+                row['discovery'] = copy.deepcopy(state)
+        self.update(change, hot=True)
 
     def begin_page(self, url):
         def change(row):
+            if row.get('kind', 'site') in _KB_KINDS:
+                _window(row, url)
             page = next(page for page in row['pages'] if page['url'] == url)
             if page['status'] != 'pending':
                 return False
             page['status'] = 'running'
             return True
-        return self.update(change)
+        return self.update(change, hot=True)
 
     def receipt(self, result, *, url=None):
         data = result.evidence()
@@ -758,17 +1062,24 @@ class _CrawlJob:
                     for other in row['pages']:
                         if other is not page and other.get('receipt') is not None:
                             other['receipt'] = None
-        self.update(change)
+        self.update(change, hot=True)
 
     def end_page(self, url, *, error='', new=0, skipped=0, unchanged=False, excluded=False, reason='',
-                 removed=False, digest=''):
+                 removed=False, digest='', stored_as='', streak=None):
         """Settle one page: stored, ``excluded`` by a rule (robots, scope,
         login, gone -- never a failure), or failed; ``reason`` is the code
         the report words (``page_outcome``). ``removed``: the site no longer
         has a page the library held, and its text was taken out of the
         library (counted apart from ``excluded``). ``digest`` names a stored
-        page's text, so a resumed crawl still stores each text once."""
+        page's text, so a resumed crawl still stores each text once, and
+        ``stored_as`` the page it was stored under when that is not *url*
+        (a redirect): a resumed crawl knows which page holds the text, and
+        never takes that page out as a duplicate of *url*.
+        ``streak``: the crawl's run of refusals after this page
+        (``page_outcome.RefusalStreak``), kept with it in the same write."""
         def change(row):
+            if streak is not None:
+                row['refusal_streak'] = dict(streak)
             page = next(page for page in row['pages'] if page['url'] == url)
             if page['status'] != 'running':
                 raise AcquisitionError(FetchErrorCode.POLICY, 'Page outcome already settled; duplicate completion refused.')
@@ -781,6 +1092,8 @@ class _CrawlJob:
                 page['reason'] = str(reason)[:40]
             if digest:
                 page['digest'] = str(digest)[:16]
+            if stored_as and stored_as != url and len(stored_as) <= _STORED_AS_MAX:
+                page['stored_as'] = stored_as
             if unchanged:
                 page['unchanged'] = True
             if removed:
@@ -794,13 +1107,13 @@ class _CrawlJob:
             row['ingested'] += new
             row['skipped'] += skipped
             row['pages_unchanged'] += int(unchanged)
-        self.update(change)
+        self.update(change, hot=True)
 
     def progress(self, update):
         data = asdict(update)
         data['errors'] = data['errors'][-5:]
         data['message'] = data['message'][:2000]
-        self.update(lambda row: row.update(progress=data))
+        self.update(lambda row: row.update(progress=data), hot=True)
 
     def finish(self, status, *, interrupted_by=None, failure=''):
         """End the job with *status*.
@@ -838,6 +1151,15 @@ class _CrawlJob:
                 _ACTIVE.discard(self.token)
 
 
+def run_in_background(job, coro, *, name):
+    """Run a crawl's coroutine as a retained background task that holds
+    *job*'s claim (:meth:`_CrawlJob.held_by`): every surface that starts a
+    crawl in the background starts it here."""
+    from kazma_core.background import spawn_background
+
+    return job.held_by(spawn_background(coro, name=name))
+
+
 async def stop(job_id, *, wait_s=5.0):
     """Stop a crawl as its owner's Stop (long tasks, part 3d).
 
@@ -862,7 +1184,9 @@ async def stop(job_id, *, wait_s=5.0):
     def change(row):
         if row is None:
             return True
-        if row['status'] == 'running':
+        # A crawl whose task ended before it ran (its clean-up never ran)
+        # holds no live claim: it is settled here as the owner's Stop.
+        if row['status'] == 'running' and not _recover_row(row, time.time()):
             return False
         if row['status'] == 'interrupted':
             row['interrupted_by'] = 'stopped'
@@ -878,7 +1202,7 @@ def _process_is_ending():
     return is_shutting_down()
 
 
-#: Pages a report lists, newest last: a crawl holds at most 1,000.
+#: Pages a report lists, newest last.
 _REPORT_PAGES = 1000
 
 
@@ -1157,12 +1481,14 @@ def running_in(space_id):
     return sum(1 for row in _read()[1].values() if _a_running_crawl_of(row, space_id))
 
 
-def active_for_library(library_id):
-    """Ids of this install's running Knowledge crawls of *library_id* (a
-    library delete stops at one, KB-E02)."""
-    return [row['job_id'] for row in _read()[1].values()
-            if row['status'] == 'running' and row['library_id'] == library_id
+def active_for_library(library_id, snapshot=None):
+    """Refuse a delete during a crawl. Under the library closure also
+    capture the jobs to remove, distinguishing later reuse of a job id."""
+    rows = [row for row in _read()[1].values() if row['library_id'] == library_id
             and row.get('kind', 'site') in _KB_KINDS]
+    if snapshot is not None:
+        snapshot.update((row['job_id'], row['created_at']) for row in rows)
+    return [row['job_id'] for row in rows if row['status'] == 'running']
 
 
 def recover():
@@ -1204,7 +1530,7 @@ def auto_resume_due(row, now=None):
     refused (``site_refusing``) are not."""
     now = time.time() if now is None else now
     if not (row.get('status') == 'interrupted' and row.get('interrupted_by') == 'process_ended'
-            and row.get('kind', 'site') in _KB_KINDS
+            and row.get('kind', 'site') in _KB_KINDS and _resume_until(row) is not None
             and now - float(row.get('updated_at') or 0) <= AUTO_RESUME_WITHIN_S):
         return False
     history = _auto_resumes(row, now)
@@ -1231,11 +1557,16 @@ def claim_auto_resume(job_id):
     return _mutate_job(job_id, change)
 
 
-def purge_terminal(*, kinds=None):
+def purge_terminal(*, kinds=None, include_interrupted=False):
     """The operator's purge: remove this install's finished jobs (of
-    *kinds*, every kind when None). Never an active one. Returns how many."""
+    *kinds*, every kind when None). Never an active one, and a job waiting
+    for Resume only when *include_interrupted* (the operator's explicit
+    discard). Returns how many."""
+    now = time.time()
+
     def change(jobs):
         gone = [key for key, row in jobs.items() if row['status'] in _TERMINAL
+                and (include_interrupted or not _waits_for_resume(row, now))
                 and (kinds is None or row.get('kind', 'site') in kinds)]
         for key in gone:
             del jobs[key]
@@ -1243,17 +1574,60 @@ def purge_terminal(*, kinds=None):
     return _mutate(change)
 
 
-def forget_library(library_id):
+def forget_space(space):
+    """Erase even orphaned crawls on retry, after the library rows are gone."""
+    from kazma_core.stores.knowledge import library_of_space
+
+    def change(jobs):
+        gone = [key for key, row in jobs.items()
+                if row.get('space') == space or (not row.get('space')
+                    and row.get('kind', 'site') in _KB_KINDS and library_of_space(row['library_id'], space))]
+        _recover({key: jobs[key] for key in gone})
+        if any(jobs[key]['status'] == 'running' for key in gone):
+            raise AcquisitionError(FetchErrorCode.POLICY, 'A crawl is still running in the space.')
+        for key in gone:
+            del jobs[key]
+        return len(gone)
+    return _mutate(change)
+
+
+def _library_jobs(jobs, library_id, snapshot):
+    return {key: row for key, row in jobs.items()
+            if row['library_id'] == library_id and row.get('kind', 'site') in _KB_KINDS
+            and (snapshot is None or snapshot.get(key) == row['created_at'])}
+
+
+def library_jobs_remain(library_id, snapshot, made_now):
+    """Read back from storage after purge. An older debt without a
+    snapshot cannot vouch for an unbound job after library id reuse."""
+    if snapshot == {}:
+        return False
+    jobs = _library_jobs(_read()[1], library_id, snapshot)
+    if snapshot is not None:
+        return bool(jobs)
+    now = made_now()
+    return any(not now or row.get('generation') != now for row in jobs.values())
+
+
+def forget_library(library_id, *, made_now=None, snapshot=None):
     """A deleted Knowledge library's finished crawls leave the journal.
 
     Nothing can resume them (the resume route refuses a library that is
     gone), so kept they only paged "explicit recovery required" for a
     library the owner had deleted (live 2026-11-05). A running crawl is
-    never removed: the delete refuses while one runs. Returns how many."""
+    never removed: the delete refuses while one runs. Returns how many.
+
+    A deletion snapshot identifies even unbound legacy jobs. Without
+    one, protect unbound jobs while a library exists (monitor and older
+    removal obligations). Always protect the current generation."""
     def change(jobs):
-        gone = [key for key, row in jobs.items()
-                if row['library_id'] == library_id and row['status'] in _TERMINAL
-                and row.get('kind', 'site') in _KB_KINDS]
+        now = made_now() if made_now is not None else None
+        candidates = _library_jobs(jobs, library_id, snapshot)
+        gone = [key for key, row in candidates.items()
+                if now is None or (row.get('generation') != now
+                                   and (snapshot is not None or row.get('generation')))]
+        if any(jobs[key]['status'] == 'running' for key in gone):
+            raise CrawlLibraryBusy(library_id)
         for key in gone:
             del jobs[key]
         return len(gone)
@@ -1272,8 +1646,8 @@ def projection(job_id, *, within=None):
     effects = row.get('effects', {}) if pipeline else {}
     pages = [effect for key, effect in effects.items() if key.startswith('acquire:')] if pipeline else row['pages']
     ambiguous = [page for page in pages if page['status'] == 'ambiguous']
-    blocked = [key for key, effect in effects.items() if effect['status'] == 'failed'
-               or (effect['status'] == 'ambiguous' and not key.startswith('acquire:'))]
+    blocked = _resume_blocked(row)
+    resume_until = _resume_until(row)
     stages = {state: sum(effect['status'] == state for effect in effects.values())
               for state in ('running', 'completed', 'failed', 'ambiguous')}
     fetched = sum(page['status'] == 'completed' and bool((page.get('receipt') or {}).get('ok'))
@@ -1284,14 +1658,15 @@ def projection(job_id, *, within=None):
     status = row['status']
     phase = row['progress'].get('phase', 'starting') if status == 'running' else {
         'completed': 'done', 'partial': 'done', 'failed': 'error', 'interrupted': 'interrupted'}[status]
-    return {**row['progress'], 'job_id': job_id, 'library_id': row['library_id'], 'url': row['seed'], 'kind': row.get('kind', 'site'),
+    return {**row['progress'], **next_pages(row), 'job_id': job_id, 'library_id': row['library_id'], 'url': row['seed'], 'kind': row.get('kind', 'site'),
         'phase': phase, 'fetched': fetched, 'failed': failed + len(ambiguous),
         'excluded': 0 if pipeline else row.get('excluded', 0),
         'removed': 0 if pipeline else row.get('removed', 0),
         'notes': list(row.get('notes', [])),
         'pages': [] if pipeline else page_outcomes(row),
         'ingested': row['ingested'], 'skipped': row['skipped'], 'discovered': len(pages),
-        'resume_available': status == 'interrupted' and not blocked, 'finished_at': None if status == 'running' else row['updated_at'],
+        'resume_available': resume_until is not None, 'finished_at': None if status == 'running' else row['updated_at'],
+        'resume_until': resume_until,
         'acquisition': {'durable': True, 'status': status, 'policy': row['policy'],
             'scope': 'this_install',
             'discovery_ambiguous': len((row.get('discovery') or {}).get('ambiguous', [])),
@@ -1309,4 +1684,4 @@ def projection(job_id, *, within=None):
             if pipeline and status == 'interrupted' else
             refusal_text(row) if status == 'interrupted' and row.get('interrupted_by') == 'site_refusing' else
             'Crawl interrupted; resume continues pending pages and retries uncertain Knowledge pages.'
-            if status == 'interrupted' else row['progress'].get('message', '')}
+            if resume_until is not None else row['progress'].get('message', '')}

@@ -309,8 +309,13 @@ async def test_metadata_failures_are_secret_safe_and_not_mistaken_for_missing(mo
 
 
 @pytest.mark.asyncio
-async def test_kb_progress_does_not_leak_or_reload_job_policy(monkeypatch):
+async def test_kb_progress_does_not_leak_or_reload_job_policy(monkeypatch, tmp_path):
+    from kazma_core.stores.knowledge import KnowledgeStore
     from kazma_core.stores import knowledge_ingest as ki
+
+    store = KnowledgeStore(str(tmp_path / "knowledge.db"))
+    await asyncio.to_thread(store.create_library, "fixture", name="Fixture")
+    monkeypatch.setattr(ki, "get_knowledge_store", lambda: store)
     contexts = []
     async def discover(*args, **kwargs):
         contexts.append(robots.active_robots.get())
@@ -318,13 +323,16 @@ async def test_kb_progress_does_not_leak_or_reload_job_policy(monkeypatch):
     monkeypatch.setattr(ki, 'kb_discover_pages', discover)
     monkeypatch.setattr('kazma_core.security.ssrf.validate_url', lambda *a, **k: ('93.184.216.34',))
     job = ki.ingest_site('fixture', 'https://docs.example/docs/')
-    first = await anext(job)
-    assert first.phase == 'discover' and robots.active_robots.get() is None
-    monkeypatch.setenv('KAZMA_CRAWL_RESPECT_ROBOTS', '0')
-    second = await anext(job)
-    assert second.phase == 'discover' and robots.active_robots.get() is None
-    assert contexts and contexts[0].enforce() is True
-    await job.aclose()
+    try:
+        first = await anext(job)
+        assert first.phase == 'discover' and robots.active_robots.get() is None
+        monkeypatch.setenv('KAZMA_CRAWL_RESPECT_ROBOTS', '0')
+        second = await anext(job)
+        assert second.phase == 'discover' and robots.active_robots.get() is None
+        assert contexts and contexts[0].enforce() is True
+    finally:
+        await job.aclose()
+        await asyncio.to_thread(store.close)
     assert robots.active_robots.get() is None
 
 
