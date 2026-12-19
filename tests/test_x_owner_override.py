@@ -290,14 +290,31 @@ def test_a_settings_backup_leaves_it_out_and_a_restore_never_writes_it(account):
         store.delete("agent.language")
 
 
-def test_an_import_never_carries_it():
-    from kazma_core.migration.importer import _carried_in_migration, _carried_leaves
+@pytest.mark.parametrize("legacy", [False, True])
+def test_an_import_never_carries_it(tmp_path, monkeypatch, legacy):
+    from kazma_core.migration.importer import ImportReport, _carried_in_migration, _restore_settings
 
     assert not _carried_in_migration(OVERRIDE_KEY)
     assert not _carried_in_migration(f"tenant.space-b.{OVERRIDE_KEY}")
     nested = {"connectors": {"x": {"reply": {"owner_override": _on_record(), "mode": "auto"}}}}
-    carried = {key for key, _value, _category in _carried_leaves(nested)}
-    assert carried == {"connectors.x.reply.mode"}  # the control: its sibling travels
+    sibling = "connectors.x.reply.mode"
+    if legacy:
+        (tmp_path / "config.yaml").write_text(json.dumps(nested), encoding="utf-8")
+    else:
+        rows = [{"key": key, "value": _on_record()} for key in (OVERRIDE_KEY, f"tenant.space-b.{OVERRIDE_KEY}")]
+        rows.append({"key": sibling, "value": "auto"})
+        (tmp_path / "settings_rows.json").write_text(json.dumps(rows), encoding="utf-8")
+    carried = {}
+
+    def receive(items):
+        carried.update((key, value) for key, value, _category in items)
+        return len(items)
+
+    monkeypatch.setattr(get_config_store(), "batch_set", receive)
+    report = ImportReport()
+    _restore_settings(tmp_path, SimpleNamespace(has_file=lambda _: False), report, lambda _: None)
+    assert not report.errors
+    assert carried == {sibling: "auto"}
 
 
 @pytest.mark.parametrize("key", [OVERRIDE_KEY, OVERRIDE_KEY + ".enabled", f"tenant.default.{OVERRIDE_KEY}"])
