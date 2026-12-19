@@ -21,6 +21,20 @@ from kazma_core.web_acquire.result import AcquisitionError
 REPO = Path(__file__).resolve().parents[1]
 
 
+def test_packed_discovery_charges_four_independent_lists(monkeypatch):
+    row = {"walk_lists": [32, "x"]}
+    encoded = crawl_jobs._encoded
+    envelope = {"known": [], "queue": [], "ordered": [], "extra": []}
+
+    def inspect(value):
+        if value == envelope:
+            assert len({id(items) for items in value.values()}) == 4
+        return encoded(value)
+
+    monkeypatch.setattr(crawl_jobs, "_encoded", inspect)
+    assert crawl_jobs._job_bytes(row) == encoded(row) + 31 + encoded(envelope)
+
+
 @pytest.fixture
 def journal(tmp_path, monkeypatch):
     store = config_store.ConfigStore(str(tmp_path / "journal.db"))

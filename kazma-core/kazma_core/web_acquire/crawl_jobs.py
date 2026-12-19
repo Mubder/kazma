@@ -493,7 +493,7 @@ def _job_bytes(row) -> int:
         expanded += block[0] - len(block[1])
     if 'walk_lists' in row:
         # The packed array omits these four names from the discovery object.
-        expanded += _encoded(dict.fromkeys(('known', 'queue', 'ordered', 'extra'), []))
+        expanded += _encoded({name: [] for name in ('known', 'queue', 'ordered', 'extra')})
     return max(encoded, expanded)
 
 
