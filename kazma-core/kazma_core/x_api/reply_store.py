@@ -856,6 +856,22 @@ class XReplyStore:
                     conn.rollback()
                 conn.close()
 
+    def posted_to_summoner_since(self, handle: str, epoch: float) -> int:
+        """How many replies this person got since *epoch*, whoever's post they were under."""
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute(
+                    "SELECT COUNT(*) AS n FROM x_replies "
+                    "WHERE status = ? AND summoner = ? AND updated_at >= ? AND tenant_id = ?",
+                    (STATUS_POSTED, (handle or "").lstrip("@").lower(), float(epoch), x_tenant_id()),
+                ).fetchone()
+                return int(row["n"] if row else 0)
+            finally:
+                if conn.in_transaction:
+                    conn.rollback()
+                conn.close()
+
     def last_reply_in_thread(self, parent_id: str) -> float:
         """Epoch of the most recent POSTED reply under *parent_id*, or 0.0."""
         with self._lock:

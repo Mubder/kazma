@@ -1208,6 +1208,24 @@ class KnowledgeIndex:
             return []
         return self._search_libraries(query, list(library_ids), self._limit(top_k))
 
+    def nearest_sync(self, query: str, library_ids: list[str], *, top_k: int = 5) -> list[KnowledgeHit]:
+        """The passages closest to *query*, though none stands out as about it.
+
+        A search judges each passage against the others (:func:`_judge`), so a
+        library of one subject answers "nothing" to a question about that very
+        subject. For a caller whose libraries a person chose for this question,
+        and who checks each fact against the passage it cites: every hit is
+        "weak". Never for a search that decides whether a library is about a
+        question."""
+        if not query or not query.strip() or not library_ids:
+            return []
+        limit = self._limit(top_k)
+        layers, _sims, _dense, failed = self._gather(query, list(library_ids), limit)
+        hits = self._hydrate(self._rrf_blend(layers, top_n=limit)) if layers else []
+        for hit in hits:
+            hit.strength = "weak"
+        return KnowledgeResults(hits, failed=failed)
+
     # ------------------------------------------------------------------
     # RRF
     # ------------------------------------------------------------------

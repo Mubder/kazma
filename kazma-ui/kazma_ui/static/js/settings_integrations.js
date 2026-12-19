@@ -13,7 +13,7 @@
     // The version of the X owner override's warning this page shows (the
     // catalog's settings.xt.override.confirm_*): the server accepts the
     // override only under the words it knows (owner_override.ACKNOWLEDGEMENT_VERSION).
-    var X_OVERRIDE_ACKNOWLEDGEMENT = '2026-12-18';
+    var X_OVERRIDE_ACKNOWLEDGEMENT = '2026-12-19';
     root.KazmaSettingsMixins = root.KazmaSettingsMixins || {};
     root.KazmaSettingsMixins.integrations = function () {
         return {
@@ -1610,7 +1610,7 @@
                 case 'evaluation_unverifiable':
                     return _k('settings.xt.hold.evaluation_unverifiable', 'Release qualification could not be verified. Draft held for approval.');
                 case 'permission_missing':
-                    return _k('settings.xt.hold.permission_missing', 'Confirm written X approval and the opt-out disclosure in Publishing controls.');
+                    return _k('settings.xt.hold.permission_missing', 'Confirm in Publishing controls that this account follows X’s automation rules.');
                 case 'publishing_paused':
                     return _k('settings.xt.hold.publishing_paused', 'Publishing controls are holding automatic replies.');
                 case 'informative_miss_unproven':
@@ -1629,7 +1629,8 @@
             if (this.xSetupStep) return 'setup';
             if (this.xJobChanged()) return 'job_changed';
             if (!this.xJobActive && this.xReply.jobs?.rebind) return 'choose_job';
-            if (this.xJobLimits?.[this.xJobActive] === 'draft') return 'job_draft';
+            // The owner's override clears a job's drafts-only limit.
+            if (this.xJobLimits?.[this.xJobActive] === 'draft' && !this.xReply.owner_override?.active) return 'job_draft';
             return '';
         },
 
@@ -1668,8 +1669,8 @@
                 .includes(this.xReply.auto_qualification_hold_code);
         },
 
-        // The owner's override of the release qualification (owner,
-        // 2026-12-18): the switch shows what the server holds, never what
+        // The owner's override of Kazma's own limits (x_api.owner_override,
+        // 2026-12-19): the switch shows what the server holds, never what
         // was clicked; turning it on asks first in Kazma's own dialog.
         xOverrideOn() {
             return !!(this.xReply.owner_override && this.xReply.owner_override.enabled);
@@ -1704,13 +1705,14 @@
             const enable = !this.xOverrideOn();
             if (enable) {
                 const message = [
-                    _k('settings.xt.override.confirm_review', 'Replies will post with no human review of a release evaluation.'),
-                    _k('settings.xt.override.confirm_checks', 'Each reply’s own checks, the caps and Pause all X writes still apply.'),
+                    _k('settings.xt.override.confirm_review', 'This account will answer anyone who speaks to it, on every subject, political ones too, with no approval from you.'),
+                    _k('settings.xt.override.confirm_rules', 'You confirm what X requires: the Automated label is on, and the bio says who runs the account and how people stop its replies.'),
+                    _k('settings.xt.override.confirm_checks', 'Still in force: one reply per mention, STOP requests, the safety check, your pauses and the daily caps. A reply that contradicts its sources is not sent, and one with no answer in your libraries waits for you.'),
                     _k('settings.xt.override.confirm_bait', 'Anyone who can summon the account can try to bait it.'),
-                    _k('settings.xt.override.confirm_off', 'This is at your own risk. You can turn it off here at any time.'),
+                    _k('settings.xt.override.confirm_off', 'To keep one subject as drafts, pause it in Publishing controls. You can turn this off here at any time.'),
                 ].join('\n\n');
                 const ok = await window.kazmaConfirm({
-                    title: _k('settings.xt.override.confirm_title', 'Allow automatic replies without the qualification?'),
+                    title: _k('settings.xt.override.confirm_title', 'Reply to everyone automatically?'),
                     message: message,
                     confirmText: _k('settings.xt.override.confirm_yes', 'Turn on at my own risk'),
                     danger: true,
@@ -1740,8 +1742,8 @@
                     if (field in data) this.xReply[field] = data[field];
                 });
                 showToast(enable
-                    ? _k('settings.xt.override.turned_on', 'Automatic replies are on without the qualification.')
-                    : _k('settings.xt.override.turned_off', 'The override is off. Automatic replies need the qualification again.'),
+                    ? _k('settings.xt.override.turned_on', 'Kazma now replies to everyone by itself.')
+                    : _k('settings.xt.override.turned_off', 'The override is off. Kazma’s own limits apply again.'),
                     enable ? 'warning' : 'success');
             } catch (e) {
                 showToast(_k('settings.int.save_failed_2', 'Save failed') + ': ' + e.message, 'error');

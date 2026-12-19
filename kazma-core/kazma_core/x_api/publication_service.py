@@ -274,7 +274,13 @@ def _reserve(cfg: XConfig, *, text: str, reply_to_id: str, due_at: float,
         hold = dispatch_hold(rec, automatic=not metadata.get("approval_actor"))
         if hold:
             raise PublicationPolicyError(record_hold(hold, "reply"))
-        metadata.update(reply_target=rec.target_handle, reply_conversation=rec.parent_id,
+        from kazma_core.x_api.owner_override import active_override
+
+        # Under the owner's override the cap counts the person who asked, and
+        # one person's reply pauses nobody else in the thread.
+        override = active_override() is not None
+        metadata.update(reply_target=rec.summoner if override else rec.target_handle,
+                        reply_conversation="" if override else rec.parent_id,
                         operator_summon=get_reply_config().is_trusted_summoner(rec.summoner))
         # Released by the owner's override, as the stored row says: the hold it waived.
         released = rec.decision.get("owner_override")

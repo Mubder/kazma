@@ -19,7 +19,9 @@ from kazma_core.x_api.reply_store import reset_reply_store
 from kazma_core.x_api.stance import MODE_DRAFT, SUMMON_ANYONE, ReplyConfig
 
 ACCOUNT, SAM, LEE = "101", "202", "303"
-NAMES = {SAM: "sam", LEE: "lee"}
+NAMES = {SAM: "sam", LEE: "lee", ACCOUNT: "KazmaAI", "404": "noor"}
+#: How many people follow each of them, as X says it.
+FOLLOWERS = 5000
 #: An hour ago, in X's own milliseconds.
 _HOUR_AGO_MS = int(time.time() * 1000) - 3_600_000 - mentions_fire._TWITTER_EPOCH_MS
 DAY = 86400
@@ -63,7 +65,7 @@ class FakeX:
         meta = {"result_count": len(page)}
         if start + size < len(held):
             meta["next_token"] = str(start + size)
-        users = [{"id": ident, "username": name, "public_metrics": {"followers_count": 5000}}
+        users = [{"id": ident, "username": name, "public_metrics": {"followers_count": FOLLOWERS}}
                  for ident, name in NAMES.items()]
         return {"data": page, "includes": {"users": users}, "meta": meta}
 
@@ -85,7 +87,8 @@ class FakeX:
             found = next((post for post in self.mentions if post["id"] == ident), None)
             if found is None or not self.readable:
                 raise XApiError("not allowed", status=403)
-            return {"data": found, "includes": {}}
+            return {"data": found, "includes": {"users": [{"id": found["author_id"], "username": NAMES[found["author_id"]],
+                                                           "public_metrics": {"followers_count": FOLLOWERS}}]}}
         raise XApiError("not part of this plan", status=403)
 
 

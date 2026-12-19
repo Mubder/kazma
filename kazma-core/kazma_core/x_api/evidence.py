@@ -48,17 +48,19 @@ def source_age(source: dict[str, Any], *, max_age_days: int, now: float | None =
     return max(int((now - stamp) // 86400), max_age_days + 1)
 
 
-def source_hold(source: dict[str, Any], *, max_age_days: int | None = 30, now: float | None = None) -> str:
+def source_hold(source: dict[str, Any], *, max_age_days: int | None = 30, now: float | None = None,
+                dated: bool = True) -> str:
     """A stale, shortened or unverifiable passage needs attended factual review.
 
     ``max_age_days=None`` asks everything but the age: for a person who was
-    told it (``source_age``).
+    told it (``source_age``). ``dated=False`` asks for no publication time
+    either: a web page rarely says one (the owner's override, ``source_age``).
     """
     now = time.time() if now is None else now
     stamp = _publication_time(source.get("published_at"), now=now)
-    if stamp is None:
+    if stamp is None and dated:
         return "Source publication time is missing, invalid or future-dated."
-    if max_age_days is not None and now - stamp > max_age_days * 86400:
+    if stamp is not None and dated and max_age_days is not None and now - stamp > max_age_days * 86400:
         return STALE_EVIDENCE
     content = source.get("content")
     if (source.get("truncated") is not False or not isinstance(content, str) or not content

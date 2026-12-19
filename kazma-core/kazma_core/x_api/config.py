@@ -78,6 +78,8 @@ class XConfig:
     restore_paused: bool = False
     audience: str = "unknown"
     verified_username: str = ""
+    #: X says this account has X Premium, so it may write past 280 characters.
+    long_posts: bool = False
 
     def can_post(self) -> bool:
         return (
@@ -199,7 +201,9 @@ def get_x_config() -> XConfig:
         account_id = ""
     protected = account.get("protected") if account_id else None
     username = str(account.get("username") or "") if account_id else ""
+    subscription = str(account.get("subscription") or "").strip().lower() if account_id else ""
     return XConfig(
+        long_posts=subscription not in ("", "none"),
         verified_username=username if username.isascii() and username.replace("_", "a").isalnum() and len(username) <= 15 else "",
         audience="protected" if protected is True else "public" if protected is False else "unknown",
         restore_paused=restore_paused(),
@@ -212,7 +216,8 @@ def get_x_config() -> XConfig:
         max_mentions=_int_cfg("connectors.x.max_mentions", 2, lo=0, hi=5),
         max_cashtags=_int_cfg("connectors.x.max_cashtags", 1, lo=0, hi=3),
         max_hashtags=_int_cfg("connectors.x.max_hashtags", 4, lo=0, hi=8),
-        max_chars=_int_cfg("connectors.x.max_chars", 280, lo=1, hi=25000),
+        # The owner's own ceiling. Without X Premium 280 holds whatever it says (capabilities.public_char_cap).
+        max_chars=_int_cfg("connectors.x.max_chars", 25000, lo=1, hi=25000),
         duplicate_window_days=_int_cfg(
             "connectors.x.duplicate_window_days", 30, lo=1, hi=365
         ),

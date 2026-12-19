@@ -89,11 +89,13 @@ Blackout dates use the browser's local clock. Both windows include their
 start and exclude their end. They apply to automatic replies and scheduled
 posts. A person can still approve an immediate post outside a full stop.
 
-Automatic AI replies require [prior written X approval](https://help.x.com/en/rules-and-policies/x-automation).
-Record that approval for the verified account and confirm the automation
-disclosure and opt-out instructions. Those are administrator attestations.
-Kazma cannot check the correspondence with X. Revoking an attestation stops
-automatic replies. The quality report is a separate requirement.
+X asks for no written approval of AI replies (its
+[Developer Guidelines](https://docs.x.com/developer-guidelines), 17 November 2026).
+It does ask for X's Automated label, a bio that says who runs the account, a way
+to stop the replies, and replies only to people who spoke to the account first,
+one for each mention. Confirm these for the verified account in Publishing
+controls. Kazma cannot check them. Removing the confirmation stops automatic
+replies. The quality report is a separate requirement.
 
 The mentions reader accepts only a conservative set of direct requests for
 automatic replies, such as “@account please explain …” or “@account اشرح لي …”.
@@ -181,7 +183,7 @@ legal or official inquiries and four hours for complaints.
 
 تتيح ضوابط النشر للمسؤول إيقاف كل إجراءات الكتابة على إكس أو تعليق الردود التلقائية أو المنشورات المجدولة فقط. بعد الاستئناف راجع الحجوزات السابقة وأعِد جدولتها. تُحسب ساعات الهدوء حسب المنطقة الزمنية المحددة وفترة منع النشر حسب الساعة المحلية للمتصفح.
 
-يتطلب الرد الآلي موافقة خطية مسبقة من إكس وإقرار المسؤول بالإفصاح عن الأتمتة وطريقة الإلغاء. تُعالج كلمة «توقف» قبل التحقق من عبارة التشغيل. يمكن للمسؤول عن المراجعة تولّي الحالات الحساسة وتسجيل الحل داخل المساحة دون نشر رد.
+لا تطلب إكس موافقة خطية على الردود بالذكاء الاصطناعي. لكنها تطلب شارة الحساب المؤتمت، ونبذة تذكر من يدير الحساب، وطريقة لإيقاف الردود، وردًا واحدًا لمن خاطب الحساب أولًا. أكّد ذلك في ضوابط النشر. تُعالج كلمة «توقف» قبل التحقق من عبارة التشغيل. يمكن للمسؤول عن المراجعة تولّي الحالات الحساسة وتسجيل الحل داخل المساحة دون نشر رد.
 
 ## How a summon is decided
 
@@ -450,19 +452,30 @@ bookings remain held and must be cancelled/rebooked after review.
 
 ## Owner override
 
-The administrator can let automatic replies post before the release
-qualification has its 200 human-reviewed cases. In Settings → X → All
-settings, beside Mode, turn on **Allow automatic replies without the
-qualification (my own risk)** and confirm the warning. X Agent shows a banner
-while it is on. Each reply it releases is marked "owner override" in
-Conversations and in the X audit log.
+The administrator can let Kazma answer everyone by itself. In Settings → X → All
+settings, beside Mode, turn on **Owner override: reply to everyone automatically
+(my own risk)** and confirm the warning. X Agent shows a banner while replies
+really go out by themselves. Each reply it releases is marked "owner override"
+in Conversations and in the X audit log.
 
-It waives only the release evaluation: a missing, stale or unverifiable
-report, and the Informative miss-line proof. It never waives a drafts-only
-job, stance checking, X's written permission and the opt-out disclosure, the
-publishing controls and Pause all X writes, a subject without automatic
-permission, a check of the reply that does not pass, the caps, the kill
-switches or a person's request to stop.
+It clears every limit that is Kazma's own:
+
+- the release evaluation
+- a job or a subject that allows drafts only, political subjects included
+- the wording a request needs, the follower limit and the pause between replies in one thread
+- a check that could not decide, and the age of a source
+
+X's rules and your own controls still apply:
+
+- Kazma answers only a person who spoke to it: a mention said to the account, or a question under its own post. A comment there gets no reply.
+- One reply for each mention. A request to stop counts at once.
+- The safety check must pass, so keep stance checking on.
+- The daily caps, the cap for one person, Pause all X writes, the publishing controls and a paused subject.
+
+A reply that contradicts its sources is written once more, and then not sent. A
+question with no answer in the subject's libraries waits for you. So does a
+sensitive mention, such as a threat or a legal notice. To keep one subject as
+drafts, pause it in Publishing controls.
 
 The override is bound to the verified X account. If you connect another
 account, or Kazma is restored (a migration, a backup or a database restore),
@@ -470,18 +483,28 @@ the override turns off. A settings backup leaves it out, and a restore or an
 import never turns it on. Only the settings store holds it: a value written
 into `kazma.yaml` is not an override.
 
-يستطيع المسؤول أن يسمح بنشر الردود التلقائية قبل أن يكتمل تأهيل الإصدار
-بحالاته المئتين التي راجعها إنسان. في الإعدادات ← إكس ← كل الإعدادات، بجوار
-الوضع، فعّل **السماح بالردود التلقائية دون التأهيل (على مسؤوليتي)** وأكّد
-التحذير. يعرض وكيل إكس شريطًا ما دام مفعّلًا، ويُعلَّم كل ردّ يطلقه بعبارة
-«تجاوز المالك» في المحادثات وفي سجل تدقيق إكس.
+يستطيع المسؤول أن يجعل كاظمه ترد على الجميع تلقائيًا. في الإعدادات ← إكس ← كل
+الإعدادات، بجوار الوضع، فعّل **تجاوز المالك: الرد على الجميع تلقائيًا (على
+مسؤوليتي)** وأكّد التحذير. يعرض وكيل إكس شريطًا ما دامت الردود تُنشر تلقائيًا
+فعلًا، ويُعلَّم كل ردّ يطلقه بعبارة «تجاوز المالك» في المحادثات وفي سجل تدقيق إكس.
 
-لا يتجاوز إلا تقييم الإصدار: تقريرًا مفقودًا أو قديمًا أو تعذّر التحقق منه،
-وإثبات سطر الإخفاق للمواضيع المعلوماتية. ولا يتجاوز أبدًا مهمةً مقتصرة على
-المسودات، ولا فحص الموقف، ولا إذن إكس الخطي والإفصاح عن طريقة الإلغاء، ولا
-ضوابط النشر و«إيقاف كل إجراءات الكتابة على إكس»، ولا موضوعًا لا يسمح بالنشر
-التلقائي، ولا فحصًا للرد لم ينجح، ولا الحدود القصوى، ولا مفاتيح الإيقاف، ولا
-طلب شخص أن يتوقف الرد عليه.
+يتجاوز كل حدّ وضعته كاظمه نفسها:
+
+- تقييم الإصدار
+- المهمة أو الموضوع الذي يسمح بالمسودات فقط، ومنها المواضيع السياسية
+- الصياغة المطلوبة للطلب، وحدّ المتابعين، والانتظار بين الردود في السلسلة الواحدة
+- الفحص الذي لم يُحسم، وعمر المصدر
+
+وتبقى سارية قواعد إكس وضوابطك:
+
+- لا ترد كاظمه إلا على من خاطبها: إشارة موجهة إلى الحساب، أو سؤال تحت منشورها. التعليق هناك لا يُرد عليه.
+- رد واحد لكل إشارة. وطلب التوقف يُحتسب فورًا.
+- يجب أن ينجح فحص السلامة، فأبقِ فحص الموقف مفعّلًا.
+- الحدود اليومية، والحد للشخص الواحد، و«إيقاف كل إجراءات الكتابة على إكس»، وضوابط النشر، والموضوع الموقوف.
+
+الرد الذي يخالف مصادره يُكتب مرة ثانية، ثم لا يُرسل. والسؤال الذي لا جواب له في
+مكتبات الموضوع ينتظرك، وكذلك الإشارة الحساسة مثل تهديد أو إشعار قانوني. ولإبقاء
+موضوع كمسودات، أوقفه في ضوابط النشر.
 
 يرتبط التجاوز بحساب إكس الموثَّق. إذا ربطت حسابًا آخر، أو استُعيدت كاظمه (من
 نقل أو من نسخة احتياطية أو استعادة لقاعدة البيانات)، يتوقف التجاوز. لا تحمله

@@ -2209,6 +2209,7 @@ async def test_poll_once_direct_mention_drafts(_no_llm, monkeypatch):
         def can_post(self):
             return True
         credentials = XCredentials("k", "s", "t", "ts")
+        verified_username = "KazmaAI"
 
     class _Client:
         def __init__(self, *a, **k):
@@ -2250,6 +2251,7 @@ async def test_poll_once_ignore_cursor_does_not_pass_since_id(_no_llm, monkeypat
         def can_post(self):
             return True
         credentials = XCredentials("k", "s", "t", "ts")
+        verified_username = "KazmaAI"
 
     class _Client:
         def __init__(self, *a, **k):
@@ -2286,6 +2288,7 @@ async def test_a_deleted_cursor_cannot_hide_a_new_mention(_no_llm, monkeypatch):
         def can_post(self):
             return True
         credentials = XCredentials("k", "s", "t", "ts")
+        verified_username = "KazmaAI"
 
     class _Client:
         def __init__(self, *a, **k):
@@ -2343,6 +2346,7 @@ async def test_a_quiet_poll_reads_once_and_says_so_quietly(_no_llm, monkeypatch,
         def can_post(self):
             return True
         credentials = XCredentials("k", "s", "t", "ts")
+        verified_username = "KazmaAI"
 
     class _Client:
         def __init__(self, *a, **k):
@@ -2402,6 +2406,7 @@ async def test_poll_once_skips_replies_to_our_own_posts(_no_llm, monkeypatch):
         def can_post(self):
             return True
         credentials = XCredentials("k", "s", "t", "ts")
+        verified_username = "KazmaAI"
 
     class _Client:
         def __init__(self, *a, **k):
@@ -2456,6 +2461,7 @@ async def test_poll_once_trusted_followup_walks_to_the_original(
         def can_post(self):
             return True
         credentials = XCredentials("k", "s", "t", "ts")
+        verified_username = "KazmaAI"
 
     class _Client:
         def __init__(self, *a, **k):
@@ -2531,6 +2537,7 @@ async def test_poll_once_reacts_to_a_quoted_tweet_under_our_reply(
         def can_post(self):
             return True
         credentials = XCredentials("k", "s", "t", "ts")
+        verified_username = "KazmaAI"
 
     class _Client:
         def __init__(self, *a, **k):
@@ -2594,6 +2601,7 @@ async def test_poll_once_reads_status_url_in_a_reply_to_us(_no_llm, monkeypatch)
         def can_post(self):
             return True
         credentials = XCredentials("k", "s", "t", "ts")
+        verified_username = "KazmaAI"
 
     class _Client:
         def __init__(self, *a, **k):

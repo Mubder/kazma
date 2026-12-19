@@ -430,8 +430,8 @@ _route("GET /api/x/reply/qualification")
 _route("PUT /api/x/reply", {"trigger": "a-trigger"}, the_admins=True)
 _route("PUT /api/x/reply/subjects", {"subjects": []})
 _route("PUT /api/x/reply/qualification", {"report": {}}, the_admins=True)
-# The owner's own-risk override of the release qualification: the admin's.
-_route("PUT /api/x/reply/owner-override", {"enabled": True, "confirm": True, "acknowledgement": "2026-12-18"},
+# The owner's own-risk override of Kazma's own limits: the admin's.
+_route("PUT /api/x/reply/owner-override", {"enabled": True, "confirm": True, "acknowledgement": "2026-12-19"},
        the_admins=True)
 _route("POST /api/x/reply/policy/validate", {"subjects": []})
 _route("POST /api/x/reply/poll")

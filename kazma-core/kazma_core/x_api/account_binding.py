@@ -28,6 +28,8 @@ def record_account(credentials: XCredentials, me: dict[str, Any]) -> str:
     get_config_store().batch_set([
         (x_config_key("connectors.x.account"), {"id": ident, "username": str(me.get("username") or ""),
                                                "protected": me.get("protected") if type(me.get("protected")) is bool else None,
+                                               # X Premium lets the account write past 280 characters.
+                                               "subscription": str(me.get("subscription_type") or "")[:32],
                                                "credential_revision": credential_revision(credentials), "verified_at": time.time()}, "connectors"),
     ])
     return ident

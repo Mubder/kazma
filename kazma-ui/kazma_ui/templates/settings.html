@@ -5197,9 +5197,12 @@
                         </p>
                         {# Saved as auto while publishing is held: it drafts. #}
                         <p id="xr-auto-held" class="notice tone-warning" style="margin-top:6px;" x-show="xReplyAutoHeld()" x-cloak>
-                            <strong>{{ t('settings.xt.auto_saved_held') }}</strong>
-                            <span x-text="xReplyHoldText()"></span>
-                            <a href="/x?tab=datasets" x-show="xReplyHoldNeedsQualification()" x-cloak>{{ t('settings.xt.qualification_link') }}</a>
+                            {# One block: a notice lays its children side by side. #}
+                            <span>
+                                <strong>{{ t('settings.xt.auto_saved_held') }}</strong>
+                                <span x-text="xReplyHoldText()"></span>
+                                <a href="/x?tab=datasets" x-show="xReplyHoldNeedsQualification()" x-cloak>{{ t('settings.xt.qualification_link') }}</a>
+                            </span>
                         </p>
                         {# Saved as auto and released by the owner's override: on, not held. #}
                         <p id="xr-auto-override" class="notice tone-warning" style="margin-top:6px;" x-show="xReplyAutoOverride()" x-cloak>
@@ -5209,7 +5212,7 @@
                            x-show="xReply.mode === 'auto'" x-cloak>
                             {{ t('settings.xt.auto_warning') }}
                         </p>
-                        {# The owner's override of the release qualification (x_api.owner_override):
+                        {# The owner's override of Kazma's own limits (x_api.owner_override):
                            the switch shows what the server holds; turning it on asks first. #}
                         <div id="xr-owner-override" x-show="!xSetupStep" x-cloak style="margin-top:12px;">
                             <label class="toggle-row">

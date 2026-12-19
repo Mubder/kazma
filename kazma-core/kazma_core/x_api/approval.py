@@ -88,12 +88,14 @@ def evidence_binding_hold(decision: dict[str, Any], *, automatic: bool = True) -
     """A reviewed factual citation must still be authorized, dated and unchanged.
 
     One past its age holds an automatic reply. A person approving is told the
-    age (:func:`source_age_notice`) and decides.
+    age (:func:`source_age_notice`) and decides. Under the owner's override a
+    source's age, or that a page says none, holds nothing.
     """
     import hashlib
 
     from kazma_core.stores.knowledge import get_knowledge_store
     from kazma_core.x_api.evidence import STALE_EVIDENCE, source_hold
+    from kazma_core.x_api.owner_override import active_override
     from kazma_core.x_api.ownership import x_tenant_id
 
     sources, limit = _cited(decision)
@@ -103,8 +105,9 @@ def evidence_binding_hold(decision: dict[str, Any], *, automatic: bool = True) -
         return ""
     store, tenant = get_knowledge_store(), x_tenant_id()
     current = store.get_chunks_by_ids(list(sources))
+    dated = active_override() is None
     for ident, source in sources.items():
-        hold = source_hold(source, max_age_days=limit if automatic else None)
+        hold = source_hold(source, max_age_days=limit if automatic else None, dated=dated)
         if hold:
             return REASONS["source_stale"] if hold == STALE_EVIDENCE else REASONS["source_access"]
         library = store.get_library_for_tenant(source["library_id"], tenant)
