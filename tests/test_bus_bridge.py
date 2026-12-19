@@ -15,6 +15,7 @@ vanished row, an unreadable database — denies.
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 
 import pytest
@@ -214,6 +215,38 @@ async def test_only_an_approval_approves(watching):
     approved = await bb.request_approval_via_registry(tool_name="shell_exec", timeout=10)
     await task
     assert approved is False
+
+
+# ── a tool name cannot forge a log line ─────────────────────────────────────
+# SonarCloud S5145: the name was logged at five sites. In the server process
+# _one_record escapes it, but `kazma mcp` runs without that handler (no
+# setup_logging on that path). The lines need no value of the call: its gate
+# record names the tool, and a line carries the gate's id once there is one.
+
+_HOSTILE_NAME = "shell_exec\n2026-01-01 00:00:00 [ERROR] forged: [ops_alert] forged.key"
+
+
+def _bridge_messages(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.name == bb.__name__]
+
+
+@pytest.mark.asyncio
+async def test_a_hostile_tool_name_cannot_forge_the_no_watcher_line(gate_db, caplog):
+    with caplog.at_level(logging.WARNING, logger=bb.__name__):
+        assert await bb.request_approval_via_registry(tool_name=_HOSTILE_NAME, timeout=5) is False
+    messages = _bridge_messages(caplog)
+    assert messages, "the refusal was not logged"
+    assert not any("forged" in m or "\n" in m for m in messages), messages
+
+
+@pytest.mark.asyncio
+async def test_a_hostile_tool_name_cannot_forge_the_timeout_and_waiting_lines(watching, caplog):
+    with caplog.at_level(logging.INFO, logger=bb.__name__):
+        assert await bb.request_approval_via_registry(tool_name=_HOSTILE_NAME, timeout=1) is False
+    messages = [m for m in _bridge_messages(caplog) if "waiting for approval" in m or "timed out" in m]
+    assert len(messages) == 2, _bridge_messages(caplog)
+    assert not any("forged" in m or "\n" in m for m in messages), messages
+    assert all("gate=" in m for m in messages), messages
 
 
 # ── the heartbeat ───────────────────────────────────────────────────────────
