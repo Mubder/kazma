@@ -8,25 +8,30 @@ keys, which change whenever a project is recreated). This script is the
 keeper:
 
 ``check``
-    Reads the open issues from SonarCloud's public API (no token) and prints
-    three numbers: open, already decided, not decided. A decision applies
-    only when rule, file and the line's hash all match, so changed code is
-    judged again. Exits 1 if any open issue is not decided, or if decided
-    issues are open again (their marks were lost, or ``restore`` has not
-    run). Exits 2 when SonarCloud cannot be read - it never reports zero
-    counts for a read that did not happen.
+    First reads the project itself (``components/show``): a missing or
+    never-analysed project is an unreadable SonarCloud, not zero issues.
+    Then it reads the open issues from SonarCloud's public API (no token)
+    and prints three numbers: open, already decided, not decided. A
+    decision applies only when rule, file and the issue's hash all match,
+    so changed code is judged again. Exits 1 if any open issue is not
+    decided, or if decided issues are open again (their marks were lost,
+    or ``restore`` has not run). Exits 2 when SonarCloud cannot be read
+    completely - it never reports counts for a read that did not happen,
+    and a page with no total or an empty page before the total is reached
+    is a failed read, not a complete one.
 
 ``restore``
     Prints what it would mark and changes nothing. Only ``restore --apply``
     writes, and it writes through the ``sonar api`` command, so no token is
-    ever read, printed or stored here. It skips issues already marked,
-    stops after 5 consecutive failures, and is safe to run again: marked
-    issues leave the open set, so a second run marks nothing.
+    ever read, printed or stored here. It stops after 5 consecutive
+    failures, and is safe to run again: marked issues leave the open set,
+    so a second run marks nothing.
 
-The hash is md5 of the flagged line with all whitespace removed - the same
-shape the 2026-12-14 decisions were recorded with (measured: 1,096 of the
-1,099 restored hashes match their line in the tree the plan was built
-against; the other 3 match an identical line elsewhere in the same file).
+The hash matched on is the ``hash`` field SonarCloud sends with every
+issue, never a hash recomputed from the local file: the working tree's
+line breaks are not SonarCloud's (``splitlines()`` also splits on other
+separators, which read the wrong line in app.py and reported two live
+decisions as drifted when SonarCloud's own hash matched the saved one).
 
 Usage::
 
@@ -38,7 +43,6 @@ Usage::
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import subprocess
 import sys
@@ -50,27 +54,17 @@ from pathlib import Path
 
 PROJECT = "KazmaAI_kazma"
 API_URL = "https://sonarcloud.io/api/issues/search"
+COMPONENTS_URL = "https://sonarcloud.io/api/components/show"
 PAGE_SIZE = 500
 MAX_CONSECUTIVE_FAILURES = 5
 #: How a recorded decision is spelled to SonarCloud's transition endpoint.
 TRANSITIONS = {"FALSE_POSITIVE": "falsepositive", "ACCEPTED": "wontfix"}
-#: Resolutions that mean an issue already carries its mark.
-MARKED_RESOLUTIONS = {"FALSE_POSITIVE", "WONTFIX"}
 
-REPO = Path(__file__).resolve().parents[1]
 DEFAULT_DECISIONS = Path(__file__).resolve().parent / "sonar_decisions.jsonl"
 
 
 class SonarUnavailable(Exception):
     """The open issues could not be read; no count from this run is known."""
-
-
-def line_hash(text: str) -> str:
-    """md5 of *text* with every whitespace character removed.
-
-    A fingerprint for matching a recorded decision, not a security digest.
-    """
-    return hashlib.md5("".join(text.split()).encode("utf-8"), usedforsecurity=False).hexdigest()
 
 
 def load_decisions(path: Path) -> dict[tuple[str, str, str], dict]:
@@ -93,28 +87,27 @@ def load_decisions(path: Path) -> dict[tuple[str, str, str], dict]:
     return decisions
 
 
-class LineReader:
-    """Flagged lines from the working tree, one read per file."""
-
-    def __init__(self, root: Path) -> None:
-        self._root = root
-        self._cache: dict[str, list[str]] = {}
-
-    def line(self, file: str, number: int) -> str | None:
-        lines = self._cache.get(file)
-        if lines is None:
-            try:
-                lines = (self._root / file).read_text(encoding="utf-8").splitlines()
-            except (OSError, UnicodeDecodeError):
-                return None
-            self._cache[file] = lines
-        return lines[number - 1] if 1 <= number <= len(lines) else None
-
-
 def _get_json(url: str) -> dict:
     request = urllib.request.Request(url, headers={"Accept": "application/json"})
     with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 - fixed API host
         return json.loads(response.read().decode("utf-8"))
+
+
+def _verify_project(project: str, fetch_json: Callable[[str], dict]) -> None:
+    """The project exists and has been analysed. Raises SonarUnavailable.
+
+    A search for an unknown project answers an empty list, indistinguishable
+    from a project with no open issues - which is why the count must never
+    be read before the project itself has answered.
+    """
+    url = f"{COMPONENTS_URL}?{urllib.parse.urlencode({'component': project})}"
+    try:
+        data = fetch_json(url)
+    except Exception as exc:
+        raise SonarUnavailable(f"project {project} could not be read: {exc}") from exc
+    component = data.get("component") if isinstance(data, dict) else None
+    if not isinstance(component, dict) or not component.get("analysisDate"):
+        raise SonarUnavailable(f"project {project} is missing or has no analysisDate")
 
 
 def fetch_open_issues(
@@ -125,6 +118,7 @@ def fetch_open_issues(
 ) -> list[dict]:
     """Every open issue on *project*, page by page. Raises SonarUnavailable."""
     fetch = opener or _get_json
+    _verify_project(project, fetch)
     issues: list[dict] = []
     page = 1
     while True:
@@ -137,12 +131,17 @@ def fetch_open_issues(
             raise SonarUnavailable(f"page {page}: {exc}") from exc
         if not isinstance(data, dict) or not isinstance(data.get("issues"), list):
             raise SonarUnavailable(f"page {page}: the reply held no issues list")
-        issues.extend(data["issues"])
         total = data.get("total")
         if not isinstance(total, int):
             total = (data.get("paging") or {}).get("total")
-        if not isinstance(total, int) or len(issues) >= total or not data["issues"]:
+        if not isinstance(total, int):
+            raise SonarUnavailable(f"page {page}: the reply held no total; a partial read is not a count")
+        issues.extend(data["issues"])
+        if len(issues) >= total:
             return issues
+        if not data["issues"]:
+            raise SonarUnavailable(
+                f"page {page}: empty page with {len(issues)} of {total} issues read")
         page += 1
 
 
@@ -156,32 +155,30 @@ def issue_location(issue: dict, project: str = PROJECT) -> tuple[str, str, int |
 
 
 def matching_decision(
-    issue: dict, decisions: dict[tuple[str, str, str], dict], lines: LineReader
+    issue: dict, decisions: dict[tuple[str, str, str], dict]
 ) -> dict | None:
-    """The recorded decision for *issue*, only on a full rule+file+hash match."""
-    rule, file, number = issue_location(issue)
-    if number is None:
+    """The recorded decision for *issue*, only on a full rule+file+hash match.
+
+    The hash is SonarCloud's own, sent with the issue - never recomputed
+    from the local file, whose line breaks are not SonarCloud's.
+    """
+    rule, file, _number = issue_location(issue)
+    issue_hash = issue.get("hash")
+    if not isinstance(issue_hash, str) or not issue_hash:
         return None
-    text = lines.line(file, number)
-    if text is None:
-        return None
-    return decisions.get((rule, file, line_hash(text)))
+    return decisions.get((rule, file, issue_hash))
 
 
-def _already_marked(issue: dict) -> bool:
-    return str(issue.get("resolution") or "").upper() in MARKED_RESOLUTIONS
-
-
-def _classify(issues, decisions, lines):
+def _classify(issues, decisions):
     matched, unmatched = [], []
     for issue in issues:
-        decision = matching_decision(issue, decisions, lines)
+        decision = matching_decision(issue, decisions)
         (matched if decision is not None else unmatched).append((issue, decision))
     return matched, unmatched
 
 
-def run_check(*, fetch, decisions, lines, out) -> int:
-    matched, unmatched = _classify(fetch(), decisions, lines)
+def run_check(*, fetch, decisions, out) -> int:
+    matched, unmatched = _classify(fetch(), decisions)
     print(f"open: {len(matched) + len(unmatched)}", file=out)
     print(f"already decided: {len(matched)}", file=out)
     print(f"not decided: {len(unmatched)}", file=out)
@@ -214,16 +211,12 @@ def comment_argv(issue_key: str, reason: str) -> list[str]:
             f"issue={issue_key}", f"text={reason}"]
 
 
-def run_restore(*, apply, fetch, decisions, lines, runner, out) -> int:
-    matched, unmatched = _classify(fetch(), decisions, lines)
-    marked = skipped = failures = consecutive = 0
+def run_restore(*, apply, fetch, decisions, runner, out) -> int:
+    matched, unmatched = _classify(fetch(), decisions)
+    marked = failures = consecutive = 0
     for issue, decision in matched:
         key = str(issue.get("key") or "")
         rule, file, number = issue_location(issue)
-        if _already_marked(issue):
-            skipped += 1
-            print(f"already marked, skipping: {key} {rule} {file}:{number}", file=out)
-            continue
         verb = "marking" if apply else "would mark"
         print(f"{verb}: {key} {rule} {file}:{number} -> {decision['decision']}", file=out)
         if not apply:
@@ -242,7 +235,6 @@ def run_restore(*, apply, fetch, decisions, lines, runner, out) -> int:
             print(f"stopping after {MAX_CONSECUTIVE_FAILURES} consecutive failures", file=out)
             break
     print(f"matched: {len(matched)}, not decided: {len(unmatched)}, "
-          f"already marked skipped: {skipped}, "
           f"{'marked' if apply else 'would mark'}: {marked}, failures: {failures}", file=out)
     return 1 if failures else 0
 
@@ -262,12 +254,11 @@ def main(argv: list[str] | None = None, *, fetch=None, runner=None) -> int:
     except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
         print(f"the decisions file cannot be read: {exc}", file=sys.stderr)
         return 2
-    lines = LineReader(REPO)
     fetch = fetch or (lambda: fetch_open_issues(args.project))
     try:
         if args.cmd == "check":
-            return run_check(fetch=fetch, decisions=decisions, lines=lines, out=sys.stdout)
-        return run_restore(apply=args.apply, fetch=fetch, decisions=decisions, lines=lines,
+            return run_check(fetch=fetch, decisions=decisions, out=sys.stdout)
+        return run_restore(apply=args.apply, fetch=fetch, decisions=decisions,
                            runner=runner or default_apply_runner, out=sys.stdout)
     except SonarUnavailable as exc:
         print(f"SonarCloud could not be read: {exc}", file=sys.stderr)

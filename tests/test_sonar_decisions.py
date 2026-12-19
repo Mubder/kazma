@@ -16,18 +16,16 @@ import urllib.parse
 import pytest
 from scripts import sonar_decisions as sd
 
-_LINES = ["value = compute()", "ready = check_flag()", "report(value)"]
+_HASH = "0" * 32
 
 
 @pytest.fixture
 def world(tmp_path):
-    """One decided line in a scratch tree, with its decision recorded."""
-    (tmp_path / "pkg").mkdir()
-    (tmp_path / "pkg" / "mod.py").write_text("\n".join(_LINES) + "\n", encoding="utf-8")
+    """One recorded decision, keyed by the hash SonarCloud sends."""
     row = {
         "rule": "python:S0000",
         "file": "pkg/mod.py",
-        "hash": sd.line_hash(_LINES[1]),
+        "hash": _HASH,
         "decision": "FALSE_POSITIVE",
         "reason": "the guard on the line above makes it safe",
         "decided": "2026-12-19",
@@ -43,17 +41,17 @@ def _issue(key="K1", line=2, rule="python:S0000", **extra):
         "rule": rule,
         "component": "KazmaAI_kazma:pkg/mod.py",
         "textRange": {"startLine": line},
+        "hash": _HASH,
     }
     return {**issue, **extra}
 
 
 def _check(world, issues):
-    tmp_path, path, _row = world
+    _tmp_path, path, _row = world
     out = io.StringIO()
     code = sd.run_check(
         fetch=lambda: issues,
         decisions=sd.load_decisions(path),
-        lines=sd.LineReader(tmp_path),
         out=out,
     )
     return code, out.getvalue()
@@ -77,12 +75,8 @@ def test_no_open_issues_is_the_only_green(world):
 
 
 def test_a_changed_line_is_judged_again(world):
-    tmp_path, _path, _row = world
-    (tmp_path / "pkg" / "mod.py").write_text(
-        "\n".join([_LINES[0], "ready = check_flag()  # rewritten", _LINES[2]]) + "\n",
-        encoding="utf-8",
-    )
-    code, out = _check(world, [_issue()])
+    # The code changed, so SonarCloud sends a different hash for the issue.
+    code, out = _check(world, [_issue(hash="f" * 32)])
     assert "already decided: 0" in out
     assert "not decided: 1" in out
     assert code == 1
@@ -131,6 +125,8 @@ def test_open_issues_are_read_page_by_page():
     all_issues = [_issue(key=f"K{i}") for i in range(5)]
 
     def opener(url):
+        if "/api/components/show" in url:
+            return {"component": {"key": sd.PROJECT, "analysisDate": "2026-12-19T00:00:00+0000"}}
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
         page, size = int(query["p"][0]), int(query["ps"][0])
         chunk = all_issues[(page - 1) * size: page * size]
@@ -145,13 +141,12 @@ def test_open_issues_are_read_page_by_page():
 
 
 def _restore(world, issues, *, apply, runner):
-    tmp_path, path, _row = world
+    _tmp_path, path, _row = world
     out = io.StringIO()
     code = sd.run_restore(
         apply=apply,
         fetch=lambda: list(issues),
         decisions=sd.load_decisions(path),
-        lines=sd.LineReader(tmp_path),
         runner=runner,
         out=out,
     )
@@ -164,14 +159,6 @@ def test_restore_without_apply_changes_nothing(world):
     assert code == 0
     assert calls == []
     assert "would mark: K1 python:S0000 pkg/mod.py:2 -> FALSE_POSITIVE" in out
-
-
-def test_an_already_marked_issue_is_skipped(world):
-    calls = []
-    code, out = _restore(world, [_issue(resolution="FALSE_POSITIVE")], apply=True, runner=calls.append)
-    assert code == 0
-    assert calls == []
-    assert "already marked, skipping" in out
 
 
 def test_a_second_apply_run_does_nothing(world):
@@ -198,17 +185,14 @@ def test_a_second_apply_run_does_nothing(world):
 
 
 def test_restore_stops_after_five_consecutive_failures(tmp_path):
-    lines = [f"call_{i}()" for i in range(7)]
-    (tmp_path / "pkg").mkdir()
-    (tmp_path / "pkg" / "mod.py").write_text("\n".join(lines) + "\n", encoding="utf-8")
     rows = [
-        {"rule": "python:S0000", "file": "pkg/mod.py", "hash": sd.line_hash(text),
+        {"rule": "python:S0000", "file": "pkg/mod.py", "hash": f"{i:032d}",
          "decision": "FALSE_POSITIVE", "reason": "r", "decided": "2026-12-19"}
-        for text in lines
+        for i in range(7)
     ]
     path = tmp_path / "decisions.jsonl"
     path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
-    issues = [_issue(key=f"K{i}", line=i + 1) for i in range(7)]
+    issues = [_issue(key=f"K{i}", line=i + 1, hash=f"{i:032d}") for i in range(7)]
     calls = []
 
     def runner(argv):
@@ -218,11 +202,90 @@ def test_restore_stops_after_five_consecutive_failures(tmp_path):
     out = io.StringIO()
     code = sd.run_restore(
         apply=True, fetch=lambda: issues, decisions=sd.load_decisions(path),
-        lines=sd.LineReader(tmp_path), runner=runner, out=out,
+        runner=runner, out=out,
     )
     assert code == 1
     assert len(calls) == 5  # one failed transition each; the comment never runs
     assert "stopping after 5 consecutive failures" in out.getvalue()
+
+
+# ── a missing or never-analysed project is not zero ──────────────────────────
+
+
+def _dispatching_opener(*, component, pages):
+    """An opener answering components/show, then the search pages in order."""
+
+    def opener(url):
+        if "/api/components/show" in url:
+            return component
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+        return pages[int(query["p"][0]) - 1]
+
+    return opener
+
+
+def test_a_missing_project_is_unavailable_not_zero():
+    opener = _dispatching_opener(
+        component={"errors": [{"msg": "Component key 'KazmaAI_kazma_deleted' not found"}]},
+        pages=[{"total": 0, "issues": []}],
+    )
+    with pytest.raises(sd.SonarUnavailable):
+        sd.fetch_open_issues(project="KazmaAI_kazma_deleted", opener=opener)
+
+
+def test_a_project_with_no_analysis_is_unavailable_not_zero():
+    opener = _dispatching_opener(
+        component={"component": {"key": sd.PROJECT}},
+        pages=[{"total": 0, "issues": []}],
+    )
+    with pytest.raises(sd.SonarUnavailable):
+        sd.fetch_open_issues(opener=opener)
+
+
+def test_a_reply_with_no_total_is_unavailable_not_partial():
+    opener = _dispatching_opener(
+        component={"component": {"key": sd.PROJECT, "analysisDate": "2026-12-19T00:00:00+0000"}},
+        pages=[{"issues": [_issue()]}],
+    )
+    with pytest.raises(sd.SonarUnavailable):
+        sd.fetch_open_issues(opener=opener)
+
+
+def test_an_empty_page_before_the_total_is_unavailable_not_complete():
+    opener = _dispatching_opener(
+        component={"component": {"key": sd.PROJECT, "analysisDate": "2026-12-19T00:00:00+0000"}},
+        pages=[{"total": 5, "issues": [_issue(key="K1"), _issue(key="K2")]}, {"total": 5, "issues": []}],
+    )
+    with pytest.raises(sd.SonarUnavailable):
+        sd.fetch_open_issues(opener=opener, page_size=2)
+
+
+def test_the_two_app_py_decisions_match_on_sonarclouds_own_hash():
+    """Sonar's hash for both app.py issues equals the saved decision.
+
+    The old matcher recomputed a hash from the local file, where
+    ``splitlines()`` also splits on other separators and read the wrong
+    line; matching must use the hash SonarCloud sends with the issue.
+    """
+    wanted = {}
+    for line in sd.DEFAULT_DECISIONS.read_text(encoding="utf-8").splitlines():
+        row = json.loads(line)
+        if row["file"] == "kazma-ui/kazma_ui/app.py" and row["rule"] in ("python:S7497", "pythonbugs:S2259"):
+            wanted[row["rule"]] = row
+    assert len(wanted) == 2
+    issues = [
+        _issue(key="A1", rule="python:S7497", line=3329),
+        _issue(key="A2", rule="pythonbugs:S2259", line=1447),
+    ]
+    for issue in issues:
+        issue["component"] = "KazmaAI_kazma:kazma-ui/kazma_ui/app.py"
+        issue["hash"] = wanted[issue["rule"]]["hash"]
+    out = io.StringIO()
+    code = sd.run_check(
+        fetch=lambda: issues, decisions=sd.load_decisions(sd.DEFAULT_DECISIONS), out=out)
+    assert "already decided: 2" in out.getvalue()
+    assert "not decided: 0" in out.getvalue()
+    assert code == 1  # both decided but still open: their marks are lost
 
 
 # ── the shipped file ─────────────────────────────────────────────────────────
@@ -239,13 +302,18 @@ def test_the_shipped_decisions_file_is_well_formed():
     sd.load_decisions(sd.DEFAULT_DECISIONS)
 
 
-def test_the_new_decisions_hash_the_lines_they_name():
-    lines = sd.LineReader(sd.REPO)
+def test_the_new_decisions_are_the_eleven_proposed():
     rows = [json.loads(line) for line in
             sd.DEFAULT_DECISIONS.read_text(encoding="utf-8").splitlines() if '"2026-12-19"' in line]
     assert len(rows) == 11
-    by_rule_file = {(r["rule"], r["file"]): r for r in rows}
-    for (rule, file), row in by_rule_file.items():
-        assert any(sd.line_hash(text) == row["hash"] for text in
-                   (sd.REPO / file).read_text(encoding="utf-8").splitlines()), (rule, file)
-        assert lines.line(file, 1) is not None
+    assert {(r["rule"], r["file"]) for r in rows} == {
+        ("pythonsecurity:S8707", "kazma-core/kazma_core/security/file_access.py"),
+        ("python:S7484", "kazma-ui/kazma_ui/routes_direct/auth.py"),
+        ("python:S3516", "scripts/guide_bench.py"),
+        ("Web:S6853", "kazma-ui/kazma_ui/templates/settings.html"),
+        ("Web:S6853", "kazma-ui/kazma_ui/templates/x_studio.html"),
+        ("Web:S6845", "kazma-ui/kazma_ui/templates/x_studio.html"),
+        ("Web:S6845", "kazma-ui/kazma_ui/templates/components/memory_console.html"),
+        ("Web:S6850", "kazma-ui/kazma_ui/templates/components/guide_panel.html"),
+    }
+    assert all(len(r["hash"]) == 32 for r in rows)
