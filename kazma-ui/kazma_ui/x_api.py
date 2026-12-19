@@ -194,6 +194,8 @@ def _status_payload() -> dict[str, Any]:
     ledger = get_ledger()
     day = ledger.count_since(time.time() - 86400)
     month = ledger.count_since(time.time() - 30 * 86400)
+    from kazma_core.x_api.capabilities import public_char_cap
+
     publication = get_publication_store().summary(tenant_id=_tenant_id(), account_id=cfg.account_id)
     policy = load_policy()
     day = max(day, publication["posts_today"])
@@ -218,7 +220,7 @@ def _status_payload() -> dict[str, Any]:
             "posts_today": day,
             "max_posts_per_month": cfg.max_posts_per_month,
             "posts_30d": month,
-            "max_chars": cfg.max_chars,
+            "max_chars": public_char_cap(cfg.max_chars),
             "max_mentions": cfg.max_mentions,
         },
         "always_hitl": True,
@@ -411,12 +413,13 @@ async def x_preview(body: XPreviewBody) -> JSONResponse:
         cap = await asyncio.to_thread(public_char_cap, cfg.max_chars)
         if body.split_numbering:
             try:
-                pieces = await asyncio.to_thread(split_thread, text, maximum=cap, numbering=body.split_numbering)
+                # A thread is made of short posts, whatever one post may hold.
+                pieces = await asyncio.to_thread(split_thread, text, maximum=min(cap, 280), numbering=body.split_numbering)
             except SplitRefused as exc:
                 return JSONResponse({"ok": False, "code": exc.code, "error": "Cannot split this text."}, status_code=422)
             except ValueError:
                 return JSONResponse({"ok": False, "code": "invalid_text", "error": "Cannot split this text."}, status_code=422)
-            return JSONResponse({"ok": True, "segments": pieces, "max_chars": cap})
+            return JSONResponse({"ok": True, "segments": pieces, "max_chars": min(cap, 280)})
         decision = await asyncio.to_thread(evaluate_post, text, cfg=cfg, reply_to_id=body.reply_to_id or "")
         from kazma_core.x_api.text_length import validate_text
 

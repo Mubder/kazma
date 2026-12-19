@@ -5197,9 +5197,12 @@
                         </p>
                         {# Saved as auto while publishing is held: it drafts. #}
                         <p id="xr-auto-held" class="notice tone-warning" style="margin-top:6px;" x-show="xReplyAutoHeld()" x-cloak>
-                            <strong>{{ t('settings.xt.auto_saved_held') }}</strong>
-                            <span x-text="xReplyHoldText()"></span>
-                            <a href="/x?tab=datasets" x-show="xReplyHoldNeedsQualification()" x-cloak>{{ t('settings.xt.qualification_link') }}</a>
+                            {# One block: a notice lays its children side by side. #}
+                            <span>
+                                <strong>{{ t('settings.xt.auto_saved_held') }}</strong>
+                                <span x-text="xReplyHoldText()"></span>
+                                <a href="/x?tab=datasets" x-show="xReplyHoldNeedsQualification()" x-cloak>{{ t('settings.xt.qualification_link') }}</a>
+                            </span>
                         </p>
                         {# Saved as auto and released by the owner's override: on, not held. #}
                         <p id="xr-auto-override" class="notice tone-warning" style="margin-top:6px;" x-show="xReplyAutoOverride()" x-cloak>
@@ -5209,7 +5212,7 @@
                            x-show="xReply.mode === 'auto'" x-cloak>
                             {{ t('settings.xt.auto_warning') }}
                         </p>
-                        {# The owner's override of the release qualification (x_api.owner_override):
+                        {# The owner's override of Kazma's own limits (x_api.owner_override):
                            the switch shows what the server holds; turning it on asks first. #}
                         <div id="xr-owner-override" x-show="!xSetupStep" x-cloak style="margin-top:12px;">
                             <label class="toggle-row">
@@ -5485,11 +5488,12 @@
                                         <option value="">{{ t('settings.xt.side_written') }}</option>
                                         <option value="against">{{ t('settings.xt.side_against') }}</option>
                                         <option value="support">{{ t('settings.xt.side_support') }}</option>
+                                        <option value="full_support">{{ t('settings.xt.side_full_support') }}</option>
                                         <option value="informative">{{ t('x_studio.side_informative') }}</option>
                                     </select>
                                 </div>
                             </div>
-                            <p class="form-hint" x-text="s.side === 'informative' ? t('settings.xt.particular_sources') : s.side === 'support' ? t('settings.xt.support_contract') : s.side === 'against' ? t('settings.xt.against_contract') : t('settings.xt.side_written')"></p>
+                            <p class="form-hint" x-text="s.side === 'informative' ? t('settings.xt.particular_sources') : s.side === 'full_support' ? t('settings.xt.full_support_contract') : s.side === 'support' ? t('settings.xt.support_contract') : s.side === 'against' ? t('settings.xt.against_contract') : t('settings.xt.side_written')"></p>
                             <fieldset x-show="s.side === 'informative'" x-cloak>
                                 <legend>{{ t('x_studio.subjects_libraries') }}</legend>
                                 {{ list_retry('xReplyLibraries', 'settings.xt.libraries_error', 'loadXReplyLibraries') }}
@@ -5508,7 +5512,10 @@
                                 {{ t('settings.xt.style_override') }}
                             </label>
                             <template x-if="Object.keys(s.reply_style || {}).length > 0">
-                                <div>{{ style_controls('s.reply_style', "'xr-style-' + i") }}</div>
+                                <div>
+                                    {{ style_controls('s.reply_style', "'xr-style-' + i") }}
+                                    <p class="form-hint" x-show="xReply.reply_style.length_for_all" x-cloak>{{ t('settings.xt.length_for_all_on') }}</p>
+                                </div>
                             </template>
                             <button class="btn btn-sm btn-secondary" type="button" :aria-expanded="!!s._advanced" @click="s._advanced = !s._advanced">{{ t('settings.xt.advanced_subject') }}</button>
                             <div class="form-group">
@@ -5639,6 +5646,11 @@
                     <button class="btn btn-secondary" type="button" @click="xVoiceReview('')" :disabled="!xVoiceRequest.trim()">{{ t('settings.xt.voice_review') }}</button>
                     <p class="form-hint">{{ t('settings.xt.style_defaults_hint') }}</p>
                     {{ style_controls('xReply.reply_style', "'xr-style-global'") }}
+                    <label class="checkbox-label" for="xr-length-for-all">
+                        <input id="xr-length-for-all" type="checkbox" x-model="xReply.reply_style.length_for_all" aria-describedby="xr-length-for-all-hint">
+                        {{ t('settings.xt.length_for_all') }}
+                    </label>
+                    <p id="xr-length-for-all-hint" class="form-hint">{{ t('settings.xt.length_for_all_hint') }}</p>
                 </section>
 
                 <div x-show="!xSetupStep || xSetupStep === 'preview'" x-cloak style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px;">

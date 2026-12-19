@@ -39,6 +39,7 @@ class _Xcfg:
 
     from kazma_core.x_api.config import XCredentials
     credentials = XCredentials("k", "s", "t", "ts")
+    verified_username = "KazmaAI"
 
 
 def _mention(author: str, author_id: str = "9") -> dict:

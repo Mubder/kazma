@@ -238,3 +238,26 @@ def test_a_store_keeps_its_model_while_none_was_let_go(vectors, monkeypatch):
     first = index._vector_store_for("older").identity
     monkeypatch.setattr(vsg, "get_encoder", lambda model_name=None: _Other())
     assert index._vector_store_for("older").identity == first
+
+
+# ── a library that is all about the question's subject ───────────────────
+
+
+@pytest.mark.parametrize("topic,question", [
+    ("memory keeps what people say and shows it later", "Our memory shows which notes it used for each answer it gave you today"),
+    ("الذاكرة تحفظ ما يقوله الناس وتعرضه لاحقا", "الذاكرة تفهم المعنى والكلمات المفتاحية وتتذكر كل جولة وتوريك أي ذكريات استخدمت في الجواب"),
+], ids=["english", "arabic"])
+def test_the_closest_passages_are_there_when_none_stands_out(vectors, topic, question):
+    """Live, 2026-12-19: a post about Kazma's memory found none of 5,977
+    passages about Kazma. Each is judged against the others, and in a library
+    of one subject they are all alike."""
+    store, index = vectors
+    store.create_library("site", "Site")
+    url = "https://docs.example.test/site"
+    store.publish_page("site", url, _page("site", url, [f"{topic} {n}" for n in range(24)]))
+    assert index.search_all_sync(question, ["site"]) == []
+    near = index.nearest_sync(question, ["site"], top_k=5)
+    assert len(near) == 5 and all(topic in hit.content and hit.strength == "weak" for hit in near)
+    # A library with nothing in it has no closest passage.
+    store.create_library("empty", "Empty")
+    assert index.nearest_sync(question, ["empty"]) == []

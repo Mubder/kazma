@@ -176,7 +176,7 @@ def evaluate_report(report: Any, fingerprint: str, *, now: float | None = None) 
 # from its catalog (``settings.xt.hold.<code>``) in the page's language; the
 # English here is what a draft records and what logs say.
 HOLD_TEXT: dict[str, str] = {
-    "permission_missing": "Confirm written X approval and the opt-out disclosure in Publishing controls.",
+    "permission_missing": "Confirm in Publishing controls that this account follows X’s automation rules.",
     "publishing_paused": "Publishing controls are holding automatic replies.",
     "job_draft": "This job allows drafts only. Review the active job for this account.",
     "stance_check_off": "Unattended posting requires mandatory verification. Enable stance checking and complete release evaluation.",
@@ -206,42 +206,33 @@ def _informative_shadow_proven(report: Any) -> bool:
 
 def qualification_decision(cfg: ReplyConfig) -> tuple[str, str]:
     """``(hold code, waived code)``: the code of the mandatory hold ("" when
-    nothing holds), and the evaluation hold the owner's override waived (""
-    when it waived none).
+    nothing holds), and the hold the owner's override waived ("" when none).
 
-    The owner's override (``owner_override``, owner 2026-12-18) waives the
-    four holds a release evaluation clears -- ``evaluation_missing``,
-    ``evaluation_stale``, ``evaluation_unverifiable`` and
-    ``informative_miss_unproven`` -- and only while it holds for the X account
-    verified now. It never waives ``job_draft`` or ``stance_check_off`` here,
-    nor anything the callers decide besides this: X's permission and the
-    opt-out disclosure, the publishing controls, a subject without
-    ``allow_auto``, each reply's checks, the caps and the kill switches. No
-    setting can disable the required checks.
+    The owner's override (``owner_override``) waives what a release evaluation
+    clears and a drafts-only job, while it holds for the X account verified
+    now. It never waives ``stance_check_off``: the safety check is part of
+    that, and X's rules need it.
     """
-    from kazma_core.x_api.owner_override import WAIVES, active_override
+    from kazma_core.x_api.owner_override import EVALUATION_HOLDS, active_override
 
-    if cfg.job_limit != "qualified":
+    drafts_only = cfg.job_limit != "qualified"
+    if drafts_only and active_override() is None:
         return "job_draft", ""
     if not cfg.stance_check:
         return "stance_check_off", ""
     code = _evaluation_hold_code(cfg)
-    if code in WAIVES and active_override() is not None:
+    if code in EVALUATION_HOLDS and (drafts_only or active_override() is not None):
         return "", code
-    return code, ""
+    return code, "job_draft" if drafts_only and not code else ""
 
 
 def qualification_hold_code(cfg: ReplyConfig) -> str:
     """Return the code of the mandatory hold, or "" when nothing holds.
 
-    The owner's override (``owner_override``) waives only a release
-    evaluation's holds: ``evaluation_missing``, ``evaluation_stale``,
-    ``evaluation_unverifiable`` and ``informative_miss_unproven``. It never
-    waives ``job_draft`` or ``stance_check_off`` here, nor what the callers
-    check besides: X's permission and the opt-out disclosure, the publishing
-    controls and Pause all X writes, a subject without ``allow_auto``, each
-    reply's checks, the caps and the kill switches. No setting can disable
-    the required checks.
+    What the owner's override waives is :func:`qualification_decision`'s.
+    Besides this the callers check the publishing controls, each subject's
+    permission, each reply's checks, the caps and the kill switches. No
+    setting can disable the required checks.
     """
     return qualification_decision(cfg)[0]
 
@@ -277,16 +268,9 @@ def qualification_hold(cfg: ReplyConfig) -> str:
 
 
 def override_waiver(cfg: ReplyConfig) -> str:
-    """The evaluation hold the owner's override waives for *cfg* now, or "".
-
-    What a reply released for automatic publishing records of the override
-    (``reply.py``). Asks nothing of the evaluation while the override is off."""
-    from kazma_core.x_api.owner_override import WAIVES, active_override
-
-    if cfg.job_limit != "qualified" or not cfg.stance_check or active_override() is None:
-        return ""
-    code = _evaluation_hold_code(cfg)
-    return code if code in WAIVES else ""
+    """The hold the owner's override waives for *cfg* now, or "": what a reply
+    released for automatic publishing records of the override (``reply.py``)."""
+    return qualification_decision(cfg)[1]
 
 
 def qualification_status() -> dict[str, Any]:

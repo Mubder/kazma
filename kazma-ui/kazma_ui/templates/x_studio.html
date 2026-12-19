@@ -132,8 +132,8 @@
     </div>
   </div>
 
-  {# The owner's override of the release qualification is on (x_api.owner_override). #}
-  <div id="xs-owner-override" class="notice tone-warning xs-warn" role="status" x-show="qualification?.owner_override?.active" x-cloak>
+  {# Shown only while a reply really goes out by itself (x_reply_api ``automatic``). #}
+  <div id="xs-owner-override" class="notice tone-warning xs-warn" role="status" x-show="qualification?.automatic && qualification?.owner_override?.active" x-cloak>
     <span class="ki" aria-hidden="true" x-html="KazmaIcons.get('alert')"></span>
     <strong>{{ t('settings.xt.override.banner') }}</strong>
     <a href="/settings?tab=x#xr-owner-override" style="color:var(--accent-light);margin-inline-start:.5rem;">{{ t('x_studio.override_turn_off') }}</a>
@@ -929,6 +929,7 @@
         <select id="xs-conversation-side" class="form-select" x-model="conversationSide" @change="loadConversations()">
           <option value="">{{ t('x_studio.all_sides') }}</option>
           <option value="support">{{ t('settings.xt.side_support') }}</option>
+          <option value="full_support">{{ t('settings.xt.side_full_support') }}</option>
           <option value="against">{{ t('settings.xt.side_against') }}</option>
           <option value="informative">{{ t('x_studio.side_informative') }}</option>
           <option value="composed">{{ t('x_studio.filter_composed') }}</option>

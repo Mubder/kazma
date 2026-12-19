@@ -179,6 +179,8 @@ def test_two_libraries_never_query_a_third(monkeypatch):
             seen["top_k"] = top_k
             return []
 
+        nearest_sync = search_all_sync
+
     class _Store:
         def get_library_for_tenant(self, lib, _tenant):
             if lib == "archived-lib":

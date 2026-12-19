@@ -734,6 +734,11 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
         aside = {row["mention"] for row in results}
         tweets = [t for t in tweets if str(t.get("id") or "") not in aside]
 
+    from kazma_core.x_api.consent import engages
+    from kazma_core.x_api.owner_override import active_override
+
+    override = await asyncio.to_thread(active_override) is not None
+
     # Oldest first, so a partial failure leaves the cursor at the last
     # mention actually processed rather than skipping the rest of the batch.
     for tweet in sorted(tweets, key=lambda t: str(t.get("id") or "")):
@@ -778,6 +783,9 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
         if cfg.trigger and cfg.trigger not in text.lower():
             await _skip("trigger phrase absent")
             continue
+        # With the owner's override, a stranger's question under Kazma's own
+        # post is a summon too; a comment there is not.
+        asks_us = cfg.is_trusted_summoner(summoner) or (override and engages(text, my_handle, reply=True))
 
         replied_id = _parent_id(tweet)
         quoted_id = _ref_id(tweet, "quoted")
@@ -821,7 +829,7 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
                 and replied_id
                 and not quoted_id
                 and not url_id
-                and not cfg.is_trusted_summoner(summoner)
+                and not asks_us
             ):
                 await _skip(
                     "reply to our own post — only @mentions summon, "
@@ -865,7 +873,7 @@ async def poll_once(cfg: Any = None, *, ignore_cursor: bool = False) -> list[dic
                 ).lower()
                 source_id = str((parent or {}).get("id") or source_id)
                 still_ours = parent_handle == my_handle
-                if still_ours and not cfg.is_trusted_summoner(summoner):
+                if still_ours and not asks_us:
                     await _skip(
                         "reply to our own post — only @mentions summon, "
                         "not thread replies"

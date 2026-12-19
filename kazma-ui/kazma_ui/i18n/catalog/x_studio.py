@@ -449,16 +449,16 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "ar": "تحقّق من الحالة والمسؤول الحالي. لا يمكن إغلاقها إلا للشخص المكلّف بها.",
     },
     "x_studio.written_permission": {
-        "en": "I have explicit written approval from X to operate an AI reply bot for account",
-        "ar": "لدي موافقة خطية صريحة من إكس لتشغيل ردود بالذكاء الاصطناعي للحساب",
+        "en": "X’s Automated label is on and the bio says who runs this account:",
+        "ar": "شارة الحساب المؤتمت مفعّلة، والنبذة تذكر من يدير هذا الحساب:",
     },
     "x_studio.disclosure": {
         "en": "I disclosed automation and published opt-out instructions (STOP or توقف).",
         "ar": "أفصحت عن الأتمتة ونشرت طريقة إلغاء الردود بكلمة توقف أو STOP.",
     },
     "x_studio.permission_hint": {
-        "en": "These are your attestations. Kazma cannot obtain or verify written approval. Automatic replies still require a direct request and current quality checks.",
-        "ar": "هذه إقراراتك. لا تستطيع كاظمه الحصول على الموافقة الخطية أو التحقق منها. يظل الرد التلقائي مشروطًا بطلب مباشر واجتياز فحوص الجودة السارية.",
+        "en": "These are your confirmations: Kazma cannot check them. X asks for no written approval of AI replies, but it asks for these.",
+        "ar": "هذه تأكيداتك، ولا تستطيع كاظمه التحقق منها. لا تطلب إكس موافقة خطية على الردود بالذكاء الاصطناعي، لكنها تطلب هذا.",
     },
     "x_studio.permission_incomplete": {
         "en": "Verify the account and confirm disclosure and opt-out instructions.",

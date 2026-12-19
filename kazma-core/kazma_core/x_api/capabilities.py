@@ -1,8 +1,9 @@
 """What this account may attach, and how long a public post may be.
 
 Separate from the entitlement probe. Media stays off until a check says
-``allowed``. Note-tweet writes stay unverified, so the public ceiling stays
-280 characters. Production does not call X from here.
+``allowed``. A public post may pass 280 characters once X says the connected
+account has X Premium (``XConfig.long_posts``, read when the account is
+verified). Production does not call X from here.
 """
 
 from __future__ import annotations
@@ -19,6 +20,8 @@ MEDIA_PENDING = "disabled_pending_capability_verification"
 _MEDIA_STATES = frozenset({MEDIA_PENDING, "allowed"})
 _NOTE_STATES = frozenset({"unverified", "verified"})
 _LENGTH_280 = "- 280 characters maximum. Shorter lands harder."
+#: What a model is asked to stay within on a Premium account: X takes 25,000.
+_LONG_DRAFT = 4000
 
 
 def _empty() -> dict[str, Any]:
@@ -98,8 +101,11 @@ def media_capability() -> str:
 
 
 def public_char_cap(maximum: int) -> int:
-    """The account ceiling once note writes are verified, otherwise 280."""
-    if _load()["note_writes"] == "verified":
+    """The owner's ceiling on an account with X Premium, otherwise 280 (X:
+    "At most 280 characters unless the account has X Premium")."""
+    from kazma_core.x_api.config import get_x_config
+
+    if getattr(get_x_config(), "long_posts", False) or _load()["note_writes"] == "verified":
         return int(maximum)
     return min(int(maximum), 280)
 
@@ -116,11 +122,12 @@ def draft_char_cap() -> int:
 
 
 def prompt_length_rule() -> str:
-    """The length line in a drafting prompt. 280 until note writes are verified."""
-    cap = draft_char_cap()
-    if cap == 280:
-        return _LENGTH_280
-    return f"- {cap} characters maximum. Shorter lands harder."
+    """The length line in a drafting prompt: 280 without X Premium."""
+    cap = min(draft_char_cap(), _LONG_DRAFT)
+    if cap <= 280:
+        return _LENGTH_280 if cap == 280 else f"- {cap} characters maximum. Shorter lands harder."
+    return (f"- Follow the length choice. X shows the first 280 characters and hides the rest behind \"Show more\": "
+            f"put the answer there. Never more than {cap} characters.")
 
 
 def probe_media(client: Any = None) -> dict[str, Any]:

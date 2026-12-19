@@ -167,7 +167,7 @@ Other spaces keep their briefings on Today.
 
 **Composer**
 
-- Live ToU preview from `evaluate_post` (280 chars, `@` / `#` / `$` caps) — no network, no ledger write (`POST /api/x/preview`).
+- Live ToU preview from `evaluate_post` (280 chars, or up to 25,000 with X Premium; `@` / `#` / `$` caps) — no network, no ledger write (`POST /api/x/preview`).
 - **Post now** → `publish_x_post` (`POST /api/x/post`). The same approval rule applies to uploading, booking, moving a scheduled post, approving a reply, publishing a thread and deleting on X.
   إذا حُدّد لك معتمِدون فلا تكفي نقرتك للنشر أو الرفع أو الجدولة أو الحذف على إكس. اطلب الإجراء في المحادثة ليُراجعوا بطاقة الموافقة.
 - **Schedule** → `book_x_post` (`POST /api/scheduled/x`). Caps and the 30-day duplicate hash are reserved at booking.
@@ -316,7 +316,7 @@ These are Kazma caps **on top of** X's own quota. They fail closed.
 | Official API only | `POST /2/tweets` | Automation must use the API, not the website. |
 | Every other write asks | `x_api_act`: like, follow, block, a DM, a list... | One card per call, "Act on X with your account — others may see it", the operation and its values shown; **Run on X** approves that call only. No swarm worker may call it. |
 | No write retry | network drop ≠ second POST | Avoids double-posts. |
-| Length | 280 weighted characters | Kazma's conservative text limit; URLs and emoji use the server parser. |
+| Length | 280 weighted characters, or 25,000 with X Premium | Kazma reads the subscription from X when it verifies the account. `connectors.x.max_chars` can set a lower limit. URLs and emoji use the server parser. |
 | @mentions | max 2 (excluding your handle) | Unsolicited mention spam. |
 | `$cashtags` | max 1 | Ticker spam. |
 | Hashtags | max 4 | Hashtag stuffing. |

@@ -1266,7 +1266,7 @@ _LOOP_STALL_HELPERS = frozenset({
     "fts_search", "fts_coverage", "rebuild_fts", "get_chunks_by_ids",
     "active_chunk_sizes", "list_source_content_hashes", "storage_status",
     "ensure_capacity", "set_vector_status", "vector_status", "search_sync",
-    "search_all_sync", "build_knowledge_inject", "run_repair_sweep", "kb_refusal",
+    "search_all_sync", "nearest_sync", "build_knowledge_inject", "run_repair_sweep", "kb_refusal",
     "active_for_library", "purge_terminal", "copy_legacy_knowledge",
     # Swarm semantic routing (Swarm audit SW-E10, 2026-10-15): Kazma's
     # embedder on the task and every worker profile (a local model's first

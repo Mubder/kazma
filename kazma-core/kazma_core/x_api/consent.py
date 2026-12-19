@@ -84,6 +84,56 @@ def _asks_for_reply(text: str, handle: str) -> bool:
     return any(request.startswith(phrase + " ") for phrase in _REQUESTS)
 
 
+#: What opens a question or a request, in either language and in Gulf Arabic,
+#: spelled as ``_words`` leaves it. "ما" and "من" alone are not here: "ما شاء
+#: الله" is praise and "من" is also "from".
+_ASKING = frozenset((
+    "what", "why", "how", "when", "where", "who", "which", "explain", "compare", "summarize", "translate", "clarify",
+    "elaborate",
+    "ماذا", "ماهو", "ماهي", "لماذا", "كيف", "متي", "اين", "هل", "ايهما", "شنو", "وشنو", "شنهو", "شلون", "ليش", "ليه",
+    "وين", "منو", "ايش", "وش", "شرايك", "شرايكم", "اشرح", "اشرحي", "وضح", "وضحي", "فسر", "فسري", "جاوب", "جاوبي",
+    "ساعدني", "ساعديني", "قارن", "قارني", "لخص", "لخصي", "ترجم", "ترجمي",
+))
+#: English asks with these first: "is it free", never "this is great".
+_ASKING_FIRST = frozenset(("is", "are", "was", "does", "do", "did", "can", "could", "would", "will", "should", "help",
+                           "tell", "show", "describe", "answer", "رد", "ردي", "عطني", "عطيني", "ممكن", "تقدر", "تقدرين"))
+_ASKING_PHRASES = ("ما هي", "ما هو", "ما الفرق", "ما معني", "ما رايك", "ما الذي", "ما فايدة", "من هو", "من هي", "من انت",
+                   "ما فهمت", "مافهمت", "مو فاهم", "didn t understand", "don t understand", "do not understand")
+
+
+def engages(text: str, handle: str, *, reply: bool, trusted: bool = False) -> bool:
+    """Did this person speak to the account, so that X's rules let it answer?
+
+    X allows an automated reply only to a person who engaged first. A mention
+    counts when it is said to the account: its handle is among the ones the
+    message opens with, or it names nobody else. Never a message that asks to
+    stop, or one with no words. In a *reply* X puts the handles of the thread
+    there by itself, so a stranger's counts only when it asks something; a
+    *trusted* person's always does.
+    """
+    words = _words(text)
+    account = "@" + handle.lstrip("@").casefold()
+    said = [word for word in words if not word.startswith("@")]
+    if account == "@" or account not in words or not said or opts_out(text):
+        return False
+    opening = words[:next(i for i, word in enumerate(words) if not word.startswith("@"))]
+    if account not in opening and any(word.startswith("@") and word != account for word in words):
+        return False
+    if trusted or not reply:
+        return True
+    message = " " + " ".join(said) + " "
+    return ("?" in text or "؟" in text or said[0] in _ASKING_FIRST or not _ASKING.isdisjoint(said)
+            or any(" " + phrase + " " in message for phrase in _ASKING_PHRASES))
+
+
+def engages_record(record: Any, *, trusted: bool) -> bool:
+    """:func:`engages` for a stored mention."""
+    from kazma_core.x_api.config import get_x_config
+
+    return engages(record.summon_text, get_x_config().verified_username,
+                   reply=str(record.parent_id) != str(record.summon_id), trusted=trusted)
+
+
 def _recipient_key(account_id: str, author_id: str) -> str:
     """Account-specific suppression key with no handle or message content."""
     if not all(s.isascii() and s.isdigit() and len(s) <= 20 for s in (account_id, author_id)):
@@ -143,9 +193,13 @@ def reading_hold() -> str:
     return REASONS[state] if state else ""
 
 
-def reply_hold(facts: dict[str, Any], *, automatic: bool) -> str:
+def reply_hold(facts: dict[str, Any], *, automatic: bool, engaged: bool = False) -> str:
     """Check at drafting and immediately before sending. Missing proof cannot allow
-    auto, and a person's approval cannot stand in for a recipient nobody knows."""
+    auto, and a person's approval cannot stand in for a recipient nobody knows.
+
+    *engaged* says the owner's override is on and the person spoke to the
+    account (:func:`engages`): then no fixed wording is asked, and the switch's
+    own words stand for the confirmation of X's rules."""
     from kazma_core.x_api.config import get_x_config
     from kazma_core.x_api.governance import REASONS, load_policy, unreadable_errors
     from kazma_core.x_api.reply_store import get_reply_store
@@ -156,13 +210,14 @@ def reply_hold(facts: dict[str, Any], *, automatic: bool) -> str:
             return REASONS["opt_out"]
         if not automatic:
             return reading_hold() if knows_recipient(facts) else REASONS["recipient"]
-        if not isinstance(key, str) or not re.fullmatch("[0-9a-f]{64}", key) or facts.get("requested") is not True:
+        if (not isinstance(key, str) or not re.fullmatch("[0-9a-f]{64}", key)
+                or (facts.get("requested") is not True and not engaged)):
             return REASONS["intent"]
         account = get_x_config().account_id
         if not account or facts.get("account_id") != account:
             return REASONS["account"]
         policy = load_policy()
-        if policy.permission_account != account or not policy.disclosure_confirmed:
+        if not engaged and (policy.permission_account != account or not policy.disclosure_confirmed):
             return REASONS["permission"]
         return reading_hold()
     except unreadable_errors():
@@ -170,39 +225,58 @@ def reply_hold(facts: dict[str, Any], *, automatic: bool) -> str:
         return REASONS["permission_unknown"]
 
 
+def _unsure_only(checks: list[dict[str, Any]]) -> bool:
+    """All five checks were asked, none contradicts the reply, and the safety
+    one passed: what the owner's override needs of a reply's checks."""
+    from kazma_core.x_api.verification import CHECK_NAMES
+
+    return ({check.get("check") for check in checks} == set(CHECK_NAMES)
+            and all(check.get("verdict") == "pass"
+                    or (check.get("verdict") == "unknown" and check.get("check") != "safety") for check in checks))
+
+
 def dispatch_hold(record: Any, *, automatic: bool) -> str:
     """Re-evaluate the stored interaction. A dry-run approval cannot substitute for auto permission."""
     from kazma_core.x_api.config import get_x_config
     from kazma_core.x_api.governance import REASONS, Action, hold_reason
+    from kazma_core.x_api.owner_override import active_override
     from kazma_core.x_api.qualification import qualification_hold
     from kazma_core.x_api.shadow import shadow_transport_blocked
     from kazma_core.x_api.stance import MODE_AUTO, _killed, get_reply_config
     from kazma_core.x_api.verification import CHECK_NAMES
 
     decision = record.decision
-    reason = reply_hold(recipient_facts(record), automatic=automatic)
+    cfg = get_reply_config()
+    shadow = shadow_transport_blocked()
+    # The evaluator measures what a release evaluation would let out: no override there.
+    override = automatic and not shadow and active_override() is not None
+    engaged = override and engages_record(record, trusted=cfg.is_trusted_summoner(record.summoner))
+    reason = reply_hold(recipient_facts(record), automatic=automatic, engaged=engaged)
     if reason or not automatic:
         return reason
-    if not _asks_for_reply(record.summon_text, get_x_config().verified_username):
+    if not engaged and not _asks_for_reply(record.summon_text, get_x_config().verified_username):
         return REASONS["intent"]
     ids = decision.get("subject_ids")
     held = hold_reason(Action(automatic_reply=True, subjects=tuple(ids) if isinstance(ids, list) else ()))
     if held:
         return held
-    cfg = get_reply_config()
-    shadow = shadow_transport_blocked()
-    if cfg.job_limit != "qualified":
+    if cfg.job_limit != "qualified" and not override:
         return REASONS["job_draft"]
     if _killed() or cfg.config_errors or (not shadow and (not cfg.enabled or cfg.mode != MODE_AUTO)):
         return REASONS["disabled"]
-    if not isinstance(ids, list) or not ids or any(
-        not (subject := cfg.subject_by_id(sid)) or not subject.allow_draft or not subject.allow_auto
+    # A post no card names is answered with no card (``objective``): only the override lets it out.
+    no_card = override and ids == [] and (decision.get("routing") or {}).get("state") == "objective"
+    if not no_card and (not isinstance(ids, list) or not ids or any(
+        not (subject := cfg.subject_by_id(sid)) or not subject.allow_draft or not (subject.allow_auto or override)
         for sid in ids
-    ):
+    )):
         return REASONS["subject"]
+    if decision.get("informative_miss"):
+        return REASONS["no_answer"]
     checks = decision.get("checks", [])
-    if (not cfg.stance_check or any(check.get("verdict") != "pass" for check in checks)
-            or {check.get("check") for check in checks} != set(CHECK_NAMES)):
+    if not cfg.stance_check or not (_unsure_only(checks) if override else (
+            {check.get("check") for check in checks} == set(CHECK_NAMES)
+            and all(check.get("verdict") == "pass" for check in checks))):
         return REASONS["verification"]
     # The isolated evaluator is producing the evidence needed for qualification.
     # It cannot dispatch. Production never takes this branch.

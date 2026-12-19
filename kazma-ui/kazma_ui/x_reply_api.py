@@ -273,14 +273,16 @@ def _payload() -> dict[str, Any]:
             from kazma_core.x_api.governance import Action, hold_reason, load_policy
 
             policy = load_policy()
-            if not xcfg.account_id or policy.permission_account != xcfg.account_id or not policy.disclosure_confirmed:
+            # The override's own words confirm X's rules, for the account it is bound to.
+            if not owner_override["active"] and (not xcfg.account_id or policy.permission_account != xcfg.account_id
+                                                 or not policy.disclosure_confirmed):
                 hold_code = "permission_missing"
             elif hold_reason(Action(automatic_reply=True)):
                 hold_code = "publishing_paused"
         if hold_code:
             # Held by something the override never waives: it is not what lets replies out.
             waived_code = ""
-    live_code, live_values = _live_status(cfg, xcfg, hold_code=hold_code)
+    live_code, live_values = _live_status(cfg, xcfg, hold_code=hold_code, override=owner_override["active"])
 
     return {
         "ok": True,
@@ -358,7 +360,8 @@ _LIVE_TEXT: dict[str, str] = {
 }
 
 
-def _live_status(cfg: Any, xcfg: Any, *, hold_code: str | None = None) -> tuple[str, dict[str, Any]]:
+def _live_status(cfg: Any, xcfg: Any, *, hold_code: str | None = None,
+                 override: bool = False) -> tuple[str, dict[str, Any]]:
     """Is this thing actually going to do anything, and if not, why: a code
     and the values its sentence names.
 
@@ -388,7 +391,7 @@ def _live_status(cfg: Any, xcfg: Any, *, hold_code: str | None = None) -> tuple[
             hold_code = qualification_hold_code(cfg)
         if hold_code:
             return "auto_held", {"hold": hold_code}
-        if not any(subject.allow_auto for subject in cfg.subjects):
+        if not override and not any(subject.allow_auto for subject in cfg.subjects):
             return "all_reviewed", {}
     if n == 0:
         return "voice_only", {"mode": cfg.mode}
@@ -665,7 +668,7 @@ async def x_reply_save(body: ReplyConfigBody) -> JSONResponse:
         style = None
         if body.reply_style is not None:
             try:
-                style = normalize_style(body.reply_style)
+                style = normalize_style(body.reply_style, general=True)
             except ValueError as exc:
                 return JSONResponse({"ok": False, "error": validation_error(exc)}, status_code=400)
 
@@ -1164,7 +1167,7 @@ async def x_reply_preview(body: PreviewBody) -> JSONResponse:
             saved_cfg = cfg
             if body.reply_style is not None:
                 try:
-                    cfg = replace(cfg, reply_style=normalize_style(body.reply_style))
+                    cfg = replace(cfg, reply_style=normalize_style(body.reply_style, general=True))
                 except ValueError as exc:
                     return JSONResponse({"ok": False, "error": validation_error(exc)}, status_code=400)
 
@@ -1230,7 +1233,10 @@ async def x_reply_model_test(body: PreviewBody) -> JSONResponse:
 def x_qualification_status() -> JSONResponse:
     from kazma_core.x_api.qualification import qualification_status
 
-    return JSONResponse({"ok": True, **qualification_status()})
+    shown = _payload()
+    # Whether a reply can go out by itself now: the page never says "on" while one is held.
+    automatic = shown["mode"] == "auto" and shown["live_reason_code"] in ("live", "voice_only")
+    return JSONResponse({"ok": True, **qualification_status(), "automatic": automatic})
 
 
 @protected_router.put("/qualification", dependencies=[Depends(_csrf)])

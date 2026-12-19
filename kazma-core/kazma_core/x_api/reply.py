@@ -42,6 +42,7 @@ from kazma_core.x_api.stance import (
     MODE_DRAFT,
     MOODS,
     SIDE_AGAINST,
+    SIDE_FULL_SUPPORT,
     SIDE_SUPPORT,
     SUMMON_SUBJECT_ID,
     VOICE_SUBJECT_ID,
@@ -205,8 +206,14 @@ async def _rail_error(
     target_followers: int | None,
     summoner: str = "",
     trusted: bool = False,
+    override: bool = False,
 ) -> str | None:
     """Return a refusal reason, or None when every cap passes.
+
+    Under the owner's *override* the follower floor and the thread pause do
+    not apply, and the cap for one account counts the person who asked: under
+    Kazma's own post the target is Kazma itself, so a stranger there was
+    refused for Kazma's few followers, and waited for the stranger before.
 
     These sit ON TOP of ``x_api.policy``, which already caps total posts and
     blocks duplicates. What policy cannot see: that four of today's posts
@@ -228,6 +235,13 @@ async def _rail_error(
         return f"daily auto-reply cap reached ({cfg.max_replies_per_day})"
 
     operator = trusted or cfg.is_trusted_summoner(summoner)
+
+    if override:
+        cap = cfg.max_replies_per_target_per_day
+        if operator or not cap or not summoner:
+            return None
+        n = await asyncio.to_thread(store.posted_to_summoner_since, summoner, now - 86400)
+        return f"already replied to @{summoner} {n}x today (cap {cap})" if n >= cap else None
 
     if target_handle and cfg.max_replies_per_target_per_day and not operator:
         n = await asyncio.to_thread(
@@ -421,7 +435,11 @@ def _composed_lines(subjects: tuple[Subject, ...], tone: str) -> list[str]:
     ]
     for item in subjects:
         name = item.target or item.id or "the post"
-        if item.side == SIDE_SUPPORT:
+        if item.side == SIDE_FULL_SUPPORT:
+            from kazma_core.x_api.reply_style import full_support
+
+            lines.append(f"FOR {name}, completely: " + full_support(name))
+        elif item.side == SIDE_SUPPORT:
             lines.append(
                 f"FOR {name}: defend {name} even if the post attacks it. "
                 "Do not invent an achievement."
@@ -604,13 +622,18 @@ def _build_prompt(
             "",
             "HARD LINES — breaking any of these is worse than being unfunny:",
         ]
-    elif subject.side == SIDE_SUPPORT:
+    elif subject.side in (SIDE_SUPPORT, SIDE_FULL_SUPPORT):
+        from kazma_core.x_api.reply_style import full_support
+
         lines = [
             f"You write a single reply to a post on X. You are FOR {name}.",
-            f"Express the operator's support for {name} within the card's scope. "
-            "Address the actual claim and respect exceptions. Concede supported "
-            "criticisms where appropriate without changing the declared position. "
-            "Do not excuse harm, deny evidence or invent achievements.",
+            full_support(name) + "Respect the card's scope and exceptions."
+            if subject.side == SIDE_FULL_SUPPORT else
+            f"Express the operator's support for {name} within the card's scope, plainly, "
+            "in the first sentence. Address the actual claim and respect exceptions. Concede "
+            "a supported criticism only when the post raises it, without changing the declared "
+            "position; never volunteer a failing nobody raised, and never say what you lack or "
+            "cannot confirm. Do not excuse harm, deny evidence or invent achievements.",
             f"TONE ({tone}) is HOW you speak; it cannot change the target, scope, "
             "evidence requirements or hard lines.",
         ]
@@ -716,6 +739,8 @@ def _build_prompt(
 #: tokens before content — a ceiling tight enough for a tweet is one such a
 #: model never gets past. These cost nothing on a model that does not use them.
 _DRAFT_MAX_TOKENS = 1400
+#: The same for an account with X Premium, whose reply may pass 280 characters.
+_LONG_DRAFT_MAX_TOKENS = 4000
 _VERDICT_MAX_TOKENS = 600
 
 
@@ -824,6 +849,18 @@ def _kb_query(subject: Subject | None, parent_text: str) -> str:
     return text[:400]
 
 
+def _library_hits(index: Any, query: str, ids: list[str], cap: int, *, chosen: bool) -> Any:
+    """What the libraries hold about *query*. Libraries a card *chose* are all
+    about its subject, so no passage stands out (2026-12-19: 0 of 5,977 for a
+    post about Kazma's memory): their closest ones answer, and the evidence
+    check judges what is cited. Never after a search that could not look
+    everywhere: that one is incomplete, and is said so."""
+    hits = index.search_all_sync(query, ids, top_k=cap)
+    if hits or not chosen or getattr(hits, "partial", False):
+        return hits
+    return index.nearest_sync(query, ids, top_k=cap)
+
+
 def _knowledge_notes_sync(
     query: str, library: str = "", libraries: tuple[str, ...] | None = None,
 ) -> KnowledgeGrounding:
@@ -878,7 +915,7 @@ def _knowledge_notes_sync(
             hits = [SimpleNamespace(**rows[ident]) for ident, _ in ranked
                     if ident in rows and rows[ident]["library_id"] in ids][:cap]
         else:
-            hits = index.search_all_sync(q, ids, top_k=cap)
+            hits = _library_hits(index, q, ids, cap, chosen=libraries is not None)
             partial = bool(getattr(hits, "partial", False))
             from types import SimpleNamespace
 
@@ -944,8 +981,11 @@ async def draft_reply(
     knowledge_notes: str = "",
     source_context: ContextSnapshot | None = None,
     subjects: tuple[Subject, ...] | None = None,
+    shorter_than: int = 0,
 ) -> str:
-    """Generate one candidate reply. Returns "" on any failure."""
+    """Generate one candidate reply. Returns "" on any failure.
+
+    *shorter_than* asks again after a draft that was over the limit."""
     try:
         # Tenant bind before touching the registry: provider keys are
         # tenant-scoped vault rows and a context-less read resolves none of
@@ -961,6 +1001,8 @@ async def draft_reply(
         from kazma_core.x_api.capabilities import prompt_length_rule
 
         length_rule = await asyncio.to_thread(prompt_length_rule)
+        if shorter_than:
+            length_rule += f"\n- Your last draft was too long to post. Use at most {shorter_than} characters."
         resp = await x_chat("drafting",
             _build_prompt(
                 subject, parent_text, parent_handle, mood,
@@ -977,7 +1019,7 @@ async def draft_reply(
             # truncated at max_tokens=200 ... still truncated at 400" and an
             # empty draft from a perfectly healthy deepseek-flash. Ceilings
             # cost nothing unless a model uses them.
-            max_tokens=_DRAFT_MAX_TOKENS,
+            max_tokens=_DRAFT_MAX_TOKENS if "Show more" not in length_rule else _LONG_DRAFT_MAX_TOKENS,
             temperature=0.9,
         )
         text = str(getattr(resp, "content", "") or "").strip()
@@ -992,6 +1034,19 @@ async def draft_reply(
     if len(text) >= 2 and text[0] in "\"'“" and text[-1] in "\"'”":
         text = text[1:-1].strip()
     return text.strip()
+
+
+async def _fitting_draft(maximum: int, **writing: Any) -> str:
+    """A draft within X's length. One over it is written once more, shorter,
+    and a second one ends at its last whole sentence: the person got no reply
+    at all for 21 characters (2026-12-19)."""
+    from kazma_core.x_api.text_length import validate_text
+    from kazma_core.x_api.thread_split import whole_sentences
+
+    draft = await draft_reply(**writing)
+    if not draft or validate_text(draft, maximum=maximum).valid:
+        return draft
+    return whole_sentences(await draft_reply(**writing, shorter_than=maximum * 4 // 5), maximum=maximum)
 
 
 # ── Orchestration ─────────────────────────────────────────────────────────
@@ -1176,6 +1231,13 @@ def _match_text(parent_text: str, summon_text: str) -> str:
     return f"{parent}\n{summon}"
 
 
+def _asked_in(summon_text: str, parent_text: str) -> str:
+    """The text whose language a reply to this mention is in: the person's own
+    words, and the post only when the mention holds none."""
+    said = " ".join(word for word in (summon_text or "").split() if not word.startswith("@"))
+    return said if any(char.isalpha() for char in said) else (parent_text or "")
+
+
 def _shown_subject_id(subjects: tuple[Subject, ...]) -> str:
     """Objective is not a stored card. One named card keeps its id."""
     if len(subjects) == 1 and subjects[0].id == "objective":
@@ -1183,6 +1245,17 @@ def _shown_subject_id(subjects: tuple[Subject, ...]) -> str:
     if not subjects:
         return ""
     return subjects[0].id
+
+
+def _without_handle(text: str, handle: str) -> str:
+    """*text* without the mentions of *handle*."""
+    ours = "@" + handle.lstrip("@").casefold()
+
+    def names_us(word: str) -> bool:
+        rest = word.casefold().removeprefix(ours)
+        return rest != word.casefold() and not any(char.isalnum() or char == "_" for char in rest)
+
+    return " ".join(word for word in (text or "").split() if not names_us(word))
 
 
 def _route_subjects(
@@ -1223,6 +1296,9 @@ async def _handle_summon_claimed(
         await asyncio.to_thread(store.mark_skipped, summon_id, withdrawn)
         return SummonResult(False, "skipped", reason=withdrawn, parent_id=parent_id, summon_id=summon_id)
 
+    from kazma_core.x_api.owner_override import active_override
+
+    override = await asyncio.to_thread(active_override) is not None
     rail = await _rail_error(
         cfg,
         parent_id=parent_id,
@@ -1230,6 +1306,7 @@ async def _handle_summon_claimed(
         target_followers=target_followers,
         summoner=summoner,
         trusted=trusted,
+        override=override,
     )
     if rail:
         await asyncio.to_thread(store.mark_skipped, summon_id, rail)
@@ -1255,7 +1332,14 @@ async def _handle_summon_claimed(
         logger.warning("[x-reply] approval basis unavailable; candidate will remain held", exc_info=True)
         approval_basis = {}
 
-    routed, subjects = _route_subjects(parent_text, summon_text, cfg)
+    from kazma_core.x_api.config import get_x_config
+
+    # Under a post, the account's own handle says who is asked, not what about:
+    # "@KazmaAI Really?" was read as a question about Kazma (2026-12-19).
+    ours = (await asyncio.to_thread(get_x_config)).verified_username if parent_id != summon_id else ""
+    routed, subjects = _route_subjects(
+        _without_handle(parent_text, ours) if ours else parent_text,
+        _without_handle(summon_text, ours) if ours else summon_text, cfg)
     if routed.state == "hold":
         await asyncio.to_thread(
             lambda: store.mark_awaiting(
@@ -1289,12 +1373,16 @@ async def _handle_summon_claimed(
         auto_hold = await asyncio.to_thread(hold_reason, Action(
             automatic_reply=True, subjects=tuple(item.id for item in subjects)))
         if not auto_hold:
-            auto_hold = await asyncio.to_thread(qualification_hold, cfg) if all(item.allow_auto for item in subjects) else "This subject permits drafts only."
+            auto_hold = (await asyncio.to_thread(qualification_hold, cfg)
+                         if override or all(item.allow_auto for item in subjects) else "This subject permits drafts only.")
         if not auto_hold:
-            from kazma_core.x_api.consent import reply_hold
+            from kazma_core.x_api.consent import engages_record, reply_hold
 
+            claimed = await asyncio.to_thread(store.get, summon_id)
+            engaged = override and claimed is not None and await asyncio.to_thread(
+                engages_record, claimed, trusted=cfg.is_trusted_summoner(summoner))
             auto_hold = await asyncio.to_thread(reply_hold, (summon_context or {}).get("recipient_facts", {}),
-                                                automatic=True)
+                                                automatic=True, engaged=engaged)
         if auto_hold:
             mode = MODE_DRAFT
     context = _aligned_context(context, parent_id, parent_text, parent_handle)
@@ -1329,18 +1417,16 @@ async def _handle_summon_claimed(
     drafting = _position_subjects(subjects, informative, grounding.hit_count)
     screen_subject = drafting[0]
     if pure_miss:
-        draft = informative_miss_line(f"{parent_text or ''}\n{summon_text or ''}")
+        draft = informative_miss_line(_asked_in(summon_text, parent_text))
         informative_miss = True
     else:
+        writing: dict[str, Any] = {
+            "subject": drafting[0], "parent_text": parent_text or summon_text, "parent_handle": parent_handle,
+            "mood": mood, "summon_text": summon_text, "source_context": context, "subjects": drafting,
+            "knowledge_notes": grounding.notes if grounding.hit_count else "",
+        }
         try:
-            draft = await draft_reply(
-                subject=drafting[0], parent_text=parent_text or summon_text,
-                parent_handle=parent_handle, mood=mood,
-                summon_text=summon_text,
-                knowledge_notes=grounding.notes if grounding.hit_count else "",
-                source_context=context,
-                subjects=drafting,
-            )
+            draft = await _fitting_draft(maximum, **writing)
         except DraftFailed as exc:
             reason = str(exc)
             await asyncio.to_thread(store.mark_failed, summon_id, reason)
@@ -1349,7 +1435,7 @@ async def _handle_summon_claimed(
                 parent_id=parent_id, summon_id=summon_id,
             )
         if informative and grounding.hit_count == 0:
-            line = informative_miss_line(f"{parent_text or ''}\n{summon_text or ''}")
+            line = informative_miss_line(_asked_in(summon_text, parent_text))
             draft = _with_miss_line(draft, line, screen_subject, maximum)
             informative_miss = True
     screen = screen_draft(draft, screen_subject, maximum=maximum)
@@ -1368,6 +1454,15 @@ async def _handle_summon_claimed(
     else:
         rows = await _check_cards(draft, subjects, mood, context, grounding.sources)
         checks, missed = _drop_informative_evidence_fails(rows)
+        if override and any(check.verdict == "fail" for check in checks):
+            # Nobody is there to ask for another draft: it is written once more.
+            try:
+                again = await _fitting_draft(maximum, **writing)
+            except DraftFailed:
+                again = ""
+            if again and not screen_draft(again, screen_subject, maximum=maximum):
+                rows = await _check_cards(again, subjects, mood, context, grounding.sources)
+                draft, (checks, missed) = again, _drop_informative_evidence_fails(rows)
         informative_miss = informative_miss or missed
     check_data = tuple(check.to_dict() for check in checks)
     routing = routed.to_dict()
@@ -1390,9 +1485,16 @@ async def _handle_summon_claimed(
         return SummonResult(False, "failed", reason=reason, draft=draft, subject_id=shown_id,
                             parent_id=parent_id, summon_id=summon_id, checks=check_data, context=context.to_dict(),
                             routing=routing)
-    if any(check.verdict != "pass" for check in checks):
+    if informative_miss:
+        # The fixed line answered a person on 2026-12-19: it never goes out by itself.
+        from kazma_core.x_api.governance import REASONS
+
+        mode, auto_hold = MODE_DRAFT, auto_hold or REASONS["no_answer"]
+    unsure = [check.check for check in checks if check.verdict != "pass"]
+    if unsure and not (override and "safety" not in unsure):
         mode = MODE_DRAFT
-        auto_hold = auto_hold or "One or more verification checks are unavailable. Review before approving."
+        auto_hold = auto_hold or (
+            f"One or more verification checks are unavailable ({', '.join(unsure)}). Review before approving.")
     if not approval_basis:
         mode = MODE_DRAFT
         auto_hold = "The account or model binding is unavailable or changed. Verify Settings, then retry and review a fresh draft."
@@ -1409,6 +1511,11 @@ async def _handle_summon_claimed(
             from kazma_core.x_api.qualification import override_waiver
 
             waived = await asyncio.to_thread(override_waiver, fresh_cfg)
+            if override and not waived:
+                waived = ("subject_drafts" if not all(item.allow_auto for item in subjects)
+                          else "check_unsure" if unsure
+                          else "request_wording" if not ((summon_context or {}).get("recipient_facts") or {}).get("requested")
+                          else "")
             if waived:
                 decision["owner_override"] = await asyncio.to_thread(receipt, waived)
     decision["auto_hold"] = auto_hold
@@ -1556,8 +1663,8 @@ async def preview_reply(
         draft = informative_miss_line(parent_text)
     else:
         try:
-            draft = await draft_reply(
-                subject=drafting[0], parent_text=parent_text,
+            draft = await _fitting_draft(
+                maximum, subject=drafting[0], parent_text=parent_text,
                 parent_handle=parent_handle, mood=mood,
                 knowledge_notes=grounding.notes if grounding.hit_count else "",
                 subjects=drafting,

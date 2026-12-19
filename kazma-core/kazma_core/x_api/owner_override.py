@@ -1,21 +1,24 @@
-"""The owner's override of the X release qualification (owner, 2026-12-18).
+"""The owner's override of Kazma's own limits on automatic X replies.
 
-The owner's words: "Owner override switch". He wants @KazmaAI to answer
-anyone automatically, with no per-reply approval, before he has the 200 real,
-human-reviewed X cases the release qualification needs
-(``qualification.evaluate_report``).
+The owner's words: "Owner override switch" (2026-12-18), then "the over ride
+should override any limitations like this. except the ones that might break the
+rules of X" (2026-12-19). @KazmaAI answers anyone who speaks to it, with no
+approval.
 
-**What it waives**: the four holds a release evaluation clears, and nothing
-else (:data:`WAIVES`): ``evaluation_missing``, ``evaluation_stale``,
-``evaluation_unverifiable`` and ``informative_miss_unproven``.
+**What it clears** (:data:`WAIVES`): every limit that is Kazma's own choice --
+the release evaluation, a drafts-only job, a subject that permits drafts only,
+the wording a request had to have, a check that could not decide, the follower
+floor, the pause between replies in one thread, and the age of a cited source.
+X's written permission too: X asks for none (Developer Guidelines, 2026-11-17),
+and the switch's dialog confirms what X does ask for.
 
-**What it never waives**: a drafts-only job (``job_draft``), stance checking
-off (``stance_check_off``), X's written permission and the opt-out disclosure
-(``permission_missing``), the publishing controls and Pause all X writes
-(``publishing_paused``), a subject without ``allow_auto``, every check of each
-reply that is not a pass, the caps, the kill switches, opt-outs and the
-recipient's own request. Those are decided where they were before; only
-``qualification.qualification_hold_code`` asks this module.
+**What it never clears**, because X's rules need it: the person spoke to the
+account first and did not ask to stop (``consent.engages``), one reply per
+mention, the Automated label and the disclosure (the dialog), and a safety
+check that passes -- so stance checking stays on. Nor a fact the checks
+contradict, an answer the libraries do not hold, a sensitive mention
+(``escalation``), the publishing controls, a paused subject, Pause all X
+writes, the kill switches, and the caps on replies a day.
 
 **The record** (``connectors.x.reply.owner_override`` under the X account's
 tenant, :data:`OVERRIDE_KEY`): ``{enabled, accepted_by, accepted_at,
@@ -51,6 +54,7 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "ACKNOWLEDGEMENT_VERSION",
+    "EVALUATION_HOLDS",
     "OVERRIDE_KEY",
     "WAIVES",
     "OverrideRefused",
@@ -67,14 +71,27 @@ OVERRIDE_KEY = "connectors.x.reply.owner_override"
 #: ``settings.xt.override.confirm_*``). Change the words, change this: an
 #: override accepted under other words no longer holds. The page sends the
 #: version it showed (``settings_integrations.js`` ``X_OVERRIDE_ACKNOWLEDGEMENT``).
-ACKNOWLEDGEMENT_VERSION = "2026-12-18"
+ACKNOWLEDGEMENT_VERSION = "2026-12-19"
 
-#: The holds the override waives: a release evaluation's, and only those.
-WAIVES: tuple[str, ...] = (
+#: The holds a release evaluation clears.
+EVALUATION_HOLDS: tuple[str, ...] = (
     "evaluation_missing",
     "evaluation_stale",
     "evaluation_unverifiable",
     "informative_miss_unproven",
+)
+
+#: Everything the override clears: Kazma's own limits, never one of X's rules.
+WAIVES: tuple[str, ...] = (
+    *EVALUATION_HOLDS,
+    "job_draft",
+    "subject_drafts",
+    "request_wording",
+    "written_permission",
+    "check_unsure",
+    "follower_floor",
+    "thread_pause",
+    "source_age",
 )
 
 #: A clock a few minutes ahead of the writer's still reads its own record.
@@ -160,8 +177,14 @@ def _void_reason(record: dict[str, Any] | None, account: str, restored_at: float
 def active_override() -> dict[str, Any] | None:
     """The override that holds now, or None. Reads settings: call in a thread.
 
-    A record that cannot be read is no override: unknown is never "on"."""
+    A record that cannot be read is no override: unknown is never "on". Nor is
+    there one inside the isolated evaluation (``shadow``), which measures what
+    Kazma's own limits would let out."""
     from kazma_core.x_api.governance import unreadable_errors
+    from kazma_core.x_api.shadow import shadow_transport_blocked
+
+    if shadow_transport_blocked():
+        return None
 
     try:
         record, account, restored_at = _read()

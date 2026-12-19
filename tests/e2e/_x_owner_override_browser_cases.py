@@ -6,13 +6,13 @@ The real app under uvicorn (``unified_turn_server``), reached by the sidebar,
 with a verified X account planted as Settings' Test leaves it:
 
 - the switch beside Mode opens Kazma's own dialog (the shared modal), whose
-  words say replies post with no human review of a release evaluation, that
-  each reply's checks, the caps and Pause all X writes still apply, and that
-  anyone who can summon the account can try to bait it; nothing is written
-  before it is answered;
+  words say the account will answer anyone on every subject with no approval,
+  what X requires of the account, what still applies, and that anyone who can
+  summon the account can try to bait it; nothing is written before it is
+  answered;
 - Cancel leaves the override off;
-- Confirm turns it on, and X Agent, reached by the sidebar, shows the banner
-  "Automatic replies are on without the qualification".
+- Confirm turns it on. X Agent, reached by the sidebar, says automatic replies
+  are on only while a reply can really go out, and nothing before that.
 
 Control: a switch that skips the dialog (``kazmaConfirm`` answering yes
 without showing anything) is found by the same check.
@@ -75,6 +75,17 @@ def _stored() -> object:
         return get_config_store().get(OVERRIDE_KEY)
 
 
+def _replies_go_out(monkeypatch) -> None:
+    """Auto saved, and the server's own status says it is live."""
+    from kazma_core.config_store import get_config_store
+    from kazma_core.tenant_context import tenant_scope
+    from kazma_ui import x_reply_api
+
+    with tenant_scope("default"):
+        get_config_store().set("connectors.x.reply.mode", "auto", category="connectors")
+    monkeypatch.setattr(x_reply_api, "_live_status", lambda *_a, **_k: ("live", {"mode": "auto", "n": 1}))
+
+
 def _turned_off() -> None:
     from kazma_core.tenant_context import tenant_scope
     from kazma_core.x_api.owner_override import set_override
@@ -124,7 +135,7 @@ def asks_first(page) -> list[str]:
 
 
 @pytest.mark.parametrize("language", ["en", "ar"])
-def test_the_owner_override_switch_asks_first_and_x_agent_says_it_is_on(language):
+def test_the_owner_override_switch_asks_first_and_x_agent_says_it_is_on(language, monkeypatch):
     from kazma_ui.i18n import t
     from playwright.sync_api import sync_playwright
 
@@ -154,7 +165,7 @@ def test_the_owner_override_switch_asks_first_and_x_agent_says_it_is_on(language
             dialog = page.locator(_DIALOG)
             assert dialog.locator("#modal-title").inner_text() == t("settings.xt.override.confirm_title", language)
             said = dialog.inner_text()
-            for key in ("confirm_review", "confirm_checks", "confirm_bait"):
+            for key in ("confirm_review", "confirm_rules", "confirm_checks", "confirm_bait", "confirm_off"):
                 assert t(f"settings.xt.override.{key}", language) in said, key
             _shot(page, f"x-override-dialog-{language}")
 
@@ -181,9 +192,17 @@ def test_the_owner_override_switch_asks_first_and_x_agent_says_it_is_on(language
             page.locator("#xr-owner-override").scroll_into_view_if_needed()
             _shot(page, f"x-override-switch-{language}")
 
-            # X Agent says so at the top, with the way to turn it off.
+            # X Agent says nothing is automatic while replies are off (the
+            # live page said "on" on 2026-12-19 with every reply held) ...
             _by_sidebar(page, "/x")
             banner = page.locator("#xs-owner-override")
+            page.wait_for_function("() => Alpine.$data(document.querySelector('#xs-owner-override')).qualification"
+                                   "?.owner_override?.active === true", timeout=30000)
+            assert not banner.is_visible()  # never shown: every reply is still held
+            # ... and says it once one can go out, with the way to turn it off.
+            _replies_go_out(monkeypatch)
+            _by_sidebar(page, "/dashboard")
+            _by_sidebar(page, "/x")
             banner.wait_for(state="visible", timeout=30000)
             assert t("settings.xt.override.banner", language) in banner.inner_text()
             assert banner.locator("a").get_attribute("href") == "/settings?tab=x#xr-owner-override"

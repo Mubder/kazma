@@ -321,6 +321,7 @@ async def test_poll_once_uses_search_and_skips_the_walk(monkeypatch, _store):
         def can_post(self):
             return True
         credentials = XCredentials("k", "s", "t", "ts")
+        verified_username = "KazmaAI"
 
     page = _page()
 
