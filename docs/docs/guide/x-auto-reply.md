@@ -450,6 +450,24 @@ separately review old held work. Resume never
 releases unknown or restored queued operations. Legacy account-unbound
 bookings remain held and must be cancelled/rebooked after review.
 
+## Full support and reply length
+
+A subject's position can be **Full Support**. The reply stands with the subject
+from the first words. It never hedges, criticises it or concedes a point, and it
+answers criticism by defending it. It still never invents a fact or attacks a
+person. **Support** defends the subject too, and admits a proven mistake when
+the post raises it.
+
+The general reply style has a length, and a subject can have its own. Turn on
+**Use this reply length for every subject** to let the general one rule them all.
+
+يمكن أن يكون موقف الموضوع **تأييدًا كاملًا**: يقف الرد مع الموضوع من أول كلمة، ولا
+يتردد ولا ينتقده ولا يتنازل، ويرد على النقد بالدفاع عنه. ولا يختلق معلومة ولا
+يهاجم شخصًا. أما **التأييد** فيدافع عنه أيضًا، ويقر بخطأ مثبت إذا أثاره المنشور.
+
+لأسلوب الرد العام طول، ويمكن أن يكون للموضوع طوله. فعّل **استخدم طول الرد هذا لكل
+المواضيع** ليسري الطول العام عليها كلها.
+
 ## Owner override
 
 The administrator can let Kazma answer everyone by itself. In Settings → X → All

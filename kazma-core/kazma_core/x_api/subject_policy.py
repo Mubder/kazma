@@ -125,7 +125,7 @@ def _normalize_one(
     except ValueError:
         errors.append(f"{label}: invalid reply style. Check language, length, dialect and profanity settings.")
         card["reply_style"] = {}
-    if card["side"] not in ("", "against", "support", "informative"):
+    if card["side"] not in ("", "against", "support", "full_support", "informative"):
         errors.append(f"{label} has an invalid side.")
     if card["side"] == "informative" and not 1 <= len(card["libraries"]) <= 20:
         errors.append(f"{label} needs 1 to 20 libraries.")
@@ -141,7 +141,7 @@ def _normalize_one(
             errors.append(f"{label}: {key} must be true or false.")
     policy = source.get("evidence_policy", "")
     if policy in ("", None):
-        policy = "opinion_only" if card["side"] in ("support", "against") else "required"
+        policy = "opinion_only" if card["side"] in ("support", "full_support", "against") else "required"
     card["evidence_policy"] = policy
     card["evidence_max_age_days"] = source.get("evidence_max_age_days", 30)
     if type(card["evidence_max_age_days"]) is not int or not 1 <= card["evidence_max_age_days"] <= 3650:

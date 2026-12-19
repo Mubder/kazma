@@ -668,7 +668,7 @@ async def x_reply_save(body: ReplyConfigBody) -> JSONResponse:
         style = None
         if body.reply_style is not None:
             try:
-                style = normalize_style(body.reply_style)
+                style = normalize_style(body.reply_style, general=True)
             except ValueError as exc:
                 return JSONResponse({"ok": False, "error": validation_error(exc)}, status_code=400)
 
@@ -1167,7 +1167,7 @@ async def x_reply_preview(body: PreviewBody) -> JSONResponse:
             saved_cfg = cfg
             if body.reply_style is not None:
                 try:
-                    cfg = replace(cfg, reply_style=normalize_style(body.reply_style))
+                    cfg = replace(cfg, reply_style=normalize_style(body.reply_style, general=True))
                 except ValueError as exc:
                     return JSONResponse({"ok": False, "error": validation_error(exc)}, status_code=400)
 

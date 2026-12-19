@@ -298,9 +298,10 @@ def register_external_tools(registry: Any) -> None:
             words = set(kind.lower().replace("-", "_").replace(" ", "_").split("_"))
             if not words & {"tweet", "tweets", "post", "posts", "x", "thread", "reply", "replies"}:
                 return 0
+            from kazma_core.x_api.capabilities import public_char_cap
             from kazma_core.x_api.config import get_x_config  # never raises
 
-            return int(get_x_config().max_chars or 280)
+            return public_char_cap(get_x_config().max_chars or 280)
 
         async def save_proposal(kind: str, items: list) -> str:
             """Persist outbound drafts durably; returns stable proposal IDs."""

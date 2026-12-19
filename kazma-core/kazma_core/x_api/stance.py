@@ -134,7 +134,9 @@ _UNMATCHED = (UNMATCHED_SKIP, UNMATCHED_VOICE)
 #: Fixed polarity. Emoji is tone only; this is which side the reply takes.
 SIDE_AGAINST = "against"
 SIDE_SUPPORT = "support"
-_SIDES = (SIDE_AGAINST, SIDE_SUPPORT)
+#: Support with no hesitation and no concession (owner, 2026-12-19).
+SIDE_FULL_SUPPORT = "full_support"
+_SIDES = (SIDE_AGAINST, SIDE_SUPPORT, SIDE_FULL_SUPPORT)
 
 #: Applied to EVERY subject on top of whatever the operator wrote. These are
 #: the lines that get an account suspended rather than merely disliked, and
@@ -592,7 +594,7 @@ def get_reply_config() -> ReplyConfig:
 
     style_errors: tuple[str, ...] = ()
     try:
-        reply_style = normalize_style(_cs_get("connectors.x.reply.style", {}))
+        reply_style = normalize_style(_cs_get("connectors.x.reply.style", {}), general=True)
     except ValueError as exc:
         style_errors = (str(exc),)
         reply_style = normalize_style({})

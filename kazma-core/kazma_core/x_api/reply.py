@@ -42,6 +42,7 @@ from kazma_core.x_api.stance import (
     MODE_DRAFT,
     MOODS,
     SIDE_AGAINST,
+    SIDE_FULL_SUPPORT,
     SIDE_SUPPORT,
     SUMMON_SUBJECT_ID,
     VOICE_SUBJECT_ID,
@@ -434,7 +435,11 @@ def _composed_lines(subjects: tuple[Subject, ...], tone: str) -> list[str]:
     ]
     for item in subjects:
         name = item.target or item.id or "the post"
-        if item.side == SIDE_SUPPORT:
+        if item.side == SIDE_FULL_SUPPORT:
+            from kazma_core.x_api.reply_style import full_support
+
+            lines.append(f"FOR {name}, completely: " + full_support(name))
+        elif item.side == SIDE_SUPPORT:
             lines.append(
                 f"FOR {name}: defend {name} even if the post attacks it. "
                 "Do not invent an achievement."
@@ -617,13 +622,18 @@ def _build_prompt(
             "",
             "HARD LINES — breaking any of these is worse than being unfunny:",
         ]
-    elif subject.side == SIDE_SUPPORT:
+    elif subject.side in (SIDE_SUPPORT, SIDE_FULL_SUPPORT):
+        from kazma_core.x_api.reply_style import full_support
+
         lines = [
             f"You write a single reply to a post on X. You are FOR {name}.",
-            f"Express the operator's support for {name} within the card's scope. "
-            "Address the actual claim and respect exceptions. Concede supported "
-            "criticisms where appropriate without changing the declared position. "
-            "Do not excuse harm, deny evidence or invent achievements.",
+            full_support(name) + "Respect the card's scope and exceptions."
+            if subject.side == SIDE_FULL_SUPPORT else
+            f"Express the operator's support for {name} within the card's scope, plainly, "
+            "in the first sentence. Address the actual claim and respect exceptions. Concede "
+            "a supported criticism only when the post raises it, without changing the declared "
+            "position; never volunteer a failing nobody raised, and never say what you lack or "
+            "cannot confirm. Do not excuse harm, deny evidence or invent achievements.",
             f"TONE ({tone}) is HOW you speak; it cannot change the target, scope, "
             "evidence requirements or hard lines.",
         ]

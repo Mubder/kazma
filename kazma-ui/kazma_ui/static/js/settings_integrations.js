@@ -1850,6 +1850,7 @@
 
         xReplyOverrideStyle(s, enabled) {
             s.reply_style = enabled ? Object.assign({}, this.xReply.reply_style) : {};
+            delete s.reply_style.length_for_all; // the general style's alone
         },
 
         xReplyPolicyChanges() {

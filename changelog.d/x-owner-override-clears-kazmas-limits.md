@@ -10,4 +10,6 @@
 - The line "The answer is not in the selected notes" never goes out by itself, and a draft that fails its check is written once more.
 - An account with X Premium posts and replies past 280 characters, up to X's 25,000. The length "Full" now means it. Kazma reads this from X when it verifies the account.
 - Without Premium, a draft over 280 characters is written again, shorter. Before, the person got no reply.
+- New subject position, "Full Support": it stands with the subject from the first words, with no hesitation and no concession. "Support" is firmer too, and never volunteers a failing nobody raised.
+- The general reply length can now rule every subject's own.
 - X Agent says automatic replies are on only when a reply can really go out, and Settings shows the reason for a hold in one readable block.

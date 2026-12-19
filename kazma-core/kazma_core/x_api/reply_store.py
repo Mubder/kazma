@@ -1059,7 +1059,7 @@ class XReplyStore:
             raise ValueError("Search exceeds 200 characters")
         from kazma_core.x_api.reply_style import TONES
 
-        if side not in ("", "support", "against", "written", "informative", "composed", "incomplete") or (mood and mood not in TONES):
+        if side not in ("", "support", "full_support", "against", "written", "informative", "composed", "incomplete") or (mood and mood not in TONES):
             raise ValueError("Unknown stance or tone filter")
         cap = max(1, min(100, int(limit)))
         decision = "CASE WHEN json_valid(decision_json) THEN decision_json ELSE '{}' END"

@@ -65,7 +65,7 @@ def route_subject(text: str, subjects: tuple[Subject, ...]) -> RoutingDecision:
         by_target.setdefault(normalize_match(subject.target or subject.id), []).append(subject)
     for group in by_target.values():
         sides = {subject.side for subject in group}
-        if "support" in sides and "against" in sides:
+        if sides & {"support", "full_support"} and "against" in sides:
             return RoutingDecision("hold", candidates=tuple(evidence),
                                    reason="Opposite sides of one target; do not compose.")
     if any(not subject.allow_draft for subject in matched):

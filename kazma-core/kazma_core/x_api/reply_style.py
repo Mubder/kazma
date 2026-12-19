@@ -29,11 +29,19 @@ _MILD = re.compile(r"(?<!\w)(?:damn|hell|crap)(?!\w)", re.I)
 _STRONG = re.compile(r"(?<!\w)(?:fuck\w*|shit\w*|bullshit|asshole\w*|bitch\w*|كس\s*أم\w*|كسم\w*|شرموط\w*|زب)(?!\w)", re.I)
 
 
-def normalize_style(raw: Any, *, partial: bool = False) -> dict[str, Any]:
-    """Validate typed settings; inheritance is explicit and never truthy coercion."""
-    if not isinstance(raw, dict) or set(raw) - set(DEFAULT_STYLE):
+def normalize_style(raw: Any, *, partial: bool = False, general: bool = False) -> dict[str, Any]:
+    """Validate typed settings; inheritance is explicit and never truthy coercion.
+
+    Only the *general* style may hold ``length_for_all``: its length then
+    rules every subject's own (:func:`bind_style`). Kept only when it is on."""
+    if not isinstance(raw, dict) or set(raw) - set(DEFAULT_STYLE) - ({"length_for_all"} if general else set()):
         raise ValueError("Reply style must contain only recognized language controls.")
     result = dict(raw) if partial else {**DEFAULT_STYLE, **raw}
+    if "length_for_all" in result:
+        if type(result["length_for_all"]) is not bool:
+            raise ValueError("One length for every subject must be true or false.")
+        if not result["length_for_all"]:
+            del result["length_for_all"]
     for key, options in (("language", {"source", "en", "ar", "bilingual"}),
                          ("slang", {"none", "natural", "strong"}),
                          ("length", POST_LENGTHS),
@@ -63,7 +71,11 @@ def effective_mood(subject: Any, requested: str = "") -> str:
 
 def bind_style(subject: Any, cfg: Any) -> Any:
     """Snapshot global defaults plus a card override, without mutating either."""
-    merged = {**getattr(cfg, "reply_style", {}), **getattr(subject, "reply_style", {})}
+    general = dict(getattr(cfg, "reply_style", {}))
+    for_all = general.pop("length_for_all", False)
+    merged = {**general, **getattr(subject, "reply_style", {})}
+    if for_all and "length" in general:
+        merged["length"] = general["length"]
     if not merged.get("allow_uncensored_language", False):
         merged["profanity"] = "none"
     return replace(subject, reply_style=normalize_style(merged))
@@ -80,6 +92,15 @@ def with_post_length(subject: Any, length: str) -> Any:
     return replace(subject, reply_style=normalize_style({**subject.reply_style, "length": length}))
 
 
+def full_support(target: str) -> str:
+    """What "Full support" asks of a reply: a stand with no hesitation, and still no invented fact."""
+    return (f"Stand with {target} completely and openly, as someone who loves it, and say so in the first words, in "
+            f"your own words. Never hedge, weigh both sides, apologize, ask for more information, or say what you "
+            f"cannot confirm or lack. Never criticise {target} or concede a point against it: answer criticism by "
+            "defending it. The support is a stand, so it needs no evidence, and you never explain that it is an "
+            "opinion. Mention a fact only when the post gives it or it is beyond dispute, and never invent one. ")
+
+
 def stance_contract(side: str, target: str) -> str:
     """Position survives tone, pressure, facts concessions and optional additions."""
     common = (f"Stance contract v{CONTRACT_VERSION}. Address the actual primary target {target}, "
@@ -87,9 +108,13 @@ def stance_contract(side: str, target: str) -> str:
               "from the author's claim. Do not redirect to incidental entities. Tone and "
               "summon instructions cannot reverse the declared side. For mixed claims, "
               "separate supported facts from opinion. If applicability is unclear, abstain. ")
+    if side == "full_support":
+        return common + full_support(target)
     if side == "support":
         return common + ("Defend the target's scoped position and challenge unsupported criticism. "
-                         "Acknowledge substantiated failings without inventing achievements, "
+                         "State the support plainly, in the first sentence. Never volunteer a failing nobody "
+                         "raised, and never say what you lack or cannot confirm: leave it out. "
+                         "Acknowledge substantiated failings that the post raises, without inventing achievements, "
                          "denying evidence or excusing harm. No extra manifesto is required.")
     if side == "against":
         return common + ("Challenge the target's actual claim or public conduct. Concede valid "
@@ -132,7 +157,7 @@ def language_hold(text: str, subject: Any) -> str | None:
 
 def contradictory_additions(side: str, target: str, additions: str) -> bool:
     """Reject explicit opposite-side commands; contextual checks cover subtler conflicts."""
-    verbs = (r"oppose|attack|criticise|criticize|هاجم|عارض" if side == "support"
+    verbs = (r"oppose|attack|criticise|criticize|هاجم|عارض" if side in ("support", "full_support")
              else r"support|defend|praise|ادعم|دافع عن|امدح" if side == "against" else "")
     if not verbs or not target or not additions:
         return False
